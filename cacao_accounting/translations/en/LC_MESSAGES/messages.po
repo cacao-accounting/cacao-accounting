@@ -28636,3 +28636,6 @@ msgstr "Serial %(serial)s does not belong to the source document of the return."
 
 msgid "La cuenta bancaria %(account)s está inactiva."
 msgstr "Bank account %(account)s is inactive."
+
+msgid "La línea fiscal '%(concept)s' requiere una cuenta contable."
+msgstr "Fiscal line '%(concept)s' requires an accounting account."
