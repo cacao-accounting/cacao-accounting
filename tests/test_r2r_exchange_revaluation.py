@@ -786,6 +786,24 @@ def test_historical_rerun_respects_scope_and_closed_periods(business_app):
         closed_period.is_closed = True
         database.session.commit()
 
+        # #2395: fija una tasa de cierre para el segmento siguiente; sin esto la
+        # corrida puede quedar en "completed_no_changes" según las tasas globales.
+        following_period = database.session.get(AccountingPeriod, following_id)
+        assert following_period is not None
+        following_end = following_period.end
+        for origin, destination, rate in (
+            ("USD", "NIO", Decimal("36.90")),
+            ("NIO", "USD", Decimal(1) / Decimal("36.90")),
+        ):
+            existing_rate = database.session.execute(
+                database.select(ExchangeRate).filter_by(origin=origin, destination=destination, date=following_end)
+            ).scalar_one_or_none()
+            if existing_rate is None:
+                database.session.add(ExchangeRate(origin=origin, destination=destination, rate=rate, date=following_end))
+            else:
+                existing_rate.rate = rate
+        database.session.commit()
+
         later_run = service.run(company=company, period_id=following_id, user_id=actor_id)
         later_run_id = str(later_run.id)
 
@@ -827,6 +845,7 @@ def test_historical_rerun_respects_scope_and_closed_periods(business_app):
         assert statuses[foreign_run_id] == "posted"
         assert statuses[later_run_id] == "voided"
         assert statuses[rerun_id] == "posted"
+        assert database.session.get(AccountingPeriod, prior_id).is_closed is True
 
         entries = list(
             database.session.execute(database.select(GLEntry).filter_by(company=company, voucher_type="exchange_revaluation"))
