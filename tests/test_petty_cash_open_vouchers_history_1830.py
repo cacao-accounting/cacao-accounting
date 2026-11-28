@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+
+"""#1830: el saldo histórico de vales usa la entrega efectiva.
+
+El total de vales abiertos a un corte dependía del estado actual del vale.
+Un borrador entregado después del corte se contaba retroactivamente, y un
+vale cancelado después del corte desaparecía del saldo histórico. La entrega
+y la cancelación quedan auditadas para reconstruir el saldo a la fecha.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from cacao_accounting.bancos.services import (
+    _petty_cash_reconciliation_derived_values,
+    petty_cash_open_vouchers_total,
+    set_petty_cash_voucher_status,
+)
+from cacao_accounting.database import (
+    Accounts,
+    Book,
+    GLEntry,
+    PettyCashAccount,
+    PettyCashExpense,
+    PettyCashReconciliation,
+    PettyCashVoucher,
+    database,
+)
+
+ENTREGA = date(2026, 10, 1)
+CORTE = date(2026, 10, 15)
+LIQUIDACION = date(2026, 10, 20)
+_FONDOS: list[tuple[str, str]] = []
+
+
+@pytest.fixture(autouse=True)
+def _limpia_fondos(app):
+    """Elimina los fondos de prueba para no contaminar la base compartida."""
+    yield
+    with app.app_context():
+        for fondo_id, cuenta_id in _FONDOS:
+            database.session.execute(database.delete(PettyCashVoucher).where(PettyCashVoucher.petty_cash_id == fondo_id))
+            database.session.execute(database.delete(PettyCashExpense).where(PettyCashExpense.petty_cash_id == fondo_id))
+            database.session.execute(
+                database.delete(PettyCashReconciliation).where(PettyCashReconciliation.petty_cash_id == fondo_id)
+            )
+            database.session.execute(database.delete(GLEntry).where(GLEntry.account_id == cuenta_id))
+            fondo = database.session.get(PettyCashAccount, fondo_id)
+            if fondo is not None:
+                database.session.delete(fondo)
+                database.session.flush()
+            database.session.execute(database.delete(Accounts).where(Accounts.id == cuenta_id))
+            database.session.commit()
+        _FONDOS.clear()
+
+
+def _fondo() -> PettyCashAccount:
+    """Crea un fondo de caja chica en la moneda del libro primario."""
+    sufijo = uuid4().hex[:6]
+    cuenta = Accounts(
+        entity="cacao",
+        code=f"PC{sufijo}",
+        name=f"Caja chica {sufijo}",
+        classification="asset",
+        account_type="cash",
+    )
+    database.session.add(cuenta)
+    database.session.flush()
+    fondo = PettyCashAccount(
+        company="cacao",
+        account_id=cuenta.id,
+        name=f"Fondo {sufijo}",
+        currency="NIO",
+        float_amount=Decimal("100"),
+    )
+    database.session.add(fondo)
+    database.session.flush()
+    _FONDOS.append((fondo.id, cuenta.id))
+    return fondo
+
+
+def _asiento_en_libro(fondo: PettyCashAccount, amount: Decimal, posting_date: date = ENTREGA) -> None:
+    """Registra el saldo del fondo en el libro primario."""
+    libro = database.session.execute(select(Book).filter_by(code="DEFAULT_BOOK")).scalar_one()
+    database.session.add(
+        GLEntry(
+            company=fondo.company,
+            account_id=fondo.account_id,
+            account_code=fondo.account_id,
+            ledger_id=libro.id,
+            posting_date=posting_date,
+            debit=amount,
+            credit=Decimal("0"),
+            voucher_type="journal_entry",
+            voucher_id=f"v-{uuid4().hex[:8]}",
+        )
+    )
+
+
+def _vale(fondo: PettyCashAccount, amount: Decimal = Decimal("100")) -> PettyCashVoucher:
+    """Crea un vale entregado al inicio del período de prueba."""
+    vale = PettyCashVoucher(
+        company=fondo.company,
+        petty_cash_id=fondo.id,
+        voucher_no=f"VALE-{uuid4().hex[:8]}",
+        voucher_status="entregado",
+        docstatus=1,
+        concept="Compra para rendir",
+        amount=amount,
+        posting_date=ENTREGA,
+        delivered_on=ENTREGA,
+    )
+    database.session.add(vale)
+    database.session.flush()
+    return vale
+
+
+def test_entrega_posterior_al_corte_no_cuenta_antes(app, entorno_contable):
+    """Un vale entregado después del corte no aparece retroactivamente."""
+    del entorno_contable
+    with app.app_context():
+        fondo = _fondo()
+        vale = PettyCashVoucher(
+            company=fondo.company,
+            petty_cash_id=fondo.id,
+            voucher_no=f"VALE-{uuid4().hex[:8]}",
+            voucher_status="borrador",
+            docstatus=0,
+            concept="Compra para rendir",
+            amount=Decimal("100"),
+            posting_date=ENTREGA,
+        )
+        database.session.add(vale)
+        database.session.commit()
+
+        assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("0")
+
+        set_petty_cash_voucher_status(vale, "entregado")
+
+        assert vale.delivered_on == date.today()
+        assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("0")
+        assert petty_cash_open_vouchers_total(fondo, date.today()) == Decimal("100")
+
+
+def test_liquidacion_posterior_conserva_el_saldo_del_corte(app, entorno_contable):
+    """El corte previo a la liquidación mantiene el vale y su efectivo esperado."""
+    del entorno_contable
+    with app.app_context():
+        fondo = _fondo()
+        _asiento_en_libro(fondo, Decimal("100"))
+        vale = _vale(fondo)
+        database.session.commit()
+
+        valores = _petty_cash_reconciliation_derived_values(fondo, CORTE)
+
+        assert valores["open_vouchers"] == Decimal("100")
+        assert valores["expected_cash"] == Decimal("0")
+
+        gasto = PettyCashExpense(
+            company=fondo.company,
+            petty_cash_id=fondo.id,
+            voucher_id=vale.id,
+            posting_date=LIQUIDACION,
+            amount=Decimal("100"),
+            concept="Compra para rendir",
+            expense_account_code="EXP-TEST",
+        )
+        database.session.add(gasto)
+        database.session.flush()
+        vale.expense_id = gasto.id
+        vale.voucher_status = "liquidado"
+        database.session.commit()
+
+        assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("100")
+        assert petty_cash_open_vouchers_total(fondo, LIQUIDACION) == Decimal("0")
+
+
+def test_cancelacion_posterior_conserva_el_saldo_del_corte(app, entorno_contable):
+    """Un vale cancelado después del corte seguía abierto en la fecha consultada."""
+    del entorno_contable
+    with app.app_context():
+        fondo = _fondo()
+        vale = _vale(fondo)
+        database.session.commit()
+
+        set_petty_cash_voucher_status(vale, "cancelado")
+
+        assert vale.cancelled_at is not None
+        assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("100")
+        assert petty_cash_open_vouchers_total(fondo, date.today() + timedelta(days=1)) == Decimal("0")

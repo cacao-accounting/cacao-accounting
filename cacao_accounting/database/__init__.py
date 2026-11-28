@@ -3268,6 +3268,10 @@ class PettyCashVoucher(database.Model, DocBase):  # type: ignore[name-defined]
     # Estado del dominio: borrador, entregado, liquidado, cancelado
     voucher_status = database.Column(database.String(20), nullable=False, default="borrador", index=True)
     delivered_to = database.Column(database.String(150), nullable=True)
+    # Fecha efectiva de entrega: evidencia auditable para reconstruir si el
+    # vale estaba abierto en un corte histórico (#1830). NULL en filas
+    # heredadas; la consulta histórica cae a posting_date.
+    delivered_on = database.Column(database.Date(), nullable=True)
     concept = database.Column(database.String(255), nullable=False)
     amount = database.Column(database.Numeric(20, 8), nullable=False, default=0)
     cost_center_code = database.Column(database.String(10), nullable=True)

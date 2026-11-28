@@ -3,7 +3,7 @@
 
 """Modulo de Caja y Bancos."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from decimal import Decimal
 
@@ -436,11 +436,20 @@ def petty_cash_ledger_balance(petty_cash: PettyCashAccount, as_of_date: date | N
 
 
 def petty_cash_open_vouchers_total(petty_cash: PettyCashAccount, as_of_date=None) -> Decimal:
-    """Calcula el efectivo comprometido en vales entregados al corte indicado."""
+    """Calcula el efectivo comprometido en vales entregados al corte indicado.
+
+    El estado actual del vale no basta para reconstruir un corte histórico:
+    un vale puede estar liquidado o cancelado hoy y haber seguido abierto en
+    la fecha consultada. Se usan la fecha efectiva de entrega
+    (``delivered_on``), la fecha del gasto que lo liquida y la marca de
+    cancelación auditada. Las filas heredadas sin ``delivered_on`` conservan
+    ``posting_date`` como evidencia de entrega.
+    """
     query = database.select(database.func.coalesce(database.func.sum(PettyCashVoucher.amount), 0)).where(
         PettyCashVoucher.petty_cash_id == petty_cash.id
     )
     if as_of_date is not None:
+        cutoff_start = datetime.combine(as_of_date + timedelta(days=1), time.min)
         settled_expense_after_cutoff = database.exists(
             database.select(PettyCashExpense.id).where(
                 PettyCashExpense.id == PettyCashVoucher.expense_id,
@@ -448,11 +457,19 @@ def petty_cash_open_vouchers_total(petty_cash: PettyCashAccount, as_of_date=None
                 PettyCashExpense.posting_date > as_of_date,
             )
         )
+        delivered_at_or_before_cutoff = (
+            database.func.coalesce(PettyCashVoucher.delivered_on, PettyCashVoucher.posting_date) <= as_of_date
+        )
         query = query.where(
-            PettyCashVoucher.posting_date <= as_of_date,
+            delivered_at_or_before_cutoff,
             database.or_(
                 PettyCashVoucher.voucher_status == "entregado",
                 database.and_(PettyCashVoucher.voucher_status == "liquidado", settled_expense_after_cutoff),
+                database.and_(
+                    PettyCashVoucher.voucher_status == "cancelado",
+                    PettyCashVoucher.cancelled_at.is_not(None),
+                    PettyCashVoucher.cancelled_at >= cutoff_start,
+                ),
             ),
         )
     else:
@@ -969,12 +986,24 @@ def set_petty_cash_voucher_status(voucher: PettyCashVoucher, new_status: str) ->
             database.session.rollback()
             raise ValueError(_("No se puede cancelar un vale con un gasto contabilizado activo."))
     voucher.voucher_status = new_status
-    if new_status == "cancelado":
-        voucher.docstatus = 2
-    elif new_status == "entregado":
-        voucher.docstatus = 1
+    _apply_voucher_status_effects(voucher, new_status)
     database.session.commit()
     return voucher
+
+
+def _apply_voucher_status_effects(voucher: PettyCashVoucher, new_status: str) -> None:
+    """Registra el estado documental y la evidencia auditable de la transición.
+
+    La fecha efectiva de entrega permite reconstruir el saldo histórico
+    (#1830). Si el vale vuelve a entregado tras anular su gasto, conserva la
+    entrega original.
+    """
+    if new_status == "cancelado":
+        voucher.docstatus = 2
+        voucher.cancelled_at = database.func.now()
+    elif new_status == "entregado":
+        voucher.docstatus = 1
+        voucher.delivered_on = voucher.delivered_on or date.today()
 
 
 # --------------------------------------------------------------------------------------------- #
