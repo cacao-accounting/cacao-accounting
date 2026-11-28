@@ -329,6 +329,12 @@ def _xlsx_unlabeled_data_errors(row: tuple[Any, ...], unlabeled: set[int], error
             unlabeled.discard(index)
 
 
+# #2385: openpyxl materializa los huecos hasta la fila física más lejana del
+# XML; este tope acota el recorrido sin limitar hojas legítimas con huecos
+# moderados (el límite de 500 líneas con datos se aplica por separado).
+_XLSX_MAX_PHYSICAL_ROWS = 5000
+
+
 def _canonical_xlsx_rows(
     rows: Iterable[tuple[Any, ...]], mapped: list[str | None], errors: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -337,10 +343,17 @@ def _canonical_xlsx_rows(
     ``rows`` es el iterador del libro abierto: no se materializa la hoja
     completa, por lo que una dimensión inflada o un archivo con muchas filas
     reales no consume memoria más allá del máximo permitido (#1206/#1373).
+    #2385: openpyxl rellena los huecos hasta la coordenada más lejana del XML,
+    así que también se acota el número de filas físicas recorridas.
     """
     canonical_rows: list[dict[str, Any]] = []
     unlabeled = {index for index, key in enumerate(mapped) if key is None}
     for excel_row, row in enumerate(rows, start=2):
+        if excel_row - 1 > _XLSX_MAX_PHYSICAL_ROWS:
+            errors.append(
+                {"row": excel_row, "field": "file", "message": _("El archivo excede los límites de recursos de importación.")}
+            )
+            break
         values = [cell.value for cell in row]
         if not any(value not in (None, "") for value in values):
             continue
