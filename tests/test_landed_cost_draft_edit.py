@@ -10,6 +10,7 @@ en sitio (sin duplicar) y rechazar la edición de documentos aprobados.
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
 
@@ -19,6 +20,7 @@ from cacao_accounting import create_app
 from cacao_accounting.compras import services as compras_services
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
+    CacaoConfig,
     Currency,
     DocumentRelation,
     Entity,
@@ -165,7 +167,8 @@ def landed_cost_edit_scenario():
         compras_services._link_landed_cost_to_invoice(registro, factura.id, "cacao")
         database.session.commit()
         landed_id = registro.id
-    yield app, {"landed": landed_id}
+        landed_version = registro.version
+    yield app, {"landed": landed_id, "version": landed_version}
     with app.app_context():
         database.session.remove()
         database.engine.dispose()
@@ -185,6 +188,7 @@ def test_edicion_actualiza_el_mismo_documento_sin_duplicar(landed_cost_edit_scen
     application, ids = landed_cost_edit_scenario
     monkeypatch.setattr(compras_services, "exige_acceso_compania", lambda *_a, **_k: None)
     form = {
+        "version": str(ids["version"]),
         "company": "cacao",
         "posting_date": FECHA.isoformat(),
         "allocation_method": "by_quantity",
@@ -254,6 +258,7 @@ def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scen
         anterior_id = anterior.id
 
     form = {
+        "version": str(ids["version"]),
         "company": "cacao",
         "posting_date": FECHA.isoformat(),
         "allocation_method": "by_quantity",
@@ -300,6 +305,7 @@ def test_edicion_http_actualiza_el_mismo_documento(landed_cost_edit_scenario):
     application, ids = landed_cost_edit_scenario
     client = _client(application)
     form = {
+        "version": str(ids["version"]),
         "company": "cacao",
         "posting_date": FECHA.isoformat(),
         "allocation_method": "by_quantity",
@@ -338,6 +344,7 @@ def test_edicion_http_rechaza_documento_aprobado(landed_cost_edit_scenario):
 
     client = _client(application)
     form = {
+        "version": str(ids["version"]),
         "company": "cacao",
         "posting_date": FECHA.isoformat(),
         "allocation_method": "by_quantity",
@@ -351,3 +358,46 @@ def test_edicion_http_rechaza_documento_aprobado(landed_cost_edit_scenario):
         assert actual.docstatus == 1
         assert actual.remarks == "Aprobado"
         assert actual.allocation_method == "by_value"
+
+
+def _transaction_config(html: str) -> dict:
+    """Extrae el JSON entregado a ``transactionForm`` desde la página."""
+    marker = "transactionForm("
+    inicio = html.index(marker) + len(marker)
+    profundidad = 0
+    for indice in range(inicio, len(html)):
+        caracter = html[indice]
+        if caracter == "{":
+            profundidad += 1
+        elif caracter == "}":
+            profundidad -= 1
+            if profundidad == 0:
+                return json.loads(html[inicio : indice + 1])
+    raise AssertionError("No se encontró la configuración del formulario")
+
+
+def test_la_pantalla_de_edicion_se_traduce_al_ingles(landed_cost_edit_scenario):
+    """QA3 #1752: las cadenas nuevas del editor usan el catálogo inglés."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        database.session.add(CacaoConfig(key="SETUP_LANGUAGE", value="en"))
+        database.session.commit()
+    client = _client(application)
+
+    response = client.get(f"/buying/import-landed-cost/{ids['landed']}/edit")
+
+    cuerpo = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert "Edit Import Landed Cost" in cuerpo
+    assert "Document:" in cuerpo
+    assert "Documento:" not in cuerpo
+    config = _transaction_config(cuerpo)
+    etiquetas = {columna["key"]: columna["label"] for columna in config["columns"]}
+    assert etiquetas == {
+        "item_code": "Item",
+        "item_name": "Name",
+        "qty": "Quantity",
+        "uom": "UOM",
+        "rate": "Rate",
+        "amount": "Amount",
+    }
