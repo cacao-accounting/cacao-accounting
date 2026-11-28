@@ -23,6 +23,7 @@ from cacao_accounting.database import (
     DeliveryNoteItem,
     DocumentRelation,
     Item,
+    ItemUOMConversion,
     Party,
     SalesInvoice,
     SalesInvoiceItem,
@@ -156,6 +157,47 @@ from cacao_accounting.i18n import _, _l
 from cacao_accounting.document_flow.validation import validate_sales_invoice_document_type
 
 ventas = Blueprint("ventas", __name__, template_folder="templates")
+
+
+def _item_catalog_for_transaction_form() -> list[dict[str, Any]]:
+    """Catalogo de items con UOM permitidas, factores y trazabilidad.
+
+    #1624: el formulario necesita las UOM comerciales del articulo para no
+    reemplazar una unidad valida por la base conservando la cantidad. Los
+    catalogos que solo enviaban code/name/uom perdian esa informacion.
+    """
+    items = database.session.execute(database.select(Item)).scalars().all()
+    item_codes = [item.code for item in items]
+    conversions = (
+        database.session.execute(database.select(ItemUOMConversion).where(ItemUOMConversion.item_code.in_(item_codes)))
+        .scalars()
+        .all()
+        if item_codes
+        else []
+    )
+    conversions_by_item: dict[str, list[ItemUOMConversion]] = {}
+    for conversion in conversions:
+        conversions_by_item.setdefault(conversion.item_code, []).append(conversion)
+
+    catalog: list[dict[str, Any]] = []
+    for item in items:
+        factors = {item.default_uom: "1"} if item.default_uom else {}
+        for conversion in conversions_by_item.get(item.code, []):
+            factors[conversion.from_uom] = str(conversion.conversion_factor)
+        catalog.append(
+            {
+                "code": item.code,
+                "name": item.name,
+                "uom": item.default_uom,
+                "allowed_uoms": list(factors),
+                "uom_factors": factors,
+                "has_batch": item.has_batch,
+                "has_serial_no": item.has_serial_no,
+                "has_expiry_date": item.has_expiry_date,
+            }
+        )
+    return catalog
+
 
 VENTAS_CLIENTE_NUEVO_TEMPLATE = "ventas/cliente_nuevo.html"
 
@@ -499,10 +541,7 @@ def ventas_pedido_venta_nuevo():
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     titulo = _("Nuevo Pedido de Venta") + " - " + APPNAME
     transaction_config = {
@@ -606,10 +645,7 @@ def ventas_pedido_venta_editar(request_id: str):
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
 
     if request.method == "POST":
@@ -1185,10 +1221,7 @@ def ventas_orden_venta_nuevo():
     for origen in (solicitud_origen, cotizacion_origen):
         if origen is not None:
             _require_sales_document_access(origen, "consultar")
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     from cacao_accounting.database import Warehouse
 
@@ -1301,10 +1334,7 @@ def ventas_orden_venta_editar(order_id: str):
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     from cacao_accounting.database import Warehouse
 
@@ -1522,10 +1552,7 @@ def ventas_cotizacion_nueva():
     solicitud_origen = database.session.get(SalesRequest, from_request_id) if from_request_id else None
     if solicitud_origen:
         _require_sales_document_access(solicitud_origen, "consultar")
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     titulo = _("Nueva Cotización") + " - " + APPNAME
     transaction_config = {
@@ -1616,10 +1643,7 @@ def ventas_cotizacion_editar(quotation_id: str):
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
 
     if request.method == "POST":
@@ -2023,17 +2047,7 @@ def ventas_entrega_editar(note_id: str):
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {
-            "code": item.code,
-            "name": item.name,
-            "uom": item.default_uom,
-            "has_batch": item.has_batch,
-            "has_serial_no": item.has_serial_no,
-            "has_expiry_date": item.has_expiry_date,
-        }
-        for (item,) in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     # INV-03: Filtrar almacenes por compañía usando WarehouseCompanyAccount
     bodegas_disponibles = [
