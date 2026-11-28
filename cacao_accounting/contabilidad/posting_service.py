@@ -1598,6 +1598,9 @@ def post_import_landed_cost(document: ImportLandedCost, ledger_code: str | None 
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
     if getattr(document, "docstatus", 0) != 1:
         raise PostingError(_("Solo se puede contabilizar un costo de importacion aprobado."))
+    # #2374: los cargos capitalizables también son actividad de inventario y
+    # deben serializarse con el cambio de método de valuación.
+    _valuation_method_for_company(str(document.company))
     payload = _post_with_calculation_engine_payload(document, ledger_code=ledger_code)
     if payload is None:
         raise PostingError(_("El motor de calculo no pudo procesar el costo de importacion."))
@@ -4717,6 +4720,10 @@ def post_purchase_receipt(document: PurchaseReceipt, ledger_code: str | None = N
         raise PostingError(_DOCUMENTO_YA_CONTABILIZADO_MSG)
 
     company = _company_for(document)
+    # #2374: la recepción comparte el lock de Entity con el cambio de método de
+    # valuación antes de crear SLE/SVL; así el guard ve la actividad y rechaza
+    # el cambio, o el posting espera al cambio ya confirmado.
+    _valuation_method_for_company(company)
     from cacao_accounting.compras.purchase_reconciliation_service import get_matching_config
     from cacao_accounting.compras.purchase_reconciliation_service import (
         allocate_purchase_invoice_receipt_lines,
