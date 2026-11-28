@@ -2227,6 +2227,10 @@ def _handle_purchase_quotation_edit_post(registro):
         after_state = _capture_purchase_state(registro)
         log_update(registro, before=before_state, after=after_state)
         database.session.commit()
+    except StaleDataError:
+        database.session.rollback()
+        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COTIZACION, quotation_id=registro.id))
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -2327,6 +2331,10 @@ def _handle_purchase_receipt_edit_post(registro):
     """Edita una recepción y convierte los errores de validación en feedback."""
     try:
         return _apply_purchase_receipt_edit(registro)
+    except StaleDataError:
+        database.session.rollback()
+        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        return redirect(url_for(COMPRAS_COMPRAS_RECEPCION, receipt_id=registro.id))
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -2335,6 +2343,8 @@ def _handle_purchase_receipt_edit_post(registro):
 
 def _apply_purchase_receipt_edit(registro):
     """Aplica los cambios del formulario sobre una recepción en borrador."""
+    if _check_optimistic_version(registro):
+        return redirect(url_for(COMPRAS_COMPRAS_RECEPCION, receipt_id=registro.id))
     before_state = _capture_purchase_state(registro)
     revert_relations_for_target("purchase_receipt", registro.id, reason="draft_edited")
     refresh_source_caches_for_target("purchase_receipt", registro.id)
@@ -4108,6 +4118,16 @@ def _create_import_landed_cost_from_request():
 
 
 def _update_import_landed_cost_from_request(registro: ImportLandedCost):
+    """Actualiza un costo de importación y controla conflictos de versión."""
+    try:
+        return _apply_import_landed_cost_edit(registro)
+    except StaleDataError:
+        database.session.rollback()
+        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+
+
+def _apply_import_landed_cost_edit(registro: ImportLandedCost):
     """Actualiza un costo de importación en borrador desde el formulario.
 
     Reemplaza líneas y cargos y recalcula totales, conservando identidad,
@@ -4118,6 +4138,8 @@ def _update_import_landed_cost_from_request(registro: ImportLandedCost):
     if getattr(registro, "docstatus", 0) != 0:
         flash(_("Solo se puede editar un costo de importación en borrador."), "danger")
         return None
+    if _check_optimistic_version(registro):
+        return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
     company = request.form.get("company", "").strip() or registro.company
     if company != registro.company:
         flash(_("La compañía de un costo de importación no puede cambiarse."), "danger")

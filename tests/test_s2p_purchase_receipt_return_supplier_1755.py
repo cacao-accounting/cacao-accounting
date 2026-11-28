@@ -80,9 +80,9 @@ def _sembrar_origen(app) -> dict[str, str]:
         }
 
 
-def _formulario(datos: dict[str, str], supplier_id: str) -> dict[str, str]:
+def _formulario(datos: dict[str, str], supplier_id: str, version: int | None = None) -> dict[str, str]:
     """Payload de alta/edición de la devolución física."""
-    return {
+    formulario = {
         "company": "cacao",
         "currency": "NIO",
         "posting_date": FECHA.isoformat(),
@@ -99,6 +99,9 @@ def _formulario(datos: dict[str, str], supplier_id: str) -> dict[str, str]:
         "source_id_0": datos["origen"],
         "source_item_id_0": datos["linea"],
     }
+    if version is not None:
+        formulario["version"] = str(version)
+    return formulario
 
 
 def _devoluciones(app, origen_id: str) -> list[PurchaseReceipt]:
@@ -162,11 +165,13 @@ def test_edicion_de_devolucion_rechaza_cambiar_el_proveedor(entorno_contable_ais
     datos = _sembrar_origen(app)
     cliente = _cliente(app)
     cliente.post("/buying/purchase-receipt/new", data=_formulario(datos, datos["origen_supplier"]))
-    devolucion_id = _devoluciones(app, datos["origen"])[0].id
+    devolucion = _devoluciones(app, datos["origen"])[0]
+    devolucion_id = devolucion.id
+    devolucion_version = devolucion.version
 
     respuesta = cliente.post(
         f"/buying/purchase-receipt/{devolucion_id}/edit",
-        data=_formulario(datos, datos["ajeno"]),
+        data=_formulario(datos, datos["ajeno"], devolucion_version),
     )
 
     assert respuesta.status_code == 302
@@ -182,11 +187,13 @@ def test_edicion_de_devolucion_rechaza_proveedor_vacio(entorno_contable_aislado)
     datos = _sembrar_origen(app)
     cliente = _cliente(app)
     cliente.post("/buying/purchase-receipt/new", data=_formulario(datos, datos["origen_supplier"]))
-    devolucion_id = _devoluciones(app, datos["origen"])[0].id
+    devolucion = _devoluciones(app, datos["origen"])[0]
+    devolucion_id = devolucion.id
+    devolucion_version = devolucion.version
 
     respuesta = cliente.post(
         f"/buying/purchase-receipt/{devolucion_id}/edit",
-        data=_formulario(datos, ""),
+        data=_formulario(datos, "", devolucion_version),
     )
 
     assert respuesta.status_code == 302
