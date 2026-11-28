@@ -28615,3 +28615,6 @@ msgstr "Load invoice"
 
 msgid "No hay facturas de compra aprobadas para la compañía seleccionada."
 msgstr "There are no approved purchase invoices for the selected company."
+
+msgid "Documento:"
+msgstr "Document:"

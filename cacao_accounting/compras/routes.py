@@ -3743,12 +3743,12 @@ def compras_import_landed_cost_nuevo():
             "posting_date": submitted_values.get("posting_date", str(date.today())) or "",
         },
         "columns": [
-            {"key": "item_code", "label": "Articulo", "type": "select", "required": True},
-            {"key": "item_name", "label": "Nombre", "type": "text", "readonly": True},
-            {"key": "qty", "label": "Cantidad", "type": "number", "required": True},
-            {"key": "uom", "label": "UOM", "type": "select"},
-            {"key": "rate", "label": "Tasa", "type": "number"},
-            {"key": "amount", "label": "Monto", "type": "number"},
+            {"key": "item_code", "label": _("Artículo"), "type": "select", "required": True},
+            {"key": "item_name", "label": _("Nombre"), "type": "text", "readonly": True},
+            {"key": "qty", "label": _("Cantidad"), "type": "number", "required": True},
+            {"key": "uom", "label": _("UOM"), "type": "select"},
+            {"key": "rate", "label": _("Tasa"), "type": "number"},
+            {"key": "amount", "label": _("Monto"), "type": "number"},
         ],
         "source_api_url": (
             "/api/document-flow/pending-lines"
@@ -3828,12 +3828,12 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
             for item in items
         ],
         "columns": [
-            {"key": "item_code", "label": "Articulo", "type": "select", "required": True},
-            {"key": "item_name", "label": "Nombre", "type": "text", "readonly": True},
-            {"key": "qty", "label": "Cantidad", "type": "number", "required": True},
-            {"key": "uom", "label": "UOM", "type": "select"},
-            {"key": "rate", "label": "Tasa", "type": "number"},
-            {"key": "amount", "label": "Monto", "type": "number"},
+            {"key": "item_code", "label": _("Artículo"), "type": "select", "required": True},
+            {"key": "item_name", "label": _("Nombre"), "type": "text", "readonly": True},
+            {"key": "qty", "label": _("Cantidad"), "type": "number", "required": True},
+            {"key": "uom", "label": _("UOM"), "type": "select"},
+            {"key": "rate", "label": _("Tasa"), "type": "number"},
+            {"key": "amount", "label": _("Monto"), "type": "number"},
         ],
         "enableDimensions": True,
     }
