@@ -28624,3 +28624,6 @@ msgstr "There is no applicable approval rule to cancel this document; review the
 
 msgid "Movimiento de inventario duplicado como borrador independiente; no conserva vínculos ni asignaciones del documento origen."
 msgstr "Inventory movement duplicated as an independent draft; it does not keep links or allocations from the source document."
+
+msgid "El open item explícito %(open_item_id)s ya no está abierto."
+msgstr "The explicit open item %(open_item_id)s is no longer open."

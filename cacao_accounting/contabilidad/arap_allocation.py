@@ -262,12 +262,23 @@ class OpenItemResolver:
         open_item_id: str | None = None,
         economic_line_id: str | None = None,
     ) -> None:
-        """Consume saldo de la identidad de línea elegida, no solo del documento."""
+        """Consume saldo de la identidad de línea elegida, no solo del documento.
+
+        #2394: cuando el plan conserva una identidad explícita, esa identidad es
+        autoritativa. Si dejó de estar abierta no se sustituye por otra línea
+        hermana del mismo documento; la búsqueda por documento queda reservada
+        a referencias legacy sin identidad.
+        """
         item = None
         if open_item_id:
             item = self._items.get(str(open_item_id))
         elif economic_line_id:
             item = self._items.get(f"{document_id}:{economic_line_id}")
+        if item is None and (open_item_id or economic_line_id):
+            raise AllocationError(
+                _("El open item explícito %(open_item_id)s ya no está abierto.")
+                % {"open_item_id": open_item_id or economic_line_id}
+            )
         if item is None:
             item = self.resolve(document_id)
         key = self._key(item)
