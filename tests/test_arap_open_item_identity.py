@@ -9,7 +9,9 @@ la línea económica elegida, no por el número documental compartido.
 
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
+import pytest
 from sqlalchemy import select
 
 from cacao_accounting.api.line_import import (
@@ -19,6 +21,7 @@ from cacao_accounting.api.line_import import (
 )
 from cacao_accounting.contabilidad.arap_allocation import (
     ARAPOpenItem,
+    AllocationError,
     AllocationRequest,
     OpenItemResolver,
     apply_allocation,
@@ -207,6 +210,69 @@ def test_posting_de_diario_usa_el_open_item_elegido(entorno_contable_aislado):
         second = database.session.get(ARAPOpenItemModel, second_id)
         assert first is not None and first.unallocated_amount == Decimal("50.0000")
         assert second is not None and second.unallocated_amount == Decimal("20.0000")
+
+
+def test_plan_de_open_a_no_consume_open_b_si_la_identidad_desaparecio():
+    """#2394: la identidad explícita del plan no cae a un hermano del documento."""
+    first, second = _open_items()
+    resolver_plan = OpenItemResolver([first])
+    plan = plan_allocation(
+        Decimal("5"),
+        "NIO",
+        [AllocationRequest(document_id=first.document_id, amount=Decimal("5"))],
+        resolver=resolver_plan,
+    )
+    assert plan.lines[0].open_item_id == "open-a"
+
+    resolver_actualizado = OpenItemResolver([second])
+    with pytest.raises(AllocationError, match="open item explícito"):
+        apply_allocation(plan, resolver=resolver_actualizado)
+
+    assert [(item.open_item_id, item.outstanding) for item in resolver_actualizado.all()] == [("open-b", Decimal("10"))]
+
+
+def test_procesar_referencia_explicita_inexistente_no_usa_el_hermano(entorno_contable_aislado):
+    """#2394: el posting no sustituye un ID explícito ausente por el hermano."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        party_id = _customer_id()
+        invoice_id, first_id, second_id = _seed_invoice_with_two_lines(party_id)
+        database.session.execute(database.delete(ARAPOpenItemModel).where(ARAPOpenItemModel.id == second_id))
+        database.session.commit()
+        from cacao_accounting.contabilidad.arap_ledger_service import _process_journal_line_reference
+
+        document = SimpleNamespace(entity="cacao", id="journal-2394")
+        line = SimpleNamespace(
+            reference_type="sales_invoice",
+            reference_name=invoice_id,
+            reference_open_item_id=second_id,
+            economic_line_id="line-2394",
+        )
+        source = SimpleNamespace(
+            ledger_type="AR",
+            party_type="customer",
+            party_id=party_id,
+            currency="NIO",
+            economic_line_id="line-2394",
+        )
+        source_cache = SimpleNamespace(direction="debit", id="source-cache-2394")
+
+        with pytest.raises(ValueError, match="open item explícito"):
+            _process_journal_line_reference(
+                document,
+                line,
+                "customer",
+                party_id,
+                "1105",
+                "NIO",
+                source,
+                source_cache,
+                Decimal("30"),
+            )
+
+        hermano = database.session.get(ARAPOpenItemModel, first_id)
+        assert hermano is not None
+        assert hermano.unallocated_amount == Decimal("50.0000")
 
 
 def test_fallback_del_ledger_respeta_la_linea_indicada(entorno_contable_aislado):

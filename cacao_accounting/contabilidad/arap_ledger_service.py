@@ -1336,12 +1336,12 @@ def _resolve_journal_open_item_reference(line: ComprobanteContableDetalle, compa
     raw_party_type = str(getattr(line, "third_type", None) or "").lower()
     party_type = {"cliente": "customer", "proveedor": "supplier"}.get(raw_party_type, raw_party_type)
     party_id = str(getattr(line, "third_code", None) or "")
-    reference_name = str(
-        getattr(line, "reference_open_item_id", None)
-        or getattr(line, "reference_name", None)
-        or getattr(line, "internal_reference_id", None)
-        or ""
-    ).strip()
+    # #2394: si el borrador guardó un open item explícito, solo esa identidad
+    # puede resolverse; no se busca una línea hermana por documento.
+    explicit_open_item_id = str(getattr(line, "reference_open_item_id", None) or "").strip()
+    if explicit_open_item_id:
+        return database.session.get(ARAPOpenItem, explicit_open_item_id)
+    reference_name = str(getattr(line, "reference_name", None) or getattr(line, "internal_reference_id", None) or "").strip()
     if not reference_name or not party_id or party_type not in {"customer", "supplier"}:
         return None
     target = database.session.get(ARAPOpenItem, reference_name)
@@ -1572,6 +1572,41 @@ def _apply_journal_open_item(
     return source_allocation
 
 
+def _journal_open_item_target(
+    document: ComprobanteContable,
+    *,
+    party_type: str,
+    party_id: str,
+    account_id: str,
+    reference_type: str,
+    reference_name: str,
+    open_item_id: str,
+) -> ARAPOpenItem:
+    """Resuelve la identidad explícita o, solo en referencias legacy, por documento.
+
+    #2394: el ID explícito del borrador es autoritativo. Si dejó de estar
+    abierto no se sustituye por otra línea del mismo documento.
+    """
+    if open_item_id:
+        target = database.session.get(ARAPOpenItem, open_item_id)
+        if target is None:
+            raise ValueError(_("El open item explícito %(open_item_id)s ya no está abierto.") % {"open_item_id": open_item_id})
+        return target
+    target = database.session.get(ARAPOpenItem, reference_name) if reference_name else None
+    if target is None:
+        target = _find_target_open_item(
+            company=str(document.entity),
+            party_type=party_type,
+            party_id=party_id,
+            reference_type=reference_type,
+            reference_name=reference_name,
+            account_id=account_id,
+        )
+    if target is None:
+        raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
+    return target
+
+
 def _process_journal_line_reference(
     document: ComprobanteContable,
     line: ComprobanteContableDetalle,
@@ -1600,25 +1635,21 @@ def _process_journal_line_reference(
         return None
     if not reference_type or not (reference_name or open_item_id):
         raise ValueError(_("La referencia AP/AR requiere tipo y documento."))
-    target = database.session.get(ARAPOpenItem, open_item_id) if open_item_id else None
-    if target is None:
-        target = database.session.get(ARAPOpenItem, reference_name)
-    if target is None:
-        target = _find_target_open_item(
-            company=str(document.entity),
-            party_type=party_type,
-            party_id=party_id,
-            reference_type=reference_type,
-            reference_name=reference_name,
-            account_id=account_id,
-        )
-    if target is None:
-        raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
+    target = _journal_open_item_target(
+        document,
+        party_type=party_type,
+        party_id=party_id,
+        account_id=account_id,
+        reference_type=reference_type,
+        reference_name=reference_name,
+        open_item_id=open_item_id,
+    )
     if target.party_type != party_type or str(target.party_id) != party_id:
         raise ValueError(_("El documento de referencia no pertenece al tercero de la línea."))
-    target = _lock_open_item_caches(target).get(str(target.id))
-    if target is None or _decimal(target.unallocated_amount) <= 0:
+    locked_target: ARAPOpenItem | None = _lock_open_item_caches(target).get(str(target.id))
+    if locked_target is None or _decimal(locked_target.unallocated_amount) <= 0:
         raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
+    target = locked_target
     source_amount = abs(source_signed)
     if target.currency == currency:
         rate = Decimal("1")
