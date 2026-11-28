@@ -87,24 +87,32 @@ def escenario_contactos():
         )
         user_id = f"user-{suffix}"
         role = Roles(name=f"confirmaciones-{suffix}", note="Confirmaciones")
+        lector_id = f"lector-{suffix}"
+        rol_lector = Roles(name=f"lector-{suffix}", note="Consulta sin creación")
         database.session.add_all(
             [
                 User(id=user_id, user=user_id, name="Solicitante", password=b"unused", active=True, company="alpha"),
                 role,
+                User(id=lector_id, user=lector_id, name="Consulta", password=b"unused", active=True, company="alpha"),
+                rol_lector,
             ]
         )
         database.session.flush()
         database.session.add_all(
             [
                 RolesAccess(rol_id=role.id, module_id=modulo.id, access=True, view=True, create=True, request=True),
+                RolesAccess(rol_id=rol_lector.id, module_id=modulo.id, access=True, view=True, create=False, request=True),
                 RolesUser(user_id=user_id, role_id=role.id, active=True),
+                RolesUser(user_id=lector_id, role_id=rol_lector.id, active=True),
                 UserCompanyAccess(user_id=user_id, company_code="alpha"),
+                UserCompanyAccess(user_id=lector_id, company_code="alpha"),
             ]
         )
         database.session.commit()
         ids = {
             "party": party.id,
             "user": user_id,
+            "lector": lector_id,
             "alpha_email": contact_alpha.email,
             "beta_email": contact_beta.email,
             "alpha_link": database.session.execute(
@@ -156,6 +164,19 @@ def test_sin_compania_no_se_cargan_correos(escenario_contactos):
     assert response.status_code == 200
     assert ids["alpha_email"] not in response.get_data(as_text=True)
     assert ids["beta_email"] not in response.get_data(as_text=True)
+
+
+def test_sin_permiso_de_creacion_no_expone_correos(escenario_contactos):
+    """Solicitar/consultar sin crear no habilita el formulario ni sus correos."""
+    application, ids = escenario_contactos
+    client = _login(application, ids["lector"])
+
+    response = client.get(_url(ids, "alpha"))
+
+    assert response.status_code == 403
+    cuerpo = response.get_data(as_text=True)
+    assert ids["alpha_email"] not in cuerpo
+    assert "principal@example.com" not in cuerpo
 
 
 def test_compania_no_autorizada_o_ajena_responde_403(escenario_contactos):

@@ -199,15 +199,15 @@ def test_confirmation_form_requires_rbac_before_party_lookup(confirmation_party_
     assert ids["own_email"] not in response.get_data(as_text=True)
 
 
-def test_confirmation_form_read_does_not_grant_creation_permission(confirmation_party_scope_scenario):
-    """A requester may read an in-scope form without create permission, but cannot submit it."""
+def test_confirmation_form_requires_creation_permission(confirmation_party_scope_scenario):
+    """La acción de creación es obligatoria para abrir el formulario y ver correos."""
     application, ids = confirmation_party_scope_scenario
     client = _authenticated_client(application, ids["read_requester"])
 
     get_response = client.get(_form_url(ids["own_party"], ids["company"]))
 
-    assert get_response.status_code == 200
-    assert ids["own_email"] in get_response.get_data(as_text=True)
+    assert get_response.status_code == 403
+    assert ids["own_email"] not in get_response.get_data(as_text=True)
 
     post_response = client.post(
         _form_url(ids["own_party"], ids["company"]),
