@@ -22,6 +22,7 @@ from cacao_accounting.database import (
     Item,
     StockBin,
     StockLedgerEntry,
+    StockValuationLayer,
     UOM,
     Warehouse,
     database,
@@ -167,6 +168,109 @@ def test_value_only_negative_adjustment_cannot_make_batch_value_negative(app_187
 
         with pytest.raises(PostingError, match="lote.*debajo de cero"):
             _movement_outflow_issue(doc, line, Decimal("0"))
+
+
+def test_salida_no_puede_dejar_el_valor_del_lote_negativo(app_1878):
+    """#2373: una salida se rechaza si el ajuste previo dejó el lote sin valor."""
+    with app_1878.app_context():
+        database.session.add(
+            StockBin(
+                company="cacao",
+                item_code="IT-1878",
+                warehouse="WH-1878",
+                actual_qty=Decimal("10"),
+                stock_value=Decimal("10"),
+                valuation_rate=Decimal("1"),
+            )
+        )
+        database.session.add(
+            StockValuationLayer(
+                item_code="IT-1878",
+                warehouse="WH-1878",
+                company="cacao",
+                qty=Decimal("10"),
+                rate=Decimal("1"),
+                stock_value_difference=Decimal("10"),
+                remaining_qty=Decimal("10"),
+                remaining_stock_value=Decimal("10"),
+                voucher_type="stock_entry",
+                voucher_id="SE-OPEN-1878",
+                posting_date=date(2026, 5, 1),
+            )
+        )
+        database.session.add(
+            StockLedgerEntry(
+                posting_date=date(2026, 5, 1),
+                company="cacao",
+                item_code="IT-1878",
+                warehouse="WH-1878",
+                qty_change=Decimal("10"),
+                qty_after_transaction=Decimal("10"),
+                valuation_rate=Decimal("1"),
+                stock_value_difference=Decimal("10"),
+                stock_value=Decimal("10"),
+                voucher_type="stock_entry",
+                voucher_id="SE-OPEN-1878",
+                batch_id="LOT-A",
+                is_cancelled=False,
+            )
+        )
+        database.session.commit()
+
+        doc = SimpleNamespace(
+            company="cacao",
+            base_currency="NIO",
+            transaction_currency="NIO",
+            exchange_rate=Decimal("1"),
+            from_warehouse="WH-1878",
+            purpose="material_issue",
+            posting_date=date(2026, 5, 2),
+        )
+        ajuste = SimpleNamespace(
+            item_code="IT-1878",
+            source_warehouse="WH-1878",
+            amount=Decimal("8"),
+            valuation_rate=Decimal("0"),
+            basic_rate=Decimal("0"),
+            batch_id="LOT-A",
+        )
+        salida = SimpleNamespace(
+            item_code="IT-1878",
+            source_warehouse="WH-1878",
+            amount=Decimal("5"),
+            valuation_rate=Decimal("1"),
+            basic_rate=Decimal("1"),
+            batch_id="LOT-A",
+        )
+
+        movimientos = _movement_outflow_issue(doc, ajuste, Decimal("0"))
+        database.session.add_all(movimientos)
+        database.session.commit()
+        valor_tras_ajuste = database.session.execute(
+            database.select(database.func.coalesce(database.func.sum(StockLedgerEntry.stock_value_difference), 0)).where(
+                StockLedgerEntry.company == "cacao",
+                StockLedgerEntry.item_code == "IT-1878",
+                StockLedgerEntry.warehouse == "WH-1878",
+                StockLedgerEntry.batch_id == "LOT-A",
+                StockLedgerEntry.is_cancelled.is_(False),
+            )
+        ).scalar_one()
+        assert Decimal(str(valor_tras_ajuste)) == Decimal("2")
+
+        with pytest.raises(PostingError, match="debajo de cero"):
+            _movement_outflow_issue(doc, salida, Decimal("5"))
+        database.session.rollback()
+
+        valor = database.session.execute(
+            database.select(database.func.coalesce(database.func.sum(StockLedgerEntry.stock_value_difference), 0)).where(
+                StockLedgerEntry.company == "cacao",
+                StockLedgerEntry.item_code == "IT-1878",
+                StockLedgerEntry.warehouse == "WH-1878",
+                StockLedgerEntry.batch_id == "LOT-A",
+                StockLedgerEntry.is_cancelled.is_(False),
+            )
+        ).scalar_one()
+        assert Decimal(str(valor)) == Decimal("2")
 
 
 def test_ajustes_concurrentes_del_mismo_lote_se_serializan(tmp_path, monkeypatch):
