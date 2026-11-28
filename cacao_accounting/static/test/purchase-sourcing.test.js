@@ -18,6 +18,7 @@ function loadForm({ offersInsufficient = 'false', radios = [], selected = null }
         `<input type="radio" name="${radio.name}" value="${radio.value}" ` +
         `data-rate="${radio.rate}"` +
         (radio.baseRate === undefined ? '' : ` data-base-rate="${radio.baseRate}"`) +
+        (radio.covers === undefined ? '' : ` data-covers="${radio.covers}"`) +
         `${radio.value === selected ? ' checked' : ''}>`,
     )
     .join('');
@@ -76,6 +77,18 @@ describe('purchase sourcing authorization reason', function () {
     });
 
     assert.strictEqual(document.getElementById('authorization_reason').required, false);
+  });
+
+  it('requires a reason when the selected offer does not cover the requested quantity', function () {
+    const document = loadForm({
+      radios: [
+        { name: 'award_item_ITEM1', value: 'PARTIAL', rate: '100', baseRate: '100', covers: 'false' },
+        { name: 'award_item_ITEM1', value: 'FULL', rate: '300', baseRate: '300', covers: 'true' },
+      ],
+    });
+
+    assert.strictEqual(select(document, 'award_item_ITEM1', 'PARTIAL'), true);
+    assert.strictEqual(select(document, 'award_item_ITEM1', 'FULL'), false);
   });
 
   it('requires a reason for insufficient offers even with the recommended selection', function () {

@@ -1331,6 +1331,7 @@ def compras_comparativo_ofertas(rfq_id: str):
         offer.id: {item.id: offer_line_for_item(offer.id, item, rfq_items) for item in rfq_items} for offer in offers
     }
     base_rates = _rfq_offer_base_rates(registro, offers, rfq_items, offer_lines)
+    coverage = _rfq_offer_coverage(rfq_items, offer_lines)
     award = (
         database.session.execute(
             database.select(PurchaseQuotationAward)
@@ -1349,6 +1350,7 @@ def compras_comparativo_ofertas(rfq_id: str):
         rfq_items=rfq_items,
         offer_lines=offer_lines,
         base_rates=base_rates,
+        coverage=coverage,
         sourcing_config=get_purchase_sourcing_config(),
         is_purchase_manager=is_purchase_manager(current_user.id),
         is_purchase_sourcing_authorizer=is_purchase_sourcing_authorizer(current_user.id),
@@ -1382,6 +1384,24 @@ def _rfq_offer_base_rates(
             except ValueError:
                 base_rates[offer.id][item.id] = line.rate or Decimal("0")
     return base_rates
+
+
+def _rfq_offer_coverage(
+    rfq_items: list[PurchaseQuotationItem],
+    offer_lines: dict[str, dict[str, SupplierQuotationItem | None]],
+) -> dict[str, dict[str, bool]]:
+    """Indica si cada oferta cubre la cantidad solicitada en UOM base."""
+    coverage: dict[str, dict[str, bool]] = {}
+    for offer_id, lines_by_item in offer_lines.items():
+        coverage[offer_id] = {}
+        for item in rfq_items:
+            line = lines_by_item.get(item.id)
+            required = item.qty_in_base_uom if item.qty_in_base_uom is not None else item.qty
+            offered = line.qty_in_base_uom if line is not None and line.qty_in_base_uom is not None else None
+            if line is not None and offered is None:
+                offered = line.qty
+            coverage[offer_id][item.id] = line is not None and Decimal(str(offered or 0)) >= Decimal(str(required or 0))
+    return coverage
 
 
 def _purchase_award_lines(

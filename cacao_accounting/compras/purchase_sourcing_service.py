@@ -289,7 +289,7 @@ def _find_manual_override_items(
     offers: Sequence[SupplierQuotation],
     selections: dict[str, str],
 ) -> set[str]:
-    """Return selected items whose base rate is above the best comparable offer."""
+    """Return selected items whose covered base rate is above the best covered offer."""
     rfq_items = cast(list[PurchaseQuotationItem], items)
     overrides: set[str] = set()
     for item in items:
@@ -302,14 +302,23 @@ def _find_manual_override_items(
             raise PurchaseSourcingError(
                 _("La oferta seleccionada no cubre el artículo %(item_code)s.") % {"item_code": item.item_code}
             )
-        rates = [
-            _award_comparable_rate(rfq, offer, line)
+        covered = [
+            (offer, line)
             for offer in offers
-            if (line := offer_line_for_item(offer.id, item, rfq_items))
+            if (line := offer_line_for_item(offer.id, item, rfq_items)) and _award_line_covers(item, line)
         ]
-        if rates and _award_comparable_rate(rfq, quotation, selected_line) > min(rates):
+        rates = [_award_comparable_rate(rfq, offer, line) for offer, line in covered]
+        selected_covers = _award_line_covers(item, selected_line)
+        if not selected_covers or (rates and _award_comparable_rate(rfq, quotation, selected_line) > min(rates)):
             overrides.add(item.id)
     return overrides
+
+
+def _award_line_covers(item: PurchaseQuotationItem, line: SupplierQuotationItem) -> bool:
+    """Indica si la oferta cubre la cantidad solicitada en UOM base."""
+    required = item.qty_in_base_uom if item.qty_in_base_uom is not None else item.qty
+    offered = line.qty_in_base_uom if line.qty_in_base_uom is not None else line.qty
+    return Decimal(str(offered or 0)) >= Decimal(str(required or 0))
 
 
 def _award_comparable_rate(rfq: PurchaseQuotation, offer: SupplierQuotation, line: SupplierQuotationItem) -> Decimal:

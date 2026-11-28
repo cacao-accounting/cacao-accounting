@@ -51,12 +51,14 @@
       const selected = inputs.find((input) => input.checked);
       if (!selected) return;
       const selectedRate = comparableRateRaw(selected);
-      const hasHigherThanMin = inputs.some((input) => {
+      const covering = inputs.filter((input) => input.dataset.covers !== "false");
+      const selectedCovers = selected.dataset.covers !== "false";
+      const hasHigherThanMin = covering.some((input) => {
         const cmp = compareRates(comparableRateRaw(input), selectedRate);
         return cmp !== null && cmp < 0;
       });
-      // selected > min => alguna otra es menor que selected
-      if (hasHigherThanMin) override = true;
+      // Una oferta parcial o por encima de la mejor que cubre exige motivo.
+      if (!selectedCovers || hasHigherThanMin) override = true;
     });
     const insufficient = form.dataset.offersInsufficient === "true";
     reason.required = insufficient || override;
