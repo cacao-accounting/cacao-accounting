@@ -28627,3 +28627,6 @@ msgstr "Inventory movement duplicated as an independent draft; it does not keep 
 
 msgid "El open item explícito %(open_item_id)s ya no está abierto."
 msgstr "The explicit open item %(open_item_id)s is no longer open."
+
+msgid "El número externo debe comenzar con el prefijo '%(prefix)s'."
+msgstr "The external number must start with the prefix '%(prefix)s'."
