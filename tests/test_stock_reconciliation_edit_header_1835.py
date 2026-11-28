@@ -126,12 +126,74 @@ def test_los_smart_select_inician_con_los_valores_del_borrador(app):
     parser = _ParserFormulario()
     parser.feed(html)
     assert len(parser.config_selects) == len(CAMPOS_CABECERA)
+    etiquetas = {
+        "naming_series": "naming_series_label",
+        "adjustment_account_id": "adjustment_account_label",
+    }
     for campo in CAMPOS_CABECERA:
         config = next((item for item in parser.config_selects if f'name: "{campo}"' in item), None)
         assert config is not None, f"falta el smart_select de {campo}"
         assert f"initialValue: header.{campo}" in config, config
-        assert f"initialLabel: header.{campo}" in config, config
+        assert f"initialLabel: header.{etiquetas.get(campo, campo)}" in config, config
         assert cabecera[campo], f"{campo} no llegó al header renderizado"
+
+
+def test_la_edicion_muestra_codigo_y_nombre_sin_reemplazar_el_id(app):
+    """Cuenta y serie se presentan legibles; el valor enviado sigue siendo el ID."""
+    with app.app_context():
+        entry = _borrador()
+        cuenta_id = entry.adjustment_account_id
+        serie_id = entry.naming_series_id
+        with app.test_request_context(f"/stock-entry/{entry.id}/edit"):
+            html = _render_stock_reconciliation_edit_form(entry, [], [])
+        cabecera = _configuracion_cabecera(html)
+        database.session.rollback()
+
+    assert cabecera["adjustment_account_id"] == cuenta_id
+    assert cabecera["adjustment_account_label"] == "1835 - Cuenta ajuste 1835"
+    assert cuenta_id != cabecera["adjustment_account_label"]
+    assert cabecera["naming_series"] == serie_id
+    assert cabecera["naming_series_label"] == "SERIE-CONCIL-1835 (CONCIL-.####)"
+    assert serie_id != cabecera["naming_series_label"]
+    assert "initialValue: header.adjustment_account_id" in html
+    assert "initialLabel: header.adjustment_account_label" in html
+    assert "initialLabel: header.naming_series_label" in html
+
+
+def test_las_etiquetas_no_exponen_maestros_de_otra_compania(app):
+    """La resolución de etiquetas respeta el alcance de compañía."""
+    from cacao_accounting.database import Entity
+
+    with app.app_context():
+        _sembrar_maestros()
+        database.session.add(
+            Entity(
+                code="otra",
+                name="Otra",
+                company_name="Otra compañía",
+                tax_id="TAX-OTRA-2380",
+                currency="NIO",
+                enabled=True,
+            )
+        )
+        database.session.flush()
+        ajena = Accounts(entity="otra", code="AJENA-2380", name="Cuenta ajena", classification="asset")
+        database.session.add(ajena)
+        database.session.add(
+            NamingSeries(
+                name="SERIE-AJENA-2380",
+                entity_type="stock_entry",
+                company="otra",
+                prefix_template="AJENA-####",
+                is_active=True,
+            )
+        )
+        database.session.flush()
+
+        assert inventory_services._stock_reconciliation_account_label(ajena.id, "cacao") == ""
+        ajena_serie = database.session.execute(database.select(NamingSeries).filter_by(name="SERIE-AJENA-2380")).scalar_one()
+        assert inventory_services._stock_reconciliation_series_label(ajena_serie.id, "cacao") == ""
+        database.session.rollback()
 
 
 def test_la_edicion_expone_las_observaciones_del_borrador(app):
