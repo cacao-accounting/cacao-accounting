@@ -339,8 +339,9 @@ def crear_confirmacion_form():
     party_type = request.args.get("party_type", "customer")  # customer | supplier
     company_id = request.args.get("company_id") or request.form.get("company_id")
 
-    action = "consultar" if request.method == "GET" else "crear"
-    companies = _confirmation_companies(action)
+    # #1777: el formulario crea confirmaciones; la carga de contactos exige la
+    # acción de creación contable, no solo consulta o solicitud.
+    companies = _confirmation_companies("crear")
     if party_id:
         companies = _party_allowed_companies(party_id, companies)
         if not companies:
