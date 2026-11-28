@@ -3050,6 +3050,9 @@ def _create_stock_movement(
 
     if not warehouse:
         raise PostingError(_ERROR_INVENTARIO_REQUIERE_ALMACEN)
+    # #2373: las salidas que reducen el valor del lote comparten el lock de
+    # valor por lote con los ajustes de qty=0.
+    batch_id, batch_available = _batch_value_guard(document, line, warehouse, qty_change, _skip_layer_consumption)
     try:
         validate_batch_serial(
             line,
@@ -3099,6 +3102,7 @@ def _create_stock_movement(
             line._consumed_layers = consumed_layers
     if qty_change < 0 and consumed_layers is None:
         consumed_layers = getattr(line, "_consumed_layers", None)
+    _validate_batch_outflow_reduction(batch_id, batch_available, value_change)
     update_serial_state(line, outgoing=qty_change < 0, warehouse=warehouse)
     qty_after, stock_value_after = _upsert_stock_bin(
         company=document.company,
@@ -3499,6 +3503,59 @@ def _should_skip_non_stock_line(line: Any) -> bool:
     return bool(item and (item.item_type == "service" or not item.is_stock_item))
 
 
+def _lock_stock_batch_value(document: Any, line: Any, warehouse: str | None) -> tuple[str | None, Decimal | None]:
+    """Serializa el valor del lote y devuelve el saldo disponible (#2373/#1878)."""
+    batch_id = str(getattr(line, "batch_id", "") or "").strip() or None
+    if not batch_id or not warehouse:
+        return None, None
+    from cacao_accounting.default_scope import lock_default_scope
+    from cacao_accounting.ledger_queries import exclude_cancelled_stock_entries
+
+    lock_default_scope("stock_batch_value", document.company, line.item_code, warehouse, batch_id)
+    available = _decimal_value(
+        database.session.execute(
+            exclude_cancelled_stock_entries(
+                select(func.coalesce(func.sum(StockLedgerEntry.stock_value_difference), 0)).where(
+                    StockLedgerEntry.company == document.company,
+                    StockLedgerEntry.item_code == line.item_code,
+                    StockLedgerEntry.warehouse == warehouse,
+                    StockLedgerEntry.batch_id == batch_id,
+                )
+            )
+        ).scalar_one()
+    )
+    return batch_id, available
+
+
+def _validate_stock_batch_reduction(batch_id: str | None, available: Decimal | None, reduction: Decimal) -> None:
+    """Rechaza una reducción de valor que dejaría el lote por debajo de cero."""
+    if not batch_id or available is None or reduction <= 0:
+        return
+    if reduction > available:
+        raise PostingError(
+            _(
+                "El ajuste de valor no puede reducir el valor del lote %(batch)s por debajo de cero "
+                "(valor disponible %(available)s, ajuste %(amount)s)."
+            )
+            % {"batch": batch_id, "available": available, "amount": reduction}
+        )
+
+
+def _batch_value_guard(
+    document: Any, line: Any, warehouse: str | None, qty_change: Decimal, skip_layer_consumption: bool
+) -> tuple[str | None, Decimal | None]:
+    """Bloquea y lee el valor del lote solo cuando la salida consume capas."""
+    if qty_change >= 0 or skip_layer_consumption:
+        return None, None
+    return _lock_stock_batch_value(document, line, warehouse)
+
+
+def _validate_batch_outflow_reduction(batch_id: str | None, available: Decimal | None, value_change: Decimal) -> None:
+    """Valida la reducción de valor de una salida de lote, si la hubo."""
+    if value_change < 0:
+        _validate_stock_batch_reduction(batch_id, available, -value_change)
+
+
 def _consume_outflow_stock_valuation(
     document: Any,
     line: Any,
@@ -3507,6 +3564,7 @@ def _consume_outflow_stock_valuation(
 ) -> tuple[Decimal, Decimal, str | None, list[dict[str, Any]]]:
     """Calculate valuation cost and rate for stock outflows using valuation layers."""
     item = _stock_item_for(line)
+    batch_id, batch_available = _lock_stock_batch_value(document, line, source_warehouse)
     fallback_rate = _decimal_value(getattr(line, "valuation_rate", None) or getattr(line, "basic_rate", None))
     if fallback_rate <= 0 and qty > 0:
         fallback_rate = _decimal_value(getattr(line, "amount", None)) / qty
@@ -3536,6 +3594,7 @@ def _consume_outflow_stock_valuation(
             raise PostingError(_("La salida de inventario requiere un valor funcional mayor que cero."))
         source_layer_id = None
         consumed_layers = []
+    _validate_stock_batch_reduction(batch_id, batch_available, cost_amount)
     line._inventory_cost_amount = cost_amount
     line._consumed_layers = consumed_layers
     return cost_amount, cost_rate, source_layer_id, consumed_layers
@@ -3577,33 +3636,10 @@ def _movement_outflow_issue(document: StockEntry, line: Any, qty: Decimal) -> li
         fallback_rate = _decimal_value(line.valuation_rate or line.basic_rate)
         batch_id = str(getattr(line, "batch_id", "") or "").strip() or None
         if batch_id:
-            from cacao_accounting.default_scope import lock_default_scope
-            from cacao_accounting.ledger_queries import exclude_cancelled_stock_entries
-
-            # #1878: serializa la capacidad del lote antes de leer el saldo,
-            # para que dos ajustes concurrentes no aprueben contra el mismo
-            # valor disponible.
-            lock_default_scope("stock_batch_value", document.company, line.item_code, source_warehouse, batch_id)
-            batch_value = _decimal_value(
-                database.session.execute(
-                    exclude_cancelled_stock_entries(
-                        select(func.coalesce(func.sum(StockLedgerEntry.stock_value_difference), 0)).where(
-                            StockLedgerEntry.company == document.company,
-                            StockLedgerEntry.item_code == line.item_code,
-                            StockLedgerEntry.warehouse == source_warehouse,
-                            StockLedgerEntry.batch_id == batch_id,
-                        )
-                    )
-                ).scalar_one()
-            )
-            if value > batch_value:
-                raise PostingError(
-                    _(
-                        "El ajuste de valor no puede reducir el valor del lote %(batch)s por debajo de cero "
-                        "(valor disponible %(available)s, ajuste %(amount)s)."
-                    )
-                    % {"batch": batch_id, "available": batch_value, "amount": value}
-                )
+            # #1878/#2373: serializa la capacidad del lote antes de leer el
+            # saldo, igual que las salidas con cantidad.
+            batch_id, batch_value = _lock_stock_batch_value(document, line, source_warehouse)
+            _validate_stock_batch_reduction(batch_id, batch_value, value)
         # El GL consume el costo funcional ya convertido, no el importe
         # transaccional de la l??nea (#1879).
         line._inventory_cost_amount = value
