@@ -782,6 +782,32 @@ describe('transaction-form', function () {
     assert.strictEqual(warnings.length, 1);
   });
 
+  it('ignores an old import validation response after rows change', async function () {
+    const oldRequest = deferred();
+    globalThis.fetch = () => oldRequest.promise;
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+
+    component.init();
+    component.importModal.doctype = 'purchase_invoice';
+    component.importModal.schema = { columns: [{ key: 'item_code', label: 'Artículo' }] };
+    component.importModal.parsedRows = [{ item_code: 'OLD' }];
+    const pending = component.validateImport();
+
+    component.importModal.pastedText = 'Artículo\nNEW';
+    component.onPasteAreaInput();
+    oldRequest.resolve({ ok: true, json: () => Promise.resolve({ valid: true, rows: [{ item_code: 'OLD' }] }) });
+    await pending;
+
+    assert.strictEqual(component.importModal.isValidated, false);
+    assert.deepStrictEqual(component.importModal.parsedRows, [{ item_code: 'NEW' }]);
+  });
+
   it('does not apply an old sales catalog price after pricing context changes', async function () {
     const oldRequest = deferred();
     const newRequest = deferred();
