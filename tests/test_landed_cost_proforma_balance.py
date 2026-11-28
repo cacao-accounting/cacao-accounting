@@ -12,7 +12,10 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from cacao_accounting.accounting_engine.document_builders import _build_import_landed_cost_context
+from cacao_accounting.accounting_engine.document_builders import (
+    CalculationContextBuilderError,
+    _build_import_landed_cost_context,
+)
 from cacao_accounting.accounting_engine.orchestrator.event_orchestrator import BusinessEventOrchestrator
 from cacao_accounting.accounting_engine.orchestrator.mapper import AccountingMapper
 from cacao_accounting.contabilidad.posting_service import PostingError, post_import_landed_cost
@@ -20,6 +23,7 @@ from cacao_accounting.internal_control_service import audit_actor
 from cacao_accounting.database import (
     Accounts,
     CompanyDefaultAccount,
+    Entity,
     GLEntry,
     ImportLandedCost,
     ImportLandedCostCharge,
@@ -27,6 +31,7 @@ from cacao_accounting.database import (
     Item,
     LandedCostAllocation,
     PurchaseInvoice,
+    StockLedgerEntry,
     UOM,
     User,
     Warehouse,
@@ -35,7 +40,9 @@ from cacao_accounting.database import (
 )
 
 
-def _crear_escenario(env, *, con_cuenta_inventario: bool, con_redondeo: bool = False) -> dict[str, str]:
+def _crear_escenario(
+    env, *, con_cuenta_inventario: bool, con_redondeo: bool = False, con_puente: bool = True
+) -> dict[str, str]:
     """Crea un costo importado real con o sin cuenta de inventario por bodega."""
     sufijo = uuid4().hex[:6]
     with env.app.app_context():
@@ -82,7 +89,7 @@ def _crear_escenario(env, *, con_cuenta_inventario: bool, con_redondeo: bool = F
         if defaults is None:
             defaults = CompanyDefaultAccount(company="cacao")
             database.session.add(defaults)
-        defaults.bridge_account_id = puente.id
+        defaults.bridge_account_id = puente.id if con_puente else None
         if con_redondeo:
             defaults.default_rounding_account_id = redondeo.id
         factura = PurchaseInvoice(
@@ -191,3 +198,91 @@ def test_landed_cost_sin_cuenta_inventario_rechaza_posting_sin_evidencia(entorno
         assert entradas == []
         assert asignaciones == []
         assert landed.docstatus == 1
+
+
+def _sin_evidencia_landed(ids: dict[str, str]) -> tuple[list, list, list]:
+    """Devuelve GL, Stock Ledger y asignaciones del costo importado."""
+    entradas = (
+        database.session.execute(select(GLEntry).filter_by(voucher_type="import_landed_cost", voucher_id=ids["landed_id"]))
+        .scalars()
+        .all()
+    )
+    movimientos = (
+        database.session.execute(
+            select(StockLedgerEntry).filter_by(voucher_type="import_landed_cost", voucher_id=ids["landed_id"])
+        )
+        .scalars()
+        .all()
+    )
+    asignaciones = (
+        database.session.execute(
+            select(LandedCostAllocation).filter_by(document_type="import_landed_cost", document_id=ids["landed_id"])
+        )
+        .scalars()
+        .all()
+    )
+    return list(entradas), list(movimientos), list(asignaciones)
+
+
+def test_landed_cost_sin_cuenta_puente_rechaza_aunque_haya_redondeo(entorno_contable_aislado):
+    """La cuenta de redondeo no puede absorber los cargos de una puente ausente."""
+    env = entorno_contable_aislado
+    ids = _crear_escenario(env, con_cuenta_inventario=True, con_redondeo=True, con_puente=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_id"])
+        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        assert defaults.bridge_account_id is None
+        assert defaults.default_rounding_account_id == ids["redondeo_id"]
+        with pytest.raises(CalculationContextBuilderError, match="cuenta puente"):
+            _build_import_landed_cost_context(landed)
+
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(str(admin.id), "Prueba de costo importado sin puente"):
+            with pytest.raises(PostingError, match="cuenta puente"):
+                post_import_landed_cost(landed)
+
+        entradas, movimientos, asignaciones = _sin_evidencia_landed(ids)
+        assert entradas == []
+        assert movimientos == []
+        assert asignaciones == []
+        assert landed.docstatus == 1
+
+
+def test_landed_cost_rechaza_puente_de_otra_compania(entorno_contable_aislado):
+    """Una cuenta puente de otra entidad no puede usarse como contrapartida."""
+    env = entorno_contable_aislado
+    ids = _crear_escenario(env, con_cuenta_inventario=True, con_puente=False)
+    sufijo = uuid4().hex[:6]
+    with env.app.app_context():
+        database.session.add(
+            Entity(
+                code=f"OT{sufijo[:4]}",
+                name="Otra",
+                company_name=f"Compañía Otra {sufijo}",
+                tax_id=f"TAX-{sufijo}",
+                currency="NIO",
+                enabled=True,
+            )
+        )
+        database.session.flush()
+        ajena = Accounts(
+            entity=f"OT{sufijo[:4]}",
+            code=f"PUA{sufijo}",
+            name="Puente ajena",
+            classification="liability",
+            account_type="payable",
+        )
+        database.session.add(ajena)
+        database.session.flush()
+        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.bridge_account_id = ajena.id
+        database.session.commit()
+
+        landed = database.session.get(ImportLandedCost, ids["landed_id"])
+        with pytest.raises(CalculationContextBuilderError, match="cuenta puente"):
+            _build_import_landed_cost_context(landed)
+
+        entradas, movimientos, asignaciones = _sin_evidencia_landed(ids)
+        assert entradas == []
+        assert movimientos == []
+        assert asignaciones == []
