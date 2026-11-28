@@ -111,6 +111,53 @@ def test_lector_reporta_columna_sin_encabezado_con_datos():
     assert result[0]["account"] == "1101"
 
 
+def test_lector_acota_filas_fisicas_dispersas():
+    """Una celda lejana no obliga a recorrer miles de huecos (#2385)."""
+    rows = [_HEADERS] + [["", "", "", ""] for _ in range(6000)] + [["1101", "Tarde", "1", "0"]]
+
+    worksheet, result, errors = _read(rows)
+
+    assert result == []
+    assert any("recursos de importación" in error["message"] for error in errors)
+    assert worksheet.consumed <= 5002
+
+
+def test_lector_conserva_huecos_moderados():
+    """Los huecos razonables no rechazan una hoja legítima."""
+    rows = [_HEADERS, ["1101", "Caja", "1", "0"]] + [["", "", "", ""] for _ in range(20)] + [["1102", "Banco", "0", "1"]]
+
+    worksheet, result, errors = _read(rows)
+
+    assert not errors
+    assert [row["account"] for row in result] == ["1101", "1102"]
+    assert worksheet.consumed == 23
+
+
+def test_endpoint_rechaza_fila_dispersa_lejana(authenticated_client):
+    """Un XLSX con una celda al final de la hoja se rechaza sin materializarlo."""
+    workbook = openpyxl.Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Lines"
+    worksheet.append(_HEADERS)
+    worksheet.cell(row=20_000, column=1, value="1101")
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+
+    client = authenticated_client("admin")
+    response = client.post(
+        "/api/line-import/parse-xlsx",
+        data={"doctype": "journal_entry", "file": (io.BytesIO(buffer.getvalue()), "dispersa.xlsx")},
+        content_type="multipart/form-data",
+    )
+
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert payload["valid"] is False
+    assert payload["rows"] == []
+    assert any("recursos de importación" in error["message"] for error in payload["errors"])
+
+
 def test_endpoint_limita_filas_reales(authenticated_client):
     """La ruta devuelve 500 filas y error de límite sin materializar el resto."""
     workbook = openpyxl.Workbook()
