@@ -167,6 +167,38 @@ def test_top_customers_keeps_same_name_parties_separate(dashboard_aggregation_ap
     assert all(row["name"] == "Acme SA" for row in rows)
 
 
+def test_top_customers_discriminates_id_from_legacy_name(dashboard_aggregation_app):
+    """#1619: un nombre legacy igual a un ID moderno no se fusiona con ese tercero."""
+    app, company, first_customer_id, _second_customer_id = dashboard_aggregation_app
+    suffix = uuid4().hex[:8]
+
+    with app.app_context():
+        database.session.add(
+            SalesInvoice(
+                company=company,
+                posting_date=date(2026, 5, 17),
+                document_no=f"LEGACY-{suffix}",
+                docstatus=1,
+                customer_id=None,
+                customer_name=first_customer_id,
+                transaction_currency="NIO",
+                base_currency="NIO",
+                exchange_rate=Decimal("1"),
+                grand_total=Decimal("50"),
+                total=Decimal("50"),
+                outstanding_amount=Decimal("50"),
+            )
+        )
+        database.session.commit()
+        rows = _top_customers(company, None, None, "NIO")
+
+    assert len(rows) == 3
+    assert sorted(Decimal(row["total"]) for row in rows) == [Decimal("50"), Decimal("50"), Decimal("100")]
+    legacy = [row for row in rows if row["customer_id"] is None]
+    assert len(legacy) == 1
+    assert legacy[0]["name"] == first_customer_id
+
+
 def test_inventory_stocked_items_counts_distinct_item_codes(dashboard_aggregation_app):
     """An item stocked in two warehouses counts once in the items-with-stock KPI."""
     app, company, _first_customer_id, _second_customer_id = dashboard_aggregation_app

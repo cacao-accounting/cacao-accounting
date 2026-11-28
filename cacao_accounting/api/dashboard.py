@@ -10,7 +10,7 @@ from typing import Any
 
 from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
-from sqlalchemy import case, extract, func, or_
+from sqlalchemy import case, extract, func, literal, or_
 
 from cacao_accounting.auth.permisos import Permisos
 from cacao_accounting.database import (
@@ -843,6 +843,13 @@ def _top_customers(
     currency: str,
 ) -> list[dict[str, Any]]:
     """Devuelve mejores clientes por ventas."""
+    # #1619: un ID de tercero y un nombre legacy viven en dominios distintos.
+    # El prefijo evita que una factura sin customer_id cuyo nombre coincide con
+    # el ID de otra factura moderna se fusione en la misma fila.
+    customer_identity = case(
+        (SalesInvoice.customer_id.is_not(None), literal("id:") + SalesInvoice.customer_id),
+        else_=literal("name:") + func.coalesce(SalesInvoice.customer_name, ""),
+    )
     query = (
         _document_query(SalesInvoice, company, start_date, end_date)
         .filter_by(docstatus=1)
@@ -851,10 +858,10 @@ def _top_customers(
             func.max(SalesInvoice.customer_name).label("customer_name"),
             func.sum(_signed_document_expression(SalesInvoice)).label("total"),
         )
-        .group_by(func.coalesce(SalesInvoice.customer_id, SalesInvoice.customer_name))
+        .group_by(customer_identity)
         .order_by(
             func.sum(_signed_document_expression(SalesInvoice)).desc(),
-            func.coalesce(SalesInvoice.customer_id, SalesInvoice.customer_name).asc(),
+            customer_identity.asc(),
         )
         .limit(5)
     )
