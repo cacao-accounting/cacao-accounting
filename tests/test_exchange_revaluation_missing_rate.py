@@ -16,6 +16,7 @@ totales convertidos correctos.
 from __future__ import annotations
 
 import calendar
+import hashlib
 import os
 from datetime import date
 from decimal import Decimal
@@ -92,46 +93,36 @@ def business_app(tmp_path):
         database.engine.dispose()
 
 
-def _mes_de_cierre_libre() -> tuple[int, int]:
-    """Elige un mes de cierre sin tasas que contamine el escenario multi-moneda.
+def _mes_de_cierre_libre(seed: str) -> tuple[int, int]:
+    """Elige un cierre determinista y aísla las tasas del escenario.
 
-    El par EUR<->NIO debe carecer de tasas en cualquier fecha previa al cierre
-    (el servicio recurre a la tasa más próxima) y ninguno de los pares usados
-    puede tener una tasa exactamente en la fecha de cierre (evita colisiones en
-    bases compartidas cuando se valida contra un motor externo).
+    El escenario se siembra en un año lejano derivado de la compañía y elimina
+    las tasas EUR<->NIO que el servicio podría usar como respaldo, de modo que
+    no dependa del contenido global de ``ExchangeRate`` en bases compartidas.
     """
-    filas = database.session.execute(
-        database.select(ExchangeRate.origin, ExchangeRate.destination, ExchangeRate.date).where(
-            ExchangeRate.origin.in_(["USD", "EUR", "NIO"]), ExchangeRate.destination.in_(["USD", "EUR", "NIO"])
+    digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()
+    anio = 3000 + int(digest[:6], 16) % 700
+    cierre = date(anio, 12, 31)
+    database.session.execute(
+        database.delete(ExchangeRate).where(
+            database.or_(
+                database.and_(ExchangeRate.origin == "EUR", ExchangeRate.destination == "NIO"),
+                database.and_(ExchangeRate.origin == "NIO", ExchangeRate.destination == "EUR"),
+                database.and_(
+                    ExchangeRate.origin == "USD",
+                    ExchangeRate.destination == "EUR",
+                    ExchangeRate.date == cierre,
+                ),
+                database.and_(
+                    ExchangeRate.origin == "EUR",
+                    ExchangeRate.destination == "USD",
+                    ExchangeRate.date == cierre,
+                ),
+            )
         )
-    ).all()
-    eur_nio = [f for f in filas if frozenset((f.origin, f.destination)) == frozenset(("EUR", "NIO"))]
-    min_eur_nio = min((f.date for f in eur_nio), default=None)
-
-    def _valido(cierre: date) -> bool:
-        for origen, destino, tasa_fecha in filas:
-            par = frozenset((origen, destino))
-            if par == frozenset(("EUR", "NIO")) and tasa_fecha <= cierre:
-                return False
-            if par in {frozenset(("USD", "EUR")), frozenset(("EUR", "NIO"))} and tasa_fecha == cierre:
-                return False
-        return True
-
-    rangos = []
-    if min_eur_nio:
-        rangos.append(range(1990, min_eur_nio.year + 1))
-    rangos.append(range(2001, 2031))
-    rangos.append(range(2031, 2201))
-
-    for anios in rangos:
-        for anio in anios:
-            for mes in range(1, 13):
-                cierre = date(anio, mes, calendar.monthrange(anio, mes)[1])
-                if min_eur_nio and cierre >= min_eur_nio:
-                    continue
-                if _valido(cierre):
-                    return anio, mes
-    raise AssertionError("No hay mes libre para sembrar el escenario de tasas.")
+    )
+    database.session.flush()
+    return anio, 12
 
 
 def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) -> tuple[str, str, str, str, str]:
@@ -143,7 +134,7 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
     libro resumen NIO queda sin asientos y los totales de la corrida deban
     convertirse con la tasa de cierre EUR->NIO.
     """
-    anio, mes = _mes_de_cierre_libre()
+    anio, mes = _mes_de_cierre_libre(company)
     inicio = date(anio, mes, 1)
     cierre = date(anio, mes, calendar.monthrange(anio, mes)[1])
     _obtener_o_crear_moneda("NIO", "Córdoba", 2, True, True)
@@ -423,6 +414,34 @@ def _create_split_month_close(company: str, first_period_id: str) -> tuple[str, 
     database.session.add(close_run)
     database.session.commit()
     return str(close_run.id), str(second_period.id), month_end
+
+
+def test_escenario_de_mes_dividido_es_determinista(business_app):
+    """#2395: una tasa EUR-NIO antigua no agota los meses disponibles."""
+    company = f"R{uuid4().hex[:9]}"
+    with business_app.app_context():
+        _obtener_o_crear_moneda("NIO", "Córdoba", 2, True, True)
+        _obtener_o_crear_moneda("EUR", "Euro", 2, True, False)
+        database.session.add(ExchangeRate(origin="EUR", destination="NIO", rate=Decimal("1"), date=date(1980, 1, 1)))
+        database.session.commit()
+
+        anio, mes = _mes_de_cierre_libre(company)
+
+        assert anio >= 3000
+        assert mes == 12
+        restantes = (
+            database.session.execute(
+                database.select(ExchangeRate).where(
+                    database.or_(
+                        database.and_(ExchangeRate.origin == "EUR", ExchangeRate.destination == "NIO"),
+                        database.and_(ExchangeRate.origin == "NIO", ExchangeRate.destination == "EUR"),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert restantes == []
 
 
 def test_ruta_de_cierre_revaloriza_el_periodo_exacto_en_mes_dividido(request):
