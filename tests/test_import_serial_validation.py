@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -16,7 +15,6 @@ from cacao_accounting.database import CompanyParty, Item, ItemUOMConversion, Par
 from cacao_accounting.imports.adapters.transaction_documents import (
     DeliveryNoteAdapter,
     PurchaseReceiptAdapter,
-    TransactionDocumentAdapter,
 )
 from cacao_accounting.inventario.service import validate_batch_serial_draft
 
@@ -163,21 +161,22 @@ def test_recepcion_rechaza_serial_entregado_sin_devolucion(entorno_contable_aisl
         assert any("solo puede cambiar de bodega" in error for error in errores)
 
 
-def test_importacion_permite_transferencia_de_serial_disponible(entorno_contable_aislado):
-    """La prevalidación respeta allow_transfer igual que el posting."""
+def test_recepcion_rechaza_serial_existente_sin_transferencia(entorno_contable_aislado):
+    """La recepción productiva no habilita transferencias de importación."""
     app = entorno_contable_aislado.app
     with app.app_context():
         item_code = _item_serializado()
         serie = f"SERIE-{uuid4().hex[:8]}"
         database.session.add(SerialNumber(item_code=item_code, serial_no=serie, serial_status="available", warehouse="BOD01"))
         database.session.commit()
-        config = replace(DeliveryNoteAdapter().config, serial_outgoing=False, serial_allow_transfer=True)
-        adapter = TransactionDocumentAdapter(config)
-        _habilitar_cliente()
+        adapter = PurchaseReceiptAdapter()
+        assert adapter.config.serial_allow_transfer is False
+        fila = _fila(item_code, "1", serie)
+        fila["tercero"] = "PRV001"
 
-        errores = adapter.validate_document([_fila(item_code, "1", serie)], {"company_id": "cacao"})
+        errores = adapter.validate_document([fila], {"company_id": "cacao"})
 
-        assert not any("serial" in error.lower() for error in errores)
+        assert any("transferencia" in error.lower() for error in errores)
 
 
 def test_importacion_convierte_uom_antes_de_validar_serial(entorno_contable_aislado):
