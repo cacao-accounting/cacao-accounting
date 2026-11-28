@@ -488,7 +488,7 @@ class ApprovalEngine:
             database.session.execute(select(RolesUser.role_id).filter_by(user_id=user_id, active=True)).scalars().all()
         )
         if not role_ids:
-            return []
+            return ApprovalEngine._get_any_user_rules(company_id, document_type)
 
         rules = list(
             database.session.execute(
@@ -505,7 +505,26 @@ class ApprovalEngine:
             .scalars()
             .all()
         )
-        return rules
+        return rules or ApprovalEngine._get_any_user_rules(company_id, document_type)
+
+    @staticmethod
+    def _get_any_user_rules(company_id: str, document_type: str) -> list[ApprovalMatrix]:
+        """Reglas 'Cualquiera': sin usuario ni rol, elegibles para cualquier aprobador."""
+        return list(
+            database.session.execute(
+                select(ApprovalMatrix)
+                .filter(
+                    ApprovalMatrix.company_id == company_id,
+                    ApprovalMatrix.document_type == document_type,
+                    ApprovalMatrix.user_id.is_(None),
+                    ApprovalMatrix.role_id.is_(None),
+                    ApprovalMatrix.enabled,
+                )
+                .order_by(ApprovalMatrix.approval_level.desc(), ApprovalMatrix.min_amount.desc(), ApprovalMatrix.id)
+            )
+            .scalars()
+            .all()
+        )
 
     @classmethod
     def can_approve(cls, document: Any, user: Any, req: ApprovalRequest | None = None) -> bool:
