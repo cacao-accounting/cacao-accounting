@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping, Set
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from cacao_accounting.accounting_engine.common.context import TaxRuleContext
 from cacao_accounting.accounting_engine.common.fiscal import SUPPORTED_TAX_CALCULATION_METHODS, unique_concepts
@@ -66,6 +66,8 @@ def build_tax_rule_contexts(
     currency: str | None,
     at_date: date | None = None,
     recognition_event: str | None = None,
+    country: str | None = None,
+    filter_country: bool = False,
 ) -> list[TaxRuleContext]:
     """Convierte reglas persistidas en `TaxRuleContext` consumible por el motor."""
     query = select(TaxRule).where(TaxRule.is_active.is_(True))
@@ -79,6 +81,8 @@ def build_tax_rule_contexts(
     if at_date:
         query = query.where(or_(TaxRule.valid_from.is_(None), TaxRule.valid_from <= at_date))
         query = query.where(or_(TaxRule.valid_to.is_(None), TaxRule.valid_to >= at_date))
+    if filter_country:
+        query = query.where(or_(TaxRule.country.is_(None), func.upper(TaxRule.country) == (country or "").upper()))
     rules = database.session.execute(query.order_by(TaxRule.sequence, TaxRule.name)).scalars().all()
     return [_to_context(rule) for rule in rules]
 
