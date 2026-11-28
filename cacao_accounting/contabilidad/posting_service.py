@@ -3728,6 +3728,45 @@ def _document_items(document: Any) -> list[Any]:
     raise PostingError(_("El documento no contiene lineas de inventario compatibles."))
 
 
+def _return_source_serials(document: Any) -> dict[str, set[str]]:
+    """Devuelve los seriales que pertenecen al documento origen de una devolución."""
+    if isinstance(document, DeliveryNote):
+        source = _delivery_return_source(document)
+        source_lines = database.session.execute(select(DeliveryNoteItem).filter_by(delivery_note_id=source.id)).scalars()
+    elif _is_purchase_receipt(document):
+        source = _purchase_return_source(document)
+        source_lines = database.session.execute(
+            select(PurchaseReceiptItem).filter_by(purchase_receipt_id=source.id, is_superseded=False)
+        ).scalars()
+    else:
+        return {}
+    serials: dict[str, set[str]] = {}
+    for line in source_lines:
+        raw = str(getattr(line, "serial_no", None) or "").strip()
+        if not raw:
+            continue
+        serials.setdefault(str(line.item_code), set()).update(raw.replace(",", " ").split())
+    return serials
+
+
+def _validate_return_serial_source(document: Any, items: list[Any]) -> None:
+    """Impide devolver un serial que no salió del documento origen."""
+    if not getattr(document, "is_return", False):
+        return
+    source_serials = _return_source_serials(document)
+    if not source_serials:
+        return
+    for line in items:
+        serial_no = str(getattr(line, "serial_no", None) or "").strip()
+        if not serial_no:
+            continue
+        allowed = source_serials.get(str(line.item_code))
+        if allowed and serial_no not in allowed:
+            raise PostingError(
+                _("El serial %(serial)s no pertenece al documento origen de la devolución.") % {"serial": serial_no}
+            )
+
+
 def _delivery_return_source(document: DeliveryNote) -> DeliveryNote:
     """Load and validate the original delivery for a sales return."""
     source_id = getattr(document, "reversal_of", None)
@@ -4351,6 +4390,8 @@ def _create_stock_ledger_for_document_type(
     items = _document_items(document)
     if not items:
         raise PostingError(_("El documento no contiene lineas de inventario para contabilizar."))
+    if getattr(document, "is_return", False):
+        _validate_return_serial_source(document, items)
     document._inventory_posting_items = items
 
     allocations_by_line_id = _allocation_by_line_id(landed_cost_result)
