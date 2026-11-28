@@ -43,6 +43,7 @@ from cacao_accounting.database import (
     LandedCostAllocation,
     PartyAccount,
     PaymentEntry,
+    PaymentReference,
     PurchaseInvoice,
     PurchaseInvoiceItem,
     PurchaseReceipt,
@@ -1245,6 +1246,27 @@ def _remaining_outstanding_from_ledger(target: Any, as_of_date: date) -> Decimal
     return abs(balance) if is_return else max(balance, Decimal("0"))
 
 
+def _prorate_payment_reference(reference: PaymentReference, factor: Decimal) -> None:
+    """Prorratea los derivados de una referencia recortada al saldo remanente.
+
+    #2392: descuentos, diferencias y snapshots base/FX se calcularon para el
+    importe solicitado original; al aplicar un importe menor deben representar
+    ese mismo importe sin duplicar descuentos ni diferencias.
+    """
+    for field in ("discount_amount", "gain_loss_amount", "difference_amount", "base_allocated_amount", "base_payment_amount"):
+        current = getattr(reference, field)
+        if current is not None:
+            setattr(reference, field, (_decimal_value(current) * factor).quantize(Decimal("0.0001")))
+    if reference.base_allocated_amount is not None and reference.base_payment_amount is not None:
+        non_cash_base = (
+            (_decimal_value(reference.discount_amount) + _decimal_value(reference.gain_loss_amount))
+            * _decimal_value(reference.exchange_rate)
+        ).quantize(Decimal("0.0001"))
+        reference.fx_difference_amount = (
+            _decimal_value(reference.base_allocated_amount) - non_cash_base - _decimal_value(reference.base_payment_amount)
+        ).quantize(Decimal("0.0001"))
+
+
 def _cap_payment_references_to_outstanding(document: PaymentEntry) -> None:
     """Limita cada referencia al saldo vigente del documento destino (#1140).
 
@@ -1278,10 +1300,12 @@ def _cap_payment_references_to_outstanding(document: PaymentEntry) -> None:
         effective = min(requested, remaining)
         if effective == requested:
             continue
+        factor = effective / requested if requested else Decimal("0")
+        _prorate_payment_reference(reference, factor)
         reference.allocated_amount = effective
         payment_amount = _decimal_value(reference.payment_amount)
-        if requested and payment_amount:
-            reference.payment_amount = (payment_amount * effective / requested).quantize(Decimal("0.0001"))
+        if payment_amount:
+            reference.payment_amount = (payment_amount * factor).quantize(Decimal("0.0001"))
     database.session.flush()
 
 
