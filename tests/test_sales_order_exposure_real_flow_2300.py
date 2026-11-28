@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -35,6 +36,14 @@ from cacao_accounting.internal_control_service import audit_actor
 from cacao_accounting.ventas.services import _approved_customer_order_exposure
 
 FECHA = date(2026, 5, 15)
+
+# #2362: en modo escritorio el motor de aprobaciones no crea ApprovalRequest,
+# así que el flujo aprobado es exclusivo de Cloud. El job full no define la
+# variable y conserva la cobertura de aprobación, posting y exposición.
+pytestmark = pytest.mark.skipif(
+    os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"},
+    reason="El flujo de aprobación por ApprovalEngine es una función de Cloud.",
+)
 
 
 @pytest.fixture
