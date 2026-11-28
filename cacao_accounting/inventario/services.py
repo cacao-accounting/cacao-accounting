@@ -30,6 +30,7 @@ from cacao_accounting.database import (
     Entity,
     Item,
     ItemCategory,
+    NamingSeries,
     Project,
     PurchaseReceipt,
     StockBin,
@@ -41,6 +42,8 @@ from cacao_accounting.database import (
     WarehouseCompanyAccount,
     database,
 )
+
+from cacao_accounting.contabilidad.default_accounts import account_label
 
 from cacao_accounting.database.helpers import get_active_naming_series
 
@@ -1578,6 +1581,26 @@ def _render_stock_entry_edit_form(
     )
 
 
+def _stock_reconciliation_account_label(account_id: str | None, company: str) -> str:
+    """Etiqueta visible de la cuenta de diferencia dentro de la compañía."""
+    if not account_id:
+        return ""
+    account = database.session.get(Accounts, account_id)
+    if account is None or account.entity != company:
+        return ""
+    return account_label(account)
+
+
+def _stock_reconciliation_series_label(series_id: str | None, company: str) -> str:
+    """Etiqueta visible de la serie de numeración dentro de la compañía."""
+    if not series_id:
+        return ""
+    series = database.session.get(NamingSeries, series_id)
+    if series is None or series.company not in (None, company):
+        return ""
+    return f"{series.name} ({series.prefix_template})"
+
+
 def _render_stock_reconciliation_edit_form(
     registro: StockEntry,
     items_disponibles: list,
@@ -1590,19 +1613,27 @@ def _render_stock_reconciliation_edit_form(
     formulario = formulario or FormularioEntradaAlmacen(obj=registro)
     lineas = database.session.execute(database.select(StockEntryItem).filter_by(stock_entry_id=registro.id)).scalars()
     submitted = request.method == "POST"
+    header: dict[str, str] = {
+        "company": request.form.get("company", registro.company or ""),
+        "posting_date": request.form.get("posting_date", str(registro.posting_date or "")),
+        "naming_series": request.form.get("naming_series", registro.naming_series_id or ""),
+        "from_warehouse": request.form.get("from_warehouse", registro.from_warehouse or ""),
+        "to_warehouse": request.form.get("to_warehouse", registro.to_warehouse or ""),
+        "adjustment_account_id": request.form.get("adjustment_account_id", registro.adjustment_account_id or ""),
+        "cost_center_code": request.form.get("cost_center_code", registro.cost_center_code or ""),
+        "unit_code": request.form.get("unit_code", registro.unit_code or ""),
+        "project_code": request.form.get("project_code", registro.project_code or ""),
+        "remarks": request.form.get("remarks", registro.remarks or ""),
+    }
+    # #2380: la edición mostraba el ID interno como etiqueta. El ID sigue
+    # siendo el valor enviado; la etiqueta visible se resuelve con alcance de
+    # compañía y solo para presentación.
+    header["adjustment_account_label"] = _stock_reconciliation_account_label(
+        header["adjustment_account_id"], header["company"]
+    )
+    header["naming_series_label"] = _stock_reconciliation_series_label(header["naming_series"], header["company"])
     reconciliation_config = {
-        "header": {
-            "company": request.form.get("company", registro.company or ""),
-            "posting_date": request.form.get("posting_date", str(registro.posting_date or "")),
-            "naming_series": request.form.get("naming_series", registro.naming_series_id or ""),
-            "from_warehouse": request.form.get("from_warehouse", registro.from_warehouse or ""),
-            "to_warehouse": request.form.get("to_warehouse", registro.to_warehouse or ""),
-            "adjustment_account_id": request.form.get("adjustment_account_id", registro.adjustment_account_id or ""),
-            "cost_center_code": request.form.get("cost_center_code", registro.cost_center_code or ""),
-            "unit_code": request.form.get("unit_code", registro.unit_code or ""),
-            "project_code": request.form.get("project_code", registro.project_code or ""),
-            "remarks": request.form.get("remarks", registro.remarks or ""),
-        },
+        "header": header,
         "lines": (
             _submitted_stock_reconciliation_lines()
             if submitted
