@@ -94,6 +94,55 @@ def test_admin_rechaza_tipo_de_impuesto_desconocido(app, authenticated_client, m
         assert database.session.execute(database.select(Tax).filter_by(name=nombre)).scalar_one_or_none() is None
 
 
+@pytest.mark.parametrize(
+    ("tasa", "mensaje"),
+    (
+        ("abc", "El campo rate debe ser un número válido."),
+        ("Infinity", "El campo rate debe ser un número finito."),
+        ("NaN", "El campo rate debe ser un número finito."),
+    ),
+)
+def test_admin_rechaza_tasa_malformada_sin_persistir(app, authenticated_client, modulo_admin_activo, tasa: str, mensaje: str):
+    """#2387: una tasa inválida responde validación, no 500, y no crea Tax."""
+    nombre = f"Impuesto tasa inválida {uuid4().hex[:8]}"
+    cliente = authenticated_client()
+
+    respuesta = cliente.post(
+        "/settings/taxes",
+        data={
+            "name": nombre,
+            "rate": tasa,
+            "tax_type": "percentage",
+            "applies_to": "both",
+            "is_active": "on",
+        },
+        follow_redirects=True,
+    )
+
+    assert respuesta.status_code == 200
+    assert mensaje in respuesta.get_data(as_text=True)
+    with app.app_context():
+        assert database.session.execute(database.select(Tax).filter_by(name=nombre)).scalar_one_or_none() is None
+
+    # La sesión queda utilizable: la siguiente alta válida se persiste.
+    valido = f"Impuesto posterior {uuid4().hex[:8]}"
+    respuesta_valida = cliente.post(
+        "/settings/taxes",
+        data={
+            "name": valido,
+            "rate": "15",
+            "tax_type": "percentage",
+            "applies_to": "both",
+            "is_active": "on",
+        },
+    )
+    assert respuesta_valida.status_code == 302
+    with app.app_context():
+        impuesto = database.session.execute(database.select(Tax).filter_by(name=valido)).scalar_one()
+        database.session.delete(impuesto)
+        database.session.commit()
+
+
 @pytest.mark.parametrize(("tipo", "tasa"), (("percentage", "15"), ("fixed", "25")))
 def test_admin_persiste_los_tipos_de_impuesto_soportados(app, authenticated_client, modulo_admin_activo, tipo, tasa):
     """Los dos tipos ofrecidos por la interfaz siguen guardándose."""
