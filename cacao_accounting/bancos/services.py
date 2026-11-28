@@ -3768,7 +3768,12 @@ def _apply_payment_cancellation_hooks(payment: PaymentEntry) -> None:
 def _refresh_bank_transaction_reconciliation(transaction: BankTransaction) -> None:
     """Deriva is_reconciled y payment_entry_id de las partidas activas restantes."""
     remaining = database.session.execute(
-        database.select(database.func.coalesce(database.func.sum(ReconciliationItem.allocated_amount), Decimal("0"))).where(
+        database.select(
+            database.func.coalesce(
+                database.func.sum(database.func.coalesce(ReconciliationItem.allocated_amount, ReconciliationItem.amount)),
+                Decimal("0"),
+            )
+        ).where(
             ReconciliationItem.source_type == "bank_transaction",
             ReconciliationItem.source_id == transaction.id,
             ReconciliationItem.status != "cancelled",
