@@ -673,8 +673,9 @@
           return undefined;
         },
 
-        syncLineFromItem(line, keepCustomName) {
+        syncLineFromItem(line, keepCustomName, option = null) {
           const item = this.findItem(line.item_code);
+          this._applyTrackingFlags(line, item, option);
           if (!item) {
             line.allowed_uoms = normalizeAllowedUoms(line.allowed_uoms, line.uom);
             return;
@@ -691,9 +692,19 @@
             line.volume = item.volume;
             line.volume_uom = item.volume_uom || line.volume_uom;
           }
-          line.has_batch = Boolean(item.has_batch || item.has_expiry_date);
-          line.has_serial_no = Boolean(item.has_serial_no);
-          line.has_expiry_date = Boolean(item.has_expiry_date);
+        },
+
+        _applyTrackingFlags(line, item, option) {
+          // #1611: los catálogos de ventas/compras pueden omitir los flags de
+          // trazabilidad. En ese caso vale el flag de la opción seleccionada;
+          // si tampoco existe, se conserva lo que ya tenía la línea (edición).
+          const fallback = option || line || {};
+          const hasBatch = item?.has_batch ?? fallback.has_batch;
+          const hasSerial = item?.has_serial_no ?? fallback.has_serial_no;
+          const hasExpiry = item?.has_expiry_date ?? fallback.has_expiry_date;
+          line.has_batch = Boolean(hasBatch || hasExpiry);
+          line.has_serial_no = Boolean(hasSerial);
+          line.has_expiry_date = Boolean(hasExpiry);
           if (!line.has_batch) {
             line.batch_id = '';
             line.batch_no = '';
@@ -711,14 +722,14 @@
           if (!line.uom && item.default_uom) line.uom = item.default_uom;
         },
 
-        onItemChange(line) {
+        onItemChange(line, option = null) {
           line.batch_id = '';
           line.batch_no = '';
           line.serial_no = '';
           line.has_batch = false;
           line.has_serial_no = false;
           line.has_expiry_date = false;
-          this.syncLineFromItem(line, false);
+          this.syncLineFromItem(line, false, option);
           this.calcAmount(line);
           void this.refreshCatalogPrice(line);
         },
