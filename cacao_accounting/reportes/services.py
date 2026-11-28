@@ -2191,7 +2191,20 @@ def _process_bank_transactions(
     return rows
 
 
-def _compute_running_balance(rows: list[ReportRow], opening_balance: Decimal = Decimal("0")) -> Decimal:
+def _compute_running_balance(
+    rows: list[ReportRow], opening_balance: Decimal | dict[str, Decimal] = Decimal("0")
+) -> Decimal | dict[str, Decimal]:
+    if isinstance(opening_balance, dict):
+        balances = {currency: _decimal_value(value) for currency, value in opening_balance.items()}
+        for row in rows:
+            currency = str(row.values.get("currency") or "")
+            balances[currency] = (
+                balances.get(currency, Decimal("0"))
+                + _decimal_value(row.values["incoming_amount"])
+                - _decimal_value(row.values["outgoing_amount"])
+            )
+            row.values["running_balance"] = balances[currency]
+        return balances
     running_balance = opening_balance
     for row in rows:
         running_balance += _decimal_value(row.values["incoming_amount"]) - _decimal_value(row.values["outgoing_amount"])
@@ -2234,7 +2247,7 @@ def _multicurrency_bank_totals(rows: list[ReportRow], fields: tuple[str, ...]) -
 
 
 def _bank_movement_totals(
-    rows: list[ReportRow], running_balance: Decimal
+    rows: list[ReportRow], running_balance: Decimal | dict[str, Decimal]
 ) -> tuple[dict[str, Decimal] | Decimal, dict[str, Decimal] | Decimal, dict[str, Decimal] | Decimal]:
     """Calcula ingresos, egresos y saldo acumulado del detalle bancario."""
     multi = _multicurrency_bank_totals(rows, ("incoming_amount", "outgoing_amount"))
@@ -2244,8 +2257,8 @@ def _bank_movement_totals(
         return single_incoming, single_outgoing, running_balance
     incoming = multi["incoming_amount"]
     outgoing = multi["outgoing_amount"]
-    for row in rows:
-        row.values["running_balance"] = None
+    if isinstance(running_balance, dict):
+        return incoming, outgoing, running_balance
     return incoming, outgoing, {currency: incoming[currency] - outgoing[currency] for currency in incoming}
 
 
@@ -2303,8 +2316,7 @@ def get_bank_movement_detail(filters: BankingFilters) -> PaginatedReport:
 
     rows = _bank_movement_rows(effective_filters, bank_accounts, party_names)
     opening_balance = _bank_opening_balance(effective_filters, bank_accounts, party_names)
-    initial = opening_balance if isinstance(opening_balance, Decimal) else Decimal("0")
-    running_balance = _compute_running_balance(rows, initial)
+    running_balance = _compute_running_balance(rows, opening_balance)
     total_incoming, total_outgoing, total_running_balance = _bank_movement_totals(rows, running_balance)
 
     return PaginatedReport(
