@@ -16,7 +16,9 @@ from cacao_accounting import create_app
 from cacao_accounting.compras.purchase_sourcing_service import (
     PurchaseSourcingError,
     create_purchase_quotation_award,
+    offer_line_for_item,
 )
+from cacao_accounting.compras.routes import _rfq_offer_coverage
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     Currency,
@@ -160,6 +162,57 @@ def test_oferta_nio_recomendada_no_exige_justificacion(escenario_tarifas):
         linea = database.session.execute(database.select(PurchaseQuotationAwardItem).filter_by(award_id=award.id)).scalar_one()
         assert linea.manual_override is False
         assert linea.override_reason is None
+
+
+def test_oferta_parcial_mas_barata_exige_justificacion(escenario_tarifas):
+    """Una oferta que no cubre la cantidad no es recomendable aunque sea más barata."""
+    application, ids = escenario_tarifas
+    with application.app_context():
+        linea_nio = database.session.execute(
+            database.select(SupplierQuotationItem).filter_by(supplier_quotation_id=ids["NIO-OFFER"])
+        ).scalar_one()
+        linea_nio.qty = Decimal("2")
+        linea_nio.qty_in_base_uom = Decimal("2")
+        database.session.commit()
+        rfq = database.session.get(PurchaseQuotation, ids["rfq"])
+
+        with pytest.raises(PurchaseSourcingError, match="no recomendada"):
+            create_purchase_quotation_award(rfq, {ids["rfq_item"]: ids["NIO-OFFER"]}, "admin")
+
+        award = create_purchase_quotation_award(
+            rfq,
+            {ids["rfq_item"]: ids["NIO-OFFER"]},
+            "admin",
+            "Proveedor parcial autorizado",
+        )
+        database.session.commit()
+        linea = database.session.execute(database.select(PurchaseQuotationAwardItem).filter_by(award_id=award.id)).scalar_one()
+        assert linea.manual_override is True
+
+
+def test_comparativo_expone_cobertura_por_oferta(escenario_tarifas):
+    """El formulario recibe la cobertura que usa la comparación del servidor."""
+    application, ids = escenario_tarifas
+    with application.app_context():
+        linea_nio = database.session.execute(
+            database.select(SupplierQuotationItem).filter_by(supplier_quotation_id=ids["NIO-OFFER"])
+        ).scalar_one()
+        linea_nio.qty = Decimal("2")
+        linea_nio.qty_in_base_uom = Decimal("2")
+        database.session.commit()
+        rfq_items = list(
+            database.session.execute(
+                database.select(PurchaseQuotationItem).filter_by(purchase_quotation_id=ids["rfq"])
+            ).scalars()
+        )
+        offers = list(database.session.execute(database.select(SupplierQuotation)).scalars())
+        offer_lines = {
+            offer.id: {item.id: offer_line_for_item(offer.id, item, rfq_items) for item in rfq_items} for offer in offers
+        }
+        coverage = _rfq_offer_coverage(rfq_items, offer_lines)
+
+        assert coverage[ids["USD-OFFER"]][ids["rfq_item"]] is True
+        assert coverage[ids["NIO-OFFER"]][ids["rfq_item"]] is False
 
 
 def test_adjudicacion_multimoneda_falla_sin_tasa_y_no_persiste_award(escenario_tarifas):
