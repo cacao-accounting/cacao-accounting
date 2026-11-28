@@ -39,23 +39,27 @@ def _contexto(aplicacion, entorno) -> dict[str, str]:
 
 
 def _dimensiones(aplicacion) -> dict[str, str]:
-    """Crea centro de costo, dos unidades y un proyecto de la compañía."""
+    """Crea centro de costo, dos unidades y dos proyectos de la compañía."""
     sufijo = uuid4().hex[:6].upper()
     with aplicacion.app_context():
         centro = CostCenter(code=f"CC-{sufijo}", name=f"Centro {sufijo}", entity="cacao")
         unidad_a = Unit(code=f"UA-{sufijo}", name=f"Unidad A {sufijo}", entity="cacao", enabled=True)
         unidad_b = Unit(code=f"UB-{sufijo}", name=f"Unidad B {sufijo}", entity="cacao", enabled=True)
-        proyecto = Project(code=f"PR-{sufijo}", name=f"Proyecto {sufijo}", entity="cacao", enabled=True)
-        database.session.add_all([centro, unidad_a, unidad_b, proyecto])
+        proyecto_a = Project(code=f"PRA-{sufijo}", name=f"Proyecto A {sufijo}", entity="cacao", enabled=True)
+        proyecto_b = Project(code=f"PRB-{sufijo}", name=f"Proyecto B {sufijo}", entity="cacao", enabled=True)
+        database.session.add_all([centro, unidad_a, unidad_b, proyecto_a, proyecto_b])
         database.session.commit()
         return {
             "centro": centro.id,
             "unidad_a": unidad_a.id,
             "unidad_b": unidad_b.id,
-            "proyecto": proyecto.id,
+            "proyecto_a": proyecto_a.id,
+            "proyecto_b": proyecto_b.id,
             "codigo_centro": centro.code,
             "codigo_unidad_a": unidad_a.code,
             "codigo_unidad_b": unidad_b.code,
+            "codigo_proyecto_a": proyecto_a.code,
+            "codigo_proyecto_b": proyecto_b.code,
         }
 
 
@@ -93,7 +97,15 @@ def _presupuesto(aplicacion, contexto, dimensiones, codigo_cuenta: str, lineas: 
 
 
 def _asiento(
-    aplicacion, contexto, cuenta: dict, *, debit: str, credit: str, cost_center_code: str, unit_code: str | None = None
+    aplicacion,
+    contexto,
+    cuenta: dict,
+    *,
+    debit: str,
+    credit: str,
+    cost_center_code: str,
+    unit_code: str | None = None,
+    project_code: str | None = None,
 ) -> None:
     """Registra un asiento GL con las dimensiones indicadas."""
     with aplicacion.app_context():
@@ -110,6 +122,7 @@ def _asiento(
                 credit=Decimal(credit),
                 cost_center_code=cost_center_code,
                 unit_code=unit_code,
+                project_code=project_code,
                 is_cancelled=False,
             )
         )
@@ -213,3 +226,76 @@ def test_la_linea_sin_dimension_suma_todas_las_unidades(entorno_contable):
     reporte = get_budget_variance(_filtros(contexto, codigo))
 
     assert reporte.rows[0].values["actual_amount"] == Decimal("1000")
+
+
+def test_la_variacion_separa_proyectos_y_no_duplica_el_real(entorno_contable):
+    """Cada fila toma solo su proyecto y el total conserva una vez el GL."""
+    aplicacion = entorno_contable.app
+    contexto = _contexto(aplicacion, entorno_contable)
+    dimensiones = _dimensiones(aplicacion)
+    codigo, cuenta = _presupuesto(
+        aplicacion,
+        contexto,
+        dimensiones,
+        "5201",
+        [
+            {"importe": "200", "project": dimensiones["proyecto_a"]},
+            {"importe": "800", "project": dimensiones["proyecto_b"]},
+        ],
+    )
+    _asiento(
+        aplicacion,
+        contexto,
+        cuenta,
+        debit="100",
+        credit="0",
+        cost_center_code=dimensiones["codigo_centro"],
+        project_code=dimensiones["codigo_proyecto_a"],
+    )
+    _asiento(
+        aplicacion,
+        contexto,
+        cuenta,
+        debit="900",
+        credit="0",
+        cost_center_code=dimensiones["codigo_centro"],
+        project_code=dimensiones["codigo_proyecto_b"],
+    )
+
+    reporte = get_budget_variance(_filtros(contexto, codigo))
+
+    reales = {fila.values["budget_amount"]: fila.values["actual_amount"] for fila in reporte.rows}
+    assert reales == {Decimal("200"): Decimal("100"), Decimal("800"): Decimal("900")}
+    assert reporte.totals["actual"] == Decimal("1000")
+    assert reporte.totals["budget"] == Decimal("1000")
+
+
+def test_la_linea_sin_proyecto_suma_todos_los_proyectos(entorno_contable):
+    """Sin proyecto presupuestado se conserva la política de no filtrar."""
+    aplicacion = entorno_contable.app
+    contexto = _contexto(aplicacion, entorno_contable)
+    dimensiones = _dimensiones(aplicacion)
+    codigo, cuenta = _presupuesto(aplicacion, contexto, dimensiones, "5201", [{"importe": "1000"}])
+    _asiento(
+        aplicacion,
+        contexto,
+        cuenta,
+        debit="100",
+        credit="0",
+        cost_center_code=dimensiones["codigo_centro"],
+        project_code=dimensiones["codigo_proyecto_a"],
+    )
+    _asiento(
+        aplicacion,
+        contexto,
+        cuenta,
+        debit="900",
+        credit="0",
+        cost_center_code=dimensiones["codigo_centro"],
+        project_code=dimensiones["codigo_proyecto_b"],
+    )
+
+    reporte = get_budget_variance(_filtros(contexto, codigo))
+
+    assert reporte.rows[0].values["actual_amount"] == Decimal("1000")
+    assert reporte.totals["actual"] == Decimal("1000")
