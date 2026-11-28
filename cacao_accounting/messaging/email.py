@@ -60,19 +60,24 @@ def _get_encryption_key(salt: bytes) -> bytes:
 
 
 def _get_or_create_password_salt() -> bytes:
-    """Load the persistent SMTP-password salt, creating it on first use."""
+    """Load the persistent SMTP-password salt, creating it on first use.
+
+    La creación es atómica: dos procesos que inicialicen la sal a la vez
+    obtienen el mismo valor y el perdedor relee la sal ganadora en lugar de
+    duplicar la clave o fallar (#1697).
+    """
     if not has_app_context():
         raise EmailError(_("La contraseña SMTP requiere un contexto de aplicación para cifrarse."))
-    record = database.session.execute(database.select(CacaoConfig).filter_by(key=SMTP_PASSWORD_SALT_KEY)).scalar_one_or_none()
-    if record and record.value:
-        try:
-            return base64.urlsafe_b64decode(record.value.encode("ascii"))
-        except ValueError as exc:
-            raise EmailError(_("La sal de cifrado SMTP almacenada no es válida.")) from exc
-    salt = os.urandom(16)
-    database.session.add(CacaoConfig(key=SMTP_PASSWORD_SALT_KEY, value=base64.urlsafe_b64encode(salt).decode("ascii")))
-    database.session.flush()
-    return salt
+    from cacao_accounting.config_values import get_or_create_config_value
+
+    stored = get_or_create_config_value(
+        SMTP_PASSWORD_SALT_KEY,
+        lambda: base64.urlsafe_b64encode(os.urandom(16)).decode("ascii"),
+    )
+    try:
+        return base64.urlsafe_b64decode(stored.encode("ascii"))
+    except ValueError as exc:
+        raise EmailError(_("La sal de cifrado SMTP almacenada no es válida.")) from exc
 
 
 def encrypt_smtp_pass(plaintext: str) -> str:

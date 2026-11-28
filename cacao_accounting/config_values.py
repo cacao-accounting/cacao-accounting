@@ -10,6 +10,7 @@ para que dos procesos no dupliquen la clave ni dejen valores divergentes
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy.dialects.mysql import insert as mysql_insert
@@ -40,6 +41,56 @@ def set_config_value(key: str, value: str) -> None:
 
     with config_value_transition(key):
         database.session.execute(statement)
+
+
+def get_or_create_config_value(key: str, value_factory: Callable[[], str]) -> str:
+    """Devuelve el valor persistido y lo crea solo si la clave no existe.
+
+    La inserción es condicional y atómica: dos procesos que inicializan la
+    misma clave no la duplican ni generan valores divergentes; el perdedor
+    relee y usa el valor ganador (#1697). No confirma la transacción.
+    """
+    table = CacaoConfig.__table__
+    dialect = database.session.get_bind().dialect.name
+    candidate = value_factory()
+    from cacao_accounting.internal_control_service import config_value_transition
+
+    with config_value_transition(key):
+        match dialect:
+            case "sqlite":
+                database.session.execute(
+                    sqlite_insert(table)
+                    .values(id=_new_id(), key=key, value=candidate)
+                    .on_conflict_do_nothing(index_elements=[table.c.key])
+                )
+            case "postgresql":
+                database.session.execute(
+                    postgresql_insert(table)
+                    .values(id=_new_id(), key=key, value=candidate)
+                    .on_conflict_do_nothing(index_elements=[table.c.key])
+                )
+            case "mysql" | "mariadb":
+                database.session.execute(
+                    mysql_insert(table).values(id=_new_id(), key=key, value=candidate).on_duplicate_key_update(key=table.c.key)
+                )
+            case _:
+                _get_or_create_config_value_portable(key, candidate)
+    return _stored_config_value(key)
+
+
+def _stored_config_value(key: str) -> str:
+    """Lee el valor persistido de una clave ya escrita en la transacción."""
+    value = database.session.execute(database.select(CacaoConfig.value).filter_by(key=key)).scalar_one_or_none()
+    if value is None:
+        raise RuntimeError(f"La clave de configuración {key} no quedó persistida.")
+    return str(value)
+
+
+def _get_or_create_config_value_portable(key: str, candidate: str) -> None:
+    """Fallback sin atomicidad para motores sin inserción condicional."""
+    record = database.session.execute(database.select(CacaoConfig).filter_by(key=key)).scalar_one_or_none()
+    if record is None:
+        database.session.add(CacaoConfig(key=key, value=candidate))
 
 
 def _new_id() -> str:
