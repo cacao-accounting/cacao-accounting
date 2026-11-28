@@ -10,9 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
 from threading import Barrier, Event, Lock
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import create_engine, text
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -282,42 +284,103 @@ def _reembolsar(app, ids, barrera: Barrier | None) -> str:
             database.session.remove()
 
 
+def _evidencia_bloqueo_reembolso(monitor, dialecto: str, pid_primero: int, pid_segundo: int) -> str | None:
+    """Devuelve el evento de espera si el motor confirma contención entre los dos PID."""
+    with monitor.connect() as conexion:
+        if dialecto == "postgresql":
+            fila = (
+                conexion.execute(
+                    text(
+                        "SELECT state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blockers "
+                        "FROM pg_stat_activity WHERE pid = :pid"
+                    ),
+                    {"pid": pid_segundo},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if fila is None:
+                return None
+            bloqueantes = [int(valor) for valor in (fila["blockers"] or [])]
+            if fila["state"] == "active" and fila["wait_event_type"] == "Lock" and pid_primero in bloqueantes:
+                return str(fila["wait_event"])
+            return None
+        fila = (
+            conexion.execute(
+                text(
+                    "SELECT blocking.trx_mysql_thread_id AS blocking_thread "
+                    "FROM information_schema.innodb_lock_waits waits "
+                    "JOIN information_schema.innodb_trx requesting ON requesting.trx_id = waits.requesting_trx_id "
+                    "JOIN information_schema.innodb_trx blocking ON blocking.trx_id = waits.blocking_trx_id "
+                    "WHERE requesting.trx_mysql_thread_id = :pid"
+                ),
+                {"pid": pid_segundo},
+            )
+            .mappings()
+            .one_or_none()
+        )
+    if fila is None or int(fila["blocking_thread"]) != pid_primero:
+        return None
+    return "Lock"
+
+
 @pytest.mark.skipif(ES_SQLITE, reason="La exclusión FOR UPDATE se verifica en PostgreSQL/MySQL.")
 def test_el_segundo_reembolso_espera_mientras_el_primero_tiene_el_lock(caja_chica_app, monkeypatch):
-    """La segunda transacción no avanza hasta que la primera libera el lock."""
+    """La segunda transacción solo avanza cuando el motor confirma que espera la fila."""
     from cacao_accounting.bancos import services
 
     app, ids = caja_chica_app
+    dialecto = database.engine.dialect.name
+    if dialecto not in {"postgresql", "mysql"}:
+        pytest.skip("La prueba requiere SELECT FOR UPDATE de PostgreSQL o MySQL.")
+
     original = services._lock_row_for_transition
     first_locked = Event()
-    second_started = Event()
     release = Event()
     calls: list[int] = []
     calls_lock = Lock()
+    worker_pids: dict[str, int] = {}
+    pids_lock = Lock()
 
     def lock_observable(model, record_id):
         with calls_lock:
             calls.append(1)
             number = len(calls)
+        sentencia = "SELECT pg_backend_pid()" if dialecto == "postgresql" else "SELECT CONNECTION_ID()"
+        pid = int(database.session.connection().exec_driver_sql(sentencia).scalar_one())
+        with pids_lock:
+            worker_pids[f"worker_{number}"] = pid
+        locked = original(model, record_id)
         if number == 1:
-            locked = original(model, record_id)
             first_locked.set()
-            assert release.wait(timeout=10)
-            return locked
-        second_started.set()
-        return original(model, record_id)
+            assert release.wait(timeout=25), "No se liberó la transacción del primer reembolso."
+        return locked
 
     monkeypatch.setattr(services, "_lock_row_for_transition", lock_observable)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(_reembolsar, app, ids, None)
-        assert first_locked.wait(timeout=10)
-        second = pool.submit(_reembolsar, app, ids, None)
-        try:
-            assert second_started.wait(timeout=10)
+    monitor = create_engine(app.config["SQLALCHEMY_DATABASE_URI"])
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(_reembolsar, app, ids, None)
+            assert first_locked.wait(timeout=15)
+            second = pool.submit(_reembolsar, app, ids, None)
+
+            evidencia = None
+            limite = monotonic() + 15
+            while evidencia is None and monotonic() < limite:
+                with pids_lock:
+                    pid_primero = worker_pids.get("worker_1")
+                    pid_segundo = worker_pids.get("worker_2")
+                if pid_primero and pid_segundo:
+                    evidencia = _evidencia_bloqueo_reembolso(monitor, dialecto, pid_primero, pid_segundo)
+                sleep(0.05)
+
+            assert evidencia is not None, "El segundo reembolso no mostró contención real contra el primero"
             assert second.done() is False, "El segundo reembolso no esperó el lock"
-        finally:
             release.set()
-        resultados = [first.result(timeout=10), second.result(timeout=10)]
+            resultados = [first.result(timeout=30), second.result(timeout=30)]
+    finally:
+        release.set()
+        monitor.dispose()
 
     assert resultados.count("reembolsada") == 1, resultados
     with app.app_context():
