@@ -3291,7 +3291,7 @@ def _finalize_and_commit_payment(
         currency=payment.currency,
         tax_lines=payload.get("tax_lines"),
         tax_summary=payload.get("tax_summary"),
-        server_subtotal=ref_totals["allocated"],
+        server_subtotal=ref_totals["payment_amount"],
     )
     _validate_payment_reference_totals(amount, ref_totals, _payment_withholding_total(payment.id))
     _warn_duplicate_payment(payment)

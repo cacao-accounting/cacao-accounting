@@ -71,7 +71,14 @@ def _factura_pendiente(app, monto: str = "200") -> tuple[str, str, str]:
         return factura.id, str(proveedor.id), regla.id
 
 
-def _pago(app, supplier_id: str) -> tuple[str, str]:
+def _pago(
+    app,
+    supplier_id: str,
+    *,
+    currency: str = "NIO",
+    amount: str = "100",
+    exchange_rate: str = "1",
+) -> tuple[str, str]:
     """Crea el pago y devuelve (payment_id, admin_id)."""
     with app.app_context():
         admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
@@ -81,11 +88,11 @@ def _pago(app, supplier_id: str) -> tuple[str, str]:
             party_type="supplier",
             party_id=supplier_id,
             posting_date=FECHA,
-            paid_amount=Decimal("100"),
-            currency="NIO",
-            transaction_currency="NIO",
+            paid_amount=Decimal(amount),
+            currency=currency,
+            transaction_currency=currency,
             base_currency="NIO",
-            exchange_rate=Decimal("1"),
+            exchange_rate=Decimal(exchange_rate),
         )
         database.session.add(pago)
         database.session.flush()
@@ -93,7 +100,9 @@ def _pago(app, supplier_id: str) -> tuple[str, str]:
         return pago.id, str(admin.id)
 
 
-def _payload(factura_id: str, regla_id: str, *, base: str, importe: str, manual: bool = False) -> dict:
+def _payload(
+    factura_id: str, regla_id: str, *, base: str, importe: str, manual: bool = False, discount: str | None = None
+) -> dict:
     """Payload de pago con una línea de retención."""
     linea = {
         "source_rule_id": None if manual else regla_id,
@@ -107,8 +116,11 @@ def _payload(factura_id: str, regla_id: str, *, base: str, importe: str, manual:
         "accounting_treatment": "separate_tax_account",
         "affects_document_total": False,
     }
+    reference = {"reference_type": "purchase_invoice", "reference_id": factura_id, "allocated_amount": "200"}
+    if discount is not None:
+        reference["discount_amount"] = discount
     return {
-        "lines": [{"reference_type": "purchase_invoice", "reference_id": factura_id, "allocated_amount": "200"}],
+        "lines": [reference],
         "tax_lines": [linea],
     }
 
@@ -128,6 +140,44 @@ def test_el_payload_no_puede_inflar_la_base_de_retencion(app, entorno_contable):
                 Decimal("100"),
             )
         database.session.rollback()
+
+
+def test_pago_multimoneda_usa_la_base_de_pago_no_la_documental(app, entorno_contable):
+    """La retención usa el importe en moneda del pago, no el asignado en el documento."""
+    del entorno_contable
+    factura_id, supplier_id, regla_id = _factura_pendiente(app, monto="200")
+    payment_id, _admin = _pago(app, supplier_id, currency="USD", amount="1", exchange_rate="36.5")
+
+    with app.app_context(), app.test_request_context("/cash_management/payment/new", method="POST"):
+        pago = database.session.get(PaymentEntry, payment_id)
+        with pytest.raises(ValueError, match="no puede ser mayor"):
+            _finalize_and_commit_payment(
+                pago,
+                _payload(factura_id, regla_id, base="1000", importe="100"),
+                Decimal("1"),
+            )
+        database.session.rollback()
+
+
+def test_descuento_reduce_la_base_de_retencion_del_pago(app, entorno_contable):
+    """Con descuento, la base es el efectivo del pago, no el monto asignado bruto."""
+    del entorno_contable
+    factura_id, supplier_id, regla_id = _factura_pendiente(app, monto="200")
+    payment_id, _admin = _pago(app, supplier_id, amount="150")
+
+    with app.app_context(), app.test_request_context("/cash_management/payment/new", method="POST"):
+        pago = database.session.get(PaymentEntry, payment_id)
+        _finalize_and_commit_payment(
+            pago,
+            _payload(factura_id, regla_id, base="1000", importe="100", discount="50"),
+            Decimal("150"),
+        )
+
+    with app.app_context():
+        lineas = load_document_fiscal_lines("payment_entry", payment_id)
+        retencion = [linea for linea in lineas if linea.tax_type == "withholding"]
+        assert retencion and Decimal(str(retencion[0].base_amount)) == Decimal("150")
+        assert _payment_withholding_total(payment_id) == Decimal("15")
 
 
 def test_la_retencion_calculada_en_servidor_permite_el_pago_correcto(app, entorno_contable):
