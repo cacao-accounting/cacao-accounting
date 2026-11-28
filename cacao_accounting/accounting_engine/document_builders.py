@@ -1900,12 +1900,16 @@ def _related_note_document_net(
     note_types = note_types_by_source.get(document_type, ())
     if not note_types:
         return Decimal("0")
+    # #2391: una nota revertida después del corte seguía aplicada al corte.
+    relation_condition = (
+        _payment_relation_active_at_cutoff(as_of_date) if as_of_date is not None else DocumentRelation.status == "active"
+    )
     relations = database.session.execute(
         select(DocumentRelation.target_type, DocumentRelation.target_id).where(
             DocumentRelation.source_type == document_type,
             DocumentRelation.source_id == document_id,
             DocumentRelation.relation_type == "invoice_reversal",
-            DocumentRelation.status == "active",
+            relation_condition,
             DocumentRelation.target_type.in_(note_types),
         )
     ).all()
@@ -1914,16 +1918,22 @@ def _related_note_document_net(
         note_ids = [str(target_id) for target_type, target_id in relations if target_type == note_type and target_id]
         if not note_ids:
             continue
-        query = select(func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0)).where(
+        conditions = [
             GLEntry.company == company,
             GLEntry.ledger_id == ledger_id,
             GLEntry.account_id == party_account_id,
             GLEntry.voucher_type == note_type,
             GLEntry.voucher_id.in_(note_ids),
-            GLEntry.is_cancelled.is_(False),
-        )
-        if as_of_date is not None:
-            query = query.where(GLEntry.posting_date <= as_of_date)
+            GLEntry.is_reversal.is_(False),
+        ]
+        if as_of_date is None:
+            conditions.append(GLEntry.is_cancelled.is_(False))
+        else:
+            # #2391: una nota cancelada después del corte conserva su evidencia
+            # histórica; la baja anterior al corte la excluye.
+            conditions.append(GLEntry.posting_date <= as_of_date)
+            conditions.append(or_(GLEntry.is_cancelled.is_(False), GLEntry.modified >= _cutoff_timestamp(as_of_date)))
+        query = select(func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0)).where(*conditions)
         total += _decimal_value(database.session.execute(query).scalar_one())
     return total
 
