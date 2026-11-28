@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#1587: reorder_level prevalece y el mínimo aplica solo si falta aquel."""
+"""#1587: min_stock_qty es el único umbral canónico de reposición."""
 
 from __future__ import annotations
 
@@ -43,32 +43,41 @@ def _alertas(entorno):
         return get_reorder_alerts(OperationalReportFilters(company="cacao"))
 
 
-def test_reorder_level_prevalece_sobre_el_minimo(entorno_contable_aislado):
-    """Con ambos umbrales, el stock entre ellos no dispara alerta."""
+def test_minimo_dispara_aunque_reorder_level_sea_menor(entorno_contable_aislado):
+    """Con stock bajo el mínimo, el reorder_level legado no oculta la alerta."""
     _crear_articulo(entorno_contable_aislado, "ART-BOTH-1587", reorder="5", minimo="10", cantidad="8")
 
     alertas = _alertas(entorno_contable_aislado)
+    fila = next(fila for fila in alertas.rows if fila.values["item_code"] == "ART-BOTH-1587")
 
-    assert all(fila.values["item_code"] != "ART-BOTH-1587" for fila in alertas.rows)
-
-
-def test_minimo_aplica_cuando_no_hay_punto_de_reorden(entorno_contable_aislado):
-    """Sin reorder_level, el mínimo sí alerta y calcula el faltante."""
-    _crear_articulo(entorno_contable_aislado, "ART-MIN-1587", reorder=None, minimo="10", cantidad="8")
-
-    alertas = _alertas(entorno_contable_aislado)
-    fila = next(fila for fila in alertas.rows if fila.values["item_code"] == "ART-MIN-1587")
-
-    assert fila.values["reorder_level"] == Decimal("10")
+    assert fila.values["min_stock_qty"] == Decimal("10")
     assert fila.values["shortage_qty"] == Decimal("2")
 
 
-def test_reorder_level_calcula_el_faltante_contra_su_propio_umbral(entorno_contable_aislado):
-    """Bajo el punto de reorden, el faltante nunca es cero por el mínimo."""
-    _crear_articulo(entorno_contable_aislado, "ART-LOW-1587", reorder="5", minimo="10", cantidad="4")
+def test_reorder_level_no_dispara_por_si_solo(entorno_contable_aislado):
+    """Sin mínimo, el campo legado no genera alertas ni resultados."""
+    _crear_articulo(entorno_contable_aislado, "ART-REORDER-1587", reorder="20", minimo=None, cantidad="8")
 
     alertas = _alertas(entorno_contable_aislado)
-    fila = next(fila for fila in alertas.rows if fila.values["item_code"] == "ART-LOW-1587")
 
-    assert fila.values["reorder_level"] == Decimal("5")
-    assert fila.values["shortage_qty"] == Decimal("1")
+    assert all(fila.values["item_code"] != "ART-REORDER-1587" for fila in alertas.rows)
+
+
+def test_cantidad_igual_al_minimo_alerta_con_faltante_cero(entorno_contable_aislado):
+    """El umbral exacto se considera alcanzado y el faltante es cero."""
+    _crear_articulo(entorno_contable_aislado, "ART-EQ-1587", reorder=None, minimo="10", cantidad="10")
+
+    alertas = _alertas(entorno_contable_aislado)
+    fila = next(fila for fila in alertas.rows if fila.values["item_code"] == "ART-EQ-1587")
+
+    assert fila.values["min_stock_qty"] == Decimal("10")
+    assert fila.values["shortage_qty"] == Decimal("0")
+
+
+def test_stock_sobre_el_minimo_no_alerta(entorno_contable_aislado):
+    """Un stock superior al mínimo queda fuera del reporte."""
+    _crear_articulo(entorno_contable_aislado, "ART-HIGH-1587", reorder="20", minimo="10", cantidad="12")
+
+    alertas = _alertas(entorno_contable_aislado)
+
+    assert all(fila.values["item_code"] != "ART-HIGH-1587" for fila in alertas.rows)
