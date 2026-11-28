@@ -84,6 +84,48 @@ def test_endpoint_rechaza_zip_que_no_es_ooxml(authenticated_client):
     assert payload["errors"][0]["field"] == "file"
 
 
+def _malformed_ooxml_bytes() -> bytes:
+    """Construye un ZIP con las partes obligatorias pero XML truncado."""
+    valido = zipfile.ZipFile(io.BytesIO(_xlsx_bytes()))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for item in valido.infolist():
+            datos = valido.read(item.filename)
+            if item.filename in {"[Content_Types].xml", "xl/workbook.xml"}:
+                datos = datos[: len(datos) // 2]
+            archive.writestr(item.filename, datos)
+    valido.close()
+    return buffer.getvalue()
+
+
+def test_archivo_xlsx_con_xml_truncado_se_rechaza(tmp_path):
+    """Las partes obligatorias deben ser XML parseable, no solo existir."""
+    path = tmp_path / "truncado.xlsx"
+    path.write_bytes(_malformed_ooxml_bytes())
+
+    safe, reason = line_import._xlsx_archive_is_safe(str(path))
+
+    assert safe is False
+    assert reason and "dañado" in reason
+
+
+def test_endpoint_rechaza_xml_truncado(authenticated_client):
+    """Un OOXML malformado responde 400 y nunca llega al parser del libro."""
+    client = authenticated_client("admin")
+
+    response = client.post(
+        "/api/line-import/parse-xlsx",
+        data={"doctype": "journal_entry", "file": (io.BytesIO(_malformed_ooxml_bytes()), "truncado.xlsx")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert payload["valid"] is False
+    assert payload["errors"][0]["field"] == "file"
+    assert "dañado" in payload["errors"][0]["message"]
+
+
 def test_varias_hojas_de_lineas_se_rechazan(tmp_path):
     """Dos hojas candidatas no se resuelven tomando la primera."""
     path = tmp_path / "ambigua.xlsx"

@@ -10,6 +10,7 @@ from copy import deepcopy
 import os
 import tempfile
 import unicodedata
+import xml.etree.ElementTree as ElementTree
 import zipfile
 from typing import Any, Iterable, cast
 
@@ -224,6 +225,13 @@ def _xlsx_archive_is_safe(path: str) -> tuple[bool, str | None]:
             # KeyError al buscar [Content_Types].xml; se rechaza como formato.
             if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
                 return False, _("El archivo XLSX está dañado o no es válido.")
+            # #2389: las partes obligatorias deben ser XML parseable; truncarlas
+            # hacía que openpyxl lanzara ParseError y la ruta respondiera 500.
+            for required_part in ("[Content_Types].xml", "xl/workbook.xml"):
+                try:
+                    ElementTree.fromstring(archive.read(required_part))
+                except ElementTree.ParseError:
+                    return False, _("El archivo XLSX está dañado o no es válido.")
     except (OSError, zipfile.BadZipFile):
         return False, _("El archivo XLSX está dañado o no es válido.")
     return True, None
@@ -415,9 +423,10 @@ def parse_xlsx_lines() -> ResponseReturnValue:
         if errors:
             return jsonify({"valid": False, "rows": [], "errors": errors})
         return jsonify({"valid": True, "rows": rows, "errors": []})
-    except (zipfile.BadZipFile, KeyError):
-        # #1400: openpyxl lanza KeyError cuando el OOXML no contiene las partes
-        # obligatorias; la ruta responde 400 accionable en lugar de 500.
+    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError):
+        # #1400/#2389: openpyxl lanza KeyError cuando el OOXML no contiene las
+        # partes obligatorias y ParseError cuando el XML está malformado; la
+        # ruta responde 400 accionable en lugar de 500.
         return (
             jsonify(
                 {"valid": False, "errors": [{"field": "file", "message": _("El archivo XLSX está dañado o no es válido.")}]}
