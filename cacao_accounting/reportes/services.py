@@ -1445,21 +1445,15 @@ def get_negative_stock(filters: OperationalReportFilters) -> PaginatedReport:
 
 
 def get_reorder_alerts(filters: OperationalReportFilters) -> PaginatedReport:
-    """Detecta existencias bajo el punto de reorden; el mínimo aplica si aquel falta."""
+    """Detecta existencias en o bajo el mínimo canónico del artículo."""
     query = (
         select(StockBin, Item)
         .join(Item, Item.code == StockBin.item_code)
         .where(
             StockBin.company == filters.company,
             Item.is_active.is_(True),
-            or_(
-                and_(Item.reorder_level.is_not(None), StockBin.actual_qty <= Item.reorder_level),
-                and_(
-                    Item.reorder_level.is_(None),
-                    Item.min_stock_qty.is_not(None),
-                    StockBin.actual_qty <= Item.min_stock_qty,
-                ),
-            ),
+            Item.min_stock_qty.is_not(None),
+            StockBin.actual_qty <= Item.min_stock_qty,
         )
     )
     if filters.item_code:
@@ -1468,7 +1462,7 @@ def get_reorder_alerts(filters: OperationalReportFilters) -> PaginatedReport:
         query = query.where(StockBin.warehouse == filters.warehouse)
     rows = []
     for stock, item in database.session.execute(query.order_by(StockBin.item_code, StockBin.warehouse)).all():
-        reorder_level = item.reorder_level if item.reorder_level is not None else item.min_stock_qty
+        minimo = item.min_stock_qty
         rows.append(
             ReportRow(
                 values={
@@ -1476,8 +1470,8 @@ def get_reorder_alerts(filters: OperationalReportFilters) -> PaginatedReport:
                     "item_name": item.name,
                     "warehouse": stock.warehouse,
                     "actual_qty": _decimal_value(stock.actual_qty),
-                    "reorder_level": _decimal_value(reorder_level),
-                    "shortage_qty": max(_decimal_value(reorder_level) - _decimal_value(stock.actual_qty), Decimal("0")),
+                    "min_stock_qty": _decimal_value(minimo),
+                    "shortage_qty": max(_decimal_value(minimo) - _decimal_value(stock.actual_qty), Decimal("0")),
                     "stock_value": _decimal_value(stock.stock_value),
                 }
             )
@@ -1485,7 +1479,7 @@ def get_reorder_alerts(filters: OperationalReportFilters) -> PaginatedReport:
     return PaginatedReport(
         rows=rows,
         totals={"shortage_qty": sum((row.values["shortage_qty"] for row in rows), Decimal("0"))},
-        columns=["item_code", "item_name", "warehouse", "actual_qty", "reorder_level", "shortage_qty", "stock_value"],
+        columns=["item_code", "item_name", "warehouse", "actual_qty", "min_stock_qty", "shortage_qty", "stock_value"],
     )
 
 
