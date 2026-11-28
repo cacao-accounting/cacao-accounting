@@ -9,12 +9,14 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from threading import Barrier, Event, current_thread
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from flask import url_for
-from cacao_accounting import create_app
+from cacao_accounting import control_review_service, create_app
 from cacao_accounting.config import configuracion
+from cacao_accounting.contabilidad import exchange_revaluation_service, project_capitalization_service
 from cacao_accounting.contabilidad import routes as accounting_routes
 from cacao_accounting.contabilidad import services as accounting_services
 from cacao_accounting.contabilidad.services import PeriodCloseError
@@ -24,6 +26,7 @@ from cacao_accounting.database import (
     Entity,
     FiscalYear,
     Modules,
+    PeriodCloseCheck,
     PeriodCloseRun,
     Roles,
     RolesUser,
@@ -218,20 +221,25 @@ def test_monthly_close_retry_and_finalization_use_the_same_lock_order(monthly_cl
 
     creator_has_period = Event()
     release_creator = Event()
-    finalizer_attempted_period = Event()
+    finalizer_attempted_lock = Event()
     original_lock_period = accounting_services._lock_monthly_close_period
+    original_lock_state = accounting_services.lock_monthly_close_state
 
     def coordinate_period_lock(company_code: str, selected_period_id: str):
-        worker_name = current_thread().name
-        if worker_name.endswith("_0"):
+        if current_thread().name.endswith("_0"):
             period = original_lock_period(company_code, selected_period_id)
             creator_has_period.set()
             assert release_creator.wait(timeout=10)
             return period
-        finalizer_attempted_period.set()
         return original_lock_period(company_code, selected_period_id)
 
+    def coordinate_close_lock(identifier: str):
+        if current_thread().name.endswith("_1"):
+            finalizer_attempted_lock.set()
+        return original_lock_state(identifier)
+
     monkeypatch.setattr(accounting_services, "_lock_monthly_close_period", coordinate_period_lock)
+    monkeypatch.setattr(accounting_services, "lock_monthly_close_state", coordinate_close_lock)
 
     def retry_creation() -> str:
         with app.app_context():
@@ -258,7 +266,7 @@ def test_monthly_close_retry_and_finalization_use_the_same_lock_order(monthly_cl
         creator = workers.submit(retry_creation)
         assert creator_has_period.wait(timeout=10)
         finalizer = workers.submit(finalize_existing_run)
-        assert finalizer_attempted_period.wait(timeout=10)
+        assert finalizer_attempted_lock.wait(timeout=10)
         release_creator.set()
         assert creator.result(timeout=10) == close_run_id
         assert finalizer.result(timeout=10) in {"closed", "validation_failed"}
@@ -270,3 +278,152 @@ def test_monthly_close_retry_and_finalization_use_the_same_lock_order(monthly_cl
             .all()
         )
         assert len(runs) == 1
+
+
+CLOSE_STEP_CASES = (
+    ("project-capitalization", "project_capitalization"),
+    ("apply-recurring", "apply_recurring_journals"),
+    ("exchange-revaluation", "exchange_revaluation"),
+)
+
+
+def _seed_open_close(app, company: str, period_id: str) -> tuple[str, set[str]]:
+    """Crea una corrida abierta con todas las verificaciones previas aprobadas."""
+    with app.app_context():
+        run = PeriodCloseRun(company=company, period_id=period_id, run_status="open")
+        database.session.add(run)
+        database.session.flush()
+        database.session.add_all(
+            [
+                PeriodCloseCheck(close_run_id=run.id, check_type=check_type, check_status="passed", message="Listo.")
+                for check_type in sorted(accounting_services.REQUIRED_MONTHLY_CLOSE_CHECKS)
+            ]
+        )
+        database.session.commit()
+        baseline_ids = {
+            check.id
+            for check in database.session.execute(database.select(PeriodCloseCheck).filter_by(close_run_id=run.id)).scalars()
+        }
+        return run.id, baseline_ids
+
+
+def _authenticated_close_client(app, user_id: str):
+    """Crea un cliente aislado para una petición concurrente de cierre."""
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = user_id
+        session["_fresh"] = True
+    return client
+
+
+def _pause_close_step(monkeypatch, step: str, entered: Event, release: Event) -> None:
+    """Detiene el servicio del paso después de adquirir el lock de la corrida."""
+
+    def paused_step(*_args, **_kwargs):
+        entered.set()
+        assert release.wait(timeout=20)
+        if step == "exchange-revaluation":
+            return SimpleNamespace(id="REVALORIZACION", document_no=None, status="completed_no_changes")
+        return 0, []
+
+    if step == "project-capitalization":
+        monkeypatch.setattr(project_capitalization_service.ProjectCapitalizationService, "run_capitalization", paused_step)
+    elif step == "apply-recurring":
+        monkeypatch.setattr(accounting_routes, "_apply_recurring_templates", paused_step)
+    else:
+        monkeypatch.setattr(exchange_revaluation_service.ExchangeRevaluationService, "run", paused_step)
+
+
+@pytest.mark.parametrize("monthly_close_scenario", [None, "REPEATABLE READ"], indirect=True)
+@pytest.mark.parametrize("order", ["step_first", "close_first"])
+@pytest.mark.parametrize("step,check_type", CLOSE_STEP_CASES)
+def test_close_steps_serialize_with_finalization(monthly_close_scenario, monkeypatch, order, step, check_type):
+    """Ningún paso muta una corrida que el cierre concurrente ya bloqueó."""
+    app, company, period_id, user_id, _ = monthly_close_scenario
+    run_id, baseline_ids = _seed_open_close(app, company, period_id)
+    step_path = f"/accounting/period-close/monthly/{run_id}/{step}"
+    close_path = f"/accounting/period-close/monthly/{run_id}/close"
+    step_entered = Event()
+    release_step = Event()
+    close_held = Event()
+    release_close = Event()
+    lock_attempted = Event()
+    second_lock_acquired = Event()
+    _pause_close_step(monkeypatch, step, step_entered, release_step)
+    monkeypatch.setattr(accounting_services, "_record_monthly_integrity_checks", lambda *_args, **_kwargs: None)
+
+    original_lock = accounting_services.lock_monthly_close_state
+
+    def observe_lock(identifier: str):
+        second = current_thread().name.endswith("_1")
+        if second:
+            lock_attempted.set()
+        locked_state = original_lock(identifier)
+        if second:
+            second_lock_acquired.set()
+        return locked_state
+
+    monkeypatch.setattr(accounting_routes, "lock_monthly_close_state", observe_lock)
+    monkeypatch.setattr(accounting_services, "lock_monthly_close_state", observe_lock)
+
+    def hold_review(*_args, **_kwargs):
+        close_held.set()
+        assert release_close.wait(timeout=20)
+        return None
+
+    monkeypatch.setattr(control_review_service, "require_review", hold_review)
+
+    def request_step():
+        return _authenticated_close_client(app, user_id).post(step_path)
+
+    def request_close():
+        return _authenticated_close_client(app, user_id).post(close_path)
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="close-step") as workers:
+        if order == "step_first":
+            release_close.set()
+            first = workers.submit(request_step)
+            assert step_entered.wait(timeout=10)
+            second = workers.submit(request_close)
+        else:
+            first = workers.submit(request_close)
+            assert close_held.wait(timeout=10)
+            second = workers.submit(request_step)
+
+        assert lock_attempted.wait(timeout=10)
+        assert not second_lock_acquired.wait(timeout=0.2)
+        if order == "step_first":
+            release_step.set()
+        else:
+            release_close.set()
+        assert first.result(timeout=30).status_code == 302
+        assert second.result(timeout=30).status_code == 302
+
+    with app.app_context():
+        needs_close_retry = database.session.get(PeriodCloseRun, run_id).run_status != "closed"
+    if needs_close_retry:
+        assert order == "step_first"
+        assert request_close().status_code == 302
+
+    with app.app_context():
+        run = database.session.get(PeriodCloseRun, run_id)
+        period = database.session.get(AccountingPeriod, period_id)
+        new_checks = (
+            database.session.execute(
+                database.select(PeriodCloseCheck).filter(
+                    PeriodCloseCheck.close_run_id == run_id,
+                    PeriodCloseCheck.id.not_in(baseline_ids),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert run.run_status == "closed"
+        assert period is not None and period.is_closed is True
+        expected_types = {check_type} if order == "step_first" else set()
+        assert {check.check_type for check in new_checks} == expected_types
+        assert len(new_checks) == len(expected_types)
+        if order == "close_first":
+            assert step_entered.is_set() is False
+        else:
+            assert step_entered.is_set() is True

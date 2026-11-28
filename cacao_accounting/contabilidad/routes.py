@@ -54,6 +54,7 @@ from cacao_accounting.contabilidad.services import (
     PeriodCloseError,
     COMPLETED_MONTHLY_CLOSE_STATUSES,
     create_monthly_close_run,
+    lock_monthly_close_state,
     finalize_monthly_close,
     reopen_accounting_period,
     _handle_exchange_revaluation_post,
@@ -3554,17 +3555,18 @@ def nuevo_cierre_mensual():
 def ejecutar_capitalizacion_cierre(identifier: str):
     """Ejecuta la capitalización automática de proyectos desde el asistente de cierre mensual."""
     from cacao_accounting.contabilidad.project_capitalization_service import ProjectCapitalizationService
-    from cacao_accounting.database import AccountingPeriod, PeriodCloseRun, PeriodCloseCheck
+    from cacao_accounting.database import PeriodCloseCheck
 
-    close_run = database.session.get(PeriodCloseRun, identifier)
-    if not close_run:
+    try:
+        locked_state = lock_monthly_close_state(identifier)
+    except PeriodCloseError as exc:
+        database.session.rollback()
+        flash_error(exc)
+        return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
+    if locked_state is None:
         flash(CONTABILIDAD_CIERRE_MENSUAL_NO_EXISTE_MESSAGE, "danger")
         return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
-
-    period = database.session.get(AccountingPeriod, close_run.period_id)
-    if not period:
-        flash(CONTABILIDAD_PERIODO_NO_EXISTE_MESSAGE, "danger")
-        return redirect(url_for(CONTABILIDAD_VER_CIERRE_MENSUAL, identifier=close_run.id))
+    close_run, period = locked_state
 
     if close_run.run_status == "closed":
         flash(_("La corrida de cierre está cerrada. Reabra el período antes de ejecutar pasos adicionales."), "warning")
@@ -3678,17 +3680,16 @@ def ver_cierre_mensual(identifier: str):
 @verifica_acceso("accounting")
 def aplicar_recurrentes_cierre(identifier: str):
     """Aplica plantillas recurrentes desde un registro de cierre mensual."""
-    from cacao_accounting.database import AccountingPeriod, PeriodCloseRun
-
-    close_run = database.session.get(PeriodCloseRun, identifier)
-    if not close_run:
+    try:
+        locked_state = lock_monthly_close_state(identifier)
+    except PeriodCloseError as exc:
+        database.session.rollback()
+        flash_error(exc)
+        return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
+    if locked_state is None:
         flash(CONTABILIDAD_CIERRE_MENSUAL_NO_EXISTE_MESSAGE, "danger")
         return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
-
-    period = database.session.get(AccountingPeriod, close_run.period_id)
-    if not period:
-        flash(CONTABILIDAD_PERIODO_NO_EXISTE_MESSAGE, "danger")
-        return redirect(url_for(CONTABILIDAD_VER_CIERRE_MENSUAL, identifier=close_run.id))
+    close_run, period = locked_state
 
     if close_run.run_status == "closed":
         flash(_("La corrida de cierre está cerrada. Reabra el período antes de ejecutar pasos adicionales."), "warning")
@@ -3732,17 +3733,18 @@ def ejecutar_revalorizacion_cierre(identifier: str) -> "Any":
         ExchangeRevaluationError,
         ExchangeRevaluationService,
     )
-    from cacao_accounting.database import AccountingPeriod, PeriodCloseCheck, PeriodCloseRun
+    from cacao_accounting.database import PeriodCloseCheck
 
-    close_run = database.session.get(PeriodCloseRun, identifier)
-    if not close_run:
+    try:
+        locked_state = lock_monthly_close_state(identifier)
+    except PeriodCloseError as exc:
+        database.session.rollback()
+        flash_error(exc)
+        return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
+    if locked_state is None:
         flash(CONTABILIDAD_CIERRE_MENSUAL_NO_EXISTE_MESSAGE, "danger")
         return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
-
-    period = database.session.get(AccountingPeriod, close_run.period_id)
-    if not period:
-        flash(CONTABILIDAD_PERIODO_NO_EXISTE_MESSAGE, "danger")
-        return redirect(url_for(CONTABILIDAD_VER_CIERRE_MENSUAL, identifier=close_run.id))
+    close_run, period = locked_state
 
     if close_run.run_status == "closed":
         flash(_("La corrida de cierre está cerrada. Reabra el período antes de ejecutar pasos adicionales."), "warning")

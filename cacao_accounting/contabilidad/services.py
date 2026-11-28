@@ -67,6 +67,7 @@ from cacao_accounting.database.helpers import (
 )
 
 from cacao_accounting.decorators import exige_acceso_compania
+from cacao_accounting.default_scope import lock_default_scope
 
 
 from cacao_accounting.i18n import _, _l
@@ -1020,6 +1021,33 @@ def _lock_monthly_close_period(company: str, period_id: str) -> Any:
     return period
 
 
+def lock_monthly_close_state(close_run_id: str) -> tuple[Any, Any] | None:
+    """Serializa y revalida una corrida, su período y sus pasos de cierre."""
+    from cacao_accounting.database import PeriodCloseRun
+
+    session = database.session
+    initial_close_run = session.get(PeriodCloseRun, close_run_id)
+    if initial_close_run is None:
+        return None
+
+    try:
+        lock_default_scope("monthly_close", initial_close_run.company, initial_close_run.period_id)
+        period = _lock_monthly_close_period(initial_close_run.company, initial_close_run.period_id)
+        close_run = session.execute(
+            select(PeriodCloseRun)
+            .where(PeriodCloseRun.id == close_run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+    except OperationalError as exc:
+        session.rollback()
+        raise PeriodCloseError(_("Otro cierre mensual está en curso para este período. Intente nuevamente.")) from exc
+
+    if close_run is None or period.entity != close_run.company or period.id != close_run.period_id:
+        raise PeriodCloseError(_("El periodo del cierre no existe o no pertenece a la compañía."))
+    return close_run, period
+
+
 def create_monthly_close_run(company: str, period_id: str) -> tuple[Any, bool]:
     """Create at most one monthly close run for an accounting period."""
     from cacao_accounting.database import PeriodCloseRun
@@ -1086,22 +1114,12 @@ def _is_monthly_close_unique_violation(error: IntegrityError) -> bool:
 
 def finalize_monthly_close(close_run_id: str, user_id: str, *, commit: bool = True) -> Any:
     """Valida y finaliza un cierre mensual de forma atómica."""
-    from cacao_accounting.database import PeriodCloseRun
-
     if not user_id:
         raise PeriodCloseError(_("El cierre mensual requiere un usuario responsable."))
-    initial_close_run = database.session.get(PeriodCloseRun, close_run_id)
-    if initial_close_run is None:
+    locked_state = lock_monthly_close_state(close_run_id)
+    if locked_state is None:
         raise PeriodCloseError(_("Cierre mensual no encontrado."))
-    period = _lock_monthly_close_period(initial_close_run.company, initial_close_run.period_id)
-    close_run = database.session.execute(
-        select(PeriodCloseRun)
-        .where(PeriodCloseRun.id == close_run_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).scalar_one_or_none()
-    if close_run is None or period.entity != close_run.company or period.id != close_run.period_id:
-        raise PeriodCloseError(_("El periodo del cierre no existe o no pertenece a la compañía."))
+    close_run, period = locked_state
     if period.is_closed or close_run.run_status == "closed":
         raise PeriodCloseError(_("El periodo ya se encuentra cerrado."))
 
