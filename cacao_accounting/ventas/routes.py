@@ -775,7 +775,7 @@ def ventas_pedido_venta_cancel(request_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(_ENDPOINT_PEDIDO_VENTA, request_id=request_id))
@@ -785,7 +785,7 @@ def ventas_pedido_venta_cancel(request_id: str):
         revert_relations_for_target("sales_request", request_id)
         refresh_source_caches_for_target("sales_request", request_id)
         database.session.commit()
-    except SQLAlchemyError as exc:
+    except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
         return redirect(url_for(_ENDPOINT_PEDIDO_VENTA, request_id=request_id))
@@ -1793,7 +1793,7 @@ def ventas_cotizacion_cancel(quotation_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=quotation_id))
@@ -1803,7 +1803,7 @@ def ventas_cotizacion_cancel(quotation_id: str):
         revert_relations_for_target("sales_quotation", quotation_id)
         refresh_source_caches_for_target("sales_quotation", quotation_id)
         database.session.commit()
-    except SQLAlchemyError as exc:
+    except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
         return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=quotation_id))
@@ -1876,7 +1876,7 @@ def ventas_orden_venta_cancel(order_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(_ENDPOINT_ORDEN_VENTA, order_id=order_id))
@@ -1887,7 +1887,7 @@ def ventas_orden_venta_cancel(order_id: str):
         revert_relations_for_target("sales_order", order_id)
         refresh_source_caches_for_target("sales_order", order_id)
         database.session.commit()
-    except SQLAlchemyError as exc:
+    except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
         return redirect(url_for(_ENDPOINT_ORDEN_VENTA, order_id=order_id))
@@ -2290,7 +2290,7 @@ def ventas_entrega_cancel(note_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 registro,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
@@ -2307,7 +2307,7 @@ def ventas_entrega_cancel(note_id: str):
             cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
         )
         flash(_("Nota de entrega cancelada."), "warning")
-    except PostingError as exc:  # type: ignore[misc]
+    except (PostingError, ValueError, SQLAlchemyError) as exc:  # type: ignore[misc]
         database.session.rollback()
         flash_error(exc)
     return redirect(url_for(_ENDPOINT_ENTREGA, note_id=note_id))
@@ -2781,7 +2781,7 @@ def ventas_factura_venta_cancel(invoice_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 registro,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
@@ -2812,7 +2812,7 @@ def ventas_factura_venta_cancel(invoice_id: str):
             if source:
                 refresh_outstanding_amount_cache(source)
         database.session.commit()
-    except PostingError as exc:  # type: ignore[misc]
+    except (PostingError, ValueError, SQLAlchemyError) as exc:  # type: ignore[misc]
         database.session.rollback()
         flash(_(str(exc)), "danger")
         return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))

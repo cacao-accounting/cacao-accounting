@@ -28618,3 +28618,6 @@ msgstr "There are no approved purchase invoices for the selected company."
 
 msgid "Documento:"
 msgstr "Document:"
+
+msgid "No existe una regla de aprobación aplicable para cancelar este documento; revise la configuración."
+msgstr "There is no applicable approval rule to cancel this document; review the configuration."
