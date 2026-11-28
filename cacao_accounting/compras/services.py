@@ -2657,8 +2657,12 @@ def _validate_invoice_requires_supplier_link(invoice_id: str) -> None:
 
 
 def _purchase_invoice_selected_company(choices: list[tuple[str, str]]) -> str | None:
-    """Resolve the selected company for the purchase invoice."""
-    return request.values.get("company") or (choices[0][0] if choices else None)
+    """Resuelve la compañía seleccionada dentro del alcance autorizado."""
+    requested = request.values.get("company")
+    authorized = [code for code, _label in choices if code]
+    if not requested:
+        return None
+    return requested if requested in authorized else None
 
 
 def _purchase_invoice_source_ids() -> dict[str, str | None]:
