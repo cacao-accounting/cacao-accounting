@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -19,6 +20,7 @@ from cacao_accounting.database import (
     ImportLandedCostItem,
     Item,
     PurchaseInvoice,
+    UOM,
     User,
     database,
 )
@@ -170,6 +172,93 @@ def test_cuenta_de_cargo_inexistente_devuelve_error_controlado(entorno_contable_
     assert response.status_code == 200
     assert "La cuenta contable indicada no existe para la compañía." in response.get_data(as_text=True)
     _assert_sin_evidencia(env, invoice_id)
+
+
+def test_uom_desconocida_devuelve_error_controlado(entorno_contable_aislado):
+    """Un código de UOM inexistente se rechaza antes de tocar la FK."""
+    env = entorno_contable_aislado
+    client, invoice_id, _suffix = _escenario(env, items=[_articulo("ART-1791")])
+
+    response = client.post(
+        "/buying/import-landed-cost/new",
+        data=_datos(invoice_id, item_uom_0="UOM-NO-EXISTE"),
+    )
+
+    assert response.status_code == 200
+    assert "La unidad de medida seleccionada no existe." in response.get_data(as_text=True)
+    _assert_sin_evidencia(env, invoice_id)
+
+
+def test_uom_inactiva_devuelve_error_controlado(entorno_contable_aislado):
+    """Una UOM existente pero inactiva no se persiste en la línea."""
+    env = entorno_contable_aislado
+    with env.app.app_context():
+        database.session.add(UOM(code="UOM-INACTIVA", name="Inactiva", is_active=False))
+        database.session.commit()
+    client, invoice_id, _suffix = _escenario(env, items=[_articulo("ART-1791")])
+
+    response = client.post(
+        "/buying/import-landed-cost/new",
+        data=_datos(invoice_id, item_uom_0="UOM-INACTIVA"),
+    )
+
+    assert response.status_code == 200
+    assert "La unidad de medida seleccionada no está activa." in response.get_data(as_text=True)
+    _assert_sin_evidencia(env, invoice_id)
+
+
+def test_uom_vacia_se_normaliza_a_none(entorno_contable_aislado):
+    """La columna nullable acepta ausencia de UOM sin violar la FK."""
+    env = entorno_contable_aislado
+    client, invoice_id, _suffix = _escenario(env, items=[_articulo("ART-1791")])
+
+    response = client.post(
+        "/buying/import-landed-cost/new",
+        data=_datos(invoice_id, item_uom_0=""),
+    )
+
+    assert response.status_code == 302
+    with env.app.app_context():
+        landed = database.session.execute(select(ImportLandedCost).filter_by(purchase_invoice_id=invoice_id)).scalar_one()
+        item = database.session.execute(select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed.id)).scalar_one()
+        assert item.uom is None
+
+
+def test_edicion_con_uom_invalida_conserva_el_borrador(entorno_contable_aislado):
+    """El error de edición revierte líneas y cargos recreados sin perder el original."""
+    env = entorno_contable_aislado
+    client, invoice_id, _suffix = _escenario(env, items=[_articulo("ART-1791")])
+    creado = client.post("/buying/import-landed-cost/new", data=_datos(invoice_id))
+    assert creado.status_code == 302
+
+    with env.app.app_context():
+        landed = database.session.execute(select(ImportLandedCost).filter_by(purchase_invoice_id=invoice_id)).scalar_one()
+        landed_id = landed.id
+        version = landed.version
+
+    response = client.post(
+        f"/buying/import-landed-cost/{landed_id}/edit",
+        data=_datos(
+            invoice_id,
+            version=str(version),
+            item_uom_0="UOM-NO-EXISTE",
+            charge_amount_0="15",
+        ),
+    )
+
+    assert response.status_code == 200
+    assert "La unidad de medida seleccionada no existe." in response.get_data(as_text=True)
+    with env.app.app_context():
+        documento = database.session.get(ImportLandedCost, landed_id)
+        assert documento is not None
+        lineas = (
+            database.session.execute(select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed_id)).scalars().all()
+        )
+        cargos = (
+            database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed_id)).scalars().all()
+        )
+        assert [(linea.uom, linea.amount) for linea in lineas] == [("UND", Decimal("100"))]
+        assert [(cargo.concept, cargo.amount) for cargo in cargos] == [("Flete", Decimal("10"))]
 
 
 def test_cuenta_de_cargo_de_otra_compania_devuelve_error_controlado(entorno_contable_aislado):
