@@ -558,7 +558,7 @@ def _resolve_rule_tolerances(transaction: BankTransaction, company: str) -> tupl
             ),
         )
     ).all()
-    days = 7
+    days: int | None = None
     amount_tolerance = Decimal("0")
     for rule_days, rule_amount in rows:
         try:
@@ -573,8 +573,10 @@ def _resolve_rule_tolerances(transaction: BankTransaction, company: str) -> tupl
             )
         except (TypeError, ValueError) as exc:
             raise BankReconciliationError(_("La regla de matching contiene tolerancias inválidas.")) from exc
-        days = max(days, rule_day_value)
+        days = rule_day_value if days is None else max(days, rule_day_value)
         amount_tolerance = max(amount_tolerance, tolerance)
+    if days is None:
+        days = 7
     return days, amount_tolerance
 
 
