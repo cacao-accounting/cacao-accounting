@@ -260,7 +260,7 @@ def _company_currency(company: str) -> str | None:
 
 def _allocated_for_source(bank_transaction_id: str) -> Decimal:
     value = database.session.execute(
-        select(func.coalesce(func.sum(ReconciliationItem.allocated_amount), 0))
+        select(func.coalesce(func.sum(func.coalesce(ReconciliationItem.allocated_amount, ReconciliationItem.amount)), 0))
         .filter_by(
             source_type="bank_transaction",
             source_id=bank_transaction_id,
@@ -287,7 +287,7 @@ def _allocated_for_target(target_type: str, target_id: str, *, bank_account_id: 
     contexto conservan el fallback por la transacción fuente.
     """
     query = (
-        select(func.coalesce(func.sum(ReconciliationItem.allocated_amount), 0))
+        select(func.coalesce(func.sum(func.coalesce(ReconciliationItem.allocated_amount, ReconciliationItem.amount)), 0))
         .filter_by(
             target_type=target_type,
             target_id=target_id,
