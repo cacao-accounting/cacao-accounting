@@ -50,6 +50,9 @@ function snapshot(actualQty, valuationRate, stockValue) {
 function createForm() {
   const factory = loadFactory();
   const form = factory({ header: { company: 'cacao' } });
+  form.$watch = (expression, callback) => {
+    form.__watchers = { ...(form.__watchers || {}), [expression]: callback };
+  };
   form.init();
   return form;
 }
@@ -130,6 +133,40 @@ describe('stock reconciliation snapshot ordering', function () {
     assert.strictEqual(line.counted_qty, null);
     assert.strictEqual(line.current_stock_value, null);
     assert.notStrictEqual(line.snapshot_error, undefined);
+  });
+
+  it('clears an applied snapshot and reloads it when the company changes', async function () {
+    const second = deferred();
+    const companies = [];
+    globalThis.fetch = (url) => {
+      companies.push(new URL(url, 'http://localhost').searchParams.get('company'));
+      if (companies.length === 1) return Promise.resolve(snapshot(50, 5, 250));
+      return second.promise;
+    };
+    const form = createForm();
+    const line = form.lines[0];
+    line.item_code = 'ITEM-A';
+    line.warehouse = 'BODEGA-1';
+
+    await form.loadSnapshot(line);
+    assert.strictEqual(line.counted_qty, 50);
+    assert.strictEqual(line.current_stock_value, 250);
+
+    assert.strictEqual(typeof form.__watchers['header.company'], 'function');
+    form.header.company = 'otra-compania';
+    const reload = form.__watchers['header.company']();
+
+    assert.strictEqual(line.counted_qty, null, 'el conteo anterior no puede enviarse como válido');
+    assert.strictEqual(line.current_qty, null);
+    assert.strictEqual(line.current_stock_value, null);
+    assert.strictEqual(companies[companies.length - 1], 'otra-compania');
+
+    second.resolve(snapshot(0, 0, 0));
+    await reload;
+
+    assert.strictEqual(line.current_qty, 0);
+    assert.strictEqual(line.counted_qty, 0);
+    assert.strictEqual(line.current_stock_value, 0);
   });
 
   it('clears stale values and flags an error when fetch fails', async function () {
