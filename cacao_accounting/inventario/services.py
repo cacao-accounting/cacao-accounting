@@ -1349,8 +1349,8 @@ def _submitted_material_line_signature(entry: StockEntry, index: int, row: dict[
         _normalized_line_number(amount),
         row["batch_id"] or "",
         row["serial_no"] or "",
-        entry.from_warehouse or "",
-        entry.to_warehouse or "",
+        row["source_warehouse"] or entry.from_warehouse or "",
+        row["target_warehouse"] or entry.to_warehouse or "",
         _normalized_line_number(qty_in_base_uom),
     )
 
