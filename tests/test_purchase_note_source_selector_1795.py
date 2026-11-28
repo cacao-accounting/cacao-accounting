@@ -15,16 +15,23 @@ from decimal import Decimal
 from uuid import uuid4
 
 from cacao_accounting.compras.routes import _note_source_invoices
-from cacao_accounting.database import Party, PurchaseInvoice, database
+from cacao_accounting.contabilidad import auxiliares
+from cacao_accounting.database import Entity, Party, PurchaseInvoice, database
 
 
-def _factura(app, *, docstatus: int = 1, document_type: str = "purchase_invoice") -> tuple[str, str]:
-    """Crea una factura de compra con el estado indicado."""
+def _factura(
+    app,
+    *,
+    company: str = "cacao",
+    docstatus: int = 1,
+    document_type: str = "purchase_invoice",
+) -> tuple[str, str]:
+    """Crea una factura de compra con la compañía y estado indicados."""
     with app.app_context():
         sufijo = uuid4().hex[:6].upper()
         proveedor = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
         invoice = PurchaseInvoice(
-            company="cacao",
+            company=company,
             document_no=f"FAC-1795-{sufijo}",
             supplier_id=proveedor.id,
             supplier_name=proveedor.name,
@@ -116,3 +123,35 @@ def test_el_post_sin_factura_origen_no_crea_la_nota(app, entorno_contable, authe
             ).scalar_one_or_none()
             is None
         )
+
+
+def test_compania_no_autorizada_no_expone_facturas_origen(app, entorno_contable, authenticated_client, monkeypatch):
+    """Una compañía inyectada por query string no amplía el alcance del selector."""
+    del entorno_contable
+    with app.app_context():
+        database.session.add(
+            Entity(
+                code="BETA",
+                name="Beta",
+                company_name="Beta SA",
+                tax_id="J-BETA-1795",
+                currency="NIO",
+                enabled=True,
+            )
+        )
+        database.session.commit()
+    _, documento_ajeno = _factura(app, company="BETA")
+    monkeypatch.setattr(
+        auxiliares,
+        "obtener_lista_entidades_por_id_razonsocial",
+        lambda: [("cacao", "Cacao")],
+    )
+
+    respuesta = authenticated_client("admin").get(
+        "/buying/purchase-invoice/new?document_type=purchase_credit_note&company=BETA"
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.get_data(as_text=True)
+    assert documento_ajeno not in cuerpo
+    assert 'name="from_invoice"' in cuerpo

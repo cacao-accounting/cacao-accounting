@@ -3190,6 +3190,8 @@ def _note_source_invoices_for_form(
     if document_type not in {PURCHASE_CREDIT_NOTE, PURCHASE_DEBIT_NOTE} or from_invoice_id:
         return []
     authorized_companies = [code for code, _label in company_choices if code]
+    if company_id and company_id not in authorized_companies:
+        return []
     return _note_source_invoices(company_id or None, authorized_companies)
 
 
@@ -3223,7 +3225,6 @@ def compras_factura_compra_nuevo():
         (orden_origen.company if orden_origen else None)
         or (recepcion_origen.company if recepcion_origen else None)
         or (factura_origen.company if factura_origen else None)
-        or request.args.get("company")
         or selected_company
     )
     transaction_config = _purchase_invoice_transaction_config(
