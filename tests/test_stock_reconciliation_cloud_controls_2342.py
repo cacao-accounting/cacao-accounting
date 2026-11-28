@@ -15,6 +15,8 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.orm import Session
 
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.posting_service import PostingError, submit_document
@@ -168,6 +170,15 @@ def test_conciliacion_real_bajo_controles_cloud(entorno_cloud):
         assert movimientos[0].qty_after_transaction == Decimal("8")
         assert movimientos[0].stock_value_difference == Decimal("-20")
 
+        capas = database.session.execute(database.select(StockValuationLayer).filter_by(voucher_id=entry_id)).scalars().all()
+        assert len(capas) == 1
+        assert capas[0].qty == Decimal("-2")
+        assert capas[0].stock_value_difference == Decimal("-20")
+        assert capas[0].remaining_qty == Decimal("8")
+        assert capas[0].remaining_stock_value == Decimal("80")
+        assert capas[0].remaining_qty == bin_actual.actual_qty
+        assert capas[0].remaining_stock_value == bin_actual.stock_value
+
         asientos = database.session.execute(database.select(GLEntry).filter_by(voucher_id=entry_id)).scalars().all()
         assert asientos
         por_libro: dict[str, tuple[Decimal, Decimal]] = {}
@@ -189,21 +200,53 @@ def test_conciliacion_real_bajo_controles_cloud(entorno_cloud):
         database.session.rollback()
 
 
-def test_fallo_de_posting_revierte_y_permite_reintentar(entorno_cloud):
-    """Un objetivo incoherente no deja evidencia y el mismo borrador se corrige."""
+def test_fallo_tardio_revierte_mutaciones_y_permite_reintentar(entorno_cloud):
+    """Un fallo de GL posterior al inventario no deja evidencia parcial."""
     entorno, _inventario_id, ajuste_id = entorno_cloud
     app = entorno.app
     with app.app_context():
         _seed_stock()
-        entry_id, line_id = _reconciliation(ajuste_id, target_value="90")
+        grupo = Accounts(
+            entity="cacao",
+            code="5299",
+            name="Grupo de ajuste inválido",
+            classification="expense",
+            account_type="expense",
+            group=True,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(grupo)
+        database.session.commit()
+        entry_id, _line_id = _reconciliation(grupo.id)
 
-        with pytest.raises(PostingError, match="no coincide"):
-            _submit(entry_id)
-        database.session.rollback()
+        capas_antes = {
+            str(capa.id)
+            for capa in database.session.execute(database.select(StockValuationLayer).filter_by(voucher_id="SEED-2342"))
+            .scalars()
+            .all()
+        }
+        flush_evidencia: list[str] = []
+
+        def _registrar_flush(session, flush_context, instances) -> None:
+            for objeto in session.new:
+                if isinstance(objeto, (StockLedgerEntry, StockValuationLayer)) and objeto.voucher_id == entry_id:
+                    flush_evidencia.append(type(objeto).__name__)
+
+        event.listen(Session, "before_flush", _registrar_flush)
+        try:
+            with pytest.raises(PostingError, match="cuenta hoja"):
+                _submit(entry_id)
+        finally:
+            event.remove(Session, "before_flush", _registrar_flush)
+
+        # El fallo ocurrió después de escribir SLE/capas en el savepoint de
+        # producción; el rollback de ese savepoint ya limpió la evidencia.
+        assert {"StockLedgerEntry", "StockValuationLayer"}.issubset(set(flush_evidencia))
 
         database.session.expire_all()
         entry = database.session.get(StockEntry, entry_id)
-        line = database.session.get(StockEntryItem, line_id)
+        assert entry is not None
         assert entry.docstatus == 0
         assert database.session.execute(database.select(StockLedgerEntry).filter_by(voucher_id=entry_id)).scalars().all() == []
         assert database.session.execute(database.select(GLEntry).filter_by(voucher_id=entry_id)).scalars().all() == []
@@ -211,20 +254,36 @@ def test_fallo_de_posting_revierte_y_permite_reintentar(entorno_cloud):
             database.select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
         ).scalar_one()
         assert bin_actual.actual_qty == Decimal("10")
+        assert bin_actual.stock_value == Decimal("100")
+        capas = (
+            database.session.execute(
+                database.select(StockValuationLayer).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
+            )
+            .scalars()
+            .all()
+        )
+        assert {str(capa.id) for capa in capas} == capas_antes
+        assert all(capa.voucher_id == "SEED-2342" for capa in capas)
 
-        line.target_stock_value = Decimal("80")
+        entry.adjustment_account_id = ajuste_id
         database.session.commit()
         _submit(entry_id)
 
         database.session.expire_all()
         entry = database.session.get(StockEntry, entry_id)
+        assert entry is not None
+        assert entry.docstatus == 1
         bin_actual = database.session.execute(
             database.select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
         ).scalar_one()
-        assert entry.docstatus == 1
         assert bin_actual.actual_qty == Decimal("8")
-        assert (
-            len(database.session.execute(database.select(StockLedgerEntry).filter_by(voucher_id=entry_id)).scalars().all())
-            == 1
+        assert bin_actual.stock_value == Decimal("80")
+        movimientos = (
+            database.session.execute(database.select(StockLedgerEntry).filter_by(voucher_id=entry_id)).scalars().all()
         )
+        assert len(movimientos) == 1
+        capas = database.session.execute(database.select(StockValuationLayer).filter_by(voucher_id=entry_id)).scalars().all()
+        assert len(capas) == 1
+        assert capas[0].remaining_qty == Decimal("8")
+        assert capas[0].remaining_stock_value == Decimal("80")
         assert database.session.execute(database.select(GLEntry).filter_by(voucher_id=entry_id)).scalars().all()
