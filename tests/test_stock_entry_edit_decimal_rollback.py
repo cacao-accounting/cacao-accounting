@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.database import (
+    DocumentRelation,
     NamingSeries,
     StockEntry,
     StockEntryItem,
@@ -141,6 +142,43 @@ def test_edicion_invalida_conserva_cabecera_y_lineas(movimiento, campo, valor):
 
     assert response.status_code == 200
     assert _estado(application, entry_id) == antes
+
+
+def test_edicion_invalida_conserva_el_vinculo_documental(movimiento):
+    """#2363: una línea vinculada conserva relación y extremos tras el rechazo."""
+    application, client, entry_id, series_id = movimiento
+    with application.app_context():
+        linea = database.session.execute(select(StockEntryItem).filter_by(stock_entry_id=entry_id)).scalar_one()
+        relation = DocumentRelation(
+            source_type="purchase_receipt",
+            source_id="PR-2363",
+            source_item_id="PRL-2363",
+            target_type="stock_entry",
+            target_id=entry_id,
+            target_item_id=linea.id,
+            qty=Decimal("2"),
+            relation_type="stock",
+            status="active",
+            company="cacao",
+        )
+        database.session.add(relation)
+        database.session.commit()
+        relation_id = relation.id
+        line_id = linea.id
+        antes = _estado(application, entry_id)
+        antes_relacion = (relation.status, relation.source_type, relation.source_id, relation.target_item_id)
+
+    response = client.post(RUTA.format(entry_id=entry_id), data=_formulario(series_id, qty_0="abc"))
+
+    assert response.status_code == 200
+    assert _estado(application, entry_id) == antes
+    with application.app_context():
+        relation = database.session.get(DocumentRelation, relation_id)
+        linea = database.session.get(StockEntryItem, line_id)
+        assert relation is not None
+        assert linea is not None
+        assert (relation.status, relation.source_type, relation.source_id, relation.target_item_id) == antes_relacion
+        assert relation.target_id == entry_id
 
 
 def test_edicion_valida_sigue_persistiendo_la_linea(movimiento):
