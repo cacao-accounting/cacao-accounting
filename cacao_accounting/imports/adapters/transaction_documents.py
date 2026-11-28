@@ -683,7 +683,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
             return transaction_currency, base_currency, Decimal("1")
         if explicit_decimal is not None:
             rate = explicit_decimal
-        elif source is not None and getattr(source, "exchange_rate", None):
+        elif source is not None and source_currency == transaction_currency and getattr(source, "exchange_rate", None):
             rate = self._finite_decimal(source.exchange_rate, "tipo de cambio")
         else:
             from cacao_accounting.contabilidad.posting import PostingError, _lookup_exchange_rate
