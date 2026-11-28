@@ -9,6 +9,8 @@ rechazada como PROHIBITED_COLUMN.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from cacao_accounting.imports.adapters.transaction_documents import (
@@ -52,3 +54,12 @@ def test_official_template_is_accepted_by_header_validation(language):
     errors = ImportService()._collect_header_errors("batch-test", canonical, adapter)
 
     assert [error for error in errors if error.error_type == "PROHIBITED_COLUMN"] == []
+
+
+def test_serie_reservada_sigue_prohibida_sin_columna_de_serial():
+    """Fuera de la plantilla con serial, `serie` no se vuelve un alias permitido."""
+    adapter = SimpleNamespace(columns=["company_id"], required_columns=[], column_aliases={})
+
+    errors = ImportService()._collect_header_errors("batch-test", ["serie"], adapter)
+
+    assert any(error.error_type == "PROHIBITED_COLUMN" for error in errors)
