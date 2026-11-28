@@ -28621,3 +28621,6 @@ msgstr "Document:"
 
 msgid "No existe una regla de aprobación aplicable para cancelar este documento; revise la configuración."
 msgstr "There is no applicable approval rule to cancel this document; review the configuration."
+
+msgid "Movimiento de inventario duplicado como borrador independiente; no conserva vínculos ni asignaciones del documento origen."
+msgstr "Inventory movement duplicated as an independent draft; it does not keep links or allocations from the source document."

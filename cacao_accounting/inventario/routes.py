@@ -1203,7 +1203,13 @@ def inventario_entrada_duplicar(entry_id: str):
     origen_referencia = origen.document_no or origen.id
     log_create(duplicado, comment=_("Duplicado de %(origen)s") % {"origen": origen_referencia})
     database.session.commit()
-    flash(_("Movimiento de inventario duplicado como nuevo borrador."), "success")
+    flash(
+        _(
+            "Movimiento de inventario duplicado como borrador independiente; "
+            "no conserva vínculos ni asignaciones del documento origen."
+        ),
+        "success",
+    )
     return redirect(url_for(INVENTARIO_INVENTARIO_ENTRADA, entry_id=duplicado.id))
 
 

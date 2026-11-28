@@ -8,6 +8,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from flask import get_flashed_messages
 from flask_login import login_user
 from sqlalchemy import select
 
@@ -244,6 +245,54 @@ def test_duplicar_stock_entry_deja_un_created_visible_en_ambos_modos(isolated_ap
     html = resp.get_data(as_text=True)
     assert "Historial del documento" in html
     assert origen["document_no"] in html
+
+
+def test_duplicar_explica_la_independencia_del_borrador(isolated_app, monkeypatch):
+    """#2377: el aviso indica que el duplicado no hereda vínculos ni asignaciones."""
+    origen = _seed_entry(isolated_app)
+    _configurar_modo(isolated_app, monkeypatch, escritorio=False)
+    from cacao_accounting.inventario import routes as inv_routes
+
+    monkeypatch.setattr(inv_routes, "exige_acceso_compania", lambda *a, **k: None)
+    with isolated_app.test_request_context(f"/inventory/stock-entry/{origen['entry']}/duplicate", method="POST"):
+        login_user(database.session.get(User, "admin-1854"))
+        respuesta = inventario_entrada_duplicar(origen["entry"])
+        mensajes = [mensaje for _categoria, mensaje in get_flashed_messages(with_categories=True)]
+
+    assert respuesta.status_code == 302
+    assert (
+        "Movimiento de inventario duplicado como borrador independiente; "
+        "no conserva vínculos ni asignaciones del documento origen."
+    ) in mensajes
+
+    with isolated_app.app_context():
+        original = database.session.get(StockEntry, origen["entry"])
+        assert original is not None and original.docstatus == 0
+        relaciones_origen = (
+            database.session.execute(
+                select(DocumentRelation.id).where(
+                    DocumentRelation.target_type == "stock_entry",
+                    DocumentRelation.target_id == origen["entry"],
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert relaciones_origen, "el documento original conserva sus vínculos"
+        duplicado = database.session.execute(
+            select(StockEntry).where(StockEntry.remarks == origen["remarks"], StockEntry.id != origen["entry"])
+        ).scalar_one()
+        relaciones_duplicado = (
+            database.session.execute(
+                select(DocumentRelation.id).where(
+                    DocumentRelation.target_type == "stock_entry",
+                    DocumentRelation.target_id == duplicado.id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert relaciones_duplicado == []
 
 
 def test_duplicacion_fallida_no_persiste_documento_ni_eventos(isolated_app, monkeypatch):

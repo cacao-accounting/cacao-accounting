@@ -33,6 +33,20 @@ def test_codigo_duplicado_de_plantilla_tiene_traduccion():
     )
 
 
+def test_duplicado_independiente_tiene_traduccion():
+    """#2377: el aviso de duplicado explica su independencia en inglés."""
+    catalogo = _catalogo_ingles()
+
+    assert (
+        catalogo.gettext(
+            "Movimiento de inventario duplicado como borrador independiente; "
+            "no conserva vínculos ni asignaciones del documento origen."
+        )
+        == "Inventory movement duplicated as an independent draft; "
+        "it does not keep links or allocations from the source document."
+    )
+
+
 def test_catalogo_devuelve_el_msgid_cuando_falta_la_entrada():
     """Control negativo del mecanismo: una entrada ausente se devuelve cruda."""
     catalogo = _catalogo_ingles()
