@@ -28633,3 +28633,6 @@ msgstr "The external number must start with the prefix '%(prefix)s'."
 
 msgid "El serial %(serial)s no pertenece al documento origen de la devolución."
 msgstr "Serial %(serial)s does not belong to the source document of the return."
+
+msgid "La cuenta bancaria %(account)s está inactiva."
+msgstr "Bank account %(account)s is inactive."

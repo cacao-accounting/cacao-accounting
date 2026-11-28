@@ -130,6 +130,10 @@ class BankStatementAdapter(BaseImportAdapter):
         bank_account = database.session.get(BankAccount, _text(row_data.get("bank_account_id")))
         if bank_account is None:
             errors.append(_("Cuenta bancaria no encontrada: %(account)s") % {"account": row_data.get("bank_account_id")})
+        elif not bank_account.is_active:
+            errors.append(
+                _("La cuenta bancaria %(account)s está inactiva.") % {"account": bank_account.account_no or bank_account.id}
+            )
         raw_date = row_data.get("posting_date")
         try:
             if not parse_import_date(raw_date, field="fecha bancaria"):
@@ -175,6 +179,11 @@ class BankStatementAdapter(BaseImportAdapter):
                         "bank_company": bank_account.company,
                         "company_id": company_id,
                     }
+                )
+            elif bank_account and not bank_account.is_active:
+                errors.append(
+                    _("La cuenta bancaria %(account)s está inactiva.")
+                    % {"account": bank_account.account_no or bank_account.id}
                 )
             try:
                 posting_date = parse_import_date(row.get("posting_date"), field="fecha bancaria")
@@ -276,6 +285,10 @@ class BankStatementAdapter(BaseImportAdapter):
         bank_account = database.session.get(BankAccount, tx_data["bank_account_id"])
         if bank_account is None:
             raise ValueError(_("Cuenta bancaria no encontrada: %(account)s") % {"account": tx_data["bank_account_id"]})
+        if not bank_account.is_active:
+            raise ValueError(
+                _("La cuenta bancaria %(account)s está inactiva.") % {"account": bank_account.account_no or bank_account.id}
+            )
         company_id = tx_data.get("company_id")
         if company_id and bank_account.company != company_id:
             raise ValueError(
