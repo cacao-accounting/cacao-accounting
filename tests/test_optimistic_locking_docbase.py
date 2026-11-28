@@ -9,6 +9,8 @@ from uuid import uuid4
 
 import pytest
 from flask import request
+
+import cacao_accounting.document_flow as document_flow
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -17,15 +19,23 @@ from cacao_accounting.database import (
     CompanyParty,
     Currency,
     Entity,
+    ImportLandedCost,
+    ImportLandedCostCharge,
+    ImportLandedCostItem,
     Item,
     Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
     PurchaseMatchingConfig,
     PurchaseOrder,
+    PurchaseQuotation,
+    PurchaseQuotationItem,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
     SupplierQuotation,
     SupplierQuotationItem,
     UOM,
+    Warehouse,
     database,
 )
 
@@ -129,7 +139,7 @@ def test_purchase_order_edit_rejects_missing_or_invalid_version(app, data):
 
 
 def _seed_edit_documents(app) -> dict[str, str | int]:
-    """Crea una cotización y una factura borrador válidas para la carrera de edición."""
+    """Crea documentos borrador válidos para las carreras de edición."""
     suffix = uuid4().hex[:8]
     with app.app_context():
         if database.session.execute(database.select(Currency).filter_by(code="NIO")).scalar_one_or_none() is None:
@@ -151,6 +161,8 @@ def _seed_edit_documents(app) -> dict[str, str | int]:
                     default_uom="UND",
                 )
             )
+        warehouse = Warehouse(code=f"W-LOCK-{suffix}", name="Bodega lock", company="cacao", is_active=True)
+        database.session.add(warehouse)
         supplier = Party(code=f"PRV-LOCK-{suffix}", name=f"Proveedor lock {suffix}", is_supplier=True, is_active=True)
         database.session.add(supplier)
         database.session.flush()
@@ -204,7 +216,48 @@ def _seed_edit_documents(app) -> dict[str, str | int]:
             base_currency="NIO",
             exchange_rate=Decimal("1"),
         )
-        database.session.add_all([quotation, invoice])
+        rfq = PurchaseQuotation(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            docstatus=0,
+            document_no=f"RFQ-LOCK-{suffix}",
+            remarks="original",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        receipt = PurchaseReceipt(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            docstatus=0,
+            document_no=f"PR-LOCK-{suffix}",
+            remarks="original",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add_all([quotation, invoice, rfq, receipt])
+        database.session.flush()
+        landed = ImportLandedCost(
+            company="cacao",
+            purchase_invoice_id=invoice.id,
+            posting_date=date(2026, 5, 15),
+            document_date=date(2026, 5, 15),
+            document_type="import_landed_cost",
+            allocation_method="by_value",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            remarks="original",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            docstatus=0,
+        )
+        database.session.add(landed)
         database.session.flush()
         database.session.add_all(
             [
@@ -231,25 +284,85 @@ def _seed_edit_documents(app) -> dict[str, str | int]:
                     amount=Decimal("10"),
                     base_amount=Decimal("10"),
                 ),
+                PurchaseQuotationItem(
+                    purchase_quotation_id=rfq.id,
+                    item_code="ART01",
+                    item_name="Articulo Comercial",
+                    qty=Decimal("1"),
+                    qty_in_base_uom=Decimal("1"),
+                    uom="UND",
+                    rate=Decimal("5"),
+                    amount=Decimal("5"),
+                    base_amount=Decimal("5"),
+                ),
+                PurchaseReceiptItem(
+                    purchase_receipt_id=receipt.id,
+                    item_code="ART01",
+                    item_name="Articulo Comercial",
+                    qty=Decimal("1"),
+                    qty_in_base_uom=Decimal("1"),
+                    uom="UND",
+                    rate=Decimal("7"),
+                    amount=Decimal("7"),
+                    base_amount=Decimal("7"),
+                    warehouse=warehouse.code,
+                ),
+                ImportLandedCostItem(
+                    import_landed_cost_id=landed.id,
+                    item_code="ART01",
+                    item_name="Articulo Comercial",
+                    qty=Decimal("1"),
+                    uom="UND",
+                    rate=Decimal("100"),
+                    amount=Decimal("100"),
+                    base_amount=Decimal("100"),
+                    warehouse=warehouse.code,
+                ),
+                ImportLandedCostCharge(
+                    import_landed_cost_id=landed.id,
+                    concept="Flete",
+                    charge_type="charge",
+                    amount=Decimal("10"),
+                    base_amount=Decimal("10"),
+                ),
             ]
         )
         database.session.commit()
         return {
             "suffix": suffix,
             "supplier": supplier.id,
+            "warehouse": warehouse.code,
             "quotation": quotation.id,
             "quotation_version": quotation.version,
             "invoice": invoice.id,
             "invoice_version": invoice.version,
+            "rfq": rfq.id,
+            "rfq_version": rfq.version,
+            "receipt": receipt.id,
+            "receipt_version": receipt.version,
+            "landed": landed.id,
+            "landed_version": landed.version,
         }
 
 
 def _edit_payload(ids: dict[str, str | int], kind: str) -> dict[str, str]:
     """Payload válido con la versión leída antes de la actualización concurrente."""
-    version = ids["quotation_version"] if kind == "supplier_quotation" else ids["invoice_version"]
-    rate = "3" if kind == "supplier_quotation" else "10"
+    versions = {
+        "supplier_quotation": ids["quotation_version"],
+        "purchase_invoice": ids["invoice_version"],
+        "purchase_quotation": ids["rfq_version"],
+        "purchase_receipt": ids["receipt_version"],
+        "import_landed_cost": ids["landed_version"],
+    }
+    rates = {
+        "supplier_quotation": "3",
+        "purchase_invoice": "10",
+        "purchase_quotation": "5",
+        "purchase_receipt": "7",
+        "import_landed_cost": "100",
+    }
     payload = {
-        "version": str(version),
+        "version": str(versions[kind]),
         "supplier_id": str(ids["supplier"]),
         "company": "cacao",
         "posting_date": "2026-05-15",
@@ -259,11 +372,19 @@ def _edit_payload(ids: dict[str, str | int], kind: str) -> dict[str, str]:
         "item_name_0": "Articulo Comercial",
         "qty_0": "1",
         "uom_0": "UND",
-        "rate_0": rate,
-        "amount_0": rate,
+        "rate_0": rates[kind],
+        "amount_0": rates[kind],
     }
     if kind == "purchase_invoice":
         payload["supplier_invoice_no"] = f"PROV-LOCK-{ids['suffix']}"
+    if kind == "purchase_receipt":
+        payload["to_warehouse"] = str(ids["warehouse"])
+        payload["warehouse_0"] = str(ids["warehouse"])
+    if kind == "import_landed_cost":
+        payload["allocation_method"] = "by_quantity"
+        payload["charge_concept_0"] = "Flete"
+        payload["charge_type_0"] = "charge"
+        payload["charge_amount_0"] = "10"
     return payload
 
 
@@ -318,3 +439,85 @@ def test_edit_handlers_report_commit_race(app, monkeypatch, kind):
         assert len(lines) == 1
         assert lines[0].item_name == "Articulo Comercial"
         assert lines[0].rate == Decimal("3" if kind == "supplier_quotation" else "10")
+
+
+@pytest.mark.parametrize("kind", ["purchase_quotation", "purchase_receipt", "import_landed_cost"])
+def test_remaining_edit_handlers_report_commit_race(app, monkeypatch, kind):
+    """RFQ, recepción y landed cost también conservan la escritura ganadora."""
+    ids = _seed_edit_documents(app)
+    models = {
+        "purchase_quotation": PurchaseQuotation,
+        "purchase_receipt": PurchaseReceipt,
+        "import_landed_cost": ImportLandedCost,
+    }
+    id_keys = {"purchase_quotation": "rfq", "purchase_receipt": "receipt", "import_landed_cost": "landed"}
+    version_keys = {
+        "purchase_quotation": "rfq_version",
+        "purchase_receipt": "receipt_version",
+        "import_landed_cost": "landed_version",
+    }
+    model = models[kind]
+    document_id = ids[id_keys[kind]]
+    original_version = ids[version_keys[kind]]
+
+    with app.app_context():
+        registro = database.session.get(model, document_id)
+        winner = Session(bind=database.engine)
+        winner_row = winner.get(model, document_id)
+        original_revert = document_flow.revert_relations_for_target
+        competido = False
+
+        def revertir_con_competidor(*args, **kwargs):
+            nonlocal competido
+            if not competido:
+                competido = True
+                winner_row.remarks = "winner"
+                winner.commit()
+            return original_revert(*args, **kwargs)
+
+        monkeypatch.setattr(compras_services, "revert_relations_for_target", revertir_con_competidor)
+        monkeypatch.setattr(document_flow, "revert_relations_for_target", revertir_con_competidor)
+        monkeypatch.setattr(compras_services, "exige_acceso_compania", lambda *_args, **_kwargs: None)
+        with app.test_request_context("/", method="POST", data=_edit_payload(ids, kind)):
+            if kind == "purchase_quotation":
+                response = compras_services._handle_purchase_quotation_edit_post(registro)
+            elif kind == "purchase_receipt":
+                response = compras_services._handle_purchase_receipt_edit_post(registro)
+            else:
+                response = compras_services._update_import_landed_cost_from_request(registro)
+        winner.close()
+
+        assert response.status_code == 302
+        database.session.expire_all()
+        persisted = database.session.get(model, document_id)
+        assert persisted.remarks == "winner"
+        assert persisted.version == int(original_version) + 1
+        if kind == "purchase_quotation":
+            lines = (
+                database.session.execute(database.select(PurchaseQuotationItem).filter_by(purchase_quotation_id=document_id))
+                .scalars()
+                .all()
+            )
+            assert lines[0].rate == Decimal("5")
+        elif kind == "purchase_receipt":
+            lines = (
+                database.session.execute(database.select(PurchaseReceiptItem).filter_by(purchase_receipt_id=document_id))
+                .scalars()
+                .all()
+            )
+            assert lines[0].rate == Decimal("7")
+        else:
+            lines = (
+                database.session.execute(database.select(ImportLandedCostItem).filter_by(import_landed_cost_id=document_id))
+                .scalars()
+                .all()
+            )
+            charges = (
+                database.session.execute(database.select(ImportLandedCostCharge).filter_by(import_landed_cost_id=document_id))
+                .scalars()
+                .all()
+            )
+            assert lines[0].rate == Decimal("100")
+            assert len(charges) == 1 and charges[0].amount == Decimal("10")
+        assert len(lines) == 1
+        assert lines[0].item_name == "Articulo Comercial"

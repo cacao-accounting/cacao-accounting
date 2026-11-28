@@ -680,6 +680,7 @@ def test_devolucion_desde_recepcion_resuelve_tarifa_en_servidor(receipt_source_s
         assert receipt_line.rate == 75
         assert receipt_line.amount == 75
         receipt_id = receipt.id
+        receipt_version = receipt.version
         original_line_id = receipt_line.id
 
     edit_response = client.get(f"/buying/purchase-receipt/{receipt_id}/edit")
@@ -696,6 +697,7 @@ def test_devolucion_desde_recepcion_resuelve_tarifa_en_servidor(receipt_source_s
     edit_post = client.post(
         f"/buying/purchase-receipt/{receipt_id}/edit",
         data={
+            "version": str(receipt_version),
             "company": "alpha",
             "posting_date": "2026-10-20",
             "to_warehouse": "ALPHA-WH",

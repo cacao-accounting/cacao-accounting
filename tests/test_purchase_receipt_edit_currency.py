@@ -143,6 +143,7 @@ def test_edicion_cambia_moneda_y_recalcula_base_y_tasa(app, authenticated_client
     with app.app_context():
         recepcion = _recepcion()
         recepcion_id = recepcion.id
+        recepcion_version = recepcion.version
         proveedor_id = recepcion.supplier_id
         moneda = database.session.execute(database.select(Currency).filter_by(code="USD")).scalar_one_or_none()
         assert moneda is not None and moneda.active is True
@@ -151,6 +152,7 @@ def test_edicion_cambia_moneda_y_recalcula_base_y_tasa(app, authenticated_client
     response = client.post(
         f"/buying/purchase-receipt/{recepcion_id}/edit",
         data={
+            "version": str(recepcion_version),
             "supplier_id": proveedor_id,
             "company": "cacao",
             "posting_date": "2026-05-15",
@@ -208,6 +210,7 @@ def test_moneda_inactiva_rechaza_sin_500_y_conserva_la_recepcion(app, authentica
     with app.app_context():
         recepcion = _recepcion_con_linea()
         recepcion_id = recepcion.id
+        recepcion_version = recepcion.version
         proveedor_id = recepcion.supplier_id
         sufijo = uuid4().hex[:6]
         codigo_inactivo = f"Z{sufijo}"
@@ -217,6 +220,7 @@ def test_moneda_inactiva_rechaza_sin_500_y_conserva_la_recepcion(app, authentica
     response = authenticated_client("admin").post(
         f"/buying/purchase-receipt/{recepcion_id}/edit",
         data={
+            "version": str(recepcion_version),
             "supplier_id": proveedor_id,
             "company": "cacao",
             "posting_date": "2026-05-15",
