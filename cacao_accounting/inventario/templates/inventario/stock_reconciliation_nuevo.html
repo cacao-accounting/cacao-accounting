@@ -226,7 +226,23 @@ function stockReconciliationForm(config = {}) {
     },
     lines: configuredLines.map((line) => ({ uid: `${Date.now()}-${Math.random()}`, ...line })),
     init() {
+      // #2372: si la compañía cambia después de aplicar un snapshot, los
+      // valores de existencia y valuación quedan obsoletos. Se limpian todas
+      // las líneas y se recargan con la compañía nueva; el conteo anterior no
+      // puede enviarse como válido.
+      if (typeof this.$watch === 'function') {
+        this.$watch('header.company', () => this.reloadSnapshotsForCompany());
+      }
       if (!this.lines.length) this.addLine();
+    },
+    reloadSnapshotsForCompany() {
+      const reloads = [];
+      this.lines.forEach((line) => {
+        this.clearSnapshot(line);
+        line.snapshot_error = '';
+        if (line.item_code && line.warehouse) reloads.push(this.loadSnapshot(line));
+      });
+      return Promise.all(reloads);
     },
     addLine() {
       this.lines.push({
