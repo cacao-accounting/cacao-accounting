@@ -883,8 +883,23 @@ def _register_external_number(
     try:
         with database.session.begin_nested():
             database.session.add(usage)
-            if sequence_value is not None and sequence_value > (counter.last_used or 0):
-                counter.last_used = sequence_value
+            if sequence_value is not None:
+                # #2371: actualiza last_used como máximo monotónico bajo la
+                # propia fila. Un contador cargado antes de otra confirmación
+                # no puede retroceder el valor ya persistido.
+                database.session.execute(
+                    database.update(ExternalCounter)
+                    .where(
+                        ExternalCounter.id == counter.id,
+                        database.or_(
+                            ExternalCounter.last_used.is_(None),
+                            ExternalCounter.last_used < sequence_value,
+                        ),
+                    )
+                    .values(last_used=sequence_value)
+                    .execution_options(synchronize_session="fetch")
+                )
+                database.session.expire(counter, ["last_used"])
             database.session.flush()
     except IntegrityError as exc:
         raise ExternalNumberDuplicateError(
