@@ -2928,7 +2928,7 @@ def _create_valuation_layer_if_needed(
     if bin_row is None or _decimal_value(bin_row.actual_qty) <= 0:
         raise PostingError(_("No hay inventario disponible para materializar el costo capitalizable."))
 
-    _upsert_stock_bin(
+    qty_after, stock_value_after = _upsert_stock_bin(
         company=document.company,
         item_code=item.item_code,
         warehouse=warehouse,
@@ -2956,6 +2956,24 @@ def _create_valuation_layer_if_needed(
     )
     database.session.add(stock_layer)
     database.session.flush()
+    # #1726: el ajuste de valor también debe quedar en el Stock Ledger para que
+    # la reconstrucción de bins y la conciliación de inventario lo incluyan.
+    ledger_entry = StockLedgerEntry(
+        posting_date=document.posting_date,
+        item_code=item.item_code,
+        warehouse=warehouse,
+        company=document.company,
+        qty_change=Decimal("0"),
+        qty_after_transaction=qty_after,
+        valuation_rate=_decimal_value(updated_bin.valuation_rate),
+        stock_value_difference=allocated_amount,
+        stock_value=stock_value_after,
+        voucher_type=_get_voucher_type(document),
+        voucher_id=_get_voucher_id(document),
+    )
+    database.session.add(ledger_entry)
+    database.session.flush()
+    _persist_stock_book_valuations(document, [ledger_entry])
     return stock_layer.id
 
 
@@ -6010,6 +6028,24 @@ def _cancel_landed_cost_valuations(
                 posting_date=cancellation_date,
             )
         )
+        # #1726: la contrapartida también se registra en el Stock Ledger para que
+        # la anulación deje el subledger de inventario conciliado con GL.
+        reversal = StockLedgerEntry(
+            posting_date=cancellation_date,
+            item_code=allocation.item_code,
+            warehouse=allocation.warehouse,
+            company=company,
+            qty_change=Decimal("0"),
+            qty_after_transaction=_decimal_value(updated_bin.actual_qty) if updated_bin else Decimal("0"),
+            valuation_rate=_decimal_value(updated_bin.valuation_rate) if updated_bin else Decimal("0"),
+            stock_value_difference=-remaining,
+            stock_value=max(_decimal_value(updated_bin.stock_value), Decimal("0")) if updated_bin else Decimal("0"),
+            voucher_type=voucher_type,
+            voucher_id=voucher_id,
+        )
+        database.session.add(reversal)
+        database.session.flush()
+        _persist_stock_book_valuations(document, [reversal])
     return _post_landed_cost_consumed_adjustments(
         prepared,
         company=company,
