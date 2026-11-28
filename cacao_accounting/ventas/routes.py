@@ -788,6 +788,7 @@ def ventas_pedido_venta_cancel(request_id: str):
     except SQLAlchemyError as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(_ENDPOINT_PEDIDO_VENTA, request_id=request_id))
     flash(_("Pedido de venta cancelado."), "warning")
     return redirect(url_for(_ENDPOINT_PEDIDO_VENTA, request_id=request_id))
 
@@ -1805,6 +1806,7 @@ def ventas_cotizacion_cancel(quotation_id: str):
     except SQLAlchemyError as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=quotation_id))
     flash(_("Cotización de venta cancelada."), "warning")
     return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=quotation_id))
 
@@ -1888,6 +1890,7 @@ def ventas_orden_venta_cancel(order_id: str):
     except SQLAlchemyError as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(_ENDPOINT_ORDEN_VENTA, order_id=order_id))
     flash(_("Orden de venta cancelada y reserva liberada."), "warning")
     return redirect(url_for(_ENDPOINT_ORDEN_VENTA, order_id=order_id))
 
