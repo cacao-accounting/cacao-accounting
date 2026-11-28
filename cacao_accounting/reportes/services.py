@@ -41,6 +41,7 @@ from cacao_accounting.database import (
     PaymentEntry,
     PaymentTerms,
     Party,
+    Project,
     PurchaseInvoice,
     PurchaseInvoiceItem,
     Reconciliation,
@@ -58,6 +59,7 @@ from cacao_accounting.database import (
     StockLedgerBookEntry,
     StockLedgerEntry,
     StockValuationLayer,
+    Unit,
     WithholdingCertificate,
     Warehouse,
     WarehouseCompanyAccount,
@@ -3233,11 +3235,17 @@ def _build_actual_query(
     cost_center: Any,
     period_start: date,
     period_end: date,
+    account: Accounts | None = None,
+    unit_code: str | None = None,
+    project_code: str | None = None,
 ) -> Any:
     """Build the query to fetch actual GL amount for a budget line."""
     from cacao_accounting.cancellation_scope import effective_gl_scope
 
-    actual_query = select(func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0)).where(
+    classification = _normalize_account_classification(account)
+    debit_positive = account_classification_is_debit_positive(classification) if classification else True
+    amount = GLEntry.debit - GLEntry.credit if debit_positive else GLEntry.credit - GLEntry.debit
+    actual_query = select(func.coalesce(func.sum(amount), 0)).where(
         GLEntry.company == filters.company,
         GLEntry.ledger_id == selected_ledger.id,
         GLEntry.account_id == line.account_id,
@@ -3248,6 +3256,10 @@ def _build_actual_query(
     )
     if cost_center and cost_center.code:
         actual_query = actual_query.where(GLEntry.cost_center_code == cost_center.code)
+    if unit_code:
+        actual_query = actual_query.where(GLEntry.unit_code == unit_code)
+    if project_code:
+        actual_query = actual_query.where(GLEntry.project_code == project_code)
     return actual_query
 
 
@@ -3263,8 +3275,18 @@ def _build_budget_variance_rows(
     rows: list[ReportRow] = []
     total_budget = Decimal("0")
     total_actual = Decimal("0")
-    for line, budget, account, cost_center in query_results:
-        actual_query = _build_actual_query(filters, selected_ledger, line, cost_center, period_start, period_end)
+    for line, budget, account, cost_center, unit_code, project_code in query_results:
+        actual_query = _build_actual_query(
+            filters,
+            selected_ledger,
+            line,
+            cost_center,
+            period_start,
+            period_end,
+            account=account,
+            unit_code=unit_code,
+            project_code=project_code,
+        )
         actual = _decimal_value(database.session.execute(actual_query).scalar())
         planned = _decimal_value(line.amount)
         variance = actual - planned
@@ -3296,10 +3318,12 @@ def get_budget_variance(filters: FinancialReportFilters) -> PaginatedReport:
         return PaginatedReport(rows=[], totals={"budget": Decimal("0"), "actual": Decimal("0"), "variance": Decimal("0")})
 
     query = (
-        select(BudgetLine, Budget, Accounts, CostCenter)
+        select(BudgetLine, Budget, Accounts, CostCenter, Unit.code, Project.code)
         .join(Budget, Budget.id == BudgetLine.budget_id)
         .join(Accounts, Accounts.id == BudgetLine.account_id, isouter=True)
         .join(CostCenter, CostCenter.id == BudgetLine.cost_center_id, isouter=True)
+        .outerjoin(Unit, Unit.id == BudgetLine.business_unit_id)
+        .outerjoin(Project, Project.id == BudgetLine.project_id)
         .where(
             Budget.company == filters.company,
             Budget.ledger_id == selected_ledger.id,
