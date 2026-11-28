@@ -199,7 +199,8 @@ def _primary_flow_progress(doctype: str, document: Any) -> FlowProgress | None:
 def _flow_targets_for_document(doctype: str, document: Any) -> list[str]:
     """Ajusta los destinos primarios según la naturaleza de las líneas."""
     targets = _primary_flow_targets(doctype)
-    if doctype != "purchase_order" or "purchase_receipt" not in targets:
+    physical_target = {"purchase_order": "purchase_receipt", "sales_order": "delivery_note"}.get(doctype)
+    if physical_target is None or physical_target not in targets:
         return targets
     from cacao_accounting.database import Item, database
 
@@ -211,7 +212,7 @@ def _flow_targets_for_document(doctype: str, document: Any) -> list[str]:
     )
     if requires_receipt:
         return targets
-    return [target for target in targets if target != "purchase_receipt"]
+    return [target for target in targets if target != physical_target]
 
 
 def _primary_flow_targets(doctype: str) -> list[str]:
@@ -263,9 +264,29 @@ def _flow_progress_has_total(progress: FlowProgress) -> bool:
     return progress.total_qty > 0
 
 
+def _physical_flow_items(items: list[Any]) -> list[Any]:
+    """Limita el avance físico a las líneas que sí son inventariables."""
+    from cacao_accounting.database import Item, database
+
+    item_codes = {str(item.item_code) for item in items if getattr(item, "item_code", None)}
+    if not item_codes:
+        return []
+    stock_codes = set(
+        database.session.execute(
+            database.select(Item.code).where(Item.code.in_(item_codes), Item.is_stock_item.is_(True))
+        ).scalars()
+    )
+    return [item for item in items if str(getattr(item, "item_code", None)) in stock_codes]
+
+
 def _flow_progress(source_type: str, source_id: str, target_type: str) -> FlowProgress | None:
     """Calcula avance por cantidades para un flujo fuente -> destino."""
     items = get_document_items(source_type, source_id)
+    if (source_type, target_type) in {
+        ("purchase_order", "purchase_receipt"),
+        ("sales_order", "delivery_note"),
+    }:
+        items = _physical_flow_items(items)
     if not items:
         return None
     total = Decimal("0")
