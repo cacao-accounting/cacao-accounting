@@ -809,10 +809,16 @@ def _build_import_landed_cost_context(document: ImportLandedCost) -> Calculation
 
     account_lines: list[AccountLineSpec] = []
     bridge_account_id = getattr(defaults, "bridge_account_id", None)
-    if bridge_account_id and total_charges_amount > 0:
+    if total_charges_amount > 0:
+        # #2384: sin cuenta puente el asiento se "cuadraría" con la cuenta de
+        # redondeo y asignaría los cargos a una cuenta incorrecta. Se exige una
+        # cuenta existente de la misma compañía antes de construir el GL.
+        bridge_account = database.session.get(Accounts, bridge_account_id) if bridge_account_id else None
+        if bridge_account is None or bridge_account.entity != company:
+            raise CalculationContextBuilderError(_("Falta la cuenta puente configurada para la compañía."))
         account_lines.append(
             AccountLineSpec(
-                account_id=bridge_account_id,
+                account_id=str(bridge_account.id),
                 amount=total_charges_amount,
                 side="credit",
                 description=_("Cargos de importacion - Cuenta puente"),
