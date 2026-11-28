@@ -594,3 +594,32 @@ def test_cancelar_nota_de_entrega_libera_cancelacion_de_recepcion(entorno_contab
         database.session.commit()
 
         assert database.session.get(PurchaseReceipt, original.id).docstatus == 2
+
+
+def test_recepcion_toma_el_lock_de_valuacion_antes_de_la_evidencia(entorno_contable_aislado, monkeypatch):
+    """#2374: la recepción adquiere el lock de valuación antes de crear SLE/SVL."""
+    from cacao_accounting.contabilidad import posting_service
+
+    env = entorno_contable_aislado
+    with env.app.app_context():
+        _seed_bridge_and_warehouse_account(env)
+        receipt = _receipt(is_return=False, reversal_of=None, qty="2", amount="20")
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        calls: list[str] = []
+        original_method = posting_service._valuation_method_for_company
+        original_ledger = posting_service._create_stock_ledger_for_document_type
+
+        def spy_method(company):
+            calls.append("method")
+            return original_method(company)
+
+        def spy_ledger(*args, **kwargs):
+            calls.append("ledger")
+            return original_ledger(*args, **kwargs)
+
+        monkeypatch.setattr(posting_service, "_valuation_method_for_company", spy_method)
+        monkeypatch.setattr(posting_service, "_create_stock_ledger_for_document_type", spy_ledger)
+        _post(receipt, actor)
+
+        assert calls[:2] == ["method", "ledger"]
+        assert database.session.execute(database.select(StockLedgerEntry).filter_by(voucher_id=receipt.id)).scalars().all()
