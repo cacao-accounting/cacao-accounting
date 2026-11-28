@@ -221,7 +221,7 @@ def _subledger_totals(
 def _gl_entry_matrix_value(
     entry: GLEntry,
     account: Accounts,
-    book: Book,
+    book: Book | None,
     company: str,
 ) -> tuple[ARAPGLReconciliationKey, Decimal] | None:
     """Convert one control-account GL row into a reconciliation key and amount."""
@@ -234,11 +234,11 @@ def _gl_entry_matrix_value(
     amount = debit - credit if ledger_type == "AR" else credit - debit
     key = ARAPGLReconciliationKey(
         company=company,
-        ledger_id=str(entry.ledger_id),
+        ledger_id=str(entry.ledger_id or ""),
         ledger_type=ledger_type,
         party_type=str(entry.party_type or ("customer" if ledger_type == "AR" else "supplier")),
-        party_id=str(entry.party_id),
-        currency=str(book.currency or entry.company_currency or ""),
+        party_id=str(entry.party_id or ""),
+        currency=str((book.currency if book else None) or entry.company_currency or ""),
     )
     return key, amount
 
@@ -262,11 +262,10 @@ def _gl_totals(
     query = (
         select(GLEntry, Accounts, Book)
         .join(Accounts, Accounts.id == GLEntry.account_id)
-        .join(Book, Book.id == GLEntry.ledger_id)
+        .outerjoin(Book, Book.id == GLEntry.ledger_id)
         .where(
             GLEntry.company == company,
             GLEntry.posting_date <= as_of_date,
-            GLEntry.party_id.is_not(None),
             GLEntry.voucher_type != EXCHANGE_REVALUATION_VOUCHER_TYPE,
         )
     )
