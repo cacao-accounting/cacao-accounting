@@ -33,6 +33,7 @@ def banco_con_movimientos():
     with application.app_context():
         database.create_all()
         database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
+        database.session.add(Currency(code="USD", name="Dólar", decimals=2, active=True, default=False))
         database.session.flush()
         database.session.add(
             Entity(
@@ -58,7 +59,17 @@ def banco_con_movimientos():
             is_active=True,
         )
         database.session.add(cuenta)
+        cuenta_usd = BankAccount(
+            company="cacao",
+            bank_id=banco.id,
+            account_name="Cuenta USD 1589",
+            account_no="CTA-1589-USD",
+            currency="USD",
+            is_active=True,
+        )
+        database.session.add(cuenta_usd)
         database.session.commit()
+        application.cuentas = {"NIO": cuenta.id, "USD": cuenta_usd.id}
         adapter = BankStatementAdapter()
         for fecha, referencia, deposito in (
             (date(2025, 12, 31), "EXT-1589-A", "100.00"),
@@ -103,6 +114,45 @@ def test_saldo_inicial_es_cero_si_no_hay_movimientos_previos(banco_con_movimient
 
     assert reporte.rows == []
     assert Decimal(str(reporte.totals["opening_balance"])) == Decimal("0")
+
+
+def test_saldo_inicial_multimoneda_por_cuenta(banco_con_movimientos):
+    """Cada moneda acumula su propia apertura y saldo corriente."""
+    cuenta_usd = banco_con_movimientos.cuentas["USD"]
+    with banco_con_movimientos.app_context():
+        adapter = BankStatementAdapter()
+        for fecha, referencia, deposito in (
+            (date(2025, 12, 31), "USD-1589-A", "50.00"),
+            (date(2026, 1, 5), "USD-1589-B", "10.00"),
+        ):
+            fila = {
+                "bank_account_id": cuenta_usd,
+                "posting_date": fecha.isoformat(),
+                "reference_number": referencia,
+                "description": referencia,
+                "deposit": deposito,
+                "withdrawal": None,
+            }
+            assert adapter.validate_row(fila) == []
+            adapter.persist_document(adapter.build_document([fila], {"company_id": "cacao"}))
+        database.session.commit()
+
+    with banco_con_movimientos.app_context():
+        reporte = get_bank_movement_detail(
+            BankingFilters(company="cacao", date_from=date(2026, 1, 1), date_to=date(2026, 1, 31))
+        )
+
+    por_referencia = {str(fila.values["reference_no"]): fila for fila in reporte.rows}
+    assert Decimal(str(por_referencia["EXT-1589-B"].values["running_balance"])) == Decimal("120")
+    assert Decimal(str(por_referencia["USD-1589-B"].values["running_balance"])) == Decimal("60")
+    assert {clave: Decimal(str(valor)) for clave, valor in reporte.totals["opening_balance"].items()} == {
+        "NIO": Decimal("100"),
+        "USD": Decimal("50"),
+    }
+    assert {clave: Decimal(str(valor)) for clave, valor in reporte.totals["running_balance"].items()} == {
+        "NIO": Decimal("120"),
+        "USD": Decimal("60"),
+    }
 
 
 def test_saldo_inicial_excluye_el_mismo_dia_del_corte(banco_con_movimientos):
