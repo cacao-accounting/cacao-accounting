@@ -3981,7 +3981,11 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
     if invoice_ids:
         import_ids.update(
             database.session.execute(
-                select(ImportLandedCost.id).where(ImportLandedCost.purchase_invoice_id.in_(invoice_ids))
+                select(ImportLandedCost.id).where(
+                    ImportLandedCost.purchase_invoice_id.in_(invoice_ids),
+                    ImportLandedCost.docstatus == 1,
+                    ImportLandedCost.is_reversal.is_(False),
+                )
             ).scalars()
         )
     criteria = [
