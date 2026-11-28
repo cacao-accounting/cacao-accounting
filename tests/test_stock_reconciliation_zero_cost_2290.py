@@ -19,7 +19,11 @@ from decimal import Decimal
 import pytest
 
 from cacao_accounting.approval_engine import approved_execution
-from cacao_accounting.contabilidad.posting_service import _consume_stock_valuation_layers, submit_document
+from cacao_accounting.contabilidad.posting_service import (
+    PostingError,
+    _consume_stock_valuation_layers,
+    submit_document,
+)
 from cacao_accounting.database import (
     Accounts,
     CompanyDefaultAccount,
@@ -28,6 +32,7 @@ from cacao_accounting.database import (
     StockBin,
     StockEntry,
     StockEntryItem,
+    StockLedgerEntry,
     StockValuationLayer,
     User,
     WarehouseCompanyAccount,
@@ -224,3 +229,84 @@ def test_stock_en_cero_solo_reduce_con_capas_de_evidencia(entorno_conciliacion):
             company="cacao", item_code=ITEM_CODE, warehouse=WAREHOUSE, quantity=Decimal("4")
         )
         assert cost == Decimal("0")
+
+
+def _conciliacion_sobre_bin_historico(app, *, counted_qty: str, target_rate: str, adjustment_account_id: str) -> str:
+    """Crea una conciliación sobre un bin heredado que no tiene capas de valoración."""
+    with app.app_context():
+        database.session.add(
+            StockBin(
+                company="cacao",
+                item_code=ITEM_CODE,
+                warehouse=WAREHOUSE,
+                actual_qty=Decimal("10"),
+                stock_value=Decimal("100"),
+                valuation_rate=Decimal("10"),
+            )
+        )
+        entry = StockEntry(
+            company="cacao",
+            purpose="stock_reconciliation",
+            posting_date=FECHA,
+            document_no=f"REC-2290-HIST-{counted_qty}-{target_rate}",
+            from_warehouse=WAREHOUSE,
+            to_warehouse=WAREHOUSE,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            adjustment_account_id=adjustment_account_id,
+            docstatus=0,
+        )
+        database.session.add(entry)
+        database.session.flush()
+        database.session.add(
+            StockEntryItem(
+                stock_entry_id=entry.id,
+                item_code=ITEM_CODE,
+                qty=Decimal("1"),
+                uom="UND",
+                qty_in_base_uom=Decimal("1"),
+                counted_qty=Decimal(counted_qty),
+                target_valuation_rate=Decimal(target_rate),
+                target_stock_value=Decimal(counted_qty) * Decimal(target_rate),
+                target_warehouse=WAREHOUSE,
+            )
+        )
+        database.session.commit()
+        return str(entry.id)
+
+
+def test_bin_historico_sin_capas_rechaza_la_reduccion_sin_valor(entorno_conciliacion):
+    """#2379: un bin heredado sin capas activa el fallback y se rechaza atómicamente."""
+    app, _inventario_id, ajuste_id = entorno_conciliacion
+    entry_id = _conciliacion_sobre_bin_historico(app, counted_qty="4", target_rate="0", adjustment_account_id=ajuste_id)
+
+    with pytest.raises(PostingError, match="no puede reducir inventario sin un valor funcional"):
+        _submit(app, entry_id)
+
+    with app.app_context():
+        database.session.rollback()
+        database.session.expire_all()
+        bin_row = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code=ITEM_CODE, warehouse=WAREHOUSE)
+        ).scalar_one()
+        assert (Decimal(bin_row.actual_qty), Decimal(bin_row.stock_value)) == (Decimal("10"), Decimal("100"))
+        assert (
+            database.session.execute(database.select(StockLedgerEntry.id).where(StockLedgerEntry.voucher_id == entry_id))
+            .scalars()
+            .all()
+            == []
+        )
+        assert (
+            database.session.execute(database.select(GLEntry.id).where(GLEntry.voucher_id == entry_id)).scalars().all() == []
+        )
+        assert (
+            database.session.execute(
+                database.select(StockValuationLayer.id).filter_by(company="cacao", item_code=ITEM_CODE, warehouse=WAREHOUSE)
+            )
+            .scalars()
+            .all()
+            == []
+        )
+        entry = database.session.get(StockEntry, entry_id)
+        assert entry is not None and entry.docstatus == 0
