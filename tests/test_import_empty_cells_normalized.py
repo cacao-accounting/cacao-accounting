@@ -26,7 +26,7 @@ def test_bank_statement_normalizes_empty_description_and_reference():
                 "withdrawal": "",
             }
         ],
-        {"company_id": "alpha"},
+        {"company_id": "alpha", "import_fingerprint": "empty-cells-normalized"},
     )
 
     assert len(documents) == 1
