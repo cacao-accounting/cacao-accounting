@@ -89,6 +89,66 @@ def test_parse_import_date_rejects_invalid_values(value):
         parse_import_date(value)
 
 
+def test_transaction_validation_rejects_different_dates(date_import_scenario):
+    """Dos filas del mismo documento no pueden tener fechas de cabecera distintas."""
+    app = date_import_scenario
+    adapter = TransactionDocumentAdapter(
+        TransactionImportConfig(
+            entity_type="purchase_request",
+            header_model=object,
+            item_model=object,
+            parent_field="purchase_request_id",
+        )
+    )
+    base = {
+        "document_ref": "PR-DATE-1",
+        "producto": "ITEM-1",
+        "cantidad": "1",
+        "precio_unitario": "5",
+    }
+
+    with app.app_context():
+        errors = adapter.validate_document(
+            [
+                {**base, "fecha": date(2026, 5, 10)},
+                {**base, "fecha": date(2026, 5, 11)},
+            ],
+            {"company_id": "alpha"},
+        )
+
+    assert any("fecha" in error and "no coincide" in error for error in errors)
+
+
+def test_transaction_validation_accepts_equivalent_date_formats(date_import_scenario):
+    """La misma fecha en formatos equivalentes no se reporta como conflicto."""
+    app = date_import_scenario
+    adapter = TransactionDocumentAdapter(
+        TransactionImportConfig(
+            entity_type="purchase_request",
+            header_model=object,
+            item_model=object,
+            parent_field="purchase_request_id",
+        )
+    )
+    base = {
+        "document_ref": "PR-DATE-2",
+        "producto": "ITEM-1",
+        "cantidad": "1",
+        "precio_unitario": "5",
+    }
+
+    with app.app_context():
+        errors = adapter.validate_document(
+            [
+                {**base, "fecha": date(2026, 5, 10)},
+                {**base, "fecha": "2026-05-10"},
+            ],
+            {"company_id": "alpha"},
+        )
+
+    assert not any("fecha" in error and "no coincide" in error for error in errors)
+
+
 def test_transaction_validation_accepts_an_excel_datetime(date_import_scenario):
     """An XLSX datetime is not reported as a malformed ISO date."""
     app = date_import_scenario
