@@ -188,6 +188,8 @@ def _payment_status(doctype: str, document: Any) -> DocumentStatusInfo | None:
 def _primary_flow_progress(doctype: str, document: Any) -> FlowProgress | None:
     """Devuelve el flujo operativo que debe gobernar el estado principal."""
     target_types = _flow_targets_for_document(doctype, document)
+    if doctype == "sales_request":
+        return _combined_flow_progress(doctype, document.id, target_types)
     progress = _find_flow_progress_with_activity(doctype, document.id, target_types)
     if progress:
         return progress
@@ -289,6 +291,44 @@ def _flow_progress(source_type: str, source_id: str, target_type: str) -> FlowPr
     return FlowProgress(
         target_type=target_type,
         relation_type=relation_type,
+        total_qty=total,
+        processed_qty=processed,
+        closed_qty=closed,
+        pending_qty=pending,
+    )
+
+
+def _combined_flow_progress(doctype: str, source_id: str, target_types: list[str]) -> FlowProgress | None:
+    """Suma el avance de todos los destinos permitidos de una solicitud.
+
+    Una ``sales_request`` puede convertirse directamente en orden o pasar por
+    cotización; ambos destinos consumen porciones distintas de la misma línea.
+    El estado debe reflejar el consumo conjunto, no el primer destino con
+    actividad (#1621).
+    """
+    progresses: list[FlowProgress] = []
+    total = Decimal("0")
+    for target_type in target_types:
+        if (doctype, target_type) not in ALLOWED_FLOWS:
+            continue
+        progress = _flow_progress(doctype, source_id, target_type)
+        if progress is not None:
+            progresses.append(progress)
+            total = max(total, progress.total_qty)
+    if not progresses or total <= 0:
+        return None
+    processed = sum((progress.processed_qty for progress in progresses), Decimal("0"))
+    closed = sum((progress.closed_qty for progress in progresses), Decimal("0"))
+    pending = total - processed - closed
+    if pending < 0:
+        pending = Decimal("0")
+    if pending == 0:
+        selected = next((progress for progress in progresses if progress.pending_qty == 0), progresses[0])
+    else:
+        selected = max(progresses, key=lambda progress: progress.processed_qty + progress.closed_qty)
+    return FlowProgress(
+        target_type=selected.target_type,
+        relation_type=selected.relation_type,
         total_qty=total,
         processed_qty=processed,
         closed_qty=closed,
