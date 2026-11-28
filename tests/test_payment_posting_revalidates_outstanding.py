@@ -18,7 +18,11 @@ from sqlalchemy import func, select
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.arap_gl_reconciliation import reconcile_arap_to_gl
 from cacao_accounting.contabilidad.arap_ledger_service import post_payment_ar_ap
-from cacao_accounting.contabilidad.posting_service import post_payment_entry, submit_document
+from cacao_accounting.contabilidad.posting_service import (
+    _cap_payment_references_to_outstanding,
+    post_payment_entry,
+    submit_document,
+)
 from cacao_accounting.database import (
     ARAPLedgerBookEntry,
     ARAPLedgerEntry,
@@ -129,7 +133,15 @@ def _invoice(model, party_field: str, party_id: str, number: str, total: Decimal
     return invoice
 
 
-def _payment(bank_account_id: str, invoice, amount: Decimal, number: str) -> str:
+def _payment(
+    bank_account_id: str,
+    invoice,
+    amount: Decimal,
+    number: str,
+    *,
+    payment_amount: Decimal | None = None,
+    **reference_values,
+) -> str:
     """Crea un pago en borrador que aplica el monto indicado a la factura."""
     is_sales = isinstance(invoice, SalesInvoice)
     party_type = "customer" if is_sales else "supplier"
@@ -158,12 +170,13 @@ def _payment(bank_account_id: str, invoice, amount: Decimal, number: str) -> str
         reference_document_no=invoice.document_no,
         reference_date=FECHA,
         allocated_amount=amount,
-        payment_amount=amount,
+        payment_amount=payment_amount if payment_amount is not None else amount,
         total_amount=amount,
         outstanding_amount=amount,
         party_type=party_type,
         party_id=party_id,
         company="cacao",
+        **reference_values,
     )
     database.session.add(reference)
     database.session.flush()
@@ -338,6 +351,76 @@ def _seed_invoice_gl_and_books(invoice: PurchaseInvoice, supplier_id: str) -> li
         )
     database.session.flush()
     return [str(book.id) for book in books]
+
+
+def test_recorte_parcial_prorratea_descuento_y_snapshots(entorno_contable_aislado):
+    """#2392: un recorte con descuento manual escala todos los componentes."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        _, _supplier_advance = _advance_accounts()
+        bank_account_id = _bank_account()
+        supplier_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
+        invoice = _invoice(PurchaseInvoice, "supplier_id", supplier_id, "PI-2392-DESC", Decimal("50"))
+        payment_id = _payment(
+            bank_account_id,
+            invoice,
+            Decimal("100"),
+            "PAY-2392-2",
+            discount_amount=Decimal("10"),
+            difference_amount=Decimal("10"),
+            payment_amount=Decimal("90"),
+            base_allocated_amount=Decimal("100"),
+            base_payment_amount=Decimal("90"),
+            fx_difference_amount=Decimal("0"),
+            exchange_rate=Decimal("1"),
+            payment_exchange_rate=Decimal("1"),
+        )
+        payment = database.session.get(PaymentEntry, payment_id)
+
+        _cap_payment_references_to_outstanding(payment)
+        database.session.flush()
+
+        reference = database.session.execute(select(PaymentReference).filter_by(payment_id=payment_id)).scalar_one()
+        assert reference.allocated_amount == Decimal("50.0000")
+        assert reference.payment_amount == Decimal("45.0000")
+        assert reference.discount_amount == Decimal("5.0000")
+        assert reference.difference_amount == Decimal("5.0000")
+        assert reference.base_allocated_amount == Decimal("50.0000")
+        assert reference.base_payment_amount == Decimal("45.0000")
+        assert reference.fx_difference_amount == Decimal("0.0000")
+
+
+def test_recorte_parcial_prorratea_diferencia_cambiaria(entorno_contable_aislado):
+    """#2392: los snapshots base/FX se recalculan sobre el importe efectivo."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        _advance_accounts()
+        bank_account_id = _bank_account()
+        supplier_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
+        invoice = _invoice(PurchaseInvoice, "supplier_id", supplier_id, "PI-2392-FX", Decimal("50"))
+        payment_id = _payment(
+            bank_account_id,
+            invoice,
+            Decimal("100"),
+            "PAY-2392-FX",
+            payment_amount=Decimal("3500"),
+            base_allocated_amount=Decimal("3600"),
+            base_payment_amount=Decimal("3500"),
+            fx_difference_amount=Decimal("100"),
+            exchange_rate=Decimal("36"),
+            payment_exchange_rate=Decimal("35"),
+        )
+        payment = database.session.get(PaymentEntry, payment_id)
+
+        _cap_payment_references_to_outstanding(payment)
+        database.session.flush()
+
+        reference = database.session.execute(select(PaymentReference).filter_by(payment_id=payment_id)).scalar_one()
+        assert reference.allocated_amount == Decimal("50.0000")
+        assert reference.payment_amount == Decimal("1750.0000")
+        assert reference.base_allocated_amount == Decimal("1800.0000")
+        assert reference.base_payment_amount == Decimal("1750.0000")
+        assert reference.fx_difference_amount == Decimal("50.0000")
 
 
 def test_conciliacion_arap_gl_tras_restringir_el_segundo_pago(entorno_contable_aislado):
