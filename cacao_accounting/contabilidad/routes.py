@@ -4202,10 +4202,12 @@ def ver_comprobante(identifier: str):
     cost_center_labels = {row.code: f"{row.code} - {row.name}" if row.name else row.code for row in cost_center_rows}
 
     from cacao_accounting.contabilidad.journal_service import journal_display_document_name
+    from cacao_accounting.contabilidad.exchange_revaluation_service import EXCHANGE_REVALUATION_ENTITY_TYPE
 
     lineas = _build_journal_lineas(lineas_raw, account_labels, cost_center_labels)
     audit_timeline = format_document_timeline("journal_entry", journal.id)
     display_name = journal_display_document_name(journal)
+    is_exchange_revaluation = str(getattr(journal, "voucher_type", "") or "") == EXCHANGE_REVALUATION_ENTITY_TYPE
     return render_template(
         "contabilidad/journal.html",
         registro=journal,
@@ -4216,6 +4218,7 @@ def ver_comprobante(identifier: str):
         audit_timeline=audit_timeline,
         display_name=display_name,
         reversal_periods=_journal_reversal_periods(journal.entity),
+        is_exchange_revaluation=is_exchange_revaluation,
         titulo=_("Comprobante Contable") + " - " + APPNAME,
     )
 
