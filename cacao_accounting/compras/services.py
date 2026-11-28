@@ -3840,6 +3840,23 @@ def _validate_import_landed_cost_item(item_code: str, qty: Decimal, rate: Decima
     return item
 
 
+def _validated_landed_cost_item_uom(raw_uom: str | None) -> str | None:
+    """Normaliza y valida la UOM principal de una línea de landed cost (#2382).
+
+    La columna es nullable: un valor ausente o vacío se persiste como ``None``.
+    Un código enviado debe existir y estar activo antes de tocar la FK.
+    """
+    uom = str(raw_uom or "").strip()
+    if not uom:
+        return None
+    record = database.session.execute(database.select(UOM).filter_by(code=uom)).scalar_one_or_none()
+    if record is None:
+        raise ValueError(_("La unidad de medida seleccionada no existe."))
+    if not record.is_active:
+        raise ValueError(_("La unidad de medida seleccionada no está activa."))
+    return uom
+
+
 def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
     """Guarda las lineas de items del costo de importacion desde el formulario."""
     items_agrupados = _parse_grid_rows_from_form(
@@ -3868,6 +3885,7 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
         qty = coerce_decimal(data.get("qty", "1"), field_name=_("cantidad"), non_negative=True)
         rate = coerce_decimal(data.get("rate", "0"), field_name=_("tarifa"), non_negative=True)
         item = _validate_import_landed_cost_item(item_code, qty, rate)
+        uom = _validated_landed_cost_item_uom(data.get("uom"))
         weight, weight_uom = _landed_cost_dimension(data, item, "weight")
         volume, volume_uom = _landed_cost_dimension(data, item, "volume")
         if weight > 0:
@@ -3885,7 +3903,7 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
                 item_code=item_code,
                 item_name=data.get("item_name", ""),
                 qty=qty,
-                uom=data.get("uom", ""),
+                uom=uom,
                 rate=rate,
                 amount=amount,
                 base_rate=base_rate,
@@ -4125,6 +4143,12 @@ def _update_import_landed_cost_from_request(registro: ImportLandedCost):
         database.session.rollback()
         flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
         return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+    except ValueError as exc:
+        # #2382: una línea o cargo inválido revierte la recreación completa;
+        # la ruta responde con el formulario y conserva el borrador original.
+        database.session.rollback()
+        flash_error(exc)
+        return None
 
 
 def _apply_import_landed_cost_edit(registro: ImportLandedCost):
