@@ -1910,6 +1910,14 @@ def _validate_sales_source_link(document: Any, source_type: str, source_id: str,
     return source
 
 
+def _validate_delivery_note_submit_source(document: Any, items: Sequence[Any]) -> None:
+    """Valida el origen correcto al aprobar una entrega o su devolución."""
+    if getattr(document, "reversal_of", None):
+        _validate_sales_source_link(document, "delivery_note", document.reversal_of, items)
+    elif getattr(document, "sales_order_id", None):
+        _validate_sales_source_link(document, "sales_order", document.sales_order_id, items)
+
+
 def _validate_sales_invoice_source_links(invoice: SalesInvoice, items: Sequence[Any] | None = None) -> Any | None:
     """Valida y reconcilia los vínculos de orden y nota de entrega."""
     order = None
