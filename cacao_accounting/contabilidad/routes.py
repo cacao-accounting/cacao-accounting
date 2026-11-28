@@ -3547,16 +3547,8 @@ def nuevo_cierre_mensual():
     return redirect(url_for(CONTABILIDAD_VER_CIERRE_MENSUAL, identifier=close_run.id))
 
 
-@contabilidad.route("/period-close/monthly/<identifier>/project-capitalization", methods=["POST"])
-@login_required
-@modulo_activo("accounting")
-@verifica_permiso("accounting", "editar")
-@verifica_acceso("accounting")
-def ejecutar_capitalizacion_cierre(identifier: str):
-    """Ejecuta la capitalización automática de proyectos desde el asistente de cierre mensual."""
-    from cacao_accounting.contabilidad.project_capitalization_service import ProjectCapitalizationService
-    from cacao_accounting.database import PeriodCloseCheck
-
+def _locked_close_step_state(identifier: str) -> Any:
+    """Obtiene una corrida abierta bajo lock o devuelve la respuesta de rechazo."""
     try:
         locked_state = lock_monthly_close_state(identifier)
     except PeriodCloseError as exc:
@@ -3567,10 +3559,26 @@ def ejecutar_capitalizacion_cierre(identifier: str):
         flash(CONTABILIDAD_CIERRE_MENSUAL_NO_EXISTE_MESSAGE, "danger")
         return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
     close_run, period = locked_state
-
-    if close_run.run_status == "closed":
+    if close_run.run_status == "closed" or period.is_closed:
         flash(_("La corrida de cierre está cerrada. Reabra el período antes de ejecutar pasos adicionales."), "warning")
         return redirect(url_for(CONTABILIDAD_VER_CIERRE_MENSUAL, identifier=close_run.id))
+    return locked_state
+
+
+@contabilidad.route("/period-close/monthly/<identifier>/project-capitalization", methods=["POST"])
+@login_required
+@modulo_activo("accounting")
+@verifica_permiso("accounting", "editar")
+@verifica_acceso("accounting")
+def ejecutar_capitalizacion_cierre(identifier: str):
+    """Ejecuta la capitalización automática de proyectos desde el asistente de cierre mensual."""
+    from cacao_accounting.contabilidad.project_capitalization_service import ProjectCapitalizationService
+    from cacao_accounting.database import PeriodCloseCheck
+
+    locked_state = _locked_close_step_state(identifier)
+    if not isinstance(locked_state, tuple):
+        return locked_state
+    close_run, period = locked_state
 
     try:
         success_count, errors = ProjectCapitalizationService().run_capitalization(
@@ -3578,6 +3586,10 @@ def ejecutar_capitalizacion_cierre(identifier: str):
         )
     except Exception as exc:
         database.session.rollback()
+        locked_state = _locked_close_step_state(identifier)
+        if not isinstance(locked_state, tuple):
+            return locked_state
+        close_run, period = locked_state
         database.session.add(
             PeriodCloseCheck(
                 close_run_id=close_run.id, check_type="project_capitalization", check_status="failed", message=str(exc)
@@ -3587,6 +3599,10 @@ def ejecutar_capitalizacion_cierre(identifier: str):
         flash_error(exc)
         return redirect(url_for(CONTABILIDAD_VER_CIERRE_MENSUAL, identifier=close_run.id))
 
+    locked_state = _locked_close_step_state(identifier)
+    if not isinstance(locked_state, tuple):
+        return locked_state
+    close_run, period = locked_state
     close_run.run_status = "in_progress"
     check_status = "passed" if not errors else "failed"
     message = f"Proyectos capitalizados: {success_count}."
@@ -3680,26 +3696,15 @@ def ver_cierre_mensual(identifier: str):
 @verifica_acceso("accounting")
 def aplicar_recurrentes_cierre(identifier: str):
     """Aplica plantillas recurrentes desde un registro de cierre mensual."""
-    try:
-        locked_state = lock_monthly_close_state(identifier)
-    except PeriodCloseError as exc:
-        database.session.rollback()
-        flash_error(exc)
-        return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
-    if locked_state is None:
-        flash(CONTABILIDAD_CIERRE_MENSUAL_NO_EXISTE_MESSAGE, "danger")
-        return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
+    locked_state = _locked_close_step_state(identifier)
+    if not isinstance(locked_state, tuple):
+        return locked_state
     close_run, period = locked_state
-
-    if close_run.run_status == "closed":
-        flash(_("La corrida de cierre está cerrada. Reabra el período antes de ejecutar pasos adicionales."), "warning")
-        return redirect(url_for(CONTABILIDAD_VER_CIERRE_MENSUAL, identifier=close_run.id))
 
     template_ids = request.form.getlist("template_ids")
     if not template_ids:
         template_ids = _discover_applicable_templates(close_run.company, period.id, period.end)
 
-    close_run.run_status = "in_progress"
     success_count, errors = _apply_recurring_templates(
         template_ids,
         fiscal_year=str(period.fiscal_year_id),
@@ -3709,6 +3714,10 @@ def aplicar_recurrentes_cierre(identifier: str):
         company=close_run.company,
     )
 
+    locked_state = _locked_close_step_state(identifier)
+    if not isinstance(locked_state, tuple):
+        return locked_state
+    close_run, period = locked_state
     _record_check_result(close_run.id, success_count, errors)
     close_run.run_status = "in_progress" if success_count else "open"
     database.session.commit()
@@ -3735,20 +3744,10 @@ def ejecutar_revalorizacion_cierre(identifier: str) -> "Any":
     )
     from cacao_accounting.database import PeriodCloseCheck
 
-    try:
-        locked_state = lock_monthly_close_state(identifier)
-    except PeriodCloseError as exc:
-        database.session.rollback()
-        flash_error(exc)
-        return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
-    if locked_state is None:
-        flash(CONTABILIDAD_CIERRE_MENSUAL_NO_EXISTE_MESSAGE, "danger")
-        return redirect(url_for(CONTABILIDAD_ASISTENTE_CIERRE_MENSUAL))
+    locked_state = _locked_close_step_state(identifier)
+    if not isinstance(locked_state, tuple):
+        return locked_state
     close_run, period = locked_state
-
-    if close_run.run_status == "closed":
-        flash(_("La corrida de cierre está cerrada. Reabra el período antes de ejecutar pasos adicionales."), "warning")
-        return redirect(url_for(CONTABILIDAD_VER_CIERRE_MENSUAL, identifier=close_run.id))
 
     try:
         run = ExchangeRevaluationService().run(
@@ -3758,6 +3757,10 @@ def ejecutar_revalorizacion_cierre(identifier: str) -> "Any":
         )
     except ExchangeRevaluationError as exc:
         database.session.rollback()
+        locked_state = _locked_close_step_state(identifier)
+        if not isinstance(locked_state, tuple):
+            return locked_state
+        close_run, period = locked_state
         database.session.add(
             PeriodCloseCheck(
                 close_run_id=close_run.id,
@@ -3769,6 +3772,10 @@ def ejecutar_revalorizacion_cierre(identifier: str) -> "Any":
         database.session.commit()
         flash_error(exc)
     else:
+        locked_state = _locked_close_step_state(identifier)
+        if not isinstance(locked_state, tuple):
+            return locked_state
+        close_run, period = locked_state
         close_run.run_status = "in_progress"
         database.session.add(
             PeriodCloseCheck(

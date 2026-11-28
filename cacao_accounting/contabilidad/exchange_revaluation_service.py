@@ -210,6 +210,9 @@ class ExchangeRevaluationService:
     def _reserve_sqlite_writer(self, message: str) -> None:
         """Acquire SQLite's write reservation with a short, restored busy wait."""
         connection = database.session.connection()
+        raw_connection = connection.connection.driver_connection
+        if raw_connection is not None and raw_connection.in_transaction:
+            return
         original_timeout = int(connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one())
         connection.exec_driver_sql("PRAGMA busy_timeout=1000")
         busy_error: OperationalError | None = None

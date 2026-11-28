@@ -8,8 +8,8 @@ from __future__ import annotations
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from decimal import Decimal
 from threading import Barrier, Event, current_thread
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -21,13 +21,19 @@ from cacao_accounting.contabilidad import routes as accounting_routes
 from cacao_accounting.contabilidad import services as accounting_services
 from cacao_accounting.contabilidad.services import PeriodCloseError
 from cacao_accounting.database import (
+    Accounts,
     AccountingPeriod,
+    Book,
+    CompanyDefaultAccount,
+    CostCenter,
     Currency,
     Entity,
     FiscalYear,
     Modules,
     PeriodCloseCheck,
     PeriodCloseRun,
+    RecurringJournalItem,
+    RecurringJournalTemplate,
     Roles,
     RolesUser,
     User,
@@ -307,6 +313,114 @@ def _seed_open_close(app, company: str, period_id: str) -> tuple[str, set[str]]:
         return run.id, baseline_ids
 
 
+def _seed_close_step_dependencies(app, company: str) -> str:
+    """Siembra libro, cuentas y plantilla para ejercitar los servicios reales."""
+    sufijo = uuid4().hex[:6].upper()
+    with app.app_context():
+        currency = database.session.execute(database.select(Entity.currency).filter_by(code=company)).scalar_one()
+        book = Book(
+            code=f"B{sufijo}", name=f"Libro {sufijo}", entity=company, currency=currency, status="activo", is_primary=True
+        )
+        gasto = Accounts(
+            code=f"G-{sufijo}",
+            name=f"Gasto {sufijo}",
+            entity=company,
+            active=True,
+            enabled=True,
+            group=False,
+            classification="Gastos",
+            account_type="expense",
+        )
+        caja = Accounts(
+            code=f"A-{sufijo}",
+            name=f"Caja {sufijo}",
+            entity=company,
+            active=True,
+            enabled=True,
+            group=False,
+            classification="Activo",
+            account_type="cash",
+        )
+        ingreso = Accounts(
+            code=f"I-{sufijo}",
+            name=f"Ingreso {sufijo}",
+            entity=company,
+            active=True,
+            enabled=True,
+            group=False,
+            classification="Ingresos",
+            account_type="income",
+        )
+        perdida = Accounts(
+            code=f"P-{sufijo}",
+            name=f"Perdida {sufijo}",
+            entity=company,
+            active=True,
+            enabled=True,
+            group=False,
+            classification="Gastos",
+            account_type="expense",
+        )
+        centro = CostCenter(
+            code=f"CC{sufijo}",
+            name=f"Centro {sufijo}",
+            entity=company,
+            active=True,
+            enabled=True,
+            default=True,
+            group=False,
+        )
+        database.session.add_all([book, gasto, caja, ingreso, perdida, centro])
+        database.session.flush()
+        database.session.add(
+            CompanyDefaultAccount(
+                company=company,
+                default_cash=caja.id,
+                default_bank=caja.id,
+                default_expense=gasto.id,
+                default_income=ingreso.id,
+                unrealized_exchange_gain_account_id=ingreso.id,
+                unrealized_exchange_loss_account_id=perdida.id,
+            )
+        )
+        plantilla = RecurringJournalTemplate(
+            company=company,
+            ledger_id=book.id,
+            code=f"REC-{sufijo}",
+            name=f"Recurrente {sufijo}",
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            frequency="monthly",
+            currency=currency,
+            status="approved",
+            docstatus=1,
+        )
+        database.session.add(plantilla)
+        database.session.flush()
+        database.session.add_all(
+            [
+                RecurringJournalItem(
+                    template_id=plantilla.id,
+                    account_code=gasto.code,
+                    debit=Decimal("10"),
+                    credit=Decimal("0"),
+                    description="Gasto recurrente",
+                    cost_center=centro.code,
+                ),
+                RecurringJournalItem(
+                    template_id=plantilla.id,
+                    account_code=caja.code,
+                    debit=Decimal("0"),
+                    credit=Decimal("10"),
+                    description="Contrapartida recurrente",
+                    cost_center=centro.code,
+                ),
+            ]
+        )
+        database.session.commit()
+        return plantilla.id
+
+
 def _authenticated_close_client(app, user_id: str):
     """Crea un cliente aislado para una petición concurrente de cierre."""
     client = app.test_client()
@@ -316,22 +430,37 @@ def _authenticated_close_client(app, user_id: str):
     return client
 
 
-def _pause_close_step(monkeypatch, step: str, entered: Event, release: Event) -> None:
-    """Detiene el servicio del paso después de adquirir el lock de la corrida."""
+def _pause_real_close_step(monkeypatch, step: str, entered: Event, release: Event) -> None:
+    """Ejecuta el servicio real y pausa después de su commit transaccional."""
 
-    def paused_step(*_args, **_kwargs):
+    def pause_after_commit(result):
         entered.set()
         assert release.wait(timeout=20)
-        if step == "exchange-revaluation":
-            return SimpleNamespace(id="REVALORIZACION", document_no=None, status="completed_no_changes")
-        return 0, []
+        return result
 
     if step == "project-capitalization":
-        monkeypatch.setattr(project_capitalization_service.ProjectCapitalizationService, "run_capitalization", paused_step)
+        original_capitalization = project_capitalization_service.ProjectCapitalizationService.run_capitalization
+
+        def paused_capitalization(self, *args, **kwargs):
+            return pause_after_commit(original_capitalization(self, *args, **kwargs))
+
+        monkeypatch.setattr(
+            project_capitalization_service.ProjectCapitalizationService, "run_capitalization", paused_capitalization
+        )
     elif step == "apply-recurring":
-        monkeypatch.setattr(accounting_routes, "_apply_recurring_templates", paused_step)
+        original_recurring = accounting_routes._apply_recurring_templates
+
+        def paused_recurring(*args, **kwargs):
+            return pause_after_commit(original_recurring(*args, **kwargs))
+
+        monkeypatch.setattr(accounting_routes, "_apply_recurring_templates", paused_recurring)
     else:
-        monkeypatch.setattr(exchange_revaluation_service.ExchangeRevaluationService, "run", paused_step)
+        original_revaluation = exchange_revaluation_service.ExchangeRevaluationService.run
+
+        def paused_revaluation(self, *args, **kwargs):
+            return pause_after_commit(original_revaluation(self, *args, **kwargs))
+
+        monkeypatch.setattr(exchange_revaluation_service.ExchangeRevaluationService, "run", paused_revaluation)
 
 
 @pytest.mark.parametrize("monthly_close_scenario", [None, "REPEATABLE READ"], indirect=True)
@@ -341,6 +470,7 @@ def test_close_steps_serialize_with_finalization(monthly_close_scenario, monkeyp
     """Ningún paso muta una corrida que el cierre concurrente ya bloqueó."""
     app, company, period_id, user_id, _ = monthly_close_scenario
     run_id, baseline_ids = _seed_open_close(app, company, period_id)
+    template_id = _seed_close_step_dependencies(app, company)
     step_path = f"/accounting/period-close/monthly/{run_id}/{step}"
     close_path = f"/accounting/period-close/monthly/{run_id}/close"
     step_entered = Event()
@@ -349,7 +479,7 @@ def test_close_steps_serialize_with_finalization(monthly_close_scenario, monkeyp
     release_close = Event()
     lock_attempted = Event()
     second_lock_acquired = Event()
-    _pause_close_step(monkeypatch, step, step_entered, release_step)
+    _pause_real_close_step(monkeypatch, step, step_entered, release_step)
     monkeypatch.setattr(accounting_services, "_record_monthly_integrity_checks", lambda *_args, **_kwargs: None)
 
     original_lock = accounting_services.lock_monthly_close_state
@@ -374,7 +504,8 @@ def test_close_steps_serialize_with_finalization(monthly_close_scenario, monkeyp
     monkeypatch.setattr(control_review_service, "require_review", hold_review)
 
     def request_step():
-        return _authenticated_close_client(app, user_id).post(step_path)
+        data = {"template_ids": [template_id]} if step == "apply-recurring" else {}
+        return _authenticated_close_client(app, user_id).post(step_path, data=data)
 
     def request_close():
         return _authenticated_close_client(app, user_id).post(close_path)
@@ -382,28 +513,21 @@ def test_close_steps_serialize_with_finalization(monthly_close_scenario, monkeyp
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="close-step") as workers:
         if order == "step_first":
             release_close.set()
-            first = workers.submit(request_step)
+            step_future = workers.submit(request_step)
             assert step_entered.wait(timeout=10)
-            second = workers.submit(request_close)
-        else:
-            first = workers.submit(request_close)
-            assert close_held.wait(timeout=10)
-            second = workers.submit(request_step)
-
-        assert lock_attempted.wait(timeout=10)
-        assert not second_lock_acquired.wait(timeout=0.2)
-        if order == "step_first":
+            close_future = workers.submit(request_close)
+            assert close_future.result(timeout=30).status_code == 302
             release_step.set()
+            assert step_future.result(timeout=30).status_code == 302
         else:
+            close_future = workers.submit(request_close)
+            assert close_held.wait(timeout=10)
+            step_future = workers.submit(request_step)
+            assert lock_attempted.wait(timeout=10)
+            assert not second_lock_acquired.wait(timeout=0.2)
             release_close.set()
-        assert first.result(timeout=30).status_code == 302
-        assert second.result(timeout=30).status_code == 302
-
-    with app.app_context():
-        needs_close_retry = database.session.get(PeriodCloseRun, run_id).run_status != "closed"
-    if needs_close_retry:
-        assert order == "step_first"
-        assert request_close().status_code == 302
+            assert close_future.result(timeout=30).status_code == 302
+            assert step_future.result(timeout=30).status_code == 302
 
     with app.app_context():
         run = database.session.get(PeriodCloseRun, run_id)
@@ -420,10 +544,63 @@ def test_close_steps_serialize_with_finalization(monthly_close_scenario, monkeyp
         )
         assert run.run_status == "closed"
         assert period is not None and period.is_closed is True
-        expected_types = {check_type} if order == "step_first" else set()
-        assert {check.check_type for check in new_checks} == expected_types
-        assert len(new_checks) == len(expected_types)
+        assert new_checks == [], f"El paso {check_type} escribió evidencia después del cierre"
         if order == "close_first":
             assert step_entered.is_set() is False
         else:
             assert step_entered.is_set() is True
+
+
+def test_exchange_rollback_revalidates_before_failure_check(monthly_close_scenario, monkeypatch):
+    """Un rollback real no permite escribir evidencia sobre una corrida ya cerrada."""
+    app, company, period_id, user_id, _ = monthly_close_scenario
+    run_id, baseline_ids = _seed_open_close(app, company, period_id)
+    _seed_close_step_dependencies(app, company)
+    step_path = f"/accounting/period-close/monthly/{run_id}/exchange-revaluation"
+    close_path = f"/accounting/period-close/monthly/{run_id}/close"
+    rolled_back = Event()
+    release_step = Event()
+    original_run = exchange_revaluation_service.ExchangeRevaluationService.run
+
+    def fail_candidates(self, *_args, **_kwargs):
+        raise exchange_revaluation_service.ExchangeRevaluationError("Fallo de prueba")
+
+    def paused_failure(self, *args, **kwargs):
+        try:
+            return original_run(self, *args, **kwargs)
+        except exchange_revaluation_service.ExchangeRevaluationError:
+            rolled_back.set()
+            assert release_step.wait(timeout=20)
+            raise
+
+    monkeypatch.setattr(exchange_revaluation_service.ExchangeRevaluationService, "_open_candidates", fail_candidates)
+    monkeypatch.setattr(exchange_revaluation_service.ExchangeRevaluationService, "run", paused_failure)
+    monkeypatch.setattr(accounting_services, "_record_monthly_integrity_checks", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(control_review_service, "require_review", lambda *_args, **_kwargs: None)
+
+    def request_step():
+        return _authenticated_close_client(app, user_id).post(step_path)
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="close-rollback") as workers:
+        step_future = workers.submit(request_step)
+        assert rolled_back.wait(timeout=10)
+        assert _authenticated_close_client(app, user_id).post(close_path).status_code == 302
+        release_step.set()
+        assert step_future.result(timeout=30).status_code == 302
+
+    with app.app_context():
+        run = database.session.get(PeriodCloseRun, run_id)
+        period = database.session.get(AccountingPeriod, period_id)
+        new_checks = (
+            database.session.execute(
+                database.select(PeriodCloseCheck).filter(
+                    PeriodCloseCheck.close_run_id == run_id,
+                    PeriodCloseCheck.id.not_in(baseline_ids),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert run.run_status == "closed"
+        assert period is not None and period.is_closed is True
+        assert new_checks == []
