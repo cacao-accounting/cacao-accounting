@@ -61,7 +61,7 @@ from cacao_accounting.numbers import coerce_decimal
 
 from cacao_accounting.auth.permisos import Permisos
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from cacao_accounting.database.helpers import get_active_naming_series
 
@@ -2168,7 +2168,7 @@ def bancos_pago_cancel(payment_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 registro,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
@@ -2185,7 +2185,7 @@ def bancos_pago_cancel(payment_id: str):
         )  # type: ignore[misc]
         log_cancel(registro)
         database.session.commit()
-    except PostingError as exc:  # type: ignore[misc]
+    except (PostingError, ValueError, SQLAlchemyError) as exc:  # type: ignore[misc]
         database.session.rollback()
         flash(_(str(exc)), "danger")
         return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))

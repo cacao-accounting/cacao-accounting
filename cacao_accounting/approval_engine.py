@@ -963,6 +963,23 @@ class ApprovalEngine:
         return req
 
     @classmethod
+    def request_cancellation_or_fail(
+        cls, document: Any, *, reason: str | None = None, cancellation_date: Any = None, actor: Any = None
+    ) -> ApprovalRequest:
+        """Solicita la anulación o falla cerrado si no hay regla aplicable (#1728).
+
+        Con el motor habilitado la cancelación solo puede quedar pendiente si se
+        persistió una solicitud; la ausencia de regla no habilita la anulación
+        directa.
+        """
+        request = cls.request_cancellation(document, reason=reason, cancellation_date=cancellation_date, actor=actor)
+        if request is None:
+            raise ValueError(
+                _("No existe una regla de aprobación aplicable para cancelar este documento; revise la configuración.")
+            )
+        return request
+
+    @classmethod
     def _new_policy(cls, document: Any, user_id: str, doctype: str) -> dict[str, Any]:
         """Validate and freeze independent approval configuration."""
         company = (

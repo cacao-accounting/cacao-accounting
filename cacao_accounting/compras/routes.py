@@ -714,13 +714,14 @@ def compras_solicitud_compra_cancel(request_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COMPRA, request_id=request_id))
     except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COMPRA, request_id=request_id))
     registro.docstatus = 2
     log_cancel(registro)
     revert_relations_for_target("purchase_request", request_id)
@@ -1016,13 +1017,14 @@ def compras_cotizacion_proveedor_cancel(quotation_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(ROUTE_COMPRAS_COTIZACION_PROVEEDOR, quotation_id=quotation_id))
     except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(ROUTE_COMPRAS_COTIZACION_PROVEEDOR, quotation_id=quotation_id))
     registro.docstatus = 2
     log_cancel(registro)
     revert_relations_for_target("supplier_quotation", quotation_id)
@@ -2476,13 +2478,14 @@ def compras_solicitud_cotizacion_cancel(quotation_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COTIZACION, quotation_id=quotation_id))
     except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COTIZACION, quotation_id=quotation_id))
     registro.docstatus = 2
     log_cancel(registro)
     revert_relations_for_target("purchase_quotation", quotation_id)
@@ -2589,13 +2592,14 @@ def compras_orden_compra_cancel(order_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(COMPRAS_COMPRAS_ORDEN_COMPRA, order_id=order_id))
     except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(COMPRAS_COMPRAS_ORDEN_COMPRA, order_id=order_id))
     registro.docstatus = 2
     log_cancel(registro)
     revert_relations_for_target("purchase_order", order_id)
@@ -3115,7 +3119,7 @@ def compras_recepcion_cancel(receipt_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 registro,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
@@ -3126,6 +3130,7 @@ def compras_recepcion_cancel(receipt_id: str):
     except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(COMPRAS_COMPRAS_RECEPCION, receipt_id=receipt_id))
     try:
         cancel_document(
             registro,
@@ -3660,7 +3665,7 @@ def compras_factura_compra_cancel(invoice_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 registro,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
@@ -3671,6 +3676,7 @@ def compras_factura_compra_cancel(invoice_id: str):
     except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice_id))
     try:
         cancel_document(
             registro,
@@ -3930,7 +3936,7 @@ def compras_import_landed_cost_cancel(landed_cost_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 registro,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
@@ -3941,6 +3947,7 @@ def compras_import_landed_cost_cancel(landed_cost_id: str):
     except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=landed_cost_id))
     try:
         cancel_document(
             registro,

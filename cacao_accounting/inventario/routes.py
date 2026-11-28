@@ -15,7 +15,7 @@ from cacao_accounting.cache import invalidate_cache
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from flask_login import current_user, login_required
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from cacao_accounting.database import (
     Accounts,
@@ -1277,7 +1277,7 @@ def inventario_entrada_cancel(entry_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 registro,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
@@ -1295,7 +1295,7 @@ def inventario_entrada_cancel(entry_id: str):
         revert_relations_for_target("stock_entry", entry_id)
         log_cancel(registro)
         database.session.commit()
-    except PostingError as exc:
+    except (PostingError, ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash(_(str(exc)), "danger")
         return redirect(url_for(INVENTARIO_INVENTARIO_ENTRADA, entry_id=entry_id))

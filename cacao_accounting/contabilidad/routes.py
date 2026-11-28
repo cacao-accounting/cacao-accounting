@@ -19,7 +19,7 @@ from flask.helpers import url_for
 from flask_login import current_user, login_required
 
 from sqlalchemy import false, or_
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from cacao_accounting.contabilidad.services import (
     _company_label,
@@ -4112,7 +4112,7 @@ def anular_comprobante(identifier: str):
 
     try:
         if ApprovalEngine.is_enabled(journal.entity):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 journal,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or journal.date,
@@ -4127,7 +4127,7 @@ def anular_comprobante(identifier: str):
             reason=reason,
             cancellation_date=request.form.get("cancellation_date") or journal.date,
         )
-    except JournalValidationError as exc:
+    except (JournalValidationError, ValueError, SQLAlchemyError) as exc:
         flash_error(exc)
     else:
         flash(_("Comprobante contable anulado con reversa contable."), "warning")
