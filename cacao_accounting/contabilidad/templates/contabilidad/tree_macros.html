@@ -72,11 +72,27 @@
 {#   id_key     – nombre de la key identificadora ('id' o 'code') #}
 {#   icon       – clase de icono Bootstrap Icons #}
 {# #}
-{% macro render_tree(roots, all_nodes, parent_key='parent', id_key='id', icon='bi-folder') %}
+{% macro render_tree(roots, all_nodes, parent_key='parent', id_key='id', icon='bi-folder', max_depth=50) %}
 
-  {%- macro _tree_node(_node, _all, _pk, _ik, _icon, _seen) -%}
-    {%- set nid = _node[_ik] -%}
-    {%- if nid in _seen.ids -%}
+  {%- macro _tree_node(_node, _all, _pk, _ik, _icon, _seen, _depth, _max_depth, _orphan) -%}
+    {%- set nid = _node.get(_ik) -%}
+    {%- if nid is none -%}
+    <li class="ca-tree-limit">
+      <span class="text-warning small">
+        <i class="bi bi-exclamation-triangle-fill me-1"></i>
+        {{ _('sin identificador') }}
+      </span>
+    </li>
+    {%- elif _depth >= _max_depth -%}
+    {%- if nid not in _seen.ids -%}{%- set _ignored = _seen.ids.append(nid) -%}{%- endif -%}
+    <li class="ca-tree-limit">
+      <span class="text-warning small d-inline-flex align-items-center gap-1">
+        <i class="bi bi-exclamation-triangle-fill me-1"></i>
+        <a href="{{ _node.url }}"><strong>{{ _node.code }}</strong>&nbsp;{{ _node.name }}</a>
+        <span class="badge text-bg-warning" style="font-size:.65rem;">{{ _('Profundidad máxima alcanzada') }}</span>
+      </span>
+    </li>
+    {%- elif nid in _seen.ids -%}
     <li class="ca-tree-cycle">
       <span class="text-warning small">
         <i class="bi bi-exclamation-triangle-fill me-1"></i>
@@ -84,11 +100,11 @@
       </span>
     </li>
     {%- else -%}
-    {%- set _ = _seen.ids.append(nid) -%}
+    {%- set _ignored = _seen.ids.append(nid) -%}
     {%- set kids = _all | selectattr(_pk, 'equalto', nid) | list -%}
     {%- set has_kids = kids | length > 0 -%}
     {# sonicloud:exclude ItemTagNotWithinContainerTagCheck ? este macro se invoca dentro de <ul> en render_tree #}
-    <li x-data="{ open: true }" @tree-toggle.window="open = $event.detail.open">
+    <li x-data="{ open: true }" @tree-toggle.window="open = $event.detail.open"{% if _orphan %} class="ca-tree-orphan"{% endif %}>
       <span @click="{% if has_kids %}open = !open{% endif %}" style="cursor:pointer;" class="d-inline-flex align-items-center gap-1">
         {% if has_kids %}
         <i class="bi me-1" :class="open ? 'bi-chevron-down' : 'bi-chevron-right'" style="font-size:.7rem;color:#94a3b8;"></i>
@@ -101,11 +117,14 @@
         {%- for b in _node.badges -%}
         <span class="badge {{ b.class }}" style="font-size:.65rem;">{{ b.label }}</span>
         {%- endfor -%}
+        {%- if _orphan -%}
+        <span class="badge text-bg-warning" style="font-size:.65rem;">{{ _('Padre no encontrado') }}</span>
+        {%- endif -%}
       </span>
       {% if has_kids %}
       <ul x-show="open">
         {%- for child in kids -%}
-          {{ _tree_node(child, _all, _pk, _ik, _icon, _seen) }}
+          {{ _tree_node(child, _all, _pk, _ik, _icon, _seen, _depth + 1, _max_depth, false) }}
         {%- endfor -%}
       </ul>
       {% endif %}
@@ -113,37 +132,48 @@
     {%- endif -%}
   {%- endmacro -%}
 
-  {%- set _all_ids = all_nodes | map(attribute=id_key) | list -%}
+  {%- set _all_ids = namespace(values=[]) -%}
+  {%- for _n in all_nodes -%}
+    {%- if _n[id_key] is defined -%}{%- set _ignored = _all_ids.values.append(_n[id_key]) -%}{%- endif -%}
+  {%- endfor -%}
   {%- set _orphan_roots = namespace(items=[]) -%}
   {%- for _n in all_nodes -%}
+    {%- if _n[id_key] is defined -%}
     {%- set _pid = _n[parent_key] -%}
-    {%- if _pid and _pid not in _all_ids -%}
-      {%- set _ = _orphan_roots.items.append(_n) -%}
+    {%- if _pid and _pid not in _all_ids.values -%}
+      {%- set _ignored = _orphan_roots.items.append(_n) -%}
+    {%- endif -%}
     {%- endif -%}
   {%- endfor -%}
   {%- set _seen = namespace(ids=[]) -%}
   <ul class="ca-tree">
     {%- for root in roots -%}
-      {{ _tree_node(root, all_nodes, parent_key, id_key, icon, _seen) }}
+      {{ _tree_node(root, all_nodes, parent_key, id_key, icon, _seen, 0, max_depth, false) }}
     {%- endfor -%}
     {%- for orphan in _orphan_roots.items -%}
-      {%- if orphan[id_key] not in _seen.ids -%}
-      <li class="ca-tree-orphan">
-        <span class="text-warning small d-inline-flex align-items-center gap-1">
-          <i class="bi bi-exclamation-triangle-fill me-1"></i>
-          <a href="{{ orphan.url }}"><strong>{{ orphan.code }}</strong>&nbsp;{{ orphan.name }}</a>
-          <span class="badge text-bg-warning" style="font-size:.65rem;">{{ _('Padre no encontrado') }}</span>
-        </span>
-      </li>
+      {%- if orphan[id_key] is defined and orphan[id_key] not in _seen.ids -%}
+      {{ _tree_node(orphan, all_nodes, parent_key, id_key, icon, _seen, 0, max_depth, true) }}
+      {%- endif -%}
+    {%- endfor -%}
+    {%- set _remaining = namespace(ids=[]) -%}
+    {%- for _n in all_nodes -%}
+      {%- if _n[id_key] is defined and _n[id_key] not in _seen.ids -%}
+        {%- set _ignored = _remaining.ids.append(_n[id_key]) -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {%- set _closed_cycle = namespace(value=_remaining.ids | length > 0) -%}
+    {%- for _n in all_nodes if _n[id_key] is defined and _n[id_key] in _remaining.ids -%}
+      {%- if not _n[parent_key] or _n[parent_key] not in _remaining.ids -%}
+        {%- set _closed_cycle.value = false -%}
       {%- endif -%}
     {%- endfor -%}
     {%- for _n in all_nodes -%}
-      {%- if _n[id_key] not in _seen.ids -%}
-      <li class="ca-tree-cycle">
+      {%- if _n[id_key] is defined and _n[id_key] not in _seen.ids -%}
+      <li class="ca-tree-{{ 'cycle' if _closed_cycle.value else 'limit' }}">
         <span class="text-warning small d-inline-flex align-items-center gap-1">
           <i class="bi bi-exclamation-triangle-fill me-1"></i>
           <a href="{{ _n.url }}"><strong>{{ _n.code }}</strong>&nbsp;{{ _n.name }}</a>
-          <span class="badge text-bg-warning" style="font-size:.65rem;">{{ _('Ciclo jerárquico') }}</span>
+          <span class="badge text-bg-warning" style="font-size:.65rem;">{{ _('Ciclo jerárquico') if _closed_cycle.value else _('Profundidad máxima alcanzada') }}</span>
         </span>
       </li>
       {%- endif -%}
