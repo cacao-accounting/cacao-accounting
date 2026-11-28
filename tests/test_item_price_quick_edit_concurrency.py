@@ -194,6 +194,70 @@ def test_dos_ediciones_concurrentes_no_pierden_actualizacion(tmp_path):
             database.engine.dispose()
 
 
+def test_noop_con_version_desfasada_recibe_conflicto(tmp_path, monkeypatch):
+    """#2370: esperar el lock no permite confirmar como no-op un valor ya cambiado."""
+    from cacao_accounting.admin import routes as admin_routes
+
+    app = _app(tmp_path)
+    suffix = uuid4().hex[:6]
+    user_id = f"user-{suffix}"
+    price_id = _seed(app, suffix, user_id)
+    original_lock = admin_routes._lock_item_price_list
+    state = Lock()
+    lock_calls = 0
+    first_waiting = Event()
+    release_first = Event()
+
+    def controlled_lock(price_list_id: str) -> None:
+        nonlocal lock_calls
+        with state:
+            lock_calls += 1
+            call_number = lock_calls
+        if call_number == 1:
+            first_waiting.set()
+            if not release_first.wait(timeout=15):
+                raise AssertionError("La primera solicitud no fue liberada.")
+        original_lock(price_list_id)
+
+    monkeypatch.setattr(admin_routes, "_lock_item_price_list", controlled_lock)
+
+    def stale_noop() -> str:
+        client = _client(app, user_id)
+        response = client.post(
+            f"/settings/item-prices/{price_id}",
+            data={"price": "10", "expected_price": "10"},
+            follow_redirects=True,
+        )
+        return response.get_data(as_text=True)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            stale = workers.submit(stale_noop)
+            assert first_waiting.wait(timeout=10)
+            fresh = _client(app, user_id).post(
+                f"/settings/item-prices/{price_id}",
+                data={"price": "18", "expected_price": "10"},
+                follow_redirects=True,
+            )
+            assert "actualizado correctamente" in fresh.get_data(as_text=True)
+            release_first.set()
+            html = stale.result(timeout=20)
+    finally:
+        release_first.set()
+        with app.app_context():
+            database.session.remove()
+            database.engine.dispose()
+
+    assert "El precio cambió mientras editaba" in html
+    assert "actualizado correctamente" not in html
+    with app.app_context():
+        guardado = database.session.get(ItemPrice, price_id)
+        assert guardado is not None
+        assert guardado.price == Decimal("18.0000")
+        database.session.remove()
+        database.engine.dispose()
+
+
 def test_alta_duplicada_revalida_despues_del_lock(tmp_path, monkeypatch):
     """La segunda alta espera el lock y vuelve a consultar antes de confirmar."""
     from cacao_accounting.admin import routes as admin_routes

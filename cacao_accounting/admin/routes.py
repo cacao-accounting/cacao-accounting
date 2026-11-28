@@ -1302,6 +1302,10 @@ def actualizar_precio_item(item_price_id: str):
     if not price_list:
         abort(404)
     _require_price_list_company_access(price_list)
+    # #2370: la lista se bloquea antes de comparar la versión esperada. Si otra
+    # solicitud cambió el precio mientras esta esperaba, la relectura bajo lock
+    # debe detectar el conflicto incluso en la rama no-op (mismo valor enviado).
+    _lock_item_price_list(price_list.id)
     # La fila se recarga bajo lock: los formularios abiertos antes de otro cambio
     # no deben reescribir precio ni criterios con valores desfasados.
     database.session.expire(item_price)
@@ -1334,7 +1338,6 @@ def actualizar_precio_item(item_price_id: str):
     if not expected.is_finite() or expected != item_price.price:
         flash(_("El precio cambió mientras editaba. Recargue la lista antes de guardar."), "danger")
         return redirect(url_for("admin.precios_item"))
-    _lock_item_price_list(item_price.price_list_id)
     duplicate_error = _duplicate_item_price_error(
         item_price.price_list_id,
         item_price.item_code,
