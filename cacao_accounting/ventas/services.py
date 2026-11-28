@@ -2038,6 +2038,7 @@ def _persist_sales_invoice_fiscal_snapshot(invoice: SalesInvoice) -> None:
         server_subtotal=subtotal,
         server_total=Decimal(str(invoice.grand_total or "0")),
         category_subtotals=document_item_category_subtotals(items),
+        document=invoice,
     )
 
 

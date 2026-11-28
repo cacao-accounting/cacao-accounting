@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, TaxRule, database
-from cacao_accounting.fiscal_persistence_service import calculate_document_total_with_taxes
+from cacao_accounting.fiscal_persistence_service import calculate_document_total_with_taxes, persist_document_fiscal_snapshot
 
 
 @pytest.fixture
@@ -44,6 +44,7 @@ def tax_rule_scene():
                     company_name="Cacao SA",
                     tax_id=f"J-{sufijo}",
                     currency="NIO",
+                    country="NI",
                     enabled=True,
                     status="default",
                 ),
@@ -96,6 +97,7 @@ def _payload(rule_id: str) -> list[dict[str, str]]:
         {"recognition_event": "purchase_invoice_confirmed"},
         {"currency": "USD"},
         {"valid_to": date(2026, 4, 30)},
+        {"country": "HN"},
     ],
 )
 def test_rechaza_regla_no_aplicable_al_documento(tax_rule_scene, overrides):
@@ -104,6 +106,25 @@ def test_rechaza_regla_no_aplicable_al_documento(tax_rule_scene, overrides):
         regla = _regla(**overrides)
         with pytest.raises(ValueError, match="no corresponde a este documento"):
             calculate_document_total_with_taxes(_documento(), Decimal("100"), [], tax_lines_payload=_payload(regla.id))
+
+
+def test_snapshot_rechaza_regla_de_otro_pais(tax_rule_scene):
+    """La persistencia del snapshot usa la misma aplicabilidad que el cálculo."""
+    with tax_rule_scene.app_context():
+        regla = _regla(country="HN")
+        documento = _documento()
+        documento.id = str(uuid4())
+
+        with pytest.raises(ValueError, match="no corresponde a este documento"):
+            persist_document_fiscal_snapshot(
+                company="cacao",
+                document_type="sales_invoice",
+                document_id=documento.id,
+                currency="NIO",
+                tax_lines=_payload(regla.id),
+                tax_summary=None,
+                document=documento,
+            )
 
 
 def test_rechaza_payload_que_omite_reglas_aplicables(tax_rule_scene):

@@ -74,6 +74,7 @@ def _applicable_tax_rule_ids(document: Any) -> set[str]:
     company = getattr(document, "company", None)
     if not company:
         return set()
+    from cacao_accounting.accounting_engine.document_builders import _company_country
     from cacao_accounting.tax_rule_service import build_tax_rule_contexts
 
     document_type = str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "sales_invoice"))
@@ -86,8 +87,25 @@ def _applicable_tax_rule_ids(document: Any) -> set[str]:
         currency=currency or None,
         at_date=getattr(document, "posting_date", None),
         recognition_event=event,
+        country=_company_country(company),
+        filter_country=True,
     )
     return {str(context.rule_id) for context in contexts}
+
+
+def _is_invoice_like_document(document: Any) -> bool:
+    """Indica si el documento usa reglas de factura para su snapshot."""
+    document_type = str(getattr(document, "document_type", None) or getattr(document, "__tablename__", ""))
+    return document_type in {
+        "sales_invoice",
+        "sales_credit_note",
+        "sales_debit_note",
+        "sales_return",
+        "purchase_invoice",
+        "purchase_credit_note",
+        "purchase_debit_note",
+        "purchase_return",
+    }
 
 
 def _client_tax_rule_ids(lines_payload: list[dict[str, Any]]) -> set[str]:
@@ -178,6 +196,7 @@ def _document_total_from_active_rules(*, document: Any, items: list[Any], subtot
     if not getattr(document, "company", None):
         return subtotal
     from cacao_accounting.accounting_engine.common.context import AccountingReferences, CalculationContext, ItemContext
+    from cacao_accounting.accounting_engine.document_builders import _company_country
     from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
     from cacao_accounting.tax_rule_service import build_tax_rule_contexts
 
@@ -185,12 +204,15 @@ def _document_total_from_active_rules(*, document: Any, items: list[Any], subtot
     applies_to = "purchase" if document_type.startswith("purchase") else "sales"
     event = "purchase_invoice_confirmed" if applies_to == "purchase" else "sales_invoice_confirmed"
     currency = str(getattr(document, "transaction_currency", None) or getattr(document, "base_currency", None) or "")
+    country = _company_country(str(getattr(document, "company", "")))
     rules = build_tax_rule_contexts(
         company=getattr(document, "company", None),
         applies_to=applies_to,
         currency=currency or None,
         at_date=getattr(document, "posting_date", None),
         recognition_event=event,
+        country=country,
+        filter_country=True,
     )
     if not rules:
         return subtotal
@@ -246,6 +268,7 @@ def persist_document_fiscal_snapshot(
     server_subtotal: Decimal | None = None,
     server_total: Decimal | None = None,
     category_subtotals: Mapping[str, Decimal] | None = None,
+    document: Any | None = None,
 ) -> None:
     """Reemplaza el snapshot fiscal persistido de un documento.
 
@@ -255,6 +278,8 @@ def persist_document_fiscal_snapshot(
     """
     lines_payload = _normalize_lines_payload(tax_lines)
     _reject_duplicate_tax_line_ids(lines_payload)
+    if document is not None and lines_payload and _is_invoice_like_document(document):
+        _validate_client_tax_lines(document, lines_payload)
     summary_payload = _normalize_summary_payload(tax_summary)
     if server_subtotal is not None:
         summary_payload["subtotal"] = str(server_subtotal)
