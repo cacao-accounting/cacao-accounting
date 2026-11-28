@@ -130,6 +130,7 @@ from cacao_accounting.ventas.services import (
     _validate_sales_items_eligible,
     _validated_delivery_customer,
     _validate_delivery_customer_source,
+    _validate_delivery_note_submit_source,
     _validate_sales_source_link,
     _validate_sales_order_requirement,
     _validated_customer,
@@ -2257,8 +2258,7 @@ def ventas_entrega_submit(note_id: str):
             require_rate_positive=True,
             require_amount_nonzero=True,
         )
-        if registro.sales_order_id:
-            _validate_sales_source_link(registro, "sales_order", registro.sales_order_id, items)
+        _validate_delivery_note_submit_source(registro, items)
         _validate_sales_invoice_line_amounts(registro, items)
         _validate_delivery_quantities_against_so(note_id)
         from cacao_accounting.inventario.service import validate_batch_serial_draft
