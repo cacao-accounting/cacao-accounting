@@ -194,12 +194,16 @@ describe('stock reconciliation snapshot ordering', function () {
     const form = createForm();
     const line = form.lines[0];
     line.current_qty = 7;
+    line.counted_qty = 7;
+    line.current_stock_value = 70;
     line.item_code = 'ITEM-A';
     line.warehouse = 'BODEGA-1';
 
     await form.loadSnapshot(line);
 
     assert.strictEqual(line.current_qty, null);
+    assert.strictEqual(line.counted_qty, null);
+    assert.strictEqual(line.current_stock_value, null);
     assert.notStrictEqual(line.snapshot_error, undefined);
   });
 });
