@@ -1331,13 +1331,13 @@ def test_concurrent_reconciliation_adjustment_posts_one_journal(replenishment_ap
             row = (
                 conn.execute(
                     text(
-                        "SELECT blocking.trx_mysql_thread_id AS blocking_thread "
-                        "FROM information_schema.innodb_lock_waits waits "
-                        "JOIN information_schema.innodb_trx requesting "
-                        "ON requesting.trx_id = waits.requesting_trx_id "
-                        "JOIN information_schema.innodb_trx blocking "
-                        "ON blocking.trx_id = waits.blocking_trx_id "
-                        "WHERE requesting.trx_mysql_thread_id = :second_pid"
+                        "SELECT blocking.PROCESSLIST_ID AS blocking_thread "
+                        "FROM performance_schema.data_lock_waits waits "
+                        "JOIN performance_schema.threads requesting "
+                        "ON requesting.THREAD_ID = waits.REQUESTING_THREAD_ID "
+                        "JOIN performance_schema.threads blocking "
+                        "ON blocking.THREAD_ID = waits.BLOCKING_THREAD_ID "
+                        "WHERE requesting.PROCESSLIST_ID = :second_pid"
                     ),
                     {"second_pid": second_pid},
                 )
