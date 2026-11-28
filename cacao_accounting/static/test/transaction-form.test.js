@@ -1830,6 +1830,40 @@ describe('transaction-form', function () {
     assert.strictEqual(line.serial_no, '');
   });
 
+  it('uses the selected option tracking flags when the catalog omits them', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      items: [
+        { code: 'TRACKED', name: 'Tracked', default_uom: 'UND', allowed_uoms: ['UND'] },
+        { code: 'PLAIN', name: 'Plain', default_uom: 'UND', allowed_uoms: ['UND'] },
+      ],
+      uoms: [{ code: 'UND', name: 'Unidad' }],
+      defaultRows: 1,
+    });
+    component.init();
+    const line = component.newLine();
+
+    line.item_code = 'TRACKED';
+    component.onItemChange(line, { value: 'TRACKED', has_batch: true, has_serial_no: true, has_expiry_date: false });
+
+    assert.strictEqual(line.has_batch, true);
+    assert.strictEqual(line.has_serial_no, true);
+    assert.strictEqual(line.has_expiry_date, false);
+
+    line.batch_id = 'BATCH-OPTION';
+    line.batch_no = 'BATCH-OPTION';
+    line.serial_no = 'SERIAL-OPTION';
+    line.item_code = 'PLAIN';
+    component.onItemChange(line, { value: 'PLAIN', has_batch: false, has_serial_no: false, has_expiry_date: false });
+
+    assert.strictEqual(line.has_batch, false);
+    assert.strictEqual(line.has_serial_no, false);
+    assert.strictEqual(line.has_expiry_date, false);
+    assert.strictEqual(line.batch_id, '');
+    assert.strictEqual(line.batch_no, '');
+    assert.strictEqual(line.serial_no, '');
+  });
+
   it('clears the previous XLSX preview when a replacement file cannot be parsed', async function () {
     globalThis.ExcelJS = {
       Workbook: class {

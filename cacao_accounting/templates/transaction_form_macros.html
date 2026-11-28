@@ -316,7 +316,7 @@
                           line.volume = opt.volume;
                           line.volume_uom = opt.volume_uom || line.volume_uom;
                         }
-                        onItemChange(line);
+                        onItemChange(line, opt);
                       },
                       onClear: function() { onItemClear(line); },
                       messages: {
