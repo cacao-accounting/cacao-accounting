@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import csv
+import threading
+from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy.pool import StaticPool
@@ -13,15 +15,15 @@ from sqlalchemy.pool import StaticPool
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, database
-from cacao_accounting.imports.models import ImportBatch
+from cacao_accounting.imports.models import ImportBatch, ImportBatchError
 from cacao_accounting.imports.services.import_service import ImportService
 
 
-def _crear_app():
+def _crear_app(database_uri: str = "sqlite://", *, seed_currency: bool = True):
     app = create_app(
         {
             **configuracion,
-            "SQLALCHEMY_DATABASE_URI": "sqlite://",
+            "SQLALCHEMY_DATABASE_URI": database_uri,
             "SQLALCHEMY_ENGINE_OPTIONS": {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}},
             "SQLALCHEMY_TRACK_MODIFICATIONS": False,
             "WTF_CSRF_ENABLED": False,
@@ -31,8 +33,9 @@ def _crear_app():
     )
     with app.app_context():
         database.create_all()
-        database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
-        database.session.commit()
+        if seed_currency:
+            database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
+            database.session.commit()
     return app
 
 
@@ -165,3 +168,164 @@ def test_upload_route_resets_recoverable_batch(app, tmp_path):
         assert refreshed.total_rows == 0
         assert refreshed.processed_rows == 0
         assert refreshed.cancel_requested is False
+        assert refreshed.source_filename == "fixed.csv"
+        assert Path(refreshed.source_path).name != "fixed.csv"
+
+
+def _run_thread(app, operation, result):
+    """Ejecuta una operación en su propio contexto Flask y captura errores."""
+
+    def target():
+        try:
+            with app.app_context():
+                result["value"] = operation()
+        except BaseException as exc:  # pragma: no cover - se afirma en el test
+            result["error"] = exc
+
+    thread = threading.Thread(target=target)
+    thread.start()
+    return thread
+
+
+def _race_apps(tmp_path, suffix):
+    """Crea dos apps independientes sobre el mismo archivo SQLite."""
+    database_path = tmp_path / f"race-{suffix}.db"
+    uri = f"sqlite:///{database_path.as_posix()}"
+    return _crear_app(uri), _crear_app(uri, seed_currency=False)
+
+
+def _race_batch(app, old_path, new_path):
+    """Siembra un lote recuperable con un error del archivo anterior."""
+    with app.app_context():
+        company = _company(uuid4().hex[:8])
+        batch = ImportBatch(
+            company_id=company,
+            record_type="customer",
+            source_format="csv",
+            source_filename="old.csv",
+            source_path=str(old_path),
+            import_status=2,
+            error_rows=1,
+            total_rows=1,
+        )
+        database.session.add(batch)
+        database.session.flush()
+        database.session.add(
+            ImportBatchError(
+                batch_id=batch.id,
+                field_name="nombre",
+                error_type="BUSINESS_RULE",
+                message="error del archivo anterior",
+            )
+        )
+        database.session.commit()
+        return batch.id, str(old_path), str(new_path)
+
+
+def test_upload_que_gana_carrera_es_el_archivo_que_valida(tmp_path, monkeypatch):
+    """Si reemplazo gana, la validación reclama y lee únicamente el archivo nuevo."""
+    old_path = tmp_path / "old.csv"
+    new_path = tmp_path / "new.csv"
+    _csv(old_path, [{"nombre": ""}])
+    _csv(new_path, [{"nombre": "Cliente válido"}])
+    app_write, app_validate = _race_apps(tmp_path, uuid4().hex[:8])
+    batch_id, _, new_source = _race_batch(app_write, old_path, new_path)
+    original_claim = ImportService._claim_batch
+    ready = threading.Event()
+    proceed = threading.Event()
+
+    def delayed_claim(self, batch_id, allowed_statuses):
+        ready.set()
+        assert proceed.wait(10)
+        return original_claim(self, batch_id, allowed_statuses)
+
+    monkeypatch.setattr(ImportService, "_claim_batch", delayed_claim)
+    result = {}
+    thread = _run_thread(app_validate, lambda: ImportService().validate(batch_id), result)
+    try:
+        assert ready.wait(10)
+        with app_write.app_context():
+            assert (
+                ImportService().replace_source(
+                    batch_id,
+                    filename="new.csv",
+                    source_format="csv",
+                    source_path=new_source,
+                )
+                is True
+            )
+        proceed.set()
+        thread.join(10)
+        assert not thread.is_alive()
+        assert "error" not in result
+        assert result["value"] is True
+        with app_write.app_context():
+            batch = database.session.get(ImportBatch, batch_id)
+            assert batch.import_status == 3
+            assert batch.source_path == new_source
+            assert batch.started_at is None
+            assert (
+                database.session.execute(database.select(ImportBatchError).filter_by(batch_id=batch_id)).scalars().all() == []
+            )
+    finally:
+        proceed.set()
+        thread.join(10)
+        for app in (app_write, app_validate):
+            with app.app_context():
+                database.session.remove()
+                database.engine.dispose()
+
+
+def test_validate_que_gana_carrera_no_es_sobrescrita_por_upload(tmp_path, monkeypatch):
+    """Si validación gana, el reemplazo posterior se rechaza y conserva errores/ruta."""
+    old_path = tmp_path / "old.csv"
+    new_path = tmp_path / "new.csv"
+    _csv(old_path, [{"nombre": ""}])
+    _csv(new_path, [{"nombre": "Cliente válido"}])
+    app_validate, app_write = _race_apps(tmp_path, uuid4().hex[:8])
+    batch_id, old_source, new_source = _race_batch(app_validate, old_path, new_path)
+    original_claim = ImportService._claim_batch
+    claimed = threading.Event()
+    resume = threading.Event()
+
+    def paused_claim(self, batch_id, allowed_statuses):
+        result = original_claim(self, batch_id, allowed_statuses)
+        claimed.set()
+        assert resume.wait(10)
+        return result
+
+    monkeypatch.setattr(ImportService, "_claim_batch", paused_claim)
+    result = {}
+    thread = _run_thread(app_validate, lambda: ImportService().validate(batch_id), result)
+    try:
+        assert claimed.wait(10)
+        with app_write.app_context():
+            assert (
+                ImportService().replace_source(
+                    batch_id,
+                    filename="new.csv",
+                    source_format="csv",
+                    source_path=new_source,
+                )
+                is False
+            )
+        resume.set()
+        thread.join(10)
+        assert not thread.is_alive()
+        assert "error" not in result
+        assert result["value"] is True
+        with app_validate.app_context():
+            batch = database.session.get(ImportBatch, batch_id)
+            assert batch.import_status == 2
+            assert batch.source_path == old_source
+            assert batch.started_at is None
+            errores = database.session.execute(database.select(ImportBatchError).filter_by(batch_id=batch_id)).scalars().all()
+            assert len(errores) == 1
+            assert errores[0].message == "Columna requerida faltante: nombre"
+    finally:
+        resume.set()
+        thread.join(10)
+        for app in (app_validate, app_write):
+            with app.app_context():
+                database.session.remove()
+                database.engine.dispose()

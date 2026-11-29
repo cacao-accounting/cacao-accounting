@@ -7,6 +7,7 @@ import os
 import csv
 import io
 import openpyxl
+from uuid import uuid4
 from odf import opendocument, table as odf_table
 from odf.text import P as odf_paragraph
 from cacao_accounting.exceptions import flash_error
@@ -35,7 +36,7 @@ from cacao_accounting.imports.csv_dialect import (
     parse_csv_rows,
     sniff_csv_dialect,
 )
-from cacao_accounting.imports.models import ImportBatch, ImportBatchError
+from cacao_accounting.imports.models import ImportBatch
 from cacao_accounting.imports.services.import_service import ImportService
 from cacao_accounting.auth.permisos import Permisos
 from cacao_accounting.decorators import exige_acceso_compania, modulo_activo
@@ -395,22 +396,20 @@ def upload(batch_id):
     if not _validate_mime_type(file):
         return redirect(url_for(_ENDPOINT_IMPORTS_DETAIL, batch_id=batch_id))
 
-    file_path = _persist_uploaded_file(file, batch.id, filename)
-
-    batch.source_filename = filename
-    batch.source_format = extension
-    batch.source_path = file_path
-    batch.import_status = 1
-    batch.started_at = None
-    batch.completed_at = None
-    batch.success_rows = 0
-    batch.error_rows = 0
-    batch.warning_rows = 0
-    batch.processed_rows = 0
-    batch.total_rows = 0
-    batch.cancel_requested = False
-    ImportBatchError.query.filter_by(batch_id=batch.id).delete()
-    database.session.commit()
+    stored_filename = f"{uuid4().hex}_{filename}"
+    file_path = _persist_uploaded_file(file, batch.id, stored_filename)
+    if not ImportService().replace_source(
+        batch.id,
+        filename=filename,
+        source_format=extension,
+        source_path=file_path,
+    ):
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
+        flash(_("El estado actual del lote no permite esta acción."), "warning")
+        return redirect(url_for(_ENDPOINT_IMPORTS_DETAIL, batch_id=batch_id))
 
     flash(_("Archivo cargado correctamente"), "success")
     return redirect(url_for(_ENDPOINT_IMPORTS_DETAIL, batch_id=batch_id))

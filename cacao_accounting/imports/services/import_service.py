@@ -12,6 +12,7 @@ from sqlalchemy import case, event, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from cacao_accounting.database import database
+from cacao_accounting.default_scope import lock_default_scope
 from cacao_accounting.imports.column_labels import canonical_columns
 from cacao_accounting.imports.csv_dialect import ImportCSVFormatError
 from cacao_accounting.imports.models import ImportBatch, ImportBatchError
@@ -65,6 +66,7 @@ def _source_fingerprint(path: str | None) -> str:
 
 IMPORT_SYNC_MAX_ROWS = 100
 REVALIDATABLE_IMPORT_STATUSES = {1, 2, 3, 7}
+UPLOADABLE_IMPORT_STATUSES = {0, *REVALIDATABLE_IMPORT_STATUSES}
 STRUCTURAL_ERROR_TYPES = {
     "DUPLICATE_COLUMN",
     "UNKNOWN_COLUMN",
@@ -226,8 +228,42 @@ class ImportService:
             return False
         return True
 
+    def replace_source(self, batch_id: str, *, filename: str, source_format: str, source_path: str) -> bool:
+        """Reemplaza el archivo solo si el lote sigue siendo recuperable."""
+        lock_default_scope("import_batch", batch_id)
+        batch = database.session.execute(
+            database.select(ImportBatch)
+            .where(ImportBatch.id == batch_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+        if (
+            batch is None
+            or batch.import_status not in UPLOADABLE_IMPORT_STATUSES
+            or batch.success_rows
+            or batch.processed_rows
+        ):
+            database.session.rollback()
+            return False
+        batch.source_filename = filename
+        batch.source_format = source_format
+        batch.source_path = source_path
+        batch.import_status = 1
+        batch.started_at = None
+        batch.completed_at = None
+        batch.success_rows = 0
+        batch.error_rows = 0
+        batch.warning_rows = 0
+        batch.processed_rows = 0
+        batch.total_rows = 0
+        batch.cancel_requested = False
+        ImportBatchError.query.filter_by(batch_id=batch.id).delete()
+        database.session.commit()
+        return True
+
     def _claim_batch(self, batch_id: str, allowed_statuses: set[int]) -> bool:
         """Toma un lote mediante una transición condicional segura entre motores."""
+        lock_default_scope("import_batch", batch_id)
         result = database.session.execute(
             update(ImportBatch)
             .where(
