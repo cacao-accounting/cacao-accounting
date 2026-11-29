@@ -987,6 +987,15 @@ _PETTY_CASH_VOUCHER_STATUS_FLOW = {
 }
 
 
+def _validate_voucher_delivery_fund(voucher: PettyCashVoucher) -> None:
+    """Revalida el fondo al entregar y revierte el bloqueo si quedó inactivo."""
+    try:
+        _validate_petty_cash_fund(voucher.petty_cash_id, voucher.company)
+    except ValueError:
+        database.session.rollback()
+        raise
+
+
 def set_petty_cash_voucher_status(voucher: PettyCashVoucher, new_status: str) -> PettyCashVoucher:
     """Transiciona el estado de un vale (borrador -> entregado -> liquidado | cancelado)."""
     new_status = (new_status or "").strip().lower()
@@ -1003,6 +1012,8 @@ def set_petty_cash_voucher_status(voucher: PettyCashVoucher, new_status: str) ->
         raise ValueError(
             _("Transición de estado no válida: %(current)s -> %(new_status)s") % {"current": current, "new_status": new_status}
         )
+    if new_status == "entregado":
+        _validate_voucher_delivery_fund(voucher)
     if new_status == "liquidado":
         expense = database.session.get(PettyCashExpense, voucher.expense_id) if voucher.expense_id else None
         if expense is None or expense.voucher_id != voucher.id or expense.docstatus != 1 or not expense.journal_id:

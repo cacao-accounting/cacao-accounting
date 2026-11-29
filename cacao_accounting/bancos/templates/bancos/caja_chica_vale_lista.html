@@ -90,6 +90,7 @@
             href="{{ url_for('bancos.caja_chica_vale_editar', v_id=item.id) }}"
             >{{ _('Editar') }}</a
           >
+          {% if fondo and fondo[2] %}
           <form
             method="post"
             action="{{ url_for('bancos.caja_chica_vale_estado', v_id=item.id) }}"
@@ -101,6 +102,7 @@
               {{ _('Entregar') }}
             </button>
           </form>
+          {% endif %}
           {% elif item.voucher_status == 'entregado' and acceso.crear and acceso.tiene_acceso_compania(item.company) %}
           <a
             class="btn btn-outline-success btn-sm"

@@ -1908,16 +1908,19 @@ def caja_chica_reposicion_lista():
     )
 
 
-def _petty_cash_fund_labels(fund_ids: set[str]) -> dict[str, tuple[str, str]]:
-    """Resuelve nombre y compañía de los fondos usados por la lista."""
+def _petty_cash_fund_labels(fund_ids: set[str]) -> dict[str, tuple[str, str, bool]]:
+    """Resuelve nombre, compañía y estado de los fondos usados por la lista."""
     if not fund_ids:
         return {}
     filas = database.session.execute(
-        database.select(PettyCashAccount.id, PettyCashAccount.name, PettyCashAccount.company).where(
-            PettyCashAccount.id.in_(fund_ids)
-        )
+        database.select(
+            PettyCashAccount.id,
+            PettyCashAccount.name,
+            PettyCashAccount.company,
+            PettyCashAccount.is_active,
+        ).where(PettyCashAccount.id.in_(fund_ids))
     ).all()
-    return {fila[0]: (fila[1], fila[2]) for fila in filas}
+    return {fila[0]: (fila[1], fila[2], bool(fila[3])) for fila in filas}
 
 
 def _replenishment_fund_context(fondos: list[Any], selected_fund: str | None) -> dict[str, str]:
