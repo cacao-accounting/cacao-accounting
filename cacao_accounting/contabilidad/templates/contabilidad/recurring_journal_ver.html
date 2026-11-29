@@ -26,12 +26,18 @@
 {% elif status_value == 'cancelled' %}{% set status_badge = 'bg-danger' %}
 {% elif status_value == 'completed' %}{% set status_badge = 'bg-success' %}
 {% endif %}
+{% set template_status_labels = {
+    'draft': _('Borrador'),
+    'approved': _('Aprobado'),
+    'cancelled': _('Cancelada'),
+    'completed': _('Completado'),
+} %}
 
 <div class="ca-card" style="max-width:1100px;">
     <div class="ca-card-header">
         <h5 class="ca-card-title">
             <i class="bi bi-arrow-repeat"></i> {{ plantilla.code }}
-            <span class="badge {{ status_badge }} ms-2">{{ _(status_value) }}</span>
+            <span class="badge {{ status_badge }} ms-2">{{ template_status_labels.get(status_value, status_value) }}</span>
         </h5>
         <div class="d-flex gap-2 flex-wrap">
             {% if plantilla.status == "draft" %}

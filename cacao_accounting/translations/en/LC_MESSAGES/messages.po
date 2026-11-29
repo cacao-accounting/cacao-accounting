@@ -28729,3 +28729,21 @@ msgstr "There is an observed tax without an applicable tax template."
 
 msgid "El impuesto observado no coincide con la plantilla fiscal."
 msgstr "The observed tax does not match the tax template."
+
+msgid "En progreso"
+msgstr "In progress"
+
+msgid "Omitido"
+msgstr "Skipped"
+
+msgid "Integridad contable"
+msgstr "Ledger integrity"
+
+msgid "Integridad de submayores"
+msgstr "Subledger integrity"
+
+msgid "Revaluación cambiaria"
+msgstr "Exchange revaluation"
+
+msgid "Capitalización de proyectos"
+msgstr "Project capitalization"
