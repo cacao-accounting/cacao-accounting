@@ -82,3 +82,9 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1545 — revisado `3c512d20`: aplicaciones AR/AP usan tasas snapshot y asientan la diferencia realizada en GL vinculada al pago; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1423 — revisado `e55fecf4`: oferta cancelada no acredita cobertura de cierre de solicitud; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1395 — revisados `e89c3b70`, `d7e662ac`: cancelación de lotes solo se acepta en estado procesando, con regresión de estados; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1393 — revisado `33e7fed1`: reemplazo de archivos serializa con el claim del worker y solo opera en estados recuperables; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1340 — rechazo: `41e44f02`/`b7be2f27` no son ancestros de HEAD y el código/pruebas no existen en `estabilizacion`; `fix-confirmed` → `needs-work` hasta integrarlos.
+- #1318 — revisados `f6122a61`, `40453d45`: sin backfill bancario, consumidores resuelven contexto legacy y decisión documentada; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1059 — revisado `2e539ff8`: importación de OC calcula y persiste impuestos con plantilla fiscal canónica; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1042 — revisado `92761814`: escape de balance por moneda usa marca interna, no texto del memo; sin hallazgos, `fix-confirmed` → `fixed`.
+- #923 — revisados `4c76a138`, `b9d3d335`: evidencia append-only y transiciones auditadas; sonda PostgreSQL queda para CI por falta de entorno; `fix-confirmed` → `fixed`.
