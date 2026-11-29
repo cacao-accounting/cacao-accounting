@@ -29,7 +29,9 @@ from cacao_accounting.database import (
     database,
 )
 
-from cacao_accounting.compras.purchase_request_comparison_service import comparison_line_base_rate
+from cacao_accounting.compras.purchase_request_comparison_service import (
+    comparison_line_base_unit_rate,
+)
 from cacao_accounting.i18n import _
 
 REQUIRE_COMPARISON_KEY = "PURCHASE_REQUIRE_OFFER_COMPARISON"
@@ -368,9 +370,9 @@ def _award_line_covers(item: PurchaseQuotationItem, line: SupplierQuotationItem)
 
 
 def _award_comparable_rate(rfq: PurchaseQuotation, offer: SupplierQuotation, line: SupplierQuotationItem) -> Decimal:
-    """Normaliza la tarifa de la oferta a la moneda base de la compañía."""
+    """Normaliza la tarifa de la oferta a moneda base por UOM base."""
     try:
-        return comparison_line_base_rate(offer, line, rfq.company or "", rfq.posting_date)
+        return comparison_line_base_unit_rate(offer, line, rfq.company or "", rfq.posting_date)
     except ValueError as exc:
         raise PurchaseSourcingError(str(exc)) from exc
 

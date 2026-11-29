@@ -266,6 +266,26 @@ def comparison_line_base_rate(
     return comparison_line_conversion(offer, line, company, comparison_date)["base_rate"]
 
 
+def comparison_line_base_unit_rate(
+    offer: SupplierQuotation,
+    line: SupplierQuotationItem,
+    company: str,
+    comparison_date: Any,
+) -> Decimal:
+    """Tarifa en moneda base por unidad base del artículo.
+
+    Dos ofertas pueden cubrir la misma cantidad en UOM comercial distintas
+    (1 CASE = 10 UND); comparar la tarifa nominal por CASE contra la tarifa
+    por UND elige al proveedor equivocado (#1481).
+    """
+    base_rate = comparison_line_base_rate(offer, line, company, comparison_date)
+    quantity = Decimal(str(line.qty or 0))
+    base_quantity = Decimal(str(line.qty_in_base_uom or 0))
+    if quantity > 0 and base_quantity > 0:
+        return (base_rate * quantity / base_quantity).quantize(Decimal("0.000000001"))
+    return base_rate
+
+
 def purchase_request_comparison_recommendations(
     purchase_request: PurchaseRequest,
     offers: Sequence[SupplierQuotation],
