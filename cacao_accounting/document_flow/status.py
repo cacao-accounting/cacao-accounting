@@ -193,6 +193,17 @@ def _primary_flow_progress(doctype: str, document: Any) -> FlowProgress | None:
     target_types = _flow_targets_for_document(doctype, document)
     if doctype == "sales_request":
         return _combined_flow_progress(doctype, document.id, target_types)
+    physical_target = {"purchase_order": "purchase_receipt", "sales_order": "delivery_note"}.get(doctype)
+    billing_target = {"purchase_order": "purchase_invoice", "sales_order": "sales_invoice"}.get(doctype)
+    if physical_target in target_types and billing_target in target_types:
+        physical = _flow_progress(doctype, document.id, physical_target)
+        billing = _flow_progress(doctype, document.id, billing_target)
+        if physical and billing:
+            if physical.pending_qty > 0:
+                return physical
+            if billing.pending_qty > 0:
+                return billing
+            return billing
     progress = _find_flow_progress_with_activity(doctype, document.id, target_types)
     if progress:
         return progress
