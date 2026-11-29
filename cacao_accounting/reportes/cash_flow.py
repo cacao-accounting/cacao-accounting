@@ -152,6 +152,8 @@ def suggest_section(account: Accounts) -> str | None:
     El resultado nunca configura nada por sí mismo: solo preselecciona el
     valor del formulario hasta que el usuario guarda el mapeo explícito.
     """
+    if is_profit_and_loss_account(account):
+        return None
     suggestion = _SUGGESTION_BY_ACCOUNT_TYPE.get((account.account_type or "").strip().lower())
     if suggestion:
         return suggestion
@@ -161,6 +163,16 @@ def suggest_section(account: Accounts) -> str | None:
     if classification in {"pasivo", "liability", "patrimonio", "equity"}:
         return SECTION_FINANCING
     return None
+
+
+def is_profit_and_loss_account(account: Accounts) -> bool:
+    """Indica si la cuenta alimenta el resultado neto del EFE (IAS 7, #1249).
+
+    Las cuentas de ingresos, costos y gastos no se mapean a operación,
+    inversión ni financiamiento: su efecto se reporta dentro de la utilidad
+    neta. Los ajustes del método indirecto se representan aparte.
+    """
+    return normalize_classification(account.classification) in _PL_CLASSIFICATIONS
 
 
 def load_cash_flow_mappings(company: str) -> dict[str, str]:
@@ -194,6 +206,10 @@ def save_cash_flow_mappings(company: str, overrides: dict[str, str | None]) -> N
             continue
         if section not in VALID_SECTIONS:
             raise ValueError(_("Sección de flujo inválida: %(section)s") % {"section": section})
+        if is_profit_and_loss_account(account) and section != SECTION_CASH:
+            # IAS 7 / decisión #1249: las cuentas de resultado no se reclasifican
+            # por mapeo; su efecto vive en la utilidad neta del EFE.
+            raise ValueError(_("Las cuentas de ingresos, costos y gastos no se mapean a secciones del estado de flujo."))
         clean[account_id] = section
 
     existing = {
@@ -563,8 +579,9 @@ def get_cash_flow_config_overview(company: str) -> dict[str, Any]:
             "classification": normalize_classification(account.classification) or "",
             "account_type": account.account_type or "",
             "suggestion": suggest_section(account),
-            "section": mappings.get(account.id),
+            "section": None if is_profit_and_loss_account(account) else mappings.get(account.id),
             "has_movement": account.id in accounts_with_movement,
+            "mappable": not is_profit_and_loss_account(account),
         }
         for account in accounts_list
     ]
@@ -573,6 +590,6 @@ def get_cash_flow_config_overview(company: str) -> dict[str, Any]:
     return {
         "rows": rows,
         "mapped_count": mapped_count,
-        "pending_count": sum(1 for row in rows if row["section"] is None and row["has_movement"]),
+        "pending_count": sum(1 for row in rows if row["mappable"] and row["section"] is None and row["has_movement"]),
         "sections": VALID_SECTIONS,
     }
