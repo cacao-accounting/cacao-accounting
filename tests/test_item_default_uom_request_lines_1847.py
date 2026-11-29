@@ -12,7 +12,11 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting.database import (
+    ImportLandedCost,
+    ImportLandedCostItem,
     Item,
+    Party,
+    PurchaseInvoice,
     PurchaseRequest,
     PurchaseRequestItem,
     SalesQuotation,
@@ -77,9 +81,51 @@ def _linea_cotizacion_venta(item_code: str, base: str) -> None:
     database.session.flush()
 
 
-@pytest.mark.parametrize("constructor", [_linea_compra, _linea_cotizacion_venta])
+def _linea_costo_importacion(item_code: str, base: str) -> None:
+    proveedor = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+    factura = PurchaseInvoice(
+        company="cacao",
+        posting_date=FECHA,
+        docstatus=1,
+        document_type="purchase_invoice",
+        supplier_id=proveedor.id,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+        grand_total=Decimal("20"),
+    )
+    database.session.add(factura)
+    database.session.flush()
+    registro = ImportLandedCost(
+        company="cacao",
+        posting_date=FECHA,
+        docstatus=1,
+        purchase_invoice_id=factura.id,
+        supplier_id=proveedor.id,
+        allocation_method="by_value",
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+    )
+    database.session.add(registro)
+    database.session.flush()
+    database.session.add(
+        ImportLandedCostItem(
+            import_landed_cost_id=registro.id,
+            item_code=item_code,
+            qty=Decimal("2"),
+            uom=base,
+            rate=Decimal("10"),
+            amount=Decimal("20"),
+            base_amount=Decimal("20"),
+        )
+    )
+    database.session.flush()
+
+
+@pytest.mark.parametrize("constructor", [_linea_compra, _linea_cotizacion_venta, _linea_costo_importacion])
 def test_linea_documental_bloquea_cambio_de_uom_base(entorno_contable_aislado, constructor):
-    """Una solicitud o cotización ya guardada conserva el significado de qty base."""
+    """Una línea documental guardada conserva el significado de su cantidad base."""
     with entorno_contable_aislado.app.app_context():
         item_code, base, nueva = _uoms_y_item()
         constructor(item_code, base)
