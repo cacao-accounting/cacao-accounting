@@ -3,14 +3,15 @@
 
 """La revaluación cambiaria se rechaza cuando falta la tasa de cierre (#2121).
 
-Escenario de negocio: una compañía con libro resumen en NIO y un libro
-secundario en EUR expone un banco en USD cuya apertura solo vive en el libro
-secundario. El cálculo de líneas usa la tasa USD->EUR, pero los totales de la
-corrida se convierten desde la moneda de cada libro (EUR) hacia la moneda del
-libro resumen (NIO). Si no existe tasa EUR->NIO la corrida debe rechazarse con
-``ExchangeRevaluationError`` y no puede quedar una corrida persistida con
-totales parciales en cero. Con la tasa sembrada, la corrida se postea con los
-totales convertidos correctos.
+Escenario de negocio: una compañía con libro resumen y un libro secundario
+expone un banco en una tercera moneda cuya apertura solo vive en el libro
+secundario. El cálculo de líneas usa la tasa origen->secundaria, pero los
+totales de la corrida se convierten desde la moneda del libro secundario
+hacia la moneda del libro resumen. Si no existe esa tasa, la corrida debe
+rechazarse con ``ExchangeRevaluationError`` y no puede quedar una corrida
+persistida con totales parciales en cero. Con la tasa sembrada, la corrida
+se postea con los totales convertidos correctos. Las monedas son únicas
+por compañía para no depender de tasas globales en bases compartidas.
 """
 
 from __future__ import annotations
@@ -18,12 +19,15 @@ from __future__ import annotations
 import calendar
 import hashlib
 import os
+import re
+from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -94,52 +98,51 @@ def business_app(tmp_path):
 
 
 def _mes_de_cierre_libre(seed: str) -> tuple[int, int]:
-    """Elige un cierre determinista y aísla las tasas del escenario.
-
-    El escenario se siembra en un año lejano derivado de la compañía y elimina
-    las tasas EUR<->NIO que el servicio podría usar como respaldo, de modo que
-    no dependa del contenido global de ``ExchangeRate`` en bases compartidas.
-    """
+    """Elige un cierre lejano determinista sin modificar tasas globales."""
     digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()
     anio = 3000 + int(digest[:6], 16) % 700
-    cierre = date(anio, 12, 31)
-    database.session.execute(
-        database.delete(ExchangeRate).where(
-            database.or_(
-                database.and_(ExchangeRate.origin == "EUR", ExchangeRate.destination == "NIO"),
-                database.and_(ExchangeRate.origin == "NIO", ExchangeRate.destination == "EUR"),
-                database.and_(
-                    ExchangeRate.origin == "USD",
-                    ExchangeRate.destination == "EUR",
-                    ExchangeRate.date == cierre,
-                ),
-                database.and_(
-                    ExchangeRate.origin == "EUR",
-                    ExchangeRate.destination == "USD",
-                    ExchangeRate.date == cierre,
-                ),
-            )
-        )
-    )
-    database.session.flush()
     return anio, 12
 
 
+def _currency_codes(company: str) -> tuple[str, str, str]:
+    """Devuelve monedas funcional, secundaria y origen únicas del escenario."""
+    suffix = company[1:]
+    return f"N{suffix}", f"E{suffix}", f"U{suffix}"
+
+
+@contextmanager
+def _capture_exchange_rate_writes():
+    """Captura escrituras de tasas para prohibir mutaciones globales."""
+    statements: list[str] = []
+
+    def _capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+        table_write = re.match(r"\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+exchange_rate\b", statement, re.IGNORECASE)
+        if table_write:
+            statements.append(statement)
+
+    event.listen(database.engine, "before_cursor_execute", _capture)
+    try:
+        yield statements
+    finally:
+        event.remove(database.engine, "before_cursor_execute", _capture)
+
+
 def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) -> tuple[str, str, str, str, str]:
-    """Siembra compañía multi-libro con banco en USD expuesto solo en el libro EUR.
+    """Siembra una exposición extranjera aislada con monedas propias.
 
     Devuelve ``(company, period_id, libro_eur_id, banco_gl_id, ganancia_gl_id)``.
-    La apertura del banco se registra únicamente en el libro secundario EUR con
-    valor funcional histórico de 90 EUR por 100 USD (tasa 0.90), de modo que el
-    libro resumen NIO queda sin asientos y los totales de la corrida deban
-    convertirse con la tasa de cierre EUR->NIO.
+    La apertura del banco se registra únicamente en el libro secundario con
+    valor funcional histórico de 90 por 100 unidades (tasa 0.90), de modo que
+    el libro resumen queda sin asientos y los totales deban convertirse desde
+    la moneda secundaria hacia la funcional.
     """
     anio, mes = _mes_de_cierre_libre(company)
     inicio = date(anio, mes, 1)
     cierre = date(anio, mes, calendar.monthrange(anio, mes)[1])
-    _obtener_o_crear_moneda("NIO", "Córdoba", 2, True, True)
-    _obtener_o_crear_moneda("USD", "Dólar", 2, True, False)
-    _obtener_o_crear_moneda("EUR", "Euro", 2, True, False)
+    moneda_resumen, moneda_euro, moneda_usd = _currency_codes(company)
+    _obtener_o_crear_moneda(moneda_resumen, "Moneda resumen", 2, True, False)
+    _obtener_o_crear_moneda(moneda_usd, "Moneda origen", 2, True, False)
+    _obtener_o_crear_moneda(moneda_euro, "Moneda secundaria", 2, True, False)
     if database.session.execute(database.select(Modules).filter_by(module="accounting")).scalar_one_or_none() is None:
         database.session.add(Modules(module="accounting", default=False, enabled=True))
     if database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none() is None:
@@ -149,7 +152,7 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
                 name=f"Empresa multi-moneda {company}",
                 company_name=f"Empresa multi-moneda {company} SA",
                 tax_id=f"TAX-{company}",
-                currency="NIO",
+                currency=moneda_resumen,
                 enabled=True,
                 status="default",
             )
@@ -170,7 +173,7 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
         code=f"L{company[1:]}",
         name=f"Libro fiscal {company}",
         status="activo",
-        currency="NIO",
+        currency=moneda_resumen,
         default=True,
         is_primary=True,
     )
@@ -179,7 +182,7 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
         code=f"E{company[2:]}",
         name=f"Libro consolidado EUR {company}",
         status="activo",
-        currency="EUR",
+        currency=moneda_euro,
         is_primary=False,
     )
     banco_gl = Accounts(
@@ -234,14 +237,14 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
         account_name="Cuenta operativa USD",
         account_no=f"USD-{company}",
         gl_account_id=banco_gl.id,
-        currency="USD",
+        currency=moneda_usd,
         is_active=True,
     )
     database.session.add_all([period, bank_account])
     database.session.flush()
-    tasas = [ExchangeRate(origin="USD", destination="EUR", rate=Decimal("1.10"), date=cierre)]
+    tasas = [ExchangeRate(origin=moneda_usd, destination=moneda_euro, rate=Decimal("1.10"), date=cierre)]
     if con_tasa_eur_nio:
-        tasas.append(ExchangeRate(origin="EUR", destination="NIO", rate=Decimal("40"), date=cierre))
+        tasas.append(ExchangeRate(origin=moneda_euro, destination=moneda_resumen, rate=Decimal("40"), date=cierre))
     database.session.add_all(
         [
             *tasas,
@@ -269,8 +272,8 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
             credit=Decimal("0"),
             debit_in_account_currency=Decimal("100"),
             credit_in_account_currency=Decimal("0"),
-            account_currency="USD",
-            company_currency="EUR",
+            account_currency=moneda_usd,
+            company_currency=moneda_euro,
             exchange_rate=Decimal("0.90"),
         )
     )
@@ -279,14 +282,15 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
 
 
 def test_revaluacion_sin_tasa_de_cierre_se_rechaza_sin_dejar_corrida(business_app):
-    """Sin tasa EUR->NIO la corrida se rechaza y no persiste evidencia parcial."""
+    """Sin tasa secundaria->funcional la corrida se rechaza sin evidencia parcial."""
     company = f"R{uuid4().hex[:9]}"
     with business_app.app_context():
+        moneda_resumen, moneda_euro, _moneda_usd = _currency_codes(company)
         company, period_id, libro_eur_id, banco_gl_id, _ganancia_gl_id = _sembrar_libro_secundario_en_euros(
             company, con_tasa_eur_nio=False
         )
 
-        with pytest.raises(ExchangeRevaluationError, match="Falta tasa de cierre para EUR -> NIO"):
+        with pytest.raises(ExchangeRevaluationError, match=f"Falta tasa de cierre para {moneda_euro} -> {moneda_resumen}"):
             ExchangeRevaluationService().run(company=company, period_id=period_id)
 
         assert database.session.execute(database.select(ExchangeRevaluation).filter_by(company=company)).scalars().all() == []
@@ -305,9 +309,10 @@ def test_revaluacion_sin_tasa_de_cierre_se_rechaza_sin_dejar_corrida(business_ap
 
 
 def test_revaluacion_con_tasa_sembrada_postea_totales_convertidos(business_app):
-    """Con la tasa EUR->NIO sembrada la corrida se postea con totales correctos."""
+    """Con la tasa secundaria->funcional sembrada la corrida postea sus totales."""
     company = f"R{uuid4().hex[:9]}"
     with business_app.app_context():
+        moneda_resumen, _moneda_euro, _moneda_usd = _currency_codes(company)
         company, period_id, libro_eur_id, banco_gl_id, ganancia_gl_id = _sembrar_libro_secundario_en_euros(
             company, con_tasa_eur_nio=True
         )
@@ -318,10 +323,10 @@ def test_revaluacion_con_tasa_sembrada_postea_totales_convertidos(business_app):
         assert corrida.status == "posted"
         assert corrida.docstatus == 1
         assert corrida.document_no
-        assert corrida.currency == "NIO"
+        assert corrida.currency == moneda_resumen
         assert corrida.affected_documents_count == 1
-        # 100 USD a 1.10 = 110 EUR contra 90 EUR en libros => diferencia de 20 EUR,
-        # convertida al libro resumen con la tasa EUR->NIO de 40 => 800 NIO.
+        # 100 unidades a 1.10 = 110 secundarias contra 90 en libros => 20,
+        # convertidas al libro resumen con la tasa 40 => 800 funcionales.
         assert corrida.total_gain == Decimal("800.0000")
         assert corrida.total_loss == 0
 
@@ -355,6 +360,7 @@ def test_ruta_de_cierre_registra_fallo_por_tasa_faltante(business_app):
     """La ruta del cierre mensual captura el error y registra el control fallido."""
     company = f"R{uuid4().hex[:9]}"
     with business_app.app_context():
+        moneda_resumen, moneda_euro, _moneda_usd = _currency_codes(company)
         company, period_id, _libro_eur_id, _banco_gl_id, _ganancia_gl_id = _sembrar_libro_secundario_en_euros(
             company, con_tasa_eur_nio=False
         )
@@ -375,7 +381,7 @@ def test_ruta_de_cierre_registra_fallo_por_tasa_faltante(business_app):
             database.select(PeriodCloseCheck).filter_by(close_run_id=cierre_id, check_type="exchange_revaluation")
         ).scalar_one()
         assert control.check_status == "failed"
-        assert "Falta tasa de cierre para EUR -> NIO" in control.message
+        assert f"Falta tasa de cierre para {moneda_euro} -> {moneda_resumen}" in control.message
         assert database.session.execute(database.select(ExchangeRevaluation).filter_by(company=company)).scalars().all() == []
 
 
@@ -393,10 +399,11 @@ def _create_split_month_close(company: str, first_period_id: str) -> tuple[str, 
     month_end = first_period.end
     first_period_end = date(month_end.year, month_end.month, 15)
     first_period.end = first_period_end
+    moneda_resumen, moneda_euro, moneda_usd = _currency_codes(company)
     database.session.add_all(
         [
-            ExchangeRate(origin="USD", destination="EUR", rate=Decimal("1.05"), date=first_period_end),
-            ExchangeRate(origin="EUR", destination="NIO", rate=Decimal("40"), date=first_period_end),
+            ExchangeRate(origin=moneda_usd, destination=moneda_euro, rate=Decimal("1.05"), date=first_period_end),
+            ExchangeRate(origin=moneda_euro, destination=moneda_resumen, rate=Decimal("40"), date=first_period_end),
         ]
     )
     second_period = AccountingPeriod(
@@ -417,31 +424,39 @@ def _create_split_month_close(company: str, first_period_id: str) -> tuple[str, 
 
 
 def test_escenario_de_mes_dividido_es_determinista(business_app):
-    """#2395: una tasa EUR-NIO antigua no agota los meses disponibles."""
+    """#2395: el selector no elimina tasas globales ni depende de su contenido."""
     company = f"R{uuid4().hex[:9]}"
     with business_app.app_context():
-        _obtener_o_crear_moneda("NIO", "Córdoba", 2, True, True)
-        _obtener_o_crear_moneda("EUR", "Euro", 2, True, False)
-        database.session.add(ExchangeRate(origin="EUR", destination="NIO", rate=Decimal("1"), date=date(1980, 1, 1)))
+        moneda_resumen, moneda_euro, _moneda_usd = _currency_codes(company)
+        _obtener_o_crear_moneda(moneda_resumen, "Moneda resumen", 2, True, False)
+        _obtener_o_crear_moneda(moneda_euro, "Moneda secundaria", 2, True, False)
+        tasa_antigua = ExchangeRate(
+            origin=moneda_euro,
+            destination=moneda_resumen,
+            rate=Decimal("1"),
+            date=date(1980, 1, 1),
+        )
+        database.session.add(tasa_antigua)
         database.session.commit()
+        tasa_id = tasa_antigua.id
 
-        anio, mes = _mes_de_cierre_libre(company)
+        with _capture_exchange_rate_writes() as rate_writes:
+            anio, mes = _mes_de_cierre_libre(company)
 
+        assert rate_writes == []
         assert anio >= 3000
         assert mes == 12
-        restantes = (
+        assert database.session.get(ExchangeRate, tasa_id) is not None
+        assert (
             database.session.execute(
                 database.select(ExchangeRate).where(
-                    database.or_(
-                        database.and_(ExchangeRate.origin == "EUR", ExchangeRate.destination == "NIO"),
-                        database.and_(ExchangeRate.origin == "NIO", ExchangeRate.destination == "EUR"),
-                    )
+                    ExchangeRate.origin == moneda_euro,
+                    ExchangeRate.destination == moneda_resumen,
+                    ExchangeRate.date == date(anio, 12, 31),
                 )
-            )
-            .scalars()
-            .all()
+            ).scalar_one_or_none()
+            is None
         )
-        assert restantes == []
 
 
 def test_ruta_de_cierre_revaloriza_el_periodo_exacto_en_mes_dividido(request):
