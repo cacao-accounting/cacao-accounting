@@ -60,6 +60,14 @@ permisos(modulo=id_modulo("imports"), usuario=usuario.id) %}
             <strong>{{ _("Archivo") }}:</strong> {{ batch.source_filename or
             _("No cargado") }}
           </p>
+          {% if has_committed_documents and batch.import_status not in (5, 6, 8) %}
+          <div class="alert alert-info">
+            {{ _("Hay documentos ya confirmados en este lote.") }}
+            {{ _("Filas confirmadas") }}: {{ committed_rows }}.
+            {{ _("El archivo original se conserva para reanudar sin duplicar documentos.") }}
+            <a href="{{ url_for('imports.new') }}">{{ _("Cree otro lote solo con los documentos pendientes.") }}</a>
+          </div>
+          {% endif %}
           <hr />
           <div class="dropdown">
             <button
@@ -97,7 +105,7 @@ permisos(modulo=id_modulo("imports"), usuario=usuario.id) %}
         </div>
       </div>
 
-      {% if batch.import_status in (0, 1, 2, 3, 7) and acceso.actualizar %}
+      {% if batch.import_status in (0, 1, 2, 3, 7) and acceso.actualizar and not has_committed_documents %}
       <div class="card mb-4">
         <div class="card-header">
           {% if batch.import_status == 0 %}{{ _("Cargar Archivo") }}{% else %}{{ _("Reemplazar Archivo") }}{% endif %}

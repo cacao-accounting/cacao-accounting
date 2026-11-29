@@ -236,11 +236,18 @@ def detail(batch_id):
     check_permission("consultar")
     batch = _batch_or_404(batch_id)
     service = ImportService()
+    has_committed_documents, committed_rows = service.progress_summary(batch_id)
     preview_data = {}
     if batch.import_status >= 1 and batch.record_type in ImportService.ADAPTERS:  # Archivo cargado
         preview_data = service.preview(batch_id)
 
-    return render_template("imports/detail.html", batch=batch, preview=preview_data)
+    return render_template(
+        "imports/detail.html",
+        batch=batch,
+        preview=preview_data,
+        has_committed_documents=has_committed_documents,
+        committed_rows=committed_rows,
+    )
 
 
 _ALLOWED_MIMES = {

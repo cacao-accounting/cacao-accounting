@@ -103,7 +103,9 @@ def test_ods_validation_rejects_data_under_blank_header_and_can_recover(app, tmp
         assert not [error for error in preview["errors"] if error.error_type == "MISSING_HEADER"]
         assert service.validate(batch.id)
         assert batch.import_status == 3
-        assert not ImportBatchError.query.filter_by(batch_id=batch.id).first()
+        historical_errors = ImportBatchError.query.filter_by(batch_id=batch.id).all()
+        assert len(historical_errors) == 1
+        assert historical_errors[0].is_current is False
 
         database.session.delete(batch)
         database.session.commit()
@@ -156,7 +158,9 @@ def test_validation_rejects_populated_cells_after_header_without_importing(app, 
         _write_customer_csv(path)
         assert service.validate(batch.id)
         assert batch.import_status == 3
-        assert not ImportBatchError.query.filter_by(batch_id=batch.id).first()
+        historical_errors = ImportBatchError.query.filter_by(batch_id=batch.id).all()
+        assert len(historical_errors) == 1
+        assert historical_errors[0].is_current is False
 
         database.session.delete(batch)
         database.session.commit()
@@ -178,7 +182,9 @@ def test_validation_reader_failure_releases_batch_for_retry(app, tmp_path):
         _write_customer_csv(path)
         assert service.validate(batch.id)
         assert batch.import_status == 3
-        assert not ImportBatchError.query.filter_by(batch_id=batch.id).first()
+        historical_errors = ImportBatchError.query.filter_by(batch_id=batch.id).all()
+        assert len(historical_errors) == 1
+        assert historical_errors[0].is_current is False
 
         database.session.delete(batch)
         database.session.commit()

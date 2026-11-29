@@ -80,7 +80,12 @@ def test_commit_interno_del_adapter_renueva_el_lease(app, entorno_contable, monk
                 database.session.commit()
 
         result = ImportService()._process_document(
-            AdapterWithInternalCommit(), "doc-1", [{}], {}, SimpleNamespace(company_id="cacao"), batch_id
+            AdapterWithInternalCommit(),
+            "doc-1",
+            [{}],
+            {"import_fingerprint": "a" * 64},
+            SimpleNamespace(company_id="cacao"),
+            batch_id,
         )
 
         assert result == (1, 0)
@@ -159,7 +164,9 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
                             if not release_worker.wait(timeout=10):
                                 raise TimeoutError("The test did not release the worker in time.")
 
-                    result["worker"] = ImportService()._process_document(Adapter(), "doc", [{}], {}, batch_record, batch_id)
+                    result["worker"] = ImportService()._process_document(
+                        Adapter(), "doc", [{}], {"import_fingerprint": "b" * 64}, batch_record, batch_id
+                    )
                 finally:
                     database.session.remove()
         except Exception as error:  # captured and asserted by the test thread

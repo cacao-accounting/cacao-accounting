@@ -682,11 +682,16 @@ def test_validation_records_resource_limit_separately_from_system_error(app, tmp
 
         assert ImportService().validate(batch.id)
 
-        errors = ImportBatchError.query.filter_by(batch_id=batch.id).all()
+        all_errors = ImportBatchError.query.filter_by(batch_id=batch.id).all()
+        errors = [error for error in all_errors if error.is_current]
         assert batch.import_status == 7
         assert batch.started_at is None
         assert [(error.error_type, error.message) for error in errors] == [
             ("RESOURCE_LIMIT", "El archivo excede los límites de recursos de importación.")
+        ]
+        assert [(error.error_type, error.is_current) for error in all_errors] == [
+            ("MISSING_COLUMN", False),
+            ("RESOURCE_LIMIT", True),
         ]
         preview = ImportService().preview(batch.id)
         assert [error.error_type for error in preview["errors"]] == ["RESOURCE_LIMIT"]
