@@ -105,7 +105,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1479](https://github.com/cacao-accounting/cacao-accounting/issues/1479) | Importación de líneas pierde valores con encabezados duplicados | needs-work |
 | [#1506](https://github.com/cacao-accounting/cacao-accounting/issues/1506) | Evita interpretar fechas ambiguas del extracto | fix-proposed |
 | [#1512](https://github.com/cacao-accounting/cacao-accounting/issues/1512) | Preservar decimales al serializar pagos en Alpine | needs-work |
-| [#1514](https://github.com/cacao-accounting/cacao-accounting/issues/1514) | Evitar desfases UTC en fechas contables predeterminadas | needs-work |
+| [#1514](https://github.com/cacao-accounting/cacao-accounting/issues/1514) | Evitar desfases UTC en fechas contables predeterminadas | fix-proposed |
 | [#1681](https://github.com/cacao-accounting/cacao-accounting/issues/1681) | [Database] Verifica el alcance único de códigos | needs-work |
 | [#2132](https://github.com/cacao-accounting/cacao-accounting/issues/2132) | [AUDIT][CORE] Utilidades: num2words, permisos fail-open y propuestas concurrentes | needs-work |
 
