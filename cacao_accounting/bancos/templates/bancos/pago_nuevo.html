@@ -166,6 +166,9 @@
       references: {
         activeIndex: null,
         modalLine: null,
+        requestId: 0,
+        boundParty: config.initial.party_id || '',
+        boundCompany: config.initial.company || '',
       },
       taxCharges: {
         loading: false,
@@ -203,9 +206,11 @@
           }
         });
         this.$watch('header.party_id', (val) => {
+          this.resetReferenceSelection(val, this.header.company);
           if (val && this.header.company) this.fetchPendingReferences();
         });
         this.$watch('header.company', (val) => {
+          this.resetReferenceSelection(this.header.party_id, val);
           if (val && this.header.party_id) this.fetchPendingReferences();
         });
         this.fetchTaxPreview();
@@ -385,14 +390,26 @@
         if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
       },
 
+      resetReferenceSelection: function (partyId, company) {
+        // Invalida cualquier respuesta en curso y limpia las asignaciones previas
+        // para no enviar referencias de otro tercero/compañía (#1379).
+        const changed = partyId !== this.references.boundParty || company !== this.references.boundCompany;
+        this.references.boundParty = partyId;
+        this.references.boundCompany = company;
+        this.references.requestId += 1;
+        if (!changed) return;
+        this.lines = [];
+        this.references.activeIndex = null;
+        this.references.modalLine = null;
+        this.calculateTotal();
+      },
+
       fetchPendingReferences: async function () {
         if (!this.header.company || !this.header.party_id) return;
         const party_type = this.header.party_type;
         const company = this.header.company;
         const party_id = this.header.party_id;
-
-        // Limpiar líneas si el tercero cambió radicalmente (opcional, pero seguro)
-        // this.lines = [];
+        const requestId = ++this.references.requestId;
 
         const sourceTypes = party_type === 'customer'
           ? ['sales_invoice', 'sales_debit_note', 'sales_credit_note']
@@ -413,6 +430,8 @@
         try {
           const response = await fetch(`/api/document-flow/payment-reference-candidates?${params.toString()}`, { credentials: 'same-origin' });
           const data = await response.json();
+          // Descarta respuestas obsoletas de un tercero/compañía que ya no está vigente.
+          if (requestId !== this.references.requestId) return;
           if (response.ok && data.items) {
             const existingKeys = new Set(this.lines.map(l => `${l.flow_source_type || l.reference_type || ''}:${l.reference_id}`));
             data.items.forEach(item => {
