@@ -66,3 +66,7 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1315 — revisado `5ed9c7bd`: listado de cierres usa comprobantes reales y enlace correcto; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1304 — revisado `4f9d972e`: referencias de pago sin relación no descuentan saldo y se valida el origen canónico; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1303 — revisado `55481950`: piernas de transferencia interna se acumulan por cuenta al conciliar; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1302 — revisados `be8c2ced`, `724d29dd`: vigencia del proveedor se revalida al editar y aprobar factura de compra; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1300 — revisado `996e9808`: cuentas AR/AP exigen compañía, activa, habilitada, hoja y tipo correcto antes de postear; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1249 — revisado `0bf69fb6`: cuentas P&L no se mapean a secciones del EFE y se muestran como utilidad neta; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1237 — revisado `59c1c5b1`: rango de cuentas se aplica por igual a presupuesto y GL real; sin hallazgos, `fix-confirmed` → `fixed`.
