@@ -19,6 +19,7 @@ from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, database
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
+from cacao_accounting.imports.adapters.purchase_order import PurchaseOrderAdapter
 from cacao_accounting.imports.adapters.transaction_documents import (
     TransactionDocumentAdapter,
     TransactionImportConfig,
@@ -200,6 +201,27 @@ def test_journal_validation_rejects_malformed_date_before_execution(date_import_
     document = [
         {"document_ref": "JV-INVALID-DATE", "fecha": "not-a-date", "cuenta": "1101", "debito": "10", "credito": "0"},
         {"document_ref": "JV-INVALID-DATE", "fecha": "not-a-date", "cuenta": "4101", "debito": "0", "credito": "10"},
+    ]
+
+    with app.app_context():
+        errors = adapter.validate_document(document, {"company_id": "alpha"})
+
+    assert any("fecha" in error.lower() and "válid" in error.lower() for error in errors)
+
+
+def test_purchase_order_validation_rejects_malformed_date_before_execution(date_import_scenario):
+    """#1374: una orden de compra con fecha inválida no debe pasar la validación."""
+    app = date_import_scenario
+    adapter = PurchaseOrderAdapter()
+    document = [
+        {
+            "document_ref": "PO-INVALID-DATE",
+            "fecha": "not-a-date",
+            "proveedor": "SUP-1",
+            "producto": "ITEM-1",
+            "cantidad": "1",
+            "precio_unitario": "10",
+        }
     ]
 
     with app.app_context():

@@ -137,7 +137,7 @@ class PurchaseOrderAdapter(BaseImportAdapter):
             if not is_period_open(company_id, posting_date):
                 errors.append(f"El periodo contable para la fecha {posting_date} está cerrado o no existe.")
         except (ValueError, TypeError):
-            pass
+            errors.append(_("La fecha debe usar un formato válido."))
         errors.extend(_validate_purchase_order_rows(document_data, company_id))
         if posting_date is not None and not errors:
             try:
