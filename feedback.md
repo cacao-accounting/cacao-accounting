@@ -1,6 +1,6 @@
 # QA2 — bitácora de revisiones
 
-Ancla: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b`. Revisión estática independiente; no se ejecutaron pruebas ni linters. Ningún issue se cerró ni se hizo push.
+Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HEAD `e55fecf4a62be0dde14edf677944773a4d6598a7` para el lote #2400/#2398/#2395/#2392. Revisión estática independiente; no se ejecutaron pruebas ni linters. Ningún issue se cerró ni se hizo push.
 
 - #2402 — revisados `b128d55f`, `c333c69c`: papel continuo conserva `is_fixed_size` por defecto, PDF controlado con 409 y validación no omisible; sin hallazgos, `fix-confirmed` → `fixed`.
 - #2388 — revisado `8c794a64`: revalidación del fondo al entregar con rollback y acción oculta en lista; fallos de identidad multiempresa previos y ajenos; sin hallazgos, `fix-confirmed` → `fixed`.
@@ -16,3 +16,7 @@ Ancla: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b`. Revisión estática inde
 - #1496 — revisados `e17a2e63`, `55481950`: guarda de tercero en relaciones y en vínculo directo RFQ→cotización, con traducción resuelta; observación documental `#N8` no bloqueante, `fix-confirmed` → `fixed`.
 - #1490 — revisado `371f5f18`: `update_budget()` persiste compañía, libro y año fiscal, conservando la guarda con líneas; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1487 — revisado `4f6338af`: las vistas pasan `budget.currency_id` al filtro y respetan monedas de tres decimales sin alterar valores; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2400 — revisado `eedc87f0`: extremos de período validados contra compañía y año fiscal, sin fallback al calendario completo y HTTP 400 controlado; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2398 — revisado `57451356`: la regresión compara la tupla completa de `DocumentRelation`, incluido `source_item_id`, tras el rechazo HTTP; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2395 — revisados `65d96c59`, `7f842cfc`: escenarios por compañía y captura de escrituras de `exchange_rate` sin borrados globales; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2392 — revisado `e816a83` sobre `31433bef`: recorte recalcula saldos y prorratea descuento/FX, con posting y conciliación AR/AP–GL reales; sin hallazgos, `fix-confirmed` → `fixed`.
