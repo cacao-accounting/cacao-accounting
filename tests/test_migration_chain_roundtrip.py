@@ -23,9 +23,14 @@ def test_alembic_head_round_trip_without_building_schema(tmp_path):
     )
 
     with app.app_context():
+        # El head cambia con cada migración nueva (p. ej. #2285); fijar un
+        # número literal convierte cada adición en una regresión falsa. El
+        # contrato es que `upgrade("head")` sella el head vigente.
+        expected_heads = set(alembic.script_directory.get_heads())
+        assert expected_heads, "La cadena Alembic no declara ningún head."
         alembic.upgrade("head")
         revisions = {script.revision for script in alembic.current()}
-        assert "20261127_0001" in revisions
+        assert expected_heads <= revisions
         inspector = sa.inspect(database.engine)
         assert not inspector.has_table("user")
 
