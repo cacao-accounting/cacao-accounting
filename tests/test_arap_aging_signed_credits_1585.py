@@ -213,6 +213,37 @@ def test_applied_credit_reduces_invoice_once_and_zero_credit_is_hidden(entorno_c
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])
+def test_posted_linked_credit_closes_once_through_document_service(entorno_contable_aislado, party_type):
+    """Posting a linked return through its document service applies it once in AP and AR."""
+    with entorno_contable_aislado.app.app_context():
+        party_id = _party_id(party_type)
+        as_of_date = datetime.now(timezone.utc).date()
+        invoice_date = as_of_date.replace(day=1)
+        invoice = _document(party_type, "100", invoice_date)
+        credit = _document(party_type, "20", as_of_date, credit=True, reversal_of=str(invoice.id))
+        database.session.commit()
+
+        if party_type == "supplier":
+            from cacao_accounting.compras.services import _persist_purchase_reversal_relation
+
+            _persist_purchase_reversal_relation(credit)
+        else:
+            from cacao_accounting.ventas.services import _persist_sales_reversal_relation
+
+            _persist_sales_reversal_relation(credit)
+        database.session.commit()
+
+        report = get_aging_report(
+            AgingFilters(company="cacao", party_type=party_type, party_id=party_id, as_of_date=as_of_date)
+        )
+
+        assert len(report.rows) == 1
+        assert report.rows[0].source_id == str(invoice.id)
+        assert report.rows[0].values["outstanding_amount"] == Decimal("80.0000")
+        assert report.totals["total"] == Decimal("80.0000")
+
+
+@pytest.mark.parametrize("party_type", ["supplier", "customer"])
 def test_linked_partial_credit_keeps_only_its_open_remainder(entorno_contable_aislado, party_type):
     """A linked credit note keeps its unapplied signed remainder visible."""
     with entorno_contable_aislado.app.app_context():
