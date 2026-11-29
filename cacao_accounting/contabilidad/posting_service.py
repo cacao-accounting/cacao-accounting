@@ -161,6 +161,7 @@ class GLEntryParams:
     unit_code: str | None = None
     project_code: str | None = None
     entry_remarks: str | None = None
+    is_internal_fx_difference: bool = False
     is_reversal: bool = False
     reversal_of: str | None = None
     is_fiscal_year_closing: bool = False
@@ -596,7 +597,7 @@ def _create_gl_entry(
     resolved_debit_in_ac = _resolve_currency_amount(debit_in_ac, params.debit, bool(context.transaction_currency))
     resolved_credit_in_ac = _resolve_currency_amount(credit_in_ac, params.credit, bool(context.transaction_currency))
 
-    return GLEntry(
+    entry = GLEntry(
         posting_date=context.posting_date,
         company=context.company,
         ledger_id=context.ledger_id,
@@ -631,6 +632,8 @@ def _create_gl_entry(
         is_reversal=params.is_reversal,
         reversal_of=params.reversal_of,
     )
+    setattr(entry, "_is_internal_fx_difference", params.is_internal_fx_difference)
+    return entry
 
 
 def _resolve_gl_amounts(
@@ -733,10 +736,7 @@ def _assert_single_currency_balance(currency: str, curr_entries: list[GLEntry], 
     """Assert a single currency group balances."""
     curr_debit = sum((_decimal_value(e.debit_in_account_currency) for e in curr_entries), Decimal("0"))
     curr_credit = sum((_decimal_value(e.credit_in_account_currency) for e in curr_entries), Decimal("0"))
-    if any(
-        "Exchange Difference" in (entry.remarks or "") or "Diferencia cambiaria" in (entry.remarks or "")
-        for entry in curr_entries
-    ):
+    if any(_is_internal_fx_difference(entry) for entry in curr_entries):
         return
     if abs(curr_debit - curr_credit) < Decimal("0.01"):
         return
@@ -756,12 +756,17 @@ def _is_purchase_receipt(document: Any) -> bool:
 
 def _is_cross_currency_legitimate(curr_entries: list[GLEntry]) -> bool:
     """Check if imbalance is legitimate in a cross-currency FX scenario."""
-    non_fx_entries = [e for e in curr_entries if not (e.remarks and "Diferencia cambiaria" in e.remarks)]
+    non_fx_entries = [entry for entry in curr_entries if not _is_internal_fx_difference(entry)]
     non_fx_debit = sum((_decimal_value(e.debit_in_account_currency) for e in non_fx_entries), Decimal("0"))
     non_fx_credit = sum((_decimal_value(e.credit_in_account_currency) for e in non_fx_entries), Decimal("0"))
     if abs(non_fx_debit - non_fx_credit) < Decimal("0.01"):
         return True
     return non_fx_debit == Decimal("0") or non_fx_credit == Decimal("0")
+
+
+def _is_internal_fx_difference(entry: GLEntry) -> bool:
+    """Identify an FX line created by the internal posting flow, never by its memo."""
+    return bool(getattr(entry, "_is_internal_fx_difference", False))
 
 
 def _to_company_currency(amount: Decimal, exchange_rate: Decimal) -> Decimal:
@@ -1994,6 +1999,7 @@ def _build_fx_difference_entries(
                 debit=debit,
                 credit=credit,
                 entry_remarks="Diferencia cambiaria de transferencia interna",
+                is_internal_fx_difference=True,
             ),
         )
     ]

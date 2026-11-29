@@ -338,6 +338,7 @@ class AccountingMapper:
             exchange_rate_source="settlement",
             transaction_amount=Decimal("0"),
             amount_is_company_currency=True,
+            is_internal_fx_difference=True,
         )
 
     def _build_unrealized_exchange_difference_line(
@@ -364,6 +365,7 @@ class AccountingMapper:
             exchange_rate_source="settlement",
             transaction_amount=Decimal("0"),
             amount_is_company_currency=True,
+            is_internal_fx_difference=True,
         )
 
     def _build_unrealized_party_offset_line(
@@ -427,6 +429,7 @@ class AccountingMapper:
         party_id: str | None = None,
         transaction_amount: Decimal | None = None,
         amount_is_company_currency: bool = False,
+        is_internal_fx_difference: bool = False,
     ) -> JournalEntryLineProforma:
         """Create a multi-currency pro-forma line."""
         transaction_value = amount if transaction_amount is None else transaction_amount
@@ -445,6 +448,7 @@ class AccountingMapper:
             exchange_rate_source=exchange_rate_source,
             description=description,
             party_id=party_id,
+            is_internal_fx_difference=is_internal_fx_difference,
         )
 
     def _finalize_proforma(
