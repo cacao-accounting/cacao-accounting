@@ -100,3 +100,5 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1390 — rechazo: `734af7e8` no es ancestro de HEAD y falta `tests/test_contable_default_dates_1390.py`; `fix-confirmed` → `needs-work`.
 - #1370 — rechazo: `87a760c0` no es ancestro de HEAD y falta la regresión de sonda falsy; `fix-confirmed` → `needs-work`.
 - #1041 — rechazo: `d2fcdf16` no es ancestro de HEAD y no están integrados el prorrateo de descuento ni su regresión; `fix-confirmed` → `needs-work`.
+- #1390 — revisado `2e33bafe`: regresión integrada de las ocho pantallas con `cacaoLocalIsoDate`, sin UTC directo; rechazo previo por trazabilidad resuelto, `fix-confirmed` → `fixed`.
+- #1340 — revisado `ca909c21`: identidad dimensional canónica, índice único portable y precedencia local activa, sin migraciones; rechazo previo por trazabilidad resuelto, `fix-confirmed` → `fixed`.
