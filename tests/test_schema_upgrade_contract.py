@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 from click.testing import CliRunner
-from sqlalchemy import inspect, text
+from sqlalchemy import MetaData, inspect, text
 
 from cacao_accounting import alembic, cli, create_app
 from cacao_accounting.database import AuditTrail, database
@@ -24,6 +24,15 @@ def _app(tmp_path, name="app.sqlite"):
             "WTF_CSRF_ENABLED": False,
         }
     )
+
+
+def _registrar_bootstrap_completo() -> None:
+    """Marca una base existente como inicializada sin crear historial Alembic."""
+    from cacao_accounting.database import CacaoConfig, User
+
+    database.session.add(User(user="admin", password=b"x", active=True, classification="admin"))
+    database.session.add(CacaoConfig(key="SETUP_COMPLETE", value="True"))
+    database.session.commit()
 
 
 def test_estado_empty_db(tmp_path):
@@ -156,6 +165,56 @@ def test_unversioned_schema_missing_required_column_is_rejected(tmp_path, monkey
     assert "parcial" in result.output.lower() or "respaldo" in result.output.lower()
     with app.app_context():
         assert not inspect(database.engine).has_table("alembic_version")
+        assert database.session.execute(database.select(database.func.count()).select_from(User)).scalar_one() == 1
+        assert database.session.execute(database.select(database.func.count()).select_from(CacaoConfig)).scalar_one() == 1
+        database.session.remove()
+        database.engine.dispose()
+
+
+@pytest.mark.parametrize("missing_structure", ["index", "foreign_key"])
+def test_unversioned_schema_missing_index_or_fk_is_rejected(tmp_path, missing_structure):
+    """Columnas completas no bastan si falta un índice o una clave foránea."""
+    app = _app(tmp_path, f"missing_{missing_structure}.sqlite")
+    with app.app_context():
+        from cacao_accounting.database import CacaoConfig, CompanyParty, User
+
+        database.create_all()
+        if missing_structure == "index":
+            database.session.execute(text("DROP INDEX ix_audit_trail_document_lookup"))
+        else:
+            metadata = MetaData()
+            replacement = CompanyParty.__table__.to_metadata(metadata)
+            for foreign_key in list(replacement.foreign_key_constraints):
+                replacement.constraints.remove(foreign_key)
+            CompanyParty.__table__.drop(bind=database.engine)
+            replacement.create(bind=database.engine)
+        _registrar_bootstrap_completo()
+
+        assert estado_esquema_base_datos()["status"] == "partial"
+        with pytest.raises(RuntimeError, match="parcial|inconsistente"):
+            verificar_esquema_base_datos(permitir_migrar=True)
+        assert not inspect(database.engine).has_table("alembic_version")
+        assert database.session.execute(database.select(database.func.count()).select_from(User)).scalar_one() == 1
+        assert database.session.execute(database.select(database.func.count()).select_from(CacaoConfig)).scalar_one() == 1
+        database.session.remove()
+        database.engine.dispose()
+
+
+def test_versioned_historical_schema_upgrades_before_contract_validation(tmp_path):
+    """Una revisión histórica puede migrar aunque aún no cumpla el contrato actual."""
+    app = _app(tmp_path, "historical_upgrade.sqlite")
+    with app.app_context():
+        from cacao_accounting.database import CacaoConfig, User
+
+        database.create_all()
+        database.session.execute(text("ALTER TABLE audit_trail DROP COLUMN hash_version"))
+        alembic.stamp("20260809_0001")
+        _registrar_bootstrap_completo()
+
+        assert estado_esquema_base_datos()["status"] == "outdated"
+        estado = verificar_esquema_base_datos(permitir_migrar=True)
+        assert estado["status"] == "current"
+        assert "hash_version" in {column["name"] for column in inspect(database.engine).get_columns("audit_trail")}
         assert database.session.execute(database.select(database.func.count()).select_from(User)).scalar_one() == 1
         assert database.session.execute(database.select(database.func.count()).select_from(CacaoConfig)).scalar_one() == 1
         database.session.remove()
