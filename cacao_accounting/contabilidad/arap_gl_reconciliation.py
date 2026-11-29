@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Iterable, Literal, Mapping
 
 from flask import current_app, has_app_context
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from cacao_accounting.database import (
     Accounts,
@@ -276,7 +276,7 @@ def _gl_totals(
     if ledger_ids:
         query = query.where(GLEntry.ledger_id.in_(ledger_ids))
     if currencies:
-        query = query.where(Book.currency.in_(currencies))
+        query = query.where(func.coalesce(Book.currency, GLEntry.company_currency).in_(currencies))
     totals: dict[ARAPGLReconciliationKey, Decimal] = {}
     for entry, account, book in database.session.execute(query):
         matrix_value = _gl_entry_matrix_value(entry, account, book, company)
