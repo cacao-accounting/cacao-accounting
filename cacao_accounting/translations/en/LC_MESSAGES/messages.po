@@ -28672,3 +28672,6 @@ msgstr "The exchange difference accounting account does not exist."
 
 msgid "El documento origen debe estar aprobado para cerrar saldos."
 msgstr "The source document must be approved to close balances."
+
+msgid "El tipo de pago '%(payment_type)s' no es válido."
+msgstr "Payment type '%(payment_type)s' is not valid."

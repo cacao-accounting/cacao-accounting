@@ -3819,11 +3819,16 @@ def _parse_grid_rows_from_form(prefix: str, fields: list[str]) -> dict[str, dict
     grouped: dict[str, dict[str, Any]] = {}
     for key, value in request.form.items():
         for field in fields:
-            token = f"{prefix}_{field}_"
-            if key.startswith(token):
+            prefixed_token = f"{prefix}_{field}_"
+            token = f"{field}_"
+            if key.startswith(prefixed_token):
+                idx = key[len(prefixed_token) :]
+            elif key.startswith(token):
                 idx = key[len(token) :]
-                grouped.setdefault(idx, {})[field] = value
-                break
+            else:
+                continue
+            grouped.setdefault(idx, {})[field] = value
+            break
     return grouped
 
 
