@@ -2644,7 +2644,7 @@ def ventas_factura_venta_duplicar(invoice_id: str):
         exchange_rate=origen.exchange_rate,
         tax_template_id=origen.tax_template_id,
         update_inventory=origen.update_inventory,
-        sales_order_id=origen.sales_order_id,
+        sales_order_id=None,
         delivery_note_id=None,
         reversal_of=origen.reversal_of,
     )
@@ -2680,13 +2680,9 @@ def ventas_factura_venta_duplicar(invoice_id: str):
         database.session.flush()
         item_ids[item.id] = linea.id
         total += item.amount or Decimal("0")
-    _copy_active_sales_document_relations(
-        origen.id,
-        duplicado.id,
-        duplicado.company,
-        item_ids,
-        exclude_source_types={"delivery_note"},
-    )
+    # #1618: el duplicado es un borrador independiente; no conserva vínculos
+    # de origen para evitar re-consumo de cantidades al enviar.
+
     from cacao_accounting.fiscal_persistence_service import copy_document_fiscal_snapshot
 
     copy_document_fiscal_snapshot(
