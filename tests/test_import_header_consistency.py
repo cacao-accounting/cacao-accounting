@@ -12,8 +12,11 @@ import pytest
 
 from cacao_accounting.database import CompanyParty, Party, database
 from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
-from cacao_accounting.imports.adapters.purchase_order import PurchaseOrderAdapter as LegacyPurchaseOrderAdapter
-from cacao_accounting.imports.adapters.transaction_documents import PurchaseRequestAdapter, SalesOrderAdapter
+from cacao_accounting.imports.adapters.transaction_documents import (
+    PurchaseOrderAdapter,
+    PurchaseRequestAdapter,
+    SalesOrderAdapter,
+)
 from cacao_accounting.imports.services.import_service import ImportService
 
 
@@ -74,7 +77,7 @@ def test_transaction_import_rejects_conflicting_header_fields(entorno_contable, 
         ("fecha", "2026-05-16"),
         ("moneda", "USD"),
         ("tipo_cambio", "2"),
-        ("proveedor", "SUP-2"),
+        ("tercero", "SUP-2"),
     ],
 )
 def test_purchase_order_import_rejects_conflicting_header_fields(entorno_contable, field, conflicting_value):
@@ -85,7 +88,7 @@ def test_purchase_order_import_rejects_conflicting_header_fields(entorno_contabl
             "fecha": "2026-05-15",
             "moneda": "NIO",
             "tipo_cambio": "1",
-            "proveedor": "SUP-1",
+            "tercero": "SUP-1",
             "producto": "ART01",
             "cantidad": "1",
             "precio_unitario": "10",
@@ -95,7 +98,7 @@ def test_purchase_order_import_rejects_conflicting_header_fields(entorno_contabl
             "fecha": "2026-05-15",
             "moneda": "NIO",
             "tipo_cambio": "1.0",
-            "proveedor": "SUP-1",
+            "tercero": "SUP-1",
             "producto": "ART01",
             "cantidad": "1",
             "precio_unitario": "10",
@@ -103,7 +106,8 @@ def test_purchase_order_import_rejects_conflicting_header_fields(entorno_contabl
     ]
     rows[1][field] = conflicting_value
 
-    errors = LegacyPurchaseOrderAdapter().validate_document(rows, {"company_id": "cacao"})
+    rows = [{key: value for key, value in row.items() if key != "documento_origen"} for row in rows]
+    errors = PurchaseOrderAdapter().validate_document(rows, {"company_id": "cacao"})
 
     assert any(f"'{field}'" in error and "fila 2" in error for error in errors)
 
