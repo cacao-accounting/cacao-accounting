@@ -6,6 +6,9 @@
 from __future__ import annotations
 
 import importlib
+import hashlib
+import re
+from contextlib import contextmanager
 from typing import Any
 
 import calendar
@@ -17,7 +20,7 @@ from threading import Barrier, Event
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.engine import make_url
 
@@ -152,43 +155,47 @@ def pg_business_app():
         _drop_pg_isolated_url(url_aislada)
 
 
+def _currency_codes(company: str) -> tuple[str, str]:
+    """Devuelve monedas funcional y origen únicas del escenario."""
+    suffix = company[1:]
+    return f"N{suffix}", f"U{suffix}"
+
+
+@contextmanager
+def _capture_exchange_rate_writes():
+    """Captura escrituras de tasas para prohibir mutaciones globales en la prueba."""
+    statements: list[str] = []
+
+    def _capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+        table_write = re.match(r"\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+exchange_rate\b", statement, re.IGNORECASE)
+        if table_write:
+            statements.append(statement)
+
+    event.listen(database.engine, "before_cursor_execute", _capture)
+    try:
+        yield statements
+    finally:
+        event.remove(database.engine, "before_cursor_execute", _capture)
+
+
 def _seed_bank_exposure(company: str) -> tuple[str, int, int, str, str, str, date]:
-    """Record a USD bank balance and its closing-rate scenario for one company."""
-    occupied_rates = set(
-        database.session.execute(
-            database.select(ExchangeRate.origin, ExchangeRate.destination, ExchangeRate.date).where(
-                ExchangeRate.origin.in_(["NIO", "USD"]), ExchangeRate.destination.in_(["NIO", "USD"])
-            )
-        ).all()
-    )
-    candidate_periods = [(year, month) for year in range(2001, 2027) for month in range(2, 12)]
-    offset = int(company[1:], 16) % len(candidate_periods)
-    period_options = candidate_periods[offset:] + candidate_periods[:offset]
-    closing_year, closing_month = next(
-        (year, month)
-        for year, month in period_options
-        if ("USD", "NIO", date(year, month - 1, 1)) not in occupied_rates
-        and ("USD", "NIO", date(year, month - 1, calendar.monthrange(year, month - 1)[1])) not in occupied_rates
-        and ("USD", "NIO", date(year, month, 1)) not in occupied_rates
-        and ("USD", "NIO", date(year, month, calendar.monthrange(year, month)[1])) not in occupied_rates
-        and ("NIO", "USD", date(year, month - 1, 1)) not in occupied_rates
-        and ("NIO", "USD", date(year, month - 1, calendar.monthrange(year, month - 1)[1])) not in occupied_rates
-        and ("NIO", "USD", date(year, month, 1)) not in occupied_rates
-        and ("NIO", "USD", date(year, month, calendar.monthrange(year, month)[1])) not in occupied_rates
-    )
+    """Record an isolated foreign-currency bank balance and closing-rate scenario."""
+    moneda_resumen, moneda_usd = _currency_codes(company)
+    digest = hashlib.sha1(company.encode("utf-8")).hexdigest()
+    closing_year = 3000 + int(digest[:6], 16) % 700
+    closing_month = 10
     prior_start = date(closing_year, closing_month - 1, 1)
     prior_end = date(closing_year, closing_month - 1, calendar.monthrange(closing_year, closing_month - 1)[1])
     period_start = date(closing_year, closing_month, 1)
     period_end = date(closing_year, closing_month, calendar.monthrange(closing_year, closing_month)[1])
     following_start = date(closing_year, closing_month + 1, 1)
     following_end = date(closing_year, closing_month + 1, calendar.monthrange(closing_year, closing_month + 1)[1])
-    existing_currencies = set(
-        database.session.execute(database.select(Currency.code).where(Currency.code.in_(["NIO", "USD"]))).scalars()
+    database.session.add_all(
+        [
+            Currency(code=moneda_resumen, name="Moneda funcional", decimals=2, active=True, default=False),
+            Currency(code=moneda_usd, name="Moneda origen", decimals=2, active=True, default=False),
+        ]
     )
-    if "NIO" not in existing_currencies:
-        database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
-    if "USD" not in existing_currencies:
-        database.session.add(Currency(code="USD", name="Dólar", decimals=2, active=True))
     if database.session.execute(database.select(Modules).filter_by(module="accounting")).scalar_one_or_none() is None:
         database.session.add(Modules(module="accounting", default=False, enabled=True))
     database.session.flush()
@@ -198,7 +205,7 @@ def _seed_bank_exposure(company: str) -> tuple[str, int, int, str, str, str, dat
             name=f"Empresa de prueba R2R {company}",
             company_name=f"Empresa de prueba R2R {company} SA",
             tax_id=f"TAX-{company}",
-            currency="NIO",
+            currency=moneda_resumen,
             enabled=True,
             status="default",
         )
@@ -219,7 +226,7 @@ def _seed_bank_exposure(company: str) -> tuple[str, int, int, str, str, str, dat
         code=f"L{company[1:]}",
         name=f"Libro principal {company}",
         status="activo",
-        currency="NIO",
+        currency=moneda_resumen,
         default=True,
         is_primary=True,
     )
@@ -294,7 +301,7 @@ def _seed_bank_exposure(company: str) -> tuple[str, int, int, str, str, str, dat
         account_name="Cuenta operativa USD",
         account_no=f"USD-{company}",
         gl_account_id=bank_account_gl.id,
-        currency="USD",
+        currency=moneda_usd,
         is_active=True,
     )
     database.session.add_all(
@@ -303,14 +310,18 @@ def _seed_bank_exposure(company: str) -> tuple[str, int, int, str, str, str, dat
             period,
             following_period,
             bank_account,
-            ExchangeRate(origin="USD", destination="NIO", rate=Decimal("36.00"), date=prior_start),
-            ExchangeRate(origin="USD", destination="NIO", rate=Decimal("36.30"), date=prior_end),
-            ExchangeRate(origin="USD", destination="NIO", rate=Decimal("36.30"), date=period_start),
-            ExchangeRate(origin="USD", destination="NIO", rate=Decimal("36.60"), date=period_end),
-            ExchangeRate(origin="NIO", destination="USD", rate=Decimal(1) / Decimal("36.00"), date=prior_start),
-            ExchangeRate(origin="NIO", destination="USD", rate=Decimal(1) / Decimal("36.30"), date=prior_end),
-            ExchangeRate(origin="NIO", destination="USD", rate=Decimal(1) / Decimal("36.30"), date=period_start),
-            ExchangeRate(origin="NIO", destination="USD", rate=Decimal(1) / Decimal("36.60"), date=period_end),
+            ExchangeRate(origin=moneda_usd, destination=moneda_resumen, rate=Decimal("36.00"), date=prior_start),
+            ExchangeRate(origin=moneda_usd, destination=moneda_resumen, rate=Decimal("36.30"), date=prior_end),
+            ExchangeRate(origin=moneda_usd, destination=moneda_resumen, rate=Decimal("36.30"), date=period_start),
+            ExchangeRate(origin=moneda_usd, destination=moneda_resumen, rate=Decimal("36.60"), date=period_end),
+            ExchangeRate(origin=moneda_usd, destination=moneda_resumen, rate=Decimal("36.90"), date=following_end),
+            ExchangeRate(origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.00"), date=prior_start),
+            ExchangeRate(origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.30"), date=prior_end),
+            ExchangeRate(origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.30"), date=period_start),
+            ExchangeRate(origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.60"), date=period_end),
+            ExchangeRate(
+                origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.90"), date=following_end
+            ),
             CompanyDefaultAccount(
                 company=company,
                 default_bank=bank_account_gl.id,
@@ -335,8 +346,8 @@ def _seed_bank_exposure(company: str) -> tuple[str, int, int, str, str, str, dat
             credit=Decimal("0"),
             debit_in_account_currency=Decimal("100"),
             credit_in_account_currency=Decimal("0"),
-            account_currency="USD",
-            company_currency="NIO",
+            account_currency=moneda_usd,
+            company_currency=moneda_resumen,
             exchange_rate=Decimal("36.00"),
         )
     )
@@ -786,26 +797,10 @@ def test_historical_rerun_respects_scope_and_closed_periods(business_app):
         closed_period.is_closed = True
         database.session.commit()
 
-        # #2395: fija una tasa de cierre para el segmento siguiente; sin esto la
-        # corrida puede quedar en "completed_no_changes" según las tasas globales.
-        following_period = database.session.get(AccountingPeriod, following_id)
-        assert following_period is not None
-        following_end = following_period.end
-        for origin, destination, rate in (
-            ("USD", "NIO", Decimal("36.90")),
-            ("NIO", "USD", Decimal(1) / Decimal("36.90")),
-        ):
-            existing_rate = database.session.execute(
-                database.select(ExchangeRate).filter_by(origin=origin, destination=destination, date=following_end)
-            ).scalar_one_or_none()
-            if existing_rate is None:
-                database.session.add(ExchangeRate(origin=origin, destination=destination, rate=rate, date=following_end))
-            else:
-                existing_rate.rate = rate
-        database.session.commit()
-
-        later_run = service.run(company=company, period_id=following_id, user_id=actor_id)
+        with _capture_exchange_rate_writes() as later_rate_writes:
+            later_run = service.run(company=company, period_id=following_id, user_id=actor_id)
         later_run_id = str(later_run.id)
+        assert not later_rate_writes, "\n---\n".join(later_rate_writes)
 
         other_year = FiscalYear(
             entity=company,
@@ -816,6 +811,7 @@ def test_historical_rerun_respects_scope_and_closed_periods(business_app):
         )
         database.session.add(other_year)
         database.session.flush()
+        moneda_resumen, _moneda_usd = _currency_codes(company)
         foreign_run = ExchangeRevaluation(
             company=company,
             status="posted",
@@ -823,7 +819,7 @@ def test_historical_rerun_respects_scope_and_closed_periods(business_app):
             run_date=date(year + 1, 3, 31),
             month=3,
             year=year + 1,
-            currency="NIO",
+            currency=moneda_resumen,
             document_no=f"OTRO-{company}",
         )
         database.session.add(foreign_run)
@@ -831,8 +827,10 @@ def test_historical_rerun_respects_scope_and_closed_periods(business_app):
         foreign_run_id = str(foreign_run.id)
         database.session.commit()
 
-        rerun = service.run(company=company, period_id=period_id, user_id=actor_id)
+        with _capture_exchange_rate_writes() as rerun_rate_writes:
+            rerun = service.run(company=company, period_id=period_id, user_id=actor_id)
         rerun_id = str(rerun.id)
+        assert rerun_rate_writes == []
 
         statuses = dict(
             database.session.execute(
