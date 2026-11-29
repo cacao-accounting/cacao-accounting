@@ -97,7 +97,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1398](https://github.com/cacao-accounting/cacao-accounting/issues/1398) | Valida acumulados de pagos en importación de conciliaciones | fix-proposed |
 | [#1403](https://github.com/cacao-accounting/cacao-accounting/issues/1403) | Rechaza ajustes de cambio negativos al conciliar pagos | fix-proposed |
 | [#1435](https://github.com/cacao-accounting/cacao-accounting/issues/1435) | Importar artículos de landed cost pierde las líneas | fix-proposed |
-| [#1439](https://github.com/cacao-accounting/cacao-accounting/issues/1439) | Importación de conciliaciones no acumula aplicaciones | needs-work |
+| [#1439](https://github.com/cacao-accounting/cacao-accounting/issues/1439) | Importación de conciliaciones no acumula aplicaciones | fix-proposed |
 | [#1472](https://github.com/cacao-accounting/cacao-accounting/issues/1472) | [Imports] XLSX rechaza fecha final del período abierto | needs-work |
 | [#1475](https://github.com/cacao-accounting/cacao-accounting/issues/1475) | ODS: celdas combinadas desplazan datos de columna | needs-work |
 | [#1477](https://github.com/cacao-accounting/cacao-accounting/issues/1477) | Importación transaccional acepta tercero de rol incorrecto | needs-work |
