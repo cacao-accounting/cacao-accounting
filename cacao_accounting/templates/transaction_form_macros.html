@@ -423,7 +423,7 @@
                 </template>
                 <template x-if="column.field === 'weight'">
                   <input class="form-control form-control-sm text-end" type="number" step="0.000000001" min="0"
-                    :name="'weight_' + index" x-model.number="line.weight">
+                    :name="'weight_' + index" x-model="line.weight">
                 </template>
                 <template x-if="column.field === 'weight_uom'">
                   <select class="form-select form-select-sm" :name="'weight_uom_' + index" x-model="line.weight_uom">
@@ -435,7 +435,7 @@
                 </template>
                 <template x-if="column.field === 'volume'">
                   <input class="form-control form-control-sm text-end" type="number" step="0.000000001" min="0"
-                    :name="'volume_' + index" x-model.number="line.volume">
+                    :name="'volume_' + index" x-model="line.volume">
                 </template>
                 <template x-if="column.field === 'volume_uom'">
                   <select class="form-select form-select-sm" :name="'volume_uom_' + index" x-model="line.volume_uom">
@@ -447,25 +447,25 @@
                 </template>
                 <template x-if="column.field === 'qty'">
                   <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0.0001"
-                    :name="'qty_' + index" x-model.number="line.qty" @input="calcAmount(line); refreshCatalogPrice(line)">
+                    :name="'qty_' + index" x-model="line.qty" @input="calcAmount(line); refreshCatalogPrice(line)">
                 </template>
                 <template x-if="column.field === 'rate'">
                   <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0"
-                    :name="'rate_' + index" x-model.number="line.rate" @input="onRateInput(line)"
+                    :name="'rate_' + index" x-model="line.rate" @input="onRateInput(line)"
                     :readonly="!canEditPrices || !!line.source_item_id">
                 </template>
                 <template x-if="column.field === 'discount_percentage'">
                   <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0" max="100"
-                    :name="'discount_percentage_' + index" x-model.number="line.discount_percentage" @input="calcAmount(line)"
+                    :name="'discount_percentage_' + index" x-model="line.discount_percentage" @input="calcAmount(line)"
                     :readonly="!!line.source_item_id">
                 </template>
                 <template x-if="column.field === 'amount'">
                   <div class="text-end px-2">
-                    <template x-if="allowManualAmount && Number(line.qty || 0) === 0">
+                    <template x-if="allowManualAmount && cacaoDecimal.isZero(line.qty)">
                       <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0.0001"
-                        :name="'amount_' + index" x-model.number="line.amount">
+                        :name="'amount_' + index" x-model="line.amount">
                     </template>
-                    <template x-if="!(allowManualAmount && Number(line.qty || 0) === 0)">
+                    <template x-if="!(allowManualAmount && cacaoDecimal.isZero(line.qty))">
                       <span x-text="formatMoney(line.amount)"></span>
                       <input type="hidden" :name="'amount_' + index" :value="line.amount">
                     </template>
@@ -679,9 +679,9 @@
                     <td class="small" x-text="si.source_document_no"></td>
                     <td x-text="si.item_code"></td>
                     <td x-text="si.item_name"></td>
-                    <td x-text="Number(si.pending_qty || si.qty || 0).toFixed(4)"></td>
+                    <td x-text="cacaoDecimal.formatFixed(si.pending_qty || si.qty || 0, 4)"></td>
                     <td>
-                      <input type="number" x-model.number="si.qty" min="0.0001"
+                      <input type="number" x-model="si.qty" min="0.0001"
                              :max="si.pending_qty || si.qty" step="0.0001"
                              class="form-control form-control-sm" style="width:90px">
                     </td>
@@ -899,19 +899,19 @@
 	              <div class="col-md-4">
 	                <label class="form-label">{{ _('Base') }}</label>
 	                <input class="form-control text-end" type="number" step="0.0001"
-	                  x-model.number="taxCharges.modalLine.base_amount"
+	                  x-model="taxCharges.modalLine.base_amount"
 	                  :readonly="!taxCharges.modalLine.manual">
 	              </div>
 	              <div class="col-md-4">
 	                <label class="form-label">{{ _('Tasa') }}</label>
 	                <input class="form-control text-end" type="number" step="0.0001"
-	                  x-model.number="taxCharges.modalLine.rate"
+	                  x-model="taxCharges.modalLine.rate"
 	                  :readonly="!taxCharges.modalLine.manual">
 	              </div>
 	              <div class="col-md-4">
 	                <label class="form-label">{{ _('Monto') }}</label>
 	                <input class="form-control text-end" type="number" step="0.0001"
-	                  x-model.number="taxCharges.modalLine.amount"
+	                  x-model="taxCharges.modalLine.amount"
 	                  :readonly="!taxCharges.modalLine.manual || taxCharges.modalLine.calculation_method === 'percentage'">
 	              </div>
 	              <div class="col-md-6">

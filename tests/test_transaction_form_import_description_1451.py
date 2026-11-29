@@ -28,7 +28,12 @@ form.lines=[];
 form.insertImportedLines();
 process.stdout.write(JSON.stringify({item_name:form.lines[0].item_name, description:form.lines[0].description}));
 """
-    result = subprocess.run(["node", "-e", script, str(js_path)], check=True, capture_output=True, text=True)
+    result = subprocess.run(
+        ["node", "-r", str(js_path.with_name("decimal.js")), "-e", script, str(js_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     out = json.loads(result.stdout)
     assert out["item_name"] == "Desc linea importada"
     assert out["description"] == "Desc linea importada"

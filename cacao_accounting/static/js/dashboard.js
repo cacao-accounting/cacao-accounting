@@ -1,4 +1,8 @@
 (function initDashboardModule() {
+  const decimal = globalThis.cacaoDecimal || (typeof module !== 'undefined' && module.exports
+    ? require('./decimal.js')
+    : null);
+
   function buildFallbackConfig() {
     return {
       initialCompany: "",
@@ -267,37 +271,26 @@
         return this.formatNumber(kpi.value);
       },
       formatCurrency(value, currency = "USD") {
-        const amount = Number(value || 0);
-        try {
-          return new Intl.NumberFormat("es-NI", {
-            style: "currency",
-            currency,
-            minimumFractionDigits: 2,
-          }).format(amount);
-        } catch (err) {
-          return String(amount);
-        }
+        return decimal.formatCurrency(value, currency, "es-NI", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
       },
       formatNumber(value) {
-        const amount = Number(value || 0);
-        try {
-          return new Intl.NumberFormat("es-NI", { maximumFractionDigits: 2 }).format(amount);
-        } catch (err) {
-          return String(amount);
-        }
+        return decimal.format(value, {
+          locale: "es-NI",
+          minimumFractionDigits: 0,
+          maximumFractionDigits: 2,
+        });
       },
       formatQuantity(value) {
         // StockBin.actual_qty usa Numeric(20, 9): la tabla no debe redondear
         // a cero una existencia positiva ni ocultar fracciones de unidad.
-        const amount = Number(value || 0);
-        try {
-          return new Intl.NumberFormat("es-NI", {
-            maximumFractionDigits: 9,
-            minimumFractionDigits: 0,
-          }).format(amount);
-        } catch (err) {
-          return String(amount);
-        }
+        return decimal.format(value, {
+          locale: "es-NI",
+          maximumFractionDigits: 9,
+          minimumFractionDigits: 0,
+        });
       },
       companyCurrency() {
         return this.payload.company?.currency || "USD";

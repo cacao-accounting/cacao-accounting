@@ -220,6 +220,18 @@ describe("dashboard", function () {
     assert.match(dashboard.formatQuantity("0.000000001"), /^0[.,]000000001$/);
   });
 
+  it("preserves large decimal KPI, table and quantity values", function () {
+    const dashboard = loadDashboard(() => Promise.resolve(response({ sections: {} })));
+    const formatted = dashboard.formatCurrency("9007199254740993.20", "NIO");
+
+    assert.ok(formatted.includes("9,007,199,254,740,993.20"));
+    assert.ok(!formatted.includes("9,007,199,254,740,994"));
+    assert.strictEqual(dashboard.formatKpi({ format: "money", value: "9007199254740993.20", currency: "NIO" }), formatted);
+    assert.strictEqual(dashboard.formatQuantity("12345678901.000000001"), "12,345,678,901.000000001");
+    const salesTotal = dashboard.tableCells("sales", { name: "Cliente", total: "9007199254740993.20", currency: "NIO" })[1];
+    assert.strictEqual(salesTotal.value, formatted);
+  });
+
   it("falls back safely when currency code is invalid", function () {
     const dashboard = loadDashboard(() => Promise.resolve(response({ sections: {} })));
 

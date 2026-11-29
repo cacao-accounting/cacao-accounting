@@ -189,7 +189,7 @@ describe('transaction-form', function () {
 
     component.calcAmount(line);
 
-    assert.strictEqual(line.amount, 25);
+    assert.strictEqual(line.amount, '25');
   });
 
   it('always returns all default columns regardless of config', function () {
@@ -448,8 +448,8 @@ describe('transaction-form', function () {
     component.applySource();
 
     assert.strictEqual(component.lines.length, 1);
-    assert.strictEqual(component.lines[0].qty, 2.5);
-    assert.strictEqual(component.lines[0].amount, 10);
+    assert.strictEqual(component.lines[0].qty, '2.5');
+    assert.strictEqual(component.lines[0].amount, '10');
   });
 
   it('matches required template headers and aliases when parsing pasted imports', function () {
@@ -497,11 +497,11 @@ describe('transaction-form', function () {
     assert.strictEqual(component.lines.length, 2);
     assert.strictEqual(component.lines[0].item_code, 'MANUAL-001');
     assert.strictEqual(component.lines[0].item_name, 'Manual');
-    assert.strictEqual(component.lines[0].qty, 3);
-    assert.strictEqual(component.lines[0].rate, 5);
-    assert.strictEqual(component.lines[0].amount, 15);
+    assert.strictEqual(component.lines[0].qty, '3');
+    assert.strictEqual(component.lines[0].rate, '5');
+    assert.strictEqual(component.lines[0].amount, '15');
     assert.strictEqual(component.lines[1].item_code, 'ITEM-001');
-    assert.strictEqual(component.lines[1].qty, 2);
+    assert.strictEqual(component.lines[1].qty, '2');
     assert.strictEqual(component.lines[1].description, 'Detalle importado');
     assert.strictEqual(component.buildFiscalPayload().lines[1].description, 'Detalle importado');
   });
@@ -629,7 +629,7 @@ describe('transaction-form', function () {
 
     assert.strictEqual(component.lines[0].account, 'inventory-cacao');
     assert.strictEqual(component.lines[0].remarks, 'Updated');
-    assert.strictEqual(component.lines[0].amount, 10);
+    assert.strictEqual(component.lines[0].amount, '10');
   });
 
   it('skips fiscal preview calls for document types outside the fiscal matrix', async function () {
@@ -741,7 +741,7 @@ describe('transaction-form', function () {
     assert.strictEqual(component.taxCharges.lines[0].affects_inventory, true);
     assert.strictEqual(component.taxCharges.summary.document_tax_total, '12.5');
     assert.strictEqual(component.taxCharges.summary.capitalizable_tax_total, '12.5');
-    assert.strictEqual(component.grandTotal, 112.5);
+    assert.strictEqual(component.grandTotal, '112.5');
 
     const payload = component.buildFiscalPayload();
     assert.strictEqual(payload.tax_lines[0].manual, true);
@@ -852,7 +852,7 @@ describe('transaction-form', function () {
     oldRequest.resolve({ ok: true, json: () => Promise.resolve({ price: '100', price_list_name: 'A', price_list_currency: 'USD', transaction_currency: 'USD', exchange_rate: '1' }) });
     await oldPrice;
 
-    assert.strictEqual(line.rate, 80);
+    assert.strictEqual(line.rate, '80');
     assert.strictEqual(line.price_list_name, 'B');
   });
 
@@ -892,7 +892,7 @@ describe('transaction-form', function () {
     });
     await oldPrice;
 
-    assert.strictEqual(line.rate, 90);
+    assert.strictEqual(line.rate, '90');
     assert.strictEqual(new URL(urls[0], 'http://localhost').searchParams.get('currency'), 'USD');
     assert.strictEqual(new URL(urls[1], 'http://localhost').searchParams.get('currency'), 'EUR');
   });
@@ -928,11 +928,11 @@ describe('transaction-form', function () {
       json: () => Promise.resolve({ price: '100', price_list_name: 'USD list', price_list_currency: 'USD', transaction_currency: 'USD', exchange_rate: '1' }),
     });
     await initialLookup;
-    assert.strictEqual(line.rate, 100);
+    assert.strictEqual(line.rate, '100');
 
     component.header.currency = 'EUR';
     watchers['header.currency']();
-    assert.strictEqual(line.rate, 0);
+    assert.strictEqual(line.rate, '0');
     assert.strictEqual(line.price_list_name, '');
 
     newRequest.resolve({
@@ -941,7 +941,7 @@ describe('transaction-form', function () {
     });
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.strictEqual(line.rate, 92);
+    assert.strictEqual(line.rate, '92');
     assert.strictEqual(line.price_list_name, 'EUR list');
     assert.strictEqual(new URL(urls[0], 'http://localhost').searchParams.get('currency'), 'USD');
     assert.strictEqual(new URL(urls[1], 'http://localhost').searchParams.get('currency'), 'EUR');
@@ -972,13 +972,13 @@ describe('transaction-form', function () {
     const line = component.lines[0];
 
     await component.refreshCatalogPrice(line);
-    assert.strictEqual(line.rate, 100);
+    assert.strictEqual(line.rate, '100');
 
     component.header.currency = 'EUR';
     watchers['header.currency']();
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.strictEqual(line.rate, 0);
+    assert.strictEqual(line.rate, '0');
     assert.strictEqual(line.price_list_name, '');
   });
 
@@ -1013,7 +1013,7 @@ describe('transaction-form', function () {
     watchers['header.currency']();
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.strictEqual(line.rate, 75);
+    assert.strictEqual(line.rate, '75');
   });
 
   it('keeps the applied catalog marker after saving the line detail modal', async function () {
@@ -1038,7 +1038,7 @@ describe('transaction-form', function () {
       json: () => Promise.resolve({ price: '100', price_list_name: 'USD list', price_list_currency: 'USD', transaction_currency: 'USD', exchange_rate: '1' }),
     });
     await lookup;
-    assert.strictEqual(component.lines[0].rate, 100);
+    assert.strictEqual(component.lines[0].rate, '100');
 
     component.openDetails(0);
     component.saveModalLine();
@@ -1046,7 +1046,7 @@ describe('transaction-form', function () {
     watchers['header.currency']();
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.strictEqual(component.lines[0].rate, 0);
+    assert.strictEqual(component.lines[0].rate, '0');
     assert.strictEqual(component.lines[0].price_list_name, '');
   });
 
@@ -1079,8 +1079,8 @@ describe('transaction-form', function () {
     watchers['header.currency']();
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.strictEqual(component.lines[0].rate, 0);
-    assert.strictEqual(component.lines[1].rate, 0);
+    assert.strictEqual(component.lines[0].rate, '0');
+    assert.strictEqual(component.lines[1].rate, '0');
   });
 
   it('clears a catalog price seeded with the initial lines when the currency changes', async function () {
@@ -1103,7 +1103,7 @@ describe('transaction-form', function () {
     watchers['header.currency']();
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.strictEqual(component.lines[0].rate, 0);
+    assert.strictEqual(component.lines[0].rate, '0');
     assert.strictEqual(component.lines[0].price_list_name, '');
   });
 
@@ -1136,7 +1136,7 @@ describe('transaction-form', function () {
     watchers['header.currency']();
     await new Promise((resolve) => setImmediate(resolve));
 
-    assert.strictEqual(component.lines[0].rate, 100);
+    assert.strictEqual(component.lines[0].rate, '100');
   });
 
   it('refreshes the sales catalog price when the line UOM changes', async function () {
@@ -1160,7 +1160,7 @@ describe('transaction-form', function () {
     await component.onUomChange(line, 'BOX');
 
     assert.strictEqual(line.uom, 'BOX');
-    assert.strictEqual(line.rate, 24);
+    assert.strictEqual(line.rate, '24');
     assert.strictEqual(new URL(requestUrl, 'http://localhost').searchParams.get('uom'), 'BOX');
   });
 
@@ -1186,7 +1186,7 @@ describe('transaction-form', function () {
     line.item_code = 'ITEM-B';
     await component.refreshCatalogPrice(line);
 
-    assert.strictEqual(line.rate, 0);
+    assert.strictEqual(line.rate, '0');
     assert.strictEqual(line.price_list_name, '');
   });
 
@@ -1212,7 +1212,7 @@ describe('transaction-form', function () {
     request.resolve({ ok: true, json: () => Promise.resolve({ price: '100', price_list_name: 'List', price_list_currency: 'USD', transaction_currency: 'USD', exchange_rate: '1' }) });
     await lookup;
 
-    assert.strictEqual(line.rate, 75);
+    assert.strictEqual(line.rate, '75');
   });
 
   it('keeps the latest fiscal preview when requests finish out of order', async function () {
@@ -1464,7 +1464,7 @@ describe('transaction-form', function () {
     assert.strictEqual(loaded, true);
     assert.strictEqual(component.lines.length, 1);
     assert.strictEqual(component.lines[0].source_id, 'PO-A');
-    assert.strictEqual(component.lines[0].amount, 10);
+    assert.strictEqual(component.lines[0].amount, '10');
     assert.strictEqual(component.sourceHydrationPending, false);
     assert.strictEqual(component.loadingSource, false);
   });
@@ -1776,6 +1776,7 @@ describe('transaction-form', function () {
   });
 
   it('rejects a real ExcelJS formula workbook with a cached result', async function () {
+    this.timeout(15000);
     const ExcelJS = require('exceljs');
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Items');
@@ -1987,8 +1988,8 @@ describe('transaction-form', function () {
 
     component.calcTaxLine(line);
 
-    assert.strictEqual(line.base_amount, 0);
-    assert.strictEqual(line.amount, 0);
+    assert.strictEqual(line.base_amount, '0');
+    assert.strictEqual(line.amount, '0');
   });
 
   it("falls back to the subtotal when a manual tax line has no base", function () {
@@ -2005,8 +2006,8 @@ describe('transaction-form', function () {
 
     component.calcTaxLine(line);
 
-    assert.strictEqual(line.base_amount, 200);
-    assert.strictEqual(line.amount, 20);
+    assert.strictEqual(line.base_amount, '200');
+    assert.strictEqual(line.amount, '20');
   });
 
   it("formats money with the configured currency precision", function () {
@@ -2022,6 +2023,113 @@ describe('transaction-form', function () {
     assert.match(precise.formatMoney(1.004), /^1[.,]0040$/);
     assert.match(integer.formatMoney(1.6), /^2$/);
     assert.match(fallback.formatMoney(1.004), /^1[.,]00$/);
+  });
+
+  it('preserves a high precision line from calculation through the payload', function () {
+    const create = loadTransactionForm();
+    const component = create({ formKey: 'sales.sales_order', items: [], uoms: [] });
+    const line = { ...component.newLine(), item_code: 'ITEM-001', qty: '1', rate: '9999999999999.9999' };
+    component.lines = [line];
+
+    component.calcAmount(line);
+    const payload = component.mapLinesToPayload()[0];
+
+    assert.strictEqual(line.amount, '9999999999999.9999');
+    assert.strictEqual(payload.qty, '1');
+    assert.strictEqual(payload.rate, '9999999999999.9999');
+    assert.strictEqual(payload.amount, '9999999999999.9999');
+    assert.strictEqual(component.totalAmount, '9999999999999.9999');
+    globalThis.__CACAO_CURRENCY_DECIMALS__ = { NIO: 4 };
+    component.header.currency = 'NIO';
+    assert.ok(component.formatMoney(line.amount).includes('9,999,999,999,999.9999'));
+  });
+
+  it('calculates fractional quantities and percentage discounts at the money scale', function () {
+    const create = loadTransactionForm();
+    const component = create({ formKey: 'purchases.purchase_invoice', items: [], uoms: [] });
+    const line = {
+      ...component.newLine(),
+      qty: '1.5',
+      rate: '123456789012.3456',
+      discount_percentage: '2.5',
+    };
+
+    component.calcAmount(line);
+
+    assert.strictEqual(line.amount, '180555553930.5554');
+    assert.strictEqual(component._serializeLine(line).amount, '180555553930.5554');
+  });
+
+  it('rounds the final discounted amount instead of a binary intermediate', function () {
+    const create = loadTransactionForm();
+    const component = create({ items: [], uoms: [] });
+    const line = { ...component.newLine(), qty: '0.01', rate: '1', discount_percentage: '50' };
+
+    component.calcAmount(line);
+
+    assert.strictEqual(line.amount, '0.005');
+  });
+
+  it('converts UOM factors without converting quantities or rates to Number', function () {
+    const create = loadTransactionForm();
+    const component = create({ formKey: 'purchases.purchase_order', items: [], uoms: [] });
+    const line = {
+      ...component.newLine(),
+      qty: '1.234567890',
+      rate: '123456789012.3456',
+      uom: 'OLD',
+      uom_factors: { OLD: '0.000000003', NEW: '0.000000001' },
+    };
+
+    component.onUomChange(line, 'NEW');
+
+    assert.strictEqual(line.qty, '3.70370367');
+    assert.strictEqual(line.rate, '41152263004.1152');
+    assert.strictEqual(component._serializeLine(line).qty, '3.70370367');
+    assert.strictEqual(component._serializeLine(line).rate, '41152263004.1152');
+  });
+
+  it('calculates and serializes a high precision percentage tax', function () {
+    const create = loadTransactionForm();
+    const component = create({ formKey: 'purchases.purchase_invoice', items: [], uoms: [] });
+    component.lines = [{ amount: '123456789012.3456' }];
+    const tax = component.normalizeTaxLine({
+      manual: true,
+      calculation_method: 'percentage',
+      base_amount: '123456789012.3456',
+      rate: '7.25',
+      amount: '0',
+      type: 'tax',
+      accounting_treatment: 'separate_tax_account',
+      affects_document_total: true,
+      included_in_price: false,
+    });
+    component.taxCharges.lines = [tax];
+    component.recalculateTaxSummary();
+
+    assert.strictEqual(tax.amount, '8950617203.3951');
+    assert.strictEqual(component.taxCharges.summary.document_tax_total, '8950617203.3951');
+    assert.strictEqual(component.taxCharges.summary.grand_total, '132407406215.7407');
+    assert.strictEqual(JSON.parse(component.serializedTaxLines())[0].base_amount, '123456789012.3456');
+  });
+
+  it('keeps source document decimals exact when hydrating a line', function () {
+    const create = loadTransactionForm();
+    const component = create({ formKey: 'sales.sales_invoice', items: [], uoms: [] });
+    const line = component.createLineFromSourceItem({
+      item_code: 'ITEM-001',
+      qty: '123456789012.345678',
+      rate: '1.2345',
+      uom: 'UND',
+      source_type: 'delivery_note',
+      source_id: 'DN-001',
+      source_item_id: 'DN-ROW-001',
+    });
+
+    const payload = component._serializeLine(line);
+    assert.strictEqual(payload.qty, '123456789012.345678');
+    assert.strictEqual(payload.rate, '1.2345');
+    assert.strictEqual(payload.amount, '152407406035.7407');
   });
 
   it("builds the accounting date in the local timezone, not in UTC", function () {

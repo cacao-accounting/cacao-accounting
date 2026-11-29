@@ -50,7 +50,12 @@ process.stdout.write(JSON.stringify({
   missing:{batch_id:c.batch_id,serial_no:c.serial_no,expiry_date:c.expiry_date,qty:c.qty}
 }));
 """
-    result = subprocess.run(["node", "-e", script, str(js_path)], check=True, capture_output=True, text=True)
+    result = subprocess.run(
+        ["node", "-r", str(js_path.with_name("decimal.js")), "-e", script, str(js_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     out = json.loads(result.stdout)
 
     assert out["traced"] == {
@@ -60,7 +65,7 @@ process.stdout.write(JSON.stringify({
         "has_batch": True,
         "has_serial_no": True,
         "has_expiry_date": True,
-        "qty": 5,
+        "qty": "5",
     }
     assert out["plain"]["batch_id"] == ""
     assert out["plain"]["serial_no"] == ""
@@ -69,4 +74,4 @@ process.stdout.write(JSON.stringify({
     assert out["missing"]["batch_id"] == ""
     assert out["missing"]["serial_no"] == ""
     assert out["missing"].get("expiry_date", "") == ""
-    assert out["missing"]["qty"] == 1
+    assert out["missing"]["qty"] == "1"

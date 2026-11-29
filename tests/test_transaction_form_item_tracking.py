@@ -13,7 +13,7 @@ from pathlib import Path
 def _run_transaction_form(js_path: Path, config: dict, script: str) -> str:
     """Run a behavior assertion against the production Alpine factory."""
     result = subprocess.run(
-        ["node", "-e", script, str(js_path), json.dumps(config)],
+        ["node", "-r", str(js_path.with_name("decimal.js")), "-e", script, str(js_path), json.dumps(config)],
         check=True,
         capture_output=True,
         text=True,
