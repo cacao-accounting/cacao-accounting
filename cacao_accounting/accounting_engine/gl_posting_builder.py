@@ -92,6 +92,7 @@ def _gl_entry_from_line(
             cost_center_code=line.cost_center_id,
             project_code=line.project_id,
             entry_remarks=line.description or proforma.memo,
+            is_internal_fx_difference=line.is_internal_fx_difference,
         ),
     )
 

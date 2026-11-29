@@ -244,6 +244,7 @@ class JournalEntryLineProforma:
     party_id: Optional[str] = None
     reference_type: Optional[str] = None
     reference_id: Optional[str] = None
+    is_internal_fx_difference: bool = False
 
 
 @dataclass(frozen=True)
