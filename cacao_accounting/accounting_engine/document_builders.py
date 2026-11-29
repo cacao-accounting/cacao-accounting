@@ -816,6 +816,8 @@ def _build_import_landed_cost_context(document: ImportLandedCost) -> Calculation
         bridge_account = database.session.get(Accounts, bridge_account_id) if bridge_account_id else None
         if bridge_account is None or bridge_account.entity != company:
             raise CalculationContextBuilderError(_("Falta la cuenta puente configurada para la compañía."))
+        if not bridge_account.active or not bridge_account.enabled or bridge_account.group:
+            raise CalculationContextBuilderError(_("La cuenta contable debe estar activa, habilitada y ser una cuenta hoja."))
         account_lines.append(
             AccountLineSpec(
                 account_id=str(bridge_account.id),
