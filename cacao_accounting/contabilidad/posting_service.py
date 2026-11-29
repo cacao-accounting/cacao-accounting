@@ -716,7 +716,7 @@ def _assert_ledger_balances(ledger_entries: list[GLEntry]) -> None:
     """Assert that debit and credit totals balance for a ledger."""
     debit_total = sum((_decimal_value(entry.debit) for entry in ledger_entries), Decimal("0"))
     credit_total = sum((_decimal_value(entry.credit) for entry in ledger_entries), Decimal("0"))
-    if abs(debit_total - credit_total) < Decimal("0.01"):
+    if debit_total == credit_total:
         return
     raise PostingError(_("Las entradas GL generadas no balancean por libro contable."))
 
@@ -743,7 +743,7 @@ def _assert_single_currency_balance(currency: str, curr_entries: list[GLEntry], 
     curr_credit = sum((_decimal_value(e.credit_in_account_currency) for e in curr_entries), Decimal("0"))
     if any(_is_internal_fx_difference(entry) for entry in curr_entries):
         return
-    if abs(curr_debit - curr_credit) < Decimal("0.01"):
+    if curr_debit == curr_credit:
         return
     if num_currencies == 1:
         raise PostingError("Las entradas GL no balancean en moneda de transacción ({0}).".format(currency))
