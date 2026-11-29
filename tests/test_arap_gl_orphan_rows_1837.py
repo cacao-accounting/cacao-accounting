@@ -93,3 +93,37 @@ def test_la_conciliacion_por_tercero_ignora_evidencia_huerfana(app, entorno_cont
 
         assert resultado.lines == ()
         assert libro.id
+
+
+def test_el_filtro_de_moneda_conserva_gl_sin_libro(app, entorno_contable):
+    """Un GL sin libro usa company_currency para pasar el filtro monetario."""
+    del entorno_contable
+    cuenta = _cuenta_payable(app)
+    with app.app_context():
+        database.session.add(
+            GLEntry(
+                company="cacao",
+                account_id=cuenta.id,
+                account_code=cuenta.code,
+                voucher_type="journal_entry",
+                voucher_id="JE-HUERFANO-1837-CURRENCY",
+                posting_date=FECHA,
+                debit=Decimal("0"),
+                credit=Decimal("50"),
+                party_id=None,
+                ledger_id=None,
+                company_currency="NIO",
+                is_cancelled=False,
+            )
+        )
+        database.session.commit()
+
+        resultado = reconcile_arap_to_gl(
+            company="cacao",
+            as_of_date=FECHA,
+            mode="log",
+            currencies=("NIO",),
+        )
+
+        assert resultado.is_balanced is False
+        assert any(line.key.currency == "NIO" and line.gl_amount == Decimal("50") for line in resultado.lines)
