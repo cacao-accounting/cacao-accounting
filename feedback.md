@@ -1,0 +1,18 @@
+# QA2 — bitácora de revisiones
+
+Ancla: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b`. Revisión estática independiente; no se ejecutaron pruebas ni linters. Ningún issue se cerró ni se hizo push.
+
+- #2402 — revisados `b128d55f`, `c333c69c`: papel continuo conserva `is_fixed_size` por defecto, PDF controlado con 409 y validación no omisible; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2388 — revisado `8c794a64`: revalidación del fondo al entregar con rollback y acción oculta en lista; fallos de identidad multiempresa previos y ajenos; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2377 — revisado `2818ee4e`: duplicado independiente y msgid resuelto por `messages.mo` compilado en HEAD; rechazo QA3 cerrado, `fix-confirmed` → `fixed`.
+- #2365 — revisado `2b0585b5`: `DocumentFlowError` capturado antes de `ValueError`, rollback y 409 para replay idéntico y modificado en AR/AP; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2131 — revisados `756a8cfc`, `760a0d51`, `8a8a0ca1`, `4fddfdc3`, `c333c69c`: guard de URL, token QR y unicidad global; mojibake y msgids resueltos, CSP/Alpine fuera de alcance; `fix-confirmed` → `fixed`.
+- #1559 — revisados `436e7a48`, `3b6ffca8`, `e47f22ba`: KPI compara cantidades base recibidas y facturadas y conserva la orden mixta pendiente de facturar; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2364 — revisados `e95e6b4e`, `37ded0a3`: cancelación de lote por servicio real con SLE/SVL, reversas y valuación por libro; contrato intra-día documentado; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1802 — revisados `742d4138`, `25e73811`: devolución ligada a entrega valida contra `reversal_of` y regresión HTTP con stock/GL reales; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1592 — revisado `3b6ffca8`: orden mixta con stock completo y servicio sin facturar pasa a `pending_billing`; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1585 — revisados `052a6825`, `59c08a60`: aging AP/AR incluye devoluciones, conserva saldos negativos y aplica créditos una sola vez por servicio real; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1514 — revisado `071a0641`: cadena de zona horaria correcta, pero incorpora la migración incremental `20261128_0004_user_company_timezone.py` (`op.add_column`) prohibida por la política Pre-Alpha vigente; `fix-confirmed` → `needs-work` hasta retirarla y usar `create_all()`.
+- #1496 — revisados `e17a2e63`, `55481950`: guarda de tercero en relaciones y en vínculo directo RFQ→cotización, con traducción resuelta; observación documental `#N8` no bloqueante, `fix-confirmed` → `fixed`.
+- #1490 — revisado `371f5f18`: `update_budget()` persiste compañía, libro y año fiscal, conservando la guarda con líneas; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1487 — revisado `4f6338af`: las vistas pasan `budget.currency_id` al filtro y respetan monedas de tres decimales sin alterar valores; sin hallazgos, `fix-confirmed` → `fixed`.
