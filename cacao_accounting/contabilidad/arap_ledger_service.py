@@ -1339,13 +1339,28 @@ def _resolve_journal_open_item_reference(line: ComprobanteContableDetalle, compa
     # #2394: si el borrador guardó un open item explícito, solo esa identidad
     # puede resolverse; no se busca una línea hermana por documento.
     explicit_open_item_id = str(getattr(line, "reference_open_item_id", None) or "").strip()
+    raw_reference_type = str(getattr(line, "reference_type", None) or "")
     if explicit_open_item_id:
-        return database.session.get(ARAPOpenItem, explicit_open_item_id)
+        target = database.session.get(ARAPOpenItem, explicit_open_item_id)
+        reference_type = (
+            _normalize_journal_reference_type(raw_reference_type, party_type)
+            if raw_reference_type
+            else str(getattr(target, "document_type", "") or "")
+        )
+        _validate_journal_open_item_target(
+            target,
+            company=company,
+            party_type=party_type,
+            party_id=party_id,
+            account_id=str(account.id),
+            reference_type=reference_type,
+            open_item_id=explicit_open_item_id,
+        )
+        return target
     reference_name = str(getattr(line, "reference_name", None) or getattr(line, "internal_reference_id", None) or "").strip()
     if not reference_name or not party_id or party_type not in {"customer", "supplier"}:
         return None
     target = database.session.get(ARAPOpenItem, reference_name)
-    raw_reference_type = str(getattr(line, "reference_type", None) or "")
     if target is None and raw_reference_type:
         target = _find_target_open_item(
             company=company,
@@ -1354,6 +1369,20 @@ def _resolve_journal_open_item_reference(line: ComprobanteContableDetalle, compa
             reference_type=_normalize_journal_reference_type(raw_reference_type, party_type),
             reference_name=reference_name,
             account_id=str(account.id),
+        )
+    if target is not None:
+        reference_type = (
+            _normalize_journal_reference_type(raw_reference_type, party_type)
+            if raw_reference_type
+            else str(target.document_type)
+        )
+        _validate_journal_open_item_target(
+            target,
+            company=company,
+            party_type=party_type,
+            party_id=party_id,
+            account_id=str(account.id),
+            reference_type=reference_type,
         )
     return target
 
@@ -1572,6 +1601,32 @@ def _apply_journal_open_item(
     return source_allocation
 
 
+def _validate_journal_open_item_target(
+    target: ARAPOpenItem | None,
+    *,
+    company: str,
+    party_type: str,
+    party_id: str,
+    account_id: str,
+    reference_type: str,
+    open_item_id: str = "",
+) -> None:
+    """Valida compañía, tercero, cuenta, tipo y saldo del destino AP/AR."""
+    if target is None:
+        if open_item_id:
+            raise ValueError(_("El open item explícito %(open_item_id)s ya no está abierto.") % {"open_item_id": open_item_id})
+        raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
+    if target.party_type != party_type or str(target.party_id) != party_id:
+        raise ValueError(_("El documento de referencia no pertenece al tercero de la línea."))
+    invalid_scope = (
+        str(target.company) != company or str(target.account_id) != str(account_id) or target.document_type != reference_type
+    )
+    if invalid_scope or target.status != "open" or _decimal(target.unallocated_amount) <= 0:
+        if open_item_id:
+            raise ValueError(_("El open item explícito %(open_item_id)s ya no está abierto.") % {"open_item_id": open_item_id})
+        raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
+
+
 def _journal_open_item_target(
     document: ComprobanteContable,
     *,
@@ -1589,8 +1644,16 @@ def _journal_open_item_target(
     """
     if open_item_id:
         target = database.session.get(ARAPOpenItem, open_item_id)
-        if target is None:
-            raise ValueError(_("El open item explícito %(open_item_id)s ya no está abierto.") % {"open_item_id": open_item_id})
+        _validate_journal_open_item_target(
+            target,
+            company=str(document.entity),
+            party_type=party_type,
+            party_id=party_id,
+            account_id=account_id,
+            reference_type=reference_type,
+            open_item_id=open_item_id,
+        )
+        assert target is not None
         return target
     target = database.session.get(ARAPOpenItem, reference_name) if reference_name else None
     if target is None:
@@ -1602,8 +1665,15 @@ def _journal_open_item_target(
             reference_name=reference_name,
             account_id=account_id,
         )
-    if target is None:
-        raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
+    _validate_journal_open_item_target(
+        target,
+        company=str(document.entity),
+        party_type=party_type,
+        party_id=party_id,
+        account_id=account_id,
+        reference_type=reference_type,
+    )
+    assert target is not None
     return target
 
 
@@ -1650,6 +1720,15 @@ def _process_journal_line_reference(
     if locked_target is None or _decimal(locked_target.unallocated_amount) <= 0:
         raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
     target = locked_target
+    _validate_journal_open_item_target(
+        target,
+        company=str(document.entity),
+        party_type=party_type,
+        party_id=party_id,
+        account_id=account_id,
+        reference_type=reference_type,
+        open_item_id=open_item_id,
+    )
     source_amount = abs(source_signed)
     if target.currency == currency:
         rate = Decimal("1")

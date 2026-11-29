@@ -140,6 +140,10 @@ class AllocationLine:
     idempotency_key: str | None = None
     open_item_id: str | None = None
     economic_line_id: str | None = None
+    company: str | None = None
+    party_type: str | None = None
+    party_id: str | None = None
+    account_id: str | None = None
 
 
 def _canonical_decimal(value: Decimal) -> str:
@@ -254,6 +258,46 @@ class OpenItemResolver:
         """Devuelve una instantánea de los documentos indexados."""
         return tuple(self._items.values())
 
+    @staticmethod
+    def _validate_identity(
+        item: ARAPOpenItem,
+        *,
+        document_id: str,
+        document_type: str | None,
+        currency: str | None,
+        company: str | None,
+        party_type: str | None,
+        party_id: str | None,
+        account_id: str | None,
+        explicit_id: str,
+        require_scope: bool,
+    ) -> None:
+        """Rechaza una identidad explícita que no conserva el ámbito autorizado."""
+        if require_scope:
+            mismatches = (
+                item.document_id != document_id
+                or item.document_type != document_type
+                or item.currency != currency
+                or item.company != company
+                or item.party_type != party_type
+                or str(item.party_id) != str(party_id)
+                or str(item.account_id) != str(account_id)
+            )
+        else:
+            mismatches = (
+                item.document_id != document_id
+                or (document_type is not None and item.document_type != document_type)
+                or (currency is not None and item.currency != currency)
+                or (company is not None and item.company != company)
+                or (party_type is not None and item.party_type != party_type)
+                or (party_id is not None and str(item.party_id) != party_id)
+                or (account_id is not None and str(item.account_id) != account_id)
+            )
+        if mismatches:
+            raise AllocationError(
+                _("El open item explícito %(open_item_id)s ya no está abierto.") % {"open_item_id": explicit_id}
+            )
+
     def consume(
         self,
         document_id: str,
@@ -261,6 +305,12 @@ class OpenItemResolver:
         *,
         open_item_id: str | None = None,
         economic_line_id: str | None = None,
+        document_type: str | None = None,
+        currency: str | None = None,
+        company: str | None = None,
+        party_type: str | None = None,
+        party_id: str | None = None,
+        account_id: str | None = None,
     ) -> None:
         """Consume saldo de la identidad de línea elegida, no solo del documento.
 
@@ -281,6 +331,18 @@ class OpenItemResolver:
             )
         if item is None:
             item = self.resolve(document_id)
+        self._validate_identity(
+            item,
+            document_id=document_id,
+            document_type=document_type,
+            currency=currency,
+            company=company,
+            party_type=party_type,
+            party_id=party_id,
+            account_id=account_id,
+            explicit_id=open_item_id or economic_line_id or item.open_item_id or item.document_id,
+            require_scope=bool(open_item_id or economic_line_id),
+        )
         key = self._key(item)
         amount = _decimal(amount)
         if amount <= 0 or amount > item.outstanding:
@@ -469,6 +531,10 @@ class AllocationPlanner:
                 idempotency_key=key,
                 open_item_id=item.open_item_id,
                 economic_line_id=item.economic_line_id,
+                company=item.company,
+                party_type=item.party_type,
+                party_id=item.party_id,
+                account_id=item.account_id,
             )
             # #1836: una clave solo es repetición si coincide todo el contenido.
             if key and key in existing:
@@ -549,6 +615,12 @@ class AllocationExecutor:
                     line.document_amount,
                     open_item_id=line.open_item_id,
                     economic_line_id=line.economic_line_id,
+                    document_type=line.document_type,
+                    currency=line.document_currency,
+                    company=line.company,
+                    party_type=line.party_type,
+                    party_id=line.party_id,
+                    account_id=line.account_id,
                 )
                 if persist is not None:
                     persist(line)
