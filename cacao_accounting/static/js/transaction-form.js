@@ -468,6 +468,7 @@
           errors: [],
           validating: false,
           isValidated: false,
+          isInserting: false,
           fileLoading: false,
         },
         taxPreviewDebounceId: null,
@@ -1602,6 +1603,7 @@
           this.importModal.parsedRows = [];
           this.importModal.errors = [];
           this.importModal.isValidated = false;
+          this.importModal.isInserting = false;
 
           try {
             const response = await fetch(
@@ -1629,6 +1631,7 @@
           this._invalidateImportValidation();
           this._invalidateImportFileLoad();
           this.importModal.isValidated = false;
+          this.importModal.isInserting = false;
           this.importModal.errors = [];
           this.parsePastedText();
         },
@@ -1654,6 +1657,7 @@
           const requestId = ++importValidationRequestId;
           this.importModal.validating = true;
           this.importModal.isValidated = false;
+          this.importModal.isInserting = false;
           this.importModal.errors = [];
 
           const csrfInput = document.querySelector('input[name="csrf_token"]');
@@ -1681,6 +1685,7 @@
             } else {
               this.importModal.errors = data.errors || [{ message: data.error || "No se pudo validar." }];
               this.importModal.isValidated = false;
+          this.importModal.isInserting = false;
             }
           } catch (err) {
             if (
@@ -1726,6 +1731,7 @@
           importValidationRequestId += 1;
           this.importModal.validating = false;
           this.importModal.isValidated = false;
+          this.importModal.isInserting = false;
           this.importModal.errors = [];
         },
 
@@ -1742,7 +1748,13 @@
         },
 
         insertImportedLines() {
-          if (!this.importModal.isValidated) return;
+          if (!this.importModal.isValidated || this.importModal.isInserting) return;
+          this.importModal.isInserting = true;
+          this.importModal.isValidated = false;
+          this.importModal.isInserting = false;
+
+          const rowsToInsert = [...this.importModal.parsedRows];
+          this.importModal.parsedRows = [];
 
           // Safer placeholder clearing: if grid has only one empty row, clear it before appending
           if (
@@ -1756,7 +1768,7 @@
           }
 
           // Append-only behavior: push to existing lines
-          for (const row of this.importModal.parsedRows) {
+          for (const row of rowsToInsert) {
             this._processImportedRow(row);
           }
 
@@ -1764,6 +1776,7 @@
 
           const modalEl = document.getElementById("modalImportLines");
           if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+          this.importModal.isInserting = false;
           this.queueTaxPreview();
         },
 
@@ -1861,6 +1874,7 @@
           this.importModal.parsedRows = [];
           if (!file) return;
           this.importModal.isValidated = false;
+          this.importModal.isInserting = false;
           this.importModal.errors = [];
           if (!/\.xlsx$/i.test(file.name || '')) {
             this.importModal.errors = [{ message: "Solo se permiten archivos .xlsx." }];
@@ -1871,6 +1885,7 @@
 
           this.importModal.fileLoading = true;
           this.importModal.isValidated = false;
+          this.importModal.isInserting = false;
           this.importModal.errors = [];
 
           try {

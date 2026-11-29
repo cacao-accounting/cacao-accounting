@@ -1100,8 +1100,8 @@
           <span x-show="importModal.validating" class="spinner-border spinner-border-sm me-1"></span>
           <i class="bi bi-check2-circle me-1" x-show="!importModal.validating"></i>{{ _('Validar datos') }}
         </button>
-        <button type="button" class="btn btn-success" x-show="importModal.isValidated" @click="insertImportedLines()">
-          <i class="bi bi-box-arrow-in-down me-1"></i>{{ _('Insertar líneas') }}
+        <button type="button" class="btn btn-success" x-show="importModal.isValidated" :disabled="importModal.isInserting" @click="insertImportedLines()">
+          <i class="bi bi-table me-1"></i>{{ _('Insertar líneas') }}
         </button>
       </div>
     </div>
