@@ -30,9 +30,35 @@ from cacao_accounting.document_flow.status import document_status_payload
 
 DEFAULT_MAX_DEPTH: int = 10
 DEFAULT_MAX_NODES: int = 100
+# Límites duros: el recorrido es recursivo y el payload no debe crecer sin
+# control desde parámetros de la API (#1517).
+MAX_DEPTH_LIMIT: int = 200
+MAX_NODES_LIMIT: int = 2000
 
 _CURRENCY_FIELDS = ("currency", "transaction_currency")
 _PARTY_NAME_FIELDS = ("party_name", "supplier_name", "customer_name")
+_PAYMENT_REFERENCE_DOCTYPES = {
+    "sales_invoice",
+    "purchase_invoice",
+    "sales_debit_note",
+    "purchase_debit_note",
+    "sales_credit_note",
+    "purchase_credit_note",
+    "sales_order",
+    "purchase_order",
+}
+
+
+def clamp_tree_limits(max_depth: int, max_nodes: int) -> tuple[int, int]:
+    """Acota profundidad y cantidad de nodos a valores seguros.
+
+    ``max_depth`` no puede superar ``MAX_DEPTH_LIMIT`` para no alcanzar el
+    límite de recursión de Python; ``max_nodes`` acota el tamaño del payload.
+    Los valores negativos se normalizan al mínimo permitido.
+    """
+    depth = min(max(int(max_depth), 0), MAX_DEPTH_LIMIT)
+    nodes = min(max(int(max_nodes), 1), MAX_NODES_LIMIT)
+    return depth, nodes
 
 
 # ---------------------------------------------------------------------------
@@ -177,6 +203,7 @@ def get_upstream_tree(
     max_depth: int = DEFAULT_MAX_DEPTH,
     node_counter: list[int] | None = None,
     max_nodes: int = DEFAULT_MAX_NODES,
+    limit_state: list[bool] | None = None,
 ) -> list[dict[str, Any]]:
     """Devuelve la lista de nodos origen (upstream) con hijos recursivos.
 
@@ -185,13 +212,13 @@ def get_upstream_tree(
     el conjunto ``visited`` y contra explosión de profundidad/nodos con los
     límites configurables.
     """
+    is_root = limit_state is None
     if visited is None:
         visited = set()
     if node_counter is None:
         node_counter = [0]
-
-    if depth >= max_depth:
-        return [{"max_depth_reached": True}]
+    if limit_state is None:
+        limit_state = [False]
 
     doctype = normalize_doctype(document_type)
     key = (doctype, document_id)
@@ -211,6 +238,9 @@ def get_upstream_tree(
     )
 
     relation_groups = _group_relations_by_document_pair(rows, upstream=True)
+    if depth >= max_depth:
+        visited.discard(key)
+        return [{"max_depth_reached": True}] if relation_groups else []
     result: list[dict[str, Any]] = []
 
     for pair, pair_rows in relation_groups.items():
@@ -218,7 +248,7 @@ def get_upstream_tree(
         row = _current_document_relation(pair_rows)
 
         if node_counter[0] >= max_nodes:
-            result.append({"max_nodes_reached": True})
+            limit_state[0] = True
             break
         if not _node_readable(src_type, src_id):
             continue
@@ -236,10 +266,13 @@ def get_upstream_tree(
             max_depth=max_depth,
             node_counter=node_counter,
             max_nodes=max_nodes,
+            limit_state=limit_state,
         )
         result.append(node)
 
     visited.discard(key)
+    if is_root and limit_state[0]:
+        result.append({"max_nodes_reached": True})
     return result
 
 
@@ -252,6 +285,7 @@ def get_downstream_tree(
     max_depth: int = DEFAULT_MAX_DEPTH,
     node_counter: list[int] | None = None,
     max_nodes: int = DEFAULT_MAX_NODES,
+    limit_state: list[bool] | None = None,
 ) -> list[dict[str, Any]]:
     """Devuelve la lista de nodos derivados (downstream) con hijos recursivos.
 
@@ -259,13 +293,13 @@ def get_downstream_tree(
     relaciones cuyo source es el documento actual.  Para ``payment_entry``
     también incluye los documentos aplicados vía ``PaymentReference``.
     """
+    is_root = limit_state is None
     if visited is None:
         visited = set()
     if node_counter is None:
         node_counter = [0]
-
-    if depth >= max_depth:
-        return [{"max_depth_reached": True}]
+    if limit_state is None:
+        limit_state = [False]
 
     doctype = normalize_doctype(document_type)
     key = (doctype, document_id)
@@ -286,6 +320,11 @@ def get_downstream_tree(
 
     relation_groups = _group_relations_by_document_pair(rows, upstream=False)
     seen_pairs = set(relation_groups)
+    if depth >= max_depth:
+        visited.discard(key)
+        if relation_groups or _has_payment_reference_downstream(doctype, document_id):
+            return [{"max_depth_reached": True}]
+        return []
     result: list[dict[str, Any]] = []
 
     for pair, pair_rows in relation_groups.items():
@@ -293,7 +332,7 @@ def get_downstream_tree(
         row = _current_document_relation(pair_rows)
 
         if node_counter[0] >= max_nodes:
-            result.append({"max_nodes_reached": True})
+            limit_state[0] = True
             break
         if not _node_readable(tgt_type, tgt_id):
             continue
@@ -311,6 +350,7 @@ def get_downstream_tree(
             max_depth=max_depth,
             node_counter=node_counter,
             max_nodes=max_nodes,
+            limit_state=limit_state,
         )
         result.append(node)
 
@@ -325,9 +365,12 @@ def get_downstream_tree(
         max_depth=max_depth,
         node_counter=node_counter,
         max_nodes=max_nodes,
+        limit_state=limit_state,
     )
 
     visited.discard(key)
+    if is_root and limit_state[0]:
+        result.append({"max_nodes_reached": True})
     return result
 
 
@@ -381,6 +424,7 @@ def build_document_flow_tree(
     dict con claves ``current``, ``upstream``, ``downstream`` y ``meta``.
     """
     doctype = normalize_doctype(document_type)
+    max_depth, max_nodes = clamp_tree_limits(max_depth, max_nodes)
     current = get_document_node(doctype, document_id, include_payment_balance=True)
 
     node_counter: list[int] = [0]
@@ -628,6 +672,15 @@ def _payment_reference_relation_status(reference: PaymentReference) -> str:
     return "reverted" if payment and payment.docstatus == 2 else "active"
 
 
+def _has_payment_reference_downstream(doctype: str, document_id: str) -> bool:
+    """Indica si existen referencias de pago visibles como downstream."""
+    if doctype in _PAYMENT_REFERENCE_DOCTYPES:
+        return bool(_payment_reference_documents(doctype, document_id))
+    if doctype == "payment_entry":
+        return bool(_payment_entry_references(document_id))
+    return False
+
+
 def _append_payment_reference_node(
     result: list[dict[str, Any]],
     *,
@@ -643,17 +696,24 @@ def _append_payment_reference_node(
     max_depth: int,
     node_counter: list[int],
     max_nodes: int,
-) -> None:
-    """Agrega un nodo de PaymentReference al árbol si aún no fue visto."""
+    limit_state: list[bool] | None = None,
+) -> bool:
+    """Agrega un nodo de PaymentReference al árbol si aún no fue visto.
+
+    Devuelve ``False`` cuando se alcanzó el límite de nodos para que el
+    llamador detenga el resto de referencias con un único marcador (#1517).
+    """
+    if limit_state is None:
+        limit_state = [False]
     if pair in seen_pairs:
-        return
+        return True
     seen_pairs.add(pair)
 
     if node_counter[0] >= max_nodes:
-        result.append({"max_nodes_reached": True})
-        return
+        limit_state[0] = True
+        return False
     if not _node_readable(related_doctype, related_id):
-        return
+        return True
 
     node = get_document_node(related_doctype, related_id)
     node["relation_type"] = relation_type
@@ -668,8 +728,10 @@ def _append_payment_reference_node(
         max_depth=max_depth,
         node_counter=node_counter,
         max_nodes=max_nodes,
+        limit_state=limit_state,
     )
     result.append(node)
+    return True
 
 
 def _append_payment_reference_nodes(
@@ -683,6 +745,7 @@ def _append_payment_reference_nodes(
     max_depth: int,
     node_counter: list[int],
     max_nodes: int,
+    limit_state: list[bool] | None = None,
 ) -> None:
     """Agrega nodos derivados desde PaymentReference cuando corresponda.
 
@@ -691,20 +754,10 @@ def _append_payment_reference_nodes(
     del pago correspondiente. Esto garantiza visibilidad de relaciones N:N
     aun cuando no exista DocumentRelation explícita.
     """
-    ref_doctypes = {
-        "sales_invoice",
-        "purchase_invoice",
-        "sales_debit_note",
-        "purchase_debit_note",
-        "sales_credit_note",
-        "purchase_credit_note",
-        "sales_order",
-        "purchase_order",
-    }
-    if doctype in ref_doctypes:
+    if doctype in _PAYMENT_REFERENCE_DOCTYPES:
         pay_refs = _payment_reference_documents(doctype, document_id)
         for ref in pay_refs:
-            _append_payment_reference_node(
+            if not _append_payment_reference_node(
                 result,
                 seen_pairs=seen_pairs,
                 pair=("payment_entry", ref.payment_id),
@@ -718,7 +771,9 @@ def _append_payment_reference_nodes(
                 max_depth=max_depth,
                 node_counter=node_counter,
                 max_nodes=max_nodes,
-            )
+                limit_state=limit_state,
+            ):
+                break
         return
 
     if doctype != "payment_entry":
@@ -727,7 +782,7 @@ def _append_payment_reference_nodes(
     refs = _payment_entry_references(document_id)
     for ref in refs:
         ref_type = normalize_doctype(ref.flow_source_type or ref.reference_type)
-        _append_payment_reference_node(
+        if not _append_payment_reference_node(
             result,
             seen_pairs=seen_pairs,
             pair=(ref_type, ref.reference_id),
@@ -741,4 +796,6 @@ def _append_payment_reference_nodes(
             max_depth=max_depth,
             node_counter=node_counter,
             max_nodes=max_nodes,
-        )
+            limit_state=limit_state,
+        ):
+            break
