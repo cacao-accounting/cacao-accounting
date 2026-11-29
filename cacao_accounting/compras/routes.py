@@ -3592,6 +3592,7 @@ def compras_factura_compra_submit(invoice_id: str):
     if registro.docstatus != 0:
         abort(400)
     try:
+        _validated_purchase_supplier(registro.supplier_id, registro.company)
         items = (
             database.session.execute(
                 database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=registro.id, is_superseded=False)
