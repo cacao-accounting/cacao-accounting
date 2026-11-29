@@ -28708,3 +28708,6 @@ msgstr "Sales Order Request"
 
 msgid "El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."
 msgstr "The document was modified by another user. Reload the page and try again."
+
+msgid "El preview fiscal quedó desactualizado; vuelva a calcularlo antes de guardar."
+msgstr "The tax preview is out of date; recalculate it before saving."
