@@ -1303,6 +1303,8 @@ def _cap_payment_references_to_outstanding(document: PaymentEntry) -> None:
             continue
         requested = abs(_decimal_value(reference.allocated_amount))
         effective = min(requested, remaining)
+        reference.outstanding_amount = remaining.quantize(Decimal("0.0001"))
+        reference.outstanding_amount_after = (remaining - effective).quantize(Decimal("0.0001"))
         if effective == requested:
             continue
         factor = effective / requested if requested else Decimal("0")
