@@ -276,6 +276,7 @@ def actualiza_variables_globales_jinja(app: Flask | None = None) -> None:
             from cacao_accounting.document_flow.status import calculate_document_status
 
             app.jinja_env.globals.update(document_status_info=calculate_document_status)
+            app.jinja_env.globals.update(document_print_pdf_supported=document_print_pdf_supported)
             from cacao_accounting.attachment_service import attachment_reference_allows_edit, list_attachments
 
             app.jinja_env.globals.update(get_document_attachments=list_attachments)
@@ -423,6 +424,22 @@ def current_user_open_task_count() -> int:
     from cacao_accounting.collaboration_service import open_task_count
 
     return open_task_count(str(current_user.id))
+
+
+def document_print_pdf_supported(document_type: str, document_id: str, company: str | None = None) -> bool:
+    """Indica si la plantilla efectiva admite PDF sin romper el detalle si falla la resolución."""
+    if not current_user or not current_user.is_authenticated:
+        return False
+    company_code = str(company or getattr(current_user, "company", "") or "")
+    if not company_code:
+        return True
+    try:
+        from cacao_accounting.printing.exceptions import PrintingError
+        from cacao_accounting.printing.service import PrintService
+
+        return PrintService().template_is_fixed_size(document_type, document_id, current_user, company_code)
+    except (PrintingError, SQLAlchemyError, ValueError):
+        return True
 
 
 def pending_approval_count() -> int:

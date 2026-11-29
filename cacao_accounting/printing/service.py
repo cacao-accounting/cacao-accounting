@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from cacao_accounting.database import Entity, database
 from cacao_accounting.printing.exceptions import (
+    PDFNotSupportedError,
     PrintPermissionError,
     PrintTemplateNotFoundError,
     PrintableDocumentNotRegisteredError,
@@ -145,6 +146,7 @@ class PrintService:
                 export_url=export_url,
                 paper_size=getattr(template, "paper_size", "letter"),
                 orientation=getattr(template, "orientation", "portrait"),
+                is_fixed_size=getattr(template, "is_fixed_size", True),
             )
             self.log_print_job(
                 company_code=company_code,
@@ -195,12 +197,15 @@ class PrintService:
                 template_id,
                 bank_account_id=self._template_bank_account_id(document_type, context),
             )
+            if not getattr(template, "is_fixed_size", True):
+                raise PDFNotSupportedError(_("La plantilla seleccionada es de papel continuo y no admite exportación PDF."))
             rendered_body = self.env.from_string(template.template_body).render(**context)
             html_string = self.build_print_html(
                 rendered_body,
                 template.stylesheet_body,
                 paper_size=getattr(template, "paper_size", "letter"),
                 orientation=getattr(template, "orientation", "portrait"),
+                is_fixed_size=getattr(template, "is_fixed_size", True),
             )
             pdf = self._render_pdf_document(html_string)
             self.log_print_job(
@@ -232,6 +237,24 @@ class PrintService:
             )
             raise
 
+    def template_is_fixed_size(
+        self,
+        document_type: str,
+        document_id: str,
+        user: Any,
+        company_code: str,
+        template_id: str | int | None = None,
+    ) -> bool:
+        """Resuelve la plantilla efectiva para decidir si ofrece PDF."""
+        context = self._build_context(document_type, document_id, user, company_code, sample=False)
+        template = self.resolve_template(
+            document_type,
+            company_code,
+            template_id,
+            bank_account_id=self._template_bank_account_id(document_type, context),
+        )
+        return bool(getattr(template, "is_fixed_size", True))
+
     def validate_template(
         self,
         template_body: str,
@@ -240,14 +263,16 @@ class PrintService:
         validate_pdf: bool = False,
         paper_size: str = "letter",
         orientation: str = "portrait",
+        is_fixed_size: bool = True,
     ) -> bool:
         """Validate template safety, syntax and sample rendering."""
         validate_template_security(template_body)
         validate_css_safety(stylesheet_body)
-        try:
-            self._normalize_page_settings(paper_size, orientation)
-        except ValueError as exc:
-            raise TemplateValidationError(str(exc)) from exc
+        if is_fixed_size:
+            try:
+                self._normalize_page_settings(paper_size, orientation)
+            except ValueError as exc:
+                raise TemplateValidationError(str(exc)) from exc
         doc_def = get_printable_document(document_type)
         if doc_def is None:
             raise TemplateValidationError(
@@ -263,13 +288,14 @@ class PrintService:
                 raise TemplateValidationError(_("La plantilla renderizada esta vacia."))
             if "validation.qr_data_uri" in template_body:
                 ValidationService().get_qr_data_uri("https://cacaocontent.com/public/validate_doc/sample")
-            if validate_pdf:
+            if validate_pdf and is_fixed_size:
                 self._render_pdf_document(
                     self.build_print_html(
                         rendered,
                         stylesheet_body,
                         paper_size=paper_size,
                         orientation=orientation,
+                        is_fixed_size=True,
                     )
                 )
         except RuntimeError as exc:
@@ -289,6 +315,7 @@ class PrintService:
                 stylesheet_body=template.stylesheet_body,
                 paper_size=template.paper_size,
                 orientation=template.orientation,
+                is_fixed_size=template.is_fixed_size,
                 status=template.status,
                 change_note=change_note,
             )
@@ -387,14 +414,23 @@ class PrintService:
         export_url: str = "/",
         paper_size: str = "letter",
         orientation: str = "portrait",
+        is_fixed_size: bool = True,
     ) -> str:
-        """Build the final standalone HTML document with embedded CSS."""
+        """Build fixed-page PDF HTML or variable-height continuous-paper HTML."""
         validate_template_security(rendered_body)
         validate_css_safety(stylesheet_body)
         css = stylesheet_body or ""
-        page_rule = self._page_rule_css(paper_size, orientation)
+        page_rule = self._page_rule_css(paper_size, orientation) if is_fixed_size else ""
+        document_rule = (
+            ".print-document { margin: 0 auto; max-width: 900px; }"
+            if is_fixed_size
+            else ".print-document { margin: 0; max-width: none; }"
+        )
         safe_return_url = escape(return_url or "/", quote=True)
         safe_export_url = escape(export_url or "/", quote=True)
+        export_link = (
+            f'        <a href="{safe_export_url}" download="comprobante.pdf">Exportar PDF</a>\n' if is_fixed_size else ""
+        )
         return (
             "<!doctype html>\n"
             '<html lang="es">\n'
@@ -406,7 +442,7 @@ class PrintService:
             "            background: #fff; color: #212529; cursor: pointer; font: inherit; padding: 6px 12px;\n"
             "            text-decoration: none; }\n"
             "        .print-toolbar button { background: #0d6efd; border-color: #0d6efd; color: #fff; }\n"
-            "        .print-document { margin: 0 auto; max-width: 900px; }\n"
+            f"        {document_rule}\n"
             "        @media print {\n"
             "            [data-print-exclude] { display: none !important; }\n"
             "            .print-document { max-width: none; }\n"
@@ -419,7 +455,7 @@ class PrintService:
             '    <nav class="print-toolbar" data-print-exclude="true" aria-label="Acciones de impresión">\n'
             f'        <a href="{safe_return_url}">Volver al comprobante</a>\n'
             '        <button type="button" onclick="window.print()">Imprimir</button>\n'
-            f'        <a href="{safe_export_url}" download="comprobante.pdf">Exportar PDF</a>\n'
+            f"{export_link}"
             "    </nav>\n"
             '    <main class="print-document">\n'
             f"{rendered_body}\n"

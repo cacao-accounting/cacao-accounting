@@ -36,6 +36,7 @@ class PrintTemplate(database.Model):  # type: ignore[name-defined]
 
     paper_size = database.Column(database.String(20), default="letter", nullable=False)
     orientation = database.Column(database.String(20), default="portrait", nullable=False)
+    is_fixed_size = database.Column(database.Boolean, default=True, nullable=False)
 
     status = database.Column(database.String(20), default="draft", nullable=False)
     is_system = database.Column(database.Boolean, default=False, nullable=False)
@@ -86,6 +87,7 @@ class PrintTemplateVersion(database.Model):  # type: ignore[name-defined]
 
     paper_size = database.Column(database.String(20), nullable=False)
     orientation = database.Column(database.String(20), nullable=False)
+    is_fixed_size = database.Column(database.Boolean, default=True, nullable=False)
     status = database.Column(database.String(20), nullable=False)
 
     changed_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))

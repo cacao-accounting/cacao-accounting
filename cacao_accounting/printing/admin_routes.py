@@ -93,6 +93,7 @@ def create_template():
                 document_type,
                 paper_size=request.form.get("paper_size") or "letter",
                 orientation=request.form.get("orientation") or "portrait",
+                is_fixed_size=_form_is_fixed_size(),
             )
             template = PrintTemplate(
                 company_code=request.form.get("company_code") or None,
@@ -105,6 +106,7 @@ def create_template():
                 stylesheet_body=stylesheet_body,
                 paper_size=request.form.get("paper_size") or "letter",
                 orientation=request.form.get("orientation") or "portrait",
+                is_fixed_size=_form_is_fixed_size(),
                 status="draft",
                 created_by=_current_user_id(),
             )
@@ -152,6 +154,7 @@ def duplicate_template(template_id: int):
             source.document_type,
             paper_size=source.paper_size,
             orientation=source.orientation,
+            is_fixed_size=source.is_fixed_size,
         )
         copy = PrintTemplate(
             company_code=source.company_code,
@@ -164,6 +167,7 @@ def duplicate_template(template_id: int):
             stylesheet_body=source.stylesheet_body,
             paper_size=source.paper_size,
             orientation=source.orientation,
+            is_fixed_size=source.is_fixed_size,
             status="draft",
             is_system=False,
             is_default=False,
@@ -194,9 +198,10 @@ def publish_template(template_id: int):
             template.template_body,
             template.stylesheet_body,
             template.document_type,
-            validate_pdf=True,
+            validate_pdf=template.is_fixed_size,
             paper_size=template.paper_size,
             orientation=template.orientation,
+            is_fixed_size=template.is_fixed_size,
         )
         template.status = "published"
         template.updated_by = _current_user_id()
@@ -303,6 +308,7 @@ def _update_template_from_form(template: PrintTemplate) -> None:
             template.document_type,
             paper_size=request.form.get("paper_size") or "letter",
             orientation=request.form.get("orientation") or "portrait",
+            is_fixed_size=_form_is_fixed_size(),
         )
         service.create_version(template, change_note=request.form.get("change_note"))
         template.name = request.form.get("name") or template.name
@@ -312,6 +318,7 @@ def _update_template_from_form(template: PrintTemplate) -> None:
         template.stylesheet_body = css
         template.paper_size = request.form.get("paper_size") or "letter"
         template.orientation = request.form.get("orientation") or "portrait"
+        template.is_fixed_size = _form_is_fixed_size()
         template.version += 1
         template.updated_by = _current_user_id()
         database.session.commit()
@@ -352,6 +359,12 @@ def _bank_account_options() -> list[dict[str, str]]:
         }
         for account, bank_name in rows
     ]
+
+
+def _form_is_fixed_size() -> bool:
+    """Preserva el formato fijo cuando el formulario legacy no envía el campo."""
+    values = request.form.getlist("is_fixed_size")
+    return True if not values else "1" in values
 
 
 def _form_bank_account_id(company_code: str | None = None) -> str | None:
