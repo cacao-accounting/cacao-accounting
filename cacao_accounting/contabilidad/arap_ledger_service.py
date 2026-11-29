@@ -1475,7 +1475,9 @@ def _journal_line_signed_amount(line: ComprobanteContableDetalle, ledger_type: s
     return value
 
 
-def _resolve_journal_open_item_reference(line: ComprobanteContableDetalle, company: str) -> ARAPOpenItem | None:
+def _resolve_journal_open_item_reference(
+    line: ComprobanteContableDetalle, company: str, *, require_open: bool = True
+) -> ARAPOpenItem | None:
     """Resolve one manual AP/AR line to its current open-item cache."""
     account = _journal_account(line, company, [])
     account_type = str(getattr(account, "account_type", "") or "").lower()
@@ -1503,6 +1505,7 @@ def _resolve_journal_open_item_reference(line: ComprobanteContableDetalle, compa
             account_id=str(account.id),
             reference_type=reference_type,
             open_item_id=explicit_open_item_id,
+            require_open=require_open,
         )
         return target
     reference_name = str(getattr(line, "reference_name", None) or getattr(line, "internal_reference_id", None) or "").strip()
@@ -1531,6 +1534,7 @@ def _resolve_journal_open_item_reference(line: ComprobanteContableDetalle, compa
             party_id=party_id,
             account_id=str(account.id),
             reference_type=reference_type,
+            require_open=require_open,
         )
     return target
 
@@ -1538,10 +1542,14 @@ def _resolve_journal_open_item_reference(line: ComprobanteContableDetalle, compa
 def _resolve_journal_open_item_references(document: ComprobanteContable) -> list[ARAPOpenItem]:
     """Resolve all open item references and reversal sources for a journal."""
     company = str(document.entity)
+    # #2394: la contrapartida de una reversión reactiva el saldo que la
+    # asignación original consumió. Exigir que el destino siga abierto al
+    # bloquearlo impediría revertir una aplicación que cerró el documento.
+    require_open = not bool(getattr(document, "reversal_of", None))
     targets = [
         target
         for line in _journal_party_lines(document)
-        if (target := _resolve_journal_open_item_reference(line, company)) is not None
+        if (target := _resolve_journal_open_item_reference(line, company, require_open=require_open)) is not None
     ]
     if document.reversal_of:
         targets.extend(
@@ -1758,21 +1766,32 @@ def _validate_journal_open_item_target(
     account_id: str,
     reference_type: str,
     open_item_id: str = "",
+    require_open: bool = True,
 ) -> None:
-    """Valida compañía, tercero, cuenta, tipo y saldo del destino AP/AR."""
+    """Valida compañía, tercero, cuenta, tipo y saldo del destino AP/AR.
+
+    ``require_open=False`` conserva las validaciones de identidad pero admite
+    un destino ya cerrado; solo lo usa el bloqueo previo de una reversión, que
+    se limita a serializar el caché que la contrapartida va a reactivar.
+    """
     if target is None:
-        if open_item_id:
-            raise ValueError(_("El open item explícito %(open_item_id)s ya no está abierto.") % {"open_item_id": open_item_id})
-        raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
+        _raise_open_item_target_error(open_item_id)
     if target.party_type != party_type or str(target.party_id) != party_id:
         raise ValueError(_("El documento de referencia no pertenece al tercero de la línea."))
     invalid_scope = (
         str(target.company) != company or str(target.account_id) != str(account_id) or target.document_type != reference_type
     )
-    if invalid_scope or target.status != "open" or _decimal(target.unallocated_amount) <= 0:
-        if open_item_id:
-            raise ValueError(_("El open item explícito %(open_item_id)s ya no está abierto.") % {"open_item_id": open_item_id})
-        raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
+    if invalid_scope:
+        _raise_open_item_target_error(open_item_id)
+    if require_open and (target.status != "open" or _decimal(target.unallocated_amount) <= 0):
+        _raise_open_item_target_error(open_item_id)
+
+
+def _raise_open_item_target_error(open_item_id: str) -> None:
+    """Informa un destino AP/AR ausente, ajeno o sin saldo disponible."""
+    if open_item_id:
+        raise ValueError(_("El open item explícito %(open_item_id)s ya no está abierto.") % {"open_item_id": open_item_id})
+    raise ValueError(_("El documento de referencia AP/AR no tiene saldo abierto."))
 
 
 def _journal_open_item_target(
