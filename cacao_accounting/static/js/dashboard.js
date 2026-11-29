@@ -207,7 +207,7 @@
         const rows = this.section("accounting").charts?.monthly_result || [];
         this.renderLineChart(
           "accountingChart",
-          rows.map((row) => this.monthName(row.month)),
+          rows.map((row) => this.periodLabel(row)),
           [
             { label: config.chartLabels.income, data: rows.map((row) => row.income), borderColor: "#BB6A40" },
             { label: config.chartLabels.expense, data: rows.map((row) => row.expenses), borderColor: "#dc2626" },
@@ -218,7 +218,7 @@
         const rows = this.section("sales").charts?.trend || [];
         this.renderLineChart(
           "salesChart",
-          rows.map((row) => this.monthName(row.month)),
+          rows.map((row) => this.periodLabel(row)),
           [{ label: config.chartLabels.sales, data: rows.map((row) => row.total), borderColor: "#BB6A40" }]
         );
       },
@@ -304,6 +304,10 @@
       },
       monthName(month) {
         return config.monthNames[Number(month) - 1] || "";
+      },
+      periodLabel(row) {
+        const month = this.monthName(row.month);
+        return row.year ? `${month} ${row.year}` : month;
       },
     };
   };

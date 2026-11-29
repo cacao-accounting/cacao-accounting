@@ -510,9 +510,10 @@ def _accounting_monthly_result(
     start_date: date | None,
     end_date: date | None,
 ) -> list[dict[str, str | int]]:
-    """Devuelve ingresos y gastos agrupados por mes."""
+    """Devuelve ingresos y gastos agrupados por año y mes."""
     query = (
         database.session.query(
+            extract("year", GLEntry.posting_date).label("year"),
             extract("month", GLEntry.posting_date).label("month"),
             Accounts.classification,
             Accounts.account_type,
@@ -533,23 +534,24 @@ def _accounting_monthly_result(
         query = query.filter(GLEntry.ledger_id == ledger_id)
     if start_date and end_date:
         query = query.filter(GLEntry.posting_date >= start_date, GLEntry.posting_date <= end_date)
-    rows = query.group_by("month", Accounts.classification, Accounts.account_type).order_by("month").all()
-    months: dict[int, dict[str, str | int]] = {}
+    rows = query.group_by("year", "month", Accounts.classification, Accounts.account_type).order_by("year", "month").all()
+    periods: dict[tuple[int, int], dict[str, str | int]] = {}
     for row in rows:
-        if row.month is None:
+        if row.year is None or row.month is None:
             continue
         try:
+            year = int(float(row.year))
             month = int(float(row.month))
         except (ValueError, TypeError):
             continue
-        payload = months.setdefault(month, {"month": month, "income": "0", "expenses": "0"})
+        payload = periods.setdefault((year, month), {"year": year, "month": month, "income": "0", "expenses": "0"})
         balance = Decimal(str(row.balance or 0))
         classification = normalize_account_classification(row.classification, row.account_type)
         if classification in {"income", "ingreso"}:
             payload["income"] = _numeric(Decimal(str(payload["income"])) - balance)
         elif classification in {"cost", "costo", "expense", "gasto"}:
             payload["expenses"] = _numeric(Decimal(str(payload["expenses"])) + balance)
-    return list(months.values())
+    return list(periods.values())
 
 
 def _bank_balances(
@@ -813,26 +815,28 @@ def _sales_trend(
     start_date: date | None,
     end_date: date | None,
 ) -> list[dict[str, Any]]:
-    """Devuelve tendencia mensual de ventas."""
+    """Devuelve tendencia mensual de ventas agrupada por año y mes."""
     query = (
         _document_query(SalesInvoice, company, start_date, end_date)
         .filter_by(docstatus=1)
         .with_entities(
+            extract("year", SalesInvoice.posting_date).label("year"),
             extract("month", SalesInvoice.posting_date).label("month"),
             func.sum(_signed_document_expression(SalesInvoice)).label("total"),
         )
-        .group_by("month")
-        .order_by("month")
+        .group_by("year", "month")
+        .order_by("year", "month")
     )
     results = []
     for row in query:
-        if row.month is None:
+        if row.year is None or row.month is None:
             continue
         try:
+            year = int(float(row.year))
             month = int(float(row.month))
         except (ValueError, TypeError):
             continue
-        results.append({"month": month, "total": _numeric(row.total)})
+        results.append({"year": year, "month": month, "total": _numeric(row.total)})
     return results
 
 
