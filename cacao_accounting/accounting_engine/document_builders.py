@@ -65,23 +65,6 @@ from cacao_accounting.tax_rule_service import (
 from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
 
-try:  # pragma: no cover - fallback defensivo para contextos sin Flask-Babel.
-    from flask_babel import gettext as _fallback_gettext
-except ImportError:  # pragma: no cover
-
-    def _fallback_gettext(value: str) -> str:
-        """Fallback identity translation."""
-        return value
-
-else:
-
-    def _fallback_gettext(value: str) -> str:
-        """Translate user-facing text when Babel is available."""
-        try:
-            return _fallback_gettext(value)
-        except (KeyError, RuntimeError):  # pragma: no cover
-            return value
-
 
 class CalculationContextBuilderError(ValueError):
     """Controlled error raised while building a calculation context."""

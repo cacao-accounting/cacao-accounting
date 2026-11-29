@@ -25,22 +25,6 @@ from cacao_accounting.database import AccountingPeriod, database
 
 from cacao_accounting.i18n import _l
 
-try:  # pragma: no cover - fallback defensivo para contextos sin Flask-Babel inicializado.
-    from flask_babel import gettext as _fallback_gettext
-except ImportError:  # pragma: no cover
-
-    def _fallback_gettext(value: str) -> str:
-        return value
-
-else:
-
-    def _fallback_gettext(value: str) -> str:
-        try:
-            return _fallback_gettext(value)
-        except (KeyError, RuntimeError):
-            return value
-
-
 _DATE_OVERRIDE_PARAMS = ("date_from", "date_to", "as_of_date")
 
 _INVALID_PERIOD_MESSAGE = _l("Período contable inválido o perteneciente a otra compañía.")
