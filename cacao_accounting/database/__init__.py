@@ -342,6 +342,7 @@ class User(UserMixin, database.Model, BaseTabla):  # type: ignore[name-defined]
     birthday = database.Column(database.Date())
     phone = database.Column(database.String(50))
     language = database.Column(database.String(10), nullable=True)
+    timezone = database.Column(database.String(64), nullable=True)
     failed_login_count = database.Column(database.Integer(), nullable=False, default=0)
     lockout_until = database.Column(database.DateTime(timezone=True), nullable=True)
     last_failed_login = database.Column(database.DateTime(timezone=True), nullable=True)
@@ -515,6 +516,7 @@ class Entity(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE)
     )
     country = database.Column(database.String(2), nullable=True)
+    timezone = database.Column(database.String(64), nullable=True)
     entity_type = database.Column(database.String(50))
     tipo_entidad_lista = [
         _l("Asociación"),

@@ -10,20 +10,44 @@
     return `transaction-line-${Date.now()}-${uidCounter}`;
   }
 
+  /** Calcula el día calendario en una zona IANA concreta. */
+  function isoDateInTimeZone(date, timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(date);
+      const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+      if (!values.year || !values.month || !values.day) return null;
+      return `${values.year}-${values.month}-${values.day}`;
+    } catch (error) {
+      return null;
+    }
+  }
+
   /** Devuelve la fecha calendario local en formato ISO (YYYY-MM-DD).
    *
    * ``toISOString()`` convierte el instante a UTC; en husos al oeste de UTC
-   * eso adelanta el día durante la noche. Los formularios contables deben
-   * prellenar el día local del usuario (#1390, #1514).
+   * eso adelanta el día durante la noche. Se aplica la zona configurada
+   * (usuario → compañía) y, si no existe o es inválida, el sistema local
+   * (#1390, #1514).
    */
   function localIsoDate(value) {
     const date = value instanceof Date ? value : new Date(value);
+    const configured = typeof globalThis !== 'undefined' ? globalThis.__CACAO_TIMEZONE__ : null;
+    if (configured) {
+      const zoned = isoDateInTimeZone(date, configured);
+      if (zoned) return zoned;
+    }
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
     return `${date.getFullYear()}-${month}-${day}`;
   }
 
   globalThis.cacaoLocalIsoDate = localIsoDate;
+  globalThis.cacaoIsoDateInTimeZone = isoDateInTimeZone;
 
   function toNumber(value) {
     const parsed = Number.parseFloat(value || 0);

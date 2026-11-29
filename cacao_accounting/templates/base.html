@@ -48,6 +48,7 @@ Accounting") %}
 <script>
   globalThis.__TXF_I18N__ = {{ transaction_form_i18n() | tojson }};
   globalThis.__CACAO_CURRENCY_DECIMALS__ = {{ currency_decimals_map() | tojson }};
+  globalThis.__CACAO_TIMEZONE__ = {{ cacao_timezone() | tojson }};
 </script>
 </body>
 
