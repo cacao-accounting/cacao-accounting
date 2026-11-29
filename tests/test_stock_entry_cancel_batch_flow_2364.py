@@ -260,14 +260,10 @@ def _cancelar(entorno, movimiento_id: str) -> None:
     [date(2026, 5, 1), date(2026, 5, 2)],
     ids=["salida-misma-fecha-que-R1", "salida-dia-posterior"],
 )
-def test_cancelar_recepcion_posterior_con_salida_anterior_revierte_y_concilia(
-    entorno_contable_aislado, dia_salida
-):
+def test_cancelar_recepcion_posterior_con_salida_anterior_revierte_y_concilia(entorno_contable_aislado, dia_salida):
     """La segunda recepción se cancela sin afectar la salida previa ni reescribir evidencia."""
     app = entorno_contable_aislado.app
-    recepcion_1_id, salida_id, recepcion_2_id, capa_2_id, lote_id = _secuencia(
-        entorno_contable_aislado, dia_salida
-    )
+    recepcion_1_id, salida_id, recepcion_2_id, capa_2_id, lote_id = _secuencia(entorno_contable_aislado, dia_salida)
     with app.app_context():
         original_sle = database.session.execute(
             database.select(StockLedgerEntry).filter_by(voucher_id=recepcion_2_id)
@@ -374,6 +370,18 @@ def test_cancelar_recepcion_consumida_rechaza_sin_evidencia_parcial(entorno_cont
             .all()
         )
         assert [(row.id, row.book_amount, row.ledger_id) for row in libros_despues] == snapshot_libros
+        transiciones = (
+            database.session.execute(
+                database.select(DocumentTransition).filter_by(
+                    source_type="stock_entry",
+                    source_id=recepcion_1_id,
+                    transition_type="cancellation",
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert transiciones == []
         bin_row = database.session.execute(
             database.select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
         ).scalar_one()
