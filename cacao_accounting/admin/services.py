@@ -808,6 +808,8 @@ def _pending_approval_info(
     *,
     documents: dict | None = None,
     requester_names: dict[str, str] | None = None,
+    authorization_cache: dict[tuple[str, str, str], bool] | None = None,
+    rules_cache: dict[tuple[str, str, str], list] | None = None,
 ):
     """Construye la información visible de una solicitud aprobable."""
     from cacao_accounting.control_review_service import REVIEW_TYPES, review_pending_info
@@ -819,7 +821,13 @@ def _pending_approval_info(
         document = (documents or {}).get((req.document_type, req.document_id), _MISSING)
         if document is _MISSING:
             document = database.session.get(get_model_class(req.document_type), req.document_id)
-        if not document or not approval_engine.can_approve(document, current_user, req=req):
+        if not document or not approval_engine.can_approve(
+            document,
+            current_user,
+            req=req,
+            authorization_cache=authorization_cache,
+            rules_cache=rules_cache,
+        ):
             return None
         doc_info = document_types.get(req.document_type)
         detail_url = (
@@ -864,7 +872,9 @@ def _pending_approval_company_codes() -> list[str]:
     )
 
 
-def _pending_approval_types_by_company(company_codes: list[str]) -> dict[str, set[str]]:
+def _pending_approval_types_by_company(
+    company_codes: list[str], authorization_cache: dict[tuple[str, str, str], bool] | None = None
+) -> dict[str, set[str]]:
     """Prefiltra tipos documentales por módulo y compañía autorizados."""
     from cacao_accounting.approval_engine import APPROVAL_SUBMIT_DOCTYPES
     from cacao_accounting.approval_policy import authorized, document_module
@@ -880,7 +890,9 @@ def _pending_approval_types_by_company(company_codes: list[str]) -> dict[str, se
 
     result: dict[str, set[str]] = {}
     for company in company_codes:
-        allowed_modules = {module for module in set(modules.values()) if authorized(current_user, company, module)}
+        allowed_modules = {
+            module for module in set(modules.values()) if authorized(current_user, company, module, cache=authorization_cache)
+        }
         allowed_types = {doctype for doctype, module in modules.items() if module in allowed_modules}
         result[company] = set(REVIEW_TYPES) | allowed_types | {f"cancel_{doctype}" for doctype in allowed_types}
     return result
@@ -927,7 +939,14 @@ def _load_pending_requester_names(requests) -> dict[str, str]:
     return {user_id: name or username for user_id, name, username in rows}
 
 
-def _visible_pending_page(requests, get_model_class, approval_engine, document_types) -> list:
+def _visible_pending_page(
+    requests,
+    get_model_class,
+    approval_engine,
+    document_types,
+    authorization_cache: dict[tuple[str, str, str], bool],
+    rules_cache: dict[tuple[str, str, str], list],
+) -> list:
     """Aplica la política final por fila usando documentos y solicitantes precargados."""
     documents = _load_pending_approval_documents(requests, get_model_class)
     requester_names = _load_pending_requester_names(requests)
@@ -943,6 +962,8 @@ def _visible_pending_page(requests, get_model_class, approval_engine, document_t
                 document_types,
                 documents=documents,
                 requester_names=requester_names,
+                authorization_cache=authorization_cache,
+                rules_cache=rules_cache,
             )
         )
         is not None
@@ -960,8 +981,10 @@ def visible_pending_approval_items(page: int | None = None, per_page: int = 20):
     if page is None and hasattr(g, cache_key):
         return getattr(g, cache_key)
 
+    authorization_cache: dict[tuple[str, str, str], bool] = {}
+    rules_cache: dict[tuple[str, str, str], list] = {}
     company_codes = _pending_approval_company_codes()
-    types_by_company = _pending_approval_types_by_company(company_codes) if company_codes else {}
+    types_by_company = _pending_approval_types_by_company(company_codes, authorization_cache) if company_codes else {}
     query = _pending_approval_query(types_by_company)
 
     from cacao_accounting.approval_engine import ApprovalEngine, get_model_class
@@ -969,12 +992,16 @@ def visible_pending_approval_items(page: int | None = None, per_page: int = 20):
 
     if page is None:
         requests = database.session.execute(query).scalars().all()
-        visible = _visible_pending_page(requests, get_model_class, ApprovalEngine, DOCUMENT_TYPES)
+        visible = _visible_pending_page(
+            requests, get_model_class, ApprovalEngine, DOCUMENT_TYPES, authorization_cache, rules_cache
+        )
         setattr(g, cache_key, visible)
         return visible
 
     current_page = max(page, 1)
     page_size = max(1, min(per_page, 100))
     pagination = database.paginate(query, page=current_page, per_page=page_size, error_out=False)
-    pagination.items = _visible_pending_page(pagination.items, get_model_class, ApprovalEngine, DOCUMENT_TYPES)
+    pagination.items = _visible_pending_page(
+        pagination.items, get_model_class, ApprovalEngine, DOCUMENT_TYPES, authorization_cache, rules_cache
+    )
     return pagination

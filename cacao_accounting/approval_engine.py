@@ -527,7 +527,15 @@ class ApprovalEngine:
         )
 
     @classmethod
-    def can_approve(cls, document: Any, user: Any, req: ApprovalRequest | None = None) -> bool:
+    def can_approve(
+        cls,
+        document: Any,
+        user: Any,
+        req: ApprovalRequest | None = None,
+        *,
+        authorization_cache: dict[tuple[str, str, str], bool] | None = None,
+        rules_cache: dict[tuple[str, str, str], list[ApprovalMatrix]] | None = None,
+    ) -> bool:
         """Verifica si el usuario tiene autorización para aprobar el documento."""
         company_id = (
             getattr(document, "company", None) or getattr(document, "company_id", None) or getattr(document, "entity", None)
@@ -540,10 +548,12 @@ class ApprovalEngine:
             return True
 
         spec_module = approval_policy.document_module(cls._resolve_doctype(document))
-        if not approval_policy.authorized(user, company_id, spec_module):
+        if not approval_policy.authorized(user, company_id, spec_module, cache=authorization_cache):
             return False
         policy = cls._independent_policy(document, req)
-        if policy and not approval_policy.permits_independent_approval(policy, user, company_id):
+        if policy and not approval_policy.permits_independent_approval(
+            policy, user, company_id, authorization_cache=authorization_cache
+        ):
             return False
         if approval_policy.is_admin(user):
             return True
@@ -551,7 +561,13 @@ class ApprovalEngine:
         amount = cls.get_document_amount(document)
         document_type = cls._resolve_doctype(document)
 
-        rules = cls._get_user_rules(user.id, company_id, document_type)
+        rules_key = (str(user.id), str(company_id), document_type)
+        if rules_cache is not None and rules_key in rules_cache:
+            rules = rules_cache[rules_key]
+        else:
+            rules = cls._get_user_rules(user.id, company_id, document_type)
+            if rules_cache is not None:
+                rules_cache[rules_key] = rules
         required_level = req.required_level if req is not None else 0
         return cls._find_applicable_rule(rules, amount, user, required_level) is not None
 
