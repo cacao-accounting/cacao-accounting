@@ -344,3 +344,86 @@ def test_post_proforma_to_gl_rechaza_asiento_descuadrado_sin_escribir_gl(entorno
             .all()
         )
         assert entradas == []
+
+
+@pytest.mark.parametrize(
+    "resultado_error",
+    [
+        FiscalResult(errors=["Error fiscal inyectado"]),
+        SettlementResult(errors=["Error de liquidación inyectado"]),
+    ],
+    ids=["fiscal", "settlement"],
+)
+def test_post_proforma_to_gl_aborta_si_recalculo_secundario_reporta_error(
+    entorno_contable_aislado, monkeypatch, resultado_error
+):
+    """Un error del motor en el libro alterno aborta el posteo completo sin GL."""
+    from cacao_accounting.accounting_engine.orchestrator import event_orchestrator
+
+    env = entorno_contable_aislado
+    with env.app.app_context():
+        factura_id, cliente_id, administrador_id = _crear_factura()
+        cxc = database.session.execute(
+            select(Accounts).where(Accounts.entity == "cacao", Accounts.code == "1105")
+        ).scalar_one()
+        ventas = database.session.execute(
+            select(Accounts).where(Accounts.entity == "cacao", Accounts.code == "4101")
+        ).scalar_one()
+        libro_alterno = database.session.execute(select(Book).where(Book.entity == "cacao", Book.code == "NIIF")).scalar_one()
+        libro_alterno.currency = "USD"
+        database.session.commit()
+        contexto = CalculationContext(
+            company_id="cacao",
+            document_type="sales_invoice",
+            event_type="confirmed",
+            transaction_direction="sales",
+            transaction_date=FECHA,
+            posting_date=FECHA,
+            party_type="customer",
+            party_id=cliente_id,
+            currency="NIO",
+            company_currency="NIO",
+            references=AccountingReferences(party_account=cxc.id, income_account=ventas.id),
+        )
+        proforma = JournalEntryProforma(
+            lines=[
+                JournalEntryLineProforma(
+                    account_id=cxc.id,
+                    debit=Decimal("100"),
+                    amount_company_currency=Decimal("100"),
+                    amount_transaction_currency=Decimal("100"),
+                    transaction_currency="NIO",
+                    company_currency="NIO",
+                    party_id=cliente_id,
+                ),
+                JournalEntryLineProforma(
+                    account_id=ventas.id,
+                    credit=Decimal("100"),
+                    amount_company_currency=Decimal("100"),
+                    amount_transaction_currency=Decimal("100"),
+                    transaction_currency="NIO",
+                    company_currency="NIO",
+                    party_id=cliente_id,
+                ),
+            ]
+        )
+
+        def handle_event_con_error(self, context):
+            """Inyecta el contrato defensivo que el recálculo por libro debe respetar."""
+            return {"engine": resultado_error, "proforma": proforma}
+
+        monkeypatch.setattr(event_orchestrator.BusinessEventOrchestrator, "handle_event", handle_event_con_error)
+        factura = database.session.get(SalesInvoice, factura_id)
+        with audit_actor(administrador_id, "Suite accounting_engine"):
+            with pytest.raises(PostingError, match="inyectado"):
+                post_proforma_to_gl(document=factura, context=contexto, proforma=proforma)
+            database.session.rollback()
+
+        entradas = (
+            database.session.execute(
+                select(GLEntry).where(GLEntry.voucher_type == "sales_invoice", GLEntry.voucher_id == factura_id)
+            )
+            .scalars()
+            .all()
+        )
+        assert entradas == []

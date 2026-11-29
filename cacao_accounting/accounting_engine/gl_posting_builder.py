@@ -122,7 +122,11 @@ def _proforma_for_ledger(
     from cacao_accounting.accounting_engine.orchestrator.event_orchestrator import BusinessEventOrchestrator
 
     ledger_calculation_context = _calculation_context_for_ledger(document, context, ledger_context)
-    result = BusinessEventOrchestrator().handle_event(ledger_calculation_context).get("proforma")
+    results = BusinessEventOrchestrator().handle_event(ledger_calculation_context)
+    calculation_errors = [message for result in results.values() for message in getattr(result, "errors", [])]
+    if calculation_errors:
+        raise PostingError(" ".join(calculation_errors))  # type: ignore[misc]
+    result = results.get("proforma")
     if not isinstance(result, JournalEntryProforma) or not _is_balanced(result):
         debit = sum((line.debit for line in result.lines), Decimal("0")) if isinstance(result, JournalEntryProforma) else 0
         credit = sum((line.credit for line in result.lines), Decimal("0")) if isinstance(result, JournalEntryProforma) else 0
