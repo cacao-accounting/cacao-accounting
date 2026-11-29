@@ -10,10 +10,13 @@ solicitud, el documento no se modifica ni se cancela directamente.
 
 from __future__ import annotations
 
+import os
 from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+
+import pytest
 
 from cacao_accounting.approval_engine import ApprovalEngine
 from cacao_accounting.database import (
@@ -27,6 +30,7 @@ from cacao_accounting.database import (
 )
 
 FECHA = date(2026, 5, 20)
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _empresa(entorno) -> str:
@@ -93,6 +97,7 @@ def _solicitudes(app, document_id: str) -> int:
         )
 
 
+@pytest.mark.skipif(DESKTOP, reason="El motor de aprobación no se habilita en modo escritorio.")
 def test_sin_regla_no_confirma_ni_cancela_stock_entry(entorno_contable_aislado):
     """El aviso de pendiente exige una solicitud persistida."""
     app = entorno_contable_aislado.app
@@ -115,6 +120,7 @@ def test_sin_regla_no_confirma_ni_cancela_stock_entry(entorno_contable_aislado):
     assert _solicitudes(app, entry_id) == 0
 
 
+@pytest.mark.skipif(DESKTOP, reason="El motor de aprobación no se habilita en modo escritorio.")
 def test_sin_regla_no_cae_a_la_cancelacion_directa_en_compras(entorno_contable_aislado):
     """Un error de solicitud no debe saltar la aprobación configurada."""
     app = entorno_contable_aislado.app
@@ -136,6 +142,7 @@ def test_sin_regla_no_cae_a_la_cancelacion_directa_en_compras(entorno_contable_a
     assert _solicitudes(app, order_id) == 0
 
 
+@pytest.mark.skipif(DESKTOP, reason="El motor de aprobación no se habilita en modo escritorio.")
 def test_un_error_de_solicitud_no_cancela_directamente(entorno_contable_aislado, monkeypatch):
     """Una excepción del motor tampoco habilita la anulación directa."""
     app = entorno_contable_aislado.app

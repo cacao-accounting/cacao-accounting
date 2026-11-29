@@ -33,9 +33,23 @@ from cacao_accounting.database import (
 
 
 @pytest.fixture
-def presupuestos(entorno_contable_aislado):
+def presupuestos(entorno_contable_aislado, request):
     """Crea presupuestos aislados con una línea real cada uno."""
     app = entorno_contable_aislado.app
+    # #1785: la gestión de presupuesto es una función de Cloud. El escenario
+    # fuerza ese modo para cubrir las rutas también en la corrida desktop, donde
+    # el blueprint las desvía a la portada de contabilidad.
+    previous_mode_present = "MODO_ESCRITORIO" in app.config
+    previous_mode = app.config.get("MODO_ESCRITORIO")
+    app.config["MODO_ESCRITORIO"] = False
+
+    def _restore_mode() -> None:
+        if previous_mode_present:
+            app.config["MODO_ESCRITORIO"] = previous_mode
+        else:
+            app.config.pop("MODO_ESCRITORIO", None)
+
+    request.addfinalizer(_restore_mode)
     sufijo = uuid4().hex[:6].upper()
     with app.app_context():
         centro = CostCenter(

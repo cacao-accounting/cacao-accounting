@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import csv
+import os
 import threading
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from sqlalchemy.pool import StaticPool
 
 from cacao_accounting import create_app
@@ -17,6 +19,8 @@ from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, database
 from cacao_accounting.imports.models import ImportBatch, ImportBatchError
 from cacao_accounting.imports.services.import_service import ImportService
+
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _crear_app(database_uri: str = "sqlite://", *, seed_currency: bool = True):
@@ -103,6 +107,7 @@ def test_detail_template_shows_recovery_actions_for_error_batch():
     assert "batch.import_status in (1, 2, 3, 7)" in template
 
 
+@pytest.mark.skipif(DESKTOP, reason="Las rutas de importación están deshabilitadas en modo escritorio.")
 def test_upload_route_resets_recoverable_batch(app, tmp_path):
     """#1393: upload en estado 2/7 resetea el lote para nueva validación."""
     from io import BytesIO
