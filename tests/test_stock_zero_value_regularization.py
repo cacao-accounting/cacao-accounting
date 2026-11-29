@@ -652,8 +652,33 @@ def test_cancelar_landed_cost_sin_consumo_reversa_por_libro_y_moneda(entorno_con
             .scalars()
             .all()
         )
-        assert stock_movements_after == stock_movements_before
-        assert book_entries_after == book_entries_before
+        # #1726: la anulación también deja su contrapartida append-only en el
+        # Stock Ledger (cantidad cero) con la valoración de cada libro.
+        assert set(stock_movements_before).issubset(set(stock_movements_after))
+        ids_movimientos_nuevos = sorted(set(stock_movements_after) - set(stock_movements_before))
+        assert len(ids_movimientos_nuevos) == 2
+        movimientos_nuevos = (
+            database.session.execute(database.select(StockLedgerEntry).where(StockLedgerEntry.id.in_(ids_movimientos_nuevos)))
+            .scalars()
+            .all()
+        )
+        assert all(row.qty_change == Decimal("0") for row in movimientos_nuevos)
+        assert sum((row.stock_value_difference for row in movimientos_nuevos), Decimal("0")) == Decimal("-3600")
+        assert {row.voucher_type for row in movimientos_nuevos} == {"import_landed_cost"}
+        assert set(book_entries_before).issubset(set(book_entries_after))
+        ids_entradas_nuevas = sorted(set(book_entries_after) - set(book_entries_before))
+        assert len(ids_entradas_nuevas) == 4
+        entradas_nuevas = (
+            database.session.execute(
+                database.select(StockLedgerBookEntry).where(StockLedgerBookEntry.id.in_(ids_entradas_nuevas))
+            )
+            .scalars()
+            .all()
+        )
+        assert {row.stock_ledger_entry_id for row in entradas_nuevas} == set(ids_movimientos_nuevos)
+        # Cada libro valora en su moneda: 3600 NIO y 100 USD repartidos en dos
+        # asignaciones; sumar monedas distintas no sería comparable.
+        assert {row.book_amount for row in entradas_nuevas} == {Decimal("-1800"), Decimal("-50")}
 
         gl_entries = (
             database.session.execute(

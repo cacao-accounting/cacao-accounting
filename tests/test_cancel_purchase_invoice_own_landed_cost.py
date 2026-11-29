@@ -27,6 +27,7 @@ from cacao_accounting.database import (
     UOM,
     User,
     Warehouse,
+    WarehouseCompanyAccount,
     database,
 )
 from cacao_accounting.fiscal_persistence_service import calculate_document_total_with_taxes
@@ -45,6 +46,19 @@ def test_purchase_invoice_cancels_own_capitalized_tax_cost(entorno_contable_aisl
         supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
         expense = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="5201")).scalar_one()
         tax_account = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="2105")).scalar_one()
+        inventory_account = database.session.execute(
+            database.select(Accounts).filter_by(entity="cacao", code="1109")
+        ).scalar_one()
+        # #1739: la bodega debe tener cuenta de inventario configurada para que
+        # la anulación valorizada pueda reconstruir su distribución por libro.
+        database.session.add(
+            WarehouseCompanyAccount(
+                warehouse_code=warehouse_code,
+                company="cacao",
+                inventory_account_id=inventory_account.id,
+                is_active=True,
+            )
+        )
         baseline_value = Decimal("1000")
         database.session.add(
             StockBin(
