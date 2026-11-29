@@ -397,7 +397,9 @@ def validate_batch_item_ownership(line: Any, item: Item | None = None) -> None:
     _require_batch_line(line, item)
 
 
-def _validate_batch(line, item, *, outgoing: bool = False, warehouse: str | None = None) -> None:
+def _validate_batch(
+    line, item, *, outgoing: bool = False, warehouse: str | None = None, posting_date: date | None = None
+) -> None:
     batch = _require_batch_line(line, item)
     batch_id = batch.id
     if outgoing:
@@ -414,14 +416,17 @@ def _validate_batch(line, item, *, outgoing: bool = False, warehouse: str | None
             )
             .with_for_update()
         ).first()
+        conditions = [
+            StockLedgerEntry.item_code == item.code,
+            StockLedgerEntry.batch_id == batch_id,
+            StockLedgerEntry.warehouse == warehouse,
+            StockLedgerEntry.is_cancelled.is_(False),
+            StockLedgerEntry.is_reversal.is_(False),
+        ]
+        if posting_date is not None:
+            conditions.append(StockLedgerEntry.posting_date <= posting_date)
         balance = database.session.execute(
-            select(func.coalesce(func.sum(StockLedgerEntry.qty_change), 0)).where(
-                StockLedgerEntry.item_code == item.code,
-                StockLedgerEntry.batch_id == batch_id,
-                StockLedgerEntry.warehouse == warehouse,
-                StockLedgerEntry.is_cancelled.is_(False),
-                StockLedgerEntry.is_reversal.is_(False),
-            )
+            select(func.coalesce(func.sum(StockLedgerEntry.qty_change), 0)).where(*conditions)
         ).scalar_one()
         requested = Decimal(str(getattr(line, "qty", 0) or 0))
         line_uom = getattr(line, "uom", None)
@@ -544,7 +549,7 @@ def validate_batch_serial(
     if not item or not item.is_stock_item:
         return
     if item.has_batch or item.has_expiry_date:
-        _validate_batch(line, item, outgoing=outgoing, warehouse=warehouse)
+        _validate_batch(line, item, outgoing=outgoing, warehouse=warehouse, posting_date=posting_date)
     else:
         validate_batch_item_ownership(line, item)
     if item.has_expiry_date:
