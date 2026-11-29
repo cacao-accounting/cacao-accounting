@@ -35,7 +35,12 @@ form.lines=[];
 form.insertImportedLines();
 process.stdout.write(JSON.stringify({warehouse:form.lines[0].warehouse}));
 """
-    result = subprocess.run(["node", "-e", script, str(js_path)], check=True, capture_output=True, text=True)
+    result = subprocess.run(
+        ["node", "-r", str(js_path.with_name("decimal.js")), "-e", script, str(js_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     out = json.loads(result.stdout)
     assert out["warehouse"] == "WH-B"
 

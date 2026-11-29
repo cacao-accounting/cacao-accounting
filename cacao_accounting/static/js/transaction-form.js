@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2025 - 2026 William Jose MORENO Reyes
 
 (function () {
+  const decimal = globalThis.cacaoDecimal || (typeof module !== 'undefined' && module.exports
+    ? require('./decimal.js')
+    : null);
   let uidCounter = 0;
 
   function createUid() {
@@ -49,41 +52,9 @@
   globalThis.cacaoLocalIsoDate = localIsoDate;
   globalThis.cacaoIsoDateInTimeZone = isoDateInTimeZone;
 
-  function toNumber(value) {
-    const parsed = Number.parseFloat(value || 0);
-    if (Number.isNaN(parsed)) return 0;
-    return parsed;
-  }
-
-  /** Serializa un valor financiero a cadena decimal limpia.
-   *
-   * No convierte a Number: normaliza exponentes y limita la fracción a la
-   * escala máxima del sistema para que Decimal(str(value)) reciba el texto
-   * exacto enviado por el formulario.
-   */
-  function toCurrencyString(value) {
-    if (value === null || value === undefined || value === '') return '0';
-    let str = typeof value === 'string' ? value.trim() : String(value);
-    if (!str) return '0';
-    const expMatch = str.match(/^([-+]?)(\d+)(?:\.(\d+))?[eE]([-+]?\d+)$/);
-    if (expMatch) {
-      const sign = expMatch[1] || '';
-      const digits = (expMatch[2] + (expMatch[3] || '')).replace(/^0+/, '') || '0';
-      const exp = parseInt(expMatch[4], 10) - (expMatch[3] || '').length;
-      if (exp >= 0) str = sign + digits + '0'.repeat(exp);
-      else {
-        const pos = digits.length + exp;
-        str = sign + (pos > 0 ? digits.slice(0, pos) + '.' + digits.slice(pos) : '0.' + '0'.repeat(-pos) + digits);
-      }
-    }
-    if (!/^[-+]?\d+(?:\.\d+)?$/.test(str)) return '0';
-    const sign = str.startsWith('-') ? '-' : '';
-    const unsigned = str.replace(/^[-+]/, '');
-    const [intPartRaw, fracRaw = ''] = unsigned.split('.');
-    const intPart = intPartRaw.replace(/^0+(?=\d)/, '') || '0';
-    const frac = fracRaw.slice(0, 9).replace(/0+$/, '');
-    const formatted = frac ? intPart + '.' + frac : intPart;
-    return sign && formatted !== '0' ? sign + formatted : formatted;
+  /** Serializa un decimal sin coerción binaria ni pérdida de sus dígitos. */
+  function toCurrencyString(value, scale = 9) {
+    return decimal.normalize(value, scale);
   }
 
   function normalizeAllowedUoms(source, fallback) {
@@ -575,13 +546,14 @@
           const fields = ['item_code', 'item_name', 'description', 'uom', 'qty', 'rate', 'amount',
             'batch_id', 'serial_no', 'account', 'warehouse', 'source_warehouse', 'target_warehouse',
             'cost_center', 'unit', 'project', 'remarks', 'source_type', 'source_id', 'source_item_id'];
-          const monetaryFields = new Set(['qty', 'rate', 'amount']);
+          const monetaryScales = new Map([['qty', 9], ['rate', 9], ['amount', 4]]);
           for (const [index, line] of this.lines.entries()) {
             for (const field of fields) {
               const input = root.querySelector(`[name="${field}_${index}"]`);
               if (!input) continue;
               const value = line[field];
-              const stringValue = monetaryFields.has(field) ? toCurrencyString(value) : String(value);
+              const scale = monetaryScales.get(field);
+              const stringValue = scale === undefined ? String(value) : toCurrencyString(value, scale);
               input.value = value === undefined || value === null ? '' : stringValue;
               input.dispatchEvent(new Event('input', { bubbles: true }));
               input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -605,19 +577,15 @@
         },
 
         _sumLineAmounts(lines) {
-          let total = 0;
-          for (const line of lines) {
-            total += toNumber(line.amount);
-          }
-          return total;
+          return decimal.sum(lines.map((line) => toCurrencyString(line.amount, 4)));
         },
 
         get documentTaxTotal() {
-          return toNumber(this.taxCharges.summary.document_tax_total);
+          return toCurrencyString(this.taxCharges.summary.document_tax_total, 4);
         },
 
         get grandTotal() {
-          return this.totalAmount + this.documentTaxTotal;
+          return decimal.add(this.totalAmount, this.documentTaxTotal);
         },
 
         newLine() {
@@ -626,12 +594,12 @@
             item_code: '',
             item_name: '',
             description: '',
-            qty: 1,
+            qty: '1',
             uom: '',
-            rate: 0,
-            discount_percentage: 0,
-            discount_amount: 0,
-            amount: 0,
+            rate: '0',
+            discount_percentage: '0',
+            discount_amount: '0',
+            amount: '0',
             warehouse: '',
             weight: '',
             weight_uom: '',
@@ -784,16 +752,19 @@
           line.source_document_no = '';
           line.source_item_id = '';
           line.price_list_name = '';
-          line.rate = 0;
-          line.amount = 0;
+          line.rate = '0';
+          line.amount = '0';
         },
 
         onUomChange(line, uom) {
-          const oldFactor = Number(line.uom_factors?.[line.uom]);
-          const newFactor = Number(line.uom_factors?.[uom]);
-          if (oldFactor > 0 && newFactor > 0) {
-            line.qty = toNumber(line.qty) * oldFactor / newFactor;
-            line.rate = toNumber(line.rate) * newFactor / oldFactor;
+          const oldFactor = toCurrencyString(line.uom_factors?.[line.uom], 9);
+          const newFactor = toCurrencyString(line.uom_factors?.[uom], 9);
+          if (decimal.isPositive(oldFactor) && decimal.isPositive(newFactor)) {
+            line.qty = decimal.divide(decimal.multiply(line.qty, oldFactor), newFactor, 9);
+            // El backend calcula el importe con esta tasa antes de aplicar su
+            // escala Numeric(20, 4); conservar nueve decimales evita cambiar
+            // el valor de la línea al convertir una UOM con factor no exacto.
+            line.rate = decimal.divide(decimal.multiply(line.rate, newFactor), oldFactor, 9);
           }
           line.uom = uom;
           this.calcAmount(line);
@@ -812,10 +783,10 @@
 
         _seedAppliedCatalogPrices() {
           for (const line of this.lines) {
-            if (!line.price_list_name || !toNumber(line.rate)) continue;
+            if (!line.price_list_name || decimal.isZero(line.rate)) continue;
             line._catalogPriceApplied = {
               signature: JSON.stringify(this._pricingContext(line)),
-              rate: toNumber(line.rate)
+              rate: toCurrencyString(line.rate, 9),
             };
           }
         },
@@ -826,7 +797,7 @@
             customer_id: this.header.party || '',
             currency: this.header.currency || this.header.transaction_currency || '',
             item_code: line.item_code,
-            qty: toCurrencyString(line.qty || 1),
+            qty: decimal.isZero(line.qty) ? '1' : toCurrencyString(line.qty, 9),
             uom: line.uom || '',
             posting_date: this.header.posting_date || '',
           };
@@ -834,8 +805,9 @@
 
         _clearStaleCatalogPrice(line, signature) {
           const applied = line._catalogPriceApplied;
-          if (!applied || applied.signature === signature || toNumber(line.rate) !== applied.rate) return;
-          line.rate = 0;
+          const currentRate = toCurrencyString(line.rate, 9);
+          if (!applied || applied.signature === signature || currentRate !== applied.rate) return;
+          line.rate = '0';
           line.price_list_name = '';
           delete line._catalogPriceApplied;
           this.calcAmount(line);
@@ -863,13 +835,13 @@
               (payload.transaction_currency && payload.transaction_currency !== requestedContext.currency)
             ) return;
             if (payload.price === null) {
-              line.rate = 0;
+              line.rate = '0';
               line.price_list_name = '';
               delete line._catalogPriceApplied;
               this.calcAmount(line);
               return;
             }
-            line.rate = toNumber(payload.price);
+            line.rate = toCurrencyString(payload.price, 9);
             line.price_list_name = payload.price_list_name || '';
             line._catalogPriceApplied = { signature, rate: line.rate };
             this.calcAmount(line);
@@ -924,20 +896,23 @@
         },
 
         calcAmount(line) {
-          if (this.allowManualAmount && toNumber(line.qty) === 0) {
-            line.amount = toNumber(line.amount);
+          line.qty = toCurrencyString(line.qty, 9);
+          line.rate = toCurrencyString(line.rate, 9);
+          line.discount_percentage = toCurrencyString(line.discount_percentage, 4);
+          line.discount_amount = toCurrencyString(line.discount_amount, 4);
+          if (this.allowManualAmount && decimal.isZero(line.qty)) {
+            line.amount = toCurrencyString(line.amount, 4);
             this.queueTaxPreview();
             return;
           }
-          const gross = toNumber(line.qty) * toNumber(line.rate);
-          const percentage = toNumber(line.discount_percentage);
-          const discountAmount = toNumber(line.discount_amount);
-          if (percentage > 0) {
-            line.amount = gross * (1 - (percentage / 100));
-          } else if (discountAmount > 0) {
-            line.amount = Math.max(gross - discountAmount, 0);
+          const gross = decimal.multiply(line.qty, line.rate);
+          if (decimal.isPositive(line.discount_percentage)) {
+            const payableShare = decimal.subtract('100', line.discount_percentage);
+            line.amount = decimal.divide(decimal.multiply(gross, payableShare), '100', 4);
+          } else if (decimal.isPositive(line.discount_amount)) {
+            line.amount = decimal.round(decimal.maximum(decimal.subtract(gross, line.discount_amount), '0'), 4);
           } else {
-            line.amount = gross;
+            line.amount = decimal.round(gross, 4);
           }
           this.queueTaxPreview();
         },
@@ -1003,15 +978,15 @@
             item_code: line.item_code || '',
             item_name: line.item_name || '',
             description: line.description || '',
-            qty: toCurrencyString(line.qty),
+            qty: toCurrencyString(line.qty, 9),
             uom: line.uom || '',
-            rate: toCurrencyString(line.rate),
-            amount: toCurrencyString(line.amount),
-            discount_percentage: toCurrencyString(line.discount_percentage),
-            discount_amount: toCurrencyString(line.discount_amount),
-            weight: line.weight === '' || line.weight === null || line.weight === undefined ? '' : toCurrencyString(line.weight),
+            rate: toCurrencyString(line.rate, 9),
+            amount: toCurrencyString(line.amount, 4),
+            discount_percentage: toCurrencyString(line.discount_percentage, 4),
+            discount_amount: toCurrencyString(line.discount_amount, 4),
+            weight: line.weight === '' || line.weight === null || line.weight === undefined ? '' : toCurrencyString(line.weight, 9),
             weight_uom: line.weight_uom || '',
-            volume: line.volume === '' || line.volume === null || line.volume === undefined ? '' : toCurrencyString(line.volume),
+            volume: line.volume === '' || line.volume === null || line.volume === undefined ? '' : toCurrencyString(line.volume, 9),
             volume_uom: line.volume_uom || '',
             batch_id: line.batch_id || '',
             serial_no: line.serial_no || '',
@@ -1041,8 +1016,8 @@
             base_mode: line.base_mode || 'goods',
             include_concepts: line.include_concepts || [],
             exclude_concepts: line.exclude_concepts || [],
-            rate: toCurrencyString(line.rate),
-            amount: toCurrencyString(line.amount),
+            rate: toCurrencyString(line.rate, 4),
+            amount: toCurrencyString(line.amount, 4),
             accounting_treatment: accountingTreatment,
             allocation_method: line.allocation_method || '',
             affects_inventory: accountingTreatment === 'capitalizable_inventory_cost',
@@ -1234,16 +1209,16 @@
 
         calcTaxLine(line) {
           const hasBase = line.base_amount !== null && line.base_amount !== undefined && line.base_amount !== '';
-          line.base_amount = toNumber(hasBase ? line.base_amount : this.totalAmount);
-          line.rate = toNumber(line.rate);
+          line.base_amount = toCurrencyString(hasBase ? line.base_amount : this.totalAmount, 4);
+          line.rate = toCurrencyString(line.rate, 4);
           line.amount = this.calculateTaxAmount(line);
         },
 
         calculateTaxAmount(line) {
           if (line.calculation_method === 'percentage') {
-            return line.base_amount * line.rate / 100;
+            return decimal.divide(decimal.multiply(line.base_amount, line.rate), '100', 4);
           }
-          return toNumber(line.amount);
+          return toCurrencyString(line.amount, 4);
         },
 
         recalculateTaxSummary() {
@@ -1258,7 +1233,7 @@
           summary.capitalizable_tax_total = toCurrencyString(capitalizableTaxTotal);
           summary.separate_tax_total = toCurrencyString(separateTaxTotal);
           summary.withholding_total = toCurrencyString(withholdingTotal);
-          summary.grand_total = toCurrencyString(this.totalAmount + documentTaxTotal);
+          summary.grand_total = decimal.add(this.totalAmount, documentTaxTotal);
           this.taxCharges.summary = summary;
         },
 
@@ -1267,21 +1242,14 @@
         },
 
         _sumLinesByTaxType(lines, taxType) {
-          let total = 0;
-          for (const line of lines) {
-            let amount = 0;
-            if (taxType === 'affects') {
-              amount = this._taxAmountIfAffects(line);
-            } else if (taxType === 'capitalizable') {
-              amount = this._taxAmountIfCapitalizable(line);
-            } else if (taxType === 'separate') {
-              amount = this._taxAmountIfSeparate(line);
-            } else if (taxType === 'withholding') {
-              amount = this._taxAmountIfWithholding(line);
-            }
-            total += amount;
-          }
-          return total;
+          const amounts = lines.map((line) => {
+            if (taxType === 'affects') return this._taxAmountIfAffects(line);
+            if (taxType === 'capitalizable') return this._taxAmountIfCapitalizable(line);
+            if (taxType === 'separate') return this._taxAmountIfSeparate(line);
+            if (taxType === 'withholding') return this._taxAmountIfWithholding(line);
+            return '0';
+          });
+          return decimal.sum(amounts);
         },
 
         _taxAmountIfAffects(line) {
@@ -1289,7 +1257,7 @@
           const isIncludedInPrice = line.included_in_price;
           const notAffectsTotal = line.affects_document_total === false;
           if (isWithholding || isIncludedInPrice || notAffectsTotal) return 0;
-          return toNumber(line.amount);
+          return toCurrencyString(line.amount, 4);
         },
 
         calcCapitalizableTaxTotal(lines) {
@@ -1299,7 +1267,7 @@
         _taxAmountIfCapitalizable(line) {
           const isCapitalizable = line.accounting_treatment === 'capitalizable_inventory_cost';
           if (!isCapitalizable) return 0;
-          return toNumber(line.amount);
+          return toCurrencyString(line.amount, 4);
         },
 
         calcSeparateTaxTotal(lines) {
@@ -1309,7 +1277,7 @@
         _taxAmountIfSeparate(line) {
           const isSeparate = line.accounting_treatment === 'separate_tax_account';
           if (!isSeparate) return 0;
-          return toNumber(line.amount);
+          return toCurrencyString(line.amount, 4);
         },
 
         calcWithholdingTotal(lines) {
@@ -1319,7 +1287,7 @@
         _taxAmountIfWithholding(line) {
           const isWithholding = line.type === 'withholding';
           if (!isWithholding) return 0;
-          return toNumber(line.amount);
+          return toCurrencyString(line.amount, 4);
         },
 
 	        async fetchSource(apiUrl) {
@@ -1557,7 +1525,7 @@
           line.item_name = item.item_name || '';
           line.qty = this.normalizeSourceQty(item);
           line.uom = item.uom || '';
-          line.rate = toNumber(item.rate || 0);
+          line.rate = toCurrencyString(item.rate, 9);
           line.source_type = item.source_type || '';
           line.source_id = item.source_id || '';
           line.source_document_no = item.source_document_no || '';
@@ -1573,8 +1541,8 @@
 
         normalizeSourceQty(item) {
           const qty = item.qty;
-          if (qty !== null && qty !== undefined && qty !== '') return toNumber(qty);
-          return toNumber(item.pending_qty || 0);
+          if (qty !== null && qty !== undefined && qty !== '') return toCurrencyString(qty, 9);
+          return toCurrencyString(item.pending_qty, 9);
         },
 
         cleanupEmptyLines() {
@@ -1596,7 +1564,8 @@
 
         formatMoney(value) {
           const decimals = this.currencyDecimals();
-          return Number(value || 0).toLocaleString(undefined, {
+          return decimal.format(value, {
+            locale: globalThis.navigator?.language,
             minimumFractionDigits: decimals,
             maximumFractionDigits: decimals,
           });
@@ -1606,9 +1575,9 @@
           return JSON.stringify(
             (this.taxCharges.lines || []).map((line) => ({
               ...line,
-              base_amount: toCurrencyString(line.base_amount),
-              rate: toCurrencyString(line.rate),
-              amount: toCurrencyString(line.amount),
+              base_amount: toCurrencyString(line.base_amount, 4),
+              rate: toCurrencyString(line.rate, 4),
+              amount: toCurrencyString(line.amount, 4),
             }))
           );
         },
@@ -1730,10 +1699,10 @@
           if (this.importModal.doctype === 'journal_entry') {
             context.existing_lines = (this.lines || []).map((line) => ({
               account: line.account || line.item_code || '',
-              debit: toCurrencyString(line.debit ?? 0),
-              credit: toCurrencyString(line.credit ?? 0),
+              debit: toCurrencyString(line.debit, 4),
+              credit: toCurrencyString(line.credit, 4),
               currency: line.currency || this.header.currency || '',
-              exchange_rate: toCurrencyString(line.exchange_rate || 1),
+              exchange_rate: toCurrencyString(line.exchange_rate || 1, 9),
               party_type: line.party_type || '',
               party: line.party || '',
               cost_center: line.cost_center || '',
@@ -1811,20 +1780,20 @@
           }
 
           // Handle specific mappings
-          if (row.quantity !== undefined) line.qty = toNumber(row.quantity);
-          if (row.rate !== undefined) line.rate = toNumber(row.rate);
+          if (row.quantity !== undefined) line.qty = toCurrencyString(row.quantity, 9);
+          if (row.rate !== undefined) line.rate = toCurrencyString(row.rate, 9);
           if (row.account !== undefined) line.account = row.account;
           if (row.discount !== undefined) {
-            line.discount_percentage = toNumber(row.discount);
-            line.discount_amount = 0;
+            line.discount_percentage = toCurrencyString(row.discount, 4);
+            line.discount_amount = '0';
           }
           if (row.discount_percentage !== undefined) {
-            line.discount_percentage = toNumber(row.discount_percentage);
-            line.discount_amount = 0;
+            line.discount_percentage = toCurrencyString(row.discount_percentage, 4);
+            line.discount_amount = '0';
           }
           if (row.discount_amount !== undefined) {
-            line.discount_amount = toNumber(row.discount_amount);
-            line.discount_percentage = 0;
+            line.discount_amount = toCurrencyString(row.discount_amount, 4);
+            line.discount_percentage = '0';
           }
           if (row.warehouse !== undefined) line.warehouse = row.warehouse;
           if (row.source_warehouse !== undefined) line.source_warehouse = row.source_warehouse;
@@ -1856,18 +1825,18 @@
         },
 
         _applyJournalEntryDebitCredit(line, row) {
-          const dr = toNumber(row.debit);
-          const cr = toNumber(row.credit);
-          if (dr > 0) {
-            line.rate = dr;
-            line.qty = 1;
-            line.debit = dr;
-            line.credit = 0;
-          } else if (cr > 0) {
-            line.rate = -cr;
-            line.qty = 1;
-            line.debit = 0;
-            line.credit = cr;
+          const debit = toCurrencyString(row.debit, 4);
+          const credit = toCurrencyString(row.credit, 4);
+          if (decimal.isPositive(debit)) {
+            line.rate = debit;
+            line.qty = '1';
+            line.debit = debit;
+            line.credit = '0';
+          } else if (decimal.isPositive(credit)) {
+            line.rate = decimal.subtract('0', credit);
+            line.qty = '1';
+            line.debit = '0';
+            line.credit = credit;
           }
         },
 

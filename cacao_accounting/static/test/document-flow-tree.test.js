@@ -144,8 +144,8 @@ describe('document-flow-tree', function () {
       { relation_type: 'payment_reference', relation_status: 'reverted', applied_amount: '100', children: [] },
     ];
 
-    assert.strictEqual(tree.currentAppliedAmount, 300);
-    assert.strictEqual(tree.currentUnallocatedAmount, 200);
+    assert.strictEqual(tree.currentAppliedAmount, '300');
+    assert.strictEqual(tree.currentUnallocatedAmount, '200');
   });
 
   it('uses the current API status when a payment was cancelled after page render', function () {
@@ -160,8 +160,43 @@ describe('document-flow-tree', function () {
     tree.downstream = [{ relation_type: 'payment_reference', relation_status: 'reverted', applied_amount: '125' }];
 
     assert.strictEqual(tree.isCancelled, true);
-    assert.strictEqual(tree.currentAppliedAmount, 0);
-    assert.strictEqual(tree.currentUnallocatedAmount, 0);
+    assert.strictEqual(tree.currentAppliedAmount, '0');
+    assert.strictEqual(tree.currentUnallocatedAmount, '0');
+  });
+
+  it('renders large document and payment amounts without changing their digits', function () {
+    const current = {
+      document_type: 'payment_entry',
+      document_id: 'PAY-LARGE',
+      total: '9007199254740993.20',
+      unallocated_amount: '0.20',
+      currency: 'NIO',
+      applied_amount: '9007199254740993.20',
+    };
+    const html = renderTree([current], current, true);
+
+    assert.ok(html.includes('NIO 9,007,199,254,740,993.20'));
+    assert.ok(!html.includes('9,007,199,254,740,994'));
+
+    const tree = documentFlowTree({});
+    tree.current = current;
+    assert.strictEqual(tree.currentAppliedAmount, '9007199254740993');
+    assert.strictEqual(tree.currentUnallocatedAmount, '0.2');
+    const summary = tree.renderCurrentNode();
+    assert.ok(summary.includes('NIO 9,007,199,254,740,993.20'));
+    assert.ok(summary.includes('NIO 9,007,199,254,740,993.00'));
+    assert.ok(summary.includes('NIO 0.20'));
+  });
+
+  it('clamps negative unallocated balances and rejects invalid amounts', function () {
+    const tree = documentFlowTree({});
+    tree.current = { document_type: 'payment_entry', total: '500', unallocated_amount: '-20' };
+    assert.strictEqual(tree.currentAppliedAmount, '500');
+    assert.strictEqual(tree.currentUnallocatedAmount, '0');
+
+    tree.current.unallocated_amount = 'not-a-decimal';
+    assert.strictEqual(tree.currentAppliedAmount, null);
+    assert.strictEqual(tree.currentUnallocatedAmount, null);
   });
 
   it('ignores stale responses and errors from earlier loads', async function () {

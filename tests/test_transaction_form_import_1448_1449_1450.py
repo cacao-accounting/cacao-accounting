@@ -17,7 +17,7 @@ from cacao_accounting import _transaction_form_i18n_labels
 def _run_js(script: str) -> dict:
     js_path = Path(__file__).parents[1] / "cacao_accounting/static/js/transaction-form.js"
     result = subprocess.run(
-        ["node", "-e", script, str(js_path)],
+        ["node", "-r", str(js_path.with_name("decimal.js")), "-e", script, str(js_path)],
         check=True,
         capture_output=True,
         text=True,

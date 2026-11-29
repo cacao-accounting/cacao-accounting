@@ -135,17 +135,17 @@ const config = JSON.parse(process.argv[2]);
 const baseUom = config.items[0].default_uom;
 const commercialUom = config.items[0].allowed_uoms[1];
 const line = form.normalizeLine({item_code: config.items[0].code, item_name: 'Bolts', qty: 2, uom: commercialUom, rate: 5});
-if (line.uom !== commercialUom || line.qty !== 2 || line.rate !== 5 || line.amount !== 10) {
+if (line.uom !== commercialUom || line.qty !== '2' || line.rate !== '5' || line.amount !== '10') {
   throw new Error('edit changed the stored commercial line before UOM conversion');
 }
 form.onUomChange(line, baseUom);
-if (line.uom !== baseUom || line.qty !== 24) throw new Error('UOM change did not preserve base quantity');
-if (Math.abs(line.rate - (5 / 12)) > 1e-9) throw new Error('UOM change did not convert the unit rate');
-if (Math.abs(line.amount - 10) > 1e-9) throw new Error('UOM change did not preserve the line amount');
+if (line.uom !== baseUom || line.qty !== '24') throw new Error('UOM change did not preserve base quantity');
+if (line.rate !== '0.416666667') throw new Error('UOM change lost the rate precision used by the backend');
+if (line.amount !== '10') throw new Error('UOM change did not preserve the line amount');
 form.onUomChange(line, commercialUom);
-if (line.uom !== commercialUom || Math.abs(line.qty - 2) > 1e-9) throw new Error('UOM roundtrip changed physical quantity');
-if (Math.abs(line.rate - 5) > 1e-9 || Math.abs(line.amount - 10) > 1e-9) {
-  throw new Error('UOM roundtrip changed unit rate or line amount');
+if (line.uom !== commercialUom || line.qty !== '2') throw new Error('UOM roundtrip changed physical quantity');
+if (line.rate !== '5.000000004' || line.amount !== '10') {
+  throw new Error('UOM roundtrip did not preserve the line amount at system precision');
 }
 form.onUomChange(line, baseUom);
 process.stdout.write(JSON.stringify(line));
@@ -192,7 +192,7 @@ process.stdout.write(JSON.stringify(line));
         )
 
         result = subprocess.run(
-            ["node", "-e", script, str(js_path), json.dumps(config)],
+            ["node", "-r", str(js_path.with_name("decimal.js")), "-e", script, str(js_path), json.dumps(config)],
             check=False,
             capture_output=True,
             text=True,
@@ -200,9 +200,9 @@ process.stdout.write(JSON.stringify(line));
         assert result.returncode == 0, result.stderr
         converted_line = json.loads(result.stdout)
         assert converted_line["uom"] == base_uom
-        assert converted_line["qty"] == 24
-        assert converted_line["rate"] == pytest.approx(5 / 12)
-        assert converted_line["amount"] == pytest.approx(10)
+        assert converted_line["qty"] == "24"
+        assert Decimal(str(converted_line["rate"])) == Decimal("0.416666667")
+        assert Decimal(str(converted_line["amount"])) == Decimal("10")
 
         monkeypatch.setattr(inventory_services, "_validate_stock_entry_company", lambda _value, _action: "cacao")
         monkeypatch.setattr(inventory_services, "_validate_stock_entry_dimensions", lambda *_args: None)
