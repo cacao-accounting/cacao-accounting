@@ -28678,3 +28678,6 @@ msgstr "Payment type '%(payment_type)s' is not valid."
 
 msgid "Conciliación automática pendiente de aprobación por la regla de matching '{0}' contra {1} {2} por {3}."
 msgstr "Automatic reconciliation pending approval by matching rule '{0}' against {1} {2} for {3}."
+
+msgid "La cotización debe pertenecer al mismo proveedor del documento origen."
+msgstr "The quotation must belong to the same supplier as the source document."
