@@ -37,6 +37,7 @@ describe("dashboard", function () {
     delete globalThis.document;
     delete globalThis.fetch;
     delete globalThis.dashboard;
+    delete globalThis.Chart;
   });
 
   it("keeps loading while a newer filter request is pending", async function () {
@@ -238,5 +239,53 @@ describe("dashboard", function () {
     } finally {
       Intl.NumberFormat = original;
     }
+  });
+
+  it("labels monthly chart points with the year when the series spans years", function () {
+    const captured = [];
+    globalThis.Chart = class {
+      constructor(_canvas, configuration) {
+        captured.push(configuration);
+      }
+
+      destroy() {}
+    };
+    const dashboard = loadDashboard(() => Promise.resolve(response({ sections: {} })));
+    dashboard.payload.sections = {
+      accounting: {
+        charts: {
+          monthly_result: [
+            { year: 2025, month: 1, income: "100", expenses: "0" },
+            { year: 2026, month: 1, income: "200", expenses: "0" },
+          ],
+        },
+      },
+      sales: {
+        charts: {
+          trend: [
+            { year: 2025, month: 1, total: "100" },
+            { year: 2026, month: 1, total: "200" },
+          ],
+        },
+      },
+    };
+
+    globalThis.document = {
+      getElementById: (id) => ({ id }),
+      documentElement: { dataset: { theme: "light" } },
+      querySelector: () => null,
+    };
+    dashboard.renderCharts();
+
+    assert.deepStrictEqual(captured[0].data.labels, ["Ene 2025", "Ene 2026"]);
+    assert.deepStrictEqual(captured[1].data.labels, ["Ene 2025", "Ene 2026"]);
+    delete globalThis.Chart;
+  });
+
+  it("keeps the month-only label for payloads without a year", function () {
+    const dashboard = loadDashboard(() => Promise.resolve(response({ sections: {} })));
+
+    assert.strictEqual(dashboard.periodLabel({ month: 5 }), "May");
+    assert.strictEqual(dashboard.periodLabel({ year: 2026, month: 5 }), "May 2026");
   });
 });
