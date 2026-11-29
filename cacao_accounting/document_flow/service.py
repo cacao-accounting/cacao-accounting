@@ -641,6 +641,7 @@ def create_document_relation(
     qty_in_base_uom: Any | None = None,
     rate: Any = None,
     amount: Any = None,
+    relation_type: str | None = None,
 ) -> DocumentRelation:
     """Crea una relacion entre líneas validando parcialidad y compania.
 
@@ -701,7 +702,7 @@ def create_document_relation(
         uom=presentation_uom,
         rate=decimal_or_zero(rate),
         amount=decimal_or_zero(amount),
-        relation_type=flow.relation_type,
+        relation_type=relation_type or flow.relation_type,
         status="active",
     )
     save_relation(relation)
@@ -922,6 +923,17 @@ def close_line_balance(
     target_key = _known_target_key(target_type)
     if not reason.strip():
         raise DocumentFlowError(_("Debe indicar el motivo del cierre de saldo."), 409)
+    if not is_allowed_flow(source_key, target_key):
+        raise DocumentFlowError(
+            _("Relación no permitida: %(source_key)s -> %(target_key)s")
+            % {"source_key": source_key, "target_key": target_key},
+            400,
+        )
+    source_document = get_document(source_key, source_id)
+    if source_document is None:
+        raise DocumentFlowError(_("Documento origen no encontrado."), 404)
+    if getattr(source_document, "docstatus", None) != 1:
+        raise DocumentFlowError(_("El documento origen debe estar aprobado para cerrar saldos."), 409)
     source_item = get_document_item(source_key, source_item_id)
     if source_item is None:
         raise DocumentFlowError(_(_MSG_LINEA_ORIGEN), 404)
@@ -929,8 +941,6 @@ def close_line_balance(
     # ese mismo documento y no a otro de la compañía o de otra compañía.
     if get_item_parent_id(get_document_type(source_key), source_item) != str(source_id):
         raise DocumentFlowError(_("La línea origen no pertenece al documento indicado."), 400)
-    if get_document(source_key, source_id) is None:
-        raise DocumentFlowError(_("Documento origen no encontrado."), 404)
     available = pending_qty(
         source_key,
         source_id,

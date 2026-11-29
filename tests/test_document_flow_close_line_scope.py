@@ -274,6 +274,96 @@ def test_close_line_accepts_its_own_line(close_line_scenario):
     assert Decimal(str(response.get_json()["state"]["closed_qty"])) == Decimal("10")
 
 
+def test_service_rejects_a_draft_source(close_line_scenario):
+    """Un documento en borrador no puede cerrar saldos."""
+    app, ids = close_line_scenario
+    with app.app_context():
+        order = database.session.get(SalesOrder, ids["alpha_order"])
+        order.docstatus = 0
+        database.session.flush()
+
+        with pytest.raises(DocumentFlowError, match="aprobado"):
+            close_line_balance(
+                source_type="sales_order",
+                source_id=ids["alpha_order"],
+                source_item_id=ids["alpha_line"],
+                target_type="sales_invoice",
+                reason="Cierre sobre borrador",
+            )
+        database.session.rollback()
+
+
+def test_service_rejects_a_pair_outside_the_allowed_flows(close_line_scenario):
+    """Un par de tipos inexistente no crea estado de flujo."""
+    app, ids = close_line_scenario
+    with app.app_context():
+        with pytest.raises(DocumentFlowError, match="Relación no permitida"):
+            close_line_balance(
+                source_type="sales_order",
+                source_id=ids["alpha_order"],
+                source_item_id=ids["alpha_line"],
+                target_type="purchase_receipt",
+                reason="Flujo inexistente",
+            )
+
+        state = database.session.execute(
+            database.select(DocumentLineFlowState).filter_by(
+                source_id=ids["alpha_order"],
+                target_type="purchase_receipt",
+            )
+        ).scalar_one_or_none()
+        assert state is None
+
+
+def test_close_line_api_rejects_a_draft_source(close_line_scenario):
+    """La ruta HTTP responde error controlado y no publica un cierre de borrador."""
+    app, ids = close_line_scenario
+    with app.app_context():
+        order = database.session.get(SalesOrder, ids["alpha_order"])
+        order.docstatus = 0
+        database.session.commit()
+
+    client = _authenticated_client(app, ids["seller"])
+    response = client.post(
+        CLOSE_URL,
+        json={
+            "source_document_type": "sales_order",
+            "source_document_id": ids["alpha_order"],
+            "source_row_id": ids["alpha_line"],
+            "target_document_type": "sales_invoice",
+            "reason": "Cierre sobre borrador",
+        },
+    )
+
+    assert response.status_code == 409
+    with app.app_context():
+        state = database.session.execute(
+            database.select(DocumentLineFlowState).filter_by(
+                source_id=ids["alpha_order"],
+                target_type="sales_invoice",
+            )
+        ).scalar_one_or_none()
+        assert state is None
+
+
+def test_close_document_rejects_a_draft_source(close_line_scenario):
+    """El cierre masivo usa la misma validación de estado del origen."""
+    app, ids = close_line_scenario
+    with app.app_context():
+        order = database.session.get(SalesOrder, ids["alpha_order"])
+        order.docstatus = 0
+        database.session.flush()
+
+        with pytest.raises(DocumentFlowError, match="aprobado"):
+            close_document_balances(
+                source_type="sales_order",
+                source_id=ids["alpha_order"],
+                target_type="sales_invoice",
+                reason="Cierre masivo sobre borrador",
+            )
+        database.session.rollback()
+
+
 def test_close_document_ignores_draft_target_reservations(close_line_scenario):
     """Document-wide and per-line closure use the same pending-quantity rule."""
     app, ids = close_line_scenario

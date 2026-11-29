@@ -28669,3 +28669,6 @@ msgstr "No realized exchange loss account is configured."
 
 msgid "La cuenta contable de la diferencia cambiaria no existe."
 msgstr "The exchange difference accounting account does not exist."
+
+msgid "El documento origen debe estar aprobado para cerrar saldos."
+msgstr "The source document must be approved to close balances."
