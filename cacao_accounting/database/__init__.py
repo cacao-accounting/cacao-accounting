@@ -2015,6 +2015,12 @@ class PurchaseOrder(database.Model, DocBase):  # type: ignore[name-defined]
     tax_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
     grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
     base_grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    tax_template_id = database.Column(
+        database.String(26),
+        database.ForeignKey(TAX_TEMPLATE_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+        index=True,
+    )
     billing_address_id = database.Column(
         database.String(26), database.ForeignKey(ADDRESS_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )

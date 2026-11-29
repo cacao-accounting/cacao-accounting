@@ -3280,6 +3280,7 @@ def compras_factura_compra_nuevo():
             "posting_date": str(date.today()),
             "party": getattr(source, "supplier_id", None) or "",
             "party_label": getattr(source, "supplier_name", None) or "",
+            "tax_template_id": getattr(source, "tax_template_id", None) or "",
         }
     if request.method == "POST":
         response = _create_purchase_invoice_from_request()
