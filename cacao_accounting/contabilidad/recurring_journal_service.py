@@ -73,7 +73,8 @@ def create_recurring_template(data: Dict[str, Any], items: List[Dict[str, Any]],
     validate_template_balance(items)
     frequency = normalize_recurring_frequency(data.get("frequency"))
     company = data["company"]
-    _validate_template_projects(company, items)
+    normalized_items = [{**item, "account_code": _normalize_account_code(company, item.get("account_code"))} for item in items]
+    _validate_template_projects(company, normalized_items)
     books = _authorized_template_books(company, data.get("books"), user_id, "crear")
     primary_book = _book_for_reference(company, books[0]) if books else None
 
@@ -96,10 +97,10 @@ def create_recurring_template(data: Dict[str, Any], items: List[Dict[str, Any]],
     database.session.add(template)
     database.session.flush()
 
-    for item in items:
+    for item in normalized_items:
         line = RecurringJournalItem(
             template_id=template.id,
-            account_code=_normalize_account_code(company, item["account_code"]),
+            account_code=item["account_code"],
             debit=item.get("debit", 0),
             credit=item.get("credit", 0),
             description=item.get("description"),
@@ -139,6 +140,8 @@ def validate_template_balance(items: List[Dict[str, Any]]):
     y descartaría uno de los lados (#1492).
     """
     for index, item in enumerate(items, start=1):
+        if not str(item.get("account_code") or "").strip():
+            raise RecurringJournalError(_("Cada línea debe tener una cuenta contable."))
         debit = _template_amount(item.get("debit", 0))
         credit = _template_amount(item.get("credit", 0))
         if debit < 0 or credit < 0:
@@ -166,7 +169,9 @@ def validate_template_balance(items: List[Dict[str, Any]]):
 
 def _validate_persisted_template_lines(items: List[RecurringJournalItem]) -> None:
     """Revalida líneas ya persistidas antes de aprobar o aplicar (#1492)."""
-    validate_template_balance([{"debit": item.debit, "credit": item.credit} for item in items])
+    validate_template_balance(
+        [{"account_code": item.account_code, "debit": item.debit, "credit": item.credit} for item in items]
+    )
 
 
 def approve_recurring_template(template_id: str, user_id: str):
