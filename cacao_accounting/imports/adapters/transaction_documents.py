@@ -677,7 +677,11 @@ class TransactionDocumentAdapter(BaseImportAdapter):
                 )
             )
         self._validate_transaction_currency(transaction_currency)
-        explicit_rate = first_row.get("tipo_cambio") or first_row.get("exchange_rate")
+        # #1382: un cero numérico es un dato explícito y debe rechazarse, no
+        # un valor vacío que active la tasa histórica silenciosamente.
+        explicit_rate = first_row.get("tipo_cambio")
+        if explicit_rate in (None, ""):
+            explicit_rate = first_row.get("exchange_rate")
         explicit_decimal = self._finite_decimal(explicit_rate, "tipo de cambio") if explicit_rate not in (None, "") else None
         if transaction_currency == base_currency:
             return transaction_currency, base_currency, Decimal("1")

@@ -210,8 +210,11 @@ class PurchaseOrderAdapter(BaseImportAdapter):
         transaction_currency = first_row.get("moneda") or base_currency
         if not transaction_currency or transaction_currency == base_currency:
             return transaction_currency, base_currency, Decimal("1")
+        # #1382: preserve un cero numérico como dato explícito para rechazarlo;
+        # solo un valor ausente o vacío autoriza la tasa histórica.
         raw_rate = first_row.get("tipo_cambio")
-        if raw_rate:
+        explicit_rate = raw_rate not in (None, "")
+        if explicit_rate:
             rate_dec = _finite_decimal(raw_rate, "tipo de cambio")
         else:
             from cacao_accounting.contabilidad.posting import _lookup_exchange_rate
@@ -224,6 +227,8 @@ class PurchaseOrderAdapter(BaseImportAdapter):
         if not rate_dec.is_finite():
             raise ValueError(_("Tipo de cambio debe ser finito."))
         if rate_dec <= 0:
+            if explicit_rate:
+                raise ValueError(_("El tipo de cambio debe ser positivo."))
             raise ValueError(
                 _("No existe tipo de cambio para %(transaction_currency)s -> %(base_currency)s en %(posting_date)s.")
                 % {
