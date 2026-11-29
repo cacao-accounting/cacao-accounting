@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -139,6 +140,48 @@ def test_candidatos_exactos_de_reglas_distintas_no_se_autoconcilian(isolated_app
     assert resultado.reason == "ambiguous"
     assert resultado.candidate_reference_id is None
     assert conciliaciones == []
+
+
+def test_regla_reportada_es_la_del_candidato_con_mayor_score(isolated_app, monkeypatch):
+    """Si dos reglas aportan el mismo destino, se atribuye la de mayor score."""
+    transaction_id, primera_id = _escenario_con_dos_reglas(isolated_app)
+    with isolated_app.app_context():
+        segunda = (
+            database.session.execute(database.select(BankMatchingRule).order_by(BankMatchingRule.priority.desc()))
+            .scalars()
+            .first()
+        )
+        segunda_id, segunda_nombre = segunda.id, segunda.name
+
+    bajo = replace(_candidato("pe-unico", "100"), score=80)
+    alto = replace(_candidato("pe-unico", "100"), score=100)
+
+    def candidatos(_transaction_id, *, days_tolerance, amount_tolerance):
+        return [bajo] if days_tolerance == 7 else [alto]
+
+    conciliaciones: list[object] = []
+    eventos: list[tuple[object, str, str]] = []
+    monkeypatch.setattr(statement_service, "find_bank_reconciliation_candidates", candidatos)
+    monkeypatch.setattr(
+        statement_service,
+        "reconcile_bank_items",
+        lambda request: conciliaciones.append(request) or SimpleNamespace(id="rec-1"),
+    )
+    monkeypatch.setattr(
+        statement_service,
+        "log_task_event",
+        lambda document, action, message: eventos.append((document, action, message)),
+    )
+
+    with isolated_app.app_context():
+        resultado = statement_service.auto_reconcile_bank_transaction(transaction_id)
+
+    assert resultado.reconciled is True
+    assert resultado.candidate_reference_id == "pe-unico"
+    assert resultado.rule_id == segunda_id
+    assert resultado.rule_id != primera_id
+    assert len(conciliaciones) == 1
+    assert segunda_nombre in eventos[0][2]
 
 
 def test_mismo_candidato_en_dos_reglas_si_se_autoconcilia(isolated_app, monkeypatch):
