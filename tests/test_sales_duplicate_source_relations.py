@@ -256,8 +256,8 @@ def _client(application):
     return client
 
 
-def test_duplicar_factura_copia_relacion_y_descuento(sales_duplicate_scene):
-    """La factura duplicada conserva la relación de la orden y su descuento."""
+def test_duplicar_factura_copia_descuento_sin_vinculos_origen(sales_duplicate_scene):
+    """#1618: el duplicado conserva descuentos pero no vínculos de origen."""
     application, ids = sales_duplicate_scene
     respuesta = _client(application).post(f"/sales/sales-invoice/{ids['invoice']}/duplicate")
     assert respuesta.status_code == 302
@@ -281,15 +281,9 @@ def test_duplicar_factura_copia_relacion_y_descuento(sales_duplicate_scene):
 
         assert linea.discount_percentage == Decimal("10.0000")
         assert linea.discount_amount == Decimal("10.0000")
-        assert len(relaciones) == 1
-        assert relaciones[0].source_id == ids["order"]
-        require_line_relations(
-            target_type="sales_invoice",
-            target_id=duplicada.id,
-            source_type="sales_order",
-            source_id=ids["order"],
-            items=[linea],
-        )
+        assert duplicada.sales_order_id is None
+        assert duplicada.delivery_note_id is None
+        assert relaciones == []
         _validate_sales_invoice_line_amounts(duplicada, [linea])
 
 
