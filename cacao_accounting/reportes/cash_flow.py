@@ -34,22 +34,6 @@ from cacao_accounting.database import (
 
 from cacao_accounting.i18n import LazyText, _, _l
 
-try:  # pragma: no cover - fallback defensivo para contextos sin Flask-Babel inicializado.
-    from flask_babel import gettext as _fallback_gettext
-except ImportError:  # pragma: no cover
-
-    def _fallback_gettext(value: str) -> str:
-        return value
-
-else:
-
-    def _fallback_gettext(value: str) -> str:
-        try:
-            return _fallback_gettext(value)
-        except (KeyError, RuntimeError):
-            return value
-
-
 SECTION_OPERATING = "operating"
 SECTION_INVESTING = "investing"
 SECTION_FINANCING = "financing"
