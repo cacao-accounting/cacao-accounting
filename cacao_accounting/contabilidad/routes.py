@@ -4849,25 +4849,25 @@ def external_counter_edit(counter_id: str):
 @modulo_activo("accounting")
 @verifica_acceso("accounting")
 def fiscal_year_closing_list():
-    """Listado de cierres de año fiscal."""
-    from cacao_accounting.database import FiscalYear
+    """Listado de comprobantes de cierre de año fiscal."""
+    from cacao_accounting.database import ComprobanteContable, Entity
 
     company_filter = request.args.get("company", type=str)
     # #1169: el listado de cierres usa el mismo alcance de compañía que el
     # resto del módulo contable, incluido el selector de entidades.
-    query = _accounting_company_scope(database.select(FiscalYear), FiscalYear.entity)
+    # #1315: las filas son los comprobantes de cierre, no los años fiscales.
+    query = _accounting_company_scope(database.select(ComprobanteContable), ComprobanteContable.entity)
+    query = query.filter(ComprobanteContable.is_fiscal_year_closing.is_(True))
     if company_filter:
         exige_acceso_compania("accounting", company_filter)
         query = query.filter_by(entity=company_filter)
 
     consulta = database.paginate(
-        query.order_by(FiscalYear.year_end_date.desc()),
+        query.order_by(ComprobanteContable.date.desc()),
         page=request.args.get("page", default=1, type=int),
         max_per_page=10,
         count=True,
     )
-
-    from cacao_accounting.database import Entity
 
     entidades = database.session.execute(_accounting_company_scope(database.select(Entity), Entity.code)).scalars().all()
 

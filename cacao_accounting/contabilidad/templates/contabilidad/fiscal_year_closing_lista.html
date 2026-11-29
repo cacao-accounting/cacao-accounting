@@ -70,7 +70,7 @@
               {% endif %}
             </td>
             <td>{{ journal.reference }}</td>
-            <td class="text-end">{{ "%.2f"|format(journal.debit or 0) }}</td>
+            <td class="text-end">{{ "%.2f"|format(journal.total or 0) }}</td>
           </tr>
           {% else %}
           <tr>

@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#1169: el listado de cierres fiscales respeta la compañía autorizada.
+"""#1169 y #1315: el listado de cierres fiscales muestra los comprobantes de cierre.
 
-Años fiscales y selector de entidades se limitan al alcance de Contabilidad; un
-filtro explícito de otra compañía responde 403.
+El listado respeta la compañía autorizada, pagina comprobantes de cierre y no
+años fiscales, y enlaza cada fila con el ID real de su comprobante. Un filtro
+explícito de otra compañía responde 403.
 """
 
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -17,6 +19,8 @@ import pytest
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
+    ComprobanteContable,
+    ComprobanteContableDetalle,
     Currency,
     Entity,
     FiscalYear,
@@ -115,6 +119,49 @@ def closing_scope_scenario():
             ]
         )
         database.session.flush()
+        alpha_voucher = ComprobanteContable(
+            id=f"CV-A-{suffix}"[:26],
+            entity=company_alpha,
+            date=date(2026, 12, 31),
+            status="submitted",
+            document_no=f"CIERRE-A-{suffix}",
+            reference="Cierre fiscal",
+            fiscal_year_id=alpha_year,
+            is_closing=True,
+            is_fiscal_year_closing=True,
+        )
+        beta_voucher = ComprobanteContable(
+            id=f"CV-B-{suffix}"[:26],
+            entity=company_beta,
+            date=date(2026, 12, 30),
+            status="submitted",
+            document_no=f"CIERRE-B-{suffix}",
+            reference="Cierre fiscal",
+            fiscal_year_id=beta_year,
+            is_closing=True,
+            is_fiscal_year_closing=True,
+        )
+        ordinary_voucher = ComprobanteContable(
+            id=f"CV-O-{suffix}"[:26],
+            entity=company_alpha,
+            date=date(2026, 12, 29),
+            status="submitted",
+            document_no=f"ORDINARY-{suffix}",
+            fiscal_year_id=alpha_year,
+            is_fiscal_year_closing=False,
+        )
+        database.session.add_all([alpha_voucher, beta_voucher, ordinary_voucher])
+        database.session.add(
+            ComprobanteContableDetalle(
+                id=f"CD-{suffix}"[:26],
+                entity=company_alpha,
+                transaction="journal",
+                transaction_id=alpha_voucher.id,
+                date=date(2026, 12, 31),
+                account="41101",
+                value=Decimal("125.00"),
+            )
+        )
         module_id = database.session.execute(database.select(Modules.id).filter_by(module="accounting")).scalar_one()
         role = Roles(name=f"closing-reader-{suffix}", note="Consulta contable")
         database.session.add(role)
@@ -133,6 +180,11 @@ def closing_scope_scenario():
             "company_beta": company_beta,
             "alpha_year": alpha_year,
             "beta_year": beta_year,
+            "alpha_voucher": alpha_voucher.id,
+            "beta_voucher": beta_voucher.id,
+            "alpha_document": alpha_voucher.document_no,
+            "beta_document": beta_voucher.document_no,
+            "ordinary_document": ordinary_voucher.document_no,
             "alpha_name": f"Alfa {suffix}",
             "beta_name": f"Beta {suffix}",
             "reader": f"reader-{suffix}",
@@ -192,3 +244,36 @@ def test_closing_list_admin_keeps_global_scope(closing_scope_scenario):
     body = response.get_data(as_text=True)
     assert ids["alpha_year"] in body
     assert ids["beta_year"] in body
+
+
+def test_closing_list_shows_only_closing_vouchers_with_their_real_link(closing_scope_scenario):
+    """#1315: rows are closing journals, linked by their own id, with their amount."""
+    app, ids = closing_scope_scenario
+    client = _authenticated_client(app, ids["reader"])
+
+    response = client.get(LIST_PATH)
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert ids["alpha_document"] in body
+    assert ids["beta_document"] not in body
+    assert ids["ordinary_document"] not in body
+    assert f"/accounting/journal/{ids['alpha_voucher']}" in body
+    assert f"/accounting/journal/{ids['alpha_year']}" not in body
+    assert "125.00" in body
+    assert "2026-12-31" in body
+
+
+def test_closing_list_admin_sees_both_closing_vouchers(closing_scope_scenario):
+    """#1315: an administrator sees both closing vouchers, not ordinary journals."""
+    app, ids = closing_scope_scenario
+    client = _authenticated_client(app, ids["admin"])
+
+    response = client.get(LIST_PATH)
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert ids["alpha_document"] in body
+    assert ids["beta_document"] in body
+    assert ids["ordinary_document"] not in body
+    assert f"/accounting/journal/{ids['beta_voucher']}" in body
