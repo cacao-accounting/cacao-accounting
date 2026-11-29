@@ -60,7 +60,7 @@
             <td>{{ row.period_id }}</td>
             <td>{{ row.business_unit_id or "—" }}</td>
             <td>{{ row.project_id or "—" }}</td>
-            <td class="text-end">{{ row.amount|format_currency }}</td>
+            <td class="text-end">{{ row.amount|format_currency(budget.currency_id) }}</td>
           </tr>
           {% endfor %}
         </tbody>
