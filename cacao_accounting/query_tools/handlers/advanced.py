@@ -544,13 +544,10 @@ def get_inventory_batches(
     company_id: str,
     item_code: str | None = None,
     warehouse: str | None = None,
-    date_from: str | None = None,
-    date_to: str | None = None,
     page: int = 1,
     page_size: int = 100,
 ) -> dict[str, Any]:
-    """Lista saldos por lote; conserva fechas antiguas como argumentos ignorados."""
-    _ = date_from, date_to
+    """Lista saldos por lote."""
     return _inventory_operational(context, company_id, get_batch_report, item_code, warehouse, page, page_size)
 
 
@@ -567,13 +564,10 @@ def get_inventory_serials(
     company_id: str,
     item_code: str | None = None,
     warehouse: str | None = None,
-    date_from: str | None = None,
-    date_to: str | None = None,
     page: int = 1,
     page_size: int = 100,
 ) -> dict[str, Any]:
-    """Lista números de serie; conserva fechas antiguas como argumentos ignorados."""
-    _ = date_from, date_to
+    """Lista números de serie."""
     return _inventory_operational(context, company_id, get_serial_report, item_code, warehouse, page, page_size)
 
 
