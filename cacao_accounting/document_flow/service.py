@@ -661,6 +661,7 @@ def create_document_relation(
     get_document_fresh(target_key, target_id)
     _assert_same_company(source_key, source_id, target_key, target_id)
     _assert_same_sales_party(source_key, source_id, target_key, target_id)
+    assert_relation_same_party(source_key, source_id, target_key, target_id)
     _validate_relation_status(source_key, source_id, target_key, target_id)
     qty_decimal = decimal_or_zero(qty)
     if qty_decimal <= 0:

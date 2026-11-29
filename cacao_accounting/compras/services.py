@@ -447,6 +447,17 @@ def _supplier_quotation_origin_ids() -> tuple[str | None, str | None]:
     return from_request_id, from_rfq_id
 
 
+def _validate_supplier_quotation_supplier(source: Any, supplier_id: str | None) -> None:
+    """Exige el mismo proveedor cuando el documento origen lo declara.
+
+    Cubre el vínculo directo RFQ → cotización, que no pasa por
+    ``create_document_relation`` (#1496).
+    """
+    source_supplier_id = getattr(source, "supplier_id", None) if source else None
+    if source_supplier_id and supplier_id != source_supplier_id:
+        raise DocumentFlowError(_("La cotización debe pertenecer al mismo proveedor del documento origen."), 400)
+
+
 def _create_supplier_quotation_from_request():
     """Crea una cotizacion de proveedor a partir del formulario enviado."""
     try:
@@ -466,6 +477,7 @@ def _create_supplier_quotation_from_request():
             ):
                 negotiation_round_id = None
         supplier_id = request.form.get("supplier_id") or None
+        _validate_supplier_quotation_supplier(source, supplier_id)
         supplier = database.session.get(Party, supplier_id) if supplier_id else None
         posting_date = _parse_date(request.form.get("posting_date"))
         cotizacion = SupplierQuotation(
