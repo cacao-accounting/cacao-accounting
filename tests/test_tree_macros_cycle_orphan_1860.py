@@ -79,9 +79,33 @@ def test_render_tree_bounds_a_deep_acyclic_chain(app):
     html = _render(app, roots=[nodes[0]], all_nodes=nodes, max_depth=5)
     assert "Nivel 0" in html
     assert "Nivel 5" in html
-    assert "Profundidad máxima alcanzada" in html
+    assert "Profundidad m\u00e1xima alcanzada" in html
     assert "Ciclo jerárquico" not in html
     assert "RecursionError" not in html
+
+
+def test_render_tree_keeps_cycle_diagnostic_beside_depth_limit(app):
+    """Un ciclo independiente conserva su diagnóstico junto a una rama truncada."""
+    chain = [
+        {
+            "id": f"N{index}",
+            "code": f"N{index}",
+            "name": f"Nivel {index}",
+            "parent": None if index == 0 else f"N{index - 1}",
+            "url": f"/n{index}",
+            "badges": [],
+        }
+        for index in range(8)
+    ]
+    cycle_a = {"id": "A", "code": "A", "name": "Ciclo A", "parent": "B", "url": "/a", "badges": []}
+    cycle_b = {"id": "B", "code": "B", "name": "Ciclo B", "parent": "A", "url": "/b", "badges": []}
+
+    html = _render(app, roots=[chain[0]], all_nodes=[*chain, cycle_a, cycle_b], max_depth=3)
+
+    assert "Nivel 3" in html
+    assert "Profundidad m\u00e1xima alcanzada" in html
+    assert "Ciclo A" in html or "Ciclo B" in html
+    assert "Ciclo jer\u00e1rquico" in html
 
 
 def test_render_tree_reports_invalid_node_without_interrupting(app):
