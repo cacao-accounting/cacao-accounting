@@ -33,7 +33,7 @@ from cacao_accounting.compras.purchase_reconciliation_service import (
 )
 
 from cacao_accounting.compras.purchase_request_comparison_service import (
-    comparison_line_base_rate,
+    comparison_line_base_unit_rate,
     comparison_recommendations,
     create_purchase_orders_from_comparison,
     create_purchase_request_comparison,
@@ -1378,7 +1378,7 @@ def _rfq_offer_base_rates(
                 base_rates[offer.id][item.id] = None
                 continue
             try:
-                base_rates[offer.id][item.id] = comparison_line_base_rate(
+                base_rates[offer.id][item.id] = comparison_line_base_unit_rate(
                     offer, line, registro.company or "", registro.posting_date
                 )
             except ValueError:
