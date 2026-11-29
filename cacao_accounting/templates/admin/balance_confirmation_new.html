@@ -58,8 +58,8 @@
         <label class="form-label fw-bold">{{ _('Destinatarios Autorizados') }} <span class="text-danger">*</span></label>
         <div class="border rounded p-3 bg-light">
           <div class="d-flex gap-2 mb-3">
-            <input type="email" class="form-control" x-model="newEmail" @keydown.enter.prevent="if (newEmail.trim() && newEmail.includes('@')) { if (!emails.includes(newEmail.trim().lower())) { emails.push(newEmail.trim().lower()); } newEmail = ''; }" placeholder="{{ _('ejemplo@correo.com') }}">
-            <button type="button" class="btn btn-secondary btn-sm" @click="if (newEmail.trim() && newEmail.includes('@')) { if (!emails.includes(newEmail.trim().lower())) { emails.push(newEmail.trim().lower()); } newEmail = ''; }"><i class="bi bi-plus"></i> {{ _('Agregar') }}</button>
+            <input type="email" class="form-control" x-model="newEmail" @keydown.enter.prevent="if (newEmail.trim() && newEmail.includes('@')) { const normalized = newEmail.trim().toLowerCase(); if (!emails.includes(normalized)) { emails.push(normalized); } newEmail = ''; }" placeholder="{{ _('ejemplo@correo.com') }}">
+            <button type="button" class="btn btn-secondary btn-sm" @click="if (newEmail.trim() && newEmail.includes('@')) { const normalized = newEmail.trim().toLowerCase(); if (!emails.includes(normalized)) { emails.push(normalized); } newEmail = ''; }"><i class="bi bi-plus"></i> {{ _('Agregar') }}</button>
           </div>
 
           <template x-if="emails.length === 0">
