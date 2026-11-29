@@ -14,12 +14,20 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from cacao_accounting.database import (
+    CompanyParty,
+    DeliveryNote,
+    DeliveryNoteItem,
     Item,
     Modules,
     NamingSeries,
     Party,
+    PurchaseInvoice,
+    PurchaseInvoiceItem,
+    PurchaseMatchingConfig,
     PurchaseOrder,
     PurchaseOrderItem,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
     SalesInvoice,
     SalesInvoiceItem,
     SalesOrder,
@@ -33,7 +41,15 @@ from cacao_accounting.database import (
 from cacao_accounting.document_identifiers import ensure_default_naming_series_for_company
 
 FECHA = date(2026, 5, 15)
-_DOCUMENT_TYPES = ("sales_quotation", "sales_order", "sales_invoice", "purchase_order")
+_DOCUMENT_TYPES = (
+    "sales_quotation",
+    "sales_order",
+    "sales_invoice",
+    "delivery_note",
+    "purchase_order",
+    "purchase_receipt",
+    "purchase_invoice",
+)
 
 
 def _prepare_shared_state(entorno_contable) -> None:
@@ -108,6 +124,38 @@ def _assert_sales_description(model, item_model, foreign_key: str, marker: str, 
     line = database.session.execute(select(item_model).where(getattr(item_model, foreign_key) == document.id)).scalar_one()
     assert line.description == description
     assert line.item_name == f"Nombre catálogo {line.item_code}"
+
+
+def _purchase_supplier() -> tuple[str, str]:
+    """Crea un proveedor con vínculo activo y factura directa permitida."""
+    suffix = uuid4().hex[:8]
+    supplier = Party(code=f"DESC-{suffix}", name=f"Proveedor descripción {suffix}", is_supplier=True)
+    database.session.add(supplier)
+    database.session.flush()
+    database.session.add(
+        CompanyParty(
+            company="cacao",
+            party_id=supplier.id,
+            is_active=True,
+            allow_purchase_invoice_without_order=True,
+            allow_purchase_invoice_without_receipt=True,
+        )
+    )
+    config = database.session.execute(select(PurchaseMatchingConfig).filter_by(company="cacao")).scalar_one_or_none()
+    if config is None:
+        database.session.add(
+            PurchaseMatchingConfig(
+                company="cacao",
+                matching_type="2-way",
+                require_purchase_order=False,
+                bridge_account_required=False,
+                auto_reconcile=False,
+            )
+        )
+    else:
+        config.require_purchase_order = False
+    database.session.commit()
+    return str(supplier.id), supplier.name
 
 
 def test_cotizacion_persiste_la_descripcion_importada(entorno_contable, authenticated_client):
@@ -216,3 +264,89 @@ def test_orden_de_compra_persiste_la_descripcion_importada(entorno_contable, aut
         ).scalar_one()
         assert line.description == description
         assert line.item_name == f"Nombre catálogo {item_code}"
+
+
+def test_nota_de_entrega_persiste_la_descripcion_importada(entorno_contable, authenticated_client):
+    """La nota de entrega guarda la descripción de la fila importada."""
+    _prepare_shared_state(entorno_contable)
+    app = entorno_contable.app
+    with app.app_context():
+        item_code = _item(sale=True, purchase=False)
+        customer_id = _customer_id()
+    marker = f"DN-{uuid4().hex[:8]}"
+    description = "Detalle importado de la nota de entrega"
+
+    form = _sales_form(item_code, customer_id, description, marker)
+    form["from_warehouse"] = "BOD01"
+    response = authenticated_client("admin").post("/sales/delivery-note/new", data=form)
+
+    assert response.status_code == 302
+    with app.app_context():
+        _assert_sales_description(DeliveryNote, DeliveryNoteItem, "delivery_note_id", marker, description)
+
+
+def test_recepcion_de_compra_persiste_la_descripcion_importada(entorno_contable, authenticated_client):
+    """La recepción de compra guarda la descripción de la fila importada."""
+    _prepare_shared_state(entorno_contable)
+    app = entorno_contable.app
+    with app.app_context():
+        item_code = _item(sale=False, purchase=True)
+        supplier_id, _supplier_name = _purchase_supplier()
+    marker = f"RC-{uuid4().hex[:8]}"
+    description = "Detalle importado de la recepción de compra"
+
+    response = authenticated_client("admin").post(
+        "/buying/purchase-receipt/new",
+        data={
+            "company": "cacao",
+            "supplier_id": supplier_id,
+            "posting_date": FECHA.isoformat(),
+            "transaction_currency": "NIO",
+            "remarks": marker,
+            "to_warehouse": "BOD01",
+            "item_code_0": item_code,
+            "item_name_0": f"Nombre catálogo {item_code}",
+            "description_0": description,
+            "qty_0": "1",
+            "rate_0": "10",
+            "uom_0": "UND",
+        },
+    )
+
+    assert response.status_code == 302
+    with app.app_context():
+        _assert_sales_description(PurchaseReceipt, PurchaseReceiptItem, "purchase_receipt_id", marker, description)
+
+
+def test_factura_de_compra_persiste_la_descripcion_importada(entorno_contable, authenticated_client):
+    """La factura de compra guarda la descripción de la fila importada."""
+    _prepare_shared_state(entorno_contable)
+    app = entorno_contable.app
+    with app.app_context():
+        item_code = _item(sale=False, purchase=True)
+        supplier_id, _supplier_name = _purchase_supplier()
+    marker = f"FC-{uuid4().hex[:8]}"
+    description = "Detalle importado de la factura de compra"
+
+    response = authenticated_client("admin").post(
+        "/buying/purchase-invoice/new",
+        data={
+            "company": "cacao",
+            "supplier_id": supplier_id,
+            "supplier_invoice_no": marker,
+            "posting_date": FECHA.isoformat(),
+            "transaction_currency": "NIO",
+            "document_type": "purchase_invoice",
+            "remarks": marker,
+            "item_code_0": item_code,
+            "item_name_0": f"Nombre catálogo {item_code}",
+            "description_0": description,
+            "qty_0": "1",
+            "rate_0": "10",
+            "uom_0": "UND",
+        },
+    )
+
+    assert response.status_code == 302
+    with app.app_context():
+        _assert_sales_description(PurchaseInvoice, PurchaseInvoiceItem, "purchase_invoice_id", marker, description)
