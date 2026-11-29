@@ -585,11 +585,21 @@ def _party_address_link(party_id: str, link_id: str) -> PartyAddress:
     return link
 
 
-def generate_party_code(party_id: str, company: str | None, role: str) -> str:
+def generate_party_code(
+    party_id: str,
+    company: str | None,
+    role: str,
+    naming_series_id: str | None = None,
+) -> str:
     """Genera un codigo unico para un tercero via naming series."""
     from cacao_accounting.document_identifiers import generate_entity_code
 
-    return generate_entity_code(entity_type=role, entity_id=party_id, company=company)
+    return generate_entity_code(
+        entity_type=role,
+        entity_id=party_id,
+        company=company,
+        naming_series_id=naming_series_id,
+    )
 
 
 class PartyRoleToggleError(ValueError):

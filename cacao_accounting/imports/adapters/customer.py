@@ -62,12 +62,17 @@ class CustomerAdapter(BaseImportAdapter):
             person_type=clasificacion or None,
             is_active=True,
         )
-        return {"party": cliente, "company_id": context.get("company_id")}
+        return {
+            "party": cliente,
+            "company_id": context.get("company_id"),
+            "naming_series_id": context.get("sequence_id"),
+        }
 
     def persist_document(self, document: Any) -> None:
         """Save the customer and its relationship with the company."""
         cliente = document["party"]
         company_id = document["company_id"]
+        naming_series_id = document.get("naming_series_id")
         if find_party_by_tax_id(cliente.tax_id) is not None:
             raise ValueError(
                 _("La identificación fiscal %(tax_id)s ya está registrada para otro tercero.") % {"tax_id": cliente.tax_id}
@@ -76,7 +81,12 @@ class CustomerAdapter(BaseImportAdapter):
         database.session.flush()
         from cacao_accounting.party_management import generate_party_code
 
-        cliente.code = generate_party_code(cliente.id, company_id, "customer")
+        cliente.code = generate_party_code(
+            cliente.id,
+            company_id,
+            "customer",
+            naming_series_id=naming_series_id,
+        )
 
         if company_id:
             cp = CompanyParty(company=company_id, party_id=cliente.id, is_active=True)
