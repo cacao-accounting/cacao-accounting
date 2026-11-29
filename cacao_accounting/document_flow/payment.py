@@ -1048,6 +1048,8 @@ def _validate_reconciliation_line(values: _ReconciliationLineValues, processed: 
     """Validate amounts and prevent duplicate payment/document applications."""
     if values.discount < 0:
         raise _document_flow_error(_("El descuento no puede ser negativo."), 409)
+    if values.gain_loss < 0 or values.difference < 0:
+        raise _document_flow_error(_("La diferencia de cambio no puede ser negativa."), 409)
     if values.allocated <= 0:
         raise _document_flow_error(_MSG_MONTO_MAYOR_CERO, 409)
     if values.discount + values.gain_loss >= values.allocated:
