@@ -1495,16 +1495,34 @@ def _delivery_note_currency(invoice: SalesInvoice) -> str:
     return base_currency
 
 
-def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote:
+def _is_stock_invoice_line(si_item: SalesInvoiceItem) -> bool:
+    """Indica si una línea de factura requiere movimiento físico de inventario.
+
+    Un artículo desconocido se conserva como inventariable para no perder su
+    movimiento; solo se excluyen los servicios declarados explícitamente.
+    """
+    item_obj = _item_by_code(si_item.item_code)
+    if item_obj is None:
+        return True
+    return bool(getattr(item_obj, "is_stock_item", True))
+
+
+def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote | None:
     """Crea y aprueba una Nota de Entrega desde una factura de venta.
 
     Se utiliza cuando ``update_inventory=True`` y la factura no tiene una
-    Nota de Entrega previa vinculada. La DN se crea con los mismos ítems
-    de la factura, usando la bodega predeterminada de cada ítem.
+    Nota de Entrega previa vinculada. La DN se crea solo con los ítems
+    inventariables de la factura; los servicios permanecen en la factura y no
+    exigen bodega ni movimiento de existencias (#1226).
+
+    Devuelve ``None`` cuando la factura no tiene líneas inventariables.
     """
     items = database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice.id)).scalars().all()
     if not items:
         raise PostingError(_("La factura no tiene ítems para crear la Nota de Entrega."))
+    items = [si_item for si_item in items if _is_stock_invoice_line(si_item)]
+    if not items:
+        return None
     if _invoice_has_active_delivery_source(invoice):
         raise PostingError(
             _("El documento %(document_id)s está duplicado.") % {"document_id": invoice.document_no or invoice.id}
