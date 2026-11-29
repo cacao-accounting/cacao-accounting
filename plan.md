@@ -82,11 +82,11 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1059](https://github.com/cacao-accounting/cacao-accounting/issues/1059) | Importación de órdenes: definir tratamiento de impuesto | fix-proposed |
 | [#1062](https://github.com/cacao-accounting/cacao-accounting/issues/1062) | Importación: lotes fallidos quedan sin recuperación | fix-proposed |
 | [#1199](https://github.com/cacao-accounting/cacao-accounting/issues/1199) | Eliminar adaptador de órdenes de compra sin uso productivo | fix-proposed |
-| [#1300](https://github.com/cacao-accounting/cacao-accounting/issues/1300) | Rechaza cuentas AR/AP no contabilizables | needs-work |
-| [#1302](https://github.com/cacao-accounting/cacao-accounting/issues/1302) | Valida proveedor activo al aprobar factura de compra | needs-work |
-| [#1339](https://github.com/cacao-accounting/cacao-accounting/issues/1339) | Impide agregar valores a dimensiones inactivas | needs-work |
-| [#1340](https://github.com/cacao-accounting/cacao-accounting/issues/1340) | Define unicidad y precedencia de valores dimensionales | needs-work |
-| [#1342](https://github.com/cacao-accounting/cacao-accounting/issues/1342) | Valida cuenta bancaria al elegir plantilla de cheque | needs-work |
+| [#1300](https://github.com/cacao-accounting/cacao-accounting/issues/1300) | Rechaza cuentas AR/AP no contabilizables | fixed |
+| [#1302](https://github.com/cacao-accounting/cacao-accounting/issues/1302) | Valida proveedor activo al aprobar factura de compra | fixed |
+| [#1339](https://github.com/cacao-accounting/cacao-accounting/issues/1339) | Impide agregar valores a dimensiones inactivas | fixed |
+| [#1340](https://github.com/cacao-accounting/cacao-accounting/issues/1340) | Define unicidad y precedencia de valores dimensionales | fix-proposed |
+| [#1342](https://github.com/cacao-accounting/cacao-accounting/issues/1342) | Valida cuenta bancaria al elegir plantilla de cheque | fixed |
 | [#1383](https://github.com/cacao-accounting/cacao-accounting/issues/1383) | fix: conserva grupo al importar terceros | needs-work |
 | [#1389](https://github.com/cacao-accounting/cacao-accounting/issues/1389) | Evita insertar dos veces líneas importadas | fix-proposed |
 | [#1390](https://github.com/cacao-accounting/cacao-accounting/issues/1390) | Calcula la fecha predeterminada en la zona local | needs-work |

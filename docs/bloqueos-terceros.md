@@ -29,7 +29,6 @@ la evidencia que exige `AGENTS.md`.
 
 | Issue | Decisión requerida |
 |---|---|
-| #1340 | Alcance (compañía/dimensión/global) y precedencia de valores dimensionales |
 | #2169 | Centro de costo demo predeterminado (código, nombre y compañía) |
 | #1848 | Bootstrap: ¿reanudación idempotente de `base_data` o fallo cerrado ante base parcial? |
 | #759 | Diario en borrador y valoración de inventario pendientes de definición |

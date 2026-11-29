@@ -16,13 +16,13 @@ from cacao_accounting.database import (
     CostCenter,
     Currency,
     DimensionType,
-    DimensionValue,
     Item,
     Party,
     UOM,
     Warehouse,
     database,
 )
+from cacao_accounting.dimension_service import dimension_values_statement
 from cacao_accounting.query_tools.context import QueryContext
 from cacao_accounting.query_tools.decorators import query_tool
 from cacao_accounting.query_tools.pagination import PaginatedResult, paginate
@@ -282,17 +282,13 @@ def search_dimension_values(
 ) -> dict[str, Any]:
     validate_permission(context, _PERM_ACCOUNTING_REPORTS_READ, "accounting", company_id)
     current, size = _page(page, page_size)
-    statement = database.select(DimensionValue).where(
-        DimensionValue.dimension_type_id == dimension_type_id,
-        DimensionValue.is_active.is_(True),
-        or_(DimensionValue.company.is_(None), DimensionValue.company == company_id),
+    statement = dimension_values_statement(
+        company_id=company_id,
+        dimension_type_id=dimension_type_id,
+        query=query,
     )
-    if query:
-        statement = statement.where(DimensionValue.value.ilike(f"%{query}%"))
     total = database.session.execute(database.select(database.func.count()).select_from(statement.subquery())).scalar() or 0
-    rows = database.session.execute(
-        statement.order_by(DimensionValue.value).offset((current - 1) * size).limit(size)
-    ).scalars()
+    rows = database.session.execute(statement.offset((current - 1) * size).limit(size)).scalars()
     return _result(
         current,
         size,

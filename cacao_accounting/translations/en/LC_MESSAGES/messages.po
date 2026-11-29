@@ -2650,6 +2650,22 @@ msgstr "Select a dimension type and provide a value."
 msgid "Valor de dimensión agregado correctamente."
 msgstr "Dimension value added correctly."
 
+#: cacao_accounting/admin/routes.py
+msgid "Ya existe un valor de dimensión con ese nombre en este ámbito."
+msgstr "A dimension value with that name already exists in this scope."
+
+#: cacao_accounting/dimension_identity.py
+msgid "El valor de dimensión no puede estar vacío."
+msgstr "The dimension value cannot be empty."
+
+#: cacao_accounting/search_select.py
+msgid "Debe seleccionar una compañía y un tipo de dimensión."
+msgstr "Select a company and a dimension type."
+
+#: cacao_accounting/search_select.py
+msgid "No se encuentra autorizado para consultar los valores de esta compañía."
+msgstr "You are not authorized to view values for this company."
+
 #: cacao_accounting/admin/routes.py:790
 #: cacao_accounting/admin/templates/admin/dimension_values.html:5
 msgid "Dimensiones Analíticas"
