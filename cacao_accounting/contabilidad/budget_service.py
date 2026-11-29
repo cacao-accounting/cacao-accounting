@@ -133,6 +133,9 @@ class BudgetService:
 
         self._validate_header_data(data, exclude_id=budget_id)
 
+        budget.company = data.get("company", budget.company)
+        budget.ledger_id = data.get("ledger_id", budget.ledger_id)
+        budget.fiscal_year_id = data.get("fiscal_year_id", budget.fiscal_year_id)
         budget.budget_code = data.get("budget_code", budget.budget_code)
         budget.name = data.get("name", budget.name)
         budget.description = data.get("description", budget.description)
