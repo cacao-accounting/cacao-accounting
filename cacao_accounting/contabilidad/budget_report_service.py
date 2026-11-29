@@ -20,6 +20,7 @@ from cacao_accounting.database import (
     Project,
     database,
 )
+from cacao_accounting.i18n import _
 from cacao_accounting.reportes.services import (
     PaginatedReport,
     ReportRow,
@@ -74,7 +75,7 @@ class BudgetReportService:
         project_id = self._translate_project_filter(project_id, p_map)
 
         all_periods = self._get_all_periods(fiscal_year_id)
-        period_range_ids = self._get_period_range_ids(all_periods, period_from_id, period_to_id)
+        period_range_ids = self._get_period_range_ids(company, all_periods, period_from_id, period_to_id)
 
         include_descendants = filters.get("include_descendants") == "true" or filters.get("include_descendants") is True
         from cacao_accounting.database import Unit as DBUnit, Project as DBProject
@@ -193,22 +194,42 @@ class BudgetReportService:
         )
 
     def _get_period_range_ids(
-        self, all_periods: List[AccountingPeriod], period_from_id: Optional[str], period_to_id: Optional[str]
+        self,
+        company: str,
+        all_periods: List[AccountingPeriod],
+        period_from_id: Optional[str],
+        period_to_id: Optional[str],
     ) -> List[str]:
-        """Build list of period IDs within the requested range."""
+        """Construye el rango validando extremos contra compañía y calendario."""
         if not period_from_id and not period_to_id:
             return [p.id for p in all_periods]
 
-        start_p = database.session.get(AccountingPeriod, period_from_id) if period_from_id else None
-        end_p = database.session.get(AccountingPeriod, period_to_id) if period_to_id else None
-        if (period_from_id and start_p is None) or (period_to_id and end_p is None):
-            return [p.id for p in all_periods]
+        period_ids = {period.id for period in all_periods}
+        start_p = self._validate_period_bound(company, period_from_id, period_ids)
+        end_p = self._validate_period_bound(company, period_to_id, period_ids)
+        if start_p is not None and end_p is not None and start_p.start > end_p.start:
+            raise ValueError(_("El período inicial no puede ser posterior al período final."))
 
         return [
             period.id
             for period in all_periods
             if (start_p is None or period.start >= start_p.start) and (end_p is None or period.end <= end_p.end)
         ]
+
+    def _validate_period_bound(
+        self, company: str, period_id: Optional[str], calendar_period_ids: set[str]
+    ) -> AccountingPeriod | None:
+        """Resuelve un extremo y rechaza IDs ausentes o ajenos al calendario."""
+        if not period_id:
+            return None
+        period = database.session.get(AccountingPeriod, period_id)
+        if period is None:
+            raise ValueError(_("No existe el periodo contable seleccionado."))
+        if period.entity != company:
+            raise ValueError(_("El periodo contable no pertenece a la compañía seleccionada."))
+        if period.id not in calendar_period_ids:
+            raise ValueError(_("El período no pertenece al año fiscal del presupuesto."))
+        return period
 
     def _get_budget_lines(
         self,

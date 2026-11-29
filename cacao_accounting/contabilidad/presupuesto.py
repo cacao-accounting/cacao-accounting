@@ -4,7 +4,7 @@
 """Rutas para el submódulo de Presupuesto."""
 
 from cacao_accounting.exceptions import flash_error
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from cacao_accounting.auth.permisos import Permisos
@@ -523,6 +523,8 @@ def reporte():
         if all([filters["company"], filters["budget_id"], filters["ledger_id"], filters["fiscal_year_id"]]):
             try:
                 report_data = BudgetReportService().get_real_vs_budget_report(filters)
+            except ValueError as e:
+                abort(400, description=str(e))
             except SQLAlchemyError as e:
                 flash(_("Error al generar reporte: %(error)s") % {"error": e}, "danger")
 

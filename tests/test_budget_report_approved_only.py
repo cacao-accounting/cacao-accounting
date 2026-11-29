@@ -25,6 +25,7 @@ from cacao_accounting.database import (
     Budget,
     BudgetLine,
     CostCenter,
+    Entity,
     FiscalYear,
     User,
     database,
@@ -300,3 +301,129 @@ def test_reporte_http_con_datos_renderiza_var_porcentaje(presupuestos):
     html = response.get_data(as_text=True)
     assert "Var %" in html
     assert "1,200.00" in html
+
+
+@pytest.mark.parametrize("bound", ["period_from_id", "period_to_id"])
+def test_reporte_rechaza_periodo_inexistente(presupuestos, bound):
+    """Un ID ausente no amplía el rango a todo el calendario."""
+    filters = _filtros(presupuestos["aprobado"], presupuestos)
+    filters[bound] = "P2026-INEXISTENTE"
+
+    with presupuestos["app"].app_context(), pytest.raises(ValueError, match="No existe el periodo contable"):
+        BudgetReportService().get_real_vs_budget_report(filters)
+
+    response = _cliente(presupuestos["app"]).get(
+        "/accounting/presupuestos/report/real-vs-budget",
+        query_string=filters,
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("bound", ["period_from_id", "period_to_id"])
+def test_reporte_rechaza_periodo_de_otra_compania(presupuestos, bound):
+    """Un período existente fuera de la compañía no se acepta como límite."""
+    app = presupuestos["app"]
+    sufijo = uuid4().hex[:6].upper()
+    with app.app_context():
+        database.session.add(
+            Entity(
+                code=f"Z{sufijo}",
+                name=f"Compañía {sufijo}",
+                company_name=f"Compañía {sufijo} SA",
+                tax_id=f"TAX-{sufijo}",
+                currency="NIO",
+                enabled=True,
+                status="activo",
+            )
+        )
+        database.session.flush()
+        periodo = AccountingPeriod(
+            entity=f"Z{sufijo}",
+            name=f"PER-{sufijo}",
+            start=date(2026, 5, 1),
+            end=date(2026, 5, 31),
+            enabled=True,
+            is_closed=False,
+        )
+        database.session.add(periodo)
+        database.session.commit()
+        periodo_id = periodo.id
+        filters = _filtros(presupuestos["aprobado"], presupuestos)
+        filters[bound] = periodo_id
+
+        with pytest.raises(ValueError, match="no pertenece a la compañía"):
+            BudgetReportService().get_real_vs_budget_report(filters)
+
+    response = _cliente(app).get(
+        "/accounting/presupuestos/report/real-vs-budget",
+        query_string=filters,
+    )
+    assert response.status_code == 400
+
+
+def test_reporte_rechaza_periodo_de_otro_anio_fiscal(presupuestos):
+    """La compañía correcta no basta si el período no está en el calendario solicitado."""
+    app = presupuestos["app"]
+    sufijo = uuid4().hex[:6].upper()
+    with app.app_context():
+        otro_anio = FiscalYear(
+            id=f"FY-{sufijo}",
+            entity="cacao",
+            name=f"Otro {sufijo}",
+            year_start_date=date(2025, 1, 1),
+            year_end_date=date(2025, 12, 31),
+            is_closed=False,
+        )
+        database.session.add(otro_anio)
+        database.session.flush()
+        periodo = AccountingPeriod(
+            entity="cacao",
+            fiscal_year_id=otro_anio.id,
+            name=f"PER-{sufijo}",
+            start=date(2025, 5, 1),
+            end=date(2025, 5, 31),
+            enabled=True,
+            is_closed=False,
+        )
+        database.session.add(periodo)
+        database.session.commit()
+        filters = _filtros(presupuestos["aprobado"], presupuestos)
+        filters["period_from_id"] = periodo.id
+
+        with pytest.raises(ValueError, match="no pertenece al año fiscal"):
+            BudgetReportService().get_real_vs_budget_report(filters)
+
+
+def test_reporte_rechaza_rango_invertido(presupuestos):
+    """El extremo inicial posterior al final se rechaza antes de consultar cifras."""
+    app = presupuestos["app"]
+    sufijo = uuid4().hex[:6].upper()
+    with app.app_context():
+        for periodo_id, start, end in (
+            (f"P-INI-{sufijo}", date(2026, 6, 1), date(2026, 6, 30)),
+            (f"P-FIN-{sufijo}", date(2026, 4, 1), date(2026, 4, 30)),
+        ):
+            database.session.add(
+                AccountingPeriod(
+                    id=periodo_id,
+                    entity="cacao",
+                    fiscal_year_id=presupuestos["fiscal"],
+                    name=periodo_id,
+                    start=start,
+                    end=end,
+                    enabled=True,
+                    is_closed=False,
+                )
+            )
+        database.session.commit()
+        filters = _filtros(presupuestos["aprobado"], presupuestos)
+        filters.update(period_from_id=f"P-INI-{sufijo}", period_to_id=f"P-FIN-{sufijo}")
+
+        with pytest.raises(ValueError, match="inicial no puede ser posterior"):
+            BudgetReportService().get_real_vs_budget_report(filters)
+
+    response = _cliente(app).get(
+        "/accounting/presupuestos/report/real-vs-budget",
+        query_string=filters,
+    )
+    assert response.status_code == 400
