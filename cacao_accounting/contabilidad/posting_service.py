@@ -3760,14 +3760,12 @@ def _validate_return_serial_source(document: Any, items: list[Any]) -> None:
     if not getattr(document, "is_return", False):
         return
     source_serials = _return_source_serials(document)
-    if not source_serials:
-        return
     for line in items:
         serial_no = str(getattr(line, "serial_no", None) or "").strip()
         if not serial_no:
             continue
         allowed = source_serials.get(str(line.item_code))
-        if allowed and serial_no not in allowed:
+        if not allowed or serial_no not in allowed:
             raise PostingError(
                 _("El serial %(serial)s no pertenece al documento origen de la devolución.") % {"serial": serial_no}
             )

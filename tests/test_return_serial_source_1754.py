@@ -14,6 +14,7 @@ from cacao_accounting.contabilidad.posting_service import PostingError, _validat
 from cacao_accounting.database import (
     DeliveryNote,
     DeliveryNoteItem,
+    Item,
     PurchaseReceipt,
     PurchaseReceiptItem,
     database,
@@ -125,6 +126,90 @@ def test_devolucion_compra_rechaza_serial_de_otra_recepcion(entorno_contable_ais
             rate=Decimal("10"),
             amount=Decimal("10"),
         )
+        database.session.add(linea)
+        database.session.flush()
+
+        with pytest.raises(PostingError, match="no pertenece al documento origen"):
+            _validate_return_serial_source(devolucion, [linea])
+
+
+@pytest.mark.parametrize("flujo", ["venta", "compra"])
+@pytest.mark.parametrize("escenario", ["sin_serial", "otro_item"])
+def test_devolucion_rechaza_serial_sin_respaldo_en_origen(entorno_contable_aislado, flujo, escenario):
+    """Un serial no puede devolverse si el origen no lo respalda para ese artículo."""
+    with entorno_contable_aislado.app.app_context():
+        if escenario == "otro_item":
+            database.session.add(
+                Item(code="ART02", name="Artículo sin serial", item_type="goods", is_stock_item=True, default_uom="UND")
+            )
+            database.session.flush()
+        source_item = "ART01" if escenario == "sin_serial" else "ART02"
+        source_serial = None if escenario == "sin_serial" else "SN-ORIGEN"
+        comunes = {
+            "company": "cacao",
+            "posting_date": FECHA,
+            "transaction_currency": "NIO",
+            "base_currency": "NIO",
+            "exchange_rate": Decimal("1"),
+        }
+        if flujo == "venta":
+            origen = DeliveryNote(**comunes, docstatus=1, is_return=False)
+            database.session.add(origen)
+            database.session.flush()
+            database.session.add(
+                DeliveryNoteItem(
+                    delivery_note_id=origen.id,
+                    item_code=source_item,
+                    serial_no=source_serial,
+                    qty=Decimal("1"),
+                    uom="UND",
+                    qty_in_base_uom=Decimal("1"),
+                    rate=Decimal("10"),
+                    amount=Decimal("10"),
+                )
+            )
+            devolucion = DeliveryNote(**comunes, docstatus=0, is_return=True, reversal_of=origen.id)
+            database.session.add(devolucion)
+            database.session.flush()
+            linea = DeliveryNoteItem(
+                delivery_note_id=devolucion.id,
+                item_code="ART01",
+                serial_no="SN-INVENTADO",
+                qty=Decimal("1"),
+                uom="UND",
+                qty_in_base_uom=Decimal("1"),
+                rate=Decimal("10"),
+                amount=Decimal("10"),
+            )
+        else:
+            origen = PurchaseReceipt(**comunes, docstatus=1, is_return=False)
+            database.session.add(origen)
+            database.session.flush()
+            database.session.add(
+                PurchaseReceiptItem(
+                    purchase_receipt_id=origen.id,
+                    item_code=source_item,
+                    serial_no=source_serial,
+                    qty=Decimal("1"),
+                    uom="UND",
+                    qty_in_base_uom=Decimal("1"),
+                    rate=Decimal("10"),
+                    amount=Decimal("10"),
+                )
+            )
+            devolucion = PurchaseReceipt(**comunes, docstatus=0, is_return=True, reversal_of=origen.id)
+            database.session.add(devolucion)
+            database.session.flush()
+            linea = PurchaseReceiptItem(
+                purchase_receipt_id=devolucion.id,
+                item_code="ART01",
+                serial_no="SN-INVENTADO",
+                qty=Decimal("1"),
+                uom="UND",
+                qty_in_base_uom=Decimal("1"),
+                rate=Decimal("10"),
+                amount=Decimal("10"),
+            )
         database.session.add(linea)
         database.session.flush()
 
