@@ -145,7 +145,7 @@ def test_edicion_invalida_conserva_cabecera_y_lineas(movimiento, campo, valor):
 
 
 def test_edicion_invalida_conserva_el_vinculo_documental(movimiento):
-    """#2363: una línea vinculada conserva relación y extremos tras el rechazo."""
+    """#2363/#2398: el rechazo conserva el ID y ambos extremos de la relación."""
     application, client, entry_id, series_id = movimiento
     with application.app_context():
         linea = database.session.execute(select(StockEntryItem).filter_by(stock_entry_id=entry_id)).scalar_one()
@@ -166,7 +166,16 @@ def test_edicion_invalida_conserva_el_vinculo_documental(movimiento):
         relation_id = relation.id
         line_id = linea.id
         antes = _estado(application, entry_id)
-        antes_relacion = (relation.status, relation.source_type, relation.source_id, relation.target_item_id)
+        antes_relacion = (
+            relation.id,
+            relation.status,
+            relation.source_type,
+            relation.source_id,
+            relation.source_item_id,
+            relation.target_type,
+            relation.target_id,
+            relation.target_item_id,
+        )
 
     response = client.post(RUTA.format(entry_id=entry_id), data=_formulario(series_id, qty_0="abc"))
 
@@ -177,8 +186,16 @@ def test_edicion_invalida_conserva_el_vinculo_documental(movimiento):
         linea = database.session.get(StockEntryItem, line_id)
         assert relation is not None
         assert linea is not None
-        assert (relation.status, relation.source_type, relation.source_id, relation.target_item_id) == antes_relacion
-        assert relation.target_id == entry_id
+        assert (
+            relation.id,
+            relation.status,
+            relation.source_type,
+            relation.source_id,
+            relation.source_item_id,
+            relation.target_type,
+            relation.target_id,
+            relation.target_item_id,
+        ) == antes_relacion
 
 
 def test_edicion_valida_sigue_persistiendo_la_linea(movimiento):
