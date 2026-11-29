@@ -1691,12 +1691,30 @@
         },
 
         importValidationSnapshot() {
+          const context = {
+            company_id: this.header.company || '',
+            currency_id: this.header.currency || '',
+          };
+          if (this.importModal.doctype === 'journal_entry') {
+            context.existing_lines = (this.lines || []).map((line) => ({
+              account: line.account || line.item_code || '',
+              debit: toCurrencyString(line.debit ?? 0),
+              credit: toCurrencyString(line.credit ?? 0),
+              currency: line.currency || this.header.currency || '',
+              exchange_rate: toCurrencyString(line.exchange_rate || 1),
+              party_type: line.party_type || '',
+              party: line.party || '',
+              cost_center: line.cost_center || '',
+              project: line.project || '',
+              bank_account: line.bank_account || line.bank_account_id || '',
+              reference_type: line.reference_type || '',
+              reference_name: line.reference_name || line.reference_document || '',
+              reference_open_item_id: line.reference_open_item_id || '',
+            }));
+          }
           return {
             doctype: this.importModal.doctype,
-            context: {
-              company_id: this.header.company || '',
-              currency_id: this.header.currency || '',
-            },
+            context,
             rows: this.importModal.parsedRows.map((row) => ({ ...row })),
           };
         },
