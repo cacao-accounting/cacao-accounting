@@ -113,9 +113,10 @@ class SettlementEngine:
 
         requested_cash_amount = actual_cash_amount if actual_cash_amount is not None else settlement_amount - withholding_total
         explicit_exchange_difference = explicit_exchange_difference or Decimal("0")
-        gap_after_withholdings = settlement_amount - requested_cash_amount - withholding_total
-        if eligible_discount_amount and gap_after_withholdings > 0:
-            payment_discount_amount = min(gap_after_withholdings, eligible_discount_amount)
+        cash_gap = settlement_amount - requested_cash_amount - withholding_total
+        discount_capacity = settlement_amount - withholding_total if cash_gap < 0 else cash_gap
+        if eligible_discount_amount and discount_capacity > 0:
+            payment_discount_amount = min(discount_capacity, eligible_discount_amount)
             settlement_lines.append(
                 SettlementLine(
                     line_id=f"SETTLE-{step_counter:03}",
@@ -132,7 +133,7 @@ class SettlementEngine:
                 AuditStep(
                     step=step_counter,
                     concept="payment_discount",
-                    formula=f"min({gap_after_withholdings}, {eligible_discount_amount})",
+                    formula=f"min({discount_capacity}, {eligible_discount_amount})",
                     base_amount=settlement_amount,
                     rate=Decimal("0"),
                     result=payment_discount_amount,
