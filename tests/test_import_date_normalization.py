@@ -19,8 +19,8 @@ from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, database
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
-from cacao_accounting.imports.adapters.purchase_order import PurchaseOrderAdapter
 from cacao_accounting.imports.adapters.transaction_documents import (
+    PurchaseOrderAdapter,
     TransactionDocumentAdapter,
     TransactionImportConfig,
 )
@@ -217,7 +217,7 @@ def test_purchase_order_validation_rejects_malformed_date_before_execution(date_
         {
             "document_ref": "PO-INVALID-DATE",
             "fecha": "not-a-date",
-            "proveedor": "SUP-1",
+            "tercero": "SUP-1",
             "producto": "ITEM-1",
             "cantidad": "1",
             "precio_unitario": "10",

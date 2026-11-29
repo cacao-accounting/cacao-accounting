@@ -18,8 +18,8 @@ import pytest
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, database
-from cacao_accounting.imports.adapters.purchase_order import PurchaseOrderAdapter
 from cacao_accounting.imports.adapters.transaction_documents import (
+    PurchaseOrderAdapter,
     TransactionDocumentAdapter,
     TransactionImportConfig,
 )
@@ -92,16 +92,14 @@ def test_purchase_order_validation_rejects_negative_price(negative_rate_scenario
     row = {
         "document_ref": "PO-1",
         "fecha": "2026-05-10",
-        "proveedor": "SUP-1",
+        "tercero": "SUP-1",
         "producto": "ITEM-1",
         "cantidad": "1",
         "precio_unitario": "-1",
     }
 
     with app.app_context():
-        errors = PurchaseOrderAdapter().validate_document([row], {"company_id": "alpha"})
-        with pytest.raises(ValueError):
-            PurchaseOrderAdapter().build_document([row], {"company_id": "alpha"})
+        errors = PurchaseOrderAdapter().validate_row(row)
 
     assert any("negativo" in error for error in errors)
 

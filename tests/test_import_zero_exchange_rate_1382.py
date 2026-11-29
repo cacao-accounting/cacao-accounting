@@ -14,7 +14,6 @@ from decimal import Decimal
 
 import pytest
 
-from cacao_accounting.imports.adapters.purchase_order import PurchaseOrderAdapter as LegacyPurchaseOrderAdapter
 from cacao_accounting.imports.adapters.transaction_documents import PurchaseOrderAdapter
 from cacao_accounting.imports.services.import_service import ImportService
 
@@ -49,20 +48,5 @@ def test_omitted_rate_still_uses_historical_rate(app, entorno_contable):
     """La fila sin tasa conserva la tasa histórica de la compañía."""
     with app.app_context():
         currency, base, rate = _active_adapter()._currency_and_rate({"moneda": "USD"}, None, "cacao", FECHA)
-
-    assert (currency, base, rate) == ("USD", "NIO", Decimal("36.5"))
-
-
-def test_legacy_purchase_order_adapter_rejects_zero_rate(app, entorno_contable):
-    """El adaptador huérfano tampoco transforma un cero en tasa histórica."""
-    with app.app_context():
-        with pytest.raises(ValueError, match="positivo"):
-            LegacyPurchaseOrderAdapter._currency_and_rate({"moneda": "USD", "tipo_cambio": 0}, "cacao", FECHA)
-
-
-def test_legacy_purchase_order_adapter_keeps_historical_rate(app, entorno_contable):
-    """El adaptador huérfano sigue resolviendo la tasa histórica cuando no hay dato."""
-    with app.app_context():
-        currency, base, rate = LegacyPurchaseOrderAdapter._currency_and_rate({"moneda": "USD"}, "cacao", FECHA)
 
     assert (currency, base, rate) == ("USD", "NIO", Decimal("36.5"))

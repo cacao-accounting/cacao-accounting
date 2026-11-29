@@ -12,7 +12,6 @@ import pytest
 from cacao_accounting.api.line_import import _validate_import_row
 from cacao_accounting.api.line_import_registry import LineImportSchemaRegistry
 from cacao_accounting.database import Item, ItemUOMConversion, Party, UOM, Warehouse, database
-from cacao_accounting.imports.adapters.purchase_order import PurchaseOrderAdapter as LegacyPurchaseOrderAdapter
 from cacao_accounting.imports.adapters.transaction_documents import (
     PurchaseOrderAdapter,
     SalesOrderAdapter as RegisteredSalesOrderAdapter,
@@ -175,9 +174,8 @@ def test_import_warehouse_requires_active_company_owned_location(entorno_contabl
     [(False, True, "inactivo"), (True, False, "compra")],
     ids=["inactive-item", "wrong-role"],
 )
-@pytest.mark.parametrize("registered", [False, True], ids=["legacy", "registered"])
-def test_purchase_order_adapters_reject_ineligible_items(entorno_contable, active, purchase, expected, registered):
-    """Both purchase-order adapters reject inactive or non-purchasable items."""
+def test_purchase_order_adapter_rejects_ineligible_items(entorno_contable, active, purchase, expected):
+    """The registered purchase-order adapter rejects inactive or non-purchasable items."""
     assert entorno_contable is not None
     item = _item(active=active, purchase=purchase)
     supplier = database.session.query(Party).filter_by(code="PRV001").one()
@@ -186,17 +184,13 @@ def test_purchase_order_adapters_reject_ineligible_items(entorno_contable, activ
         "fecha": "2026-05-15",
         "moneda": "NIO",
         "tipo_cambio": "1",
-        "proveedor": supplier.id,
+        "tercero": supplier.id,
         "producto": item.code,
         "cantidad": "1",
         "precio_unitario": "10",
     }
-    if registered:
-        row["tercero"] = row.pop("proveedor")
-        row["uom"] = item.default_uom
-        adapter = PurchaseOrderAdapter()
-    else:
-        adapter = LegacyPurchaseOrderAdapter()
+    row["uom"] = item.default_uom
+    adapter = PurchaseOrderAdapter()
 
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
@@ -235,8 +229,7 @@ def test_sales_order_import_rejects_ineligible_items(entorno_contable, active, s
         adapter.build_document([row], {"company_id": "cacao"})
 
 
-@pytest.mark.parametrize("registered", [False, True], ids=["legacy", "registered"])
-def test_purchase_order_builder_persists_the_uom_used_for_conversion(entorno_contable, registered):
+def test_purchase_order_builder_persists_the_uom_used_for_conversion(entorno_contable):
     """An omitted UOM falls back consistently to the active item base UOM."""
     assert entorno_contable is not None
     item = _item()
@@ -251,18 +244,12 @@ def test_purchase_order_builder_persists_the_uom_used_for_conversion(entorno_con
         "fecha": "2026-05-15",
         "moneda": "NIO",
         "tipo_cambio": "1",
-        "proveedor": supplier.id,
+        "tercero": supplier.id,
         "producto": item.code,
         "cantidad": "1",
         "precio_unitario": "10",
     }
-    if registered:
-        row["tercero"] = row.pop("proveedor")
-        adapter = PurchaseOrderAdapter()
-    else:
-        adapter = LegacyPurchaseOrderAdapter()
-
-    document = adapter.build_document([row], {"company_id": "cacao"})
+    document = PurchaseOrderAdapter().build_document([row], {"company_id": "cacao"})
 
     assert document["items"][0].uom == item.default_uom
     assert document["items"][0].qty_in_base_uom == 1

@@ -14338,14 +14338,12 @@ msgid "La clave %(key)s ya fue usada con otro contenido."
 msgstr "Key %(key)s has already been used with different content."
 
 #: cacao_accounting/contabilidad/arap_gl_reconciliation.py:120
-#: cacao_accounting/imports/adapters/purchase_order.py:24
 #: cacao_accounting/imports/adapters/transaction_documents.py:121
 #, python-format
 msgid "%(field)s debe ser un número decimal válido."
 msgstr "%(field)s must be a valid decimal number."
 
 #: cacao_accounting/contabilidad/arap_gl_reconciliation.py:122
-#: cacao_accounting/imports/adapters/purchase_order.py:26
 #: cacao_accounting/imports/adapters/transaction_documents.py:123
 #, python-format
 msgid "%(field)s debe ser finito."
@@ -21143,18 +21141,11 @@ msgstr "Invalid amount in reference %(reference)s"
 msgid "La fecha debe usar un formato válido."
 msgstr "The date must use a valid format."
 
-#: cacao_accounting/imports/adapters/purchase_order.py:71
-#: cacao_accounting/imports/adapters/purchase_order.py:118
 #: cacao_accounting/imports/adapters/transaction_documents.py:110
 #: cacao_accounting/imports/adapters/transaction_documents.py:244
 msgid "El precio unitario no puede ser negativo."
 msgstr "The unit price cannot be negative."
 
-#: cacao_accounting/imports/adapters/purchase_order.py:165
-msgid "Tipo de cambio debe ser finito."
-msgstr "Exchange rate must be finite."
-
-#: cacao_accounting/imports/adapters/purchase_order.py:168
 #: cacao_accounting/imports/adapters/transaction_documents.py:367
 #: cacao_accounting/ventas/services.py:232
 #, python-format
@@ -27125,10 +27116,6 @@ msgid ""
 msgstr ""
 "The party must exist, be active, have the required role, and be enabled for "
 "the company."
-
-#: cacao_accounting/imports/adapters/purchase_order.py
-msgid "El proveedor debe existir, estar activo y habilitado para la compañía."
-msgstr "The supplier must exist, be active, and be enabled for the company."
 
 #: cacao_accounting/imports/utils/validation.py
 msgid "El artículo '%(item)s' está inactivo."

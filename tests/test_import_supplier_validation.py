@@ -10,8 +10,7 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting.database import CompanyParty, Party, database
-from cacao_accounting.imports.adapters.purchase_order import PurchaseOrderAdapter as LegacyPurchaseOrderAdapter
-from cacao_accounting.imports.services.import_service import ImportService
+from cacao_accounting.imports.adapters.transaction_documents import PurchaseOrderAdapter
 
 
 def _row(supplier_id: str) -> dict[str, str]:
@@ -21,7 +20,7 @@ def _row(supplier_id: str) -> dict[str, str]:
         "fecha": "2026-05-15",
         "moneda": "NIO",
         "tipo_cambio": "1",
-        "proveedor": supplier_id,
+        "tercero": supplier_id,
         "producto": "ART01",
         "cantidad": "1",
         "precio_unitario": "10",
@@ -45,7 +44,6 @@ def _create_party(*, customer: bool, supplier: bool, active: bool, company_activ
     return party
 
 
-@pytest.mark.parametrize("registered", [False, True], ids=["legacy-adapter", "registered-adapter"])
 @pytest.mark.parametrize(
     "party_flags",
     [
@@ -54,15 +52,13 @@ def _create_party(*, customer: bool, supplier: bool, active: bool, company_activ
         pytest.param((False, True, True, False), id="inactive-company-link"),
     ],
 )
-def test_purchase_order_import_rejects_ineligible_supplier(entorno_contable, registered, party_flags):
+def test_purchase_order_import_rejects_ineligible_supplier(entorno_contable, party_flags):
     """Prevalidation and construction reject suppliers that cannot be used."""
     assert entorno_contable is not None
     customer, supplier, active, company_active = party_flags
     party = _create_party(customer=customer, supplier=supplier, active=active, company_active=company_active)
-    adapter = ImportService.ADAPTERS["purchase_order"]() if registered else LegacyPurchaseOrderAdapter()
+    adapter = PurchaseOrderAdapter()
     rows = [_row(party.id)]
-    if registered:
-        rows[0]["tercero"] = rows[0].pop("proveedor")
 
     errors = adapter.validate_document(rows, {"company_id": "cacao"})
 
@@ -71,28 +67,22 @@ def test_purchase_order_import_rejects_ineligible_supplier(entorno_contable, reg
         adapter.build_document(rows, {"company_id": "cacao"})
 
 
-@pytest.mark.parametrize("registered", [False, True], ids=["legacy-adapter", "registered-adapter"])
-def test_purchase_order_import_accepts_active_supplier_for_company(entorno_contable, registered):
+def test_purchase_order_import_accepts_active_supplier_for_company(entorno_contable):
     """An active supplier enabled for the company remains importable."""
     assert entorno_contable is not None
     party = _create_party(customer=False, supplier=True, active=True, company_active=True)
-    adapter = ImportService.ADAPTERS["purchase_order"]() if registered else LegacyPurchaseOrderAdapter()
+    adapter = PurchaseOrderAdapter()
     row = _row(party.id)
-    if registered:
-        row["tercero"] = row.pop("proveedor")
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
     assert not any("proveedor" in error.lower() or "tercero" in error.lower() for error in errors), errors
 
 
-@pytest.mark.parametrize("registered", [False, True], ids=["legacy-adapter", "registered-adapter"])
-def test_purchase_order_import_rejects_unknown_supplier_id(entorno_contable, registered):
+def test_purchase_order_import_rejects_unknown_supplier_id(entorno_contable):
     """An arbitrary party identifier cannot pass prevalidation or construction."""
     assert entorno_contable is not None
-    adapter = ImportService.ADAPTERS["purchase_order"]() if registered else LegacyPurchaseOrderAdapter()
+    adapter = PurchaseOrderAdapter()
     row = _row("01M00000000000000000000000")
-    if registered:
-        row["tercero"] = row.pop("proveedor")
 
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
@@ -101,15 +91,12 @@ def test_purchase_order_import_rejects_unknown_supplier_id(entorno_contable, reg
         adapter.build_document([row], {"company_id": "cacao"})
 
 
-@pytest.mark.parametrize("registered", [False, True], ids=["legacy-adapter", "registered-adapter"])
-def test_purchase_order_import_rejects_missing_supplier(entorno_contable, registered):
+def test_purchase_order_import_rejects_missing_supplier(entorno_contable):
     """Construction rejects a missing supplier even when validation was bypassed."""
     assert entorno_contable is not None
-    adapter = ImportService.ADAPTERS["purchase_order"]() if registered else LegacyPurchaseOrderAdapter()
+    adapter = PurchaseOrderAdapter()
     row = _row("unused")
-    if registered:
-        row["tercero"] = row.pop("proveedor")
-    row.pop("tercero" if registered else "proveedor")
+    row.pop("tercero")
 
     errors = adapter.validate_row(row) + adapter.validate_document([row], {"company_id": "cacao"})
 

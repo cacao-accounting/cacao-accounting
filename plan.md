@@ -81,7 +81,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 |---|---|---|
 | [#1059](https://github.com/cacao-accounting/cacao-accounting/issues/1059) | Importación de órdenes: definir tratamiento de impuesto | fix-proposed |
 | [#1062](https://github.com/cacao-accounting/cacao-accounting/issues/1062) | Importación: lotes fallidos quedan sin recuperación | fix-proposed |
-| [#1199](https://github.com/cacao-accounting/cacao-accounting/issues/1199) | Eliminar adaptador de órdenes de compra sin uso productivo | needs-work |
+| [#1199](https://github.com/cacao-accounting/cacao-accounting/issues/1199) | Eliminar adaptador de órdenes de compra sin uso productivo | fix-proposed |
 | [#1300](https://github.com/cacao-accounting/cacao-accounting/issues/1300) | Rechaza cuentas AR/AP no contabilizables | needs-work |
 | [#1302](https://github.com/cacao-accounting/cacao-accounting/issues/1302) | Valida proveedor activo al aprobar factura de compra | needs-work |
 | [#1339](https://github.com/cacao-accounting/cacao-accounting/issues/1339) | Impide agregar valores a dimensiones inactivas | needs-work |
