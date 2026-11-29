@@ -168,6 +168,9 @@ def _payment_status(doctype: str, document: Any) -> DocumentStatusInfo | None:
         "purchase_credit_note",
         "purchase_debit_note",
         "sales_invoice",
+        "sales_credit_note",
+        "sales_debit_note",
+        "sales_return",
     }:
         return None
 
