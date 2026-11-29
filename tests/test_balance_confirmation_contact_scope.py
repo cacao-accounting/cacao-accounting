@@ -166,17 +166,26 @@ def test_sin_compania_no_se_cargan_correos(escenario_contactos):
     assert ids["beta_email"] not in response.get_data(as_text=True)
 
 
-def test_sin_permiso_de_creacion_no_expone_correos(escenario_contactos):
-    """Solicitar/consultar sin crear no habilita el formulario ni sus correos."""
+def test_lector_consulta_correos_pero_no_crea(escenario_contactos):
+    """#1998: GET exige consulta y POST creación, sin exponer contactos ajenos."""
     application, ids = escenario_contactos
     client = _login(application, ids["lector"])
 
     response = client.get(_url(ids, "alpha"))
 
-    assert response.status_code == 403
+    assert response.status_code == 200
     cuerpo = response.get_data(as_text=True)
-    assert ids["alpha_email"] not in cuerpo
+    assert ids["alpha_email"] in cuerpo
+    assert ids["beta_email"] not in cuerpo
     assert "principal@example.com" not in cuerpo
+
+    creation = client.post(
+        _url(ids, "alpha"),
+        data={"company_id": "alpha", "cutoff_date": date.today().isoformat(), "emails": ids["alpha_email"]},
+    )
+    assert creation.status_code == 403
+    with application.app_context():
+        assert database.session.query(BalanceConfirmation).count() == 0
 
 
 def test_compania_no_autorizada_o_ajena_responde_403(escenario_contactos):
