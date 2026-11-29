@@ -10,7 +10,8 @@ from typing import Any
 
 from flask import Blueprint, jsonify, request
 from flask_login import current_user, login_required
-from sqlalchemy import case, extract, func, literal, or_
+from sqlalchemy import case, extract, func, literal, or_, select
+from sqlalchemy.orm import selectinload
 
 from cacao_accounting.auth.permisos import Permisos
 from cacao_accounting.database import (
@@ -274,15 +275,45 @@ def get_accounting_data(
     }
 
 
+def _purchase_order_lines_fully_served(order: PurchaseOrder) -> bool:
+    """Indica si cada línea ya fue recibida y facturada en su UOM base.
+
+    Los campos ``received_qty`` y ``billed_qty`` son el estado operativo por
+    línea que usan los reportes de compras. Una orden sin líneas no se
+    considera servida.
+    """
+    items = list(order.items or [])
+    if not items:
+        return False
+    for item in items:
+        ordered = Decimal(str(item.qty_in_base_uom or item.qty or 0))
+        if ordered <= 0:
+            return False
+        received = Decimal(str(item.received_qty or 0))
+        billed = Decimal(str(item.billed_qty or 0))
+        if received < ordered or billed < ordered:
+            return False
+    return True
+
+
 def _open_purchase_orders(company: str) -> int:
     """Cuenta órdenes aprobadas cuyo flujo documental sigue abierto."""
-    orders = database.session.query(PurchaseOrder).filter_by(company=company, docstatus=1).all()
-    return sum(
-        1
-        for order in orders
-        if str(getattr(order, "status", "") or "").lower() not in {"closed", "cancelled"}
-        and calculate_document_status("purchase_order", order).code != "completed"
+    orders = (
+        database.session.execute(
+            select(PurchaseOrder).options(selectinload(PurchaseOrder.items)).filter_by(company=company, docstatus=1)
+        )
+        .scalars()
+        .all()
     )
+
+    def _is_open(order: PurchaseOrder) -> bool:
+        if str(getattr(order, "status", "") or "").lower() in {"closed", "cancelled"}:
+            return False
+        if calculate_document_status("purchase_order", order).code == "completed":
+            return False
+        return not _purchase_order_lines_fully_served(order)
+
+    return sum(1 for order in orders if _is_open(order))
 
 
 def get_banks_data(
