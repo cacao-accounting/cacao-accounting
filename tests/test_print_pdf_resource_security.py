@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
@@ -23,7 +24,13 @@ except (ImportError, OSError):
 else:
     _WEASYPRINT_AVAILABLE = URLFetcher is not None
 
-pytestmark = pytest.mark.skipif(not _WEASYPRINT_AVAILABLE, reason="WeasyPrint native runtime is unavailable.")
+pytestmark = [
+    pytest.mark.skipif(not _WEASYPRINT_AVAILABLE, reason="WeasyPrint native runtime is unavailable."),
+    # En Windows faltan las bibliotecas nativas de WeasyPrint y la creación de
+    # symlinks requiere privilegios administrativos; la regresión es de la
+    # canalización Linux de CI y no puede ejecutarse en esa plataforma.
+    pytest.mark.skipif(sys.platform == "win32", reason="WeasyPrint native runtime and symlinks are unavailable on Windows."),
+]
 
 
 def test_pdf_rechaza_http_y_conserva_static_local(app):
