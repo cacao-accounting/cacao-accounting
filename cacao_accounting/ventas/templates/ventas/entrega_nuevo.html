@@ -24,7 +24,7 @@
   {{ form.csrf_token }}
   {% if from_order_id %}<input type="hidden" name="from_order" value="{{ from_order_id }}">{% endif %}
   {% if from_note_id %}<input type="hidden" name="from_note" value="{{ from_note_id }}">{% endif %}
-  {{ tf_macros.transaction_form_header(_('Editar Remisión de Mercadería Vendida') if edit else _('Remisión de Mercadería Vendida'), cancel_url=url_for('ventas.ventas_entrega_lista')) }}
+  {{ tf_macros.transaction_form_header(_('Editar Remisión de Mercadería Vendida') if edit else _('Remisión de Mercadería Vendida'), cancel_url=url_for('ventas.ventas_entrega_lista'), document_version=registro.version if edit else none) }}
   <div class="ca-card p-3 mb-3">
     <div class="row g-3">
       <div class="col-md-6">

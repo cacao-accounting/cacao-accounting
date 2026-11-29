@@ -12,6 +12,7 @@ from typing import Any, NoReturn, Sequence, cast
 
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.cache import invalidate_cache
+from cacao_accounting.document_versioning import check_document_version, commit_document_edit
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
@@ -944,6 +945,8 @@ def _handle_cliente_update(
 
 def _handle_sales_request_update(registro: SalesRequest, form: dict, endpoint: str, request_id: str):
     """Maneja la actualizacion de un pedido de venta desde el formulario POST."""
+    if not check_document_version(registro, form.get("version")):
+        return redirect(url_for(endpoint, request_id=request_id))
     before_state = _capture_sales_state(registro)
     revert_relations_for_target("sales_request", registro.id, reason="draft_edited")
     refresh_source_caches_for_target("sales_request", registro.id)
@@ -979,13 +982,16 @@ def _handle_sales_request_update(registro: SalesRequest, form: dict, endpoint: s
         return redirect(url_for(endpoint, request_id=request_id))
     after_state = _capture_sales_state(registro)
     log_update(registro, before=before_state, after=after_state)
-    database.session.commit()
+    if not commit_document_edit():
+        return redirect(url_for(endpoint, request_id=request_id))
     flash(_("Pedido de venta actualizado correctamente."), "success")
     return redirect(url_for(endpoint, request_id=request_id))
 
 
 def _handle_sales_order_update(registro: SalesOrder, form: dict, endpoint: str, order_id: str):
     """Maneja la actualizacion de una orden de venta desde el formulario POST."""
+    if not check_document_version(registro, form.get("version")):
+        return redirect(url_for(endpoint, order_id=order_id))
     before_state = _capture_sales_state(registro)
     revert_relations_for_target("sales_order", registro.id, reason="draft_edited")
     refresh_source_caches_for_target("sales_order", registro.id)
@@ -1021,7 +1027,8 @@ def _handle_sales_order_update(registro: SalesOrder, form: dict, endpoint: str, 
         return redirect(url_for(endpoint, order_id=order_id))
     after_state = _capture_sales_state(registro)
     log_update(registro, before=before_state, after=after_state)
-    database.session.commit()
+    if not commit_document_edit():
+        return redirect(url_for(endpoint, order_id=order_id))
     flash(_("Orden de venta actualizada correctamente."), "success")
     return redirect(url_for(endpoint, order_id=order_id))
 
@@ -2233,6 +2240,8 @@ def _handle_sales_order_new_post(from_quotation_id, from_request_id):
 
 
 def _handle_sales_quotation_edit_post(registro):
+    if not check_document_version(registro, request.form.get("version")):
+        return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=registro.id))
     before_state = _capture_sales_state(registro)
     revert_relations_for_target("sales_quotation", registro.id, reason="draft_edited")
     refresh_source_caches_for_target("sales_quotation", registro.id)
@@ -2271,12 +2280,15 @@ def _handle_sales_quotation_edit_post(registro):
         return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=registro.id))
     after_state = _capture_sales_state(registro)
     log_update(registro, before=before_state, after=after_state)
-    database.session.commit()
+    if not commit_document_edit():
+        return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=registro.id))
     flash(_("Cotización de venta actualizada correctamente."), "success")
     return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=registro.id))
 
 
 def _handle_delivery_note_edit_post(registro):
+    if not check_document_version(registro, request.form.get("version")):
+        return redirect(url_for(_ENDPOINT_ENTREGA, note_id=registro.id))
     before_state = _capture_sales_state(registro)
     revert_relations_for_target("delivery_note", registro.id, reason="draft_edited")
     refresh_source_caches_for_target("delivery_note", registro.id)
@@ -2313,7 +2325,8 @@ def _handle_delivery_note_edit_post(registro):
         return redirect(url_for(_ENDPOINT_ENTREGA, note_id=registro.id))
     after_state = _capture_sales_state(registro)
     log_update(registro, before=before_state, after=after_state)
-    database.session.commit()
+    if not commit_document_edit():
+        return redirect(url_for(_ENDPOINT_ENTREGA, note_id=registro.id))
     flash(_("Nota de entrega actualizada correctamente."), "success")
     return redirect(url_for(_ENDPOINT_ENTREGA, note_id=registro.id))
 
@@ -2653,6 +2666,8 @@ def _handle_sales_invoice_edit_post(registro):
     ``is_return`` y ``reversal_of`` no se modifican aqui. Son campos
     inmutables despues de la creacion; se preservan del registro existente.
     """
+    if not check_document_version(registro, request.form.get("version")):
+        return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=registro.id))
     try:
         customer = _validated_customer(request.form.get("customer_id") or None, registro.company)
         requested_company = request.form.get("company") or registro.company
@@ -2704,7 +2719,8 @@ def _handle_sales_invoice_edit_post(registro):
         _persist_sales_invoice_fiscal_snapshot(registro)
         after_state = _capture_sales_state(registro)
         log_update(registro, before=before_state, after=after_state)
-        database.session.commit()
+        if not commit_document_edit():
+            return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=registro.id))
         for w in warnings:
             flash(_(w), "warning")
         flash(_("Factura de venta actualizada correctamente."), "success")

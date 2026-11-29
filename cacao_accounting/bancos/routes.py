@@ -62,6 +62,7 @@ from cacao_accounting.numbers import coerce_decimal
 from cacao_accounting.auth.permisos import Permisos
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm.exc import StaleDataError
 
 from cacao_accounting.database.helpers import get_active_naming_series
 
@@ -91,6 +92,7 @@ from cacao_accounting.decorators import (
 
 
 from cacao_accounting.version import APPNAME
+from cacao_accounting.document_versioning import check_document_version, reject_stale_document_edit
 
 from cacao_accounting.audit_trail_service import format_document_timeline, log_cancel, log_submit
 
@@ -1481,6 +1483,7 @@ def _voucher_model_state(voucher: PettyCashVoucher, fondos: list) -> SimpleNames
     """Construye el estado del formulario a partir de un vale persistido."""
     fondo = next((registro for registro in fondos if registro.id == voucher.petty_cash_id), None)
     return SimpleNamespace(
+        version=voucher.version,
         company=voucher.company or "",
         company_label=voucher.company or "",
         naming_series_id=voucher.naming_series_id or "",
@@ -1493,6 +1496,34 @@ def _voucher_model_state(voucher: PettyCashVoucher, fondos: list) -> SimpleNames
         unit_code=voucher.unit_code or "",
         project_code=voucher.project_code or "",
     )
+
+
+def _update_petty_cash_voucher_from_request(voucher: PettyCashVoucher) -> ResponseReturnValue | None:
+    """Apply a guarded petty cash voucher edit and return a redirect on completion."""
+    if not check_document_version(voucher, request.form.get("version")):
+        return redirect(url_for("bancos.caja_chica_vale_lista"))
+    try:
+        update_petty_cash_voucher(
+            voucher,
+            company=request.form.get("company") or voucher.company,
+            petty_cash_id=request.form.get("petty_cash_id") or voucher.petty_cash_id,
+            posted_date=date.fromisoformat(request.form.get("posting_date") or date.today().isoformat()),
+            delivered_to=request.form.get("delivered_to") or None,
+            concept=request.form.get("concept") or "",
+            amount=_form_decimal("amount", "0"),
+            cost_center_code=request.form.get("cost_center_code") or None,
+            unit_code=request.form.get("unit_code") or None,
+            project_code=request.form.get("project_code") or None,
+            comments=request.form.get("comments") or None,
+        )
+    except StaleDataError:
+        reject_stale_document_edit()
+        return redirect(url_for("bancos.caja_chica_vale_lista"))
+    except ValueError as exc:
+        flash(_(str(exc)), "danger")
+        return None
+    flash(_("Vale de caja chica actualizado."), "success")
+    return redirect(url_for("bancos.caja_chica_vale_lista"))
 
 
 @bancos.route("/petty-cash-voucher/<v_id>/edit", methods=["GET", "POST"])
@@ -1517,25 +1548,9 @@ def caja_chica_vale_editar(v_id):
     titulo = _("Editar Vale de Caja Chica") + " - " + APPNAME
 
     if request.method == "POST":
-        try:
-            update_petty_cash_voucher(
-                voucher,
-                company=request.form.get("company") or voucher.company,
-                petty_cash_id=request.form.get("petty_cash_id") or voucher.petty_cash_id,
-                posted_date=date.fromisoformat(request.form.get("posting_date") or date.today().isoformat()),
-                delivered_to=request.form.get("delivered_to") or None,
-                concept=request.form.get("concept") or "",
-                amount=_form_decimal("amount", "0"),
-                cost_center_code=request.form.get("cost_center_code") or None,
-                unit_code=request.form.get("unit_code") or None,
-                project_code=request.form.get("project_code") or None,
-                comments=request.form.get("comments") or None,
-            )
-        except ValueError as exc:
-            flash(_(str(exc)), "danger")
-        else:
-            flash(_("Vale de caja chica actualizado."), "success")
-            return redirect(url_for("bancos.caja_chica_vale_lista"))
+        response = _update_petty_cash_voucher_from_request(voucher)
+        if response is not None:
+            return response
 
     formulario.delivered_to.data = voucher.delivered_to
     formulario.concept.data = voucher.concept
@@ -1798,6 +1813,8 @@ def caja_chica_conciliacion_editar(r_id):
     if conciliacion.status != "borrador":
         abort(400)
     if request.method == "POST":
+        if not check_document_version(conciliacion, request.form.get("version")):
+            return redirect(url_for(BANCOS_CAJA_CHICA_CONCILIACION_LISTA_ENDPOINT))
         try:
             update_petty_cash_reconciliation(
                 reconciliation=conciliacion,
@@ -1805,6 +1822,9 @@ def caja_chica_conciliacion_editar(r_id):
                 counted_cash=_form_decimal("counted_cash", "0"),
                 explanation=request.form.get("explanation") or None,
             )
+        except StaleDataError:
+            reject_stale_document_edit()
+            return redirect(url_for(BANCOS_CAJA_CHICA_CONCILIACION_LISTA_ENDPOINT))
         except (PostingError, ValueError, InvalidOperation) as exc:
             flash(_(str(exc)), "danger")
         else:

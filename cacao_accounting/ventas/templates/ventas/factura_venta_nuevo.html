@@ -38,7 +38,8 @@
       or document_type == 'sales_debit_note' and _('Nota de Débito de Venta')
       or _('Factura de Venta'),
       cancel_url=url_for('ventas.ventas_factura_venta_lista'),
-      include_warehouse=True
+      include_warehouse=True,
+      document_version=registro.version if edit else none
     ) }}
   <div class="ca-card p-3 mb-3">
     <div class="row g-3">

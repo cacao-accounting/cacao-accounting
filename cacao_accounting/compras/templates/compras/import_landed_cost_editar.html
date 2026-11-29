@@ -20,7 +20,8 @@
   <input type="hidden" name="document_type" value="import_landed_cost">
   {{ tf_macros.transaction_form_header(
       _('Costo de Importacion'),
-      cancel_url=url_for('compras.compras_import_landed_cost', landed_cost_id=registro.id)
+      cancel_url=url_for('compras.compras_import_landed_cost', landed_cost_id=registro.id),
+      document_version=registro.version
     ) }}
   <div class="ca-card p-3 mb-3">
     <div class="row g-3">

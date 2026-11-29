@@ -91,7 +91,8 @@
 </div>
 {% endmacro %}
 
-{% macro transaction_form_header(title, status_label='Borrador', cancel_url=None, submit_label=None, doctype=None, include_currency=True, include_remarks=True, include_warehouse=False) %}
+{% macro transaction_form_header(title, status_label='Borrador', cancel_url=None, submit_label=None, doctype=None, include_currency=True, include_remarks=True, include_warehouse=False, document_version=None) %}
+{% if document_version is not none %}<input type="hidden" name="version" value="{{ document_version }}">{% endif %}
 <style>
   .ca-journal-toolbar {
     align-items: center;

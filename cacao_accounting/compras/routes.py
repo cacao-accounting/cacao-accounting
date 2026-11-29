@@ -156,6 +156,7 @@ from cacao_accounting.party_settings import (
 )
 
 from cacao_accounting.version import APPNAME
+from cacao_accounting.document_versioning import check_document_version, commit_document_edit
 
 from cacao_accounting.compras.services import (
     _authorized_companies,
@@ -534,6 +535,8 @@ def compras_solicitud_compra_editar(request_id: str):
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
 
     if request.method == "POST":
+        if not check_document_version(registro, request.form.get("version")):
+            return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COMPRA, request_id=registro.id))
         _require_requested_purchase_company_access(registro)
         try:
             before_state = _capture_purchase_state(registro)
@@ -549,7 +552,8 @@ def compras_solicitud_compra_editar(request_id: str):
             _set_purchase_document_totals(registro, total)
             after_state = _capture_purchase_state(registro)
             log_update(registro, before=before_state, after=after_state)
-            database.session.commit()
+            if not commit_document_edit():
+                return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COMPRA, request_id=registro.id))
             flash(_("Solicitud de compra actualizada correctamente."), "success")
             return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COMPRA, request_id=registro.id))
         except ValueError as exc:
