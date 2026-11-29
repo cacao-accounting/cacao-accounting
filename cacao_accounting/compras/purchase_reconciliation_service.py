@@ -229,6 +229,33 @@ def _line_rate(line: Any) -> Decimal:
     return _line_amount(line) / qty
 
 
+def _pending_line_totals(lines: list[Any], *, order_mode: bool) -> tuple[Decimal, Decimal]:
+    """Suma cantidad e importe de las líneas fuente que siguen pendientes (#1425).
+
+    El promedio del grupo histórico completo (`_AggregatedLines.rate`) mezcla
+    líneas ya consumidas con líneas disponibles. El matching debe comparar la
+    factura contra las tarifas de las líneas que aún pueden asignarse.
+    """
+    pending_qty = Decimal("0")
+    pending_amount = Decimal("0")
+    for line in lines:
+        matched_qty = _matched_qty_for_order_item(line.id) if order_mode else _matched_qty_for_receipt_item(line.id)
+        available_qty = _line_qty(line) - matched_qty
+        if available_qty <= 0:
+            continue
+        pending_qty += available_qty
+        pending_amount += _line_rate(line) * available_qty
+    return pending_qty, pending_amount
+
+
+def _pending_line_rate(lines: list[Any], *, order_mode: bool) -> tuple[Decimal, Decimal, Decimal]:
+    """Devuelve cantidad, importe y tarifa de referencia de las líneas pendientes."""
+    pending_qty, pending_amount = _pending_line_totals(lines, order_mode=order_mode)
+    if pending_qty <= 0:
+        return pending_qty, pending_amount, Decimal("0")
+    return pending_qty, pending_amount, pending_amount / pending_qty
+
+
 def _apply_as_of_cutoff(query: Any, effective_date: Any, as_of_date: date | None) -> Any:
     """Restringe la consulta a la evidencia efectiva hasta la fecha de corte."""
     if as_of_date is None:
@@ -1367,14 +1394,11 @@ def _calculate_three_way_totals(
             raise PurchaseReconciliationError(RECEIPT_LINE_NOT_FOUND_ERROR)
         if invoice_group.qty <= 0:
             raise PurchaseReconciliationError(_("La cantidad facturada debe ser positiva."))
-        pending_qty = sum(
-            (_line_qty(line) - _matched_qty_for_receipt_item(line.id) for line in receipt_group.lines),
-            Decimal("0"),
-        )
-        reference_qty = min(receipt_group.qty, pending_qty)
-        reference_amount = reference_qty * receipt_group.rate
-        matched_amount = min(invoice_group.qty, reference_qty) * receipt_group.rate
-        price_difference = invoice_group.rate - receipt_group.rate
+        pending_qty, _pending_amount, pending_rate = _pending_line_rate(receipt_group.lines, order_mode=False)
+        reference_qty = min(invoice_group.qty, pending_qty)
+        reference_amount = reference_qty * pending_rate
+        matched_amount = min(invoice_group.qty, reference_qty) * pending_rate
+        price_difference = invoice_group.rate - pending_rate
         amount_difference = invoice_group.amount - reference_amount
         line_price_difference = price_difference * min(invoice_group.qty, reference_qty)
         tolerance_failed = reference_qty > 0 and not _within_tolerance(
@@ -1515,14 +1539,11 @@ def _two_way_totals(invoice_groups: dict[Any, Any], order_groups: dict[Any, Any]
         order_group = _require_compatible_group(order_groups, invoice_group.lines[0], key)
         if invoice_group.qty <= 0:
             raise PurchaseReconciliationError(_("La cantidad facturada debe ser positiva."))
-        pending_qty = sum(
-            (_line_qty(line) - _matched_qty_for_order_item(line.id) for line in order_group.lines),
-            Decimal("0"),
-        )
-        reference_qty = min(order_group.qty, pending_qty)
-        reference_amount = reference_qty * order_group.rate
-        matched_amount = min(invoice_group.qty, reference_qty) * order_group.rate
-        line_price_difference = (invoice_group.rate - order_group.rate) * min(invoice_group.qty, reference_qty)
+        pending_qty, _pending_amount, pending_rate = _pending_line_rate(order_group.lines, order_mode=True)
+        reference_qty = min(invoice_group.qty, pending_qty)
+        reference_amount = reference_qty * pending_rate
+        matched_amount = min(invoice_group.qty, reference_qty) * pending_rate
+        line_price_difference = (invoice_group.rate - pending_rate) * min(invoice_group.qty, reference_qty)
         if reference_qty > 0 and not _within_tolerance(
             line_price_difference,
             reference_amount,
