@@ -673,6 +673,7 @@ def _tax_rule_form_state(rule: Any, form: Any) -> SimpleNamespace:
         "concept": "",
         "applies_to": "both",
         "level": "transaction",
+        "merge_strategy": "override",
         "tax_type": "tax",
         "calculation_method": "percentage",
         "rate": "0",

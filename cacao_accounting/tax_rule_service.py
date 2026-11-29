@@ -148,6 +148,7 @@ RECOGNITION_EVENTS: frozenset[str] = frozenset(
 TAX_RULE_ENUMS: dict[str, tuple[Set[str], str]] = {
     "applies_to": ({"both", "purchase", "sales"}, "both"),
     "level": ({"item", "party", "transaction", "company"}, "transaction"),
+    "merge_strategy": ({"override", "append", "exclude", "replace_group"}, "override"),
     "tax_type": ({"tax", "withholding", "charge", "deduction"}, "tax"),
     "calculation_method": (SUPPORTED_TAX_CALCULATION_METHODS, "percentage"),
     "base_mode": ({"goods", "accumulated"}, "goods"),
@@ -214,6 +215,7 @@ def _apply_tax_rule_values(rule: TaxRule, values: Mapping[str, str | None]) -> N
     _validate_tax_rule_references(company, values.get("account_id"), values.get("currency"))
     applies_to = _validated_enum(values, "applies_to")
     level = _validated_enum(values, "level")
+    merge_strategy = _validated_enum(values, "merge_strategy")
     tax_type = _validated_enum(values, "tax_type")
     calculation_method = _validated_enum(values, "calculation_method")
     base_mode = _validated_enum(values, "base_mode")
@@ -223,6 +225,7 @@ def _apply_tax_rule_values(rule: TaxRule, values: Mapping[str, str | None]) -> N
     rule.name = name
     rule.applies_to = applies_to
     rule.level = level
+    rule.merge_strategy = merge_strategy
     rule.concept = concept
     rule.tax_type = tax_type
     rule.calculation_method = calculation_method
@@ -269,6 +272,7 @@ def _to_context(rule: TaxRule) -> TaxRuleContext:
         affects_inventory=bool(rule.affects_inventory or rule.affects_cost),
         affects_document_total=bool(rule.affects_document_total),
         level=rule.level,
+        merge_strategy=rule.merge_strategy,
         allocation_method=rule.allocation_method,
         valid_from=rule.valid_from,
         valid_to=rule.valid_to,
@@ -276,6 +280,7 @@ def _to_context(rule: TaxRule) -> TaxRuleContext:
         allowed_item_categories=_csv_to_list(rule.allowed_item_categories),
         country=rule.country,
         account_id=rule.account_id,
+        company=rule.company,
     )
 
 

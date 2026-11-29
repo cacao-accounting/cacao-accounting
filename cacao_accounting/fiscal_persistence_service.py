@@ -539,6 +539,7 @@ def _document_tax_context_from_row(
         included_in_price=bool(row.included_in_price),
         allocation_method=row.allocation_method,
         account_id=row.account_id,
+        merge_strategy="append",
     )
 
 

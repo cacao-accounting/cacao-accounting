@@ -64,6 +64,7 @@ class TaxRuleContext:
     allowed_item_categories: List[str] = field(default_factory=list)
     country: Optional[str] = None
     account_id: Optional[str] = None
+    company: Optional[str] = None
 
 
 @dataclass(frozen=True)

@@ -4883,6 +4883,7 @@ class TaxRule(database.Model, BaseTabla):  # type: ignore[name-defined]
     name = database.Column(database.String(100), nullable=False)
     applies_to = database.Column(database.String(20), default="both", nullable=False, index=True)
     level = database.Column(database.String(20), default="transaction", nullable=False, index=True)
+    merge_strategy = database.Column(database.String(20), default="override", nullable=False, index=True)
     concept = database.Column(database.String(50), nullable=False, index=True)
     tax_type = database.Column(database.String(20), default="tax", nullable=False)
     calculation_method = database.Column(database.String(20), default="percentage", nullable=False)

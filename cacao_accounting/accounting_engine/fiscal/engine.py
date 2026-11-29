@@ -93,6 +93,73 @@ def _rule_matches_country(rule: Any, country: str | None) -> bool:
     return country is not None and rule_country == country
 
 
+_LEVEL_RANK = {"item": 4, "party": 3, "transaction": 2, "company": 1}
+
+
+def _rule_priority(rule: TaxRuleContext) -> tuple[int, int]:
+    """Ordena por especificidad: compañía y nivel documental.
+
+    Una regla propia de la compañía es más específica que una global. Dentro
+    del mismo alcance, ``item`` > ``party`` > ``transaction`` > ``company``,
+    conforme a la jerarquía documentada del motor fiscal.
+    """
+    own_company = 1 if getattr(rule, "company", None) else 0
+    level = str(getattr(rule, "level", "") or "transaction").strip().lower()
+    return own_company, _LEVEL_RANK.get(level, 0)
+
+
+def _rule_scope_key(rule: TaxRuleContext) -> tuple[Any, ...]:
+    """Identifica reglas equivalentes por concepto y ámbito fiscal aplicable.
+
+    El tipo fiscal, evento, país y restricciones de categoría forman parte del
+    ámbito: dos reglas independientes que solo comparten un concepto genérico
+    no deben descartarse entre sí.
+    """
+    return (
+        str(getattr(rule, "concept", "") or "").strip().casefold(),
+        str(getattr(rule, "tax_type", "") or "").strip().casefold(),
+        str(getattr(rule, "recognition_event", "") or "").strip().casefold(),
+        _normalized_country(getattr(rule, "country", None)),
+        tuple(sorted(str(category) for category in getattr(rule, "allowed_item_categories", []) or [])),
+    )
+
+
+def _rule_sort_key(rule: TaxRuleContext) -> tuple[int, int, int, str]:
+    """Clave ascendente donde la primera regla es la de mayor prioridad."""
+    own_company, level_rank = _rule_priority(rule)
+    return (-own_company, -level_rank, int(getattr(rule, "order", 0) or 0), str(rule.rule_id))
+
+
+def resolve_tax_rules(rules: list[TaxRuleContext]) -> list[TaxRuleContext]:
+    """Resuelve precedencia y acumulación antes de calcular impuestos.
+
+    ``override`` y ``exclude`` conservan únicamente la regla más específica de
+    cada ámbito; ``append`` mantiene todas las reglas del ámbito; y una regla
+    ``replace_group`` de máxima prioridad descarta las de menor prioridad.
+    """
+    if not rules:
+        return []
+    ordered = sorted(rules, key=_rule_sort_key)
+    top_priority = _rule_priority(ordered[0])
+    top_rules = [rule for rule in ordered if _rule_priority(rule) == top_priority]
+    if any(str(getattr(rule, "merge_strategy", "override")).lower() == "replace_group" for rule in top_rules):
+        ordered = top_rules
+
+    grouped: dict[tuple[Any, ...], list[TaxRuleContext]] = {}
+    for rule in ordered:
+        grouped.setdefault(_rule_scope_key(rule), []).append(rule)
+
+    survivors: list[TaxRuleContext] = []
+    for group in grouped.values():
+        top = group[0]
+        strategy = str(getattr(top, "merge_strategy", "override")).lower()
+        if strategy == "append":
+            survivors.extend(group)
+        else:
+            survivors.append(top)
+    return sorted(survivors, key=lambda rule: (int(getattr(rule, "order", 0) or 0), str(rule.rule_id)))
+
+
 class FiscalEngine:
     """Deterministic fiscal calculation engine."""
 
@@ -106,6 +173,7 @@ class FiscalEngine:
 
         transaction_country = _normalized_country(getattr(context.references, "country", None))
         tax_rules = [rule for rule in context.tax_rules if _rule_matches_country(rule, transaction_country)]
+        tax_rules = resolve_tax_rules(tax_rules)
 
         duplicate_rule_id = find_duplicate_rule_id(rule.rule_id for rule in tax_rules)
         if duplicate_rule_id is not None:

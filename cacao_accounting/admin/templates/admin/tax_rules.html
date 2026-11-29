@@ -33,6 +33,15 @@
       </select>
     </div>
     <div class="col-md-2">
+      {% set merge_strategy = rule.merge_strategy if rule else 'override' %}
+      <select class="form-select" name="merge_strategy">
+        <option value="override" {% if merge_strategy == 'override' %}selected{% endif %}>{{ _("Sustituir") }}</option>
+        <option value="append" {% if merge_strategy == 'append' %}selected{% endif %}>{{ _("Acumular") }}</option>
+        <option value="exclude" {% if merge_strategy == 'exclude' %}selected{% endif %}>{{ _("Excluir") }}</option>
+        <option value="replace_group" {% if merge_strategy == 'replace_group' %}selected{% endif %}>{{ _("Reemplazar grupo") }}</option>
+      </select>
+    </div>
+    <div class="col-md-2">
       {% set tax_type = rule.tax_type if rule else 'tax' %}
       <select class="form-select" name="tax_type">
         <option value="tax" {% if tax_type == 'tax' %}selected{% endif %}>{{ _("Impuesto") }}</option>

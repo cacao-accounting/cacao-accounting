@@ -28645,3 +28645,15 @@ msgstr "Bank account %(account)s is inactive."
 
 msgid "La línea fiscal '%(concept)s' requiere una cuenta contable."
 msgstr "Fiscal line '%(concept)s' requires an accounting account."
+
+msgid "Sustituir"
+msgstr "Override"
+
+msgid "Acumular"
+msgstr "Append"
+
+msgid "Excluir"
+msgstr "Exclude"
+
+msgid "Reemplazar grupo"
+msgstr "Replace group"
