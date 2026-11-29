@@ -28745,5 +28745,23 @@ msgstr "Subledger integrity"
 msgid "Revaluación cambiaria"
 msgstr "Exchange revaluation"
 
+msgid "Hay documentos ya confirmados en este lote."
+msgstr "This batch already has committed documents."
+
+msgid "Filas confirmadas"
+msgstr "Committed rows"
+
+msgid "El archivo original se conserva para reanudar sin duplicar documentos."
+msgstr "The original file is retained so processing can resume without duplicating documents."
+
+msgid "Cree otro lote solo con los documentos pendientes."
+msgstr "Create another batch with only the documents still pending."
+
 msgid "Capitalización de proyectos"
 msgstr "Project capitalization"
+
+msgid "El archivo o los documentos cambiaron después de confirmar parte del lote. Conserve este lote y cree otro solo con los documentos pendientes."
+msgstr "The file or documents changed after part of the batch was committed. Keep this batch and create another with only the pending documents."
+
+msgid "No se pudo verificar el archivo fuente para guardar el progreso del lote."
+msgstr "The source file could not be verified to save batch progress."

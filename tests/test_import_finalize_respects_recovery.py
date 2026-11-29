@@ -376,7 +376,7 @@ def test_cancel_despues_de_un_documento_conserva_contadores_parciales(tmp_path):
                 batch_id,
                 _Adapter(),
                 {"one": [{"row": 1}], "two": [{"row": 2}]},
-                {"company_id": "alpha"},
+                {"company_id": "alpha", "import_fingerprint": "a" * 64},
             )
             assert processed == ["document"]
             service._finalize_execution(batch, batch_id, success, errors)
@@ -429,7 +429,9 @@ def test_worker_se_detiene_cuando_recovery_reclama_entre_documentos(tmp_path, mo
                     processed.append("doc")
 
             docs = {"doc_1": [{"row": 1}], "doc_2": [{"row": 2}]}
-            success, error = service._process_all_documents(batch, batch_id, _Adapter(), docs, {"company_id": "alpha"})
+            success, error = service._process_all_documents(
+                batch, batch_id, _Adapter(), docs, {"company_id": "alpha", "import_fingerprint": "b" * 64}
+            )
 
             assert processed == ["doc"]
             assert success == 1

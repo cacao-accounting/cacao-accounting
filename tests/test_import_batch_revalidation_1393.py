@@ -108,12 +108,15 @@ def test_detail_template_shows_recovery_actions_for_error_batch():
 
 
 @pytest.mark.skipif(DESKTOP, reason="Las rutas de importación están deshabilitadas en modo escritorio.")
-def test_upload_route_resets_recoverable_batch(app, tmp_path):
+def test_upload_route_resets_recoverable_batch(app, tmp_path, monkeypatch):
     """#1393: upload en estado 2/7 resetea el lote para nueva validación."""
     from io import BytesIO
 
     from cacao_accounting.auth import proteger_passwd
     from cacao_accounting.database import Modules, Roles, RolesAccess, RolesUser, User, UserCompanyAccess
+    from cacao_accounting.imports import routes as import_routes
+
+    monkeypatch.setattr(import_routes, "_load_magic", lambda: None)
 
     with app.app_context():
         mod = database.session.execute(database.select(Modules).filter_by(module="imports")).scalar_one_or_none()
@@ -269,9 +272,10 @@ def test_upload_que_gana_carrera_es_el_archivo_que_valida(tmp_path, monkeypatch)
             assert batch.import_status == 3
             assert batch.source_path == new_source
             assert batch.started_at is None
-            assert (
-                database.session.execute(database.select(ImportBatchError).filter_by(batch_id=batch_id)).scalars().all() == []
-            )
+            errors = database.session.execute(database.select(ImportBatchError).filter_by(batch_id=batch_id)).scalars().all()
+            assert len(errors) == 1
+            assert errors[0].message == "error del archivo anterior"
+            assert errors[0].is_current is False
     finally:
         proceed.set()
         thread.join(10)
@@ -325,8 +329,11 @@ def test_validate_que_gana_carrera_no_es_sobrescrita_por_upload(tmp_path, monkey
             assert batch.source_path == old_source
             assert batch.started_at is None
             errores = database.session.execute(database.select(ImportBatchError).filter_by(batch_id=batch_id)).scalars().all()
-            assert len(errores) == 1
-            assert errores[0].message == "Columna requerida faltante: nombre"
+            current_errors = [error for error in errores if error.is_current]
+            assert len(errores) == 2
+            assert len(current_errors) == 1
+            assert current_errors[0].message == "Columna requerida faltante: nombre"
+            assert sum(not error.is_current for error in errores) == 1
     finally:
         resume.set()
         thread.join(10)

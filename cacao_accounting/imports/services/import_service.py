@@ -8,14 +8,14 @@ import threading
 from datetime import UTC, datetime
 from typing import Dict, Type, List, Any
 from flask import current_app
-from sqlalchemy import case, event, update
+from sqlalchemy import case, event, func, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from cacao_accounting.database import database
 from cacao_accounting.default_scope import lock_default_scope
 from cacao_accounting.imports.column_labels import canonical_columns
 from cacao_accounting.imports.csv_dialect import ImportCSVFormatError
-from cacao_accounting.imports.models import ImportBatch, ImportBatchError
+from cacao_accounting.imports.models import ImportBatch, ImportBatchDocumentCheckpoint, ImportBatchError
 from cacao_accounting.imports.readers.csv_reader import CSVReader
 from cacao_accounting.imports.readers.limits import ImportReadLimitError
 from cacao_accounting.imports.readers.xls_reader import XLSReader
@@ -76,6 +76,8 @@ STRUCTURAL_ERROR_TYPES = {
     "EXTRA_CELLS",
 }
 _IMPORT_BATCH_SESSION_KEY = "import_batch_worker_id"
+_IMPORT_DOCUMENT_CHECKPOINT_KEY = "import_batch_document_checkpoint"
+_IMPORT_DOCUMENT_CHECKPOINT_WRITTEN_KEY = "import_batch_document_checkpoint_written"
 
 
 class ImportBatchOwnershipLost(RuntimeError):
@@ -95,6 +97,17 @@ def _renew_import_batch_lease(session: Session) -> None:
     )
     if (getattr(result, "rowcount", 0) or 0) != 1:
         raise ImportBatchOwnershipLost(f"Import batch {batch_id} is no longer owned by this worker.")
+    checkpoint_data = session.info.get(_IMPORT_DOCUMENT_CHECKPOINT_KEY)
+    if checkpoint_data and not session.info.get(_IMPORT_DOCUMENT_CHECKPOINT_WRITTEN_KEY):
+        session.add(ImportBatchDocumentCheckpoint(**checkpoint_data))
+        session.info[_IMPORT_DOCUMENT_CHECKPOINT_WRITTEN_KEY] = True
+
+
+@event.listens_for(Session, "after_rollback")
+def _reset_import_document_checkpoint(session: Session) -> None:
+    """Allow a rolled-back document transaction to retry checkpoint insertion."""
+    if _IMPORT_DOCUMENT_CHECKPOINT_KEY in session.info:
+        session.info[_IMPORT_DOCUMENT_CHECKPOINT_WRITTEN_KEY] = False
 
 
 class _IndexedImportRow(dict[str, Any]):
@@ -176,6 +189,7 @@ class ImportService:
             return False
 
         try:
+            self._retire_current_errors(batch_id)
             if not self._validate_accounting_book_rule(batch):
                 return True
 
@@ -183,7 +197,6 @@ class ImportService:
             adapter = self._get_adapter(batch.record_type)
             table = reader.read(batch.source_path)
             self._canonicalize_table_headers(table, adapter)
-            ImportBatchError.query.filter_by(batch_id=batch_id).delete()
 
             structural_errors = self._collect_structural_errors(batch_id, table, adapter)
             if structural_errors:
@@ -195,7 +208,12 @@ class ImportService:
 
             normalized_rows = self._normalize_rows(table.columns, table.rows)
             docs = self._group_by_reference(table.columns, normalized_rows, adapter)
+            checkpoints = self._checkpoints_for_source(batch, docs)
+            docs = {ref: rows for ref, rows in docs.items() if ref not in checkpoints}
             batch.total_rows = len(normalized_rows)
+            batch.success_rows = sum(checkpoint.row_count for checkpoint in checkpoints.values())
+            batch.processed_rows = batch.success_rows
+            batch.error_rows = 0
 
             business_errors_count = self._collect_business_errors(adapter, batch_id, batch.company_id, docs)
             batch.import_status = 2 if business_errors_count > 0 else 3
@@ -237,11 +255,13 @@ class ImportService:
             .with_for_update()
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
+        has_checkpoints = bool(self._load_checkpoints(batch_id))
         if (
             batch is None
             or batch.import_status not in UPLOADABLE_IMPORT_STATUSES
             or batch.success_rows
             or batch.processed_rows
+            or has_checkpoints
         ):
             database.session.rollback()
             return False
@@ -257,20 +277,27 @@ class ImportService:
         batch.processed_rows = 0
         batch.total_rows = 0
         batch.cancel_requested = False
-        ImportBatchError.query.filter_by(batch_id=batch.id).delete()
+        self._retire_current_errors(batch.id)
         database.session.commit()
         return True
 
     def _claim_batch(self, batch_id: str, allowed_statuses: set[int]) -> bool:
         """Toma un lote mediante una transición condicional segura entre motores."""
         lock_default_scope("import_batch", batch_id)
+        has_checkpoints = (
+            database.select(ImportBatchDocumentCheckpoint.id)
+            .where(ImportBatchDocumentCheckpoint.batch_id == ImportBatch.id)
+            .exists()
+        )
         result = database.session.execute(
             update(ImportBatch)
             .where(
                 ImportBatch.id == batch_id,
                 ImportBatch.import_status.in_(allowed_statuses),
-                ImportBatch.success_rows == 0,
-                ImportBatch.processed_rows == 0,
+                database.or_(
+                    database.and_(ImportBatch.success_rows == 0, ImportBatch.processed_rows == 0),
+                    has_checkpoints,
+                ),
             )
             .values(import_status=4, started_at=_utc_now_naive())
         )
@@ -279,6 +306,50 @@ class ImportService:
             return False
         database.session.commit()
         return True
+
+    @staticmethod
+    def _retire_current_errors(batch_id: str) -> None:
+        """Keep prior error evidence while marking it as belonging to an older attempt."""
+        database.session.execute(
+            update(ImportBatchError)
+            .where(ImportBatchError.batch_id == batch_id, ImportBatchError.is_current.is_(True))
+            .values(is_current=False)
+            .execution_options(synchronize_session=False)
+        )
+
+    @staticmethod
+    def _load_checkpoints(batch_id: str) -> dict[str, ImportBatchDocumentCheckpoint]:
+        """Load the confirmed document checkpoints for a batch."""
+        rows = database.session.execute(database.select(ImportBatchDocumentCheckpoint).filter_by(batch_id=batch_id)).scalars()
+        return {row.document_ref: row for row in rows}
+
+    def _checkpoints_for_source(
+        self, batch: ImportBatch, documents: dict[str, list]
+    ) -> dict[str, ImportBatchDocumentCheckpoint]:
+        """Require a resumed batch to retain its original file and document set."""
+        checkpoints = self._load_checkpoints(batch.id)
+        if not checkpoints:
+            return checkpoints
+        fingerprint = _source_fingerprint(batch.source_path)
+        for reference, checkpoint in checkpoints.items():
+            if checkpoint.source_fingerprint != fingerprint or reference not in documents:
+                raise ValueError(
+                    _(
+                        "El archivo o los documentos cambiaron después de confirmar parte del lote. "
+                        "Conserve este lote y cree otro solo con los documentos pendientes."
+                    )
+                )
+        return checkpoints
+
+    def progress_summary(self, batch_id: str) -> tuple[bool, int]:
+        """Return whether a batch has committed documents and their source row count."""
+        result = database.session.execute(
+            database.select(
+                func.count(ImportBatchDocumentCheckpoint.id),
+                func.coalesce(func.sum(ImportBatchDocumentCheckpoint.row_count), 0),
+            ).where(ImportBatchDocumentCheckpoint.batch_id == batch_id)
+        ).one()
+        return bool(result[0]), int(result[1] or 0)
 
     def _collect_structural_errors(self, batch_id: str, table: Any, adapter: Any) -> List[ImportBatchError]:
         """Recolecta errores estructurales de encabezados y filas."""
@@ -423,11 +494,7 @@ class ImportService:
     def _handle_validation_error(self, batch: ImportBatch, batch_id: str, e: Exception) -> None:
         """Registra fallos de validación y evita dejar el lote procesando."""
         error_type = "RESOURCE_LIMIT" if isinstance(e, ImportReadLimitError) else "SYSTEM_ERROR"
-        if error_type == "RESOURCE_LIMIT":
-            ImportBatchError.query.filter(
-                ImportBatchError.batch_id == batch_id,
-                ImportBatchError.error_type.in_(STRUCTURAL_ERROR_TYPES | {"RESOURCE_LIMIT"}),
-            ).delete(synchronize_session=False)
+        self._retire_current_errors(batch_id)
         database.session.add(ImportBatchError(batch_id=batch_id, error_type=error_type, message=str(e)))
         batch.import_status = 7
         batch.started_at = None
@@ -441,7 +508,7 @@ class ImportService:
 
         reader = self._get_reader(batch.source_format)
         adapter = self._get_adapter(batch.record_type)
-        persisted_errors = ImportBatchError.query.filter_by(batch_id=batch_id).all()
+        persisted_errors = ImportBatchError.query.filter_by(batch_id=batch_id, is_current=True).all()
         try:
             table = reader.read(batch.source_path)
         except Exception as exc:  # pylint: disable=broad-exception-caught  # Readers raise format-specific exceptions.
@@ -489,7 +556,12 @@ class ImportService:
         if not batch:
             return False
 
-        if batch.import_status != 3 or batch.success_rows or batch.processed_rows or batch.started_at:
+        has_checkpoints = bool(self._load_checkpoints(batch_id))
+        if (
+            batch.import_status != 3
+            or batch.started_at
+            or ((batch.success_rows or batch.processed_rows) and not has_checkpoints)
+        ):
             return False
 
         if not self._claim_batch(batch_id, {3}):
@@ -547,8 +619,18 @@ class ImportService:
                 self._check_batch_cancellation(batch, batch_id)
                 return None
 
+            fingerprint = str(context.get("import_fingerprint") or "")
+            if not fingerprint:
+                raise ValueError(_("No se pudo verificar el archivo fuente para guardar el progreso del lote."))
             doc_obj = adapter.build_document(rows, context)
             self._validate_document_period(doc_obj, batch)
+            session.info[_IMPORT_DOCUMENT_CHECKPOINT_KEY] = {
+                "batch_id": batch_id,
+                "document_ref": ref,
+                "source_fingerprint": fingerprint,
+                "row_count": len(rows),
+            }
+            session.info[_IMPORT_DOCUMENT_CHECKPOINT_WRITTEN_KEY] = False
             adapter.persist_document(doc_obj)
             database.session.commit()
             # Los adaptadores de terceros crean Party/CompanyParty: el selector de
@@ -556,6 +638,8 @@ class ImportService:
             invalidate_cache("smart-select-master-data")
             return len(rows), 0
         finally:
+            session.info.pop(_IMPORT_DOCUMENT_CHECKPOINT_KEY, None)
+            session.info.pop(_IMPORT_DOCUMENT_CHECKPOINT_WRITTEN_KEY, None)
             if previous_batch_id is None:
                 session.info.pop(_IMPORT_BATCH_SESSION_KEY, None)
             else:
@@ -615,13 +699,24 @@ class ImportService:
     def _execute_task(self, app, batch_id: str):
         """Tarea de fondo para procesar la importación."""
         with app.app_context():
+            claimed = database.session.execute(
+                update(ImportBatch)
+                .where(
+                    ImportBatch.id == batch_id,
+                    ImportBatch.import_status == 4,
+                    ImportBatch.cancel_requested.is_(False),
+                )
+                .values(started_at=_utc_now_naive())
+                .execution_options(synchronize_session=False)
+            )
+            if (getattr(claimed, "rowcount", 0) or 0) != 1:
+                database.session.rollback()
+                return
+            database.session.commit()
+            database.session.expire_all()
             batch = database.session.get(ImportBatch, batch_id)
             if not batch:
                 return
-
-            batch.import_status = 4
-            batch.started_at = _utc_now_naive()
-            database.session.commit()
 
             try:
                 reader = self._get_reader(batch.source_format)
@@ -643,8 +738,13 @@ class ImportService:
 
                 normalized_rows = self._normalize_rows(table.columns, table.rows)
                 docs = self._group_by_reference(table.columns, normalized_rows, adapter)
-                ImportBatchError.query.filter_by(batch_id=batch_id).delete()
+                checkpoints = self._checkpoints_for_source(batch, docs)
+                docs = {ref: rows for ref, rows in docs.items() if ref not in checkpoints}
+                self._retire_current_errors(batch_id)
                 batch.total_rows = len(normalized_rows)
+                batch.success_rows = sum(checkpoint.row_count for checkpoint in checkpoints.values())
+                batch.processed_rows = batch.success_rows
+                batch.error_rows = 0
                 business_errors_count = self._collect_business_errors(adapter, batch_id, batch.company_id, docs)
                 if business_errors_count:
                     self._transition_execution_status(batch_id, 2)
@@ -675,10 +775,13 @@ class ImportService:
         self, batch: Any, batch_id: str, adapter: Any, docs: Dict[str, List], context: dict
     ) -> tuple[int, int]:
         """Procesa todos los documentos del lote."""
-        success_count = 0
+        checkpoints = self._load_checkpoints(batch_id)
+        success_count = sum(checkpoint.row_count for checkpoint in checkpoints.values())
         error_count = 0
 
         for ref, rows in docs.items():
+            if ref in checkpoints:
+                continue
             if self._check_batch_cancellation(batch, batch_id):
                 return success_count, error_count
 
@@ -756,7 +859,7 @@ class ImportService:
         """Registra errores solo si el worker conserva el lote frente a cancelación/recovery."""
         transitioned, final_status = self._transition_execution_status(batch_id, 7)
         if transitioned and final_status == 7:
-            ImportBatchError.query.filter_by(batch_id=batch_id).delete()
+            self._retire_current_errors(batch_id)
             database.session.add_all(errors)
         database.session.commit()
 
@@ -776,6 +879,8 @@ class ImportService:
         current_batch = database.session.get(ImportBatch, batch_id)
         if current_batch:
             current_batch.processed_rows = min(success_count + error_count, current_batch.total_rows or 0)
+            current_batch.success_rows = min(success_count, current_batch.total_rows or 0)
+            current_batch.error_rows = min(error_count, current_batch.total_rows or 0)
             database.session.commit()
 
     def _finalize_execution(self, batch: Any, batch_id: str, success_count: int, error_count: int) -> None:
