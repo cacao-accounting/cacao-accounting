@@ -279,6 +279,7 @@
         errors: [],
         validating: false,
         isValidated: false,
+        importValidationRequestId: 0,
         fileLoading: false
       },
       payload: '',
@@ -517,6 +518,7 @@
       },
 
       parseImportedText: function () {
+        this._invalidateImportValidation();
         var text = this.importModal.pastedText.trim();
         this.importModal.isValidated = false;
         this.importModal.errors = [];
@@ -567,6 +569,7 @@
 
       handleFileUpload: async function (event) {
         var file = event && event.target && event.target.files ? event.target.files[0] : null;
+        this._invalidateImportValidation();
         this.importModal.isValidated = false;
         this.importModal.errors = [];
         if (!file) return;
@@ -599,10 +602,38 @@
         }
       },
 
+      _importValidationSnapshot: function () {
+        var company = this.resolveCompanyValue();
+        return {
+          doctype: 'journal_entry',
+          context: {
+            company_id: company,
+            posting_date: this.header.posting_date,
+            books: this.allBooksSelected ? [] : this.selectedBooks.slice(),
+            transaction_currency: this.header.transaction_currency || '',
+            exchange_rate: this.header.exchange_rate || '',
+            existing_lines: this.lines.filter(function (line) {
+              return line.account || line.debit || line.credit || line.remarks;
+            })
+          },
+          rows: this.importModal.parsedRows
+        };
+      },
+
+      _invalidateImportValidation: function () {
+        this.importModal.importValidationRequestId = (this.importModal.importValidationRequestId || 0) + 1;
+        this.importModal.validating = false;
+        this.importModal.isValidated = false;
+        this.importModal.errors = [];
+      },
+
       validateImport: function () {
         var csrfTokenInput = document.querySelector('input[name="csrf_token"]');
         var csrfToken = csrfTokenInput ? csrfTokenInput.value : '';
-        var company = this.resolveCompanyValue();
+        var validation = this._importValidationSnapshot();
+        var validationSignature = JSON.stringify(validation);
+        var requestId = (this.importModal.importValidationRequestId || 0) + 1;
+        this.importModal.importValidationRequestId = requestId;
         this.importModal.validating = true;
         this.importModal.errors = [];
         fetch('/api/line-import/validate', {
@@ -612,23 +643,16 @@
             'X-CSRFToken': csrfToken
           },
           credentials: 'same-origin',
-          body: JSON.stringify({
-            doctype: 'journal_entry',
-            context: {
-              company_id: company,
-              posting_date: this.header.posting_date,
-              books: this.allBooksSelected ? [] : this.selectedBooks.slice(),
-              transaction_currency: this.header.transaction_currency || '',
-              exchange_rate: this.header.exchange_rate || '',
-              existing_lines: this.lines.filter(function (line) {
-                return line.account || line.debit || line.credit || line.remarks;
-              })
-            },
-            rows: this.importModal.parsedRows
-          })
+          body: JSON.stringify(validation)
         })
           .then((response) => response.json().then((payload) => ({ ok: response.ok, payload: payload })))
           .then((result) => {
+            if (
+              requestId !== this.importModal.importValidationRequestId ||
+              validationSignature !== JSON.stringify(this._importValidationSnapshot())
+            ) {
+              return;
+            }
             var payload = result.payload;
             if (result.ok && payload.valid) {
               this.importModal.parsedRows = payload.rows || [];
@@ -639,11 +663,19 @@
             this.importModal.isValidated = false;
           })
           .catch(() => {
+            if (
+              requestId !== this.importModal.importValidationRequestId ||
+              validationSignature !== JSON.stringify(this._importValidationSnapshot())
+            ) {
+              return;
+            }
             this.importModal.errors = [{ message: '{{ _("Error de conexión al validar.") }}' }];
             this.importModal.isValidated = false;
           })
           .finally(() => {
-            this.importModal.validating = false;
+            if (requestId === this.importModal.importValidationRequestId) {
+              this.importModal.validating = false;
+            }
           });
       },
 
