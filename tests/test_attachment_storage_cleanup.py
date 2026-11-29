@@ -16,6 +16,7 @@ from werkzeug.datastructures import FileStorage
 
 from cacao_accounting import create_app
 from cacao_accounting.attachment_service import (
+    AttachmentError,
     ValidatedUpload,
     delete_attachment,
     reconcile_pending_attachment_cleanups,
@@ -177,3 +178,83 @@ def test_unlink_fallido_reporta_pendiente_y_reconciliacion_resuelve(tmp_path, mo
         assert payload["result"] == "resolved"
         assert "file_path" not in payload
         assert not os.path.exists(file_path)
+
+
+def test_upload_parcial_con_unlink_fallido_audita_y_reconcilia(tmp_path, monkeypatch):
+    """Un temporal huérfano por OSError queda registrado y se elimina al reintentar."""
+    app = _app(tmp_path)
+    import cacao_accounting.attachment_service as service
+
+    original_remove = os.remove
+
+    def fail_remove(_path):
+        raise OSError("unlink bloqueado")
+
+    monkeypatch.setattr(service.os, "remove", fail_remove)
+    with app.app_context():
+        with pytest.raises(AttachmentError):
+            upload_attachment(
+                "supplier",
+                "PROV-1",
+                FileStorage(stream=BytesIO(b"contenido invalido"), filename="falso.pdf"),
+                user_id="admin-user",
+            )
+        failed = database.session.execute(database.select(AuditTrail).filter_by(action="cleanup_failed")).scalar_one()
+        payload = json.loads(failed.after_json)
+        file_path = payload["file_path"]
+        assert failed.document_type == "attachment_temp"
+        assert os.path.exists(file_path)
+
+    monkeypatch.setattr(service.os, "remove", original_remove)
+    with app.app_context():
+        result = reconcile_pending_attachment_cleanups(actor_id="admin-user")
+        assert result["resolved"] == 1
+        assert result["pending"] == 0
+        assert "file_path" not in str(result)
+        resolved = database.session.execute(database.select(AuditTrail).filter_by(action="cleanup_resolved")).scalar_one()
+        assert json.loads(resolved.after_json)["result"] == "resolved"
+    assert not os.path.exists(file_path)
+
+
+def test_compensacion_con_unlink_fallido_audita_y_reconcilia(tmp_path, monkeypatch):
+    """La compensación de un commit fallido conserva evidencia reintentable."""
+    app = _app(tmp_path)
+    import cacao_accounting.attachment_service as service
+
+    carpeta = Path(app.config["UPLOAD_FOLDER"])
+    carpeta.mkdir(parents=True, exist_ok=True)
+    origen = carpeta / "origen.txt"
+    origen.write_text("contenido", encoding="utf-8")
+    upload = ValidatedUpload(filename="origen.txt", temp_path=str(origen), size=9, mime_type="text/plain", sha256="0" * 64)
+    original_commit = service.database.session.commit
+    original_remove = os.remove
+    commits = 0
+
+    def fail_first_commit():
+        nonlocal commits
+        commits += 1
+        if commits == 1:
+            raise RuntimeError("boom")
+        return original_commit()
+
+    def fail_remove(_path):
+        raise OSError("unlink bloqueado")
+
+    monkeypatch.setattr(service.database.session, "commit", fail_first_commit)
+    monkeypatch.setattr(service.os, "remove", fail_remove)
+    with app.app_context():
+        with pytest.raises(RuntimeError):
+            store_attachment(reference_type="supplier", reference_id="PROV-1", upload=upload, commit=True)
+        failed = database.session.execute(database.select(AuditTrail).filter_by(action="cleanup_failed")).scalar_one()
+        payload = json.loads(failed.after_json)
+        file_path = payload["file_path"]
+        assert failed.document_type == "supplier"
+        assert os.path.exists(file_path)
+
+    monkeypatch.setattr(service.database.session, "commit", original_commit)
+    monkeypatch.setattr(service.os, "remove", original_remove)
+    with app.app_context():
+        result = reconcile_pending_attachment_cleanups(actor_id="admin-user")
+        assert result["resolved"] == 1
+        assert result["pending"] == 0
+    assert not os.path.exists(file_path)

@@ -419,7 +419,13 @@ def validate_upload(upload: Any, *, max_bytes: int | None = None) -> ValidatedUp
             raise AttachmentError(_("El archivo está vacío."), 400)
         mime_type = _validate_file_content(temp_path, declared_kind)
     except Exception:
-        _remove_file(temp_path)
+        if not _remove_file(temp_path):
+            _record_cleanup_failure(
+                "attachment_temp",
+                os.path.basename(temp_path),
+                temp_path,
+                metadata={"file_name": filename, "result": "failed"},
+            )
         raise
     return ValidatedUpload(temp_path=temp_path, filename=filename, mime_type=mime_type, sha256=sha256, size=size)
 
@@ -458,8 +464,22 @@ def store_attachment(
     try:
         os.replace(upload.temp_path, file_path)
     except OSError as exc:
-        _remove_file(upload.temp_path)
+        if not _remove_file(upload.temp_path):
+            _record_cleanup_failure(
+                reference_type,
+                reference_id,
+                upload.temp_path,
+                actor_id=actor_id,
+                metadata={
+                    "file_name": upload.filename,
+                    "file_size": upload.size,
+                    "mime_type": upload.mime_type,
+                    "sha256": upload.sha256,
+                    "result": "failed",
+                },
+            )
         raise AttachmentError(_("No se pudo almacenar el archivo."), 500) from exc
+    file_record: File | None = None
     try:
         file_record = File(
             file_name=upload.filename,
@@ -492,13 +512,40 @@ def store_attachment(
         return StoredAttachment(file_record.id, attachment_record.id, file_path)
     except Exception:
         database.session.rollback()
-        cleanup_uncommitted_attachment(StoredAttachment("", "", file_path))
+        cleanup_uncommitted_attachment(
+            StoredAttachment(file_record.id if file_record else "", "", file_path),
+            reference_type=reference_type,
+            reference_id=reference_id,
+            actor_id=actor_id,
+            metadata={
+                "file_id": file_record.id if file_record else None,
+                "file_name": upload.filename,
+                "file_size": upload.size,
+                "mime_type": upload.mime_type,
+                "sha256": upload.sha256,
+                "result": "failed",
+            },
+        )
         raise
 
 
-def cleanup_uncommitted_attachment(attachment: StoredAttachment) -> None:
-    """Remove the physical file for an attachment rolled back before commit."""
-    _remove_file(attachment.file_path)
+def cleanup_uncommitted_attachment(
+    attachment: StoredAttachment,
+    *,
+    reference_type: str = "attachment",
+    reference_id: str | None = None,
+    actor_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """Elimina un archivo sin confirmar y registra cualquier limpieza pendiente."""
+    if not _remove_file(attachment.file_path):
+        _record_cleanup_failure(
+            reference_type,
+            reference_id or attachment.file_id or os.path.basename(attachment.file_path),
+            attachment.file_path,
+            actor_id=actor_id,
+            metadata=metadata,
+        )
 
 
 def _ensure_cloud_mode() -> None:
@@ -632,6 +679,48 @@ def _actor_context(actor_id: str | None) -> Any:
     from cacao_accounting.internal_control_service import audit_actor
 
     return audit_actor(actor_id, actor_id)
+
+
+def _record_cleanup_failure(
+    reference_type: str,
+    reference_id: str,
+    file_path: str,
+    *,
+    actor_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """Registra una ruta huérfana para reintento sin exponerla al cliente."""
+    with _actor_context(actor_id):
+        try:
+            _emit_attachment_audit(
+                "cleanup_failed",
+                reference_type,
+                reference_id,
+                after={**(metadata or {}), "file_path": file_path, "result": "failed"},
+                result="failed",
+            )
+            database.session.commit()
+        except Exception as exc:
+            database.session.rollback()
+            log.warning("Could not record attachment cleanup failure: {}", exc)
+
+
+def _record_cleanup_failures(
+    reference_type: str,
+    reference_id: str,
+    paths: list[str],
+    metadata: dict[str, dict[str, Any]],
+    actor_id: str | None,
+) -> None:
+    """Registra cada archivo cuyo borrado físico quedó pendiente."""
+    for path in paths:
+        _record_cleanup_failure(
+            reference_type,
+            reference_id,
+            path,
+            actor_id=actor_id,
+            metadata=metadata.get(path),
+        )
 
 
 def upload_attachment(
@@ -899,20 +988,7 @@ def delete_attachment(file_id: str, reference_type: str, reference_id: str, user
             raise
 
     pending = _remove_files(paths)
-    for path in pending:
-        with _actor_context(user_id):
-            try:
-                _emit_attachment_audit(
-                    "cleanup_failed",
-                    ref_type,
-                    ref_id,
-                    after={**metadata.get(path, {}), "file_path": path},
-                    result="failed",
-                )
-                database.session.commit()
-            except Exception as exc:
-                database.session.rollback()
-                log.warning("Could not record attachment cleanup failure: {}", exc)
+    _record_cleanup_failures(ref_type, ref_id, pending, metadata, user_id)
 
     return {
         "deleted": True,
@@ -982,6 +1058,45 @@ def _resolve_cleanup_event(
     return True
 
 
+def _cleanup_failure_batch(cursor: tuple[Any, str] | None, batch_size: int) -> tuple[list[AuditTrail], tuple[Any, str] | None]:
+    """Lee una página de fallos de limpieza en orden estable."""
+    from sqlalchemy import and_, or_
+
+    query = (
+        database.select(AuditTrail)
+        .where(AuditTrail.action == "cleanup_failed")
+        .order_by(AuditTrail.timestamp.asc(), AuditTrail.id.asc())
+        .limit(batch_size)
+    )
+    if cursor is not None:
+        cursor_timestamp, cursor_id = cursor
+        query = query.where(
+            or_(
+                AuditTrail.timestamp > cursor_timestamp,
+                and_(AuditTrail.timestamp == cursor_timestamp, AuditTrail.id > cursor_id),
+            )
+        )
+    events = database.session.execute(query).scalars().all()
+    next_cursor = (events[-1].timestamp, events[-1].id) if events else cursor
+    return events, next_cursor
+
+
+def _unresolved_cleanup(
+    event: AuditTrail, seen: set[tuple[str, str]]
+) -> tuple[dict[str, Any], str, str, tuple[str, str]] | None:
+    """Devuelve un fallo pendiente único o ``None`` si ya fue resuelto."""
+    payload = _cleanup_event_payload(event)
+    file_id = str(payload.get("file_id") or "")
+    file_path = str(payload.get("file_path") or "")
+    key = (str(event.document_id or ""), file_id or file_path)
+    if not file_path or key in seen:
+        return None
+    seen.add(key)
+    if _cleanup_event_already_resolved(event, file_id, file_path):
+        return None
+    return payload, file_id, file_path, key
+
+
 def reconcile_pending_attachment_cleanups(*, actor_id: str | None = None, limit: int = 200) -> dict[str, Any]:
     """Reintenta limpieza física pendiente registrada por ``cleanup_failed``.
 
@@ -990,8 +1105,6 @@ def reconcile_pending_attachment_cleanups(*, actor_id: str | None = None, limit:
     siguen pendientes, para que una cola histórica de eventos resueltos no
     bloquee los fallos posteriores. La respuesta no expone rutas absolutas.
     """
-    from sqlalchemy import and_, or_
-
     _ensure_cloud_mode()
     limit = max(1, limit)
     batch_size = max(limit, 200)
@@ -1002,34 +1115,14 @@ def reconcile_pending_attachment_cleanups(*, actor_id: str | None = None, limit:
     cursor: tuple[Any, str] | None = None
 
     while processed < limit:
-        query = (
-            database.select(AuditTrail)
-            .where(AuditTrail.action == "cleanup_failed")
-            .order_by(AuditTrail.timestamp.asc(), AuditTrail.id.asc())
-            .limit(batch_size)
-        )
-        if cursor is not None:
-            cursor_timestamp, cursor_id = cursor
-            query = query.where(
-                or_(
-                    AuditTrail.timestamp > cursor_timestamp,
-                    and_(AuditTrail.timestamp == cursor_timestamp, AuditTrail.id > cursor_id),
-                )
-            )
-        events = database.session.execute(query).scalars().all()
+        events, cursor = _cleanup_failure_batch(cursor, batch_size)
         if not events:
             break
-        cursor = (events[-1].timestamp, events[-1].id)
         for event in events:
-            payload = _cleanup_event_payload(event)
-            file_id = str(payload.get("file_id") or "")
-            file_path = str(payload.get("file_path") or "")
-            key = (str(event.document_id or ""), file_id or file_path)
-            if not file_path or key in seen:
+            pending = _unresolved_cleanup(event, seen)
+            if pending is None:
                 continue
-            seen.add(key)
-            if _cleanup_event_already_resolved(event, file_id, file_path):
-                continue
+            payload, file_id, file_path, _key = pending
             processed += 1
             if _resolve_cleanup_event(event, payload, file_id, file_path, actor_id):
                 resolved_ids.append(file_id or str(event.id))
@@ -1143,6 +1236,7 @@ def upload_item_image(item_id: str, file_storage: Any, user_id: str | None = Non
         .scalars()
         .all()
     )
+    old_metadata = _file_cleanup_metadata(list(old_attachments))
 
     result = upload_attachment(
         reference_type="item_image",
@@ -1161,11 +1255,24 @@ def upload_item_image(item_id: str, file_storage: Any, user_id: str | None = Non
     except Exception:
         database.session.rollback()
         if stored_path:
-            cleanup_uncommitted_attachment(StoredAttachment("", "", stored_path))
+            cleanup_uncommitted_attachment(
+                StoredAttachment(str(result.get("file_id") or ""), "", stored_path),
+                reference_type="item_image",
+                reference_id=item.code,
+                actor_id=user_id,
+                metadata={
+                    "file_id": result.get("file_id"),
+                    "file_name": result.get("file_name"),
+                    "file_size": result.get("file_size"),
+                    "mime_type": result.get("mime_type"),
+                    "sha256": result.get("sha256"),
+                    "result": "failed",
+                },
+            )
         raise
 
-    for old_path in old_paths:
-        _remove_file(old_path)
+    pending = _remove_files(old_paths)
+    _record_cleanup_failures("item_image", item.code, pending, old_metadata, user_id)
 
     return {
         "item_id": item.code,
@@ -1208,6 +1315,7 @@ def delete_item_image(item_id: str, user_id: str | None = None, ignore_missing: 
         .all()
     )
 
+    metadata = _file_cleanup_metadata(list(attachments))
     with _actor_context(user_id):
         try:
             paths = _delete_attachment_records(list(attachments))
@@ -1217,8 +1325,8 @@ def delete_item_image(item_id: str, user_id: str | None = None, ignore_missing: 
             database.session.rollback()
             raise
 
-    for path in paths:
-        _remove_file(path)
+    pending = _remove_files(paths)
+    _record_cleanup_failures("item_image", item.code, pending, metadata, user_id)
     return True
 
 

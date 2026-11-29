@@ -508,6 +508,56 @@ def test_fallo_al_confirmar_reemplazo_conserva_la_imagen_anterior(attachment_app
         assert {path.name for path in upload_folder.iterdir()} == {Path(first_path).name}
 
 
+def test_reemplazo_con_unlink_fallido_reconcila_sin_borrar_la_vigente(attachment_app, users, monkeypatch):
+    """La imagen anterior huérfana se recupera sin afectar la recién confirmada."""
+    import cacao_accounting.attachment_service as service
+
+    with attachment_app.app_context():
+        first = upload_item_image("ITEM-1", _storage("producto.png", PNG), user_id=users["admin"])
+        first_path = first["image_path"]
+        original_remove = service.os.remove
+
+        def fail_old_remove(path):
+            if os.path.normcase(str(path)) == os.path.normcase(first_path):
+                raise OSError("unlink bloqueado")
+            return original_remove(path)
+
+        monkeypatch.setattr(service.os, "remove", fail_old_remove)
+        second = upload_item_image("ITEM-1", _storage("producto2.png", PNG + b"2"), user_id=users["admin"])
+        failed = database.session.execute(
+            database.select(AuditTrail).filter_by(document_id="ITEM-1", action="cleanup_failed")
+        ).scalar_one()
+        assert json.loads(failed.after_json)["file_path"] == first_path
+        item = database.session.execute(database.select(Item).filter_by(code="ITEM-1")).scalar_one()
+        assert item.image_path == second["image_path"]
+        assert os.path.exists(first_path)
+        assert os.path.exists(second["image_path"])
+        assert [file.id for file in database.session.execute(database.select(File)).scalars().all()] == [second["file_id"]]
+
+    monkeypatch.setattr(service.os, "remove", original_remove)
+    response = _login(attachment_app, users["admin"]).post("/api/attachments/cleanups/reconcile")
+    assert response.status_code == 200
+    assert response.get_json()["resolved"] == 1
+    assert "file_path" not in response.get_data(as_text=True)
+    assert not os.path.exists(first_path)
+    assert os.path.exists(second["image_path"])
+    with attachment_app.app_context():
+        item = database.session.execute(database.select(Item).filter_by(code="ITEM-1")).scalar_one()
+        assert item.image_path == second["image_path"]
+        assert [file.id for file in database.session.execute(database.select(File)).scalars().all()] == [second["file_id"]]
+        resolved = database.session.execute(
+            database.select(AuditTrail).filter_by(document_id="ITEM-1", action="cleanup_resolved")
+        ).scalar_one()
+        assert "file_path" not in json.loads(resolved.after_json)
+
+
+def test_reconciliacion_de_limpiezas_exige_administrador(attachment_app, users):
+    """El punto operativo de reintento no está disponible para usuarios comunes."""
+    endpoint = "/api/attachments/cleanups/reconcile"
+    assert _login(attachment_app, users["intruder"]).post(endpoint).status_code == 403
+    assert _login(attachment_app, users["admin"]).post(endpoint).status_code == 200
+
+
 def test_fallo_al_leer_la_imagen_nueva_limpia_archivo_y_filas(attachment_app, users, monkeypatch):
     """#1957: un fallo tras almacenar el archivo no deja adjuntos huérfanos."""
     import cacao_accounting.attachment_service as service
