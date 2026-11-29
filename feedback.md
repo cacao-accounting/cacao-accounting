@@ -47,3 +47,10 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1475 — revisado `ff32dd4a`: lector ODS conserva celdas cubiertas en su posición y regresión con ODS real; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1472 — revisado `9d1c0314`: fechas `datetime` de XLSX se normalizan antes de validar período abierto; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1464 — revisado `9cab19d0`: búsqueda pagina antes de deduplicar y usa `voucher_id` cuando no hay `document_no`; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1435 — revisado `736f6f8f`: parser de grilla acepta claves compartidas y conserva líneas de landed cost; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1430 — revisado `0aa56c10`: adjudicación rechaza claves ajenas y selecciones sin oferta antes de persistir; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1426 — revisado `f2a181dc`: asignación de factura prioriza la línea vinculada por `DocumentRelation`; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1425 — revisado `2223f5ab`: matching calcula tarifas con líneas pendientes, no promedio histórico; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1413 — revisado `e33fd4bc`: validación de lote considera la fecha de posting y rechaza entradas posteriores; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1403 — revisado `22e9ed39`: conciliación rechaza diferencias de cambio negativas con 409 antes de aplicar; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1397 — revisado `bbc5dad0`: validación de importación de asiento incluye líneas existentes del formulario; sin hallazgos, `fix-confirmed` → `fixed`.
