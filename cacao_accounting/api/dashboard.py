@@ -626,7 +626,7 @@ def _bank_balances(
         ),
         else_=GLEntry.company_currency,
     )
-    amount = func.sum(
+    amount = func.sum(  # pylint: disable=assignment-from-no-return
         func.coalesce(GLEntry.debit_in_account_currency, GLEntry.debit)
         - func.coalesce(GLEntry.credit_in_account_currency, GLEntry.credit)
     )
@@ -985,7 +985,9 @@ def _signed_document_expression(model: Any, base_field: str | None = None, fallb
     """Return a base-currency document amount with returns as negative values."""
     if base_field is None:
         base_field, fallback_field = "base_grand_total", "grand_total"
-    amount = func.coalesce(getattr(model, base_field), getattr(model, fallback_field or "grand_total"))
+    amount = func.coalesce(  # pylint: disable=assignment-from-no-return
+        getattr(model, base_field), getattr(model, fallback_field or "grand_total")
+    )
     return case((model.is_return.is_(True), -amount), else_=amount)
 
 
