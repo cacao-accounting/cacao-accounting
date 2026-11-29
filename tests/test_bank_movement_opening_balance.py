@@ -101,8 +101,11 @@ def test_saldo_inicial_incluye_movimientos_anteriores(banco_con_movimientos):
 
     assert len(reporte.rows) == 1
     assert Decimal(str(reporte.rows[0].values["running_balance"])) == Decimal("120")
-    assert Decimal(str(reporte.totals["opening_balance"])) == Decimal("100")
-    assert Decimal(str(reporte.totals["running_balance"])) == Decimal("120")
+    assert {key: Decimal(str(value)) for key, value in reporte.totals["opening_balance"].items()} == {
+        "NIO": Decimal("100"),
+        "USD": Decimal("0"),
+    }
+    assert reporte.totals["running_balance"] == {"NIO": Decimal("120"), "USD": Decimal("0")}
 
 
 def test_saldo_inicial_es_cero_si_no_hay_movimientos_previos(banco_con_movimientos):
@@ -113,7 +116,7 @@ def test_saldo_inicial_es_cero_si_no_hay_movimientos_previos(banco_con_movimient
         )
 
     assert reporte.rows == []
-    assert Decimal(str(reporte.totals["opening_balance"])) == Decimal("0")
+    assert reporte.totals["opening_balance"] == {"NIO": Decimal("0"), "USD": Decimal("0")}
 
 
 def test_saldo_inicial_multimoneda_por_cuenta(banco_con_movimientos):
@@ -166,4 +169,33 @@ def test_saldo_inicial_excluye_el_mismo_dia_del_corte(banco_con_movimientos):
         Decimal("100"),
         Decimal("120"),
     ]
-    assert Decimal(str(reporte.totals["opening_balance"])) == Decimal("0")
+    assert reporte.totals["opening_balance"] == {"NIO": Decimal("0"), "USD": Decimal("0")}
+
+
+def test_apertura_de_una_moneda_se_conserva_con_movimientos_multimoneda(banco_con_movimientos):
+    """La apertura histórica mantiene su moneda al mezclarse con otra moneda en el rango."""
+    cuenta_usd = banco_con_movimientos.cuentas["USD"]
+    with banco_con_movimientos.app_context():
+        fila = {
+            "bank_account_id": cuenta_usd,
+            "posting_date": date(2026, 1, 5).isoformat(),
+            "reference_number": "USD-1589-C",
+            "description": "USD-1589-C",
+            "deposit": "10.00",
+            "withdrawal": None,
+        }
+        adapter = BankStatementAdapter()
+        assert adapter.validate_row(fila) == []
+        adapter.persist_document(adapter.build_document([fila], {"company_id": "cacao"}))
+        database.session.commit()
+
+    with banco_con_movimientos.app_context():
+        reporte = get_bank_movement_detail(
+            BankingFilters(company="cacao", date_from=date(2026, 1, 1), date_to=date(2026, 1, 31))
+        )
+
+    por_referencia = {str(fila.values["reference_no"]): fila for fila in reporte.rows}
+    assert Decimal(str(por_referencia["EXT-1589-B"].values["running_balance"])) == Decimal("120")
+    assert Decimal(str(por_referencia["USD-1589-C"].values["running_balance"])) == Decimal("10")
+    assert reporte.totals["opening_balance"] == {"NIO": Decimal("100"), "USD": Decimal("0")}
+    assert reporte.totals["running_balance"] == {"NIO": Decimal("120"), "USD": Decimal("10")}
