@@ -70,3 +70,7 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1300 — revisado `996e9808`: cuentas AR/AP exigen compañía, activa, habilitada, hoja y tipo correcto antes de postear; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1249 — revisado `0bf69fb6`: cuentas P&L no se mapean a secciones del EFE y se muestran como utilidad neta; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1237 — revisado `59c1c5b1`: rango de cuentas se aplica por igual a presupuesto y GL real; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1131 — revisado el registro de query tools: lotes y series ya no aceptan fechas inertes y la regresión cubre ambos; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1119 — revisado `e0a3ead3`: se eliminan los fallbacks gettext muertos y recursivos, centralizando la traducción en `i18n._`; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1111 — revisados `d41bb634`, `52e30233`: agregar correos en confirmación normaliza la entrada en Enter y botón, con regresión HTTP y Mocha; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1067 — revisados `89433450`, `b9c52344`: el actor de la importación bancaria llega a la auto conciliación y se revalida sin `current_user`; sin hallazgos, `fix-confirmed` → `fixed`.
