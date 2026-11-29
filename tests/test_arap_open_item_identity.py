@@ -7,6 +7,7 @@ Un documento con varias líneas abiertas debe resolverse por el open item o
 la línea económica elegida, no por el número documental compartido.
 """
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -231,6 +232,35 @@ def test_plan_de_open_a_no_consume_open_b_si_la_identidad_desaparecio():
     assert [(item.open_item_id, item.outstanding) for item in resolver_actualizado.all()] == [("open-b", Decimal("10"))]
 
 
+@pytest.mark.parametrize(("campo", "valor"), [("company", "otra-compania"), ("account_id", "otra-cuenta")])
+def test_resolver_rechaza_identidad_explicita_fuera_de_ambito(campo, valor):
+    """El ejecutor no consume un ID explícito reasignado a otra compañía o cuenta."""
+    first, second = _open_items()
+    first = replace(first, account_id="cuenta-a", party_type="customer", party_id="tercero-a")
+    resolver_plan = OpenItemResolver([first])
+    plan = plan_allocation(
+        Decimal("5"),
+        "NIO",
+        [AllocationRequest(document_id=first.document_id, amount=Decimal("5"))],
+        resolver=resolver_plan,
+    )
+    sustituto = replace(
+        second,
+        open_item_id=first.open_item_id,
+        economic_line_id=first.economic_line_id,
+        account_id=first.account_id,
+        party_type=first.party_type,
+        party_id=first.party_id,
+    )
+    sustituto = replace(sustituto, **{campo: valor})
+    resolver_actualizado = OpenItemResolver([sustituto])
+
+    with pytest.raises(AllocationError, match="open item explícito"):
+        apply_allocation(plan, resolver=resolver_actualizado)
+
+    assert [(item.open_item_id, item.outstanding) for item in resolver_actualizado.all()] == [("open-a", Decimal("10"))]
+
+
 def test_procesar_referencia_explicita_inexistente_no_usa_el_hermano(entorno_contable_aislado):
     """#2394: el posting no sustituye un ID explícito ausente por el hermano."""
     app = entorno_contable_aislado.app
@@ -273,6 +303,75 @@ def test_procesar_referencia_explicita_inexistente_no_usa_el_hermano(entorno_con
         hermano = database.session.get(ARAPOpenItemModel, first_id)
         assert hermano is not None
         assert hermano.unallocated_amount == Decimal("50.0000")
+
+
+@pytest.mark.parametrize("mismatch", ["company", "account", "document_type"])
+def test_procesar_referencia_explicita_ajena_no_muta_open_items(entorno_contable_aislado, mismatch):
+    """El posting rechaza un ID explícito cuyo ámbito ya no coincide con la línea."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        from cacao_accounting.contabilidad.arap_ledger_service import _process_journal_line_reference
+        from cacao_accounting.database import Entity
+
+        party_id = _customer_id()
+        invoice_id, first_id, second_id = _seed_invoice_with_two_lines(party_id)
+        target = database.session.get(ARAPOpenItemModel, second_id)
+        if mismatch == "company":
+            database.session.add(
+                Entity(
+                    code="OTRA2394",
+                    name="Otra compañía 2394",
+                    company_name="Otra compañía 2394 SA",
+                    tax_id="TAX-OTRA2394",
+                    currency="NIO",
+                    enabled=True,
+                    status="default",
+                )
+            )
+            database.session.flush()
+            target.company = "OTRA2394"
+        elif mismatch == "account":
+            target.account_id = str(
+                database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="1101")).scalar_one()
+            )
+        else:
+            target.document_type = "purchase_invoice"
+        database.session.commit()
+
+        document = SimpleNamespace(entity="cacao", id="journal-2394-scope")
+        line = SimpleNamespace(
+            reference_type="sales_invoice",
+            reference_name=invoice_id,
+            reference_open_item_id=second_id,
+            economic_line_id="line-2394-scope",
+        )
+        source = SimpleNamespace(
+            ledger_type="AR",
+            party_type="customer",
+            party_id=party_id,
+            currency="NIO",
+            economic_line_id="line-2394-scope",
+        )
+        source_cache = SimpleNamespace(direction="debit", id="source-cache-2394-scope")
+
+        with pytest.raises(ValueError, match="open item explícito"):
+            _process_journal_line_reference(
+                document,
+                line,
+                "customer",
+                party_id,
+                str(database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="1105")).scalar_one()),
+                "NIO",
+                source,
+                source_cache,
+                Decimal("30"),
+            )
+
+        database.session.expire_all()
+        target = database.session.get(ARAPOpenItemModel, second_id)
+        sibling = database.session.get(ARAPOpenItemModel, first_id)
+        assert target is not None and target.unallocated_amount == Decimal("50.0000")
+        assert sibling is not None and sibling.unallocated_amount == Decimal("50.0000")
 
 
 def test_fallback_del_ledger_respeta_la_linea_indicada(entorno_contable_aislado):
