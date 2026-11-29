@@ -125,7 +125,6 @@ RETIRADOS_1841 = [
     ("cacao_accounting.reportes.helpers", "_safe_page_size"),
     ("cacao_accounting.reportes.helpers", "_str_or_none"),
     ("cacao_accounting.bancos.services", "petty_cash_account_choices"),
-    ("cacao_accounting.bancos.services", "update_petty_cash_voucher"),
     ("cacao_accounting.bancos.statement_service", "suggest_bank_matches"),
     ("cacao_accounting.bancos.forms", "FormularioPago"),
     ("cacao_accounting.contabilidad.recurring_journal_service", "_canonical_book_reference"),

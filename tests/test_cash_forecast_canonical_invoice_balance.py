@@ -98,7 +98,7 @@ def test_forecast_places_sales_and_purchase_balances_on_party_due_dates(monkeypa
     monkeypatch.setattr(
         cash_forecast_service,
         "_invoice_forecast_amount",
-        lambda invoice, _currency, _flow_date: (invoice.balance, invoice.balance),
+        lambda invoice, _currency, _flow_date, **_kwargs: (invoice.balance, invoice.balance),
     )
 
     assert due_dates == {"forecast-ar": date(2026, 8, 30), "forecast-ap": date(2026, 8, 4)}
