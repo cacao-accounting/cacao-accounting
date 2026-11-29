@@ -62,12 +62,17 @@ class VendorAdapter(BaseImportAdapter):
             person_type=clasificacion or None,
             is_active=True,
         )
-        return {"party": proveedor, "company_id": context.get("company_id")}
+        return {
+            "party": proveedor,
+            "company_id": context.get("company_id"),
+            "naming_series_id": context.get("sequence_id"),
+        }
 
     def persist_document(self, document: Any) -> None:
         """Guarda el proveedor y lo vincula a la compañía."""
         proveedor = document["party"]
         company_id = document["company_id"]
+        naming_series_id = document.get("naming_series_id")
         if find_party_by_tax_id(proveedor.tax_id) is not None:
             raise ValueError(
                 _("La identificación fiscal %(tax_id)s ya está registrada para otro tercero.") % {"tax_id": proveedor.tax_id}
@@ -76,7 +81,12 @@ class VendorAdapter(BaseImportAdapter):
         database.session.flush()
         from cacao_accounting.party_management import generate_party_code
 
-        proveedor.code = generate_party_code(proveedor.id, company_id, "supplier")
+        proveedor.code = generate_party_code(
+            proveedor.id,
+            company_id,
+            "supplier",
+            naming_series_id=naming_series_id,
+        )
 
         if company_id:
             cp = CompanyParty(company=company_id, party_id=proveedor.id, is_active=True)

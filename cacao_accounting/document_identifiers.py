@@ -342,16 +342,23 @@ def ensure_global_naming_series(entity_types: list[str] | None = None) -> None:
         database.session.flush()
 
 
-def generate_entity_code(entity_type: str, entity_id: str, company: str | None = None) -> str:
-    """Genera un codigo secuencial para una entidad usando la naming series global o de compania.
+def generate_entity_code(
+    entity_type: str,
+    entity_id: str,
+    company: str | None = None,
+    naming_series_id: str | None = None,
+) -> str:
+    """Genera un codigo secuencial para una entidad usando la naming series.
 
-    Resuelve automaticamente la naming series activa y su secuencia asociada,
-    luego delega en :func:`generate_identifier` para producir el codigo final.
+    Resuelve la naming series activa y su secuencia asociada, luego delega en
+    :func:`generate_identifier` para producir el codigo final.
 
     Args:
         entity_type: Tipo de entidad (ej: 'customer', 'supplier', 'item')
         entity_id: ID del registro que recibira el codigo
         company: Codigo de compania (opcional, para series por compania)
+        naming_series_id: ID de serie solicitada; si no se indica, se usa la
+            serie predeterminada activa.
 
     Returns:
         Codigo generado. Ejemplo: 'CUSTM-00001'
@@ -359,7 +366,7 @@ def generate_entity_code(entity_type: str, entity_id: str, company: str | None =
     naming_series = _pick_naming_series(
         entity_type=entity_type,
         company=company,
-        naming_series_id=None,
+        naming_series_id=naming_series_id,
     )
     sequence_id = _pick_sequence_id(naming_series.id)
     return generate_identifier(

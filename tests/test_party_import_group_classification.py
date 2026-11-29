@@ -166,3 +166,46 @@ def test_empty_optional_group_and_classification_are_accepted(party_import_scena
         persisted = database.session.get(Party, party.id)
         assert persisted.party_group_id is None
         assert persisted.person_type is None
+
+
+def _series(entity_type: str, prefix: str):
+    """Crea una serie activa con secuencia para pruebas de importación."""
+    from cacao_accounting.database import NamingSeries, Sequence, SeriesSequenceMap
+
+    sequence = Sequence(name=f"Seq {prefix}", current_value=0, increment=1, padding=5, reset_policy="never")
+    database.session.add(sequence)
+    database.session.flush()
+    series = NamingSeries(
+        name=f"Serie {prefix}",
+        entity_type=entity_type,
+        prefix_template=prefix,
+        is_default=False,
+        is_active=True,
+    )
+    database.session.add(series)
+    database.session.flush()
+    database.session.add(SeriesSequenceMap(naming_series_id=series.id, sequence_id=sequence.id, priority=0))
+    database.session.commit()
+    return series
+
+
+@pytest.mark.parametrize(
+    ("adapter_cls", "entity_type", "prefix"),
+    [
+        (CustomerAdapter, "customer", "SEL-CUST-"),
+        (VendorAdapter, "supplier", "SEL-VEND-"),
+    ],
+)
+def test_party_import_uses_selected_naming_series(party_import_scenario, adapter_cls, entity_type, prefix):
+    """#1394: la serie elegida en el lote se usa al generar el código."""
+    app, _ids = party_import_scenario
+    adapter = adapter_cls()
+
+    with app.app_context():
+        series = _series(entity_type, prefix)
+        document = adapter.build_document([_row("Tercero serie")], {"company_id": None, "sequence_id": series.id})
+        adapter.persist_document(document)
+        database.session.commit()
+        persisted = database.session.get(Party, document["party"].id)
+        assert persisted is not None
+        assert persisted.code.startswith(prefix)
