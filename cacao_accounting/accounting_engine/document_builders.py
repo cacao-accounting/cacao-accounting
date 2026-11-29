@@ -1774,14 +1774,17 @@ def _cutoff_timestamp(as_of_date: date) -> datetime:
 
 
 def _payment_relation_active_at_cutoff(as_of_date: date | None) -> Any:
-    """Exige una aplicación vigente y conserva reversas posteriores al corte."""
+    """Exige una relación existente y vigente al corte solicitado."""
     if as_of_date is None:
         return DocumentRelation.status == "active"
     cutoff_start = _cutoff_timestamp(as_of_date)
-    return or_(
-        DocumentRelation.status == "active",
-        and_(DocumentRelation.status == "reverted", DocumentRelation.reversed_at >= cutoff_start),
-        and_(DocumentRelation.status == "cancelled", DocumentRelation.cancelled_at >= cutoff_start),
+    return and_(
+        DocumentRelation.created < cutoff_start,
+        or_(
+            DocumentRelation.status == "active",
+            and_(DocumentRelation.status == "reverted", DocumentRelation.reversed_at >= cutoff_start),
+            and_(DocumentRelation.status == "cancelled", DocumentRelation.cancelled_at >= cutoff_start),
+        ),
     )
 
 

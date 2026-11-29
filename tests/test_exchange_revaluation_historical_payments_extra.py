@@ -87,6 +87,7 @@ def _pago(application, *, libro_id, cuenta_id, fecha, monto, factura=FACTURA):
                 amount=Decimal(monto),
                 relation_type="payment_allocation",
                 status="active",
+                created=datetime.combine(fecha, datetime.min.time()),
             )
         )
         database.session.commit()
@@ -168,6 +169,7 @@ def test_ap_ignora_pago_posterior_al_corte(entorno_contable_aislado):
                 amount=Decimal("400"),
                 relation_type="payment_allocation",
                 status="active",
+                created=datetime(2026, 6, 15),
             )
         )
         database.session.commit()

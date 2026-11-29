@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -77,6 +77,7 @@ def _escenario(entorno_contable_aislado):
                 amount=Decimal("400"),
                 relation_type="payment_allocation",
                 status="active",
+                created=datetime(2026, 6, 15),
             )
         )
         database.session.add(

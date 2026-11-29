@@ -103,7 +103,10 @@ def _gl(
     database.session.add(entry)
 
 
-def _scenario(note_cancelled_at: datetime | None = None) -> tuple[str, str, list[str]]:
+def _scenario(
+    note_cancelled_at: datetime | None = None,
+    relation_created: datetime = datetime(2026, 5, 20),
+) -> tuple[str, str, list[str]]:
     """Crea factura de 100, nota de crédito de 25 y su evidencia GL."""
     party_id = _customer_id()
     receivable_id = _receivable_id()
@@ -134,6 +137,7 @@ def _scenario(note_cancelled_at: datetime | None = None) -> tuple[str, str, list
             relation_type="invoice_reversal",
             status="reverted" if note_cancelled_at is not None else "active",
             reversed_at=note_cancelled_at,
+            created=relation_created,
         )
     )
     database.session.add(ExchangeRate(origin="USD", destination="NIO", rate=Decimal("36"), date=CIERRE))
@@ -180,7 +184,10 @@ def test_revaluacion_sin_cambio_de_tasa_no_ajusta_la_factura_con_nota(entorno_co
         assert items == []
 
 
-def _purchase_scenario(note_cancelled_at: datetime | None = None) -> tuple[str, str, list[str], str]:
+def _purchase_scenario(
+    note_cancelled_at: datetime | None = None,
+    relation_created: datetime = datetime(2026, 5, 20),
+) -> tuple[str, str, list[str], str]:
     """Crea factura de compra de 100, nota de crédito de 25 y su evidencia GL."""
     supplier = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
     party_id = str(supplier.id)
@@ -235,6 +242,7 @@ def _purchase_scenario(note_cancelled_at: datetime | None = None) -> tuple[str, 
             relation_type="invoice_reversal",
             status="reverted" if note_cancelled_at is not None else "active",
             reversed_at=note_cancelled_at,
+            created=relation_created,
         )
     )
     database.session.commit()
@@ -305,3 +313,23 @@ def test_nota_de_compra_cancelada_despues_del_corte_conserva_el_valor(entorno_co
                 as_of_date=CIERRE,
             )
             assert carrying == Decimal("2700.0000")
+
+
+def test_nota_aplicada_despues_del_corte_se_excluye(entorno_contable_aislado):
+    """Una relación activa creada después del corte no altera el valor histórico."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        invoice_id, receivable_id, ledger_ids = _scenario(relation_created=datetime(2026, 6, 10))
+
+        for ledger_id in ledger_ids:
+            carrying = _document_carrying_value_in_ledger(
+                company="cacao",
+                document_type="sales_invoice",
+                document_id=invoice_id,
+                exclude_payment_id="",
+                party_account_id=receivable_id,
+                ledger_id=ledger_id,
+                receivable=True,
+                as_of_date=CIERRE,
+            )
+            assert carrying == Decimal("3600.0000")
