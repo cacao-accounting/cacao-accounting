@@ -228,6 +228,8 @@ class BankStatementAdapter(BaseImportAdapter):
                 {
                     "bank_account_id": _text(row.get("bank_account_id")),
                     "company_id": context.get("company_id"),
+                    "actor_id": context.get("created_by"),
+                    "import_batch_id": context.get("import_batch_id"),
                     "posting_date": posting_date,
                     "reference_number": reference_number,
                     "description": _text(row.get("description")),
@@ -277,7 +279,9 @@ class BankStatementAdapter(BaseImportAdapter):
                 seen_in_batch.add(str(tx.id))
                 seen_reference_identities.add(reference_identity)
             persisted_ids.append(str(tx.id))
-        self._auto_reconcile(persisted_ids)
+        actor_id = next((str(row["actor_id"]) for row in document if row.get("actor_id")), None)
+        batch_id = next((str(row["import_batch_id"]) for row in document if row.get("import_batch_id")), None)
+        self._auto_reconcile(persisted_ids, actor_id=actor_id, batch_id=batch_id)
 
     @staticmethod
     def _validate_row_account(tx_data: dict[str, Any]) -> None:
@@ -376,7 +380,7 @@ class BankStatementAdapter(BaseImportAdapter):
             raise ValueError(_("La transacción bancaria ya existe en la base de datos.")) from exc
         return True
 
-    def _auto_reconcile(self, persisted_ids: list[str]) -> None:
+    def _auto_reconcile(self, persisted_ids: list[str], *, actor_id: str | None, batch_id: str | None) -> None:
         """Intenta la conciliación automática opcional de las filas importadas.
 
         Solo actúa cuando existen reglas activas con ``auto_reconcile``
@@ -390,6 +394,7 @@ class BankStatementAdapter(BaseImportAdapter):
             BankStatementError,
             auto_reconcile_bank_transaction,
         )
+        from cacao_accounting.imports.models import ImportBatchError
 
         for transaction_id in persisted_ids:
             try:
@@ -397,6 +402,14 @@ class BankStatementAdapter(BaseImportAdapter):
                 # revierte la importación de la fila del extracto; el propio
                 # context manager deshace solo el intento fallido.
                 with database.session.begin_nested():
-                    auto_reconcile_bank_transaction(transaction_id)
-            except (BankStatementError, BankReconciliationError):
-                pass
+                    auto_reconcile_bank_transaction(transaction_id, actor_id=actor_id)
+            except (BankStatementError, BankReconciliationError) as exc:
+                if batch_id:
+                    database.session.add(
+                        ImportBatchError(
+                            batch_id=batch_id,
+                            document_ref=transaction_id,
+                            error_type="AUTO_RECONCILIATION",
+                            message=str(exc),
+                        )
+                    )

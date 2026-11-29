@@ -625,6 +625,7 @@ class ImportService:
                     "accounting_book_id": batch.accounting_book_id,
                     "record_type": batch.record_type,
                     "created_by": batch.created_by,
+                    "import_batch_id": batch.id,
                     "import_fingerprint": _source_fingerprint(batch.source_path),
                 }
 
