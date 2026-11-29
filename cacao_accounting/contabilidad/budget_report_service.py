@@ -196,13 +196,19 @@ class BudgetReportService:
         self, all_periods: List[AccountingPeriod], period_from_id: Optional[str], period_to_id: Optional[str]
     ) -> List[str]:
         """Build list of period IDs within the requested range."""
-        if not (period_from_id and period_to_id):
+        if not period_from_id and not period_to_id:
             return [p.id for p in all_periods]
-        start_p = database.session.get(AccountingPeriod, period_from_id)
-        end_p = database.session.get(AccountingPeriod, period_to_id)
-        if not (start_p and end_p):
+
+        start_p = database.session.get(AccountingPeriod, period_from_id) if period_from_id else None
+        end_p = database.session.get(AccountingPeriod, period_to_id) if period_to_id else None
+        if (period_from_id and start_p is None) or (period_to_id and end_p is None):
             return [p.id for p in all_periods]
-        return [p.id for p in all_periods if p.start >= start_p.start and p.end <= end_p.end]
+
+        return [
+            period.id
+            for period in all_periods
+            if (start_p is None or period.start >= start_p.start) and (end_p is None or period.end <= end_p.end)
+        ]
 
     def _get_budget_lines(
         self,

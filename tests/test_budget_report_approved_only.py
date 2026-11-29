@@ -10,7 +10,7 @@ regresión cubre ambos estados con datos reales de línea presupuestaria.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -224,6 +224,69 @@ def test_rango_de_cuentas_filtra_presupuesto_en_servicio_y_ruta(presupuestos):
     assert "4101" in html
     assert "1,200.00" not in html
     assert "50.00" not in html
+
+
+def test_limites_parciales_de_periodo_filtran_servicio_y_ruta(presupuestos):
+    """A single open period bound filters budget lines in both report entry points."""
+    app = presupuestos["app"]
+    with app.app_context():
+        source_line = database.session.execute(
+            database.select(BudgetLine).filter_by(budget_id=presupuestos["aprobado"])
+        ).scalar_one()
+        extra_periods = (
+            ("P2026-04", date(2026, 4, 1), date(2026, 4, 30), Decimal("100")),
+            ("P2026-06", date(2026, 6, 1), date(2026, 6, 30), Decimal("200")),
+        )
+        for period_id, start, end, _amount in extra_periods:
+            if database.session.get(AccountingPeriod, period_id) is None:
+                database.session.add(
+                    AccountingPeriod(
+                        id=period_id,
+                        entity="cacao",
+                        fiscal_year_id=presupuestos["fiscal"],
+                        name=period_id,
+                        start=start,
+                        end=end,
+                        enabled=True,
+                        is_closed=False,
+                    )
+                )
+        database.session.flush()
+        for period_id, _start, _end, amount in extra_periods:
+            database.session.add(
+                BudgetLine(
+                    budget_id=presupuestos["aprobado"],
+                    account_id=source_line.account_id,
+                    cost_center_id=source_line.cost_center_id,
+                    period_id=period_id,
+                    amount=amount,
+                    description=f"Línea {period_id}",
+                )
+            )
+        database.session.commit()
+
+        filters = _filtros(presupuestos["aprobado"], presupuestos)
+        filters.update(period_from_id="P2026-05", period_to_id=None)
+        reporte_desde = BudgetReportService().get_real_vs_budget_report(filters)
+        assert reporte_desde.totals["budget"] == Decimal("1400.0000")
+
+        filters.update(period_from_id=None, period_to_id="P2026-05")
+        reporte_hasta = BudgetReportService().get_real_vs_budget_report(filters)
+
+    assert reporte_hasta.totals["budget"] == Decimal("1300.0000")
+
+    filtros_http = _filtros(presupuestos["aprobado"], presupuestos)
+    filtros_http["period_from_id"] = "P2026-05"
+    filtros_http.pop("period_to_id")
+    response = _cliente(app).get(
+        "/accounting/presupuestos/report/real-vs-budget",
+        query_string={"company": "cacao", **filtros_http},
+    )
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "1,400.00" in html
+    assert "P2026-04" not in html
 
 
 def test_reporte_http_con_datos_renderiza_var_porcentaje(presupuestos):
