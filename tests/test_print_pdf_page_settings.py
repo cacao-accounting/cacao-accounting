@@ -9,11 +9,13 @@ import re
 from types import SimpleNamespace
 
 import pytest
+from flask_babel import force_locale
 
 from cacao_accounting.database import database
 from cacao_accounting.printing.exceptions import TemplateValidationError
 from cacao_accounting.printing.models import PrintTemplate
 from cacao_accounting.printing.service import PrintService
+from cacao_accounting.printing.validators import validate_css_safety
 
 
 def _template(paper_size: str = "letter", orientation: str = "portrait") -> SimpleNamespace:
@@ -32,13 +34,23 @@ def _template(paper_size: str = "letter", orientation: str = "portrait") -> Simp
         "@page { size: letter portrait; margin: 15mm; }",
         "@page { size: A4 landscape !important; }",
         "@page { /**/size: A4 landscape !important; }",
+        "@page { s\\69 ze: A4 landscape !important; }",
         "@page :first { size: A4 landscape; }",
     ],
 )
 def test_css_de_plantilla_no_puede_definir_el_tamano_de_pagina(stylesheet):
-    """El CSS persistido no puede imponerse a la p?gina configurada (#1930)."""
-    with pytest.raises(TemplateValidationError, match="tama?o de p?gina|tama"):
+    """El CSS persistido no puede imponerse a la página configurada (#1930)."""
+    with pytest.raises(TemplateValidationError, match="tamaño de página"):
         PrintService().build_print_html("<p>Documento</p>", stylesheet, paper_size="a4", orientation="landscape")
+
+
+def test_error_de_tamano_css_se_traduce_al_ingles(app):
+    """El msgid corregido conserva su traducción inglesa existente."""
+    with app.app_context(), force_locale("en"):
+        with pytest.raises(TemplateValidationError) as error:
+            validate_css_safety("@page { size: A4 landscape !important; }")
+
+    assert str(error.value) == "Template CSS cannot set the page size; use the print settings."
 
 
 def test_margenes_del_css_no_alteran_la_pagina_configurada():
