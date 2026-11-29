@@ -304,7 +304,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1457](https://github.com/cacao-accounting/cacao-accounting/issues/1457) | Conciliación: mostrar candidatos de filtros anteriores | needs-work |
 | [#1463](https://github.com/cacao-accounting/cacao-accounting/issues/1463) | Limpia selectores dependientes al editar una selección | needs-work |
 | [#1480](https://github.com/cacao-accounting/cacao-accounting/issues/1480) | Validación tardía reemplaza filas nuevas del comprobante | needs-work |
-| [#1485](https://github.com/cacao-accounting/cacao-accounting/issues/1485) | Corrige acciones rotas en listas de Caja Chica | needs-work |
+| [#1485](https://github.com/cacao-accounting/cacao-accounting/issues/1485) | Corrige acciones rotas en listas de Caja Chica | fix-proposed |
 | [#1487](https://github.com/cacao-accounting/cacao-accounting/issues/1487) | Registra el filtro de moneda de presupuestos | needs-work |
 | [#1567](https://github.com/cacao-accounting/cacao-accounting/issues/1567) | La configuración de anticipos se aplica fuera de la aprobación | needs-work |
 | [#1574](https://github.com/cacao-accounting/cacao-accounting/issues/1574) | Traduce las etiquetas del esquema de importación | needs-work |
