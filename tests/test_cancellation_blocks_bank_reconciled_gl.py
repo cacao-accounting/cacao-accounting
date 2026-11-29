@@ -14,6 +14,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
+from cacao_accounting.bancos.reconciliation_service import bank_transaction_pending_amount
 from cacao_accounting.contabilidad.cancellation_service import active_cancellation_dependencies
 from cacao_accounting.contabilidad.journal_service import (
     JournalValidationError,
@@ -144,12 +145,19 @@ def test_anulacion_del_diario_se_bloquea_con_conciliacion_activa(entorno_contabl
     app = entorno_contable_aislado.app
     with app.app_context():
         journal_id = _journal()
-        _reconciliation(journal_id)
+        item_id = _reconciliation(journal_id)
         actor_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
 
         with pytest.raises(JournalValidationError, match="efectos activos"):
             cancel_submitted_journal(journal_id, user_id=actor_id, reason="Prueba de bloqueo")
 
+        item = database.session.get(ReconciliationItem, item_id)
+        assert item is not None
+        transaction = database.session.get(BankTransaction, item.reference_id)
+        assert transaction is not None
+        assert item.status == "reconciled"
+        assert transaction.is_reconciled is True
+        assert bank_transaction_pending_amount(transaction) == Decimal("0")
         active = (
             database.session.execute(
                 select(GLEntry.id).where(GLEntry.voucher_id == journal_id, GLEntry.is_cancelled.is_(False))
@@ -158,3 +166,9 @@ def test_anulacion_del_diario_se_bloquea_con_conciliacion_activa(entorno_contabl
             .all()
         )
         assert active
+        reversals = (
+            database.session.execute(select(GLEntry.id).where(GLEntry.voucher_id == journal_id, GLEntry.is_reversal.is_(True)))
+            .scalars()
+            .all()
+        )
+        assert reversals == []
