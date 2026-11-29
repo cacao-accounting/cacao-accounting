@@ -278,6 +278,75 @@ def test_vistas_presupuesto_formatean_montos_con_filtro_registrado(escenario_pre
     assert "1,250.50" in preview
 
 
+def test_vistas_presupuesto_respetan_la_precision_de_la_moneda(escenario_presupuesto):
+    """El detalle y la previsualización usan los decimales del presupuesto."""
+    application, ids = escenario_presupuesto
+    with application.app_context():
+        database.session.add(Currency(code="KWD", name="Dinar", decimals=3, active=True, default=False))
+        database.session.flush()
+        book = Book(
+            code=f"BOOK-KWD-{ids['suffix']}",
+            name="Libro KWD",
+            entity="cacao",
+            currency="KWD",
+            status="activo",
+        )
+        database.session.add(book)
+        database.session.flush()
+        budget = Budget(
+            company="cacao",
+            ledger_id=book.id,
+            fiscal_year_id=ids["fiscal"],
+            budget_code=f"KWD-{uuid4().hex[:6]}",
+            name="Presupuesto KWD",
+            currency_id="KWD",
+            status="draft",
+        )
+        database.session.add(budget)
+        database.session.flush()
+        database.session.add(
+            BudgetLine(
+                budget_id=budget.id,
+                account_id=ids["cuenta"],
+                cost_center_id=ids["centro"],
+                period_id=ids["period"],
+                amount=Decimal("1250.125"),
+            )
+        )
+        database.session.commit()
+        budget_id = budget.id
+
+    client = _login(application, ids["lector"])
+    detail = client.get(f"{PREFIJO}/{budget_id}")
+
+    assert detail.status_code == 200
+    assert "KWD 1,250.125" in detail.get_data(as_text=True)
+
+    with application.app_context():
+        budget = database.session.get(Budget, budget_id)
+        assert budget is not None
+        row = SimpleNamespace(
+            row_index=1,
+            account_id=ids["cuenta"],
+            cost_center_id=ids["centro"],
+            period_id=ids["period"],
+            business_unit_id=None,
+            project_id=None,
+            amount=Decimal("1250.125"),
+        )
+        with application.test_request_context(f"{PREFIJO}/{budget_id}/import"):
+            preview = render_template(
+                "contabilidad/presupuestos/import.html",
+                budget=budget,
+                columns=[],
+                staged_lines=[row],
+                import_id="import-preview-precision",
+                titulo="Importar",
+            )
+
+    assert "KWD 1,250.125" in preview
+
+
 def test_cerrador_cierra_sin_permiso_crear(escenario_presupuesto):
     """#1781: `cerrar` basta para la transición y el presupuesto queda cerrado."""
     application, ids = escenario_presupuesto
