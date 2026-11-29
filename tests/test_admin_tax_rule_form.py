@@ -415,6 +415,23 @@ def _create_foreign_tax_account(company_code: str) -> str:
     return account.id
 
 
+def _create_tax_account(state: str) -> str:
+    """Crea una cuenta fiscal real con el estado de contrato indicado."""
+    sufijo = uuid4().hex[:8]
+    account = Accounts(
+        entity="cacao",
+        code=f"TAX-{state}-{sufijo}",
+        name=f"Cuenta fiscal {state}",
+        account_type="tax",
+        active=state != "inactive",
+        enabled=state != "disabled",
+        group=state == "group",
+    )
+    database.session.add(account)
+    database.session.commit()
+    return account.id
+
+
 @pytest.mark.parametrize("invalid_reference", ["company", "currency", "foreign_account"])
 def test_tax_rule_creation_rejects_invalid_company_currency_and_account_ownership(
     app, authenticated_client, entorno_contable, active_admin_module, invalid_reference
@@ -667,6 +684,57 @@ def test_tax_rule_accepts_same_company_account_and_exposes_it_to_context(
         matching = [rule for rule in contexts if rule.name == rule_name]
         assert len(matching) == 1
         assert matching[0].account_id == account_id
+
+
+@pytest.mark.parametrize("operation", ["create", "edit"])
+@pytest.mark.parametrize("account_state", ["missing", "inactive", "disabled", "group", "foreign"])
+def test_tax_rule_rejects_unusable_account_without_mutation(
+    app, authenticated_client, entorno_contable, active_admin_module, operation, account_state
+):
+    """Crear o editar una regla exige el mismo contrato de cuenta contable."""
+    assert entorno_contable.app is app
+    sufijo = uuid4().hex[:8]
+    nombre = f"Cuenta fiscal inválida {sufijo}"
+    cliente = authenticated_client()
+    regla_id = None
+    if operation == "edit":
+        assert cliente.post("/settings/tax-rules", data=_tax_rule_payload(nombre)).status_code == 302
+        with app.app_context():
+            regla_id = database.session.execute(database.select(TaxRule.id).filter_by(name=nombre)).scalar_one()
+
+    with app.app_context():
+        if account_state == "missing":
+            cuenta_invalida = f"MISSING-{sufijo}"
+            mensaje = "La cuenta contable de la regla fiscal no existe."
+        elif account_state == "foreign":
+            cuenta_invalida = _create_foreign_tax_account(f"x{sufijo}")
+            mensaje = "La cuenta contable no pertenece a la compañía de la regla fiscal."
+        else:
+            cuenta_invalida = _create_tax_account(account_state)
+            mensaje = "La cuenta contable debe estar activa, habilitada y ser una cuenta hoja."
+
+    endpoint = "/settings/tax-rules" if operation == "create" else f"/settings/tax-rules/{regla_id}/edit"
+    respuesta = cliente.post(
+        endpoint,
+        data=_tax_rule_payload(nombre, account_id=cuenta_invalida, rate="99", concept="cambio no permitido"),
+    )
+
+    assert respuesta.status_code == 200
+    assert mensaje in respuesta.get_data(as_text=True)
+    with app.app_context():
+        database.session.expire_all()
+        if operation == "create":
+            assert database.session.execute(database.select(TaxRule).filter_by(name=nombre)).scalar_one_or_none() is None
+        else:
+            persistida = database.session.get(TaxRule, regla_id)
+            assert persistida is not None
+            assert (persistida.name, persistida.company, persistida.account_id, persistida.rate, persistida.concept) == (
+                nombre,
+                "cacao",
+                None,
+                Decimal("15"),
+                "iva",
+            )
 
 
 def test_global_tax_rule_rejects_company_specific_account(app, authenticated_client, entorno_contable, active_admin_module):
