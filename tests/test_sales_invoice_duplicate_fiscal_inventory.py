@@ -253,8 +253,8 @@ def test_duplicado_no_infla_disponibilidad_ni_hereda_entrega(entorno_contable_ai
         assert consumido == Decimal("1")
 
 
-def test_duplicado_de_orden_agotada_no_contabiliza_ni_mueve_inventario(entorno_contable_aislado):
-    """La copia de una factura que agotó su orden conserva el snapshot pero no puede contabilizarse."""
+def test_duplicado_de_orden_agotada_conserva_snapshot_sin_consumir_la_orden(entorno_contable_aislado):
+    """#1618: la copia de una factura que agotó su orden conserva el snapshot y no re-consuma la orden."""
     app = entorno_contable_aislado.app
     sufijo = uuid4().hex[:6]
     with app.app_context():
@@ -350,6 +350,8 @@ def test_duplicado_de_orden_agotada_no_contabiliza_ni_mueve_inventario(entorno_c
         )
         database.session.commit()
         origen_id = origen.id
+        orden_id = orden.id
+        orden_linea_id = orden_linea.id
 
     cliente_http = _cliente(entorno_contable_aislado)
     assert cliente_http.post(f"/sales/sales-invoice/{origen_id}/duplicate").status_code == 302
@@ -361,23 +363,31 @@ def test_duplicado_de_orden_agotada_no_contabiliza_ni_mueve_inventario(entorno_c
         copia_id = copia.id
         assert copia.update_inventory is True
         assert load_document_fiscal_lines("sales_invoice", copia_id)
-
-    respuesta = cliente_http.post(f"/sales/sales-invoice/{copia_id}/submit", follow_redirects=True)
-    assert respuesta.status_code == 200
-    assert b"Sobre-facturaci" in respuesta.data
-
-    with app.app_context():
-        database.session.expire_all()
-        assert database.session.get(SalesInvoice, copia_id).docstatus == 0
+        # #1618: el borrador duplicado no hereda los vínculos del origen, así que
+        # no vuelve a consumir la cantidad ya facturada de la orden agotada.
+        assert copia.sales_order_id is None
+        assert copia.delivery_note_id is None
+        assert (
+            database.session.execute(
+                database.select(DocumentRelation.id).filter_by(target_type="sales_invoice", target_id=copia_id)
+            )
+            .scalars()
+            .all()
+            == []
+        )
+        assert consumed_qty_for_source("sales_order", orden_id, orden_linea_id, "sales_invoice") == Decimal("1")
         assert (
             database.session.execute(database.select(GLEntry.id).filter_by(voucher_type="sales_invoice", voucher_id=copia_id))
             .scalars()
             .all()
             == []
         )
-        copia = database.session.get(SalesInvoice, copia_id)
-        assert copia is not None and copia.delivery_note_id is None
-        assert database.session.execute(database.select(DeliveryNote.id)).scalars().all() == []
+        assert (
+            database.session.execute(database.select(StockLedgerEntry.id).filter_by(company="cacao", item_code="ART01"))
+            .scalars()
+            .all()
+            == []
+        )
 
 
 def test_duplicado_de_factura_con_entrega_no_comparte_nota(entorno_contable_aislado):
@@ -512,7 +522,7 @@ def test_duplicado_documento_no_positivo_3way_no_se_bloquea(entorno_contable_ais
 
 @pytest.mark.parametrize("relacion_ajena", [False, True])
 def test_duplicado_2way_con_orden_valida_se_permite(entorno_contable_aislado, relacion_ajena):
-    """2-way exige relación con la orden de la cabecera y conserva el vínculo."""
+    """2-way exige relación con la orden de la cabecera; la copia nace sin vínculos (#1618)."""
     app = entorno_contable_aislado.app
     sufijo = uuid4().hex[:6]
     with app.app_context():
@@ -633,14 +643,16 @@ def test_duplicado_2way_con_orden_valida_se_permite(entorno_contable_aislado, re
             assert copias == []
             return
         copia = copias[0]
-        assert copia.sales_order_id == orden_id
+        # #1618: la copia es un borrador independiente y no conserva la orden
+        # ni las relaciones de facturación del origen.
+        assert copia.sales_order_id is None
         assert (
             database.session.execute(
                 database.select(DocumentRelation.id).filter_by(
                     source_type="sales_order", target_type="sales_invoice", target_id=copia.id, status="active"
                 )
             ).scalar_one_or_none()
-            is not None
+            is None
         )
 
 
