@@ -90,3 +90,13 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #923 — revisados `4c76a138`, `b9d3d335`: evidencia append-only y transiciones auditadas; sonda PostgreSQL queda para CI por falta de entorno; `fix-confirmed` → `fixed`.
 - #1062 — revisado `6f953646`: reanudación con checkpoints por documento, sin duplicados y con huella de fuente; sin hallazgos, `fix-confirmed` → `fixed`.
 - #647 — revisado `6f984204`: ambos writers exigen balance exacto antes de cuantizar; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1199 — revisado `7f812435`: adaptador huérfano eliminado y pruebas migradas al contrato productivo; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1226 — revisado `e484cb2b`: entrega desde factura omite líneas de servicio y solo anuncia DN cuando existe; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1777 — rechazo: `b4c8e646` no es ancestro de HEAD y el GET sigue exigiendo `crear`; `fix-confirmed` → `needs-work`.
+- #1497 — rechazo: `71f071ed` no es ancestro de HEAD y el msgid del tipo de pago no está activo; `fix-confirmed` → `needs-work`.
+- #1485 — rechazo: `71f071ed` no es ancestro de HEAD y las cuatro traducciones de edición de vales no están activas; `fix-confirmed` → `needs-work`.
+- #1463 — rechazo: `424e8a62` no es ancestro de HEAD y falta la regresión de selector dependiente; `fix-confirmed` → `needs-work`.
+- #1420 — rechazo: `eb2f6f16` no es ancestro de HEAD y falta la regresión funcional de limpieza en pagos; `fix-confirmed` → `needs-work`.
+- #1390 — rechazo: `734af7e8` no es ancestro de HEAD y falta `tests/test_contable_default_dates_1390.py`; `fix-confirmed` → `needs-work`.
+- #1370 — rechazo: `87a760c0` no es ancestro de HEAD y falta la regresión de sonda falsy; `fix-confirmed` → `needs-work`.
+- #1041 — rechazo: `d2fcdf16` no es ancestro de HEAD y no están integrados el prorrateo de descuento ni su regresión; `fix-confirmed` → `needs-work`.
