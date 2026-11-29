@@ -89,3 +89,67 @@ def test_orden_con_flujo_completado_no_cuenta_como_abierta(entorno_contable_aisl
         payload = get_purchases_data("cacao", "NIO", None, None)
 
     assert payload["kpis"]["open_orders"]["value"] == 1
+
+
+def _crear_orden_con_cantidades(
+    entorno,
+    cantidad: str,
+    *,
+    recibida: str,
+    facturada: str,
+) -> str:
+    """Crea una orden con los acumulados operativos de sus líneas."""
+    with entorno.app.app_context():
+        orden = PurchaseOrder(company="cacao", posting_date=date(2026, 5, 15), docstatus=1, status="open")
+        database.session.add(orden)
+        database.session.flush()
+        database.session.add(
+            PurchaseOrderItem(
+                purchase_order_id=orden.id,
+                item_code="ART01",
+                item_name="Articulo Comercial",
+                qty=Decimal(cantidad),
+                uom="UND",
+                qty_in_base_uom=Decimal(cantidad),
+                rate=Decimal("10"),
+                amount=Decimal(cantidad) * Decimal("10"),
+                received_qty=Decimal(recibida),
+                billed_qty=Decimal(facturada),
+            )
+        )
+        database.session.commit()
+        return orden.id
+
+
+def test_orden_recibida_y_facturada_por_linea_no_cuenta_como_abierta(entorno_contable_aislado):
+    """El estado operativo por línea cierra la orden aunque falte la relación."""
+    entorno = entorno_contable_aislado
+    _crear_orden_con_cantidades(entorno, "10", recibida="10", facturada="10")
+    _crear_orden_con_cantidades(entorno, "5", recibida="0", facturada="0")
+
+    with entorno.app.app_context():
+        payload = get_purchases_data("cacao", "NIO", None, None)
+
+    assert payload["kpis"]["open_orders"]["value"] == 1
+
+
+def test_orden_recibida_sin_facturar_sigue_abierta(entorno_contable_aislado):
+    """Recibir todo no cierra la orden si aún falta facturar."""
+    entorno = entorno_contable_aislado
+    _crear_orden_con_cantidades(entorno, "10", recibida="10", facturada="0")
+
+    with entorno.app.app_context():
+        payload = get_purchases_data("cacao", "NIO", None, None)
+
+    assert payload["kpis"]["open_orders"]["value"] == 1
+
+
+def test_orden_con_recepcion_parcial_sigue_abierta(entorno_contable_aislado):
+    """Una recepción parcial mantiene la orden en el KPI de abiertas."""
+    entorno = entorno_contable_aislado
+    _crear_orden_con_cantidades(entorno, "10", recibida="4", facturada="10")
+
+    with entorno.app.app_context():
+        payload = get_purchases_data("cacao", "NIO", None, None)
+
+    assert payload["kpis"]["open_orders"]["value"] == 1
