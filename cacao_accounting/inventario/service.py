@@ -19,6 +19,8 @@ from cacao_accounting.database import (
     Batch,
     CostCenter,
     Entity,
+    ImportLandedCost,
+    ImportLandedCostItem,
     Item,
     ItemAccount,
     ItemUOMConversion,
@@ -1289,6 +1291,7 @@ def _item_has_records(item_code: str) -> bool:
         (SupplierQuotationItem, SupplierQuotation, "supplier_quotation_id"),
         (SalesRequestItem, SalesRequest, "sales_request_id"),
         (SalesQuotationItem, SalesQuotation, "sales_quotation_id"),
+        (ImportLandedCostItem, ImportLandedCost, "import_landed_cost_id"),
     )
     for line_model, document_model, foreign_key in document_lines:
         line_table = line_model.__table__

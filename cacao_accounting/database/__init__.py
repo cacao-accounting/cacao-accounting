@@ -6027,6 +6027,7 @@ def _item_has_usage(connection, item_code: str) -> bool:
         SupplierQuotationItem.__table__,
         SalesRequestItem.__table__,
         SalesQuotationItem.__table__,
+        ImportLandedCostItem.__table__,
     )
     for table in usage_tables:
         if "item_code" not in table.c:
