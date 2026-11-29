@@ -78,3 +78,7 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1930 — revisado el contrato de impresión: `paper_size`/`orientation` llegan a `@page` y el CSS no puede sobrescribirlos; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1847 — revisado `7a8bab2f`: líneas con `qty_in_base_uom`, incluidas las de landed cost, bloquean el cambio de UOM base; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1680 — revisado `5efb94db`: guard de versión fail-closed y `StaleDataError` controlado en formularios editables; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1574 — revisado `8ffffcfb`: catálogo inglés cubre etiquetas del esquema de importación y la API las localiza sin romper alias; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1545 — revisado `3c512d20`: aplicaciones AR/AP usan tasas snapshot y asientan la diferencia realizada en GL vinculada al pago; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1423 — revisado `e55fecf4`: oferta cancelada no acredita cobertura de cierre de solicitud; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1395 — revisados `e89c3b70`, `d7e662ac`: cancelación de lotes solo se acepta en estado procesando, con regresión de estados; sin hallazgos, `fix-confirmed` → `fixed`.
