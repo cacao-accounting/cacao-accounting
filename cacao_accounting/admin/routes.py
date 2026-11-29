@@ -960,6 +960,7 @@ def lista_dimensiones():
     return render_template(
         "admin/dimension_values.html",
         dimension_types=dimension_types,
+        active_dimension_types=[dimension_type for dimension_type in dimension_types if dimension_type.is_active],
         values_by_type=values_by_type,
         companies=companies,
         titulo=_("Dimensiones Analíticas"),

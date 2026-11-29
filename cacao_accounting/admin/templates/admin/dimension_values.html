@@ -33,7 +33,7 @@
     <div class="col-md-4">
       <label class="form-label" for="dimension_type_id">{{ _("Tipo de dimensión") }}</label>
       <select class="form-select" id="dimension_type_id" name="dimension_type_id" required>
-        {% for dimension_type in dimension_types %}
+        {% for dimension_type in active_dimension_types %}
         <option value="{{ dimension_type.id }}">{{ dimension_type.name }}</option>
         {% endfor %}
       </select>
