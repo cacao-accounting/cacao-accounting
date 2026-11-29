@@ -20,3 +20,11 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #2398 — revisado `57451356`: la regresión compara la tupla completa de `DocumentRelation`, incluido `source_item_id`, tras el rechazo HTTP; sin hallazgos, `fix-confirmed` → `fixed`.
 - #2395 — revisados `65d96c59`, `7f842cfc`: escenarios por compañía y captura de escrituras de `exchange_rate` sin borrados globales; sin hallazgos, `fix-confirmed` → `fixed`.
 - #2392 — revisado `e816a83` sobre `31433bef`: recorte recalcula saldos y prorratea descuento/FX, con posting y conciliación AR/AP–GL reales; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2391 — revisado `5f5646e5`: relaciones usadas en reconstrucción exigen `created` previo al corte y conservan revertidas/canceladas después; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2384 — revisado `0465d4b8`: cuenta puente de landed cost debe existir, pertenecer a la compañía, estar activa/habilitada y ser hoja antes de persistir evidencia; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2383 — revisado `72d8cca0`: el árbol separa profundidad de ciclo y no propaga ciclo a ramas truncadas; siete escenarios cubiertos; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1955 — revisado `322f0455`: Kardex y bancos usan solo períodos completos y rechazan fechas manuales por URL con 400; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1837 — revisado `9a169812`: GL sin libro ni tercero entra a la matriz con claves vacías y `coalesce` de moneda; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1830 — revisado `fdbf53b5`: saldo histórico de vales usa entrega efectiva y fecha de liquidación/cancelación, no estado actual; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1812 — revisado `f779133b`: DN hija queda bloqueada por relación `invoice_delivery_note` mientras la factura esté activa y la cancelación arrastra solo su DN marcada; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1748 — revisado `f607f94f`: bandeja paginada con cachés por petición y consultas agrupadas; observación no bloqueante sobre paginación previa al filtro fino; `fix-confirmed` → `fixed`.
