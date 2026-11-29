@@ -88,3 +88,5 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1059 — revisado `2e539ff8`: importación de OC calcula y persiste impuestos con plantilla fiscal canónica; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1042 — revisado `92761814`: escape de balance por moneda usa marca interna, no texto del memo; sin hallazgos, `fix-confirmed` → `fixed`.
 - #923 — revisados `4c76a138`, `b9d3d335`: evidencia append-only y transiciones auditadas; sonda PostgreSQL queda para CI por falta de entorno; `fix-confirmed` → `fixed`.
+- #1062 — revisado `6f953646`: reanudación con checkpoints por documento, sin duplicados y con huella de fuente; sin hallazgos, `fix-confirmed` → `fixed`.
+- #647 — revisado `6f984204`: ambos writers exigen balance exacto antes de cuantizar; sin hallazgos, `fix-confirmed` → `fixed`.
