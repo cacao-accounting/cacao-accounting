@@ -76,15 +76,22 @@
             <td>{{ row.account_type or row.classification or "—" }}</td>
             <td>
               <input type="hidden" name="account_ids" value="{{ row.id }}">
+              {% if row.mappable %}
               <select class="form-select form-select-sm" name="section_{{ row.id }}" aria-label="{{ _('Sección de') }} {{ row.code }}">
                 <option value="" {% if row.section is none %}selected{% endif %}>{{ _("Sin clasificar") }}{% if row.suggestion %} ({{ _("sugerido") }}: {{ section_labels.get(row.suggestion, row.suggestion) }}){% endif %}</option>
                 {% for section in valid_sections %}
                 <option value="{{ section }}" {% if row.section == section %}selected{% endif %}>{{ section_labels.get(section, section) }}</option>
                 {% endfor %}
               </select>
+              {% else %}
+              <input type="hidden" name="section_{{ row.id }}" value="">
+              <span class="text-muted small">{{ _("Utilidad neta (cuenta de resultado)") }}</span>
+              {% endif %}
             </td>
             <td class="text-center">
-              {% if row.section %}
+              {% if not row.mappable %}
+              <span class="badge bg-light text-dark">{{ _("Resultado") }}</span>
+              {% elif row.section %}
               <span class="badge bg-primary">{{ _("Configurada") }}</span>
               {% elif row.has_movement %}
               <span class="badge bg-danger text-white">{{ _("Requerida") }}</span>
