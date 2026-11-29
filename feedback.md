@@ -54,3 +54,8 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1413 — revisado `e33fd4bc`: validación de lote considera la fecha de posting y rechaza entradas posteriores; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1403 — revisado `22e9ed39`: conciliación rechaza diferencias de cambio negativas con 409 antes de aplicar; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1397 — revisado `bbc5dad0`: validación de importación de asiento incluye líneas existentes del formulario; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1396 — revisado `5303db63`: lector ODS expande filas repetidas y regresión con ODS real; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1389 — revisado `c7cbe1b9`: inserción de líneas importadas bloquea reentrancia y deshabilita el botón; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1383 — revisados `acafcce7`, `a5b2c10f`: importación de terceros conserva el grupo activo compatible por nombre exacto; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1382 — revisado `bc1ad5f6`: tasa cero numérica se rechaza en ambos adaptadores sin caer a la tasa histórica; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1381 — revisado `903cdf8b`: importación de entradas exige pronóstico en borrador también al persistir; sin hallazgos, `fix-confirmed` → `fixed`.
