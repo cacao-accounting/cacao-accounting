@@ -91,6 +91,7 @@ class _ODSContentParser(ContentHandler):
             self.row_depth = depth
             self.row_repeat = _repeat(attributes, "number-rows-repeated")
         elif name in (CELL, COVERED_CELL) and self._is_direct_cell():
+            # Cada celda cubierta ocupa una columna lógica y debe conservarse vacía.
             self._start_cell(name, attributes, depth)
         elif self.cell_depth and not self.cell_uses_attribute:
             self._start_text_element(name, attributes, depth)
