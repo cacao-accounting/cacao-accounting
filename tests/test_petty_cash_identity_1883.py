@@ -22,6 +22,7 @@ from cacao_accounting.database import (
     PettyCashExpense,
     PettyCashVoucher,
     User,
+    UserCompanyAccess,
     database,
 )
 
@@ -91,6 +92,9 @@ def multiempresa():
             [
                 Book(code="CACAO", name="Libro Cacao", entity="cacao", currency="NIO", status="activo", is_primary=True),
                 Book(code="DELTA", name="Libro Delta", entity="delta", currency="USD", status="activo", is_primary=True),
+                # #2303: en Cloud el administrador solo lee las compañías de su UCA.
+                UserCompanyAccess(user_id=user_id, company_code="cacao"),
+                UserCompanyAccess(user_id=user_id, company_code="delta"),
             ]
         )
         database.session.flush()
