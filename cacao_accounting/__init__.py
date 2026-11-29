@@ -243,6 +243,9 @@ def actualiza_variables_globales_jinja(app: Flask | None = None) -> None:
 
             app.jinja_env.globals.update(document_authorship=document_authorship)
             app.jinja_env.globals.update(transaction_form_i18n=_transaction_form_i18n_labels)
+            from cacao_accounting.timezone_context import effective_timezone
+
+            app.jinja_env.globals.update(cacao_timezone=effective_timezone)
 
             def get_balance_confirmations_history(party_id: str, party_type: str, company: str | None = None):
                 from cacao_accounting.company_context import authorized_company_codes
