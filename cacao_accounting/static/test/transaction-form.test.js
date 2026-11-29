@@ -320,8 +320,26 @@ describe('transaction-form', function () {
     });
     component.init();
 
+    assert.strictEqual(component.preferences.columns.some((column) => column.field === 'warehouse'), false);
     assert.strictEqual(component.visibleColumns.some((column) => column.field === 'warehouse'), false);
     assert.strictEqual(component.header.warehouse, '');
+  });
+
+  it('keeps the configured line warehouse column when enabled', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'sales.sales_order',
+      showLineWarehouse: true,
+      columns: [{ field: 'warehouse', label: 'Almacén', visible: true, width: 2 }],
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+
+    const warehouse = component.preferences.columns.find((column) => column.field === 'warehouse');
+    assert.ok(warehouse);
+    assert.strictEqual(warehouse.visible, true);
+    assert.strictEqual(component.visibleColumns.some((column) => column.field === 'warehouse'), true);
   });
 
   it('keeps lot and serial inputs in the detail modal instead of the inline grid', function () {
