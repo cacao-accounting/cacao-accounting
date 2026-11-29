@@ -63,6 +63,7 @@ from cacao_accounting.tax_rule_service import (
 )
 
 from cacao_accounting.i18n import _
+from cacao_accounting.party_control_accounts import validate_party_control_account
 
 try:  # pragma: no cover - fallback defensivo para contextos sin Flask-Babel.
     from flask_babel import gettext as _fallback_gettext
@@ -2050,18 +2051,22 @@ def _item_account_for_line(line: Any, company: str, account_type: str) -> str | 
 
 def _party_account_id(party_id: str | None, company: str, *, receivable: bool) -> str | None:
     """Resolve a third-party control account."""
+    account_id = None
     if party_id:
         mapping = (
             database.session.execute(select(PartyAccount).filter_by(party_id=party_id, company=company)).scalars().first()
         )
         if mapping is not None:
             account_id = mapping.receivable_account_id if receivable else mapping.payable_account_id
-            if account_id:
-                return account_id
     defaults = _company_defaults(company)
-    if defaults is None:
-        return None
-    return defaults.default_receivable if receivable else defaults.default_payable
+    if not account_id and defaults is not None:
+        account_id = defaults.default_receivable if receivable else defaults.default_payable
+    expected_type = "receivable" if receivable else "payable"
+    try:
+        account = validate_party_control_account(company, account_id, expected_type)
+    except ValueError as exc:
+        raise CalculationContextBuilderError(str(exc)) from exc
+    return account.id if account is not None else None
 
 
 def _company_defaults(company: str) -> CompanyDefaultAccount | None:

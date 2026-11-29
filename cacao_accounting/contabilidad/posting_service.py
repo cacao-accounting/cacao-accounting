@@ -85,6 +85,7 @@ from cacao_accounting.tax_pricing_service import TaxCalculationResult, calculate
 
 
 from cacao_accounting.i18n import _
+from cacao_accounting.party_control_accounts import validate_party_control_account
 
 JOURNAL_TRANSACTION_TYPE = "journal_entry"
 
@@ -438,18 +439,22 @@ def _company_defaults(company: str) -> CompanyDefaultAccount | None:
 
 
 def _resolve_party_account_id(party_id: str | None, company: str, receivable: bool) -> str | None:
+    account_id = None
     if party_id:
         mapping = (
             database.session.execute(select(PartyAccount).filter_by(party_id=party_id, company=company)).scalars().first()
         )
         if mapping:
             account_id = mapping.receivable_account_id if receivable else mapping.payable_account_id
-            if account_id:
-                return account_id
     defaults = _company_defaults(company)
-    if not defaults:
-        return None
-    return defaults.default_receivable if receivable else defaults.default_payable
+    if not account_id and defaults:
+        account_id = defaults.default_receivable if receivable else defaults.default_payable
+    expected_type = "receivable" if receivable else "payable"
+    try:
+        account = validate_party_control_account(company, account_id, expected_type)
+    except ValueError as exc:
+        raise PostingError(str(exc)) from exc
+    return account.id if account is not None else None
 
 
 def _resolve_item_account_id(item_code: str | None, company: str, account_type: str) -> str | None:
