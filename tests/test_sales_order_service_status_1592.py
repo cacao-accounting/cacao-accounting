@@ -207,13 +207,21 @@ def test_orden_con_inventario_sigue_pendiente_de_entrega(venta_servicio):
     assert _estado(venta_servicio, orden_id).code == "pending_delivery"
 
 
-def test_orden_mixta_no_cuenta_el_servicio_en_la_entrega(venta_servicio):
-    """Entregado el inventario y facturado el servicio, la orden queda completa."""
+def test_orden_mixta_inventario_entregado_servicio_facturado_pendiente_facturar_stock(venta_servicio):
+    """Inventario entregado y servicio facturado: falta facturar inventario."""
     orden_id, lineas = _crear_orden(venta_servicio, [("ART01", "5"), (SERVICIO, "5")])
     _entregar(venta_servicio, orden_id, lineas["ART01"], "ART01", "5")
     _facturar(venta_servicio, orden_id, lineas[SERVICIO], SERVICIO, "5")
 
-    assert _estado(venta_servicio, orden_id).code == "completed"
+    assert _estado(venta_servicio, orden_id).code == "partially_billed"
+
+
+def test_orden_mixta_stock_completo_servicio_pendiente_facturar(venta_servicio):
+    """#1592 QA: stock completo pero servicio sin factura no debe completarse."""
+    orden_id, lineas = _crear_orden(venta_servicio, [("ART01", "5"), (SERVICIO, "5")])
+    _entregar(venta_servicio, orden_id, lineas["ART01"], "ART01", "5")
+
+    assert _estado(venta_servicio, orden_id).code == "pending_billing"
 
 
 def test_orden_mixta_con_inventario_parcial_sigue_parcial(venta_servicio):
