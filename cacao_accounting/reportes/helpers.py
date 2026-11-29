@@ -204,6 +204,7 @@ _COLUMN_LABELS = {
     "outstanding_amount": "Saldo pendiente",
     "days": "Días",
     "bucket": "Tramo",
+    "total": "Total general",
     "remarks": "Observaciones",
 }
 _MONEY_COLUMNS = {
@@ -233,6 +234,7 @@ _MONEY_COLUMNS = {
     "withheld_amount",
     "paid_amount",
     "outstanding_amount",
+    "total",
     "value_change",
     "stock_value",
     "remaining_stock_value",
