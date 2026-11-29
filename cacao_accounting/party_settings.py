@@ -25,6 +25,7 @@ from cacao_accounting.database import (
 
 
 from cacao_accounting.i18n import _
+from cacao_accounting.party_control_accounts import validate_party_control_account
 
 
 def _request_values(form: Mapping[str, Any], key: str) -> list[str]:
@@ -455,16 +456,8 @@ def _delete_removed_company_settings(party_id: str, role: str, submitted_compani
 
 
 def _validate_account(company: str, account_id: str | None, expected_type: str) -> None:
-    if not account_id:
-        return
-    account = _account_for_company(company, account_id)
-    if account is None:
-        raise ValueError(_("La cuenta seleccionada no pertenece a la compañía."))
-    account_type = (account.account_type or "").strip().lower()
-    if account_type and account_type != expected_type:
-        raise ValueError(
-            _("La cuenta %(account)s debe ser de tipo %(type)s.") % {"account": account.code, "type": expected_type}
-        )
+    """Validate the configured AR/AP account with the posting contract."""
+    validate_party_control_account(company, account_id, expected_type)
 
 
 def _validate_tax_template(company: str, tax_template_id: str | None, role: str) -> None:
