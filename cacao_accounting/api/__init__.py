@@ -28,6 +28,7 @@ from cacao_accounting.attachment_service import (
     list_attachments,
     log_attachment_access_denied,
     log_attachment_downloaded,
+    reconcile_pending_attachment_cleanups,
     update_attachment_metadata,
     upload_attachment,
     upload_item_image,
@@ -965,10 +966,10 @@ def api_search_select():
         return jsonify({"error": _("No se encuentra autorizado para consultar este catálogo.")}), 403
     try:
         payload = _search_select_payload(doctype, query, filters, raw_limit, company_scope)
-    except ValueError as exc:
-        if not isinstance(exc, SearchSelectError):
-            return jsonify({"error": _("Parametro inválido."), "message": str(exc)}), 400
+    except SearchSelectError as exc:
         return jsonify({"error": _(str(exc)), "message": _(str(exc))}), exc.status_code
+    except ValueError as exc:
+        return jsonify({"error": _("Parametro inválido."), "message": str(exc)}), 400
     return jsonify(payload)
 
 
@@ -1270,6 +1271,19 @@ def api_list_attachments(reference_type: str, reference_id: str):
     _require_attachment_reference_access(reference_type, reference_id)
     attachments = list_attachments(reference_type, reference_id)
     return jsonify(attachments)
+
+
+@api.route("/api/attachments/cleanups/reconcile", methods=["POST"])
+@login_required
+def api_reconcile_attachment_cleanups():
+    """Reintenta limpiezas físicas pendientes; operación exclusiva de administradores."""
+    if getattr(current_user, "classification", None) != "admin":
+        abort(403)
+    try:
+        result = reconcile_pending_attachment_cleanups(actor_id=str(current_user.id), limit=200)
+    except AttachmentError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify(result)
 
 
 @api.route("/attachments/download/<file_id>", methods=["GET"])
