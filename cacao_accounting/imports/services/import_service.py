@@ -235,7 +235,6 @@ class ImportService:
                 ImportBatch.import_status.in_(allowed_statuses),
                 ImportBatch.success_rows == 0,
                 ImportBatch.processed_rows == 0,
-                ImportBatch.started_at.is_(None),
             )
             .values(import_status=4, started_at=_utc_now_naive())
         )
