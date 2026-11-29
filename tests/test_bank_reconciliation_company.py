@@ -9,18 +9,70 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from cacao_accounting.database import (
     Bank,
     BankAccount,
     BankTransaction,
+    Book,
     PaymentEntry,
     Reconciliation,
     ReconciliationItem,
+    User,
+    UserCompanyAccess,
     database,
 )
 
 
-def test_panel_muestra_selector_con_multiples_companias(app, reference_users, authenticated_client):
+@pytest.fixture
+def admin_con_dos_companias(app, reference_users):
+    """Autoriza al admin de pruebas una segunda compañía operativa y limpia al final.
+
+    #2303: en Cloud el administrador solo lee las compañías de su UCA y el panel
+    de conciliación oferta únicamente compañías con libro contable configurado.
+    """
+    del reference_users
+    book_code = "ALPHA-RECONCILIATION"
+    with app.app_context():
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        admin_id = str(admin.id)
+        existing = database.session.execute(
+            database.select(UserCompanyAccess).filter_by(user_id=admin_id, company_code="alpha")
+        ).scalar_one_or_none()
+        added_access = existing is None
+        if added_access:
+            database.session.add(UserCompanyAccess(user_id=admin_id, company_code="alpha"))
+        added_book = database.session.execute(database.select(Book).filter_by(code=book_code)).scalar_one_or_none() is None
+        if added_book:
+            database.session.add(
+                Book(
+                    code=book_code,
+                    name="Libro Alpha",
+                    entity="alpha",
+                    currency="USD",
+                    status="activo",
+                    is_primary=True,
+                )
+            )
+        database.session.commit()
+
+    yield
+
+    with app.app_context():
+        if added_access:
+            database.session.execute(
+                database.delete(UserCompanyAccess).where(
+                    UserCompanyAccess.user_id == admin_id,
+                    UserCompanyAccess.company_code == "alpha",
+                )
+            )
+        if added_book:
+            database.session.execute(database.delete(Book).where(Book.code == book_code))
+        database.session.commit()
+
+
+def test_panel_muestra_selector_con_multiples_companias(app, reference_users, admin_con_dos_companias, authenticated_client):
     """Con más de una compañía el panel presenta el selector y oculta el POST."""
     del reference_users
     response = authenticated_client("admin").get("/cash_management/bank-reconciliation")
@@ -132,7 +184,9 @@ def test_flujo_completo_selecciona_compania_y_aplica_conciliacion(app, entorno_c
             database.session.commit()
 
 
-def test_panel_de_cuenta_presenta_la_compania_de_la_cuenta(app, entorno_contable, authenticated_client):
+def test_panel_de_cuenta_presenta_la_compania_de_la_cuenta(
+    app, entorno_contable, admin_con_dos_companias, authenticated_client
+):
     """La ruta por cuenta pasa las compañías y no rompe la plantilla compartida."""
     del entorno_contable
     sufijo = uuid4().hex[:6]
