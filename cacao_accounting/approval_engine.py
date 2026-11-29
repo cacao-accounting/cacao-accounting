@@ -612,8 +612,9 @@ class ApprovalEngine:
 
     @staticmethod
     def ensure_document_editable(document: Any) -> None:
-        """Prevent edits while an approval or cancellation request is pending."""
+        """Bloquea el documento y rechaza ediciones con aprobación pendiente."""
         doctype = ApprovalEngine._resolve_doctype(document)
+        ApprovalEngine._lock_document(document)
         pending = database.session.execute(
             select(ApprovalRequest.id).where(
                 ApprovalRequest.document_id == document.id,
@@ -864,13 +865,20 @@ class ApprovalEngine:
 
     @staticmethod
     def _lock_document(document: Any) -> None:
-        """Serialize request creation on the existing document in PostgreSQL."""
+        """Serializa aprobación y edición, y refresca el documento bajo lock."""
+        from cacao_accounting.document_flow import lock_document_flow_document
+
+        doctype = ApprovalEngine._resolve_doctype(document)
+        lock_document_flow_document(doctype, str(document.id))
         model = type(document)
-        database.session.execute(select(model).where(model.id == document.id).with_for_update())
+        database.session.execute(
+            select(model).where(model.id == document.id).with_for_update().execution_options(populate_existing=True)
+        ).scalar_one_or_none()
 
     @classmethod
     def request_approval(cls, document: Any, *, actor: Any = None) -> ApprovalRequest | None:
         """Crea una solicitud de aprobación para el documento si no existe."""
+        cls._lock_document(document)
         company_id = (
             getattr(document, "company", None) or getattr(document, "company_id", None) or getattr(document, "entity", None)
         )
@@ -881,7 +889,6 @@ class ApprovalEngine:
         validate_approval_submit_doctype(doctype)
         amount = cls.get_document_amount(document)
 
-        cls._lock_document(document)
         req = database.session.execute(
             select(ApprovalRequest)
             .filter_by(document_type=doctype, document_id=document.id)
@@ -924,24 +931,23 @@ class ApprovalEngine:
         cls, document: Any, *, reason: str | None = None, cancellation_date: Any = None, actor: Any = None
     ) -> ApprovalRequest | None:
         """Crea una solicitud de cancelación para el documento si no existe."""
-        company_id = (
-            getattr(document, "company", None) or getattr(document, "company_id", None) or getattr(document, "entity", None)
-        )
-        if not company_id or not cls.is_enabled(company_id):
-            return None
-
         base_doctype = cls._resolve_doctype(document)
         doctype = f"cancel_{base_doctype}"
         if base_doctype in _POSTED_CANCEL_DOCTYPES or base_doctype == "journal_entry":
             if not (reason or "").strip():
                 raise ValueError(_("Debe indicar el motivo de la anulación."))
-        amount = cls.get_document_amount(document)
 
         if base_doctype == "stock_entry":
             from cacao_accounting.default_scope import lock_default_scope
 
             lock_default_scope("stock_entry_duplicate", document.id)
         cls._lock_document(document)
+        company_id = (
+            getattr(document, "company", None) or getattr(document, "company_id", None) or getattr(document, "entity", None)
+        )
+        if not company_id or not cls.is_enabled(company_id):
+            return None
+        amount = cls.get_document_amount(document)
         req = database.session.execute(
             select(ApprovalRequest)
             .filter_by(document_type=doctype, document_id=document.id)
