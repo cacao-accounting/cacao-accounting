@@ -28672,3 +28672,39 @@ msgstr "Exchange revaluation"
 
 msgid "project_capitalization"
 msgstr "Project capitalization"
+
+msgid "Conciliaci?n de pagos"
+msgstr "Payment Reconciliation"
+
+msgid "Descuento %"
+msgstr "Discount %"
+
+msgid "Diferencia de cambio"
+msgstr "Exchange Difference"
+
+msgid "Documento de referencia"
+msgstr "Reference Document"
+
+msgid "Fecha requerida"
+msgstr "Required Date"
+
+msgid "ID del pago"
+msgstr "Payment ID"
+
+msgid "L?nea de referencia"
+msgstr "Reference Line"
+
+msgid "Precio estimado"
+msgstr "Estimated Price"
+
+msgid "Recibo de compra"
+msgstr "Purchase Receipt"
+
+msgid "Tipo de cambio de referencia"
+msgstr "Reference Exchange Rate"
+
+msgid "Pedido de venta"
+msgstr "Sales Order Request"
+
+msgid "El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."
+msgstr "The document was modified by another user. Reload the page and try again."
