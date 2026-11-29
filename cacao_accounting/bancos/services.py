@@ -940,6 +940,45 @@ def create_petty_cash_voucher(
     return voucher
 
 
+def update_petty_cash_voucher(
+    voucher: PettyCashVoucher,
+    *,
+    company: str,
+    petty_cash_id: str,
+    posted_date,
+    delivered_to: str | None,
+    concept: str,
+    amount: Decimal,
+    cost_center_code: str | None = None,
+    unit_code: str | None = None,
+    project_code: str | None = None,
+    comments: str | None = None,
+) -> PettyCashVoucher:
+    """Actualiza un vale en borrador sin cambiar compañía ni numeración."""
+    if (voucher.voucher_status or "borrador") != "borrador":
+        raise ValueError(_("Solo se pueden editar vales en estado borrador."))
+    if company != voucher.company:
+        raise ValueError(_("No se puede cambiar la compañía del vale."))
+    fund = _validate_petty_cash_fund(petty_cash_id, company)
+    if not concept.strip():
+        raise ValueError(_("El concepto del vale es obligatorio."))
+    if amount is None or amount <= 0:
+        raise ValueError(_("El importe del vale debe ser mayor a cero."))
+    _validate_petty_cash_dimensions(company, cost_center_code, unit_code, project_code)
+    voucher.petty_cash_id = petty_cash_id
+    voucher.posting_date = posted_date
+    voucher.delivered_to = delivered_to or None
+    voucher.concept = concept.strip()
+    voucher.amount = amount
+    voucher.cost_center_code = cost_center_code or None
+    voucher.unit_code = unit_code or None
+    voucher.project_code = project_code or None
+    voucher.comments = comments or None
+    voucher.transaction_currency = fund.currency or _company_currency(company)
+    database.session.commit()
+    return voucher
+
+
 _PETTY_CASH_VOUCHER_STATUS_FLOW = {
     "borrador": {"entregado", "cancelado"},
     "entregado": {"liquidado", "cancelado"},

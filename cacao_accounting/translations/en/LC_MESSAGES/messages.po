@@ -28681,3 +28681,12 @@ msgstr "Automatic reconciliation pending approval by matching rule '{0}' against
 
 msgid "La cotización debe pertenecer al mismo proveedor del documento origen."
 msgstr "The quotation must belong to the same supplier as the source document."
+
+msgid "Solo se pueden editar vales en estado borrador."
+msgstr "Only vouchers in draft status can be edited."
+
+msgid "No se puede cambiar la compañía del vale."
+msgstr "The voucher company cannot be changed."
+
+msgid "Vale de caja chica actualizado."
+msgstr "Petty cash voucher updated."
