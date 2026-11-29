@@ -131,7 +131,7 @@ def _accumulate_exact_candidate(
     return True
 
 
-def auto_reconcile_bank_transaction(bank_transaction_id: str) -> BankAutoReconciliationResult:
+def auto_reconcile_bank_transaction(bank_transaction_id: str, *, actor_id: str | None = None) -> BankAutoReconciliationResult:
     """Intenta conciliar automaticamente una transaccion contra un unico candidato exacto.
 
     Busca las reglas de matching activas con ``auto_reconcile`` habilitado para la
@@ -259,6 +259,7 @@ def auto_reconcile_bank_transaction(bank_transaction_id: str) -> BankAutoReconci
         company=company,
         candidate=candidate,
         best_rule=best_rule,
+        actor_id=actor_id,
     )
 
 
@@ -269,6 +270,7 @@ def _apply_auto_reconciliation(
     company: str,
     candidate: BankCandidate,
     best_rule: BankMatchingRule | None,
+    actor_id: str | None = None,
 ) -> BankAutoReconciliationResult:
     """Aplica la conciliación o reporta la revisión pendiente sin marcarla."""
     transaction_amount = _bank_amount(transaction)
@@ -285,7 +287,8 @@ def _apply_auto_reconciliation(
                     allocated_amount=allocated,
                 )
             ],
-        )
+        ),
+        actor_id=actor_id,
     )
     from cacao_accounting.database import ApprovalRequest
 

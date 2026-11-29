@@ -121,8 +121,14 @@ def test_resultado_pendiente_identifica_solicitud_y_no_marca_conciliado(pending_
         status="Pending Approval",
     )
     eventos: list[tuple[str, str]] = []
+    actores: list[str | None] = []
     monkeypatch.setattr(statement_service, "find_bank_reconciliation_candidates", lambda *_a, **_k: [_candidato()])
-    monkeypatch.setattr(statement_service, "reconcile_bank_items", lambda _request: approval)
+
+    def reconcile_with_actor(_request, *, actor_id=None):
+        actores.append(actor_id)
+        return approval
+
+    monkeypatch.setattr(statement_service, "reconcile_bank_items", reconcile_with_actor)
     monkeypatch.setattr(
         statement_service,
         "log_task_event",
@@ -130,7 +136,7 @@ def test_resultado_pendiente_identifica_solicitud_y_no_marca_conciliado(pending_
     )
 
     with pending_review_app.app_context():
-        result = statement_service.auto_reconcile_bank_transaction(transaction_id)
+        result = statement_service.auto_reconcile_bank_transaction(transaction_id, actor_id="actor-1503")
         transaction = database.session.get(BankTransaction, transaction_id)
         reconciliations = database.session.query(Reconciliation).count()
         items = database.session.query(ReconciliationItem).count()
@@ -145,5 +151,6 @@ def test_resultado_pendiente_identifica_solicitud_y_no_marca_conciliado(pending_
     assert reconciliations == 0
     assert items == 0
     assert eventos[0][0] == "pending_approval"
+    assert actores == ["actor-1503"]
     assert "pendiente de aprobación" in eventos[0][1]
     assert "aplicada" not in eventos[0][1]

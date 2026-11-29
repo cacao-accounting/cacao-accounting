@@ -130,7 +130,7 @@ def test_candidatos_exactos_de_reglas_distintas_no_se_autoconcilian(isolated_app
     monkeypatch.setattr(
         statement_service,
         "reconcile_bank_items",
-        lambda request: conciliaciones.append(request) or SimpleNamespace(id="rec-1"),
+        lambda request, **_kwargs: conciliaciones.append(request) or SimpleNamespace(id="rec-1"),
     )
 
     with isolated_app.app_context():
@@ -165,7 +165,7 @@ def test_regla_reportada_es_la_del_candidato_con_mayor_score(isolated_app, monke
     monkeypatch.setattr(
         statement_service,
         "reconcile_bank_items",
-        lambda request: conciliaciones.append(request) or SimpleNamespace(id="rec-1"),
+        lambda request, **_kwargs: conciliaciones.append(request) or SimpleNamespace(id="rec-1"),
     )
     monkeypatch.setattr(
         statement_service,
@@ -194,7 +194,7 @@ def test_mismo_candidato_en_dos_reglas_si_se_autoconcilia(isolated_app, monkeypa
     monkeypatch.setattr(
         statement_service,
         "reconcile_bank_items",
-        lambda request: conciliaciones.append(request) or SimpleNamespace(id="rec-1"),
+        lambda request, **_kwargs: conciliaciones.append(request) or SimpleNamespace(id="rec-1"),
     )
 
     with isolated_app.app_context():
