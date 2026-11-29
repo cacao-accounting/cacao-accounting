@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 
+from cacao_accounting.contabilidad.journal_service import create_journal_draft, submit_journal
 from cacao_accounting.contabilidad.budget_report_service import BudgetReportService
 from cacao_accounting.database import (
     Accounts,
@@ -135,6 +136,94 @@ def test_presupuesto_aprobado_expone_estructura_y_cifras(presupuestos):
     assert reporte.rows
     assert any(row.values["account_code"] == "5201" for row in reporte.rows)
     assert reporte.totals["budget"] == Decimal("1200.0000")
+
+
+def test_rango_de_cuentas_filtra_presupuesto_en_servicio_y_ruta(presupuestos):
+    """The selected account range constrains budget and actual rows before report totals."""
+    app = presupuestos["app"]
+    with app.app_context():
+        source_line = database.session.execute(
+            database.select(BudgetLine).filter_by(budget_id=presupuestos["aprobado"])
+        ).scalar_one()
+        source_line.amount = Decimal("50")
+        sales_account = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="4101")).scalar_one()
+        database.session.add(
+            BudgetLine(
+                budget_id=presupuestos["aprobado"],
+                account_id=sales_account.id,
+                cost_center_id=source_line.cost_center_id,
+                period_id=source_line.period_id,
+                amount=Decimal("100"),
+                description="Cuenta dentro del rango",
+            )
+        )
+        database.session.commit()
+        user_id = database.session.execute(database.select(User.id).filter_by(user="admin")).scalar_one()
+        cost_center_code = database.session.execute(
+            database.select(CostCenter.code).filter_by(id=source_line.cost_center_id)
+        ).scalar_one()
+
+        def _post_journal(lines: list[dict[str, str]]) -> None:
+            journal = create_journal_draft(
+                {
+                    "company": "cacao",
+                    "posting_date": "2026-05-15",
+                    "books": ["DEFAULT_BOOK"],
+                    "transaction_currency": "NIO",
+                    "base_currency": "NIO",
+                    "exchange_rate": "1",
+                    "lines": lines,
+                },
+                user_id=str(user_id),
+                assign_identifier=False,
+            )
+            submit_journal(journal.id, user_id=str(user_id))
+
+        _post_journal(
+            [
+                {"order": 1, "account": "1101", "debit": "100", "credit": ""},
+                {
+                    "order": 2,
+                    "account": "4101",
+                    "debit": "",
+                    "credit": "100",
+                    "cost_center": cost_center_code,
+                },
+            ]
+        )
+        _post_journal(
+            [
+                {
+                    "order": 1,
+                    "account": "5201",
+                    "debit": "50",
+                    "credit": "",
+                    "cost_center": cost_center_code,
+                },
+                {"order": 2, "account": "1101", "debit": "", "credit": "50"},
+            ]
+        )
+
+        filters = {
+            **_filtros(presupuestos["aprobado"], presupuestos),
+            "account_from": "4101",
+            "account_to": "4101",
+        }
+        reporte = BudgetReportService().get_real_vs_budget_report(filters)
+
+    assert [row.values["account_code"] for row in reporte.rows] == ["4101"]
+    assert reporte.totals["budget"] == Decimal("100.0000")
+    assert reporte.totals["actual"] == Decimal("100.0000")
+
+    response = _cliente(app).get(
+        "/accounting/presupuestos/report/real-vs-budget",
+        query_string={"company": "cacao", **filters},
+    )
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "4101" in html
+    assert "1,200.00" not in html
+    assert "50.00" not in html
 
 
 def test_reporte_http_con_datos_renderiza_var_porcentaje(presupuestos):

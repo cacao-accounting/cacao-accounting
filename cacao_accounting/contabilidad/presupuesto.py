@@ -514,6 +514,8 @@ def reporte():
             "cost_center_id": request.form.get("cost_center_id"),
             "business_unit_id": request.form.get("business_unit_id"),
             "project_id": request.form.get("project_id"),
+            "account_from": request.form.get("account_from") or request.args.get("account_from"),
+            "account_to": request.form.get("account_to") or request.args.get("account_to"),
         }
 
         if all([filters["company"], filters["budget_id"], filters["ledger_id"], filters["fiscal_year_id"]]):

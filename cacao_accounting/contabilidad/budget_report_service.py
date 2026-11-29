@@ -83,7 +83,14 @@ class BudgetReportService:
         p_ids = self._resolve_descendant_ids(project_id, DBProject, include_descendants)
 
         budget_lines = self._get_budget_lines(
-            budget_id, period_range_ids, cost_center_id, business_unit_id, project_id, bu_ids=bu_ids, p_ids=p_ids
+            budget_id,
+            period_range_ids,
+            cost_center_id,
+            business_unit_id,
+            project_id,
+            bu_ids=bu_ids,
+            p_ids=p_ids,
+            account_range=(account_from, account_to) if account_from or account_to else None,
         )
         actual_entries = self._get_actual_gl_entries(company, ledger_id, period_range_ids, account_from, account_to)
 
@@ -206,6 +213,8 @@ class BudgetReportService:
         project_id: Optional[str],
         bu_ids: Optional[List[str]] = None,
         p_ids: Optional[List[str]] = None,
+        *,
+        account_range: Optional[Tuple[Optional[str], Optional[str]]],
     ) -> List[Any]:
         """Query budget lines with filters."""
         query = database.session.query(
@@ -226,6 +235,17 @@ class BudgetReportService:
             query = query.filter(BudgetLine.project_id.in_(p_ids))
         elif project_id:
             query = query.filter(BudgetLine.project_id == project_id)
+        if account_range:
+            account_from, account_to = account_range
+            query = (
+                query.join(Accounts, BudgetLine.account_id == Accounts.id)
+                .join(Budget, BudgetLine.budget_id == Budget.id)
+                .filter(Accounts.entity == Budget.company)
+            )
+            if account_from:
+                query = query.filter(Accounts.code >= account_from)
+            if account_to:
+                query = query.filter(Accounts.code <= account_to)
         return query.all()
 
     def _get_actual_gl_entries(
