@@ -93,7 +93,7 @@ def test_autoconciliacion_usa_el_retiro_positivo(app, monkeypatch):
 
     monkeypatch.setattr(statement_service, "find_bank_reconciliation_candidates", lambda *_args, **_kwargs: [candidate])
 
-    def _reconciliar(request):
+    def _reconciliar(request, **_kwargs):
         asignado["amount"] = request.matches[0].allocated_amount
         return SimpleNamespace(id="rec-1")
 
