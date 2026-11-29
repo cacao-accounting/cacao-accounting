@@ -139,13 +139,41 @@
   }
 
   function mapJournalImportedRows(rawRows, schema) {
-    if (!schema || !Array.isArray(schema.columns) || rawRows.length < 2) return [];
+    if (!schema || !Array.isArray(schema.columns) || rawRows.length < 2) return { rows: [], errors: [] };
     var headers = (rawRows[0] || []).map(normalizeJournalImportHeader);
-    var matchedIndexes = schema.columns.map(function (column) {
-      return findJournalImportColumnIndex(headers, column);
+    var errors = [];
+    var matchedIndexes = [];
+    var usedHeaderIndexes = new Set();
+    schema.columns.forEach(function (column) {
+      var aliases = Array.isArray(column.aliases) ? column.aliases : [];
+      var candidates = new Set([column.key, column.label].concat(aliases)
+        .map(normalizeJournalImportHeader)
+        .filter(Boolean));
+      var indexes = [];
+      headers.forEach(function (header, headerIndex) {
+        if (candidates.has(header)) indexes.push(headerIndex);
+      });
+      if (indexes.length > 1) {
+        errors.push({
+          row: 1,
+          field: column.key,
+          message: '{{ _("El encabezado está duplicado.") }} ' + (column.label || column.key),
+        });
+      }
+      var first = indexes.length ? indexes[0] : -1;
+      if (first >= 0 && usedHeaderIndexes.has(first)) {
+        errors.push({
+          row: 1,
+          field: column.key,
+          message: '{{ _("El encabezado está duplicado.") }} ' + (column.label || column.key),
+        });
+      }
+      if (first >= 0) usedHeaderIndexes.add(first);
+      matchedIndexes.push(first);
     });
+    if (errors.length) return { rows: [], errors: errors };
     var hasHeaderMatches = matchedIndexes.some(function (index) { return index >= 0; });
-    return rawRows
+    var rows = rawRows
       .slice(1)
       .map(function (row) {
         var obj = {};
@@ -171,6 +199,7 @@
           return value !== null && value !== undefined && String(value).trim() !== '';
         });
       });
+    return { rows: rows, errors: [] };
   }
 
   function normalizeJournalWorksheetValue(value) {
@@ -496,7 +525,9 @@
           return;
         }
         var rows = text.split(/\r?\n/).map(function (line) { return line.split('\t'); });
-        this.importModal.parsedRows = mapJournalImportedRows(rows, this.importModal.schema);
+        var mapped = mapJournalImportedRows(rows, this.importModal.schema);
+        this.importModal.parsedRows = mapped.rows || [];
+        this.importModal.errors = mapped.errors || [];
       },
 
       onPasteAreaInput: function () {

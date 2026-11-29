@@ -127,6 +127,7 @@ class BudgetImportService:
         if not rows:
             return []
         headers = self._normalize_headers(rows[0])
+        self._validate_duplicate_headers(headers)
         return [self._row_to_dict(headers, row) for row in rows[1:] if self._row_has_content(row)]
 
     def _validate_row_periods(
@@ -288,6 +289,23 @@ class BudgetImportService:
             "period_map": period_map,
             "period_names": period_names,
         }
+
+    def _validate_duplicate_headers(self, headers: list[str]) -> None:
+        """Rechaza encabezados duplicados antes de mapear filas."""
+        seen: set[str] = set()
+        duplicates: set[str] = set()
+        for header in headers:
+            normalized = str(header or "").strip()
+            if not normalized:
+                continue
+            key = normalized.casefold()
+            if key in seen:
+                duplicates.add(normalized)
+                continue
+            seen.add(key)
+        if duplicates:
+            duplicated = ", ".join(sorted(duplicates))
+            raise BudgetError(_("Encabezados duplicados detectados: %(headers)s.") % {"headers": duplicated})
 
     def _validate_headers(self, rows: List[Dict[str, Any]], period_names: set) -> None:
         """Validate that all column headers are recognized."""
