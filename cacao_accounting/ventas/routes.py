@@ -2756,11 +2756,12 @@ def ventas_factura_venta_submit(invoice_id: str):
             and not registro.delivery_note_id
         ):
             dn = _create_delivery_note_from_invoice(registro)
-            flash(
-                _("Se ha creado y aprobado la Nota de Entrega %(document)s asociada a esta factura.")
-                % {"document": dn.document_no or dn.id},
-                "info",
-            )
+            if dn is not None:
+                flash(
+                    _("Se ha creado y aprobado la Nota de Entrega %(document)s asociada a esta factura.")
+                    % {"document": dn.document_no or dn.id},
+                    "info",
+                )
         log_submit(registro)
         database.session.commit()
     except ValueError as exc:
