@@ -227,9 +227,12 @@ def _xlsx_archive_is_safe(path: str) -> tuple[bool, str | None]:
                 return False, _("El archivo XLSX está dañado o no es válido.")
             # #2389: las partes obligatorias deben ser XML parseable; truncarlas
             # hacía que openpyxl lanzara ParseError y la ruta respondiera 500.
+            # Solo se valida la forma de dos partes ya acotadas por tamaño,
+            # relación de compresión y contenido prohibido; el árbol resultante
+            # se descarta y nunca se resuelve contra el sistema.
             for required_part in ("[Content_Types].xml", "xl/workbook.xml"):
                 try:
-                    ElementTree.fromstring(archive.read(required_part))
+                    ElementTree.fromstring(archive.read(required_part))  # nosec B314
                 except ElementTree.ParseError:
                     return False, _("El archivo XLSX está dañado o no es válido.")
     except (OSError, zipfile.BadZipFile):
