@@ -879,6 +879,7 @@ _SEARCH_SELECT_MODULE: dict[str, Any] = {
     "external_counter": "accounting",
     "cost_center": "accounting",
     "cost_center_id": "accounting",
+    "dimension_value": "accounting",
     "unit": "accounting",
     "unit_id": "accounting",
     "business_unit": "accounting",

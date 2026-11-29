@@ -24,6 +24,7 @@ from cacao_accounting.database import (
     CompanyParty,
     CostCenter,
     Currency,
+    DimensionType,
     Entity,
     ExternalCounter,
     FiscalYear,
@@ -49,6 +50,7 @@ from cacao_accounting.database import (
     database,
 )
 
+from cacao_accounting.dimension_service import dimension_values_statement
 from cacao_accounting.i18n import LazyText, _, _l
 
 _DEDUP_QUERY_LIMIT_MULTIPLIER = 5
@@ -265,6 +267,53 @@ def _voucher_type_catalog(query: str, filters: dict[str, list[str]], limit: int 
         "query": query.strip(),
         "results": options[:max_results],
         "has_more": len(options) > max_results,
+    }
+
+
+def _dimension_value_catalog(
+    query: str,
+    filters: dict[str, list[str]],
+    limit: int | None,
+    company_scope: set[str] | None,
+) -> dict[str, Any]:
+    """Resuelve valores dimensionales con la misma precedencia que discovery."""
+    allowed_filters = {"company", "dimension_type_id"}
+    rejected = sorted(set(filters) - allowed_filters)
+    if rejected:
+        raise SearchSelectError(_("Filtros no permitidos: ") + ", ".join(rejected))
+    normalized_filters = _normalize_company_filter_values(dict(filters))
+    companies = [value.strip() for value in normalized_filters.get("company", []) if value.strip()]
+    dimension_types = [value.strip() for value in normalized_filters.get("dimension_type_id", []) if value.strip()]
+    if len(companies) != 1 or len(dimension_types) != 1:
+        raise SearchSelectError(_("Debe seleccionar una compañía y un tipo de dimensión."))
+    company = companies[0]
+    if company_scope is None or company not in company_scope:
+        raise SearchSelectError(_("No se encuentra autorizado para consultar los valores de esta compañía."), 403)
+    dimension_type = database.session.get(DimensionType, dimension_types[0])
+    if dimension_type is None or not dimension_type.is_active:
+        raise SearchSelectError(_("El tipo de dimensión seleccionado no es válido."), 404)
+    max_results = _normalize_limit(limit, default_limit=20)
+    statement = dimension_values_statement(
+        company_id=company,
+        dimension_type_id=dimension_types[0],
+        query=query,
+    )
+    rows = database.session.execute(statement.limit(max_results + 1)).scalars().all()
+    results = [
+        {
+            "id": row.id,
+            "value": row.id,
+            "label": row.value,
+            "display_name": row.value,
+            "dimension_type_id": row.dimension_type_id,
+        }
+        for row in rows[:max_results]
+    ]
+    return {
+        "doctype": "dimension_value",
+        "query": query.strip(),
+        "results": results,
+        "has_more": len(rows) > max_results,
     }
 
 
@@ -799,6 +848,8 @@ def search_select(
     """Busca opciones para un doctype registrado y devuelve un payload uniforme."""
     if doctype == "voucher_type":
         return _voucher_type_catalog(query, filters, limit)
+    if doctype == "dimension_value":
+        return _dimension_value_catalog(query, filters, limit, company_scope)
     if doctype in _STATIC_SEARCH_SELECT_OPTIONS:
         if filters:
             raise SearchSelectError(_("Filtros no permitidos para este tipo de seleccion."))

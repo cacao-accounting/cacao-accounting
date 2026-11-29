@@ -57,6 +57,8 @@ from cacao_accounting.database import (
     UserCompanyAccess,
     database,
 )
+from cacao_accounting.dimension_identity import normalize_dimension_value
+from cacao_accounting.dimension_service import dimension_value_exists
 from cacao_accounting.email_identity import normalize_user_email
 
 
@@ -898,11 +900,16 @@ def _create_dimension_type_from_request() -> Any:
 
 
 def _add_dimension_value_from_request() -> Any:
-    """Agrega un valor de dimensi?n y devuelve la redirecci?n de resultado."""
+    """Agrega un valor dimensional único y devuelve la redirección de resultado."""
     dimension_type_id = (request.form.get("dimension_type_id") or "").strip()
     value = (request.form.get("value") or "").strip()
     company = (request.form.get("company") or "").strip() or None
     if not dimension_type_id or not value:
+        flash(_("Seleccione un tipo de dimensión y proporcione un valor."), "danger")
+        return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
+    try:
+        normalized_value = normalize_dimension_value(value)
+    except ValueError:
         flash(_("Seleccione un tipo de dimensión y proporcione un valor."), "danger")
         return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
     dimension_type = database.session.get(DimensionType, dimension_type_id)
@@ -914,10 +921,14 @@ def _add_dimension_value_from_request() -> Any:
         if not entity or not bool(getattr(entity, "enabled", False)):
             flash(_("La compañía seleccionada no es válida."), "danger")
             return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
+    if dimension_value_exists(dimension_type_id, normalized_value, company):
+        flash(_("Ya existe un valor de dimensión con ese nombre en este ámbito."), "danger")
+        return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
     database.session.add(
         DimensionValue(
             dimension_type_id=dimension_type_id,
             value=value,
+            normalized_value=normalized_value,
             company=company,
             is_active=True,
         )
@@ -926,7 +937,10 @@ def _add_dimension_value_from_request() -> Any:
         database.session.commit()
     except IntegrityError:
         database.session.rollback()
-        flash(_("No se pudo agregar el valor de dimensión. Verifique las referencias seleccionadas."), "danger")
+        if dimension_value_exists(dimension_type_id, normalized_value, company):
+            flash(_("Ya existe un valor de dimensión con ese nombre en este ámbito."), "danger")
+        else:
+            flash(_("No se pudo agregar el valor de dimensión. Verifique las referencias seleccionadas."), "danger")
         return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
     flash(_("Valor de dimensión agregado correctamente."), "success")
     return redirect(url_for(ADMIN_LISTA_DIMENSIONES))

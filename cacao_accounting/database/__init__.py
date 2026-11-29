@@ -35,6 +35,7 @@ from sqlalchemy.dialects.mysql import DATETIME as MySQLDateTime
 from sqlalchemy.orm import validates
 from ulid import ULID
 
+from cacao_accounting.dimension_identity import normalize_dimension_value
 from cacao_accounting.email_identity import normalize_user_email
 from cacao_accounting.i18n import _, _l
 
@@ -4605,9 +4606,19 @@ class DimensionType(database.Model, BaseTabla):  # type: ignore[name-defined]
 
 
 class DimensionValue(database.Model, BaseTabla):  # type: ignore[name-defined]
-    """Valor de una dimension analitica."""
+    """Valor de una dimension analitica con identidad normalizada unica."""
 
     __tablename__ = "dimension_value"
+    __table_args__ = (
+        database.Index(
+            "uq_dimension_value_type_normalized_company",
+            "dimension_type_id",
+            "normalized_value",
+            database.func.coalesce(database.literal_column("company IS NOT NULL"), database.false()),
+            database.func.coalesce(database.literal_column("company"), ""),
+            unique=True,
+        ),
+    )
     dimension_type_id = database.Column(
         database.String(26),
         database.ForeignKey("dimension_type.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -4615,10 +4626,24 @@ class DimensionValue(database.Model, BaseTabla):  # type: ignore[name-defined]
         index=True,
     )
     value = database.Column(database.String(100), nullable=False)
+    normalized_value = database.Column(
+        database.String(400)
+        .with_variant(database.String(400, collation="C"), "postgresql")
+        .with_variant(database.String(400, collation="utf8mb4_bin"), "mysql"),
+        nullable=False,
+    )
     company = database.Column(
         database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     is_active = database.Column(database.Boolean(), default=True, nullable=False)
+
+
+@event.listens_for(DimensionValue, "before_insert")
+@event.listens_for(DimensionValue, "before_update")
+def _normalize_dimension_value_before_write(mapper: Any, connection: Any, target: DimensionValue) -> None:
+    """Deriva la clave normalizada en toda escritura ORM antes de persistir."""
+    del mapper, connection
+    target.normalized_value = normalize_dimension_value(target.value)
 
 
 event.listens_for(GLEntry, "before_update")(_reject_ledger_mutation)
