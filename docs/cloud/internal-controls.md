@@ -137,6 +137,22 @@ that SELECT/INSERT work and UPDATE/DELETE/TRUNCATE fail for each evidence table.
 Check `pg_has_role` membership, table ownership, and privilege inheritance during
 provisioning; a REVOKE does not override privileges granted through other roles.
 
+Validate the deployed grants against an isolated PostgreSQL database after its
+schema has been created. Set `CACAO_TEST_PG_OWNER_URL` to the migration-owner
+credential and `CACAO_TEST_PG_RUNTIME_URL` to the application's restricted
+credential; both URLs must target the same database, whose name starts with
+`cacao_test_`. Then run:
+
+```bash
+.venv/bin/python -m pytest tests/test_flow_evidence_postgresql_runtime_role.py -q
+```
+
+The regression checks all six evidence tables using the runtime credential:
+SELECT and INSERT are permitted, evidence UPDATE/DELETE/TRUNCATE are rejected
+with PostgreSQL SQLSTATE `42501`, and the role is neither a table owner nor a
+member of its owner role. Permission-denied probes run inside savepoints and are
+rolled back. The test skips when either credential is absent.
+
 The migration account is unavailable to the running application. Keep deployment
 credentials separate from `SQLALCHEMY_DATABASE_URI` and restrict database network
 access. A PostgreSQL owner or infrastructure administrator can still alter data;
