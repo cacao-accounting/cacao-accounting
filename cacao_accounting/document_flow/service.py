@@ -1221,6 +1221,11 @@ def create_target_document(payload: dict[str, Any], *, commit: bool = True) -> d
     complementarias y confirme el documento de forma atómica.
     """
     target_type = normalize_doctype(str(payload.get("target_document_type", "")))
+    # #1516: el constructor genérico solo cubre documentos operativos. Un
+    # comprobante contable exige el servicio contable canónico; aceptarlo aquí
+    # dejaría un header sin compañía y terminaría en HTTP 500 al numerarlo.
+    if target_type == "journal_entry":
+        raise DocumentFlowError(_("Doctype no soportado."), 400)
     company = payload.get("company") or payload.get("company_id")
     try:
         posting_date = parse_posting_date(payload.get("posting_date"))
