@@ -314,7 +314,13 @@ class PrintService:
                 _("Document type %(document_type)s is not registered.") % {"document_type": document_type}
             )
         if template_id:
-            return self._resolve_template_by_id(document_type, company_code, template_id, allow_draft)
+            return self._resolve_template_by_id(
+                document_type,
+                company_code,
+                template_id,
+                allow_draft,
+                bank_account_id,
+            )
 
         resolved = self._resolve_published_default(document_type, company_code, bank_account_id)
         if resolved is not None:
@@ -656,12 +662,15 @@ class PrintService:
         company_code: str,
         template_id: str | int,
         allow_draft: bool,
+        bank_account_id: str | None = None,
     ) -> PrintTemplate:
         template = database.session.get(PrintTemplate, template_id)
         if template is None or template.document_type != document_type:
             raise PrintTemplateNotFoundError(_("Template not found for requested document type."))
         if template.company_code not in (None, company_code):
             raise PrintPermissionError(_("Template is not available for this company."))
+        if template.bank_account_id is not None and template.bank_account_id != bank_account_id:
+            raise PrintTemplateNotFoundError(_("Template not found for requested document type."))
         if template.status != "published" and not allow_draft:
             raise PrintTemplateNotFoundError(_("Template is not published."))
         return template
