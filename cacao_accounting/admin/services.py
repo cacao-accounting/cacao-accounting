@@ -12,6 +12,7 @@ from flask import abort, flash, g, redirect, request, url_for
 from flask_login import current_user
 
 
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from cacao_accounting.auth import helpers, proteger_passwd
@@ -45,6 +46,8 @@ from cacao_accounting.runtime_mode import is_desktop_mode
 from cacao_accounting.i18n import _, _l
 from cacao_accounting.internal_control_service import user_company_access_transition
 from cacao_accounting.numbers import coerce_decimal
+
+_MISSING = object()
 
 LISTA_MODULOS = "admin.lista_modulos"
 
@@ -796,15 +799,27 @@ def _process_pending_approval_post(approval_request, get_model_class) -> None:
         _process_approval_action(request.form.get("action"), document, request.form.get("comments") or None, req)
 
 
-def _pending_approval_info(req, get_model_class, approval_engine, user_model, document_types):
+def _pending_approval_info(
+    req,
+    get_model_class,
+    approval_engine,
+    user_model,
+    document_types,
+    *,
+    documents: dict | None = None,
+    requester_names: dict[str, str] | None = None,
+):
     """Construye la información visible de una solicitud aprobable."""
     from cacao_accounting.control_review_service import REVIEW_TYPES, review_pending_info
 
+    requester_name = (requester_names or {}).get(req.requested_by)
     if req.document_type in REVIEW_TYPES:
-        return review_pending_info(req, current_user)
+        return review_pending_info(req, current_user, requester_name=requester_name)
     try:
-        document = database.session.get(get_model_class(req.document_type), req.document_id)
-        if not document or not approval_engine.can_approve(document, current_user):
+        document = (documents or {}).get((req.document_type, req.document_id), _MISSING)
+        if document is _MISSING:
+            document = database.session.get(get_model_class(req.document_type), req.document_id)
+        if not document or not approval_engine.can_approve(document, current_user, req=req):
             return None
         doc_info = document_types.get(req.document_type)
         detail_url = (
@@ -812,13 +827,15 @@ def _pending_approval_info(req, get_model_class, approval_engine, user_model, do
             if doc_info and doc_info.detail_endpoint
             else "#"
         )
-        requester = database.session.get(user_model, req.requested_by)
+        if requester_name is None:
+            requester = database.session.get(user_model, req.requested_by)
+            requester_name = (requester.name or requester.user) if requester else req.requested_by
         return {
             "request": req,
             "document": document,
             "label": doc_info.label if doc_info else req.document_type,
             "detail_url": detail_url,
-            "requester_name": (requester.name or requester.user) if requester else req.requested_by,
+            "requester_name": requester_name,
             "amount": approval_engine.get_document_amount(document),
             "doc_no": getattr(document, "document_no", None) or getattr(document, "id", None) or req.document_id,
         }
@@ -847,36 +864,117 @@ def _pending_approval_company_codes() -> list[str]:
     )
 
 
-def visible_pending_approval_items():
-    """Return the pending approval items the current user can actually review.
+def _pending_approval_types_by_company(company_codes: list[str]) -> dict[str, set[str]]:
+    """Prefiltra tipos documentales por módulo y compañía autorizados."""
+    from cacao_accounting.approval_engine import APPROVAL_SUBMIT_DOCTYPES
+    from cacao_accounting.approval_policy import authorized, document_module
+    from cacao_accounting.control_review_service import REVIEW_TYPES
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
 
-    The navigation badge and inbox share this predicate so the badge cannot
-    reveal counts for documents hidden by company, module, or approval policy.
-    The result is cached for the request because the navbar can render after
-    the inbox has already built the same collection.
+    modules: dict[str, str] = {}
+    for doctype in set(DOCUMENT_TYPES) | set(APPROVAL_SUBMIT_DOCTYPES):
+        try:
+            modules[doctype] = document_module(doctype)
+        except ValueError:
+            continue
+
+    result: dict[str, set[str]] = {}
+    for company in company_codes:
+        allowed_modules = {module for module in set(modules.values()) if authorized(current_user, company, module)}
+        allowed_types = {doctype for doctype, module in modules.items() if module in allowed_modules}
+        result[company] = set(REVIEW_TYPES) | allowed_types | {f"cancel_{doctype}" for doctype in allowed_types}
+    return result
+
+
+def _pending_approval_query(types_by_company: dict[str, set[str]]):
+    """Construye la consulta acotada por compañía y autorización de módulo."""
+    conditions = [
+        and_(ApprovalRequest.company_id == company, ApprovalRequest.document_type.in_(document_types))
+        for company, document_types in types_by_company.items()
+        if document_types
+    ]
+    query = database.select(ApprovalRequest).filter(ApprovalRequest.status.startswith("Pending"))
+    query = query.where(or_(*conditions) if conditions else ApprovalRequest.id.in_([]))
+    return query.order_by(ApprovalRequest.created_at.desc(), ApprovalRequest.id.desc())
+
+
+def _load_pending_approval_documents(requests, get_model_class) -> dict:
+    """Carga los documentos de la página en una consulta por tipo de modelo."""
+    model_by_key: dict[tuple[str, str], type] = {}
+    ids_by_model: dict[type, set[str]] = {}
+    for req in requests:
+        try:
+            model = get_model_class(req.document_type)
+        except (KeyError, ValueError):
+            continue
+        key = (req.document_type, req.document_id)
+        model_by_key[key] = model
+        ids_by_model.setdefault(model, set()).add(req.document_id)
+
+    loaded_by_model = {
+        model: {row.id: row for row in database.session.execute(database.select(model).where(model.id.in_(ids))).scalars()}
+        for model, ids in ids_by_model.items()
+    }
+    return {key: loaded_by_model[model].get(key[1]) for key, model in model_by_key.items()}
+
+
+def _load_pending_requester_names(requests) -> dict[str, str]:
+    """Carga los nombres de solicitantes en una sola consulta."""
+    user_ids = {req.requested_by for req in requests}
+    if not user_ids:
+        return {}
+    rows = database.session.execute(database.select(User.id, User.name, User.user).where(User.id.in_(user_ids))).all()
+    return {user_id: name or username for user_id, name, username in rows}
+
+
+def _visible_pending_page(requests, get_model_class, approval_engine, document_types) -> list:
+    """Aplica la política final por fila usando documentos y solicitantes precargados."""
+    documents = _load_pending_approval_documents(requests, get_model_class)
+    requester_names = _load_pending_requester_names(requests)
+    return [
+        item
+        for req in requests
+        if (
+            item := _pending_approval_info(
+                req,
+                get_model_class,
+                approval_engine,
+                User,
+                document_types,
+                documents=documents,
+                requester_names=requester_names,
+            )
+        )
+        is not None
+    ]
+
+
+def visible_pending_approval_items(page: int | None = None, per_page: int = 20):
+    """Devuelve la página o la colección completa de aprobaciones visibles.
+
+    La consulta SQL acota compañía y módulo; la política documental, de monto
+    y de independencia se reevalúa por fila antes de exponerla. Los documentos
+    y solicitantes de cada página se cargan de forma agrupada.
     """
     cache_key = "_ca_visible_pending_approval_items"
-    if hasattr(g, cache_key):
+    if page is None and hasattr(g, cache_key):
         return getattr(g, cache_key)
 
     company_codes = _pending_approval_company_codes()
-    if not company_codes:
-        setattr(g, cache_key, [])
-        return []
+    types_by_company = _pending_approval_types_by_company(company_codes) if company_codes else {}
+    query = _pending_approval_query(types_by_company)
 
     from cacao_accounting.approval_engine import ApprovalEngine, get_model_class
     from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
 
-    pending = database.session.execute(
-        database.select(ApprovalRequest)
-        .filter(ApprovalRequest.status.startswith("Pending"))
-        .filter(ApprovalRequest.company_id.in_(company_codes))
-        .order_by(ApprovalRequest.created_at.desc())
-    ).scalars()
-    visible = [
-        item
-        for request_row in pending
-        if (item := _pending_approval_info(request_row, get_model_class, ApprovalEngine, User, DOCUMENT_TYPES)) is not None
-    ]
-    setattr(g, cache_key, visible)
-    return visible
+    if page is None:
+        requests = database.session.execute(query).scalars().all()
+        visible = _visible_pending_page(requests, get_model_class, ApprovalEngine, DOCUMENT_TYPES)
+        setattr(g, cache_key, visible)
+        return visible
+
+    current_page = max(page, 1)
+    page_size = max(1, min(per_page, 100))
+    pagination = database.paginate(query, page=current_page, per_page=page_size, error_out=False)
+    pagination.items = _visible_pending_page(pagination.items, get_model_class, ApprovalEngine, DOCUMENT_TYPES)
+    return pagination

@@ -93,7 +93,7 @@
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="request_id" value="{{ item.request.id }}">
 
-              <input type="text" name="comments" class="form-control form-control-sm text-start" placeholder="{{ _("Comentario opcional") }}" style="max-width: 180px;">
+              <input type="text" name="comments" class="form-control form-control-sm text-start" placeholder="{{ _('Comentario opcional') }}" style="max-width: 180px;">
 
               <button type="submit" name="action" value="approve" class="btn btn-sm btn-success px-2 py-1">
                 <i class="bi bi-check-circle me-1"></i>{{ _("Aprobar") }}
@@ -114,6 +114,19 @@
     </div>
     {% endif %}
   </div>
+  {% if pagination.pages > 1 %}
+  <nav aria-label="{{ _('Ruta de navegación') }}">
+    <ul class="pagination justify-content-center mb-0">
+      <li class="page-item{% if not pagination.has_prev %} disabled{% endif %}">
+        <a class="page-link" href="{% if pagination.has_prev %}{{ url_for('admin.pending_approvals', page=pagination.page - 1) }}{% else %}#{% endif %}">{{ _("Anterior") }}</a>
+      </li>
+      <li class="page-item disabled"><span class="page-link">{{ _("Página") }} {{ pagination.page }}</span></li>
+      <li class="page-item{% if not pagination.has_next %} disabled{% endif %}">
+        <a class="page-link" href="{% if pagination.has_next %}{{ url_for('admin.pending_approvals', page=pagination.page + 1) }}{% else %}#{% endif %}">{{ _("Siguiente") }}</a>
+      </li>
+    </ul>
+  </nav>
+  {% endif %}
 </div>
 
 {% endblock %}
