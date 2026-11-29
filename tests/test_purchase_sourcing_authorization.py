@@ -27,6 +27,7 @@ from cacao_accounting.compras.purchase_sourcing_service import (
 )
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
+    CompanyParty,
     Currency,
     Entity,
     Item,
@@ -186,6 +187,13 @@ def sourcing_award(tmp_path: Path):
                 cheap_supplier,
                 expensive_supplier,
                 Item(code="ART-1", name="Artículo", item_type="goods", is_stock_item=True, default_uom="UND"),
+            ]
+        )
+        database.session.flush()
+        database.session.add_all(
+            [
+                CompanyParty(company="cacao", party_id=cheap_supplier.id, is_active=True),
+                CompanyParty(company="cacao", party_id=expensive_supplier.id, is_active=True),
             ]
         )
         database.session.flush()
