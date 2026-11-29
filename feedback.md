@@ -74,3 +74,7 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1119 — revisado `e0a3ead3`: se eliminan los fallbacks gettext muertos y recursivos, centralizando la traducción en `i18n._`; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1111 — revisados `d41bb634`, `52e30233`: agregar correos en confirmación normaliza la entrada en Enter y botón, con regresión HTTP y Mocha; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1067 — revisados `89433450`, `b9c52344`: el actor de la importación bancaria llega a la auto conciliación y se revalida sin `current_user`; sin hallazgos, `fix-confirmed` → `fixed`.
+- #2399 — revisado `f4e23765`: precedencia usuario → rol → Cualquiera antes del rango, cubierta por regresiones del motor; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1930 — revisado el contrato de impresión: `paper_size`/`orientation` llegan a `@page` y el CSS no puede sobrescribirlos; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1847 — revisado `7a8bab2f`: líneas con `qty_in_base_uom`, incluidas las de landed cost, bloquean el cambio de UOM base; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1680 — revisado `5efb94db`: guard de versión fail-closed y `StaleDataError` controlado en formularios editables; sin hallazgos, `fix-confirmed` → `fixed`.
