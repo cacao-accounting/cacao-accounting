@@ -655,7 +655,12 @@ def _pending_payment_reference_amount(payment: PaymentEntry, represented_referen
             DocumentRelation,
             (DocumentRelation.target_item_id == PaymentReference.id)
             & (DocumentRelation.target_type == "payment_entry")
-            & (DocumentRelation.target_id == payment.id),
+            & (DocumentRelation.target_id == payment.id)
+            & (
+                DocumentRelation.source_type
+                == func.coalesce(func.nullif(PaymentReference.flow_source_type, ""), PaymentReference.reference_type)
+            )
+            & (DocumentRelation.source_id == PaymentReference.reference_id),
         )
         .where(
             PaymentReference.payment_id == payment.id,
