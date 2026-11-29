@@ -43,6 +43,8 @@ from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_do
 
 from cacao_accounting.i18n import _
 
+BOOK_AMOUNT_QUANT = Decimal("0.0001")
+
 
 def _decimal(value: Any) -> Decimal:
     """Normaliza valores ORM y evita cálculos con ``None``."""
@@ -1061,8 +1063,139 @@ class ApplicationMovementContext:
     allocation_date: date
     reference_type: str | None
     target_opening: ARAPLedgerEntry
+    payment_opening: ARAPLedgerEntry
     target_cache: ARAPOpenItem | None
     payment_cache: ARAPOpenItem | None
+
+
+def _application_book_rate(
+    open_item: ARAPOpenItem | None,
+    opening: ARAPLedgerEntry | None,
+    book: Book,
+    *,
+    company: str,
+    currency: str,
+    allocation_date: date,
+    fallback: Decimal,
+) -> Decimal:
+    """Tasa histórica del open item, con respaldo solo si falta el snapshot.
+
+    La aplicación posterior no debe revalorizar el documento a la fecha de
+    pago: se conserva la tasa registrada al abrir el documento o al consumir
+    sus aplicaciones previas (#1545).
+    """
+    rate = _open_item_book_exchange_rate(open_item, book) if open_item is not None else None
+    if rate is None and opening is not None:
+        rate = _movement_book_exchange_rate(opening, book)
+    if rate is not None:
+        return rate
+    return _book_exchange_rate(company, currency, str(book.currency or currency), allocation_date, fallback)
+
+
+def _application_control_account(opening: ARAPLedgerEntry, book: Book, cache: ARAPOpenItem | None) -> str:
+    """Resuelve la cuenta de control AR/AP usada por la apertura del libro."""
+    book_row = database.session.execute(
+        select(ARAPLedgerBookEntry).where(
+            ARAPLedgerBookEntry.ledger_entry_id == opening.id,
+            ARAPLedgerBookEntry.ledger_id == book.id,
+        )
+    ).scalar_one_or_none()
+    gl_entry_id = getattr(book_row, "gl_entry_id", None)
+    if gl_entry_id:
+        gl_entry = database.session.get(GLEntry, gl_entry_id)
+        if gl_entry is not None and gl_entry.account_id:
+            return str(gl_entry.account_id)
+    if cache is not None and cache.account_id:
+        return str(cache.account_id)
+    raise ValueError(_("No se pudo determinar la cuenta de control AR/AP para la diferencia cambiaria."))
+
+
+def _realized_exchange_account_id(company: str, *, is_gain: bool) -> str:
+    """Resuelve la cuenta realizada de ganancia o pérdida configurada."""
+    from cacao_accounting.contabilidad.posting_service import _company_defaults
+
+    defaults = _company_defaults(company)
+    attribute = "exchange_gain_account_id" if is_gain else "exchange_loss_account_id"
+    account_id = getattr(defaults, attribute, None) if defaults is not None else None
+    if not account_id:
+        message = (
+            _("No existe cuenta de ganancia cambiaria realizada configurada.")
+            if is_gain
+            else _("No existe cuenta de pérdida cambiaria realizada configurada.")
+        )
+        raise ValueError(message)
+    return str(account_id)
+
+
+def _realized_control_amounts(ledger_type: str, difference: Decimal) -> tuple[Decimal, Decimal]:
+    """Devuelve débito y crédito del control en el sentido del subledger."""
+    if ledger_type == "AR":
+        return (
+            difference if difference > 0 else Decimal("0"),
+            -difference if difference < 0 else Decimal("0"),
+        )
+    return (
+        -difference if difference < 0 else Decimal("0"),
+        difference if difference > 0 else Decimal("0"),
+    )
+
+
+def _realized_exchange_entries(
+    context: ApplicationMovementContext,
+    book: Book,
+    difference: Decimal,
+    control_account_id: str,
+) -> list[GLEntry]:
+    """Asienta en GL la diferencia cambiaria realizada de un libro.
+
+    La cuenta de control se mueve en el mismo sentido que el subledger y la
+    contrapartida va a ganancia o pérdida realizada. Ambas líneas quedan en la
+    moneda del libro y cuelgan del comprobante del pago para que su anulación
+    revierta también la diferencia.
+    """
+    from cacao_accounting.contabilidad.posting_service import _find_period_ids
+
+    ledger_type = str(context.target_ledger_type).upper()
+    is_gain = (ledger_type == "AR" and difference > 0) or (ledger_type == "AP" and difference < 0)
+    fx_account_id = _realized_exchange_account_id(context.company, is_gain=is_gain)
+    control_account = database.session.get(Accounts, control_account_id)
+    fx_account = database.session.get(Accounts, fx_account_id)
+    if control_account is None or fx_account is None:
+        raise ValueError(_("La cuenta contable de la diferencia cambiaria no existe."))
+    period_id, fiscal_year_id = _find_period_ids(context.company, context.allocation_date)
+    book_currency = str(book.currency or context.document_currency)
+    common = {
+        "company": context.company,
+        "ledger_id": book.id,
+        "posting_date": context.allocation_date,
+        "company_currency": book_currency,
+        "account_currency": book_currency,
+        "exchange_rate": Decimal("1"),
+        "voucher_type": context.payment_type,
+        "voucher_id": context.payment_id,
+        "reference_type": "realized_exchange",
+        "reference_name": str(context.document.id),
+        "fiscal_year_id": fiscal_year_id,
+        "accounting_period_id": period_id,
+    }
+    control_debit, control_credit = _realized_control_amounts(ledger_type, difference)
+    control_entry = GLEntry(
+        **common,
+        account_id=control_account.id,
+        account_code=control_account.code,
+        debit=control_debit,
+        credit=control_credit,
+        party_type=context.party_type,
+        party_id=context.party_id,
+    )
+    fx_entry = GLEntry(
+        **common,
+        account_id=fx_account.id,
+        account_code=fx_account.code,
+        debit=control_credit,
+        credit=control_debit,
+    )
+    return [control_entry, fx_entry]
 
 
 def _build_application_movements(context: ApplicationMovementContext) -> list[ARAPLedgerEntry]:
@@ -1133,23 +1266,37 @@ def _build_application_movements(context: ApplicationMovementContext) -> list[AR
         ),
     )
     movements = [target_movement, payment_movement]
+    fx_entries: list[GLEntry] = []
     for book in _active_books(context.company):
-        target_rate = _book_exchange_rate(
-            context.company,
-            context.document_currency,
-            str(book.currency or context.document_currency),
-            context.allocation_date,
-            _decimal(getattr(context.document, "exchange_rate", None)),
+        target_rate = _application_book_rate(
+            context.target_cache,
+            context.target_opening,
+            book,
+            company=context.company,
+            currency=context.document_currency,
+            allocation_date=context.allocation_date,
+            fallback=_decimal(getattr(context.document, "exchange_rate", None)),
         )
-        payment_rate = _book_exchange_rate(
-            context.company,
-            context.payment_currency,
-            str(book.currency or context.payment_currency),
-            context.allocation_date,
-            _decimal(getattr(context.payment, "exchange_rate", None)),
+        payment_rate = _application_book_rate(
+            context.payment_cache,
+            context.payment_opening,
+            book,
+            company=context.company,
+            currency=context.payment_currency,
+            allocation_date=context.allocation_date,
+            fallback=_decimal(getattr(context.payment, "exchange_rate", None)),
         )
-        _add_book_entry(target_movement, book=book, amount=target_delta * target_rate, gl_entry=None)
-        _add_book_entry(payment_movement, book=book, amount=(-payment_sign * context.consumed * payment_rate), gl_entry=None)
+        target_book_amount = (target_delta * target_rate).quantize(BOOK_AMOUNT_QUANT)
+        payment_book_amount = (-payment_sign * context.consumed * payment_rate).quantize(BOOK_AMOUNT_QUANT)
+        _add_book_entry(target_movement, book=book, amount=target_book_amount, gl_entry=None)
+        _add_book_entry(payment_movement, book=book, amount=payment_book_amount, gl_entry=None)
+        difference = target_book_amount + payment_book_amount
+        if difference:
+            control_account_id = _application_control_account(context.target_opening, book, context.target_cache)
+            fx_entries.extend(_realized_exchange_entries(context, book, difference, control_account_id))
+    if fx_entries:
+        database.session.add_all(fx_entries)
+        database.session.flush()
     if context.target_cache is not None:
         _consume_open_item_cache(context.target_cache, context.amount)
     if context.payment_cache is not None:
@@ -1219,7 +1366,7 @@ def post_payment_application_ar_ap(
         company, document, document_type, document_currency, party_type, party_id, target_ledger_type, amount, allocation_date
     )
     movements.extend(target_new_movements)
-    _ignored, payment_cache, payment_new_movements = _resolve_application_payment_item(
+    payment_opening, payment_cache, payment_new_movements = _resolve_application_payment_item(
         company,
         payment,
         payment_type,
@@ -1251,6 +1398,7 @@ def post_payment_application_ar_ap(
             allocation_date=allocation_date,
             reference_type=reference_type,
             target_opening=target_opening,
+            payment_opening=payment_opening,
             target_cache=target_cache,
             payment_cache=payment_cache,
         )

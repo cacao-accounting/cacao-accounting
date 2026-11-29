@@ -28657,3 +28657,15 @@ msgstr "Exclude"
 
 msgid "Reemplazar grupo"
 msgstr "Replace group"
+
+msgid "No se pudo determinar la cuenta de control AR/AP para la diferencia cambiaria."
+msgstr "The AR/AP control account for the exchange difference could not be determined."
+
+msgid "No existe cuenta de ganancia cambiaria realizada configurada."
+msgstr "No realized exchange gain account is configured."
+
+msgid "No existe cuenta de pérdida cambiaria realizada configurada."
+msgstr "No realized exchange loss account is configured."
+
+msgid "La cuenta contable de la diferencia cambiaria no existe."
+msgstr "The exchange difference accounting account does not exist."
