@@ -3708,16 +3708,29 @@ def _validated_purchase_invoice_currency(current_currency: str | None) -> str | 
     return requested_currency
 
 
+def _validate_purchase_invoice_edit_supplier(
+    supplier_id: str | None,
+    requested_company: str | None,
+    current_company: str | None,
+) -> None:
+    """Revalidate the selected supplier against the company retained by the draft."""
+    company = requested_company if requested_company else current_company
+    _validated_purchase_supplier(supplier_id, company)
+
+
 def _handle_purchase_invoice_edit_post(registro):
     if _check_optimistic_version(registro):
         return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=registro.id))
     try:
+        supplier_id = request.form.get("supplier_id") or None
+        company = request.form.get("company") or None
+        _validate_purchase_invoice_edit_supplier(supplier_id, company, registro.company)
         before_state = _capture_purchase_state(registro)
         target_type = PURCHASE_INVOICE
         revert_relations_for_target(target_type, registro.id, reason="draft_edited")
         refresh_source_caches_for_target(target_type, registro.id)
-        registro.supplier_id = request.form.get("supplier_id") or None
-        registro.company = request.form.get("company") or None
+        registro.supplier_id = supplier_id
+        registro.company = company
         # La moneda base es la funcional de la compañía; al cambiar de compañía
         # o con un snapshot obsoleto debe refrescarse antes de recalcular (#1822).
         registro.base_currency = company_currency(registro.company) or registro.base_currency
