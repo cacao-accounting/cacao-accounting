@@ -59,3 +59,10 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1383 — revisados `acafcce7`, `a5b2c10f`: importación de terceros conserva el grupo activo compatible por nombre exacto; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1382 — revisado `bc1ad5f6`: tasa cero numérica se rechaza en ambos adaptadores sin caer a la tasa histórica; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1381 — revisado `903cdf8b`: importación de entradas exige pronóstico en borrador también al persistir; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1379 — revisado el watcher `resetReferenceSelection`: cambiar tercero o compañía limpia referencias y evita payload ajeno rechazado con 409; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1342 — revisado `7de7174d`: plantilla de cheque valida la cuenta bancaria del documento en preview y PDF; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1339 — revisado `478d7b4b`: alta de valores de dimensión rechaza tipos inactivos y el selector solo ofrece activos; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1316 — revisados `9f7b6f90`, `7dcc5c21`: anulación de GL se bloquea con conciliación bancaria activa sin mutar estado derivado; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1315 — revisado `5ed9c7bd`: listado de cierres usa comprobantes reales y enlace correcto; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1304 — revisado `4f9d972e`: referencias de pago sin relación no descuentan saldo y se valida el origen canónico; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1303 — revisado `55481950`: piernas de transferencia interna se acumulan por cuenta al conciliar; sin hallazgos, `fix-confirmed` → `fixed`.
