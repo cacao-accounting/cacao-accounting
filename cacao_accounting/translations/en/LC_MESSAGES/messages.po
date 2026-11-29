@@ -28178,8 +28178,6 @@ msgstr "The dimension value could not be added. Verify the selected references."
 #~ "Seleccione una cuenta contable de tipo banco para la compañía indicada."
 #~ msgstr "Select a bank-type accounting account for the indicated company."
 
-#~ msgid "Solo se pueden editar vales en estado borrador."
-#~ msgstr "Only vouchers in draft status can be edited."
 
 #~ msgid "Cada fila debe tener deposito o retiro."
 #~ msgstr "Each row must have a deposit or withdrawal."
@@ -28789,3 +28787,18 @@ msgstr "The existing database will be replaced."
 
 msgid "Base de datos creada."
 msgstr "Database created."
+
+msgid "El tipo de pago '%(payment_type)s' no es válido."
+msgstr "The payment type '%(payment_type)s' is not valid."
+
+msgid "Vale de caja chica actualizado."
+msgstr "Petty cash voucher updated."
+
+msgid "No se puede cambiar la compañía del vale."
+msgstr "The voucher company cannot be changed."
+
+msgid "Solo se pueden editar vales en estado borrador."
+msgstr "Only vouchers in draft status can be edited."
+
+msgid "Editar Vale de Caja Chica"
+msgstr "Edit Petty Cash Voucher"
