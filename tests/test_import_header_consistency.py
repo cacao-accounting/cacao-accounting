@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 William José Moreno Reyes
 
-"""#1054: grouped import rows must agree on document header values."""
+"""#1054/#1478: grouped import rows must agree on document header values."""
 
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ from decimal import Decimal
 
 import pytest
 
+from cacao_accounting.database import CompanyParty, Party, database
 from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
 from cacao_accounting.imports.adapters.purchase_order import PurchaseOrderAdapter as LegacyPurchaseOrderAdapter
-from cacao_accounting.imports.adapters.transaction_documents import PurchaseRequestAdapter
+from cacao_accounting.imports.adapters.transaction_documents import PurchaseRequestAdapter, SalesOrderAdapter
 from cacao_accounting.imports.services.import_service import ImportService
 
 
@@ -117,6 +118,29 @@ def test_import_service_purchase_order_adapter_rejects_supplier_conflict(entorno
     errors = adapter.validate_document(rows, {"company_id": "cacao"})
 
     assert any("'tercero'" in error and "fila 2" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("field", "conflicting_value"),
+    [("fecha", "2026-05-16"), ("moneda", "USD"), ("tercero", None)],
+)
+def test_sales_order_import_rejects_conflicting_header_fields(entorno_contable, field, conflicting_value):
+    """Sales order rows cannot silently inherit a conflicting first-row header."""
+    rows = _transaction_rows()
+    rows[0]["tercero"] = "CLI001"
+    rows[1]["tercero"] = "CLI001"
+    if field == "tercero":
+        other_customer = Party(code="CLI1478", name="Cliente alterno", is_customer=True, is_active=True)
+        database.session.add(other_customer)
+        database.session.flush()
+        database.session.add(CompanyParty(company="cacao", party_id=other_customer.id, is_active=True))
+        database.session.flush()
+        conflicting_value = other_customer.id
+    rows[1][field] = conflicting_value
+
+    errors = SalesOrderAdapter().validate_document(rows, {"company_id": "cacao"})
+
+    assert any(f"'{field}'" in error and "fila 2" in error for error in errors)
 
 
 def test_journal_import_rejects_a_date_conflict_before_building(entorno_contable):
