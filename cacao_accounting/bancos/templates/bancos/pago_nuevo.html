@@ -170,6 +170,8 @@
         boundParty: config.initial.party_id || '',
         boundCompany: config.initial.company || '',
       },
+      taxPreviewRequestId: 0,
+      taxPreviewSignature: '',
       taxCharges: {
         loading: false,
         error: '',
@@ -483,8 +485,15 @@
         };
       },
 
+      _taxPreviewStateSignature: function () {
+        return JSON.stringify({ company: this.header.company || '', total: this.toCurrencyString(this.totalApplied()) });
+      },
+
       fetchTaxPreview: async function () {
         if (!this.header.company) return;
+        const requestId = ++this.taxPreviewRequestId;
+        const signature = this._taxPreviewStateSignature();
+        this.taxPreviewSignature = '';
         this.taxCharges.loading = true;
         this.taxCharges.error = '';
         const csrfInput = document.querySelector('input[name="csrf_token"]');
@@ -497,16 +506,21 @@
             body: JSON.stringify(this.buildFiscalPayload())
           });
           const data = await response.json();
+          if (requestId !== this.taxPreviewRequestId) return;
           if (!response.ok) {
             this.taxCharges.error = data.message || '{{ _("No se pudo calcular.") }}';
+            this.taxCharges.lines = [];
             this.taxCharges.loading = false;
             return;
           }
           this.taxCharges.summary = data.summary || this.taxCharges.summary;
           this.taxCharges.lines = data.tax_lines || [];
+          this.taxPreviewSignature = signature;
           this.taxCharges.loading = false;
         } catch {
+          if (requestId !== this.taxPreviewRequestId) return;
           this.taxCharges.error = '{{ _("No se pudo calcular.") }}';
+          this.taxCharges.lines = [];
           this.taxCharges.loading = false;
         }
       },
@@ -620,6 +634,15 @@
         if (!this.header.company || !this.header.bank_account_id || this.decimalCompare(this.header.paid_amount || 0, 0) < 0) {
           event.preventDefault();
           alert("{{ _('Por favor complete los campos obligatorios.') }}");
+          return;
+        }
+        // #1513: nunca serializar líneas fiscales calculadas para otro importe
+        // o compañía; una respuesta tardía o una edición sin recalcular deja
+        // el preview fuera de vigor y bloquea el guardado hasta recalcularlo.
+        const currentSignature = this._taxPreviewStateSignature();
+        if (this.taxCharges.loading || (this.taxPreviewSignature && this.taxPreviewSignature !== currentSignature)) {
+          event.preventDefault();
+          this.taxCharges.error = '{{ _("El preview fiscal quedó desactualizado; vuelva a calcularlo antes de guardar.") }}';
           return;
         }
         for (const line of this.lines) {
