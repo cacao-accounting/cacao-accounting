@@ -319,15 +319,23 @@ def test_cancel_solo_se_acepta_para_worker_activo(tmp_path):
     """Un lote terminal no puede aceptar una cancelación tardía."""
     app = _app(tmp_path)
     try:
+        unstarted_batch_id = _batch(app, status=0)
+        ready_batch_id = _batch(app, status=3)
         running_batch_id = _batch(app)
         terminal_batch_id = _batch(app, status=5)
         with app.app_context():
             service = ImportService()
+            assert service.cancel(unstarted_batch_id) is False
+            assert service.cancel(ready_batch_id) is False
             assert service.cancel(running_batch_id) is True
             assert service.cancel(terminal_batch_id) is False
 
+            unstarted_batch = database.session.get(ImportBatch, unstarted_batch_id)
+            ready_batch = database.session.get(ImportBatch, ready_batch_id)
             running_batch = database.session.get(ImportBatch, running_batch_id)
             terminal_batch = database.session.get(ImportBatch, terminal_batch_id)
+            assert unstarted_batch.cancel_requested is False
+            assert ready_batch.cancel_requested is False
             assert running_batch.cancel_requested is True
             assert terminal_batch.cancel_requested is False
     finally:
