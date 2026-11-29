@@ -94,7 +94,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1395](https://github.com/cacao-accounting/cacao-accounting/issues/1395) | Limita la cancelación de lotes al estado procesando | needs-work |
 | [#1396](https://github.com/cacao-accounting/cacao-accounting/issues/1396) | Importación ODS omite filas repetidas | fix-proposed |
 | [#1397](https://github.com/cacao-accounting/cacao-accounting/issues/1397) | Valida líneas importadas junto al comprobante existente | fix-proposed |
-| [#1398](https://github.com/cacao-accounting/cacao-accounting/issues/1398) | Valida acumulados de pagos en importación de conciliaciones | needs-work |
+| [#1398](https://github.com/cacao-accounting/cacao-accounting/issues/1398) | Valida acumulados de pagos en importación de conciliaciones | fix-proposed |
 | [#1403](https://github.com/cacao-accounting/cacao-accounting/issues/1403) | Rechaza ajustes de cambio negativos al conciliar pagos | fix-proposed |
 | [#1435](https://github.com/cacao-accounting/cacao-accounting/issues/1435) | Importar artículos de landed cost pierde las líneas | fix-proposed |
 | [#1439](https://github.com/cacao-accounting/cacao-accounting/issues/1439) | Importación de conciliaciones no acumula aplicaciones | needs-work |
