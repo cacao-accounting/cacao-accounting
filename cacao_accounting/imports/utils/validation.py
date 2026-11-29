@@ -3,7 +3,7 @@
 
 """Validation utilities for accounting."""
 
-from datetime import date
+from datetime import date, datetime
 from sqlalchemy import select
 from cacao_accounting.database import database, AccountingPeriod, Item, UOM, Warehouse
 from cacao_accounting.i18n import _
@@ -20,7 +20,14 @@ SALES_ITEM_DOCTYPES = {"sales_request", "sales_quotation", "sales_order", "deliv
 
 
 def is_period_open(company: str, posting_date: date) -> bool:
-    """Check if the accounting period for the given company and date is open."""
+    """Check if the accounting period for the given company and date is open.
+
+    Las celdas XLSX/ODS entregan ``datetime``; comparar una columna ``DATE`` con
+    un ``datetime`` falla en SQLite para el último día inclusivo del período
+    (#1472). Se normaliza a ``date`` antes de consultar.
+    """
+    if isinstance(posting_date, datetime):
+        posting_date = posting_date.date()
     period = (
         database.session.execute(
             select(AccountingPeriod)
