@@ -456,6 +456,7 @@ def _ensure_system_template(document_type: str, label: LazyText | str, root_name
                 stylesheet_body=BASE_CSS,
                 paper_size="letter",
                 orientation="portrait",
+                is_fixed_size=True,
                 is_system=True,
                 is_default=True,
                 status="published",

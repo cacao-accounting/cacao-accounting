@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from flask import Blueprint, Response, abort, current_app, render_template, request, url_for
 from flask_login import current_user, login_required
 
-from cacao_accounting.printing.exceptions import PrintingError
+from cacao_accounting.printing.exceptions import PDFNotSupportedError, PrintingError
 from cacao_accounting.logs import log
 from cacao_accounting.printing.service import PrintService
 from cacao_accounting.printing.settings import external_validation_enabled
@@ -86,6 +86,9 @@ def document_pdf(document_type: str, document_id: str) -> Response:
             company_code=company,
             template_id=template_id,
         )
+    except PDFNotSupportedError as exc:
+        log.warning("PDF no disponible para plantilla continua: {}", exc)
+        abort(409)
     except PrintingError:
         log.exception(
             "Error generando PDF de impresión: type={} id={} company={}",

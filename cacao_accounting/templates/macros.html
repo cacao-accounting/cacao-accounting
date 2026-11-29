@@ -921,7 +921,7 @@
      target="_blank" class="btn btn-sm btn-outline-secondary" title="{{ _('Imprimir / Vista previa') }}">
     <i class="bi bi-printer me-1"></i>{{ _('Imprimir') }}
   </a>
-  {% if not is_desktop_mode() %}
+  {% if not is_desktop_mode() and document_print_pdf_supported(document_type, document_id, company) %}
     <a href="{{ url_for('printing_public.document_pdf', document_type=document_type, document_id=document_id, company=company) }}"
        target="_blank" class="btn btn-sm btn-outline-secondary" title="{{ _('Descargar PDF') }}">
       <i class="bi bi-file-earmark-pdf me-1"></i>{{ _('PDF') }}

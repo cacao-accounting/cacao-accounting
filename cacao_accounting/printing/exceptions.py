@@ -21,5 +21,9 @@ class TemplateValidationError(PrintingError):
     """Raised when template validation fails."""
 
 
+class PDFNotSupportedError(PrintingError):
+    """Raised when a continuous-paper template cannot be exported as PDF."""
+
+
 class PrintableDocumentNotRegisteredError(PrintingError):
     """Raised when a printable document type is not registered."""
