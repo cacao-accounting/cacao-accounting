@@ -97,9 +97,11 @@ permisos(modulo=id_modulo("imports"), usuario=usuario.id) %}
         </div>
       </div>
 
-      {% if batch.import_status == 0 and acceso.actualizar %}
+      {% if batch.import_status in (0, 1, 2, 3, 7) and acceso.actualizar %}
       <div class="card mb-4">
-        <div class="card-header">{{ _("Cargar Archivo") }}</div>
+        <div class="card-header">
+          {% if batch.import_status == 0 %}{{ _("Cargar Archivo") }}{% else %}{{ _("Reemplazar Archivo") }}{% endif %}
+        </div>
         <div class="card-body">
           <form
             action="{{ url_for('imports.upload', batch_id=batch.id) }}"
@@ -119,7 +121,7 @@ permisos(modulo=id_modulo("imports"), usuario=usuario.id) %}
       {% endif %}
 
       <div class="d-grid gap-2">
-        {% if batch.import_status == 1 and acceso.validar %}
+        {% if batch.import_status in (1, 2, 3, 7) and acceso.validar %}
         <form
           action="{{ url_for('imports.validate', batch_id=batch.id) }}"
           method="POST"
