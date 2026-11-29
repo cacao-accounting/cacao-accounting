@@ -305,7 +305,13 @@ def validate_award_request(
         .scalars()
         .all()
     )
-    if not selections:
+    # #1430: una clave que no identifica una línea real de la RFQ no puede
+    # descartarse en silencio: dejaría un award finalizado sin líneas y
+    # bloquearía la solicitud sin posibilidad de abrir otra ronda.
+    real_item_ids = {item.id for item in items}
+    if set(selections) - real_item_ids:
+        raise PurchaseSourcingError(_("Una línea seleccionada ya no existe."))
+    if not any(selections.get(item.id) for item in items):
         raise PurchaseSourcingError(_("Debe adjudicar al menos una línea."))
     manual_override_items = _find_manual_override_items(rfq, items, offers, selections)
     if manual_override_items and (not is_purchase_sourcing_authorizer(user_id) or not reason):
