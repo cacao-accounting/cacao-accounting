@@ -419,8 +419,14 @@ def _batch_consumption_dependencies(
     #2343: una salida anterior al ingreso no depende de él solo por compartir
     lote. Se reconstruye el saldo diario del lote excluyendo el documento: si el
     acumulado nunca es negativo, la cancelación no crea stock negativo y no hay
-    dependencia real. Los movimientos del mismo día se netean porque su orden
-    intra-día no es auditable.
+    dependencia real.
+
+    Contrato de orden intra-día (#2364): ``StockLedgerEntry.posting_time`` es
+    anulable y no se asigna en ninguna ruta de contabilización; ``created`` e
+    ``id`` son datos técnicos sin contrato que acredite precedencia contable.
+    En consecuencia, las filas con igual ``posting_date`` se netean y no se
+    infiere precedencia del orden de consulta. Cambiar esta regla exige primero
+    evidencia de orden auditable y una decisión de negocio separada.
     """
     from cacao_accounting.database import StockLedgerEntry
 
@@ -455,7 +461,12 @@ def _batch_consumption_dependencies(
 
 
 def _daily_lot_balance_is_non_negative(lot_rows: Any) -> bool:
-    """Suma por fecha los movimientos del lote y descarta saldos negativos."""
+    """Suma por fecha los movimientos del lote y descarta saldos negativos.
+
+    Aplica el contrato de neteo intra-día documentado en
+    ``_batch_consumption_dependencies``: sin orden auditable no se prioriza
+    ninguna fila dentro de una misma ``posting_date``.
+    """
     daily: dict[date, Decimal] = {}
     for _voucher_type, _voucher_id, qty_change, posting_date in lot_rows:
         daily[posting_date] = daily.get(posting_date, Decimal("0")) + Decimal(str(qty_change))
