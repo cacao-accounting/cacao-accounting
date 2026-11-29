@@ -11,10 +11,13 @@ usuario, igual que el listado de ``/admin/me/pending-approvals``.
 
 from __future__ import annotations
 
-from datetime import date
+import re
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from flask_login import login_user
+from sqlalchemy import event
 
 from cacao_accounting import create_app
 from cacao_accounting.auth import proteger_passwd
@@ -434,3 +437,68 @@ def test_admin_cloud_pierde_el_post_al_revocar_su_concesion(aprobaciones_cloud):
             database.session.execute(database.select(ApprovalAction).filter_by(approval_request_id=request_id)).scalars().all()
         )
         assert len(acciones) == acciones_antes
+
+
+def _agregar_solicitudes_paginadas(application, cantidad: int = 25) -> None:
+    """Siembra solicitudes visibles con orden temporal estable para la bandeja."""
+    with application.app_context():
+        for indice in range(cantidad):
+            factura = SalesInvoice(
+                company="alpha",
+                posting_date=date(2026, 11, 1),
+                document_type="sales_invoice",
+                document_no=f"INV-PAGE-{indice:02}",
+                grand_total=Decimal("10"),
+            )
+            database.session.add(factura)
+            database.session.flush()
+            database.session.add(
+                ApprovalRequest(
+                    document_type="sales_invoice",
+                    document_id=factura.id,
+                    company_id="alpha",
+                    requested_by="aprobador",
+                    status="Pending Approval",
+                    created_at=datetime(2026, 12, 1) + timedelta(seconds=indice),
+                )
+            )
+        database.session.commit()
+
+
+def test_bandeja_pagina_sin_materializar_todas_las_solicitudes(aprobaciones_cloud):
+    """La primera y segunda página muestran 20 y 5 solicitudes nuevas, no las 29."""
+    _agregar_solicitudes_paginadas(aprobaciones_cloud)
+    client = _authenticated_client(aprobaciones_cloud, "admin")
+
+    primera = client.get("/me/pending-approvals?page=1").get_data(as_text=True)
+    segunda = client.get("/me/pending-approvals?page=2").get_data(as_text=True)
+
+    assert len(set(re.findall(r"INV-PAGE-\d{2}", primera))) == 20
+    assert len(set(re.findall(r"INV-PAGE-\d{2}", segunda))) == 5
+    assert "Siguiente" in primera
+    assert "Anterior" in segunda
+
+
+def test_pagina_carga_documentos_y_solicitantes_por_lote(aprobaciones_cloud):
+    """Una página no ejecuta un SELECT de factura o usuario por cada solicitud."""
+    _agregar_solicitudes_paginadas(aprobaciones_cloud)
+    consultas: list[str] = []
+
+    def registrar(conn, cursor, statement, parameters, context, executemany):
+        consultas.append(statement)
+
+    with aprobaciones_cloud.app_context():
+        administrador = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        with aprobaciones_cloud.test_request_context("/me/pending-approvals"):
+            login_user(administrador)
+            event.listen(database.engine, "before_cursor_execute", registrar)
+            try:
+                from cacao_accounting.admin.services import visible_pending_approval_items
+
+                pagina = visible_pending_approval_items(page=1, per_page=20)
+            finally:
+                event.remove(database.engine, "before_cursor_execute", registrar)
+
+    assert len(pagina.items) == 20
+    assert sum(bool(re.search(r"\bFROM sales_invoice\b", sql)) for sql in consultas) == 1
+    assert sum(bool(re.search(r"\bFROM user\b", sql)) for sql in consultas) == 1

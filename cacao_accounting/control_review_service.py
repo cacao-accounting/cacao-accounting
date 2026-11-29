@@ -267,7 +267,7 @@ def reject_review(req: Any, user: Any, comments: str | None = None) -> None:
         database.session.flush()
 
 
-def review_pending_info(req: Any, user: Any) -> dict | None:
+def review_pending_info(req: Any, user: Any, *, requester_name: str | None = None) -> dict | None:
     """Represent a review in the existing pending approval inbox."""
     if not review_is_allowed(req, user):
         return None
@@ -295,13 +295,13 @@ def review_pending_info(req: Any, user: Any) -> dict | None:
         else req.document_id
     )
     endpoint = endpoints[req.document_type]
-    requester = database.session.get(User, req.requested_by)
+    requester = database.session.get(User, req.requested_by) if requester_name is None else None
     return {
         "request": req,
         "document": req,
         "label": labels[req.document_type],
         "detail_url": url_for(endpoint[0], _external=False, **endpoint[1]),
-        "requester_name": requester.name or requester.user if requester else req.requested_by,
+        "requester_name": requester_name or (requester.name or requester.user if requester else req.requested_by),
         "amount": Decimal("0"),
         "doc_no": document_id,
         "review_payload": req.review_payload,

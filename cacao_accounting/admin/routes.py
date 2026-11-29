@@ -2222,11 +2222,13 @@ def pending_approvals():
         _process_pending_approval_post(ApprovalRequest, get_model_class)
         return redirect(url_for("admin.pending_approvals"))
 
-    my_pending = visible_pending_approval_items()
+    page = max(request.args.get("page", 1, type=int) or 1, 1)
+    pagination = visible_pending_approval_items(page=page, per_page=20)
 
     return render_template(
         "admin/pending_approvals.html",
-        pending_list=my_pending,
+        pending_list=pagination.items,
+        pagination=pagination,
         titulo=_("Mis Aprobaciones Pendientes"),
     )
 
