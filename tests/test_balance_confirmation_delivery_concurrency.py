@@ -8,9 +8,11 @@ from __future__ import annotations
 import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
-from threading import Barrier
+from threading import Barrier, Event
 from typing import Any, cast
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -96,9 +98,20 @@ def _confirmacion(application, *, expira_en: timedelta) -> str:
         return confirmation.id
 
 
-def _responder(application, confirmation_id: str) -> int:
+def _responder(
+    application,
+    confirmation_id: str,
+    *,
+    now: datetime | None = None,
+    capturado: Event | None = None,
+    continuar: Event | None = None,
+) -> int:
     with application.app_context():
-        now = datetime.now(timezone.utc)
+        now = now or datetime.now(timezone.utc)
+        if capturado is not None:
+            capturado.set()
+        if continuar is not None:
+            assert continuar.wait(timeout=30), "No se liberó la respuesta capturada"
         result = database.session.execute(
             update(BalanceConfirmation)
             .where(
@@ -115,10 +128,27 @@ def _responder(application, confirmation_id: str) -> int:
         return int(getattr(result, "rowcount", 0))
 
 
-def _expirar(application, confirmation_id: str) -> bool:
+def _expirar(
+    application,
+    confirmation_id: str,
+    *,
+    now: datetime | None = None,
+    capturado: Event | None = None,
+    continuar: Event | None = None,
+) -> bool:
+    from cacao_accounting.contabilidad import balance_confirmation_bp
+
     with application.app_context():
         confirmation = database.session.get(BalanceConfirmation, confirmation_id)
-        resultado = _mark_expired(confirmation)
+        if capturado is not None:
+            capturado.set()
+        if continuar is not None:
+            assert continuar.wait(timeout=30), "No se liberó la expiración capturada"
+        if now is None:
+            resultado = _mark_expired(confirmation)
+        else:
+            with patch.object(balance_confirmation_bp, "_utcnow", return_value=now):
+                resultado = _mark_expired(confirmation)
         database.session.commit()
         return resultado
 
@@ -181,65 +211,123 @@ def _postgresql_uri() -> str:
     return uri
 
 
+@contextmanager
 def _postgresql_app(uri: str):
-    """Crea la app en un esquema PostgreSQL aislado por ejecución."""
+    """Crea y limpia una app PostgreSQL en un esquema aislado por ejecución."""
     schema_name = f"bc_race_{uuid4().hex[:12]}"
     bootstrap_engine = create_engine(uri)
-    with bootstrap_engine.begin() as connection:
-        connection.execute(text(f'CREATE SCHEMA "{schema_name}"'))
-    bootstrap_engine.dispose()
-    engine_options: Any = {
-        "pool_size": 4,
-        "max_overflow": 0,
-        "connect_args": {"options": f"-csearch_path={schema_name}"},
-    }
-    application = create_app(
-        {
-            **configuracion,
-            "SQLALCHEMY_DATABASE_URI": uri,
-            "SQLALCHEMY_ENGINE_OPTIONS": cast(Any, engine_options),
-            "SQLALCHEMY_TRACK_MODIFICATIONS": False,
-            "WTF_CSRF_ENABLED": False,
-            "TESTING": True,
-            "MODO_ESCRITORIO": False,
-            "SECRET_KEY": "isolated-balance-race-test",
-        }
-    )
-    with application.app_context():
-        database.create_all()
-    return application
-
-
-def test_carrera_expiracion_y_respuesta_en_postgresql():
-    """QA2 H1: la respuesta gana y el UPDATE condicional no la degrada en Tier 1."""
-    application = _postgresql_app(_postgresql_uri())
-    confirmation_id = _confirmacion(application, expira_en=timedelta(hours=1))
+    application = None
     try:
-        filas, _ = _carrera(application, confirmation_id)
+        with bootstrap_engine.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema_name}"'))
+        engine_options: Any = {
+            "pool_size": 4,
+            "max_overflow": 0,
+            "connect_args": {"options": f"-csearch_path={schema_name}"},
+        }
+        application = create_app(
+            {
+                **configuracion,
+                "SQLALCHEMY_DATABASE_URI": uri,
+                "SQLALCHEMY_ENGINE_OPTIONS": cast(Any, engine_options),
+                "SQLALCHEMY_TRACK_MODIFICATIONS": False,
+                "WTF_CSRF_ENABLED": False,
+                "TESTING": True,
+                "MODO_ESCRITORIO": False,
+                "SECRET_KEY": "isolated-balance-race-test",
+            }
+        )
+        with application.app_context():
+            database.create_all()
+        yield application
+    finally:
+        if application is not None:
+            with application.app_context():
+                database.session.remove()
+                database.engine.dispose()
+        with bootstrap_engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE'))
+        bootstrap_engine.dispose()
+
+
+def test_postgresql_expiracion_posterior_gana_contra_respuesta_vigente():
+    """La respuesta captura tiempo válido, pero el CAS posterior pierde contra expired."""
+    with _postgresql_app(_postgresql_uri()) as application:
+        confirmation_id = _confirmacion(application, expira_en=timedelta(hours=1))
         with application.app_context():
             confirmation = database.session.get(BalanceConfirmation, confirmation_id)
-            assert filas == 1
-            assert confirmation.status == "confirmed"
-            assert confirmation.response_type == "confirmed"
-            assert confirmation.responded_at is not None
-    finally:
-        with application.app_context():
-            database.session.remove()
-            database.engine.dispose()
+            assert confirmation is not None and confirmation.expires_at is not None
+            deadline = confirmation.expires_at
+        respuesta_capturada = Event()
+        continuar_respuesta = Event()
+        expiracion_capturada = Event()
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            respuesta = workers.submit(
+                _responder,
+                application,
+                confirmation_id,
+                now=deadline - timedelta(seconds=1),
+                capturado=respuesta_capturada,
+                continuar=continuar_respuesta,
+            )
+            try:
+                assert respuesta_capturada.wait(timeout=10)
+                expiracion = workers.submit(
+                    _expirar,
+                    application,
+                    confirmation_id,
+                    now=deadline + timedelta(seconds=1),
+                    capturado=expiracion_capturada,
+                )
+                assert expiracion_capturada.wait(timeout=10)
+                assert expiracion.result(timeout=30) is True
+            finally:
+                continuar_respuesta.set()
+            filas = respuesta.result(timeout=30)
 
-
-def test_carrera_expiracion_gana_en_postgresql():
-    """QA2 H1: con la solicitud vencida la respuesta CAS no la reabre."""
-    application = _postgresql_app(_postgresql_uri())
-    confirmation_id = _confirmacion(application, expira_en=timedelta(seconds=-1))
-    try:
-        filas, _ = _carrera(application, confirmation_id)
         with application.app_context():
             confirmation = database.session.get(BalanceConfirmation, confirmation_id)
             assert filas == 0
             assert confirmation.status == "expired"
             assert confirmation.response_type is None
-    finally:
+            assert confirmation.responded_at is None
+
+
+def test_postgresql_respuesta_vigente_gana_contra_expiracion_posterior():
+    """La expiración captura tiempo vencido, pero su CAS posterior pierde contra confirmed."""
+    with _postgresql_app(_postgresql_uri()) as application:
+        confirmation_id = _confirmacion(application, expira_en=timedelta(hours=1))
         with application.app_context():
-            database.session.remove()
-            database.engine.dispose()
+            confirmation = database.session.get(BalanceConfirmation, confirmation_id)
+            assert confirmation is not None and confirmation.expires_at is not None
+            deadline = confirmation.expires_at
+        expiracion_capturada = Event()
+        continuar_expiracion = Event()
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            expiracion = workers.submit(
+                _expirar,
+                application,
+                confirmation_id,
+                now=deadline + timedelta(seconds=1),
+                capturado=expiracion_capturada,
+                continuar=continuar_expiracion,
+            )
+            try:
+                assert expiracion_capturada.wait(timeout=10)
+                filas = workers.submit(
+                    _responder,
+                    application,
+                    confirmation_id,
+                    now=deadline - timedelta(seconds=1),
+                ).result(timeout=30)
+            finally:
+                continuar_expiracion.set()
+            expiro = expiracion.result(timeout=30)
+
+        with application.app_context():
+            confirmation = database.session.get(BalanceConfirmation, confirmation_id)
+            assert filas == 1
+            assert expiro is False
+            assert confirmation.status == "confirmed"
+            assert confirmation.response_type == "confirmed"
+            assert confirmation.responded_at is not None
