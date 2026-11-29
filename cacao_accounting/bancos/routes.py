@@ -70,7 +70,7 @@ from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 from cacao_accounting.contabilidad.posting import PostingError, cancel_document, submit_document
 
 
-from cacao_accounting.document_flow.service import apply_payment_reconciliation
+from cacao_accounting.document_flow.service import DocumentFlowError, apply_payment_reconciliation
 
 
 from cacao_accounting.document_flow.context import effective_currency
@@ -322,6 +322,7 @@ def bancos_conciliacion_facturas_pagos():
     """Interfaz dedicada para aplicar pagos existentes contra facturas."""
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
 
+    http_status = 200
     if request.method == "POST":
         try:
             payload = json.loads(request.form.get("payment_reconciliation_payload") or "{}")
@@ -338,22 +339,25 @@ def bancos_conciliacion_facturas_pagos():
             database.session.commit()
             flash(_("Conciliación de facturas y pagos aplicada correctamente."), "success")
             return redirect(url_for("bancos.bancos_conciliacion_facturas_pagos", reconciliation_id=reconciliation.id))
+        except DocumentFlowError as exc:
+            database.session.rollback()
+            flash_error(exc)
+            if exc.status_code == 409:
+                http_status = 409
         except ValueError as exc:
             database.session.rollback()
             flash_error(exc)
-        except Exception as exc:  # noqa: BLE001
-            from cacao_accounting.document_flow import DocumentFlowError
-
+        except Exception:  # noqa: BLE001
             database.session.rollback()
-            if isinstance(exc, DocumentFlowError):
-                flash_error(exc)
-            else:
-                raise
+            raise
 
-    return render_template(
-        "bancos/conciliacion_facturas_pagos.html",
-        titulo=_("Conciliación Facturas/Pagos") + " - " + APPNAME,
-        companies=obtener_lista_entidades_por_id_razonsocial(),
+    return (
+        render_template(
+            "bancos/conciliacion_facturas_pagos.html",
+            titulo=_("Conciliación Facturas/Pagos") + " - " + APPNAME,
+            companies=obtener_lista_entidades_por_id_razonsocial(),
+        ),
+        http_status,
     )
 
 
