@@ -374,6 +374,9 @@
     });
 
     for (const confCol of configColumns) {
+      if (confCol.field === 'warehouse' && config.showLineWarehouse !== true) {
+        continue;
+      }
       if (!defaultCols.some(d => d.field === confCol.field)) {
         columnsList.push({ ...confCol });
       }
