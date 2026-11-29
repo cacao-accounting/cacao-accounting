@@ -49,9 +49,9 @@ def _normalize_validation_base_url(base_url: str | None) -> str:
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError(_("La URL base de validación externa debe usar http o https."))
     if parsed.username or parsed.password:
-        raise ValueError(_("La URL base de validaci?n externa no debe incluir credenciales."))
+        raise ValueError(_("La URL base de validación externa no debe incluir credenciales."))
     if parsed.query or parsed.fragment or "?" in candidate or "#" in candidate:
-        raise ValueError(_("La URL base de validaci?n externa no debe incluir query ni fragmento."))
+        raise ValueError(_("La URL base de validación externa no debe incluir query ni fragmento."))
 
     return candidate.rstrip("/")
 

@@ -22891,6 +22891,18 @@ msgstr "No debit or credit notes were found."
 msgid "Configuración de validación externa actualizada."
 msgstr "External validation configuration updated."
 
+#: cacao_accounting/printing/settings.py:50
+msgid "La URL base de validación externa debe usar http o https."
+msgstr "The external validation base URL must use http or https."
+
+#: cacao_accounting/printing/settings.py:52
+msgid "La URL base de validación externa no debe incluir credenciales."
+msgstr "The external validation base URL must not include credentials."
+
+#: cacao_accounting/printing/settings.py:54
+msgid "La URL base de validación externa no debe incluir query ni fragmento."
+msgstr "The external validation base URL must not include a query or fragment."
+
 #: cacao_accounting/printing/admin_routes.py:100
 #, python-format
 msgid "Error al crear plantilla: %(error)s"
