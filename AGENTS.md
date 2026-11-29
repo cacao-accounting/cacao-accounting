@@ -128,7 +128,7 @@ la salida de su etapa. Completar la implementación no equivale a aceptar defini
   autorizado → comentar la entrega en GitHub → retirar `needs-work` y agregar `fix-proposed` → responder y terminar.
 - Si las pruebas del caso y los linters requeridos pasan y la solución está completa, debe completar esa entrega.
   No puede dejar el issue en `needs-work` por falta de revisión QA. El commit local y `fix-proposed` preceden a QA1.
-- Está prohibido invocar QA1, QA2 o QA3 como subagentes, incluso con contexto nuevo. La independencia requiere
+- Está prohibido invocar QA1 o QA2 como subagentes, incluso con contexto nuevo. La independencia requiere
   sesiones separadas asignadas por la persona responsable, no revisores creados por el implementador.
 - Si falta autorización para crear el commit, acceso a GitHub o permisos para comentar o cambiar etiquetas,
   entrega el trabajo disponible e identifica exactamente el paso bloqueado. No declara una transición que no realizó
@@ -137,21 +137,19 @@ la salida de su etapa. Completar la implementación no equivale a aceptar defini
 | Etapa asignada | Entrada | Salida obligatoria si aprueba o completa su trabajo |
 | --- | --- | --- |
 | Implementador | Issue en `needs-work` y tarea de implementación | Commit validado, comentario de entrega y cambio a `fix-proposed`; termina. |
-| QA1 | `fix-proposed` y commits entregados | Comentario de aprobación de esos commits; mantiene `fix-proposed` y termina. |
-| QA2 | `fix-proposed` y aprobación de QA1 de la misma versión | Revisión registrada y cambio a `fix-confirmed`; termina. |
-| QA3 o administrador | `fix-confirmed` y revisiones satisfactorias | Aceptación registrada y cambio a `fixed`; termina. |
+| QA1 | `fix-proposed` | Revisión registrada y cambio a `fix-confirmed`; termina. |
+| QA2 | `fix-confirmed` y revisiones satisfactorias | Aceptación registrada y cambio a `fixed`; termina. |
 
 - El implementador produce la entrada de QA1: commits con la solución y sus pruebas, resultados satisfactorios de
   los controles requeridos, comentario de entrega en el issue y transición de `needs-work` a `fix-proposed`.
   Cuando se cumplen estas condiciones, debe entregar sin esperar aprobaciones QA ni pedir confirmación adicional
   para esa transición. Retener la entrega deja sin entrada a los agentes de revisión y bloquea el pipeline.
-- QA1, QA2 y QA3 trabajan en sesiones separadas, con contexto independiente de la conversación y del razonamiento
+- QA1 y QA2 trabajan en sesiones separadas, con contexto independiente de la conversación y del razonamiento
   interno del implementador. Ningún agente debe crear subagentes para ejecutar otra etapa del pipeline ni asumir
   otro rol por iniciativa propia. El implementador no convoca, coordina ni espera revisores antes de entregar.
   La persona responsable coordina la asignación de las etapas siguientes.
 - Cada revisión identifica el issue y los commits evaluados y se fundamenta en los requisitos, el código, el diff,
-  las pruebas y la evidencia de verificaciones. QA2 debe comprobar que la aprobación de QA1 corresponde a la
-  versión evaluada. Una corrección posterior requiere nuevas revisiones QA1 y QA2 sobre la nueva versión.
+  las pruebas y la evidencia de verificaciones.
 - Un rechazo entrega hallazgos concretos y devuelve el issue a `needs-work`; el revisor termina su intervención.
   La persona responsable asigna la corrección. El implementador corrige y entrega nuevamente a `fix-proposed`,
   sin iniciar un ciclo automático de subagentes ni prolongar su sesión hasta obtener aceptación.
@@ -173,38 +171,32 @@ la salida de su etapa. Completar la implementación no equivale a aceptar defini
      previa de QA ni confirmación adicional. Después entrega el resultado y termina su intervención.
      Si un control requerido falla o no puede ejecutarse, documenta el bloqueo, mantiene `needs-work` y entrega el
      estado pendiente sin presentarlo como una solución lista para QA. No hace push sin autorización expresa.
-  2. **Primer agente de QA (QA1):** Recibe una solución en `fix-proposed` y realiza una revisión estática, rigurosa e independiente del código y de la solución
-     implementada. No modifica código, no ejecuta pruebas ni linters, pues estos controles corresponden al implementador.
-     Debe verificar la corrección funcional, lógica de negocio en marco de los flujos de negocio O2C, S2P, R2R, I2F y CTM
-     estandares, robustez, mantenibilidad, consistencia arquitectónica, casos límite, posibles regresiones y suficiencia de
-     las pruebas implementadas. **Criterio de aprobación:** solo puede aprobar si la solución satisface los requisitos,
-     preserva los invariantes del sistema y no presenta defectos relevantes ni riesgos sin resolver. Si aprueba, mantiene el
-     issue en `fix-proposed` y comenta su aprobación con los commits evaluados, dejando la entrega disponible para QA2.
-     Si rechaza, retira `fix-proposed`, lo mueve a `needs-work`, comenta los hallazgos en GitHub y documenta los asuntos
-     pendientes en `feedback.md`, con evidencia y recomendaciones concretas, utilizando un formato oneliner en el archivo
-     `feedback.md`.
-  3. **Segundo agente de QA (QA2):** Recibe una solución en `fix-proposed` aprobada por QA1 y ejecuta una segunda revisión estática, rigurosa e independiente,
-     sin modificar código ni repetir pruebas o linters. No debe limitarse a aceptar las conclusiones de QA1: debe evaluar por cuenta propia la
-     implementación, los requisitos, la lógica de negocio en marco de los flujos negocios O2C, S2P, R2R, I2F y CTM estandares,
-     los casos límite, la cobertura funcional y los riesgos de regresión. Criterio de aprobación: únicamente puede mover el issue
-     a `fix-confirmed` si confirma que la solución es correcta, completa, robusta y coherente con las reglas del proyecto, sin
-     defectos bloqueantes ni observaciones pendientes; retira `fix-proposed` al agregar `fix-confirmed`.
-     En caso contrario, debe retirar `fix-proposed` y devolverlo a `needs-work`. En ambos casos debe
-     comentar su decisión y justificación en GitHub y registrar su revisión local en `review.md` utilizando un formato oneliner.
-  4. **Regla de aceptación y retroalimentación:** QA1 y QA2 deben emitir evaluaciones independientes, fundamentadas en evidencia
-     y criterios técnicos verificables. Ninguna aprobación puede basarse únicamente en que las pruebas pasaron o en la conformidad
-     del agente anterior. Todo rechazo debe identificar el problema, su impacto y el comportamiento esperado. Cualquier retorno
-     a `needs-work` requiere una nueva asignación de corrección y posteriores revisiones QA1 → QA2, coordinadas por la
-     persona responsable. No obliga al implementador a convocar revisores ni a esperar su aprobación. Ningún agente debe
-     cerrar issues ni realizar push sin autorización expresa, el objetivo de los agentes es asegurar que el sistema ofrezca completa,
-     robusta, predecible, auditable de los flujos de negocio O2C, S2P, R2R, I2F y CTM estandares manejados por la industria.
-  5. **Cierre definitivo y cuarta revisión:** El estado `fix-confirmed` no constituye una aceptación definitiva. Un issue en este
+  2. **Primer agente de QA (QA1):** Recibe una solución en `fix-proposed` y ejecuta una revisión estática, rigurosa e independiente,
+     sin modificar código ni repetir pruebas o linters. Debe evaluar por cuenta propia la implementación, los requisitos, la lógica
+     de negocio en marco de los flujos negocios O2C, S2P, R2R, I2F y CTM estandares, los casos límite, la cobertura funcional y los
+     riesgos de regresión. Criterio de aprobación: únicamente puede mover el issue a `fix-confirmed` si confirma que la solución es
+     correcta, completa, robusta y coherente con las reglas del proyecto, sin defectos bloqueantes ni observaciones pendientes;
+     retira `fix-proposed` al agregar `fix-confirmed`. En caso contrario, debe retirar `fix-proposed` y devolverlo a `needs-work`.
+     En ambos casos debe comentar su decisión y justificación en GitHub y registrar su revisión local en `review.md` utilizando un
+     formato oneliner.
+  3. **Segundo agente de QA (QA2):** El estado `fix-confirmed` no constituye una aceptación definitiva. Un issue en este.
      estado puede regresar a `needs-work` si se identifican defectos, regresiones, inconsistencias o incumplimientos de los requisitos,
-     siempre que la decisión esté técnicamente fundamentada y documentada mediante un comentario en GitHub. Únicamente un cuarto agente
-     expresamente autorizado (QA3) o el administrador del repositorio puede mover un issue a `fixed`, después de verificar que la
+     siempre que la decisión esté técnicamente fundamentada y documentada mediante un comentario en GitHub. Únicamente un segundo agente
+     expresamente autorizado (QA2) o el administrador del repositorio puede mover un issue a `fixed`, después de verificar que la
      solución cumple los criterios de aceptación y que las revisiones anteriores fueron satisfactorias. Los agentes Implementador,
-     QA1 y QA2 no están autorizados a establecer el estado `fixed`. Ningún cambio de estado o cambio de etiqueta debe realizarse sin
-     justificación y trazabilidad. Al mover a `fixed` o devolver a `needs-work`, se retira `fix-confirmed`.
+     y QA1 no están autorizados a establecer el estado `fixed`. Ningún cambio de estado o cambio de etiqueta debe realizarse sin
+     justificación y trazabilidad. Al mover a `fixed` o devolver a `needs-work`, se retira `fix-confirmed`.  En ambos casos debe comentar
+     su decisión y justificación en GitHub y registrar su revisión local en `feedback.md` utilizando un formato oneliner.
+  4. **Cierre final:** Solo el usuario a cargo de la tarea o un agente explicitamente autorizado por este puede tomar issues etiquetados
+     como `fixed` y cerrarlos. Un issue etiquedado como `fixed` puede regresar a `needs-work`. Por este motivo el revisor final debe hacer
+     una revisión profunda, rigurosa, estricta, completa e integral de la solución propuesto, para el cierre final los ciclos finales anteriores
+     de desarrllo y QA son solo historicos, el agente final no debe asumir nada y validar todo contra el HEAD del repositorio al momento de la
+     verificación. Es posible que el trabajo realizado este correctamente implementado pero falte una prueba o una situación de borde que no se
+     ha considerado, si la implementacion es correcta el cierre del issue puede aprobarse condicionada a la apertura de un follo-up (un nuevo issue
+     asociado al issue original que se esta cerrando). Si hay un error de producto, la solución no es completa, robusto, bien implementada, correcta,
+     funcional y logica se debe devolver a `needs-work`.  En ambos casos debe comentar su decisión y justificación en GitHub y registrar su revisión
+     local en `review.md` utilizando un formato oneliner.
+
 
 ## Contexto
 
