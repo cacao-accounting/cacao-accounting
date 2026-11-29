@@ -59,6 +59,7 @@
       (_('Fecha'), registro.posting_date),
       (_('Proveedor'), registro.supplier_name or registro.supplier_id),
       (_('Total'), format_money_with_currency(registro.grand_total, currency_code)),
+      (_('Impuestos'), format_money_with_currency(registro.tax_total, currency_code)),
       (_('Moneda'), currency_code),
       (_('Observaciones'), registro.remarks)
     ],

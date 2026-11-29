@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 from typing import Any
 
 from cacao_accounting.database import (
@@ -37,6 +38,7 @@ from cacao_accounting.database import (
     SalesRequest,
     SalesRequestItem,
     SerialNumber,
+    TaxTemplate,
     SupplierQuotation,
     SupplierQuotationItem,
     database,
@@ -59,6 +61,7 @@ from cacao_accounting.imports.utils.validation import (
 )
 from cacao_accounting.imports.utils.dates import parse_import_date
 from cacao_accounting.inventario.service import InventoryServiceError, validate_serial_transition
+from cacao_accounting.tax_pricing_service import TaxPricingError, calculate_taxes
 
 
 from cacao_accounting.i18n import _
@@ -848,6 +851,8 @@ class SupplierQuotationAdapter(TransactionDocumentAdapter):
 class PurchaseOrderAdapter(TransactionDocumentAdapter):
     """Adaptador para Órdenes de Compra."""
 
+    columns = [*TransactionDocumentAdapter.columns, "impuesto"]
+
     def __init__(self) -> None:
         """Configura importación de órdenes de compra."""
         super().__init__(
@@ -863,6 +868,96 @@ class PurchaseOrderAdapter(TransactionDocumentAdapter):
                 invoice_fields=("billed_qty",),
             )
         )
+
+    def _resolved_tax_template(self, company_id: str, supplier_id: str, currency: str) -> TaxTemplate | None:
+        """Resolve and validate the supplier's purchase tax template."""
+        supplier = database.session.execute(
+            database.select(CompanyParty).filter_by(company=company_id, party_id=supplier_id, is_active=True)
+        ).scalar_one_or_none()
+        template_id = supplier.tax_template_id if supplier else None
+        if not template_id:
+            return None
+        template = database.session.get(TaxTemplate, template_id)
+        if (
+            template is None
+            or not template.is_active
+            or template.template_type != "buying"
+            or template.company not in (None, company_id)
+            or template.currency not in (None, currency)
+        ):
+            raise ValueError(_("La plantilla fiscal del proveedor no está activa o no aplica a esta orden."))
+        return template
+
+    def _tax_results(
+        self, rows: list[dict[str, Any]], company_id: str, supplier_id: str, currency: str
+    ) -> tuple[TaxTemplate | None, Decimal, Decimal]:
+        """Calculate purchase-order taxes and validate observed row amounts."""
+        observed: list[Decimal | None] = []
+        for row in rows:
+            raw = row.get("impuesto")
+            if raw in (None, ""):
+                observed.append(None)
+                continue
+            amount = self._finite_decimal(raw, "impuesto")
+            if amount < 0:
+                raise ValueError(_("El impuesto observado no puede ser negativo."))
+            observed.append(amount.quantize(Decimal("0.0001")))
+
+        template = self._resolved_tax_template(company_id, supplier_id, currency)
+        if template is None:
+            if any(value not in (None, Decimal("0.0000")) for value in observed):
+                raise ValueError(_("Hay impuesto observado sin una plantilla fiscal aplicable."))
+            return None, Decimal("0"), Decimal("0")
+
+        tax_total = Decimal("0")
+        payable_delta = Decimal("0")
+        for row, observed_amount in zip(rows, observed):
+            quantity = self._finite_decimal(row.get("cantidad"), "cantidad")
+            rate = self._finite_decimal(row.get("precio_unitario"), "precio_unitario")
+            line_amount = quantity * rate
+            result = calculate_taxes(
+                SimpleNamespace(company=company_id, _tax_items=[SimpleNamespace(amount=line_amount)]), template.id
+            )
+            expected = sum((line.amount for line in result.lines), Decimal("0")).quantize(Decimal("0.0001"))
+            if observed_amount is not None and observed_amount != expected:
+                raise ValueError(_("El impuesto observado no coincide con la plantilla fiscal."))
+            tax_total += expected
+            payable_delta += result.payable_delta
+        return template, tax_total.quantize(Decimal("0.0001")), payable_delta.quantize(Decimal("0.0001"))
+
+    def validate_document(self, document_data: list[dict[str, Any]], context: dict[str, Any] | None = None) -> list[str]:
+        """Validate supplier tax configuration and any observed tax amounts."""
+        errors = super().validate_document(document_data, context)
+        if not document_data:
+            return errors
+        row = document_data[0]
+        company_id = str((context or {}).get("company_id") or "")
+        supplier_id = str(row.get("tercero") or "")
+        try:
+            posting_date = parse_import_date(row.get("fecha"))
+            source = self._source_document(row.get("documento_origen"))
+            currency, _base_currency, _exchange_rate = self._currency_and_rate(row, source, company_id, posting_date)
+            self._tax_results(document_data, company_id, supplier_id, currency)
+        except (ValueError, TaxPricingError) as exc:
+            errors.append(str(exc))
+        return errors
+
+    def build_document(self, document_data: list[dict[str, Any]], context: dict[str, Any]) -> dict[str, Any]:
+        """Build an order with its supplier tax template and calculated totals."""
+        document = super().build_document(document_data, context)
+        header = document["header"]
+        template, tax_total, payable_delta = self._tax_results(
+            document_data, str(header.company), str(header.supplier_id or ""), str(header.transaction_currency or "")
+        )
+        header.tax_template_id = template.id if template else None
+        header.tax_total = tax_total
+        header.net_total = header.total
+        header.grand_total = (header.total or Decimal("0")) + payable_delta
+        rate = Decimal(str(header.exchange_rate or "1"))
+        header.base_grand_total = (header.grand_total * rate).quantize(Decimal("0.0001"))
+        header.outstanding_amount = header.grand_total
+        header.base_outstanding_amount = header.base_grand_total
+        return document
 
 
 class PurchaseReceiptAdapter(TransactionDocumentAdapter):
