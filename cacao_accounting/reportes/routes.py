@@ -783,7 +783,7 @@ def accounts_payable():
             party_type="supplier",
             party_id=party_id,
             as_of_date=as_of_date,
-            include_returns=False,
+            include_returns=True,
         )
     )
     return _render_operational_framework(
@@ -821,7 +821,7 @@ def ap_aging():
             party_type="supplier",
             party_id=party_id,
             as_of_date=as_of_date,
-            include_returns=False,
+            include_returns=True,
         )
     )
     return _render_operational_framework(

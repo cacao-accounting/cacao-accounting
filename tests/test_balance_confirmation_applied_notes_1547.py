@@ -123,6 +123,7 @@ def _relation(
         amount=amount,
         relation_type="invoice_reversal",
         status=status,
+        created=datetime(2026, 5, 1, tzinfo=UTC),
         cancelled_at=cancelled_at,
         reversed_at=reversed_at,
     )

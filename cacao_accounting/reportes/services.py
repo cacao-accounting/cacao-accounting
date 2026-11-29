@@ -234,6 +234,7 @@ class AgingReport:
 
     rows: list[ReportRow]
     totals: dict[str, Decimal]
+    columns: list[str] | None = None
 
 
 def _decimal_value(value: Any) -> Decimal:
@@ -379,8 +380,10 @@ def _document_base_factor(document: Any) -> Decimal:
 
 
 def _document_sign(document: Any) -> Decimal:
-    """Devuelve signo negativo para devoluciones que reducen el submayor."""
-    return Decimal("-1") if bool(getattr(document, "is_return", False)) else Decimal("1")
+    """Return the accounting sign for credit-note and return subtypes."""
+    document_type = str(getattr(document, "document_type", "") or "").lower()
+    is_credit = bool(getattr(document, "is_return", False)) or "credit_note" in document_type or "return" in document_type
+    return Decimal("-1") if is_credit else Decimal("1")
 
 
 def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) -> tuple[str, Any, Any]:
@@ -390,7 +393,14 @@ def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) 
         document_model = SalesInvoice
         query = select(SalesInvoice).filter_by(company=filters.company)
         query = query.where(_document_active_at_cutoff(SalesInvoice, effective_as_of))
-        query = query.where(or_(SalesInvoice.reversal_of.is_(None), SalesInvoice.reversal_of == ""))
+        query = query.where(
+            or_(
+                SalesInvoice.reversal_of.is_(None),
+                SalesInvoice.reversal_of == "",
+                SalesInvoice.is_return.is_(True),
+                SalesInvoice.document_type.in_(("sales_credit_note", "sales_return")),
+            )
+        )
         if filters.party_id:
             query = query.filter_by(customer_id=filters.party_id)
     elif filters.party_type == "supplier":
@@ -398,7 +408,14 @@ def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) 
         document_model = PurchaseInvoice
         query = select(PurchaseInvoice).filter_by(company=filters.company)
         query = query.where(_document_active_at_cutoff(PurchaseInvoice, effective_as_of))
-        query = query.where(or_(PurchaseInvoice.reversal_of.is_(None), PurchaseInvoice.reversal_of == ""))
+        query = query.where(
+            or_(
+                PurchaseInvoice.reversal_of.is_(None),
+                PurchaseInvoice.reversal_of == "",
+                PurchaseInvoice.is_return.is_(True),
+                PurchaseInvoice.document_type == "purchase_credit_note",
+            )
+        )
         if filters.party_id:
             query = query.filter_by(supplier_id=filters.party_id)
     else:
@@ -1128,10 +1145,12 @@ def get_aging_report(filters: AgingFilters) -> AgingReport:
     rows: list[ReportRow] = []
     for row in subledger.rows:
         outstanding = _decimal_value(row.values["outstanding_amount"])
-        if outstanding <= 0:
+        if outstanding == 0:
             continue
         party_id = row.values.get("party_reference_id") or row.values["party_id"]
-        due_date = row.values["posting_date"] + timedelta(days=party_terms.get(party_id or "", 0))
+        posting_date = row.values["posting_date"]
+        is_credit = outstanding < 0
+        due_date = posting_date if is_credit else posting_date + timedelta(days=party_terms.get(party_id or "", 0))
         days = (filters.as_of_date - due_date).days
         bucket = "0_30"
         if days > 90:
@@ -1146,7 +1165,9 @@ def get_aging_report(filters: AgingFilters) -> AgingReport:
         values["days"] = days
         values["bucket"] = bucket
         rows.append(ReportRow(values=values, source_id=row.source_id))
-    return AgingReport(rows=rows, totals=bucket_totals)
+    bucket_totals["total"] = sum(bucket_totals.values(), Decimal("0"))
+    columns = list(rows[0].values) if rows else []
+    return AgingReport(rows=rows, totals=bucket_totals, columns=columns)
 
 
 def _compute_maturity_bucket(days: int) -> str:
@@ -3105,7 +3126,7 @@ def _movement_group_expression(group_by: str) -> Any | None:
 def _grouped_movement_query(query: Any, filters: FinancialReportFilters, group_expression: Any) -> Any:
     """Calcula orden, saldos y subtotales en SQL sin materializar el mayor."""
     order = _gl_sort_order(filters.sort_by, filters.sort_dir)
-    account = func.coalesce(func.nullif(GLEntry.account_code, ""), Accounts.code, "")
+    account = cast(Any, func.coalesce(func.nullif(GLEntry.account_code, ""), Accounts.code, ""))
     indexed = (
         query.order_by(None)
         .with_only_columns(
@@ -3408,7 +3429,7 @@ def _grouped_account_gl_query(
     los ``CASE`` siguientes. Los grupos sin apertura ni movimiento se
     descartan para no mostrar cuentas ajenas a la ventana consultada.
     """
-    account_code = func.coalesce(GLEntry.account_code, Accounts.code, "")
+    account_code = cast(Any, func.coalesce(GLEntry.account_code, Accounts.code, ""))
     movement_condition = _grouped_movement_condition(period_start, period_end, period_ids)
     opening_condition = _grouped_opening_condition(period_start, period_ids)
     if not filters.include_closing:

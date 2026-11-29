@@ -428,6 +428,8 @@ def compute_outstanding_amount(
         # documento; se descuentan aqui para que el corte comun del subledger
         # (reportes y validaciones de conciliacion) coincida.
         balance -= _compute_allocated_notes_amount(document, as_of_date=as_of_date)
+        if is_return:
+            balance += _compute_applied_credit_amount(document, as_of_date=as_of_date)
         return _outstanding_result(balance, is_return=is_return, signed=signed)
     allocated_payments = sum(
         decimal_or_zero(reference.allocated_amount)
@@ -435,6 +437,8 @@ def compute_outstanding_amount(
     )
     allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date)
     outstanding = grand_total - allocated_payments - allocated_notes
+    if is_return:
+        outstanding -= _compute_applied_credit_amount(document, as_of_date=as_of_date)
     return _outstanding_result(outstanding, is_return=is_return, signed=signed)
 
 
@@ -451,6 +455,7 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
     raw_document_type = getattr(document, "document_type", None) or getattr(document, "__tablename__", "")
     document_type = normalize_doctype(str(raw_document_type or ""))
     document_id = getattr(document, "id", "")
+    company = getattr(document, "company", None)
 
     def _sum_notes(target_types: tuple[str, ...]) -> Decimal:
         query = (
@@ -464,7 +469,10 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
                 DocumentRelation.source_type == document_type,
                 DocumentRelation.source_id == document_id,
                 _relation_active_at_cutoff(as_of_date),
+                DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
                 _document_active_at_cutoff(SalesInvoice, as_of_date),
+                SalesInvoice.company == company,
                 SalesInvoice.document_type.in_(target_types),
                 SalesInvoice.posting_date <= as_of_date,
             )
@@ -482,7 +490,10 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
                 DocumentRelation.source_type == document_type,
                 DocumentRelation.source_id == document_id,
                 _relation_active_at_cutoff(as_of_date),
+                DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
                 _document_active_at_cutoff(PurchaseInvoice, as_of_date),
+                PurchaseInvoice.company == company,
                 PurchaseInvoice.document_type.in_(target_types),
                 PurchaseInvoice.posting_date <= as_of_date,
             )
@@ -495,6 +506,63 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
     res_debit = _sum_notes(("sales_debit_note", "purchase_debit_note"))
 
     return res_credit - res_debit
+
+
+def _compute_applied_credit_amount(document: Any, as_of_date: date) -> Decimal:
+    """Sum credit-note applications effective by the cutoff date."""
+    from cacao_accounting.database import ARAPLedgerEntry
+
+    raw_document_type = getattr(document, "document_type", None) or getattr(document, "__tablename__", "")
+    document_type = normalize_doctype(str(raw_document_type or ""))
+    document_id = str(getattr(document, "id", ""))
+    company = getattr(document, "company", None)
+    amount = Decimal("0")
+
+    sales_source_types = ("sales_invoice", "sales_debit_note")
+    sales_amount = database.session.execute(
+        select(func.sum(DocumentRelation.amount))
+        .join(SalesInvoice, DocumentRelation.source_id == SalesInvoice.id)
+        .where(
+            DocumentRelation.target_type == document_type,
+            DocumentRelation.target_id == document_id,
+            DocumentRelation.source_type.in_(sales_source_types),
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+            SalesInvoice.company == company,
+            _relation_active_at_cutoff(as_of_date),
+            DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+            _document_active_at_cutoff(SalesInvoice, as_of_date),
+            SalesInvoice.posting_date <= as_of_date,
+        )
+    ).scalar_one_or_none()
+    amount += decimal_or_zero(sales_amount)
+
+    purchase_amount = database.session.execute(
+        select(func.sum(DocumentRelation.amount))
+        .join(PurchaseInvoice, DocumentRelation.source_id == PurchaseInvoice.id)
+        .where(
+            DocumentRelation.target_type == document_type,
+            DocumentRelation.target_id == document_id,
+            DocumentRelation.source_type.in_(("purchase_invoice", "purchase_debit_note")),
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+            PurchaseInvoice.company == company,
+            _relation_active_at_cutoff(as_of_date),
+            DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+            _document_active_at_cutoff(PurchaseInvoice, as_of_date),
+            PurchaseInvoice.posting_date <= as_of_date,
+        )
+    ).scalar_one_or_none()
+    amount += decimal_or_zero(purchase_amount)
+
+    represented_amount = database.session.execute(
+        select(func.sum(ARAPLedgerEntry.document_amount)).where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == document_id,
+            ARAPLedgerEntry.event_type == "allocation",
+            ARAPLedgerEntry.document_amount > 0,
+            ARAPLedgerEntry.posting_date <= as_of_date,
+        )
+    ).scalar_one_or_none()
+    return max(amount - decimal_or_zero(represented_amount), Decimal("0"))
 
 
 def _compute_cash_consumed_from_reference(
