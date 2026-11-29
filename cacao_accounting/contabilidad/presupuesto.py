@@ -516,6 +516,8 @@ def reporte():
             "project_id": request.form.get("project_id"),
             "account_from": request.form.get("account_from") or request.args.get("account_from"),
             "account_to": request.form.get("account_to") or request.args.get("account_to"),
+            "period_from_id": request.form.get("period_from_id") or request.args.get("period_from_id"),
+            "period_to_id": request.form.get("period_to_id") or request.args.get("period_to_id"),
         }
 
         if all([filters["company"], filters["budget_id"], filters["ledger_id"], filters["fiscal_year_id"]]):
