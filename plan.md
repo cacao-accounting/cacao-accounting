@@ -87,9 +87,9 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1339](https://github.com/cacao-accounting/cacao-accounting/issues/1339) | Impide agregar valores a dimensiones inactivas | fixed |
 | [#1340](https://github.com/cacao-accounting/cacao-accounting/issues/1340) | Define unicidad y precedencia de valores dimensionales | fix-proposed |
 | [#1342](https://github.com/cacao-accounting/cacao-accounting/issues/1342) | Valida cuenta bancaria al elegir plantilla de cheque | fixed |
-| [#1383](https://github.com/cacao-accounting/cacao-accounting/issues/1383) | fix: conserva grupo al importar terceros | needs-work |
+| [#1383](https://github.com/cacao-accounting/cacao-accounting/issues/1383) | fix: conserva grupo al importar terceros | fixed |
 | [#1389](https://github.com/cacao-accounting/cacao-accounting/issues/1389) | Evita insertar dos veces líneas importadas | fix-proposed |
-| [#1390](https://github.com/cacao-accounting/cacao-accounting/issues/1390) | Calcula la fecha predeterminada en la zona local | needs-work |
+| [#1390](https://github.com/cacao-accounting/cacao-accounting/issues/1390) | Calcula la fecha predeterminada en la zona local | fix-proposed |
 | [#1393](https://github.com/cacao-accounting/cacao-accounting/issues/1393) | Permite corregir lotes con errores desde la interfaz | needs-work |
 | [#1395](https://github.com/cacao-accounting/cacao-accounting/issues/1395) | Limita la cancelación de lotes al estado procesando | needs-work |
 | [#1396](https://github.com/cacao-accounting/cacao-accounting/issues/1396) | Importación ODS omite filas repetidas | fix-proposed |
