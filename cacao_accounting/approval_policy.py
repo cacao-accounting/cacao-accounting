@@ -50,10 +50,29 @@ def module_rank(user: Any, module_name: str) -> int | None:
     return max(ranks) if ranks else None
 
 
-def authorized(user: Any, company: str, module_name: str, action: str = "approve") -> bool:
+def authorized(
+    user: Any,
+    company: str,
+    module_name: str,
+    action: str = "approve",
+    *,
+    cache: dict[tuple[str, str, str], bool] | None = None,
+) -> bool:
     """Check active identity, enabled company, module permissions and tenant scope."""
+    cache_key = (str(getattr(user, "id", "")), company, f"{module_name}:{action}")
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
     if getattr(user, "active", None) is not True:
-        return False
+        result = False
+    else:
+        result = _authorized_active_user(user, company, module_name, action)
+    if cache is not None:
+        cache[cache_key] = result
+    return result
+
+
+def _authorized_active_user(user: Any, company: str, module_name: str, action: str) -> bool:
+    """Check tenant, module and role permissions for an active identity."""
     entity = database.session.execute(select(Entity).where(Entity.code == company, Entity.enabled.is_(True))).first()
     module_enabled = database.session.execute(
         select(Modules.id).where(Modules.module == module_name, Modules.enabled.is_(True))
@@ -101,7 +120,13 @@ def build_policy(document: Any, requester_id: str, doctype: str) -> dict[str, An
     return {"requires_independent": True, "module": module, "preparers": preparers}
 
 
-def permits_independent_approval(snapshot: dict[str, Any], user: Any, company: str) -> bool:
+def permits_independent_approval(
+    snapshot: dict[str, Any],
+    user: Any,
+    company: str,
+    *,
+    authorization_cache: dict[tuple[str, str, str], bool] | None = None,
+) -> bool:
     """Enforce strict independence and seniority under the frozen review snapshot.
 
     The review must be performed by a different, active approver whose explicit
@@ -110,7 +135,7 @@ def permits_independent_approval(snapshot: dict[str, Any], user: Any, company: s
     admin-prepared document.
     """
     module = snapshot.get("module", "")
-    if not authorized(user, company, module):
+    if not authorized(user, company, module, cache=authorization_cache):
         return False
     preparers = snapshot.get("preparers", [])
     if not preparers or any(str(item["user_id"]) == str(user.id) for item in preparers):

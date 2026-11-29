@@ -479,7 +479,7 @@ def test_bandeja_pagina_sin_materializar_todas_las_solicitudes(aprobaciones_clou
     assert "Anterior" in segunda
 
 
-def test_pagina_carga_documentos_y_solicitantes_por_lote(aprobaciones_cloud):
+def test_pagina_carga_documentos_solicitantes_y_reglas_por_lote(aprobaciones_cloud):
     """Una página no ejecuta un SELECT de factura o usuario por cada solicitud."""
     _agregar_solicitudes_paginadas(aprobaciones_cloud)
     consultas: list[str] = []
@@ -488,9 +488,9 @@ def test_pagina_carga_documentos_y_solicitantes_por_lote(aprobaciones_cloud):
         consultas.append(statement)
 
     with aprobaciones_cloud.app_context():
-        administrador = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        aprobador = database.session.execute(database.select(User).filter_by(user="aprobador")).scalar_one()
         with aprobaciones_cloud.test_request_context("/me/pending-approvals"):
-            login_user(administrador)
+            login_user(aprobador)
             event.listen(database.engine, "before_cursor_execute", registrar)
             try:
                 from cacao_accounting.admin.services import visible_pending_approval_items
@@ -502,3 +502,4 @@ def test_pagina_carga_documentos_y_solicitantes_por_lote(aprobaciones_cloud):
     assert len(pagina.items) == 20
     assert sum(bool(re.search(r"\bFROM sales_invoice\b", sql)) for sql in consultas) == 1
     assert sum(bool(re.search(r"\bFROM user\b", sql)) for sql in consultas) == 1
+    assert sum(bool(re.search(r"\bFROM approval_matrix\b", sql)) for sql in consultas) == 1
