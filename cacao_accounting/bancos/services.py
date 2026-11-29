@@ -467,6 +467,8 @@ def petty_cash_open_vouchers_total(petty_cash: PettyCashAccount, as_of_date=None
                 database.and_(PettyCashVoucher.voucher_status == "liquidado", settled_expense_after_cutoff),
                 database.and_(
                     PettyCashVoucher.voucher_status == "cancelado",
+                    PettyCashVoucher.delivered_on.is_not(None),
+                    PettyCashVoucher.delivered_on <= as_of_date,
                     PettyCashVoucher.cancelled_at.is_not(None),
                     PettyCashVoucher.cancelled_at >= cutoff_start,
                 ),
@@ -986,12 +988,12 @@ def set_petty_cash_voucher_status(voucher: PettyCashVoucher, new_status: str) ->
             database.session.rollback()
             raise ValueError(_("No se puede cancelar un vale con un gasto contabilizado activo."))
     voucher.voucher_status = new_status
-    _apply_voucher_status_effects(voucher, new_status)
+    _apply_voucher_status_effects(voucher, new_status, current)
     database.session.commit()
     return voucher
 
 
-def _apply_voucher_status_effects(voucher: PettyCashVoucher, new_status: str) -> None:
+def _apply_voucher_status_effects(voucher: PettyCashVoucher, new_status: str, previous_status: str) -> None:
     """Registra el estado documental y la evidencia auditable de la transición.
 
     La fecha efectiva de entrega permite reconstruir el saldo histórico
@@ -999,6 +1001,8 @@ def _apply_voucher_status_effects(voucher: PettyCashVoucher, new_status: str) ->
     entrega original.
     """
     if new_status == "cancelado":
+        if previous_status == "entregado":
+            voucher.delivered_on = voucher.delivered_on or voucher.posting_date
         voucher.docstatus = 2
         voucher.cancelled_at = database.func.now()
     elif new_status == "entregado":

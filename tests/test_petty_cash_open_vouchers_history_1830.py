@@ -195,3 +195,43 @@ def test_cancelacion_posterior_conserva_el_saldo_del_corte(app, entorno_contable
         assert vale.cancelled_at is not None
         assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("100")
         assert petty_cash_open_vouchers_total(fondo, date.today() + timedelta(days=1)) == Decimal("0")
+
+
+def test_cancelacion_de_borrador_no_inventa_fecha_de_entrega(app, entorno_contable):
+    """Un borrador nunca entregado no forma parte del efectivo comprometido histórico."""
+    del entorno_contable
+    with app.app_context():
+        fondo = _fondo()
+        vale = PettyCashVoucher(
+            company=fondo.company,
+            petty_cash_id=fondo.id,
+            voucher_no=f"VALE-{uuid4().hex[:8]}",
+            voucher_status="borrador",
+            docstatus=0,
+            concept="Vale nunca entregado",
+            amount=Decimal("100"),
+            posting_date=ENTREGA,
+        )
+        database.session.add(vale)
+        database.session.commit()
+
+        set_petty_cash_voucher_status(vale, "cancelado")
+
+        assert vale.cancelled_at is not None
+        assert vale.delivered_on is None
+        assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("0")
+
+
+def test_cancelar_vale_legacy_entregado_guarda_evidencia_de_entrega(app, entorno_contable):
+    """Al cancelar un vale legacy entregado, posting_date fija su entrega histórica."""
+    del entorno_contable
+    with app.app_context():
+        fondo = _fondo()
+        vale = _vale(fondo)
+        vale.delivered_on = None
+        database.session.commit()
+
+        set_petty_cash_voucher_status(vale, "cancelado")
+
+        assert vale.delivered_on == ENTREGA
+        assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("100")
