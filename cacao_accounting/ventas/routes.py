@@ -108,6 +108,7 @@ from cacao_accounting.ventas.services import (
     _party_or_404,
     _item_by_code,
     _validate_and_reserve_stock_for_sales_order,
+    _lock_sales_order_for_reservation,
     _release_reservation_for_sales_order,
     _release_reservation_for_closed_sales_order,
     _release_reservation_for_delivery_note,
@@ -1891,9 +1892,11 @@ def ventas_orden_venta_cancel(order_id: str):
     if not registro:
         abort(404)
     exige_acceso_compania("sales", registro.company, "anular")
+    registro = _lock_sales_order_for_reservation(order_id)
+    if registro is None:
+        abort(404)
     if registro.docstatus != 1 or registro.status == "closed":
         abort(400)
-    lock_document_flow_document("sales_order", order_id)
     if has_active_source_relations("sales_order", order_id):
         flash(_("No se puede cancelar la orden de venta porque tiene notas de entrega o facturas activas."), "danger")
         return redirect(url_for(_ENDPOINT_ORDEN_VENTA, order_id=order_id))
@@ -1930,6 +1933,9 @@ def ventas_orden_venta_close(order_id: str):
     if not registro:
         abort(404)
     exige_acceso_compania("sales", registro.company, "autorizar")
+    registro = _lock_sales_order_for_reservation(order_id)
+    if registro is None:
+        abort(404)
     if registro.docstatus != 1 or registro.status == "closed":
         abort(400)
     if not sales_order_is_ready_to_close(registro):

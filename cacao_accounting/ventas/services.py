@@ -67,7 +67,7 @@ from cacao_accounting.document_flow.context import company_currency, effective_c
 from cacao_accounting.document_flow.validation import validate_sales_invoice_document_type
 
 from cacao_accounting.document_flow.repository import consumed_qty_for_source, next_relation_revision
-from cacao_accounting.document_flow.service import qty_in_base_uom, source_qty_in_base_uom
+from cacao_accounting.document_flow.service import lock_document_flow_document, qty_in_base_uom, source_qty_in_base_uom
 
 
 from cacao_accounting.decorators import (  # noqa: F401
@@ -534,6 +534,17 @@ def _validate_and_reserve_stock_for_sales_order(so: SalesOrder) -> None:
         bin_row.reserved_qty = Decimal(str(bin_row.reserved_qty or 0)) + required_qty
 
 
+def _lock_sales_order_for_reservation(order_id: str) -> SalesOrder | None:
+    """Serializa transiciones de reserva y refresca la orden bajo el lock."""
+    lock_document_flow_document("sales_order", str(order_id))
+    return database.session.execute(
+        database.select(SalesOrder)
+        .where(SalesOrder.id == order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+
+
 def _release_reservation_for_sales_order(so: SalesOrder) -> None:
     """Libera la reserva de inventario al cancelar una Orden de Venta.
 
@@ -541,6 +552,10 @@ def _release_reservation_for_sales_order(so: SalesOrder) -> None:
     Evita que una cancelaci?n aprobada tarde (approval engine) consuma reservas
     de otras ?rdenes tras un cierre que ya liber? el remanente.
     """
+    locked_order = _lock_sales_order_for_reservation(so.id)
+    if locked_order is None:
+        return
+    so = locked_order
     status = str(getattr(so, "status", "") or "").lower()
     docstatus = int(getattr(so, "docstatus", 0) or 0)
     if status == "closed" or docstatus == 2 or getattr(so, "cancelled_at", None):
@@ -571,6 +586,10 @@ def _release_reservation_for_closed_sales_order(so: SalesOrder) -> None:
     delivery balance; subtracting the entire ordered quantity could consume
     reservations belonging to other sales orders for the same stock bin.
     """
+    locked_order = _lock_sales_order_for_reservation(so.id)
+    if locked_order is None:
+        return
+    so = locked_order
     for item in database.session.execute(database.select(SalesOrderItem).filter_by(sales_order_id=so.id)).scalars():
         delivered_qty = consumed_qty_for_source(
             "sales_order",
@@ -609,6 +628,7 @@ def _release_reservation_for_delivery_note(dn: DeliveryNote) -> None:
     if getattr(dn, "reservation_released", False):
         return
 
+    _lock_sales_order_for_reservation(dn.sales_order_id)
     items = database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=dn.id)).scalars().all()
 
     for item in items:
@@ -639,7 +659,7 @@ def _restore_reservation_for_delivery_note(dn: DeliveryNote) -> None:
         return
     # Si la orden está cerrada, su reserva ya se liberó con el cierre:
     # restaurarla crearía una reserva fantasma (#1820).
-    source_order = database.session.get(SalesOrder, dn.sales_order_id)
+    source_order = _lock_sales_order_for_reservation(dn.sales_order_id)
     if source_order is not None and source_order.status == "closed":
         return
 

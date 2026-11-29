@@ -4,17 +4,34 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from pathlib import Path
+from threading import Event, current_thread
 
 import pytest
 
-from cacao_accounting.database import SalesOrder, SalesOrderItem, StockBin, database
-
-DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
+from cacao_accounting import create_app
+from cacao_accounting.config import configuracion
+from cacao_accounting.database import (
+    DeliveryNote,
+    DeliveryNoteItem,
+    DocumentRelation,
+    SalesOrder,
+    SalesOrderItem,
+    StockBin,
+    User,
+    database,
+)
+from cacao_accounting.ventas import routes as sales_routes
+from cacao_accounting.ventas import services as sales_services
 from cacao_accounting.ventas.services import (
     _release_reservation_for_closed_sales_order,
     _release_reservation_for_sales_order,
 )
+from conftest import _sembrar_entorno, _seed_worker_base_data
+
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _seed_two_orders(app):
@@ -83,6 +100,41 @@ def _seed_two_orders(app):
         )
         db.session.commit()
         return so_a.id, so_b.id
+
+
+@pytest.fixture
+def reservation_race_app(tmp_path: Path, request):
+    """App Desktop con SQLite de archivo para competir con sesiones reales."""
+    app = create_app(
+        {
+            **configuracion,
+            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'reservation-race.sqlite'}",
+            "SQLALCHEMY_TRACK_MODIFICATIONS": False,
+            "WTF_CSRF_ENABLED": False,
+            "TESTING": True,
+            "SECRET_KEY": "test-reservation-race-secret",
+            "MODO_ESCRITORIO": True,
+        }
+    )
+    with app.app_context():
+        database.create_all()
+        _seed_worker_base_data(app)
+        _sembrar_entorno(app, request, restaurar_libro_secundario=False)
+    yield app
+    with app.app_context():
+        database.session.remove()
+        database.engine.dispose()
+
+
+def _race_client(app):
+    """Cliente autenticado para una petición concurrente de ventas."""
+    with app.app_context():
+        admin_id = database.session.execute(database.select(User.id).filter_by(user="admin")).scalar_one()
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(admin_id)
+        session["_fresh"] = True
+    return client
 
 
 def test_release_is_idempotent_for_closed_order(app, entorno_contable):
@@ -184,3 +236,173 @@ def test_late_cancellation_approval_after_close_does_not_consume_other_reservati
             assert int(getattr(so_a_obj, "docstatus", 0) or 0) == 2
         else:
             assert "cambi" in str(snapshot_error).lower() or "snapshot" in str(snapshot_error).lower()
+
+
+@pytest.mark.parametrize("winner", ["close", "cancel"])
+def test_close_and_cancel_order_serialize_state(reservation_race_app, monkeypatch, winner):
+    """Cierre y cancelación releen la orden bajo el mismo lock antes de reservar."""
+    app = reservation_race_app
+    order_id, _other_order = _seed_two_orders(app)
+    first_locked = Event()
+    release_first = Event()
+    second_attempted = Event()
+    second_acquired = Event()
+    original_lock = sales_routes._lock_sales_order_for_reservation
+
+    def observe_lock(identifier):
+        second = current_thread().name.endswith("_1")
+        if second:
+            second_attempted.set()
+        result = original_lock(identifier)
+        if second:
+            second_acquired.set()
+        else:
+            first_locked.set()
+            assert release_first.wait(timeout=20)
+        return result
+
+    monkeypatch.setattr(sales_routes, "_lock_sales_order_for_reservation", observe_lock)
+    monkeypatch.setattr(sales_routes, "sales_order_is_ready_to_close", lambda _order: True)
+
+    def close_order():
+        return _race_client(app).post(f"/sales/sales-order/{order_id}/close").status_code
+
+    def cancel_order():
+        return _race_client(app).post(f"/sales/sales-order/{order_id}/cancel").status_code
+
+    try:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="order-reservation") as workers:
+            if winner == "close":
+                first = workers.submit(close_order)
+                assert first_locked.wait(timeout=10)
+                second = workers.submit(cancel_order)
+            else:
+                first = workers.submit(cancel_order)
+                assert first_locked.wait(timeout=10)
+                second = workers.submit(close_order)
+            assert second_attempted.wait(timeout=10)
+            assert not second_acquired.wait(timeout=0.2)
+            release_first.set()
+            first_result = first.result(timeout=30)
+            second_result = second.result(timeout=30)
+    finally:
+        release_first.set()
+
+    assert first_result == 302
+    assert second_result == 400
+    with app.app_context():
+        order = database.session.get(SalesOrder, order_id)
+        bin_row = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code="ITM1820", warehouse="WH1820")
+        ).scalar_one()
+        assert Decimal(str(bin_row.reserved_qty)) == Decimal("5")
+        if winner == "close":
+            assert order.status == "closed" and order.docstatus == 1
+        else:
+            assert order.docstatus == 2
+
+
+def test_delivery_cancel_waits_for_close_and_does_not_restore_closed_order(reservation_race_app, monkeypatch):
+    """Una DN cargada como abierta no restaura reserva si el cierre gana el lock."""
+    app = reservation_race_app
+    order_id, _other_order = _seed_two_orders(app)
+    with app.app_context():
+        order_item = database.session.execute(database.select(SalesOrderItem).filter_by(sales_order_id=order_id)).scalar_one()
+        note = DeliveryNote(
+            company="cacao",
+            docstatus=1,
+            sales_order_id=order_id,
+            document_no=f"DN-RACE-{order_id[-6:]}",
+            customer_name="Cliente 1820",
+            reservation_released=True,
+        )
+        database.session.add(note)
+        database.session.flush()
+        note_item = DeliveryNoteItem(
+            delivery_note_id=note.id,
+            item_code="ITM1820",
+            item_name="Item 1820",
+            qty=Decimal("4"),
+            uom="U1820",
+            warehouse="WH1820",
+        )
+        database.session.add(note_item)
+        database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                source_type="sales_order",
+                source_id=order_id,
+                source_item_id=order_item.id,
+                target_type="delivery_note",
+                target_id=note.id,
+                target_item_id=note_item.id,
+                company="cacao",
+                qty=Decimal("4"),
+                qty_in_base_uom=Decimal("4"),
+                uom="U1820",
+                relation_type="delivery",
+                status="active",
+            )
+        )
+        bin_row = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code="ITM1820", warehouse="WH1820")
+        ).scalar_one()
+        bin_row.reserved_qty = Decimal("11")
+        database.session.commit()
+        note_id = note.id
+
+    first_locked = Event()
+    release_first = Event()
+    second_attempted = Event()
+    second_acquired = Event()
+    original_route_lock = sales_routes._lock_sales_order_for_reservation
+    original_service_lock = sales_services._lock_sales_order_for_reservation
+
+    def hold_route_lock(identifier):
+        result = original_route_lock(identifier)
+        if current_thread().name.endswith("_0"):
+            first_locked.set()
+            assert release_first.wait(timeout=20)
+        return result
+
+    def observe_service_lock(identifier):
+        if current_thread().name.endswith("_1"):
+            second_attempted.set()
+        result = original_service_lock(identifier)
+        if current_thread().name.endswith("_1"):
+            second_acquired.set()
+        return result
+
+    monkeypatch.setattr(sales_routes, "_lock_sales_order_for_reservation", hold_route_lock)
+    monkeypatch.setattr(sales_services, "_lock_sales_order_for_reservation", observe_service_lock)
+    monkeypatch.setattr(sales_routes, "sales_order_is_ready_to_close", lambda _order: True)
+
+    def close_order():
+        return _race_client(app).post(f"/sales/sales-order/{order_id}/close").status_code
+
+    def cancel_note_reservation():
+        with app.app_context():
+            note = database.session.get(DeliveryNote, note_id)
+            sales_services._restore_reservation_for_delivery_note(note)
+            database.session.commit()
+
+    try:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="note-reservation") as workers:
+            close_future = workers.submit(close_order)
+            assert first_locked.wait(timeout=10)
+            note_future = workers.submit(cancel_note_reservation)
+            assert second_attempted.wait(timeout=10)
+            assert not second_acquired.wait(timeout=0.2)
+            release_first.set()
+            assert close_future.result(timeout=30) == 302
+            note_future.result(timeout=30)
+    finally:
+        release_first.set()
+
+    with app.app_context():
+        order = database.session.get(SalesOrder, order_id)
+        bin_row = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code="ITM1820", warehouse="WH1820")
+        ).scalar_one()
+        assert order.status == "closed"
+        assert Decimal(str(bin_row.reserved_qty)) == Decimal("5")
