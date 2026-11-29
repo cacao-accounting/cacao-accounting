@@ -15,21 +15,28 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from flask_login import login_user
+from sqlalchemy import inspect
 
 from cacao_accounting.bancos.reconciliation_service import (
     BankReconciliationError,
+    BankReconciliationMatch,
+    BankReconciliationRequest,
     _allocated_for_source,
     _allocated_for_target,
     _validate_target_allocation_currency,
     bank_transaction_pending_amount,
+    reconcile_bank_items,
 )
 from cacao_accounting.bancos.services import _refresh_bank_transaction_reconciliation
 from cacao_accounting.database import (
     Bank,
     BankAccount,
     BankTransaction,
+    PaymentEntry,
     Reconciliation,
     ReconciliationItem,
+    User,
     database,
 )
 
@@ -153,6 +160,57 @@ def test_validacion_de_moneda_admite_legacy_y_rechaza_incompatibles(app, concili
 
         with pytest.raises(BankReconciliationError, match="otra moneda"):
             _validate_target_allocation_currency("payment_entry", conciliacion_legacy["target"], transaccion)
+
+
+def test_aplicacion_concilia_destino_con_contexto_legacy(app, entorno_contable, conciliacion_legacy):
+    """El flujo de aplicación incluye asignaciones sin cuenta ni moneda guardadas."""
+    with app.app_context():
+        with app.test_request_context("/"):
+            admin_id = str(inspect(entorno_contable.admin_user).identity[0])
+            login_user(database.session.get(User, admin_id))
+            pago = PaymentEntry(
+                company="cacao",
+                posting_date=date(2026, 5, 15),
+                docstatus=1,
+                payment_type="receive",
+                bank_account_id=conciliacion_legacy["cuenta"],
+                currency="NIO",
+                received_amount=Decimal("200"),
+            )
+            database.session.add(pago)
+            database.session.flush()
+            partidas = database.session.execute(
+                database.select(ReconciliationItem).filter_by(reconciliation_id=conciliacion_legacy["reconciliacion"])
+            ).scalars()
+            for partida in partidas:
+                partida.target_id = pago.id
+                partida.reference_id = pago.id
+            transaccion_nueva = BankTransaction(
+                identity_key=f"legacy-apply-{uuid4().hex[:8]}",
+                bank_account_id=conciliacion_legacy["cuenta"],
+                posting_date=date(2026, 5, 15),
+                deposit=Decimal("100"),
+                withdrawal=Decimal("0"),
+            )
+            database.session.add(transaccion_nueva)
+            database.session.flush()
+
+            conciliacion = reconcile_bank_items(
+                BankReconciliationRequest(
+                    company="cacao",
+                    reconciliation_date=date(2026, 5, 15),
+                    matches=[BankReconciliationMatch(transaccion_nueva.id, "payment_entry", pago.id, Decimal("100"))],
+                )
+            )
+
+            asignacion = database.session.execute(
+                database.select(ReconciliationItem).filter_by(source_id=transaccion_nueva.id)
+            ).scalar_one()
+            assert conciliacion.id == asignacion.reconciliation_id
+            assert asignacion.bank_account_id == conciliacion_legacy["cuenta"]
+            assert asignacion.currency == "NIO"
+            assert asignacion.allocated_amount == Decimal("100")
+        database.session.rollback()
 
 
 @pytest.fixture

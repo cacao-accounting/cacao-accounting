@@ -33,10 +33,14 @@ la evidencia que exige `AGENTS.md`.
 | #2169 | Centro de costo demo predeterminado (código, nombre y compañía) |
 | #1848 | Bootstrap: ¿reanudación idempotente de `base_data` o fallo cerrado ante base parcial? |
 | #759 | Diario en borrador y valoración de inventario pendientes de definición |
-| #1318 | Estrategia de datos para contexto de conciliación heredado (hoy el backfill no existe y los consumidores usan fallbacks) |
+| #1318 | Sin migración ni backfill; cada consumidor resuelve el contexto heredado desde la transacción fuente y omite partidas huérfanas |
 
-Estas decisiones cambian reglas de negocio o el arranque de Desktop/Cloud; no
-corresponde al agente implementador adoptarlas por iniciativa propia.
+Las decisiones pendientes cambian reglas de negocio o el arranque de
+Desktop/Cloud; no corresponde al agente implementador adoptarlas por iniciativa
+propia. Para #1318, la persona responsable aprobó el 2026-11-29 conservar la
+resolución bajo demanda, sin migración ni backfill. El helper de backfill se
+retiró en `40453d45` (Refs: #1841, #1649); los consumidores deben resolver la
+cuenta y moneda desde la transacción fuente y omitir partidas huérfanas.
 
 ## 3. Refactor de esquema con migración
 
