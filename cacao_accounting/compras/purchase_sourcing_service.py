@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.database import (
     CacaoConfig,
+    DocumentRelation,
     PurchaseQuotation,
     PurchaseQuotationAward,
     PurchaseQuotationAwardItem,
@@ -214,13 +215,58 @@ def _offer_lines(quotation_id: str, item_code: str) -> list[SupplierQuotationIte
     )
 
 
+def _related_offer_line(quotation_id: str, item: PurchaseQuotationItem) -> SupplierQuotationItem | None:
+    """Resuelve la línea cotizada por la relación documental explícita."""
+    target_item_id = database.session.execute(
+        database.select(DocumentRelation.target_item_id)
+        .where(
+            DocumentRelation.source_type == "purchase_quotation",
+            DocumentRelation.source_id == str(item.purchase_quotation_id),
+            DocumentRelation.source_item_id == str(item.id),
+            DocumentRelation.target_type == "supplier_quotation",
+            DocumentRelation.target_id == str(quotation_id),
+            DocumentRelation.status == "active",
+        )
+        .order_by(DocumentRelation.created.desc(), DocumentRelation.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if not target_item_id:
+        return None
+    line = database.session.get(SupplierQuotationItem, target_item_id)
+    if line is None or str(line.supplier_quotation_id) != str(quotation_id):
+        return None
+    return line
+
+
+def _quotation_claims(quotation_id: str) -> tuple[set[str], set[str]]:
+    """Devuelve líneas RFQ y líneas cotizadas ya vinculadas explícitamente."""
+    rows = database.session.execute(
+        database.select(DocumentRelation.source_item_id, DocumentRelation.target_item_id).where(
+            DocumentRelation.source_type == "purchase_quotation",
+            DocumentRelation.target_type == "supplier_quotation",
+            DocumentRelation.target_id == str(quotation_id),
+            DocumentRelation.status == "active",
+        )
+    ).all()
+    return ({str(row[0]) for row in rows if row[0]}, {str(row[1]) for row in rows if row[1]})
+
+
 def offer_line_for_item(
     quotation_id: str, item: PurchaseQuotationItem, rfq_items: Sequence[PurchaseQuotationItem]
 ) -> SupplierQuotationItem | None:
-    """Match an offer line to the corresponding RFQ line occurrence."""
-    matching_items = [row for row in rfq_items if row.item_code == item.item_code]
+    """Match an offer line to the corresponding RFQ line occurrence.
+
+    La relación de línea guardada al cotizar desde el RFQ tiene prioridad
+    sobre la coincidencia por número de ocurrencia (#1482). Las líneas ya
+    vinculadas a otro renglón no se reutilizan por ocurrencia.
+    """
+    related = _related_offer_line(quotation_id, item)
+    if related is not None:
+        return related
+    claimed_sources, claimed_targets = _quotation_claims(quotation_id)
+    matching_items = [row for row in rfq_items if row.item_code == item.item_code and str(row.id) not in claimed_sources]
     occurrence = next((index for index, row in enumerate(matching_items) if row.id == item.id), -1)
-    lines = _offer_lines(quotation_id, item.item_code)
+    lines = [line for line in _offer_lines(quotation_id, item.item_code) if str(line.id) not in claimed_targets]
     if occurrence >= len(lines):
         logger.warning(
             "Supplier quotation %s has fewer lines for item %s than RFQ %s expects",
