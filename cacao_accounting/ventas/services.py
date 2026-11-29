@@ -1427,6 +1427,67 @@ def _save_sales_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
     return total_qty, total
 
 
+def _invoice_has_active_delivery_source(invoice: SalesInvoice) -> bool:
+    """Indica si las líneas de la factura ya consumen una DN aprobada."""
+    source_delivery = (
+        database.session.execute(
+            database.select(DocumentRelation.id)
+            .join(DeliveryNote, DeliveryNote.id == DocumentRelation.source_id)
+            .where(
+                DocumentRelation.source_type == "delivery_note",
+                DocumentRelation.target_type == "sales_invoice",
+                DocumentRelation.target_id == invoice.id,
+                DocumentRelation.status == "active",
+                DeliveryNote.docstatus == 1,
+                or_(DocumentRelation.company.is_(None), DocumentRelation.company == invoice.company),
+            )
+        )
+        .scalars()
+        .first()
+    )
+    return source_delivery is not None
+
+
+def _link_delivery_note_to_invoice(
+    invoice: SalesInvoice,
+    dn: DeliveryNote,
+    delivery_links: list[tuple[SalesInvoiceItem, DeliveryNoteItem]],
+) -> None:
+    """Marca la DN como hija automática de la factura mediante sus líneas."""
+    for si_item, dn_item in delivery_links:
+        create_document_relation(
+            source_type="delivery_note",
+            source_id=dn.id,
+            source_item_id=dn_item.id,
+            target_type="sales_invoice",
+            target_id=invoice.id,
+            target_item_id=si_item.id,
+            qty=si_item.qty,
+            uom=si_item.uom,
+            rate=si_item.rate or Decimal("0"),
+            amount=si_item.amount or Decimal("0"),
+            relation_type="invoice_delivery_note",
+        )
+
+
+def _delivery_note_currency(invoice: SalesInvoice) -> str:
+    """Resuelve la moneda base exigida por la DN derivada de la factura."""
+    if not invoice.transaction_currency:
+        raise PostingError(
+            _("La factura origen no tiene moneda transaccional explicita; no se puede derivar la Nota de Entrega.")
+        )
+    if invoice.base_currency:
+        return invoice.base_currency
+    from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+
+    base_currency = company_functional_currency(invoice.company)
+    if not base_currency:
+        raise PostingError(
+            _("La compañía de la factura no tiene moneda funcional configurada; no se puede derivar la Nota de Entrega.")
+        )
+    return base_currency
+
+
 def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote:
     """Crea y aprueba una Nota de Entrega desde una factura de venta.
 
@@ -1437,21 +1498,12 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote:
     items = database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice.id)).scalars().all()
     if not items:
         raise PostingError(_("La factura no tiene ítems para crear la Nota de Entrega."))
-
-    if not invoice.transaction_currency:
+    if _invoice_has_active_delivery_source(invoice):
         raise PostingError(
-            _("La factura origen no tiene moneda transaccional explicita; no se puede derivar la Nota de Entrega.")
+            _("El documento %(document_id)s está duplicado.") % {"document_id": invoice.document_no or invoice.id}
         )
-    if not invoice.base_currency:
-        from cacao_accounting.document_flow.currency_resolver import company_functional_currency
 
-        base_currency_value = company_functional_currency(invoice.company)
-        if not base_currency_value:
-            raise PostingError(
-                _("La compañía de la factura no tiene moneda funcional configurada; no se puede derivar la Nota de Entrega.")
-            )
-    else:
-        base_currency_value = invoice.base_currency
+    base_currency_value = _delivery_note_currency(invoice)
     dn = DeliveryNote(
         customer_id=invoice.customer_id,
         customer_name=invoice.customer_name,
@@ -1475,6 +1527,7 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote:
     )
 
     total = Decimal("0")
+    delivery_links: list[tuple[SalesInvoiceItem, DeliveryNoteItem]] = []
     for si_item in items:
         item_obj = _item_by_code(si_item.item_code)
         warehouse = si_item.warehouse or (item_obj.default_warehouse_id if item_obj else None)
@@ -1503,6 +1556,7 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote:
         )
         database.session.add(dn_item)
         database.session.flush()
+        delivery_links.append((si_item, dn_item))
         source_relation = database.session.execute(
             database.select(DocumentRelation).filter_by(
                 target_type="sales_invoice", target_id=invoice.id, target_item_id=si_item.id, status="active"
@@ -1534,6 +1588,7 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote:
 
     with approved_child_execution(invoice, dn, "delivery_note"):
         submit_document(dn)  # type: ignore[misc]
+    _link_delivery_note_to_invoice(invoice, dn, delivery_links)
     _release_reservation_for_delivery_note(dn)
     log_submit(dn)
 
@@ -2672,8 +2727,33 @@ def _cancel_linked_delivery_note(
     dn = database.session.get(DeliveryNote, invoice.delivery_note_id)
     if not dn or dn.docstatus != 1:
         return
-    from cacao_accounting.approval_engine import approved_child_execution
+    ownership = (
+        database.session.execute(
+            database.select(DocumentRelation).where(
+                DocumentRelation.source_type == "delivery_note",
+                DocumentRelation.source_id == dn.id,
+                DocumentRelation.target_type == "sales_invoice",
+                DocumentRelation.target_id == invoice.id,
+                DocumentRelation.relation_type == "invoice_delivery_note",
+                DocumentRelation.status == "active",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not ownership:
+        return
+    from datetime import UTC, datetime
 
+    from cacao_accounting.approval_engine import approved_child_execution
+    from cacao_accounting.internal_control_service import flow_evidence_transition
+
+    for relation in ownership:
+        with flow_evidence_transition(relation):
+            relation.status = "reverted"
+            relation.reversed_at = datetime.now(UTC)
+            relation.reversal_reason = "invoice_cancelled"
+        database.session.flush()
     with approved_child_execution(invoice, dn, "delivery_note"):
         cancel_document(
             dn,

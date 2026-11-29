@@ -13,6 +13,7 @@ from cacao_accounting.contabilidad.posting_service import PostingError, cancel_d
 from cacao_accounting.database import (
     ARAPLedgerEntry,
     ARAPOpenItem,
+    DocumentRelation,
     DocumentTransition,
     DeliveryNote,
     GLEntry,
@@ -303,6 +304,20 @@ def test_anular_factura_usa_fecha_de_contabilizacion_de_nota_vinculada(entorno_c
         )
         database.session.add(invoice)
         database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                source_type="delivery_note",
+                source_id=delivery_note.id,
+                target_type="sales_invoice",
+                target_id=invoice.id,
+                company="cacao",
+                qty=Decimal("1"),
+                amount=Decimal("0"),
+                relation_type="invoice_delivery_note",
+                status="active",
+            )
+        )
+        database.session.commit()
         actor_id = database.session.execute(select(User.id).where(User.user == "admin")).scalar_one()
 
         cancellation_calls = []
