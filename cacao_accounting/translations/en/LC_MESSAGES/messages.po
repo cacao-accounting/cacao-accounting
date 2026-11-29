@@ -27856,16 +27856,16 @@ msgstr "Equivalent"
 msgid "TC"
 msgstr "ER"
 
-msgid "Ciclo jerárquico detectado en"
+msgid "Ciclo jer?rquico detectado en"
 msgstr "Hierarchical cycle detected at"
 
-msgid "Revise la configuración de la jerarquía."
+msgid "Revise la configuraci?n de la jerarqu?a."
 msgstr "Review the hierarchy configuration."
 
 msgid "Padre no encontrado"
 msgstr "Parent not found"
 
-msgid "Ciclo jerárquico"
+msgid "Ciclo jer?rquico"
 msgstr "Hierarchical cycle"
 
 msgid ""
@@ -28586,36 +28586,6 @@ msgstr ""
 "Reversing the stock movement would leave the bin with a negative quantity "
 "for %(item)s in %(wh)s."
 
-msgid "No se pudo cargar el snapshot de inventario."
-msgstr "Could not load the inventory snapshot."
-
-msgid "tasa consultada"
-msgstr "looked-up rate"
-
-msgid "Enviados:"
-msgstr "Sent:"
-
-msgid "Errores:"
-msgstr "Errors:"
-
-msgid "La cuenta de inventario es obligatoria para la configuración de la bodega."
-msgstr "The inventory account is required for the warehouse configuration."
-
-msgid "Este tipo de documento no admite descripción por línea."
-msgstr "This document type does not accept a line description."
-
-msgid "Factura de compra origen"
-msgstr "Source purchase invoice"
-
-msgid "Seleccione una factura aprobada"
-msgstr "Select an approved invoice"
-
-msgid "Cargar factura"
-msgstr "Load invoice"
-
-msgid "No hay facturas de compra aprobadas para la compañía seleccionada."
-msgstr "There are no approved purchase invoices for the selected company."
-
 msgid "Documento:"
 msgstr "Document:"
 
@@ -28634,59 +28604,59 @@ msgstr "Inventory movement duplicated as an independent draft; it does not keep 
 msgid "El open item explícito %(open_item_id)s ya no está abierto."
 msgstr "The explicit open item %(open_item_id)s is no longer open."
 
-msgid "El número externo debe comenzar con el prefijo '%(prefix)s'."
-msgstr "The external number must start with the prefix '%(prefix)s'."
+#: cacao_accounting/printing/service.py
+msgid "La plantilla seleccionada es de papel continuo y no admite exportación PDF."
+msgstr "The selected template uses continuous paper and does not support PDF export."
 
-msgid "El serial %(serial)s no pertenece al documento origen de la devolución."
-msgstr "Serial %(serial)s does not belong to the source document of the return."
+#: cacao_accounting/printing/templates/admin/print_template_form.html
+msgid "Tamaño de papel fijo"
+msgstr "Fixed paper size"
 
-msgid "La cuenta bancaria %(account)s está inactiva."
-msgstr "Bank account %(account)s is inactive."
 
-msgid "La línea fiscal '%(concept)s' requiere una cuenta contable."
-msgstr "Fiscal line '%(concept)s' requires an accounting account."
+msgid "open"
+msgstr "Open"
 
-msgid "Sustituir"
-msgstr "Override"
+msgid "in_progress"
+msgstr "In progress"
 
-msgid "Acumular"
-msgstr "Append"
+msgid "closed"
+msgstr "Closed"
 
-msgid "Excluir"
-msgstr "Exclude"
+msgid "passed"
+msgstr "Passed"
 
-msgid "Reemplazar grupo"
-msgstr "Replace group"
+msgid "failed"
+msgstr "Failed"
 
-msgid "No se pudo determinar la cuenta de control AR/AP para la diferencia cambiaria."
-msgstr "The AR/AP control account for the exchange difference could not be determined."
+msgid "skipped"
+msgstr "Skipped"
 
-msgid "No existe cuenta de ganancia cambiaria realizada configurada."
-msgstr "No realized exchange gain account is configured."
+msgid "pending"
+msgstr "Pending"
 
-msgid "No existe cuenta de pérdida cambiaria realizada configurada."
-msgstr "No realized exchange loss account is configured."
+msgid "approved"
+msgstr "Approved"
 
-msgid "La cuenta contable de la diferencia cambiaria no existe."
-msgstr "The exchange difference accounting account does not exist."
+msgid "applied"
+msgstr "Applied"
 
-msgid "El documento origen debe estar aprobado para cerrar saldos."
-msgstr "The source document must be approved to close balances."
+msgid "reversed"
+msgstr "Reversed"
 
-msgid "El tipo de pago '%(payment_type)s' no es válido."
-msgstr "Payment type '%(payment_type)s' is not valid."
+msgid "monthly"
+msgstr "Monthly"
 
-msgid "Conciliación automática pendiente de aprobación por la regla de matching '{0}' contra {1} {2} por {3}."
-msgstr "Automatic reconciliation pending approval by matching rule '{0}' against {1} {2} for {3}."
+msgid "ledger_integrity"
+msgstr "Ledger integrity"
 
-msgid "La cotización debe pertenecer al mismo proveedor del documento origen."
-msgstr "The quotation must belong to the same supplier as the source document."
+msgid "subledger_integrity"
+msgstr "Subledger integrity"
 
-msgid "Solo se pueden editar vales en estado borrador."
-msgstr "Only vouchers in draft status can be edited."
+msgid "apply_recurring_journals"
+msgstr "Apply recurring journals"
 
-msgid "No se puede cambiar la compañía del vale."
-msgstr "The voucher company cannot be changed."
+msgid "exchange_revaluation"
+msgstr "Exchange revaluation"
 
-msgid "Vale de caja chica actualizado."
-msgstr "Petty cash voucher updated."
+msgid "project_capitalization"
+msgstr "Project capitalization"

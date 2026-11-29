@@ -1,5 +1,23 @@
 {% extends "base.html" %}
 {% block contenido %}
+{% set run_status_labels = {
+  'open': _('Abierto'),
+  'in_progress': _('En progreso'),
+  'closed': _('Cerrado'),
+} %}
+{% set check_status_labels = {
+  'passed': _('Aprobado'),
+  'failed': _('Fallido'),
+  'skipped': _('Omitido'),
+  'pending': _('Pendiente'),
+} %}
+{% set check_type_labels = {
+  'apply_recurring_journals': _('Aplicar comprobantes recurrentes'),
+  'exchange_revaluation': _('Revaluación cambiaria'),
+  'project_capitalization': _('Capitalización de proyectos'),
+  'ledger_integrity': _('Integridad contable'),
+  'subledger_integrity': _('Integridad de submayores'),
+} %}
 
 <nav aria-label="{{ _('breadcrumb') }}">
   <ol class="breadcrumb lh-sm">
@@ -146,7 +164,7 @@
         <tr>
           <td>{{ run.company }}</td>
           <td>{{ run_period.name if run_period else run.period_id }}</td>
-          <td><span class="badge text-bg-secondary">{{ run.run_status }}</span></td>
+          <td><span class="badge text-bg-secondary">{{ run_status_labels.get(run.run_status, run.run_status) }}</span></td>
           <td>{{ run.created }}</td>
           <td>
             <a class="btn btn-sm btn-outline-primary" href="{{ url_for('contabilidad.ver_cierre_mensual', identifier=run.id) }}">
@@ -171,7 +189,7 @@
   <div class="ca-report-context">
     <div><strong>{{ _('Compañía') }}:</strong> {{ close_run.company }}</div>
     <div><strong>{{ _('Periodo') }}:</strong> {{ selected_period.name if selected_period else close_run.period_id }}</div>
-    <div><strong>{{ _('Estado') }}:</strong> {{ close_run.run_status }}</div>
+    <div><strong>{{ _('Estado') }}:</strong> {{ run_status_labels.get(close_run.run_status, close_run.run_status) }}</div>
     <div><strong>{{ _('Paso actual') }}:</strong> {{ _('Aplicar comprobantes recurrentes') }}</div>
   </div>
 </section>
@@ -272,12 +290,12 @@
       <tbody>
         {% for check in checks %}
         <tr>
-          <td>{{ _(check.check_type) }}</td>
+          <td>{{ check_type_labels.get(check.check_type, _(check.check_type)) }}</td>
           <td>
             {% if check.check_status in ('passed', 'skipped') %}
-            <span class="badge text-bg-success">{{ _(check.check_status) }}</span>
+            <span class="badge text-bg-success">{{ check_status_labels.get(check.check_status, _(check.check_status)) }}</span>
             {% else %}
-            <span class="badge text-bg-danger">{{ _(check.check_status) }}</span>
+            <span class="badge text-bg-danger">{{ check_status_labels.get(check.check_status, _(check.check_status)) }}</span>
             {% endif %}
           </td>
           <td>
@@ -335,8 +353,8 @@
       <tbody>
         {% for check in checks %}
         <tr>
-          <td>{{ check.check_type }}</td>
-          <td><span class="badge text-bg-secondary">{{ check.check_status }}</span></td>
+          <td>{{ check_type_labels.get(check.check_type, _(check.check_type)) }}</td>
+          <td><span class="badge text-bg-secondary">{{ check_status_labels.get(check.check_status, _(check.check_status)) }}</span></td>
           <td>{{ check.message or '-' }}</td>
         </tr>
         {% else %}
