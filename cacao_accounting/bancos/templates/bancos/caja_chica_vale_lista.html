@@ -85,6 +85,11 @@
         </td>
         <td class="d-flex gap-1 flex-wrap">
           {% if item.voucher_status == 'borrador' and acceso.editar and acceso.tiene_acceso_compania(item.company) %}
+          <a
+            class="btn btn-outline-secondary btn-sm"
+            href="{{ url_for('bancos.caja_chica_vale_editar', v_id=item.id) }}"
+            >{{ _('Editar') }}</a
+          >
           <form
             method="post"
             action="{{ url_for('bancos.caja_chica_vale_estado', v_id=item.id) }}"

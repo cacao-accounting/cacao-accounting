@@ -207,8 +207,8 @@ def test_post_valido_persiste_el_vale(caja_vale_estado):
         assert vale.concept == "Compra de insumos de limpieza"
 
 
-def test_lista_de_vales_borrador_no_enlaza_edicion_inexistente(caja_vale_estado):
-    """La lista presenta acciones de estado disponibles para un borrador."""
+def test_lista_de_vales_borrador_enlaza_edicion_valida(caja_vale_estado):
+    """La lista presenta edición, entrega y cancelación para un borrador."""
     application, ids = caja_vale_estado
     client = application.test_client()
     _iniciar(client)
@@ -221,8 +221,66 @@ def test_lista_de_vales_borrador_no_enlaza_edicion_inexistente(caja_vale_estado)
     assert "Compra de insumos de limpieza" in cuerpo
     assert "Entregar" in cuerpo
     assert "Cancelar" in cuerpo
-    assert "Editar" not in cuerpo
-    assert "caja_chica_vale_editar" not in cuerpo
+    assert "Editar" in cuerpo
+    assert "/petty-cash-voucher/" in cuerpo and "/edit" in cuerpo
+
+
+def test_edicion_de_vale_borrador_persiste_los_cambios(caja_vale_estado):
+    """El vale en borrador se puede reabrir y actualizar por HTTP."""
+    application, ids = caja_vale_estado
+    client = application.test_client()
+    _iniciar(client)
+    _postear_vale(client, ids)
+    with application.app_context():
+        voucher = database.session.execute(database.select(PettyCashVoucher)).scalar_one()
+        voucher_id, voucher_no = voucher.id, voucher.voucher_no
+
+    form = client.get(f"/cash_management/petty-cash-voucher/{voucher_id}/edit")
+    assert form.status_code == 200
+    cuerpo = form.get_data(as_text=True)
+    assert "Editar Vale de Caja Chica" in cuerpo
+    assert "Compra de insumos de limpieza" in cuerpo
+    assert 'value="50.00"' in cuerpo or 'value="50.00000000"' in cuerpo
+
+    response = client.post(
+        f"/cash_management/petty-cash-voucher/{voucher_id}/edit",
+        data={
+            "company": "cacao",
+            "petty_cash_id": ids["fondo"],
+            "posting_date": "2026-11-13",
+            "delivered_to": "Luis Cajero",
+            "concept": "Compra de insumos actualizada",
+            "amount": "75.50",
+            "cost_center_code": ids["centro"],
+        },
+    )
+
+    assert response.status_code == 302
+    with application.app_context():
+        voucher = database.session.get(PettyCashVoucher, voucher_id)
+        assert voucher is not None
+        assert voucher.concept == "Compra de insumos actualizada"
+        assert voucher.amount == Decimal("75.50000000")
+        assert voucher.posting_date == date(2026, 11, 13)
+        assert voucher.delivered_to == "Luis Cajero"
+        assert voucher.voucher_no == voucher_no
+
+
+def test_edicion_de_vale_entregado_se_rechaza(caja_vale_estado):
+    """Un vale ya entregado no se puede editar por la ruta de borrador."""
+    application, ids = caja_vale_estado
+    client = application.test_client()
+    _iniciar(client)
+    _postear_vale(client, ids)
+    with application.app_context():
+        voucher = database.session.execute(database.select(PettyCashVoucher)).scalar_one()
+        voucher.voucher_status = "entregado"
+        database.session.commit()
+        voucher_id = voucher.id
+
+    response = client.get(f"/cash_management/petty-cash-voucher/{voucher_id}/edit")
+
+    assert response.status_code == 302
 
 
 def test_formulario_limpia_la_moneda_al_cambiar_compania(caja_vale_estado):

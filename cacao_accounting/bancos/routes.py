@@ -124,6 +124,7 @@ from cacao_accounting.bancos.services import (
     petty_cash_pending_replenishment_total,
     petty_cash_fund_currency,
     create_petty_cash_voucher,
+    update_petty_cash_voucher,
     petty_cash_accounts,
     petty_cash_expenses,
     petty_cash_ledger_balance_in_fund_currency,
@@ -1470,6 +1471,79 @@ def caja_chica_vale_nuevo():
 
     # Prellenar dimensiones segun la compania seleccionada (requiere JS/alpine del cliente)
     return render_template(BANCOS_CAJA_CHICA_VALE_NUEVO_HTML, form=formulario, fondos=fondos, titulo=titulo)
+
+
+def _voucher_model_state(voucher: PettyCashVoucher, fondos: list) -> SimpleNamespace:
+    """Construye el estado del formulario a partir de un vale persistido."""
+    fondo = next((registro for registro in fondos if registro.id == voucher.petty_cash_id), None)
+    return SimpleNamespace(
+        company=voucher.company or "",
+        company_label=voucher.company or "",
+        naming_series_id=voucher.naming_series_id or "",
+        petty_cash_id=voucher.petty_cash_id or "",
+        petty_cash_label=f"{fondo.company} - {fondo.name}" if fondo else (voucher.petty_cash_id or ""),
+        transaction_currency=voucher.transaction_currency or (fondo.currency if fondo else ""),
+        posting_date=voucher.posting_date,
+        amount=voucher.amount,
+        cost_center_code=voucher.cost_center_code or "",
+        unit_code=voucher.unit_code or "",
+        project_code=voucher.project_code or "",
+    )
+
+
+@bancos.route("/petty-cash-voucher/<v_id>/edit", methods=["GET", "POST"])
+@modulo_activo("cash")
+@login_required
+def caja_chica_vale_editar(v_id):
+    """Edita un vale de caja chica mientras permanece en borrador."""
+    from cacao_accounting.bancos.forms import FormularioPettyCashVoucher
+
+    voucher = database.session.get(PettyCashVoucher, v_id)
+    if not voucher:
+        abort(404)
+    exige_acceso_compania("cash", voucher.company or "", "editar")
+    if (voucher.voucher_status or "borrador") != "borrador":
+        flash(_("Solo se pueden editar vales en estado borrador."), "danger")
+        return redirect(url_for("bancos.caja_chica_vale_lista"))
+
+    formulario = FormularioPettyCashVoucher()
+    formulario.company.choices = [(code, code) for code in _cash_company_codes()]
+    fondos = _obtener_fondos_compania()
+    formulario.petty_cash_id.choices = [(f.id, f"{f.company} - {f.name}") for f in fondos]
+    titulo = _("Editar Vale de Caja Chica") + " - " + APPNAME
+
+    if request.method == "POST":
+        try:
+            update_petty_cash_voucher(
+                voucher,
+                company=request.form.get("company") or voucher.company,
+                petty_cash_id=request.form.get("petty_cash_id") or voucher.petty_cash_id,
+                posted_date=date.fromisoformat(request.form.get("posting_date") or date.today().isoformat()),
+                delivered_to=request.form.get("delivered_to") or None,
+                concept=request.form.get("concept") or "",
+                amount=_form_decimal("amount", "0"),
+                cost_center_code=request.form.get("cost_center_code") or None,
+                unit_code=request.form.get("unit_code") or None,
+                project_code=request.form.get("project_code") or None,
+                comments=request.form.get("comments") or None,
+            )
+        except ValueError as exc:
+            flash(_(str(exc)), "danger")
+        else:
+            flash(_("Vale de caja chica actualizado."), "success")
+            return redirect(url_for("bancos.caja_chica_vale_lista"))
+
+    formulario.delivered_to.data = voucher.delivered_to
+    formulario.concept.data = voucher.concept
+    formulario.amount.data = str(voucher.amount)
+    formulario.comments.data = voucher.comments
+    return render_template(
+        BANCOS_CAJA_CHICA_VALE_NUEVO_HTML,
+        form=formulario,
+        fondos=fondos,
+        titulo=titulo,
+        vale=_voucher_model_state(voucher, fondos),
+    )
 
 
 def _voucher_form_state(fondos: list) -> SimpleNamespace:
