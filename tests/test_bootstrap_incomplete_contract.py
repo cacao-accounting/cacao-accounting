@@ -71,7 +71,7 @@ def test_db_init_rechaza_base_parcial_sin_agregar_monedas(tmp_path, monkeypatch)
     result = CliRunner().invoke(cli.db_init)
     assert result.exit_code != 0
     salida = result.output.lower()
-    assert "parcial" in salida or "incompatible" in salida
+    assert "incompleta" in salida or "incompatible" in salida
     with app.app_context():
         assert set(database.session.execute(database.select(Currency.code)).scalars()) == {moneda}
 

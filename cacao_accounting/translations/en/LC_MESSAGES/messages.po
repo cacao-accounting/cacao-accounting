@@ -28768,3 +28768,24 @@ msgstr "The file or documents changed after part of the batch was committed. Kee
 
 msgid "No se pudo verificar el archivo fuente para guardar el progreso del lote."
 msgstr "The source file could not be verified to save batch progress."
+
+msgid "La base de datos no está inicializada; ejecute primero 'cacaoctl db init'."
+msgstr "The database is not initialized; run 'cacaoctl db init' first."
+
+msgid "La base de datos está incompleta o no es compatible; descártela y cree una nueva con 'cacaoctl db reset --force'."
+msgstr "The database is incomplete or incompatible; discard it and create a new one with 'cacaoctl db reset --force'."
+
+msgid "La base de datos está vacía; ejecute primero 'cacaoctl db init'."
+msgstr "The database is empty; run 'cacaoctl db init' first."
+
+msgid "Alembic conserva solo el baseline; no se aplican migraciones."
+msgstr "Alembic keeps only the baseline; no migrations are applied."
+
+msgid "La base de datos ya está inicializada."
+msgstr "The database is already initialized."
+
+msgid "La base de datos existente ser? reemplazada."
+msgstr "The existing database will be replaced."
+
+msgid "Base de datos creada."
+msgstr "Database created."

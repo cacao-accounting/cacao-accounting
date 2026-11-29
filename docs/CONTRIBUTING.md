@@ -123,7 +123,7 @@ Options:
 
 Commands:
   cleandb     Elimina la base de datos, solo disponible para desarrollo.
-  db          Perform database migrations.
+  db          Initialize or reset the database.
   initdb      Crea el esquema de la base de datos.
   routes      Show the routes for the app.
   run         Run a development server.

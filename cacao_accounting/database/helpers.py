@@ -7,16 +7,15 @@
 # --------------------------------------------------------------------------------------
 from datetime import date
 from os import environ
-import warnings
-from typing import Any, Optional, cast
+from typing import Optional
 from uuid import NAMESPACE_URL, uuid5
 
 # ---------------------------------------------------------------------------------------
 # Librerias de terceros
 # ---------------------------------------------------------------------------------------
 from flask import Flask, g, has_request_context
-from sqlalchemy import CheckConstraint, UniqueConstraint, update
-from sqlalchemy.exc import SAWarning, InternalError, InterfaceError, OperationalError, ProgrammingError, SQLAlchemyError
+from sqlalchemy import update
+from sqlalchemy.exc import InternalError, InterfaceError, OperationalError, ProgrammingError, SQLAlchemyError
 
 # ---------------------------------------------------------------------------------------
 # Recursos locales
@@ -98,283 +97,50 @@ def entidades_creadas():
         return False
 
 
-def _tabla_existe(nombre_tabla: str) -> bool:
-    """Indica si una tabla existe en el esquema actual."""
-    try:
-        from sqlalchemy import inspect as sa_inspect
-
-        return sa_inspect(database.engine).has_table(nombre_tabla)
-    except (OperationalError, ProgrammingError, InterfaceError):
-        database.session.rollback()
-        return False
-
-
-def _columnas_tabla(nombre_tabla: str) -> set[str]:
-    """Devuelve los nombres de columna de una tabla existente."""
-    from sqlalchemy import inspect as sa_inspect
-
-    inspector = sa_inspect(database.engine)
-    if not inspector.has_table(nombre_tabla):
-        return set()
-    return {column["name"] for column in inspector.get_columns(nombre_tabla)}
-
-
-def _revision_actual_alembic() -> tuple[str, ...]:
-    """Devuelve las revisiones Alembic aplicadas en la base actual."""
-    from cacao_accounting import alembic
-
-    try:
-        return tuple(str(getattr(rev, "revision", rev)) for rev in alembic.current())
-    except Exception:
-        database.session.rollback()
-        return ()
-
-
-def _cabecera_alembic() -> tuple[str, ...]:
-    """Devuelve las revisiones head conocidas por Alembic."""
-    from cacao_accounting import alembic
-
-    heads = alembic.heads()
-    # Flask-Alembic puede devolver scripts o ids según versión.
-    result = []
-    for item in heads:
-        result.append(str(getattr(item, "revision", item)))
-    return tuple(result)
-
-
-def _clasificar_estado_esquema(
-    *,
-    tablas_core: set[str],
-    tablas_existentes: set[str],
-    esquema_completo: bool,
-    tabla_alembic: bool,
-    revisiones: tuple[str, ...],
-    heads: tuple[str, ...],
-    bootstrap_incompleto: bool,
-) -> str:
-    """Resuelve el estado del esquema con retornos tempranos (#1898)."""
-    tablas_presentes = tablas_core & tablas_existentes
-    if not tablas_presentes and not tabla_alembic:
-        return "empty"
-    if not tablas_core.issubset(tablas_existentes):
-        return "partial"
-    if not tabla_alembic:
-        if not esquema_completo:
-            return "partial"
-        return "bootstrap_incomplete" if bootstrap_incompleto else "unversioned"
-    if not revisiones:
-        return "partial"
-    if set(revisiones) != set(heads):
-        return "outdated"
-    if not esquema_completo:
-        return "partial"
-    return "current" if not bootstrap_incompleto else "bootstrap_incomplete"
-
-
-def _indices_modelo(table: Any) -> set[tuple[tuple[str, ...], bool]]:
-    """Devuelve los índices simples requeridos por una tabla del modelo."""
-    indices: set[tuple[tuple[str, ...], bool]] = set()
-    for index in table.indexes:
-        columns = tuple(getattr(column, "name", None) for column in index.columns)
-        if all(columns) and all(getattr(column, "table", None) is table for column in index.columns):
-            indices.add((columns, bool(index.unique)))
-    return indices
-
-
-def _indices_presentes(inspector: Any, tabla: str) -> set[tuple[tuple[str, ...], bool]]:
-    """Devuelve los índices simples reflejados por el motor."""
-    indices: set[tuple[tuple[str, ...], bool]] = set()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", SAWarning)
-        reflected = inspector.get_indexes(tabla)
-    for index in reflected:
-        columns = tuple(index.get("column_names") or ())
-        if columns and all(columns):
-            indices.add((columns, bool(index.get("unique"))))
-    return indices
-
-
-def _restricciones_unicas_modelo(table: Any) -> set[tuple[str, ...]]:
-    """Devuelve las columnas de las restricciones únicas requeridas."""
-    return {
-        tuple(column.name for column in constraint.columns)
-        for constraint in table.constraints
-        if isinstance(constraint, UniqueConstraint)
-    }
-
-
-def _restricciones_unicas_presentes(inspector: Any, tabla: str) -> set[tuple[str, ...]]:
-    """Devuelve las restricciones únicas reflejadas por el motor."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", SAWarning)
-        reflected = inspector.get_unique_constraints(tabla)
-    return {tuple(constraint.get("column_names") or ()) for constraint in reflected}
-
-
-def _claves_foraneas_modelo(table: Any) -> set[tuple[tuple[str, ...], str, tuple[str, ...]]]:
-    """Devuelve las firmas de las claves foráneas requeridas."""
-    return {
-        (
-            tuple(column.name for column in constraint.columns),
-            constraint.referred_table.name,
-            tuple(element.column.name for element in constraint.elements),
-        )
-        for constraint in table.foreign_key_constraints
-    }
-
-
-def _claves_foraneas_presentes(inspector: Any, tabla: str) -> set[tuple[tuple[str, ...], str, tuple[str, ...]]]:
-    """Devuelve las firmas de las claves foráneas reflejadas por el motor."""
-    return {
-        (
-            tuple(foreign_key.get("constrained_columns") or ()),
-            str(foreign_key.get("referred_table") or ""),
-            tuple(foreign_key.get("referred_columns") or ()),
-        )
-        for foreign_key in inspector.get_foreign_keys(tabla)
-    }
-
-
-def _checks_modelo(table: Any) -> set[str]:
-    """Devuelve los nombres de las restricciones check requeridas."""
-    return {
-        str(constraint.name) for constraint in table.constraints if isinstance(constraint, CheckConstraint) and constraint.name
-    }
-
-
-def _checks_presentes(inspector: Any, tabla: str) -> set[str]:
-    """Devuelve los nombres de las restricciones check reflejadas."""
-    return {str(constraint.get("name") or "") for constraint in inspector.get_check_constraints(tabla)}
-
-
-def _tabla_cumple_contrato(inspector: Any, tabla: str, table: Any) -> bool:
-    """Comprueba columnas y estructura relacional requeridas por una tabla."""
-    columnas_requeridas = set(table.columns.keys())
-    columnas_existentes = {column["name"] for column in inspector.get_columns(tabla)}
-    if not columnas_requeridas.issubset(columnas_existentes):
-        return False
-    pk_requerida = tuple(column.name for column in table.primary_key.columns)
-    pk_presente = tuple(inspector.get_pk_constraint(tabla).get("constrained_columns") or ())
-    if pk_requerida != pk_presente:
-        return False
-    if not _indices_modelo(table).issubset(_indices_presentes(inspector, tabla)):
-        return False
-    if not _restricciones_unicas_modelo(table).issubset(_restricciones_unicas_presentes(inspector, tabla)):
-        return False
-    if not _claves_foraneas_modelo(table).issubset(_claves_foraneas_presentes(inspector, tabla)):
-        return False
-    return _checks_modelo(table).issubset(_checks_presentes(inspector, tabla))
-
-
-def _esquema_tiene_contrato_completo(
-    inspector: Any,
-    tablas_modelo: set[str],
-    tablas_existentes: set[str],
-) -> bool:
-    """Comprueba el contrato estructural completo del modelo antes de sellar head."""
-    if not tablas_modelo or not tablas_modelo.issubset(tablas_existentes):
-        return False
-    metadata = cast(Any, database.Model).metadata
-    return all(_tabla_cumple_contrato(inspector, tabla, metadata.tables[tabla]) for tabla in tablas_modelo)
-
-
 def estado_esquema_base_datos() -> dict[str, object]:
-    """Clasifica el estado del esquema para comandos de base de datos.
-
-    El contrato de upgrades (#1898) distingue base vacía, inicializada,
-    parcialmente inicializada e incompatible. La existencia de ``User`` no es
-    prueba suficiente de bootstrap completo.
-    """
-    from cacao_accounting.database import CacaoConfig, User
-
-    tablas_core = {"user", "cacao_config", "modules"}
-    tablas_presentes = {tabla for tabla in tablas_core if _tabla_existe(tabla)}
-    tabla_alembic = _tabla_existe("alembic_version")
-    revisiones = _revision_actual_alembic() if tabla_alembic else ()
-    heads = _cabecera_alembic()
-    usuarios = False
-    config_count = 0
-    if "user" in tablas_presentes:
-        try:
-            usuarios = database.session.execute(database.select(User.id)).first() is not None
-        except (OperationalError, ProgrammingError, InterfaceError):
-            database.session.rollback()
-    if "cacao_config" in tablas_presentes:
-        try:
-            config_count = int(
-                database.session.execute(database.select(database.func.count()).select_from(CacaoConfig)).scalar() or 0
-            )
-        except (OperationalError, ProgrammingError, InterfaceError):
-            database.session.rollback()
-
+    """Clasifica una base vacia, fresca o incompleta sin soportar upgrades (#1898)."""
     from sqlalchemy import inspect as sa_inspect
 
-    inspector = sa_inspect(database.engine)
-    tablas_existentes = set(inspector.get_table_names())
-    tablas_modelo = set(cast(Any, database.Model).metadata.tables.keys())
-    esquema_completo = _esquema_tiene_contrato_completo(inspector, tablas_modelo, tablas_existentes)
-    bootstrap_incompleto = bool(tablas_presentes == tablas_core and not datos_base_completos())
-    bootstrap_iniciado = _bootstrap_iniciado(usuarios, config_count) if tablas_presentes else False
-    estado = _clasificar_estado_esquema(
-        tablas_core=tablas_core,
-        tablas_existentes=tablas_existentes,
-        esquema_completo=esquema_completo,
-        tabla_alembic=tabla_alembic,
-        revisiones=revisiones,
-        heads=heads,
-        bootstrap_incompleto=bootstrap_incompleto,
-    )
+    from cacao_accounting.database import User
+
+    model_tables = set(database.Model.metadata.tables)
+    existing_tables = set(sa_inspect(database.engine).get_table_names())
+    application_tables = model_tables & existing_tables
+    alembic_table = "alembic_version" in existing_tables
+    if not application_tables:
+        return {"status": "empty", "tables": [], "alembic_table": alembic_table}
+    if not model_tables.issubset(existing_tables):
+        return {"status": "partial", "tables": sorted(application_tables), "alembic_table": alembic_table}
+
+    try:
+        users = database.session.execute(database.select(User.id)).first() is not None
+        complete = datos_base_completos()
+    except SQLAlchemyError:
+        database.session.rollback()
+        return {"status": "partial", "tables": sorted(application_tables), "alembic_table": alembic_table}
 
     return {
-        "status": estado,
-        "tables": sorted(tablas_presentes),
-        "alembic_table": tabla_alembic,
-        "revisions": list(revisiones),
-        "heads": list(heads),
-        "users": usuarios,
-        "config_count": config_count,
-        "bootstrap_started": bootstrap_iniciado,
+        "status": "current" if complete else "bootstrap_incomplete",
+        "tables": sorted(application_tables),
+        "alembic_table": alembic_table,
+        "users": users,
     }
 
 
-def verificar_esquema_base_datos(*, permitir_migrar: bool = False) -> dict[str, object]:
-    """Verifica compatibilidad del esquema sin mutar datos por defecto.
-
-    ``serve`` usa este contrato en modo verificación: no migra ni repara.
-    ``db migrate`` puede solicitar migración explícita con
-    ``permitir_migrar=True``.
-    """
-    from cacao_accounting import alembic
-
+def verificar_esquema_base_datos() -> dict[str, object]:
+    """Require a complete fresh bootstrap; recreate an empty or incompatible database."""
     estado = estado_esquema_base_datos()
     status = str(estado["status"])
-
+    if status == "current":
+        return estado
     if status == "empty":
         raise RuntimeError(_("La base de datos no está inicializada; ejecute primero 'cacaoctl db init'."))
-    if status in {"partial", "bootstrap_incomplete"}:
-        raise RuntimeError(
-            _("La base de datos tiene un esquema parcial o inconsistente; restaure un respaldo o inicialice una base nueva.")
+    raise RuntimeError(
+        _(
+            "La base de datos está incompleta o no es compatible; descártela y cree una nueva con "
+            "'cacaoctl db reset --force'."
         )
-    if status == "unversioned":
-        if not permitir_migrar:
-            raise RuntimeError(
-                _(
-                    "La base de datos no tiene historial Alembic; "
-                    "ejecute 'cacaoctl db migrate' para registrar la revisión compatible."
-                )
-            )
-        alembic.stamp("head")
-        estado = estado_esquema_base_datos()
-        status = str(estado["status"])
-    if status == "outdated":
-        if not permitir_migrar:
-            raise RuntimeError(_("La base de datos requiere migraciones; ejecute 'cacaoctl db migrate' antes de servir."))
-        alembic.upgrade(target="head")
-        estado = estado_esquema_base_datos()
-        status = str(estado["status"])
-    if status not in {"current"}:
-        raise RuntimeError(_("El estado del esquema de base de datos no es compatible: %(status)s") % {"status": status})
-    return estado
+    )
 
 
 def usuarios_creados():
@@ -429,111 +195,35 @@ def datos_base_completos() -> bool:
     )
 
 
-def _bootstrap_iniciado(usuarios: bool, config_count: int) -> bool:
-    """Indica si la base ya tiene algún dato de seed (aunque esté incompleto)."""
-    if usuarios or config_count:
-        return True
-    from cacao_accounting.database import Currency, Modules, Roles
-
-    try:
-        for modelo in (Modules, Roles, Currency):
-            if database.session.execute(database.select(modelo.id).limit(1)).first() is not None:
-                return True
-    except (OperationalError, ProgrammingError, InterfaceError, InternalError):
-        database.session.rollback()
-        return False
-    return False
-
-
-def _asegurar_tabla_alembic() -> None:
-    """Marca el esquema actual en Alembic cuando la base ya existe."""
-    if _tabla_existe("alembic_version"):
-        return
-    from sqlalchemy import text
-
-    heads = _cabecera_alembic()
-    head = heads[-1] if heads else "head"
-    # Usar SQL directo para evitar efectos secundarios de Flask-Alembic stamp
-    # sobre conexiones SQLite en memoria/StaticPool durante bootstrap.
-    database.session.execute(text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL)"))
-    database.session.execute(text("DELETE FROM alembic_version"))
-    database.session.execute(text("INSERT INTO alembic_version (version_num) VALUES (:rev)"), {"rev": head})
-    database.session.commit()
-
-
 def inicia_base_de_datos(app: Flask, user: str, passwd: str, with_examples: bool) -> bool:  # pragma: no cover
-    """Inicia esquema de base datos.
-
-    Contrato #1898/#2234: para bases nuevas crea esquema y lo marca en Alembic.
-    Para bases existentes verifica compatibilidad y solo aplica migraciones
-    Alembic; no completa bootstrap parcial usando existencia de `User`.
-    """
+    """Create the current schema and initial data only on a fresh database (#1898)."""
     from cacao_accounting.datos import base_data, dev_data
 
     with app.app_context():
         estado = estado_esquema_base_datos()
         status = str(estado["status"])
+        if status == "current":
+            return True
+        if status != "empty":
+            log.error("La base no está vacía ni completa; descártela y cree una nueva.")
+            return False
 
-        if status not in {"empty", "bootstrap_incomplete"}:
-            if status == "partial":
-                log.error("Base de datos con esquema parcial; no se puede completar automáticamente.")
-                return False
-            try:
-                verificar_esquema_base_datos(permitir_migrar=True)
-            except Exception:
-                log.exception("No se pudo verificar/migrar el esquema existente.")
-                return False
-            return bool(status in {"current", "outdated", "unversioned"})
-
-        if status == "bootstrap_incomplete":
-            if estado.get("bootstrap_started"):
-                # #1848/#1898: una base parcial no se completa mutando
-                # silenciosamente el catálogo; la recuperación es explícita.
-                log.error(
-                    "Bootstrap base incompleto: faltan módulos, roles, administrador o monedas. "
-                    "Restaure un respaldo o reinicialice con 'cacaoctl db init --force'."
-                )
-                return False
-            # Esquema creado sin ningún dato de seed: inicialización segura.
-            try:
-                if with_examples:
-                    base_data(user, passwd, carga_rapida=False)
-                    dev_data()
-                else:
-                    base_data(user, passwd, carga_rapida=True)
-                    from cacao_accounting.database import CacaoConfig as Config
-
-                    existe_setup = database.session.execute(database.select(Config.id).filter_by(key="SETUP_COMPLETE")).first()
-                    if not existe_setup:
-                        database.session.add(Config(key="SETUP_COMPLETE", value="False"))
-                        database.session.commit()
-                _asegurar_tabla_alembic()
-                return True
-            except SQLAlchemyError:
-                database.session.rollback()
-                log.exception("No se pudo completar el bootstrap de la base de datos.")
-                return False
-
-        log.info("Intentando inicializar base de datos.")
         try:
             database.create_all()
-            log.info("Esquema de base de datos creado correctamente.")
             if with_examples:
-                log.trace("Creando datos de prueba.")
                 base_data(user, passwd, carga_rapida=False)
                 dev_data()
             else:
                 base_data(user, passwd, carga_rapida=True)
-            if not with_examples:
-                from cacao_accounting.database import CacaoConfig as Config
+                from cacao_accounting.database import CacaoConfig
 
-                database.session.add(Config(key="SETUP_COMPLETE", value="False"))
+                database.session.add(CacaoConfig(key="SETUP_COMPLETE", value="False"))
                 database.session.commit()
-            _asegurar_tabla_alembic()
+
             return True
         except SQLAlchemyError:
             database.session.rollback()
-            log.exception("No se pudo inicializar esquema de base de datos.")
+            log.exception("No se pudo crear el esquema y los datos iniciales.")
             return False
 
 

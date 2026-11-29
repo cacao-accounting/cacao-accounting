@@ -39,7 +39,7 @@ Aplicación contable web y de escritorio para PYMEs que centraliza tesorería, c
 - Proceso de importación masiva de datos y documentos operativos.
 - Revalorización cambiaria auditada y soporte para múltiples libros/ledgers.
 - Cancelaciones y reversas append-only, con reportes que excluyen los movimientos anulados por defecto.
-- Docker con Caddy como proxy, Waitress como servidor WSGI y migraciones Alembic idempotentes.
+- Docker con Caddy como proxy, Waitress como servidor WSGI y esquema creado desde los modelos vigentes.
 
 ## Uso recomendado para desarrolladores
 
@@ -57,7 +57,7 @@ Aplicación contable web y de escritorio para PYMEs que centraliza tesorería, c
 # Crear la base de datos (idempotente)
 cacaoctl db init
 
-# Aplicar migraciones pendientes (idempotente)
+# Diagnosticar el baseline Alembic (no modifica el esquema)
 cacaoctl db migrate
 
 # Crear la base de datos con datos de ejemplo
@@ -109,11 +109,11 @@ Configura `SECRET_KEY` con un valor estable para que los enlaces de
 recuperación de contraseña y los dispositivos reconocidos sigan validándose
 entre procesos y reinicios. Sin esa clave, la verificación por dispositivo y
 la recuperación de contraseña fallan de forma cerrada. Configúrala también
-antes de ejecutar `cacaoctl db migrate` para transformar los secretos legados.
+antes del primer arranque de una base nueva.
 
 Para un servidor WSGI usa `cacaoctl serve`. En Docker, el entrypoint ejecuta
-`cacaoctl db init` y `cacaoctl db migrate` de forma idempotente antes de
-arrancar la aplicación.
+`cacaoctl db init` sobre una base vac?a antes de arrancar la aplicaci?n. Las
+bases parciales o incompatibles se descartan y recrean.
 
 ## Demo online
 

@@ -10,45 +10,18 @@ para que dos procesos no dupliquen la clave ni dejen valores divergentes
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import inspect
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.exc import SAWarning
 
 from cacao_accounting.database import CacaoConfig, database
-from cacao_accounting.i18n import _
-
-
-def _require_config_key_unique() -> None:
-    """Exige el índice único real antes de ejecutar un upsert por motor."""
-    table_name = CacaoConfig.__tablename__
-    inspector = inspect(database.session.connection())
-    if not inspector.has_table(table_name):
-        raise RuntimeError(
-            _("La base de datos tiene un esquema parcial o inconsistente; restaure un respaldo o inicialice una base nueva.")
-        )
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", SAWarning)
-        unique_columns = {
-            tuple(constraint.get("column_names") or ()) for constraint in inspector.get_unique_constraints(table_name)
-        }
-        unique_columns.update(
-            tuple(index.get("column_names") or ()) for index in inspector.get_indexes(table_name) if index.get("unique")
-        )
-    if ("key",) not in unique_columns:
-        raise RuntimeError(
-            _("La base de datos tiene un esquema parcial o inconsistente; restaure un respaldo o inicialice una base nueva.")
-        )
 
 
 def set_config_value(key: str, value: str) -> None:
     """Inserta o actualiza una clave de configuración de forma atómica."""
-    _require_config_key_unique()
     table = CacaoConfig.__table__
     dialect = database.session.get_bind().dialect.name
     match dialect:
@@ -77,7 +50,6 @@ def get_or_create_config_value(key: str, value_factory: Callable[[], str]) -> st
     misma clave no la duplican ni generan valores divergentes; el perdedor
     relee y usa el valor ganador (#1697). No confirma la transacción.
     """
-    _require_config_key_unique()
     table = CacaoConfig.__table__
     dialect = database.session.get_bind().dialect.name
     candidate = value_factory()

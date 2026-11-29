@@ -34,7 +34,7 @@ def server() -> None:
 
     try:
         with app.app_context():
-            verificar_esquema_base_datos(permitir_migrar=False)
+            verificar_esquema_base_datos()
     except Exception as exc:
         log.critical(str(exc))
         raise SystemExit(1) from exc

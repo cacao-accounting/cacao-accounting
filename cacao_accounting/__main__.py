@@ -35,14 +35,22 @@ def inicializar_si_hace_falta(app, *, esperar_segundos: int = 15) -> bool:
 
     with app.app_context():
         estado = estado_esquema_base_datos()
-        if str(estado.get("status")) not in {"empty", "bootstrap_incomplete"}:
+        status = str(estado.get("status"))
+        if status == "current":
             return True
+        if status != "empty":
+            log.critical("La base de datos está incompleta o no es compatible; debe recrearse.")
+            return False
     if esperar_segundos:
         sleep(esperar_segundos)
     with app.app_context():
         estado = estado_esquema_base_datos()
-        if str(estado.get("status")) not in {"empty", "bootstrap_incomplete"}:
+        status = str(estado.get("status"))
+        if status == "current":
             return True
+        if status != "empty":
+            log.critical("La base de datos está incompleta o no es compatible; debe recrearse.")
+            return False
 
     try:
         log.info("Inicializando Cacao Accounting.")

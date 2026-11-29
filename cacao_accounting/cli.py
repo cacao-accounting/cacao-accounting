@@ -207,16 +207,11 @@ db.group = "Database"  # type: ignore[attr-defined,method-assign,assignment]
 linea_comandos.add_command(db)
 
 
-@db.command(name="init", help=_("Crea o verifica la base de datos (idempotente)."))
-@click.option("--force", is_flag=True, help=_("Elimina una base existente antes de crear la nueva."))
+@db.command(name="init", help=_("Crea el esquema actual en una base nueva."))
+@click.option("--force", is_flag=True, help=_("Descarta una base existente antes de crear la nueva."))
 @click.option("--seed", is_flag=True, help=_("Inserta datos de ejemplo después de crear la base."))
 def db_init(force: bool, seed: bool) -> None:
-    """Crea el esquema de base de datos e inserta los datos base.
-
-    Contrato #1898/#2234: `init` solo inicializa una base vacía. Si la base
-    ya está inicializada o parcialmente inicializada, falla de forma cerrada
-    salvo `--force` explícito.
-    """
+    """Create the current SQLAlchemy schema and initial data on an empty database."""
     from cacao_accounting.database import database
     from cacao_accounting.database.helpers import (
         estado_esquema_base_datos,
@@ -229,13 +224,13 @@ def db_init(force: bool, seed: bool) -> None:
         estado = estado_esquema_base_datos()
         status = str(estado["status"])
         if status != "empty" and not force:
-            if status in {"current", "outdated", "unversioned"}:
-                _mensaje_info(_("La base de datos ya existe, nada que hacer."))
+            if status == "current":
+                _mensaje_info(_("La base de datos ya está inicializada."))
                 raise click.exceptions.Exit(0)
             _mensaje_error(
                 _(
-                    "La base de datos tiene un esquema parcial o incompatible; "
-                    "use --force solo con autorización explícita o restaure un respaldo."
+                    "La base de datos está incompleta o no es compatible; descártela y cree una nueva con "
+                    "'cacaoctl db reset --force'."
                 )
             )
             raise click.exceptions.Exit(1)
@@ -249,13 +244,6 @@ def db_init(force: bool, seed: bool) -> None:
         if force and status != "empty":
             _mensaje_advertencia(_("La base de datos existente será reemplazada."))
             database.drop_all()
-            try:
-                from cacao_accounting import alembic
-
-                alembic.stamp("base")
-            except Exception:
-                database.session.rollback()
-
         if usuario == "cacao" and contrasena == "cacao":
             _mensaje_advertencia(_("Se están usando usuario y contraseña predeterminados para el setup inicial."))
 
@@ -266,48 +254,28 @@ def db_init(force: bool, seed: bool) -> None:
             raise click.exceptions.Exit(1)
 
 
-@db.command(name="migrate", help=_("Aplica migraciones pendientes de Alembic (idempotente)."))
-@click.option("--head", default="head", help=_("Revisión destino (por defecto: head)."))
-@click.option("--revision", default=None, help=_("Revisión específica a aplicar."))
-def db_migrate(head: str, revision: str | None) -> None:
-    """Aplica migraciones pendientes de Alembic de forma idempotente.
-
-    Contrato #1898/#2234: `migrate` es la única ruta de evolución de esquema
-    para bases existentes. No repara datos ni completa bootstrap parcial.
-    """
-    from cacao_accounting import alembic
+@db.command(name="migrate", help=_("Diagnostica el baseline Alembic; no modifica el esquema."))
+def db_migrate() -> None:
+    """Report the no-op Alembic baseline without changing application schema."""
     from cacao_accounting.database.helpers import estado_esquema_base_datos
 
     app = _obtener_aplicacion()
     with app.app_context():
-        try:
-            estado = estado_esquema_base_datos()
-            status = str(estado["status"])
-            if status == "empty":
-                raise RuntimeError(_("La base de datos no está inicializada; ejecute primero 'cacaoctl db init'."))
-            if status in {"partial", "bootstrap_incomplete"}:
-                raise RuntimeError(
-                    _(
-                        "La base de datos tiene un esquema parcial o inconsistente; "
-                        "restaure un respaldo o inicialice una base nueva."
-                    )
+        estado = estado_esquema_base_datos()
+        status = str(estado["status"])
+        if status == "current":
+            _mensaje_info(_("Alembic conserva solo el baseline; no se aplican migraciones."))
+            return
+        if status == "empty":
+            _mensaje_error(_("La base de datos está vacía; ejecute primero 'cacaoctl db init'."))
+        else:
+            _mensaje_error(
+                _(
+                    "La base de datos está incompleta o no es compatible; descártela y cree una nueva con "
+                    "'cacaoctl db reset --force'."
                 )
-            if status == "unversioned":
-                alembic.stamp("head")
-                _mensaje_exito(_("Esquema registrado en Alembic; no se aplicaron cambios de datos."))
-                return
-            target = revision or head
-            before_revisions = tuple(str(r) for r in (estado.get("revisions") or []))
-            heads_set = set(str(h) for h in (estado.get("heads") or []))
-            alembic.upgrade(target=target)
-            after_revisions = tuple(str(rev) for rev in alembic.current())
-            if before_revisions == after_revisions and set(after_revisions) == heads_set:
-                _mensaje_info(_("No hay migraciones pendientes."))
-            else:
-                _mensaje_exito(_("Migraciones aplicadas correctamente."))
-        except Exception as exc:
-            _mensaje_error(_("No fue posible aplicar las migraciones: %(error)s") % {"error": exc})
-            raise click.exceptions.Exit(1)
+            )
+        raise click.exceptions.Exit(1)
 
 
 @db.command(name="reset", help=_("Recrea completamente la base de datos."))

@@ -57,7 +57,7 @@ cacaoctl db <subcomando> [opciones]
 | Subcomando  | Descripción                                          |
 |-------------|------------------------------------------------------|
 | `init`      | Crea una nueva base de datos.                        |
-| `migrate`   | Aplica migraciones pendientes de Alembic.            |
+| `migrate`   | Diagnostica el baseline Alembic sin modificar el esquema. |
 | `reset`     | Recrea completamente la base de datos.               |
 | `clean`     | Elimina la base de datos (solo desarrollo).          |
 | `seed`      | Inserta datos de ejemplo en la base de datos.        |
@@ -87,26 +87,15 @@ Opciones:
 
 #### `db migrate`
 
-Aplica las migraciones pendientes de Alembic de forma idempotente. Si no hay
-migraciones por aplicar, informa y termina con éxito (código 0), por lo que es
-seguro ejecutarlo al inicio de un contenedor. Requiere una base inicializada;
-si la tabla `user` no existe, solicita ejecutar `cacaoctl db init` primero.
+Este comando conserva compatibilidad con herramientas de despliegue y solo
+verifica el estado de una base inicializada. Alembic mantiene un baseline
+vac?o; no hay upgrades, backfills ni reparaci?n de esquemas. Una base vac?a se
+inicializa con `cacaoctl db init`; una base parcial o incompatible se descarta
+y se crea de nuevo.
 
 ```bash
-# Aplicar todas las migraciones pendientes
 cacaoctl db migrate
-
-# Aplicar hasta una revisión específica
-cacaoctl db migrate --revision 20261015_0001
-
-# Apuntar a una revisión distinta de head
-cacaoctl db migrate --head head
 ```
-
-Opciones:
-
-- `--head`: Revisión destino (por defecto `head`).
-- `--revision`: Revisión específica a aplicar.
 
 #### `db reset`
 

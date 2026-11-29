@@ -16,19 +16,13 @@ MODULOS = (RAIZ / "cacao_accounting" / "database" / "helpers.py", RAIZ / "cacao_
 # Un acento sustituido por ``?`` convierte el msgid en una clave nueva: el catálogo
 # devuelve el español y el usuario angloparlante ve el mojibake sin ningún error.
 MENSAJES_ESQUEMA = {
-    'Revisión destino (por defecto: head).': 'Target revision (default: head).',
-    'Revisión específica a aplicar.': 'Specific revision to apply.',
-    'Inserta datos de ejemplo después de crear la base.': 'Insert example data after creating the database.',
-    'La base de datos existente será reemplazada.': 'The existing database will be replaced.',
-    'Se están usando usuario y contraseña predeterminados para el setup inicial.': 'Default username and password are being used for initial setup.',
-    "La base de datos no está inicializada; ejecute primero 'cacaoctl db init'.": "The database is not initialized; run 'cacaoctl db init' first.",
-    'La base de datos tiene un esquema parcial o inconsistente; restaure un respaldo o inicialice una base nueva.': 'The database has a partial or inconsistent schema; restore a backup or initialize a new database.',
-    "La base de datos no tiene historial Alembic; ejecute 'cacaoctl db migrate' para registrar la revisión compatible.": "The database has no Alembic history; run 'cacaoctl db migrate' to register the compatible revision.",
-    "La base de datos requiere migraciones; ejecute 'cacaoctl db migrate' antes de servir.": "The database requires migrations; run 'cacaoctl db migrate' before serving.",
-    'El estado del esquema de base de datos no es compatible: %(status)s': 'The database schema state is not compatible: %(status)s',
-    'No hay migraciones pendientes.': 'No pending migrations.',
-    'Migraciones aplicadas correctamente.': 'Migrations applied successfully.',
-    'No fue posible aplicar las migraciones: %(error)s': 'Could not apply migrations: %(error)s',
+    "Inserta datos de ejemplo despu\u00e9s de crear la base.": "Insert example data after creating the database.",
+    "La base de datos existente ser\u00e1 reemplazada.": "The existing database will be replaced.",
+    "Se est\u00e1n usando usuario y contrase\u00f1a predeterminados para el setup inicial.": "Default username and password are being used for initial setup.",
+    "La base de datos no est\u00e1 inicializada; ejecute primero 'cacaoctl db init'.": "The database is not initialized; run 'cacaoctl db init' first.",
+    "La base de datos est\u00e1 incompleta o no es compatible; desc\u00e1rtela y cree una nueva con 'cacaoctl db reset --force'.": "The database is incomplete or incompatible; discard it and create a new one with 'cacaoctl db reset --force'.",
+    "La base de datos est\u00e1 vac\u00eda; ejecute primero 'cacaoctl db init'.": "The database is empty; run 'cacaoctl db init' first.",
+    'Alembic conserva solo el baseline; no se aplican migraciones.': 'Alembic keeps only the baseline; no migrations are applied.',
 }
 MOJIBAKE = re.compile(r"[A-Za-z]\?[A-Za-z]")
 
@@ -56,5 +50,5 @@ def test_mensajes_de_esquema_tienen_traduccion_inglesa():
 def test_msgid_corrupto_se_devuelve_crudo():
     """Control de la guarda: la variante sin acentos no existe en el catálogo."""
     catalogo = _catalogo_ingles()
-    corrupto = "Revisi?n destino (por defecto: head)."
+    corrupto = "La base de datos no est? inici?lizada; ejecute primero 'cacaoctl db init'."
     assert catalogo.gettext(corrupto) == corrupto

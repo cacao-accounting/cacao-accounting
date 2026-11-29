@@ -73,7 +73,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#923](https://github.com/cacao-accounting/cacao-accounting/issues/923) | [HIGH][S2P][O2C][Append-only] DocumentRelation y conciliaciones permiten reescritura sin auditoría | needs-work |
 | [#1318](https://github.com/cacao-accounting/cacao-accounting/issues/1318) | Integra o backfill bancario o elimina | needs-work |
 | [#1680](https://github.com/cacao-accounting/cacao-accounting/issues/1680) | [Database] Detecta ediciones concurrentes obsoletas | needs-work |
-| [#1898](https://github.com/cacao-accounting/cacao-accounting/issues/1898) | [AUDIT][DB] Define el contrato de upgrades para bases existentes | needs-work |
+| [#1898](https://github.com/cacao-accounting/cacao-accounting/issues/1898) | [AUDIT][DB] Define esquema fresco sin migraciones ni backfills | fix-proposed |
 
 ### Fase 3 — Entradas, maestros y contratos de API
 

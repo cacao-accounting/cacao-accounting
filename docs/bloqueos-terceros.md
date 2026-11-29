@@ -41,13 +41,13 @@ resolución bajo demanda, sin migración ni backfill. El helper de backfill se
 retiró en `40453d45` (Refs: #1841, #1649); los consumidores deben resolver la
 cuenta y moneda desde la transacción fuente y omitir partidas huérfanas.
 
-## 3. Refactor de esquema con migración
+## 3. Esquemas descartables en Pre-Alpha
 
-| Issue | Qué falta | Por qué no es un cambio local |
-|---|---|---|
-| #1681 | Unicidad de `code` por `(entity, code)` en `Unit`, `Book` y `Project` | Quitar el índice único global rompe las FK que apuntan a `book.code` (`import_batch` y otras): SQLite exige unicidad en la clave padre. Requiere reconstruir tablas/FK y resolver detalle por código+compañía |
-| #1687 | Evitar tarifas duplicadas por nivel de precio | Requiere definir el tratamiento de NULL (`uom`, `min_qty`, `valid_from`) en la clave única y deduplicar datos existentes |
-| #1987, #1683, #1697 | Vínculo append-only y columnas muertas con migración efectiva | Dependen del contrato de migraciones sobre bases con datos (ADR #1898) |
+Las bases contienen datos de desarrollo y pruebas. Conforme al contrato de
+#1898, los cambios de esquema se incorporan en los modelos actuales y se
+validan creando bases nuevas; no se mantiene compatibilidad mediante upgrades,
+backfills ni reparaci?n de bases hist?ricas. Para probar cambios, se descarta y
+recrea la base incompatible.
 
 ## 4. Trabajo paralelo en el árbol
 

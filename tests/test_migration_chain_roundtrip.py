@@ -24,6 +24,7 @@ def test_alembic_solo_mantiene_un_baseline_noop(tmp_path):
 
     with app.app_context():
         assert alembic.script_directory.get_heads() == ["20260809_0001"]
+        assert not sa.inspect(database.engine).has_table("user")
         alembic.upgrade("head")
         assert {script.revision for script in alembic.current()} == {"20260809_0001"}
         inspector = sa.inspect(database.engine)
