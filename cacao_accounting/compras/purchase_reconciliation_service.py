@@ -493,6 +493,41 @@ def _build_invoice_receipt_allocation(
     )
 
 
+def _active_receipt_item_for_invoice_line(
+    receipt: PurchaseReceipt,
+    invoice_item: PurchaseInvoiceItem,
+    receipt_items: list[PurchaseReceiptItem],
+) -> PurchaseReceiptItem | None:
+    """Resuelve la línea de recepción vinculada a la línea de factura (#1426).
+
+    La captura de la factura guarda ``source_item_id`` en ``DocumentRelation``.
+    Cuando la recepción repite un artículo esa relación es la única identidad
+    inequívoca; elegir por ``item_code`` podría consumir otra línea (con distinto
+    costo, bodega o lote) de la que el usuario vinculó.
+    """
+    by_id = {item.id: item for item in receipt_items}
+    linked_ids = {
+        str(source_item_id)
+        for source_item_id in database.session.execute(
+            select(DocumentRelation.source_item_id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.source_id == receipt.id,
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_id == invoice_item.purchase_invoice_id,
+                DocumentRelation.target_item_id == invoice_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+        if source_item_id
+    }
+    if len(linked_ids) != 1:
+        return None
+    linked = by_id.get(linked_ids.pop())
+    if linked is None or linked.item_code != invoice_item.item_code:
+        return None
+    return linked
+
+
 def _allocate_invoice_lines(
     receipt: PurchaseReceipt,
     invoice: PurchaseInvoice,
@@ -504,7 +539,9 @@ def _allocate_invoice_lines(
         remaining_invoice_qty = _item_qty_in_base_uom(invoice_item) - _allocated_invoice_qty(invoice_item.id)
         if remaining_invoice_qty <= 0:
             continue
-        for receipt_item in receipt_items:
+        linked_item = _active_receipt_item_for_invoice_line(receipt, invoice_item, receipt_items)
+        candidates = [linked_item] if linked_item is not None else receipt_items
+        for receipt_item in candidates:
             if remaining_invoice_qty <= 0:
                 break
             if receipt_item.item_code != invoice_item.item_code:
