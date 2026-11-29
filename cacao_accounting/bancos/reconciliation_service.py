@@ -855,9 +855,9 @@ def reconcile_bank_items(
     database.session.flush()
 
     source_totals: dict[str, Decimal] = {}
-    target_totals: dict[tuple[str, str], Decimal] = {}
+    target_totals: dict[tuple[str, str, str | None], Decimal] = {}
     existing_source_allocations: dict[str, Decimal] = {}
-    existing_target_allocations: dict[tuple[str, str], Decimal] = {}
+    existing_target_allocations: dict[tuple[str, str, str | None], Decimal] = {}
     for match in request.matches:
         _add_reconciliation_match(
             request,
@@ -918,7 +918,8 @@ def _add_reconciliation_match(
 ) -> None:
     """Valida y persiste una línea de conciliación bancaria."""
     transaction = _validate_reconciliation_match(match=match, company=request.company)
-    target_key = (match.target_type, match.target_id)
+    target_leg = transaction.bank_account_id if match.target_type == "payment_entry" else None
+    target_key = (match.target_type, match.target_id, target_leg)
     source_pending, target_pending = _reconciliation_pending_amounts(
         transaction=transaction,
         target_type=match.target_type,
@@ -1012,12 +1013,13 @@ def _reconciliation_pending_amounts(
     target_type: str,
     target_id: str,
     source_totals: dict[str, Decimal],
-    target_totals: dict[tuple[str, str], Decimal],
+    target_totals: dict[tuple[str, str, str | None], Decimal],
     existing_source_allocations: dict[str, Decimal],
-    existing_target_allocations: dict[tuple[str, str], Decimal],
+    existing_target_allocations: dict[tuple[str, str, str | None], Decimal],
 ) -> tuple[Decimal, Decimal]:
     """Calcula saldos pendientes source/target considerando asignaciones previas."""
-    target_key = (target_type, target_id)
+    target_leg = transaction.bank_account_id if target_type == "payment_entry" else None
+    target_key = (target_type, target_id, target_leg)
     _validate_target_allocation_currency(target_type, target_id, transaction)
     leg_account_id = transaction.bank_account_id if target_type == "payment_entry" else None
     existing_source_allocations.setdefault(transaction.id, _allocated_for_source(transaction.id))
