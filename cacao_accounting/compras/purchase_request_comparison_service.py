@@ -495,10 +495,17 @@ def purchase_request_comparison_covered_item_ids(purchase_request: PurchaseReque
                 PurchaseRequestComparison,
                 PurchaseRequestComparison.id == PurchaseRequestComparisonLine.comparison_id,
             )
+            .join(
+                SupplierQuotation,
+                SupplierQuotation.id == PurchaseRequestComparisonLine.selected_supplier_quotation_id,
+            )
             .where(
                 PurchaseRequestComparison.purchase_request_id == purchase_request.id,
                 PurchaseRequestComparison.status.in_(("finalized", "used")),
                 PurchaseRequestComparisonLine.selected_supplier_quotation_id.is_not(None),
+                # #1423: una oferta anulada no acredita cobertura aunque el
+                # comparativo siga finalizado y conserve su ID seleccionado.
+                SupplierQuotation.docstatus == 1,
             )
         )
         .scalars()
@@ -556,10 +563,15 @@ def purchase_request_line_closure_reasons(purchase_request: PurchaseRequest) -> 
             PurchaseRequestComparison,
             PurchaseRequestComparison.id == PurchaseRequestComparisonLine.comparison_id,
         )
+        .join(
+            SupplierQuotation,
+            SupplierQuotation.id == PurchaseRequestComparisonLine.selected_supplier_quotation_id,
+        )
         .where(
             PurchaseRequestComparison.purchase_request_id == purchase_request.id,
             PurchaseRequestComparison.status.in_(("finalized", "used")),
             PurchaseRequestComparisonLine.selected_supplier_quotation_id.is_not(None),
+            SupplierQuotation.docstatus == 1,
         )
     ).all()
     for item_id, comparison in comparison_rows:
