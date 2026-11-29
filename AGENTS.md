@@ -361,3 +361,7 @@ Una funcionalidad o corrección no se considera completa simplemente porque su f
 
 Es importante que la suite de pruebas unitarias pueda ejecutarse en paralelo usando `pytest -n auto` para ahorrar tiempo de
 desarrollo.
+
+### Política de base de datos durante Pre-Alpha
+
+Cacao Accounting está en fase **Pre-Alpha** y no existen bases de datos productivas ni datos reales que deban preservarse. **Todo esquema debe crearse desde cero mediante `create_all()`**, utilizando los modelos SQLAlchemy vigentes como única fuente de verdad. **Quedan prohibidas las migraciones incrementales, backfills, ALTER TABLE de compatibilidad, reparaciones de esquemas antiguos y mecanismos de actualización de bases existentes.** Alembic debe conservar únicamente una migración *dummy* (no-op) para mantener su integración. Las bases de desarrollo incompatibles deben descartarse y recrearse. Ningún agente debe introducir infraestructura de migración o pruebas de compatibilidad histórica hasta que se autorice expresamente un cambio de esta política.
