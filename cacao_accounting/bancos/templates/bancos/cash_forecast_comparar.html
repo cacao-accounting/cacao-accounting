@@ -35,7 +35,7 @@
 
       <div class="col-md-3">
         <label for="base_id" class="form-label small fw-bold">{{ _("Escenario Base (A)") }}</label>
-        <select name="base_id" id="base_id" class="form-select form-select-sm" required>
+        <select name="base_id" id="base_id" class="form-select form-select-sm" required onchange="this.form.submit()">
           <option value="" disabled selected>{{ _("Seleccione escenario base") }}</option>
           {% for f in forecasts %}
           <option value="{{ f.id }}" {% if f.id == base_id %}selected{% endif %}>{{ f.version }} ({{ forecast_status_labels.get(f.status, f.status) }})</option>
@@ -47,7 +47,7 @@
         <label for="compare_id" class="form-label small fw-bold">{{ _("Escenario Comparar (B)") }}</label>
         <select name="compare_id" id="compare_id" class="form-select form-select-sm" required>
           <option value="" disabled selected>{{ _("Seleccione escenario a comparar") }}</option>
-          {% for f in forecasts %}
+          {% for f in compare_forecasts %}
           <option value="{{ f.id }}" {% if f.id == compare_id %}selected{% endif %}>{{ f.version }} ({{ forecast_status_labels.get(f.status, f.status) }})</option>
           {% endfor %}
         </select>

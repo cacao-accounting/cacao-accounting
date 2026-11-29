@@ -22,6 +22,7 @@ from cacao_accounting.contabilidad.auxiliares import (
     obtener_lista_monedas,
 )
 from cacao_accounting.bancos.cash_forecast_service import (
+    CashForecastComparisonError,
     CashForecastConversionError,
     _resolve_company_currency,
     get_cash_forecast_matrix,
@@ -430,7 +431,7 @@ def _cash_forecast_comparison(
     if base_forecast and compare_forecast:
         try:
             comparison = get_forecast_comparison(company, base_id, compare_id)
-        except CashForecastConversionError as exc:
+        except (CashForecastComparisonError, CashForecastConversionError) as exc:
             flash(str(exc), "danger")
     return base_forecast, compare_forecast, comparison
 
@@ -453,12 +454,20 @@ def cash_forecast_compare():
     compare_id = request.args.get("compare_id")
 
     base_forecast, compare_forecast, comparison = _cash_forecast_comparison(company, base_id, compare_id)
+    compare_forecasts = forecasts
+    if base_forecast:
+        compare_forecasts = [
+            forecast
+            for forecast in forecasts
+            if forecast.fiscal_year_id == base_forecast.fiscal_year_id and forecast.periodicity == base_forecast.periodicity
+        ]
 
     return render_template(
         "bancos/cash_forecast_comparar.html",
         companies=companies,
         selected_company=company,
         forecasts=forecasts,
+        compare_forecasts=compare_forecasts,
         base_id=base_id,
         compare_id=compare_id,
         base_forecast=base_forecast,

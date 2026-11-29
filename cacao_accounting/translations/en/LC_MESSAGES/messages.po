@@ -28619,6 +28619,12 @@ msgstr "There are no approved purchase invoices for the selected company."
 msgid "Documento:"
 msgstr "Document:"
 
+msgid "Solo se pueden comparar pronósticos del mismo año fiscal y la misma periodicidad."
+msgstr "Only forecasts from the same fiscal year and with the same periodicity can be compared."
+
+msgid "No se puede comparar el período %(period)s porque no tiene un período equivalente."
+msgstr "Period %(period)s cannot be compared because it has no matching period."
+
 msgid "No existe una regla de aprobación aplicable para cancelar este documento; revise la configuración."
 msgstr "There is no applicable approval rule to cancel this document; review the configuration."
 

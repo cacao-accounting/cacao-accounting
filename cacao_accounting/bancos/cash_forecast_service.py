@@ -39,6 +39,10 @@ class CashForecastConversionError(ValueError):
     """Indica que una proyección no puede convertirse de forma segura."""
 
 
+class CashForecastComparisonError(ValueError):
+    """Indica que dos pronósticos no comparten un calendario comparable."""
+
+
 def _generate_monthly_periods(start: date, end: date) -> list[dict]:
     """Genera períodos mensuales dentro de un rango de fechas."""
     periods: list[dict] = []
@@ -593,6 +597,13 @@ def get_forecast_comparison(company, base_id, compare_id, today_date=None):
         return []
     if base_forecast.company != company or compare_forecast.company != company:
         raise ValueError(_("Los pronósticos comparados deben pertenecer a la compañía solicitada."))
+    if (
+        base_forecast.fiscal_year_id != compare_forecast.fiscal_year_id
+        or base_forecast.periodicity != compare_forecast.periodicity
+    ):
+        raise CashForecastComparisonError(
+            _("Solo se pueden comparar pronósticos del mismo año fiscal y la misma periodicidad.")
+        )
     base_matrix = get_cash_forecast_matrix(company, base_id, today_date)
     compare_matrix = get_cash_forecast_matrix(company, compare_id, today_date)
 
@@ -603,17 +614,21 @@ def get_forecast_comparison(company, base_id, compare_id, today_date=None):
     for brow in base_matrix:
         period = brow["period"]
         crow = compare_dict.get(period)
+        if crow is None:
+            raise CashForecastComparisonError(
+                _("No se puede comparar el período %(period)s porque no tiene un período equivalente.") % {"period": period}
+            )
 
         base_proj = brow["projected_balance"]
-        comp_proj = crow["projected_balance"] if crow else Decimal("0")
+        comp_proj = crow["projected_balance"]
         variance = comp_proj - base_proj
 
         base_manual_in = brow["manual_inflow"]
-        comp_manual_in = crow["manual_inflow"] if crow else Decimal("0")
+        comp_manual_in = crow["manual_inflow"]
         var_manual_in = comp_manual_in - base_manual_in
 
         base_manual_out = brow["manual_outflow"]
-        comp_manual_out = crow["manual_outflow"] if crow else Decimal("0")
+        comp_manual_out = crow["manual_outflow"]
         var_manual_out = comp_manual_out - base_manual_out
 
         comparison.append(
