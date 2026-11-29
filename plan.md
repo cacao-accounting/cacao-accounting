@@ -63,16 +63,16 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 
 | Issue | Título | Flujo |
 |---|---|---|
-| [#1777](https://github.com/cacao-accounting/cacao-accounting/issues/1777) | [MEDIUM][R2R] El formulario de confirmación expone contactos de terceros sin alcance de compañía | needs-work |
-| [#2131](https://github.com/cacao-accounting/cacao-accounting/issues/2131) | [AUDIT][PRINTING] Seguridad de plantillas y consistencia de validación | needs-work |
+| [#1777](https://github.com/cacao-accounting/cacao-accounting/issues/1777) | [MEDIUM][R2R] El formulario de confirmación expone contactos de terceros sin alcance de compañía | fix-proposed |
+| [#2131](https://github.com/cacao-accounting/cacao-accounting/issues/2131) | [AUDIT][PRINTING] Seguridad de plantillas y consistencia de validación | fixed |
 
 ### Fase 2 — Persistencia y garantías transversales
 
 | Issue | Título | Flujo |
 |---|---|---|
-| [#923](https://github.com/cacao-accounting/cacao-accounting/issues/923) | [HIGH][S2P][O2C][Append-only] DocumentRelation y conciliaciones permiten reescritura sin auditoría | needs-work |
-| [#1318](https://github.com/cacao-accounting/cacao-accounting/issues/1318) | Integra o backfill bancario o elimina | needs-work |
-| [#1680](https://github.com/cacao-accounting/cacao-accounting/issues/1680) | [Database] Detecta ediciones concurrentes obsoletas | needs-work |
+| [#923](https://github.com/cacao-accounting/cacao-accounting/issues/923) | [HIGH][S2P][O2C][Append-only] DocumentRelation y conciliaciones permiten reescritura sin auditoría | fixed |
+| [#1318](https://github.com/cacao-accounting/cacao-accounting/issues/1318) | Integra o backfill bancario o elimina | fixed |
+| [#1680](https://github.com/cacao-accounting/cacao-accounting/issues/1680) | [Database] Detecta ediciones concurrentes obsoletas | fixed |
 | [#1898](https://github.com/cacao-accounting/cacao-accounting/issues/1898) | [AUDIT][DB] Define esquema fresco sin migraciones ni backfills | fix-proposed |
 
 ### Fase 3 — Entradas, maestros y contratos de API
