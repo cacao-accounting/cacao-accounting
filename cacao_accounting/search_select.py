@@ -86,6 +86,7 @@ class SearchSelectSpec:
     default_filters: dict[str, str | bool]
     limit: int = 20
     deduplicate_by_value: bool = False
+    value_builder: Callable[[Any], str] | None = None
 
 
 def _account_label(account: Accounts) -> str:
@@ -207,6 +208,16 @@ def _voucher_type_label(entry: GLEntry) -> str:
 
 
 def _document_no_label(entry: GLEntry) -> str:
+    return str(getattr(entry, "document_no", "") or getattr(entry, "voucher_id", "") or "")
+
+
+def _document_no_value(entry: GLEntry) -> str:
+    """Identidad estable del documento aunque ``document_no`` sea nulo (#1464).
+
+    ``GLEntry.document_no`` es opcional. Cuando falta, la etiqueta ya usa
+    ``voucher_id``; el valor/id debe seguir la misma regla para no emitir una
+    opción ``"None"`` que colapse filas distintas.
+    """
     return str(getattr(entry, "document_no", "") or getattr(entry, "voucher_id", "") or "")
 
 
@@ -672,6 +683,7 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         allowed_filters={"company": "company", "ledger": "ledger_id"},
         default_filters={},
         deduplicate_by_value=True,
+        value_builder=_document_no_value,
     ),
 }
 SEARCH_SELECT_REGISTRY = MappingProxyType(_SEARCH_SELECT_REGISTRY)
@@ -811,11 +823,12 @@ def search_select(
     statement = _apply_active_only_filters(statement, spec, active_only)
     statement = _apply_request_filters(statement, spec, normalized_filters)
     statement = _apply_search(statement, spec, normalized_query)
-    query_limit = _compute_query_limit(max_results, spec)
-    statement = statement.limit(query_limit)
 
-    rows = database.session.execute(statement).scalars().all()
-    serialized_results = _serialize_results(spec, rows)
+    if spec.deduplicate_by_value:
+        serialized_results = _collect_unique_values(statement, spec, max_results + 1)
+    else:
+        rows = database.session.execute(statement.limit(max_results + 1)).scalars().all()
+        serialized_results = _serialize_results(spec, rows)
     visible_rows = serialized_results[:max_results]
     return {
         "doctype": doctype,
@@ -823,6 +836,37 @@ def search_select(
         "results": visible_rows,
         "has_more": len(serialized_results) > max_results,
     }
+
+
+def _collect_unique_values(statement: Any, spec: SearchSelectSpec, wanted: int) -> list[dict[str, Any]]:
+    """Pagina la consulta hasta reunir suficientes valores distintos (#1464).
+
+    Un documento puede repetir su ``document_no`` en cada línea GL; limitar las
+    filas antes de deduplicar ocultaba documentos posteriores. Se recorre por
+    páginas con orden determinista hasta juntar ``wanted`` valores o agotar la
+    consulta, descartando filas sin valor (``NULL``) que producirían una opción
+    vacía o ``"None"``.
+    """
+    page_size = max(_compute_query_limit(wanted, spec), wanted)
+    ordered = statement.order_by(spec.model.id)
+    collected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    offset = 0
+    while len(collected) < wanted:
+        page = database.session.execute(ordered.offset(offset).limit(page_size)).scalars().all()
+        for row in page:
+            payload = _serialize_result(spec, row)
+            value = str(payload.get("value", ""))
+            if not value or value in seen:
+                continue
+            seen.add(value)
+            collected.append(payload)
+            if len(collected) >= wanted:
+                break
+        if len(page) < page_size:
+            break
+        offset += page_size
+    return collected
 
 
 def _search_static_options(doctype: str, query: str, limit: int | None) -> dict[str, Any]:
@@ -1060,7 +1104,10 @@ def _column_for(model: type[Any], field: str) -> InstrumentedAttribute[Any]:
 
 
 def _serialize_result(spec: SearchSelectSpec, row: Any) -> dict[str, Any]:
-    value = str(getattr(row, spec.value_field))
+    if spec.value_builder is not None:
+        value = spec.value_builder(row)
+    else:
+        value = str(getattr(row, spec.value_field))
     label = spec.label_builder(row)
     payload: dict[str, Any] = {"id": value, "value": value, "label": label, "display_name": label}
     for field in (
