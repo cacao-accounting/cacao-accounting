@@ -42,3 +42,8 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1482 — revisado `aaf2e944`: comparativo prioriza la relación de línea y no reutiliza líneas reclamadas; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1481 — revisado `39b3f3a2`: comparación de tarifas por unidad base evita overrides indebidos entre UOM; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1480 — revisado `df442aea`: validación importada tardía se descarta por contador y firma del snapshot; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1478 — revisado `32b17c92`: regresión de cabeceras inconsistentes en importación de órdenes de venta; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1477 — revisado `e8a2259f`: prevalidación y persistencia rechazan tercero con rol incorrecto en importaciones transaccionales; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1475 — revisado `ff32dd4a`: lector ODS conserva celdas cubiertas en su posición y regresión con ODS real; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1472 — revisado `9d1c0314`: fechas `datetime` de XLSX se normalizan antes de validar período abierto; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1464 — revisado `9cab19d0`: búsqueda pagina antes de deduplicar y usa `voucher_id` cuando no hay `document_no`; sin hallazgos, `fix-confirmed` → `fixed`.
