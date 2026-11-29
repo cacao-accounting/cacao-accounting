@@ -102,7 +102,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1475](https://github.com/cacao-accounting/cacao-accounting/issues/1475) | ODS: celdas combinadas desplazan datos de columna | needs-work |
 | [#1477](https://github.com/cacao-accounting/cacao-accounting/issues/1477) | Importación transaccional acepta tercero de rol incorrecto | needs-work |
 | [#1478](https://github.com/cacao-accounting/cacao-accounting/issues/1478) | Importación ignora encabezados distintos dentro del documento | needs-work |
-| [#1479](https://github.com/cacao-accounting/cacao-accounting/issues/1479) | Importación de líneas pierde valores con encabezados duplicados | needs-work |
+| [#1479](https://github.com/cacao-accounting/cacao-accounting/issues/1479) | Importación de líneas pierde valores con encabezados duplicados | fix-proposed |
 | [#1506](https://github.com/cacao-accounting/cacao-accounting/issues/1506) | Evita interpretar fechas ambiguas del extracto | fix-proposed |
 | [#1512](https://github.com/cacao-accounting/cacao-accounting/issues/1512) | Preservar decimales al serializar pagos en Alpine | needs-work |
 | [#1514](https://github.com/cacao-accounting/cacao-accounting/issues/1514) | Evitar desfases UTC en fechas contables predeterminadas | fix-proposed |
