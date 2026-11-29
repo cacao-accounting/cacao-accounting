@@ -3455,9 +3455,21 @@ def _apply_internal_transfer_amounts(
     payment.base_received_amount = None
 
 
+def _validated_payment_type(value: Any) -> str:
+    """Valida el tipo de pago admitido y normaliza a minúsculas.
+
+    El flujo normal de creación no debe persistir un borrador con un tipo sin
+    dirección contable; ``post_payment_entry`` lo rechazaría después (#1497).
+    """
+    payment_type = str(value or "receive").strip().lower()
+    if payment_type not in PAYMENT_TYPES:
+        raise ValueError(_("El tipo de pago '%(payment_type)s' no es válido.") % {"payment_type": payment_type})
+    return payment_type
+
+
 def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, Decimal, str]:
     """Build a PaymentEntry from the normalized payload."""
-    payment_type = str(payload.get("payment_type") or "receive")
+    payment_type = _validated_payment_type(payload.get("payment_type"))
     company = cast(str | None, payload.get("company"))
     bank_account_id = cast(str | None, payload.get("bank_account_id"))
     amount = Decimal(str(payload.get("paid_amount") or "0"))
