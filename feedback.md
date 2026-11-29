@@ -28,3 +28,10 @@ Anclas: HEAD `515722500cb3fb0aa4fa3d9291862ce91473ba3b` para el primer lote y HE
 - #1830 — revisado `fdbf53b5`: saldo histórico de vales usa entrega efectiva y fecha de liquidación/cancelación, no estado actual; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1812 — revisado `f779133b`: DN hija queda bloqueada por relación `invoice_delivery_note` mientras la factura esté activa y la cancelación arrastra solo su DN marcada; sin hallazgos, `fix-confirmed` → `fixed`.
 - #1748 — revisado `f607f94f`: bandeja paginada con cachés por petición y consultas agrupadas; observación no bloqueante sobre paginación previa al filtro fino; `fix-confirmed` → `fixed`.
+- #1589 — revisado `577fdc04`: apertura bancaria por moneda conservada al mezclar movimientos en otra divisa; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1552 — revisado `c8a3d289`: cierre de saldos valida flujo permitido, origen aprobado y línea perteneciente antes de persistir; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1570 — revisado `5097fd05`: notas de débito, crédito y devolución de ventas calculan estado por saldo pendiente; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1516 — revisado `bb7df787`: `journal_entry` se rechaza con 400 antes de insertar evidencia en el flujo genérico; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1513 — revisado `51572250`: previews fiscales tardías se descartan por `requestId`/firma y el envío se bloquea si la vista no es vigente; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1506 — revisados `cc6e3956`, `c05e1a08`: fechas con barras ambiguas se rechazan y las inequívocas se aceptan en el adaptador bancario; sin hallazgos, `fix-confirmed` → `fixed`.
+- #1504 — revisado `51d45766`: la regla de auditoría corresponde al candidato con mayor score sobre el mismo destino, sin relajar la ambigüedad; sin hallazgos, `fix-confirmed` → `fixed`.
