@@ -12,7 +12,7 @@
 </nav>
 <form method="post" id="form-main" x-data='transactionForm({{ transaction_config | tojson }})'>
   {{ form.csrf_token }}
-  {{ tf_macros.transaction_form_header(_("Editar Solicitud de Compra") if edit else _("Solicitud de Compra")) }}
+  {{ tf_macros.transaction_form_header(_("Editar Solicitud de Compra") if edit else _("Solicitud de Compra"), document_version=registro.version if edit else none) }}
   {{ tf_macros.transaction_grid() }}
 </form>
 {% endblock %}

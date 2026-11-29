@@ -16,6 +16,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 
 from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm.exc import StaleDataError
 
 from cacao_accounting.database import (
     Accounts,
@@ -50,6 +51,7 @@ from cacao_accounting.runtime_mode import is_cloud_mode
 from cacao_accounting.list_filters import apply_list_filters
 
 from cacao_accounting.version import APPNAME
+from cacao_accounting.document_versioning import check_document_version, reject_stale_document_edit
 
 from cacao_accounting.audit_trail_service import format_document_timeline, log_cancel, log_create, log_submit
 from cacao_accounting.internal_control_service import suppress_created_event
@@ -150,8 +152,14 @@ def _stock_entry_item_choices() -> list[dict[str, Any]]:
 
 def _submit_stock_entry_edit(registro: StockEntry, formulario: Any):
     """Submit a stock entry edit or flash validation errors for in-place correction."""
+    if not check_document_version(registro, request.form.get("version")):
+        return redirect(url_for(INVENTARIO_INVENTARIO_ENTRADA, entry_id=registro.id))
     if formulario.validate():
-        return _handle_stock_entry_edit_post(registro)
+        try:
+            return _handle_stock_entry_edit_post(registro)
+        except StaleDataError:
+            reject_stale_document_edit()
+            return redirect(url_for(INVENTARIO_INVENTARIO_ENTRADA, entry_id=registro.id))
     for field_name, errors in formulario.errors.items():
         label = getattr(formulario, field_name).label.text
         for error in errors:

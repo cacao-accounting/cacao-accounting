@@ -62,7 +62,8 @@
       or document_type == 'purchase_invoice' and _('Factura de Compra')
       or _('Factura de Compra'),
       cancel_url=url_for('compras.compras_factura_compra_lista'),
-      include_currency=False
+      include_currency=False,
+      document_version=registro.version if edit else none
     ) }}
   <div class="ca-card p-3 mb-3">
     <div class="row g-3">

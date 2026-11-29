@@ -26,7 +26,7 @@
   {% if from_request_id %}
   <input type="hidden" name="from_request" value="{{ from_request_id }}">
   {% endif %}
-  {{ tf_macros.transaction_form_header(_('Editar Cotización') if edit else _('Cotización'), cancel_url=url_for('ventas.ventas_cotizacion_lista')) }}
+  {{ tf_macros.transaction_form_header(_('Editar Cotización') if edit else _('Cotización'), cancel_url=url_for('ventas.ventas_cotizacion_lista'), document_version=registro.version if edit else none) }}
   <div class="ca-card p-3 mb-3">
     <div class="row g-3">
       <div class="col-md-6">

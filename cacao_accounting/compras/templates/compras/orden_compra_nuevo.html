@@ -22,7 +22,7 @@
   {% if from_supplier_quotation_id %}<input type="hidden" name="from_supplier_quotation" value="{{ from_supplier_quotation_id }}">{% endif %}
   {% set source_origin = solicitud_origen or rfq_origen or supplier_quotation_origen %}
   {% set title = _("Orden de Compra") ~ ((_(" desde ") ~ (source_origin.document_no or source_origin.id)) if source_origin else "") %}
-  {{ tf_macros.transaction_form_header(_('Editar Orden de Compra') if edit else title, include_currency=False) }}
+  {{ tf_macros.transaction_form_header(_('Editar Orden de Compra') if edit else title, include_currency=False, document_version=registro.version if edit else none) }}
   <div class="ca-card p-3 mb-3">
     <div class="row g-3">
       <div class="col-md-6">
