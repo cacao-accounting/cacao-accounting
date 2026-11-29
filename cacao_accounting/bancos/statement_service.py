@@ -65,6 +65,7 @@ class BankAutoReconciliationResult:
     allocated_amount: Decimal | None
     reason: str | None
     reconciliation_id: str | None = None
+    approval_request_id: str | None = None
 
 
 def _rule_reference_matches(rule: BankMatchingRule, reference_number: str | None) -> bool:
@@ -252,6 +253,24 @@ def auto_reconcile_bank_transaction(bank_transaction_id: str) -> BankAutoReconci
         )
 
     candidate, best_rule = next(iter(seen_candidates.values()))
+    return _apply_auto_reconciliation(
+        transaction=transaction,
+        bank_transaction_id=bank_transaction_id,
+        company=company,
+        candidate=candidate,
+        best_rule=best_rule,
+    )
+
+
+def _apply_auto_reconciliation(
+    *,
+    transaction: BankTransaction,
+    bank_transaction_id: str,
+    company: str,
+    candidate: BankCandidate,
+    best_rule: BankMatchingRule | None,
+) -> BankAutoReconciliationResult:
+    """Aplica la conciliación o reporta la revisión pendiente sin marcarla."""
     transaction_amount = _bank_amount(transaction)
     allocated = min(transaction_amount, candidate.amount)
     reconciliation = reconcile_bank_items(
@@ -268,6 +287,33 @@ def auto_reconcile_bank_transaction(bank_transaction_id: str) -> BankAutoReconci
             ],
         )
     )
+    from cacao_accounting.database import ApprovalRequest
+
+    rule_name = best_rule.name if best_rule else ""
+    rule_id = best_rule.id if best_rule else None
+    if isinstance(reconciliation, ApprovalRequest):
+        # #1503: la revisión independiente devuelve la solicitud pendiente y
+        # todavía no aplica partidas ni marca la transacción como conciliada.
+        log_task_event(
+            transaction,
+            "pending_approval",
+            _("Conciliación automática pendiente de aprobación por la regla de matching '{0}' contra {1} {2} por {3}.").format(
+                rule_name,
+                candidate.reference_type,
+                candidate.reference_id,
+                allocated,
+            ),
+        )
+        return BankAutoReconciliationResult(
+            bank_transaction_id=bank_transaction_id,
+            reconciled=False,
+            rule_id=rule_id,
+            candidate_reference_type=candidate.reference_type,
+            candidate_reference_id=candidate.reference_id,
+            allocated_amount=allocated,
+            reason="pending_approval",
+            approval_request_id=str(reconciliation.id),
+        )
     fully_reconciled = allocated >= transaction_amount
     event_action = "reconciled" if fully_reconciled else "partially_reconciled"
     event_prefix = _("Conciliación automática aplicada") if fully_reconciled else _("Conciliación automática parcial aplicada")
@@ -276,7 +322,7 @@ def auto_reconcile_bank_transaction(bank_transaction_id: str) -> BankAutoReconci
         event_action,
         _("{0} por la regla de matching '{1}' contra {2} {3} por {4} (conciliación {5}).").format(
             event_prefix,
-            best_rule.name if best_rule else "",
+            rule_name,
             candidate.reference_type,
             candidate.reference_id,
             allocated,
@@ -286,7 +332,7 @@ def auto_reconcile_bank_transaction(bank_transaction_id: str) -> BankAutoReconci
     return BankAutoReconciliationResult(
         bank_transaction_id=bank_transaction_id,
         reconciled=fully_reconciled,
-        rule_id=best_rule.id if best_rule else None,
+        rule_id=rule_id,
         candidate_reference_type=candidate.reference_type,
         candidate_reference_id=candidate.reference_id,
         allocated_amount=allocated,
