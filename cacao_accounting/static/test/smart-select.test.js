@@ -513,7 +513,7 @@ describe('smart-select', function () {
     assert.deepStrictEqual(events, ['input', 'change']);
   });
 
-  it('notifies dependent selectors when typing invalidates a selected filter', function () {
+  it('clears and reloads the dependent selector after the source filter is invalidated', async function () {
     const companyInput = {
       value: 'cacao',
       listeners: {},
@@ -525,7 +525,17 @@ describe('smart-select', function () {
         for (const handler of this.listeners[event.type] || []) handler(event);
       },
     };
-    const create = loadSmartSelect({ elements: { '#company': companyInput } });
+    const calls = [];
+    const create = loadSmartSelect({
+      elements: { '#company': companyInput },
+      fetch: (url) => {
+        calls.push(url);
+        const results = url.includes('doctype=naming_series')
+          ? [{ value: 'SER-NUEVA', display_name: 'Serie nueva' }]
+          : [];
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ results }) });
+      },
+    });
     const company = create({ doctype: 'company', name: 'company', initialValue: 'cacao' });
     company.$root = { querySelector: () => companyInput, classList: { toggle() {} } };
     company.selectedLabel = 'Cacao SA';
@@ -536,13 +546,20 @@ describe('smart-select', function () {
       filters: { company: { selector: '#company' } },
       filterSources: ['#company'],
       initialValue: 'SER-CACAO',
+      loadOnFilterChange: true,
+      minChars: 1,
     });
     sequence.init();
 
     company.onInput({ target: { value: 'Ca' } });
+    await flushPromises();
 
     assert.strictEqual(sequence.selectedValue, '');
-    assert.strictEqual(sequence.options.length, 0);
+    assert.strictEqual(calls.filter((url) => url.includes('doctype=naming_series')).length, 1);
+    assert.deepStrictEqual(
+      sequence.options.map((option) => option.value),
+      ['SER-NUEVA'],
+    );
   });
 
   it('selectOption updates hidden input and dispatches input/change events', function () {
