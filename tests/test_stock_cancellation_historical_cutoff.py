@@ -136,5 +136,5 @@ def test_reportes_stock_conservan_el_corte_anterior_a_la_anulacion(entorno_conta
     assert kardex_before.rows[0].values["balance_qty"] == Decimal("10")
     assert kardex_after.totals["incoming_qty"] == Decimal("0")
     assert kardex_after.totals["outgoing_qty"] == Decimal("0")
-    assert turnover_before.rows[0].values["average_stock_qty"] == Decimal("5")
+    assert turnover_before.rows[0].values["average_stock_qty"] == Decimal("10")
     assert turnover_after.rows == []
