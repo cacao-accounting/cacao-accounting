@@ -132,6 +132,7 @@ from cacao_accounting.ventas.services import (
     _validated_delivery_customer,
     _validate_delivery_customer_source,
     _validate_delivery_note_submit_source,
+    _validate_sales_order_source_capacities,
     _validate_sales_source_link,
     _validate_sales_order_requirement,
     _validated_customer,
@@ -1860,6 +1861,7 @@ def ventas_orden_venta_submit(order_id: str):
         )
         if registro.sales_quotation_id:
             _validate_sales_source_link(registro, "sales_quotation", registro.sales_quotation_id, items)
+        _validate_sales_order_source_capacities(registro, items)
         if not getattr(registro, "is_return", False):
             _validate_credit_limit_and_overdue(
                 registro.company, registro.customer_id, registro.grand_total or Decimal("0"), current_document=registro

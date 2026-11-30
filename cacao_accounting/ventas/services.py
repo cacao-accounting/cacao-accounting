@@ -2063,6 +2063,27 @@ def _validate_sales_source_capacity(
             )
 
 
+def _validate_sales_order_source_capacities(document: Any, items: list[Any]) -> None:
+    """Revalida la capacidad de todas las fuentes activas de una orden O2C.
+
+    Una orden puede crearse directamente desde una solicitud de venta sin
+    conservar ``sales_quotation_id``. El submit debe recorrer las relaciones
+    activas para no omitir la revalidación agregada (#1391).
+    """
+    sources = database.session.execute(
+        database.select(DocumentRelation.source_type, DocumentRelation.source_id)
+        .where(
+            DocumentRelation.target_type == "sales_order",
+            DocumentRelation.target_id == document.id,
+            DocumentRelation.status == "active",
+            DocumentRelation.source_type.in_(("sales_request", "sales_quotation", "sales_order")),
+        )
+        .distinct()
+    ).all()
+    for source_type, source_id in sources:
+        _validate_sales_source_capacity(document, source_type, source_id, items)
+
+
 def _validate_delivery_note_submit_source(document: Any, items: Sequence[Any]) -> None:
     """Valida el origen correcto al aprobar una entrega o su devolución."""
     if getattr(document, "reversal_of", None):
