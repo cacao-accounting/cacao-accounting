@@ -61,6 +61,19 @@ def test_verifica_conexion_detecta_con_filas(empty_db_app, monkeypatch):
         assert verifica_coneccion_db(empty_db_app) is True
 
 
+def test_verifica_conexion_ignora_resultado_falsy(empty_db_app, monkeypatch):
+    """Un execute exitoso con retorno falsy no se confunde con fallo de conexión."""
+    monkeypatch.setenv("CACAO_TEST", "True")
+    execute = Mock(return_value=None)
+    rollback = Mock()
+    monkeypatch.setattr(database.session, "execute", execute)
+    monkeypatch.setattr(database.session, "rollback", rollback)
+
+    assert verifica_coneccion_db(empty_db_app) is True
+    assert execute.call_count == 1
+    assert rollback.call_count == 0
+
+
 def test_verifica_conexion_agota_reintentos_y_revierte_errores_sql(empty_db_app, monkeypatch):
     """Los fallos de conexión se revierten y todos los reintentos terminan en False."""
     import time
