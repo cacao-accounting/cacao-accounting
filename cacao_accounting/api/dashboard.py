@@ -373,7 +373,7 @@ def get_purchases_data(
         company,
         "base_outstanding_amount",
         "outstanding_amount",
-        include_returns=False,
+        include_returns=True,
     )
     open_orders = _open_purchase_orders(company)
     suppliers = _active_parties(company, "supplier")
