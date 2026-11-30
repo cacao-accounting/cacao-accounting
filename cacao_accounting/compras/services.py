@@ -3106,10 +3106,12 @@ def _validate_supplier_invoice_flags(
 
 
 def _validated_purchase_supplier(supplier_id: str | None, company: str | None) -> Party | None:
-    """Valida proveedor existente, activo, con rol y membresía de compañía."""
+    """Valida proveedor y membresía releyéndolos bajo el lock de vigencia."""
     if not supplier_id:
         return None
-    supplier = database.session.get(Party, supplier_id)
+    supplier = database.session.execute(
+        database.select(Party).where(Party.id == supplier_id).with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if supplier is None:
         raise ValueError(_("El tercero no existe."))
     if not supplier.is_active or not supplier.is_supplier:
@@ -3123,7 +3125,10 @@ def _validate_supplier_company_membership(supplier_id: str | None, company: str 
     if not supplier_id or not company:
         return
     settings = database.session.execute(
-        database.select(CompanyParty).filter_by(party_id=supplier_id, company=company, is_active=True)
+        database.select(CompanyParty)
+        .filter_by(party_id=supplier_id, company=company, is_active=True)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if settings is None:
         raise ValueError(_("El proveedor no está habilitado para la compañía seleccionada."))

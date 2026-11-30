@@ -147,6 +147,8 @@
           <tr>
             <th>{{ _("Artículo") }}</th>
             <th>{{ _("Bodega") }}</th>
+            <th>{{ _("Lote") }}</th>
+            <th>{{ _("Serial") }}</th>
             <th class="text-end">{{ _("Cantidad actual") }}</th>
             <th class="text-end">{{ _("Cantidad contada") }}</th>
             <th class="text-end">{{ _("Diferencia cantidad") }}</th>
@@ -170,6 +172,12 @@
               <td>
                 <input type="hidden" :name="'warehouse_' + index" x-model="line.warehouse">
                 <input class="form-control form-control-sm" type="text" x-model="line.warehouse" @change="loadSnapshot(line)" placeholder="{{ _('Bodega') }}">
+              </td>
+              <td>
+                <input class="form-control form-control-sm" type="text" :name="'batch_id_' + index" x-model="line.batch_id" placeholder="{{ _('Lote') }}">
+              </td>
+              <td>
+                <input class="form-control form-control-sm" type="text" :name="'serial_no_' + index" x-model="line.serial_no" placeholder="{{ _('Serial') }}">
               </td>
               <td class="text-end">
                 <span x-text="formatQty(line.current_qty)"></span>
@@ -249,6 +257,8 @@ function stockReconciliationForm(config = {}) {
         uid: `${Date.now()}-${Math.random()}`,
         item_code: '',
         warehouse: '',
+        batch_id: '',
+        serial_no: '',
         uom: '',
         current_qty: 0,
         counted_qty: 0,

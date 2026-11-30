@@ -3525,7 +3525,14 @@ def _create_stock_ledger(document: StockEntry) -> list[StockLedgerEntry]:
 
         validate_stock_reconciliation_line_keys(
             document.company,
-            [(item.item_code, _reconciliation_warehouse(document, item)) for item in items],
+            [
+                (
+                    item.item_code,
+                    _reconciliation_warehouse(document, item),
+                    item.batch_id or item.serial_no,
+                )
+                for item in items
+            ],
         )
 
     movements = _create_stock_movements_for_items(document, items, purpose)

@@ -796,6 +796,8 @@ def _save_stock_reconciliation_item(entry: StockEntry, index: int, item_code: st
                 _("No se pudo convertir %(qty)s %(uom)s a %(default_uom)s para el item %(item_code)s.")
                 % {"qty": counted_qty, "uom": uom, "default_uom": default_uom, "item_code": item_code}
             ) from exc
+    batch_id = (request.form.get(f"batch_id_{index}") or "").strip() or None
+    serial_no = (request.form.get(f"serial_no_{index}") or "").strip() or None
     target_rate = _form_decimal(f"target_valuation_rate_{index}", str(current_rate), non_negative=True)
     target_value = _form_decimal(f"target_stock_value_{index}", str(counted_qty * target_rate), non_negative=True)
     qty_difference = counted_qty - current_qty
@@ -823,6 +825,8 @@ def _save_stock_reconciliation_item(entry: StockEntry, index: int, item_code: st
         current_stock_value=current_value,
         target_stock_value=target_value,
         stock_value_difference=value_difference,
+        batch_id=batch_id,
+        serial_no=serial_no,
     )
     database.session.add(line)
     database.session.flush()
@@ -832,13 +836,18 @@ def _save_stock_reconciliation_item(entry: StockEntry, index: int, item_code: st
 def _save_stock_reconciliation_items(entry: StockEntry) -> Decimal:
     """Guarda lineas de conciliacion con snapshot de cantidad y valuacion."""
     submitted_lines: list[tuple[int, str, str | None]] = []
+    dimensions: list[tuple[str | None, str | None, str | None]] = []
     for index in _submitted_item_code_indexes():
         item_code = str(request.form.get(f"item_code_{index}") or "").strip()
         warehouse = request.form.get(f"warehouse_{index}") or entry.to_warehouse or entry.from_warehouse
         if item_code:
             submitted_lines.append((index, item_code, warehouse))
+            dimension = (request.form.get(f"batch_id_{index}") or "").strip() or (
+                request.form.get(f"serial_no_{index}") or ""
+            ).strip()
+            dimensions.append((item_code, warehouse, dimension or None))
 
-    validate_stock_reconciliation_line_keys(entry.company, [(item, warehouse) for _, item, warehouse in submitted_lines])
+    validate_stock_reconciliation_line_keys(entry.company, dimensions)
 
     total_difference = Decimal("0")
     for row_index, item_code, warehouse in submitted_lines:
