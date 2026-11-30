@@ -953,7 +953,7 @@
           return {
             document_type: this.documentType(),
             company: this.header.company || '',
-            currency: this.header.currency || '',
+            currency: this.header.currency || this.header.transaction_currency || '',
             posting_date: this.header.posting_date || '',
             party_type: this.header.party_type || '',
             party_id: this.header.party || '',
