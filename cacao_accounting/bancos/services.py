@@ -3264,7 +3264,7 @@ def _apply_payment_reference_line(
         rate=allocated,
         amount=allocated,
     )
-    if flow_source_type not in {"purchase_order", "sales_order"}:
+    if flow_source_type not in {"purchase_order", "sales_order"} and getattr(payment, "docstatus", 0) == 1:
         document.outstanding_amount = reference.outstanding_amount_after
         document.base_outstanding_amount = document.outstanding_amount * (
             Decimal(str(getattr(document, "exchange_rate", None) or 1))
