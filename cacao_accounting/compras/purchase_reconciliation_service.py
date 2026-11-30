@@ -817,8 +817,12 @@ def _validate_physical_return_binding(
             PurchaseInvoiceReceiptAllocation.status == "active",
         )
     ).scalar_one()
-    if amount > _decimal_value(return_invoice_amount):
-        raise PurchaseReconciliationError(_("La nota física excede el importe facturado de la devolución."))
+    source_qty = _item_qty_in_base_uom(source_item)
+    if source_qty <= 0:
+        raise PurchaseReconciliationError(_("La línea de factura origen no tiene cantidad válida."))
+    max_credit_amount = _decimal_value(return_invoice_amount) * _item_qty_in_base_uom(note_item) / source_qty
+    if amount > max_credit_amount:
+        raise PurchaseReconciliationError(_("La nota física excede el importe correspondiente a la devolución."))
 
 
 def _build_credit_note_allocation(
