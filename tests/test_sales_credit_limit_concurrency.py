@@ -21,7 +21,6 @@ from cacao_accounting.approval_engine import ApprovalEngine
 from cacao_accounting.database import (
     ApprovalMatrix,
     ApprovalRequest,
-    AuditTrail,
     CacaoConfig,
     CompanyParty,
     Currency,
@@ -69,29 +68,13 @@ def _app(tmp_path):
 
 
 def _cleanup_case(case: dict) -> None:
-    """Elimina únicamente las filas sembradas por el caso en una base externa."""
-    company = case.get("company")
-    if not company:
-        return
-    orders = case.get("orders", [])
-    database.session.execute(database.delete(ApprovalRequest).where(ApprovalRequest.company_id == company))
-    database.session.execute(database.delete(ApprovalMatrix).where(ApprovalMatrix.company_id == company))
-    database.session.execute(database.delete(CacaoConfig).where(CacaoConfig.key == f"approval_engine_enabled_{company}"))
-    if orders:
-        database.session.execute(database.delete(AuditTrail).where(AuditTrail.document_id.in_(orders)))
-        database.session.execute(database.delete(SalesOrderItem).where(SalesOrderItem.sales_order_id.in_(orders)))
-    database.session.execute(database.delete(SalesOrder).where(SalesOrder.company == company))
-    database.session.execute(database.delete(UserCompanyAccess).where(UserCompanyAccess.company_code == company))
-    users = case.get("users", [])
-    if users:
-        database.session.execute(database.delete(User).where(User.id.in_(users)))
-    database.session.execute(database.delete(CompanyParty).where(CompanyParty.company == company))
-    database.session.execute(database.delete(Party).where(Party.id == case["customer"]))
-    database.session.execute(database.delete(Item).where(Item.code == case["item"]))
-    database.session.execute(database.delete(Entity).where(Entity.code == company))
-    database.session.execute(database.delete(Currency).where(Currency.code == case["currency"]))
-    database.session.execute(database.delete(UOM).where(UOM.code == case["uom"]))
-    database.session.commit()
+    """Conserva la evidencia sembrada: los identificadores son únicos por caso.
+
+    Borrar las filas de auditoría dejaba ``audit_chain_state`` apuntando a una
+    fila inexistente y rompía las escrituras posteriores en el motor compartido.
+    """
+    del case
+    database.session.rollback()
 
 
 @pytest.fixture
