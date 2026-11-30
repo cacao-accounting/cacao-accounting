@@ -4082,7 +4082,8 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
     for invoice, item in database.session.execute(query).all():
         sign = Decimal("-1") if invoice.is_return else Decimal("1")
         row = totals.setdefault(item.item_code, {"qty": Decimal("0"), "amount": Decimal("0")})
-        row["qty"] += sign * _decimal_value(item.qty)
+        qty_base = getattr(item, "qty_in_base_uom", None)
+        row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
         row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
     rows = [
         ReportRow({"item_code": item_code, "qty": values["qty"], "amount": values["amount"]})
@@ -4132,7 +4133,8 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
     for invoice, item in database.session.execute(query).all():
         sign = Decimal("-1") if invoice.is_return else Decimal("1")
         row = totals.setdefault(item.item_code, {"qty": Decimal("0"), "amount": Decimal("0")})
-        row["qty"] += sign * _decimal_value(item.qty)
+        qty_base = getattr(item, "qty_in_base_uom", None)
+        row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
         row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
     rows = [
         ReportRow({"item_code": item_code, "qty": values["qty"], "amount": values["amount"]})
