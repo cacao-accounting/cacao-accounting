@@ -25,6 +25,7 @@ from cacao_accounting.database import (
     Accounts,
     AccountingPeriod,
     Book,
+    CompanyDefaultAccount,
     Currency,
     Entity,
     FiscalYear,
@@ -178,6 +179,7 @@ def pg_app():
                         inventory_account_id=inventory.id,
                         is_active=True,
                     ),
+                    CompanyDefaultAccount(company="cacao", inventory_adjustment_account_id=inventory.id),
                     User(
                         user="admin-1881",
                         name="Admin 1881",
@@ -202,9 +204,49 @@ def _metodo_distinto(actual: str | None) -> str:
     return "fifo" if str(actual or "").lower() != "fifo" else "moving_average"
 
 
+def _sembrar_stock_inicial(pg_app) -> None:
+    """Publica una recepción real para que la transferencia tenga capas FIFO."""
+    with pg_app.app_context():
+        recepcion = StockEntry(
+            company="cacao",
+            purpose="material_receipt",
+            posting_date=date(2026, 5, 19),
+            document_no="SE-1881-RECEIPT",
+            from_warehouse="BOD-1881-A",
+            to_warehouse="BOD-1881-A",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            docstatus=1,
+        )
+        database.session.add(recepcion)
+        database.session.flush()
+        database.session.add(
+            StockEntryItem(
+                stock_entry_id=recepcion.id,
+                item_code="ART-1881",
+                source_warehouse="BOD-1881-A",
+                target_warehouse="BOD-1881-A",
+                qty=Decimal("10"),
+                qty_in_base_uom=Decimal("10"),
+                uom="UND1881",
+                basic_rate=Decimal("10"),
+                amount=Decimal("100"),
+            )
+        )
+        database.session.commit()
+        with pg_app.test_request_context(f"/inventory/stock-entry/{recepcion.id}"):
+            usuario = database.session.execute(database.select(User).filter_by(user="admin-1881")).scalar_one()
+            login_user(usuario)
+            post_stock_entry(recepcion)
+            database.session.commit()
+
+
 def test_cambio_de_metodo_espera_al_primer_posting(pg_app):
-    """El guard administrativo no cambia el m?todo si el posting gana la carrera (#1881)."""
+    """El guard administrativo no cambia el método si el posting gana la carrera (#1881)."""
     import time
+
+    _sembrar_stock_inicial(pg_app)
 
     with pg_app.app_context():
         entity = database.session.execute(database.select(Entity).filter_by(code="cacao")).scalar_one()
