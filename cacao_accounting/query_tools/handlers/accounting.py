@@ -8,7 +8,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, case, func, or_
 
 from cacao_accounting.database import (
     AccountingPeriod,
@@ -230,33 +230,65 @@ def get_trial_balance(
             GLEntry.account_id,
             Accounts.code,
             Accounts.name,
-            func.sum(GLEntry.debit).label("total_debit"),
-            func.sum(GLEntry.credit).label("total_credit"),
+            func.coalesce(
+                func.sum(case((GLEntry.posting_date < date_from, GLEntry.debit - GLEntry.credit), else_=0)), 0
+            ).label("opening_balance"),
+            func.coalesce(
+                func.sum(
+                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.debit), else_=0)
+                ),
+                0,
+            ).label("total_debit"),
+            func.coalesce(
+                func.sum(
+                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.credit), else_=0)
+                ),
+                0,
+            ).label("total_credit"),
         )
         .join(Accounts, GLEntry.account_id == Accounts.id)
         .where(GLEntry.company == company_id)
         .where(GLEntry.ledger_id == ledger_id)
-        .where(GLEntry.posting_date >= date_from)
         .where(GLEntry.posting_date <= date_to)
         .where(*effective_gl_scope(date_to))
         .group_by(GLEntry.account_id, Accounts.code, Accounts.name)
+        .having(
+            or_(
+                func.sum(case((GLEntry.posting_date < date_from, GLEntry.debit - GLEntry.credit), else_=0)) != 0,
+                func.sum(
+                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.debit), else_=0)
+                )
+                != 0,
+                func.sum(
+                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.credit), else_=0)
+                )
+                != 0,
+            )
+        )
     )
 
     total = database.session.execute(database.select(func.count()).select_from(query.subquery())).scalar() or 0
 
     rows = database.session.execute(query.order_by(Accounts.code).offset((_page - 1) * _page_size).limit(_page_size)).all()
 
-    items = [
-        {
-            "account_id": r.account_id,
-            "account_code": r.code,
-            "account_name": r.name,
-            "total_debit": str(r.total_debit),
-            "total_credit": str(r.total_credit),
-            "balance": str(abs(Decimal(str(r.total_debit)) - Decimal(str(r.total_credit)))),
-        }
-        for r in rows
-    ]
+    items = []
+    for r in rows:
+        opening = Decimal(str(r.opening_balance))
+        debit = Decimal(str(r.total_debit))
+        credit = Decimal(str(r.total_credit))
+        ending = opening + debit - credit
+        items.append(
+            {
+                "account_id": r.account_id,
+                "account_code": r.code,
+                "account_name": r.name,
+                "opening_balance": str(opening),
+                "total_debit": str(debit),
+                "total_credit": str(credit),
+                "ending_balance": str(ending),
+                "balance": str(abs(ending)),
+            }
+        )
 
     result = PaginatedResult(
         page=_page,
