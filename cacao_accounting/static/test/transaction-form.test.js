@@ -514,6 +514,27 @@ describe('transaction-form', function () {
     ]);
   });
 
+  it('blocks pasted imports when two headers map to the same schema column', function () {
+    const create = loadTransactionForm();
+    const component = create({ items: [], uoms: [], defaultRows: 1 });
+
+    component.init();
+    component.importModal.schema = {
+      columns: [
+        { key: 'item_code', label: 'Artículo', aliases: ['item'] },
+        { key: 'quantity', label: 'Cantidad', aliases: ['qty'] },
+      ],
+    };
+    component.importModal.pastedText = 'item_code\titem_code\tquantity\nITEM-A\tITEM-B\t2';
+
+    component.parsePastedText();
+
+    assert.deepStrictEqual(component.importModal.parsedRows, []);
+    assert.strictEqual(component.importModal.errors.length, 1);
+    assert.strictEqual(component.importModal.errors[0].field, 'item_code');
+    assert.match(component.importModal.errors[0].message, /duplicado/i);
+  });
+
   it('keeps existing rows intact when appending imported lines', function () {
     const create = loadTransactionForm();
     const component = create({
@@ -1811,6 +1832,48 @@ describe('transaction-form', function () {
     assert.deepStrictEqual(component.importModal.parsedRows, []);
     assert.strictEqual(component.importModal.errors.length, 1);
     assert.match(component.importModal.errors[0].message, /fórmulas/);
+  });
+
+  it('blocks XLSX imports when two headers map to the same schema column', async function () {
+    const rows = [
+      ['item_code', 'item_code', 'quantity'],
+      ['ITEM-A', 'ITEM-B', '2'],
+    ];
+    globalThis.ExcelJS = {
+      Workbook: class {
+        constructor() {
+          this.worksheets = [{
+            eachRow(_options, callback) {
+              for (const values of rows) {
+                callback({ cellCount: values.length, getCell: (index) => ({ value: values[index - 1] }) });
+              }
+            },
+          }];
+          this.xlsx = { load: () => Promise.resolve() };
+        }
+      },
+    };
+    const create = loadTransactionForm();
+    const component = create({ items: [], uoms: [], defaultRows: 1 });
+    component.init();
+    component.importModal.schema = {
+      columns: [
+        { key: 'item_code', label: 'Artículo', aliases: ['item'] },
+        { key: 'quantity', label: 'Cantidad', aliases: ['qty'] },
+      ],
+    };
+
+    await component.handleFileUpload({
+      target: {
+        files: [{ name: 'duplicate-headers.xlsx', arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)) }],
+        value: 'duplicate-headers.xlsx',
+      },
+    });
+
+    assert.deepStrictEqual(component.importModal.parsedRows, []);
+    assert.strictEqual(component.importModal.errors.length, 1);
+    assert.strictEqual(component.importModal.errors[0].field, 'item_code');
+    assert.match(component.importModal.errors[0].message, /duplicado/i);
   });
 
   it('rejects a real ExcelJS formula workbook with a cached result', async function () {
