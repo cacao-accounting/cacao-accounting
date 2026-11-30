@@ -2050,6 +2050,39 @@ def set_petty_cash_replenishment_status(
     return replenishment
 
 
+def _petty_cash_replenishment_bank_amount(
+    fund_amount: Decimal,
+    fund_currency: str,
+    bank_currency: str,
+    base_currency: str | None,
+    posting_date,
+) -> tuple[Decimal, Decimal]:
+    """Convierte el importe del fondo a la moneda del banco y su tasa a la base."""
+    from cacao_accounting.contabilidad.posting_service import PostingError, _lookup_exchange_rate
+
+    if not base_currency:
+        raise ValueError(_("La compañía no tiene una moneda funcional configurada."))
+    if not bank_currency:
+        raise ValueError(_("La cuenta bancaria seleccionada no tiene moneda configurada."))
+    try:
+        bank_rate = (
+            _lookup_exchange_rate(bank_currency, base_currency, posting_date)
+            if bank_currency != base_currency
+            else Decimal("1")
+        )
+        if bank_currency == fund_currency:
+            return fund_amount, bank_rate
+        fund_rate = (
+            _lookup_exchange_rate(fund_currency, base_currency, posting_date)
+            if fund_currency != base_currency
+            else Decimal("1")
+        )
+    except PostingError as exc:
+        raise ValueError(str(exc)) from exc
+    bank_amount = ((fund_amount * fund_rate) / bank_rate).quantize(Decimal("0.00000001"))
+    return bank_amount, bank_rate
+
+
 def replenish_petty_cash(
     replenishment: PettyCashReplenishment,
     *,
@@ -2070,17 +2103,17 @@ def replenish_petty_cash(
     fund_currency = fund.currency or _company_currency(replenishment.company or "")
     if not bank.currency:
         raise ValueError(_("La cuenta bancaria seleccionada no tiene moneda configurada."))
-    if bank.currency != fund_currency:
-        raise ValueError(_("La reposición requiere que la moneda del banco coincida con la moneda de la caja chica."))
     bank_account = database.session.get(Accounts, bank.gl_account_id) if bank.gl_account_id else None
     if not bank_account:
         raise ValueError(_("La cuenta bancaria no tiene cuenta contable asociada."))
     base_currency = _payment_base_currency(replenishment.company)
-    exchange_rate = Decimal("1")
-    if base_currency and bank.currency != base_currency:
-        from cacao_accounting.contabilidad.posting_service import _lookup_exchange_rate
-
-        exchange_rate = _lookup_exchange_rate(bank.currency, base_currency, replenishment.request_date)
+    bank_amount, exchange_rate = _petty_cash_replenishment_bank_amount(
+        replenishment.amount,
+        fund_currency,
+        bank.currency,
+        base_currency,
+        replenishment.request_date,
+    )
     payment = PaymentEntry(
         payment_type="debit_note",
         company=replenishment.company,
@@ -2089,9 +2122,9 @@ def replenish_petty_cash(
         transaction_currency=bank.currency,
         base_currency=base_currency,
         exchange_rate=exchange_rate,
-        paid_amount=replenishment.amount,
-        base_paid_amount=(replenishment.amount * exchange_rate).quantize(money_quantum(replenishment.amount)),
-        unallocated_amount=replenishment.amount,
+        paid_amount=bank_amount,
+        base_paid_amount=(bank_amount * exchange_rate).quantize(money_quantum(bank_amount)),
+        unallocated_amount=bank_amount,
         paid_to_account_id=fund.account_id,
         posting_date=replenishment.request_date,
         reference_no=replenishment.document_no,
