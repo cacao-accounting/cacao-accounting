@@ -190,6 +190,27 @@ describe('transaction-form', function () {
     assert.strictEqual(component.buildFiscalPayload().currency, 'EUR');
   });
 
+  it('uses the real credit note type for the fiscal preview', function () {
+    const create = loadTransactionForm();
+    for (const [formKey, documentType] of [
+      ['purchases.purchase_invoice', 'purchase_credit_note'],
+      ['sales.sales_invoice', 'sales_credit_note'],
+    ]) {
+      const component = create({
+        formKey,
+        documentType,
+        initialHeader: { company: 'cacao', currency: 'NIO' },
+        items: [],
+        uoms: [],
+        defaultRows: 1,
+      });
+
+      assert.strictEqual(component.documentType(), documentType);
+      assert.strictEqual(component.supportsFiscalPreview(), true);
+      assert.strictEqual(component.buildFiscalPayload().document_type, documentType);
+    }
+  });
+
   it('preserves a manually entered amount for value-only inventory adjustments', function () {
     const create = loadTransactionForm();
     const component = create({

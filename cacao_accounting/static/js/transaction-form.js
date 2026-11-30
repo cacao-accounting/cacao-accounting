@@ -105,10 +105,13 @@
     'purchase_order',
     'purchase_receipt',
     'purchase_invoice',
+    'purchase_credit_note',
     'sales_request',
     'sales_order',
     'delivery_note',
     'sales_invoice',
+    'sales_credit_note',
+    'sales_return',
     'stock_entry',
     'payment_entry',
   ]);

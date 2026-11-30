@@ -2768,10 +2768,12 @@ def _purchase_invoice_transaction_config(
     items: list[dict[str, str | None]],
     uoms: list[dict[str, str]],
     company_id: str | None = None,
+    document_type: str | None = None,
 ) -> dict[str, object]:
     """Build the transaction configuration for purchase invoices."""
     return {
         "formKey": FORMKEY_PURCHASE_INVOICE,
+        "documentType": document_type or "purchase_invoice",
         "viewKey": "draft",
         "enableBatchSerial": True,
         "items": items,

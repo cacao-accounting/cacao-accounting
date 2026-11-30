@@ -3260,6 +3260,7 @@ def compras_factura_compra_nuevo():
         items=items_disponibles,
         uoms=uoms_disponibles,
         company_id=company_id,
+        document_type=document_type,
     )
     note_source_invoices = _note_source_invoices_for_form(
         document_type, from_invoice_id, company_id, formulario.company.choices
@@ -3437,6 +3438,7 @@ def compras_factura_compra_editar(invoice_id: str):
     from_invoice_id = edit_sources["from_invoice_id"]
     transaction_config = {
         "formKey": FORMKEY_PURCHASE_INVOICE,
+        "documentType": document_type,
         "viewKey": "draft",
         "enableBatchSerial": True,
         "items": items_disponibles,

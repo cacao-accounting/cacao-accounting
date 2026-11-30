@@ -2378,6 +2378,7 @@ def ventas_factura_venta_nuevo():
 
     transaction_config = {
         "formKey": _FORMKEY_SALES_INVOICE,
+        "documentType": src["document_type"],
         "canEditPrices": is_sales_price_editor(str(current_user.id)),
         "enableLineDiscounts": True,
         "viewKey": "draft",
@@ -2491,6 +2492,7 @@ def _build_sales_invoice_edit_config(
     header_warehouse = _sales_header_warehouse(lineas)
     return {
         "formKey": _FORMKEY_SALES_INVOICE,
+        "documentType": registro.document_type or "sales_invoice",
         "canEditPrices": is_sales_price_editor(str(current_user.id)),
         "enableLineDiscounts": True,
         "viewKey": "draft",
