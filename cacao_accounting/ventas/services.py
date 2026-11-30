@@ -38,6 +38,7 @@ from cacao_accounting.database import (
     SalesRequest,
     SalesRequestItem,
     StockBin,
+    TaxTemplate,
     UOM,
     Warehouse,
     database,
@@ -2602,11 +2603,54 @@ def _prepare_sales_invoice_creation() -> dict[str, Any]:
     }
 
 
+def _resolve_sales_tax_template(
+    *,
+    company: str | None,
+    customer_id: str | None,
+    explicit_template_id: str | None,
+    transaction_currency: str | None,
+) -> str | None:
+    """Resuelve la plantilla documental o la configurada para el cliente."""
+    template_id = explicit_template_id
+    if not template_id and customer_id and company:
+        template_id = database.session.execute(
+            database.select(CompanyParty.tax_template_id).filter_by(
+                company=company,
+                party_id=customer_id,
+                is_active=True,
+            )
+        ).scalar_one_or_none()
+    if not template_id:
+        return None
+    template = database.session.get(TaxTemplate, template_id)
+    if template is None or not template.is_active:
+        raise ValueError(_("La plantilla de impuestos seleccionada no existe o está inactiva."))
+    if template.company not in (None, company):
+        raise ValueError(_("La plantilla de impuestos debe pertenecer a la misma compañía."))
+    if template.template_type != "selling":
+        raise ValueError(_("La plantilla seleccionada no corresponde a ventas."))
+    if template.currency and transaction_currency and template.currency != transaction_currency:
+        raise ValueError(_("La moneda de la plantilla no coincide con la moneda de la factura."))
+    return template_id
+
+
 def _build_sales_invoice_from_context(context: dict[str, Any]) -> SalesInvoice:
     """Construye el documento de venta con los valores normalizados del formulario."""
     document_type = context["document_type"]
     customer_id = request.form.get("customer_id") or None
-    customer = _validated_customer(customer_id, request.form.get("company") or None)
+    company = request.form.get("company") or None
+    customer = _validated_customer(customer_id, company)
+    transaction_currency = request.form.get("transaction_currency") or request.form.get("currency") or None
+    source_template_id = None
+    if context["from_order_id"]:
+        source_order = database.session.get(SalesOrder, context["from_order_id"])
+        source_template_id = getattr(source_order, "tax_template_id", None)
+    tax_template_id = _resolve_sales_tax_template(
+        company=company,
+        customer_id=customer_id,
+        explicit_template_id=request.form.get("tax_template_id") or source_template_id,
+        transaction_currency=transaction_currency,
+    )
     return SalesInvoice(
         customer_id=customer_id,
         customer_name=customer.name if customer else None,
@@ -2615,7 +2659,8 @@ def _build_sales_invoice_from_context(context: dict[str, Any]) -> SalesInvoice:
         document_type=document_type,
         sales_order_id=context["from_order_id"],
         delivery_note_id=context["from_note_id"],
-        transaction_currency=request.form.get("transaction_currency") or request.form.get("currency") or None,
+        tax_template_id=tax_template_id,
+        transaction_currency=transaction_currency,
         update_inventory=bool(request.form.get("update_inventory"))
         and document_type not in ("sales_credit_note", "sales_debit_note", "sales_return"),
         is_return=document_type in ("sales_credit_note", "sales_return"),
