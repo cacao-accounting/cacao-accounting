@@ -280,6 +280,7 @@
         validating: false,
         isValidated: false,
         importValidationRequestId: 0,
+        importFileRequestId: 0,
         fileLoading: false
       },
       payload: '',
@@ -491,6 +492,7 @@
       },
 
       openImportModal: function () {
+        this.importModal.importFileRequestId = (this.importModal.importFileRequestId || 0) + 1;
         this.importModal.schema = null;
         this.importModal.pastedText = '';
         this.importModal.parsedRows = [];
@@ -519,6 +521,8 @@
 
       parseImportedText: function () {
         this._invalidateImportValidation();
+        this.importModal.importFileRequestId = (this.importModal.importFileRequestId || 0) + 1;
+        this.importModal.fileLoading = false;
         var text = this.importModal.pastedText.trim();
         this.importModal.isValidated = false;
         this.importModal.errors = [];
@@ -573,6 +577,8 @@
         this.importModal.isValidated = false;
         this.importModal.errors = [];
         if (!file) return;
+        var requestId = (this.importModal.importFileRequestId || 0) + 1;
+        this.importModal.importFileRequestId = requestId;
         this.importModal.fileLoading = true;
         try {
           var formData = new FormData();
@@ -585,7 +591,9 @@
             credentials: 'same-origin',
             body: formData
           });
+          if (requestId !== this.importModal.importFileRequestId) return;
           var payload = await response.json();
+          if (requestId !== this.importModal.importFileRequestId) return;
           if (!response.ok || !payload.valid) {
             this.importModal.errors = payload.errors || [{ message: '{{ _('No se pudo leer el archivo seleccionado.') }}' }];
             this.importModal.parsedRows = [];
@@ -594,10 +602,12 @@
           }
           this.importModal.pastedText = '';
         } catch {
-          this.importModal.parsedRows = [];
-          this.importModal.errors = [{ message: '{{ _("No se pudo leer el archivo seleccionado.") }}' }];
+          if (requestId === this.importModal.importFileRequestId) {
+            this.importModal.parsedRows = [];
+            this.importModal.errors = [{ message: '{{ _("No se pudo leer el archivo seleccionado.") }}' }];
+          }
         } finally {
-          this.importModal.fileLoading = false;
+          if (requestId === this.importModal.importFileRequestId) this.importModal.fileLoading = false;
           if (event && event.target) event.target.value = '';
         }
       },
