@@ -2235,26 +2235,36 @@ def get_purchase_order_status_report(company: str) -> list[dict[str, Any]]:
     report_rows = []
     for order in orders:
         order_items = cast(list[Any], order.items)
-        ordered_qty = sum((_decimal_value(item.qty) for item in order_items), Decimal("0"))
-        received_qty = sum((_decimal_value(item.received_qty) for item in order_items), Decimal("0"))
-        billed_qty = sum((_decimal_value(item.billed_qty) for item in order_items), Decimal("0"))
+        ordered_values = [
+            _decimal_value(item.qty_in_base_uom if item.qty_in_base_uom is not None else item.qty) for item in order_items
+        ]
+        received_values = [_decimal_value(item.received_qty) for item in order_items]
+        billed_values = [_decimal_value(item.billed_qty) for item in order_items]
+        ordered_qty = sum(ordered_values, Decimal("0"))
+        received_qty = sum(received_values, Decimal("0"))
+        billed_qty = sum(billed_values, Decimal("0"))
+        positive_order = [
+            (ordered, received, billed)
+            for ordered, received, billed in zip(ordered_values, received_values, billed_values)
+            if ordered > 0
+        ]
 
-        # Receipt Status
-        if ordered_qty <= 0:
+        # Receipt Status: cada línea se evalúa por separado en UOM base.
+        if not positive_order:
             receipt_status = "Pendiente"
-        elif received_qty >= ordered_qty:
+        elif all(received >= ordered for ordered, received, _billed in positive_order):
             receipt_status = "Completado"
-        elif received_qty > 0:
+        elif any(received > 0 for _ordered, received, _billed in positive_order):
             receipt_status = "Parcial"
         else:
             receipt_status = "Pendiente"
 
         # Billing Status
-        if ordered_qty <= 0:
+        if not positive_order:
             billing_status = "Pendiente"
-        elif billed_qty >= ordered_qty:
+        elif all(billed >= ordered for ordered, _received, billed in positive_order):
             billing_status = "Completado"
-        elif billed_qty > 0:
+        elif any(billed > 0 for _ordered, _received, billed in positive_order):
             billing_status = "Parcial"
         else:
             billing_status = "Pendiente"
