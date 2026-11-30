@@ -99,3 +99,30 @@ def test_arbol_pago_multimoneda_usa_importe_en_moneda_del_pago():
 
     assert nodo_pago["currency"] == "USD"
     assert Decimal(nodo_pago["applied_amount"]) == Decimal("3.70")
+
+
+def test_arbol_cobro_usa_received_amount_como_total(entorno_contable_aislado):
+    """#975: un cobro sin paid_amount muestra received_amount en el árbol."""
+    application = entorno_contable_aislado.app
+    suffix = uuid4().hex[:6]
+    with application.app_context():
+        payment = PaymentEntry(
+            company="cacao",
+            posting_date=date(2026, 5, 10),
+            docstatus=1,
+            document_no=f"COB-{suffix}",
+            payment_type="receive",
+            party_type="customer",
+            party_name="Cliente",
+            currency="NIO",
+            paid_amount=None,
+            received_amount=Decimal("100"),
+        )
+        database.session.add(payment)
+        database.session.commit()
+
+        tree = build_document_flow_tree("payment_entry", payment.id, direction="downstream")
+        current = tree["current"]
+
+    assert Decimal(current["total"]) == Decimal("100")
+    assert Decimal(current["unallocated_amount"]) == Decimal("100")
