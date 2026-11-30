@@ -369,7 +369,7 @@ def test_submit_http_rechaza_devolucion_invalida_sin_evidencia(entorno_contable_
             relation.qty = Decimal("3")
             relation.qty_in_base_uom = Decimal("3")
             relation.amount = Decimal("30")
-            mensaje = "excede la cantidad entregada"
+            mensaje = "excede la capacidad disponible del origen"
         database.session.commit()
 
     response = _cliente(entorno_contable_aislado).post(f"/sales/delivery-note/{return_id}/submit", follow_redirects=True)

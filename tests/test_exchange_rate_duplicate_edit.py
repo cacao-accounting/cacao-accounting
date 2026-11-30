@@ -45,10 +45,11 @@ def _crear_app(database_uri: str = "sqlite://"):
         {
             **configuracion,
             "SQLALCHEMY_DATABASE_URI": database_uri,
-            "SQLALCHEMY_ENGINE_OPTIONS": {
-                "poolclass": StaticPool,
-                "connect_args": {"check_same_thread": False},
-            },
+            "SQLALCHEMY_ENGINE_OPTIONS": (
+                {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}}
+                if database_uri.startswith("sqlite")
+                else {}
+            ),
             "SQLALCHEMY_TRACK_MODIFICATIONS": False,
             "WTF_CSRF_ENABLED": False,
             "TESTING": True,
