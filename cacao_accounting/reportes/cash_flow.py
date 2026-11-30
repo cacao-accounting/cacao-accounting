@@ -255,7 +255,10 @@ def _movement_scope_filters(company: str, ledger: Book, period_start: Any, perio
 
 
 def _moving_accounts(company: str, ledger: Book, period_start: Any, period_end: Any) -> list[tuple[Accounts, Any]]:
-    """Cuentas con movimiento neto distinto de cero dentro de la ventana."""
+    """Cuentas con movimiento en la ventana o saldo de apertura distinto de cero."""
+    from cacao_accounting.cancellation_scope import effective_gl_scope
+    from sqlalchemy import func
+
     rows = database.session.execute(
         select(Accounts, GLEntry.debit - GLEntry.credit)
         .join(GLEntry, GLEntry.account_id == Accounts.id)
@@ -266,6 +269,22 @@ def _moving_accounts(company: str, ledger: Book, period_start: Any, period_end: 
     for account, delta in rows:
         by_account[account.id] = account
         deltas[account.id] = deltas.get(account.id, Decimal("0")) + Decimal(str(delta or "0"))
+    if period_start:
+        opening_rows = database.session.execute(
+            select(Accounts, func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0))
+            .join(GLEntry, GLEntry.account_id == Accounts.id)
+            .where(
+                GLEntry.company == company,
+                GLEntry.ledger_id == ledger.id,
+                *effective_gl_scope(),
+                GLEntry.is_fiscal_year_closing.is_(False),
+                GLEntry.posting_date < period_start,
+            )
+            .group_by(Accounts.id)
+        ).all()
+        for account, opening in opening_rows:
+            by_account[account.id] = account
+            deltas[account.id] = deltas.get(account.id, Decimal("0")) + Decimal(str(opening or "0"))
     return [(by_account[account_id], delta) for account_id, delta in deltas.items() if delta != 0]
 
 
