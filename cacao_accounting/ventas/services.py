@@ -1094,13 +1094,9 @@ def _source_line_discount(index: int, gross_amount: Decimal) -> tuple[Decimal | 
     source_item_id = request.form.get(f"source_item_id_{index}")
     if not source_type or not source_id or not source_item_id:
         return None
-    model_data = {
-        "sales_quotation": (SalesQuotationItem, "sales_quotation_id"),
-        "sales_order": (SalesOrderItem, "sales_order_id"),
-        "delivery_note": (DeliveryNoteItem, "delivery_note_id"),
-        "sales_invoice": (SalesInvoiceItem, "sales_invoice_id"),
-    }.get(source_type)
-    if not model_data:
+    try:
+        model_data = _sales_source_line_model(source_type)
+    except DocumentFlowError:
         return None
     source_item: Any = database.session.get(model_data[0], source_item_id)
     if source_item is None or getattr(source_item, model_data[1]) != source_id:
