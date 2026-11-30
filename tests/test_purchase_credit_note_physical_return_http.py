@@ -21,7 +21,13 @@ from test_purchase_receipt_return_posting import (
     _seed_bridge_and_warehouse_account,
 )
 
+from types import SimpleNamespace
+
 from cacao_accounting.approval_engine import approved_execution
+from cacao_accounting.compras.purchase_reconciliation_service import (
+    PurchaseReconciliationError,
+    _validate_physical_return_binding,
+)
 from cacao_accounting.contabilidad.posting import cancel_document, submit_document
 from cacao_accounting.database import (
     Accounts,
@@ -253,3 +259,20 @@ def test_nota_fisica_con_devolucion_cancelada_no_contabiliza(entorno_contable_ai
         assert allocations == []
         assert gl_entries == []
         database.session.remove()
+
+
+def test_nota_fisica_no_puede_acreditar_toda_la_factura_por_una_unidad(entorno_contable_aislado):
+    """Una unidad devuelta no puede respaldar el crédito de las diez facturadas."""
+    app = entorno_contable_aislado.app
+    _seed_bridge_and_warehouse_account(entorno_contable_aislado)
+    ids = _seed_posted_return(app)
+    with app.app_context():
+        source_item = database.session.execute(
+            database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=ids["source_invoice_id"])
+        ).scalar_one()
+        return_item = database.session.get(PurchaseReceiptItem, ids["return_item_id"])
+        assert return_item is not None
+        note_item = SimpleNamespace(qty=Decimal("1"), qty_in_base_uom=Decimal("1"), uom=return_item.uom)
+
+        with pytest.raises(PurchaseReconciliationError, match="importe correspondiente"):
+            _validate_physical_return_binding(note_item, source_item, return_item, Decimal("100"))
