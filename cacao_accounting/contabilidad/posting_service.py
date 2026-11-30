@@ -4121,7 +4121,9 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
             ).scalars()
         )
     criteria = [
-        (LandedCostAllocation.document_type == "purchase_receipt") & (LandedCostAllocation.document_id == source.id),
+        (LandedCostAllocation.document_type == "purchase_receipt")
+        & (LandedCostAllocation.document_id == source.id)
+        & LandedCostAllocation.stock_valuation_layer_id.is_(None),
     ]
     other_criteria = []
     if invoice_ids:
