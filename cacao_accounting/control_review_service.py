@@ -191,7 +191,12 @@ def _execute(req: Any, user: Any) -> Any:
         from cacao_accounting.matching_config_service import update_matching_config
 
         return update_matching_config(
-            payload["model"], req.company_id, payload["after"], actor_id=str(user.id), expected_before=payload["before"]
+            payload["model"],
+            req.company_id,
+            payload["after"],
+            actor_id=str(user.id),
+            expected_before=payload["before"],
+            companion_changes=payload.get("companion_changes"),
         )
     if req.document_type == "monthly_close":
         from cacao_accounting.contabilidad.services import finalize_monthly_close

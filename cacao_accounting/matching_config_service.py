@@ -125,6 +125,23 @@ def _prepare_config_change(
     return typed_after, payload
 
 
+def _apply_companion_config_changes(company: str, changes: dict[str, Any] | None) -> None:
+    """Aplica cambios aprobados que viven fuera del modelo de matching."""
+    if not changes:
+        return
+    from cacao_accounting.database import CompanyDefaultAccount
+
+    defaults = database.session.execute(
+        database.select(CompanyDefaultAccount).filter_by(company=company).with_for_update()
+    ).scalar_one_or_none()
+    if defaults is None:
+        defaults = CompanyDefaultAccount(company=company)
+        database.session.add(defaults)
+    if "apply_advances_automatically" in changes:
+        defaults.apply_advances_automatically = bool(changes["apply_advances_automatically"])
+    database.session.flush()
+
+
 def update_matching_config(
     model: str,
     company: str,
@@ -132,6 +149,7 @@ def update_matching_config(
     actor_id: str | None = None,
     *,
     expected_before: dict[str, Any] | None = None,
+    companion_changes: dict[str, Any] | None = None,
 ) -> Any:
     """Aplica la edición de configuración o la deja pendiente de revisión independiente.
 
@@ -152,13 +170,21 @@ def update_matching_config(
     if config is None:
         raise ValueError(_("La configuración de matching no existe para la compañía solicitada."))
     typed_after, payload = _prepare_config_change(model, config, values, expected_before)
+    if companion_changes:
+        payload["companion_changes"] = companion_changes
     identifier = f"{model}:{company}"
     pending = require_review(
-        "config_change", identifier, company, actor_id, payload, review_required=bool(payload["changed_fields"])
+        "config_change",
+        identifier,
+        company,
+        actor_id,
+        payload,
+        review_required=bool(payload["changed_fields"] or companion_changes),
     )
     if pending is None:
         for field, value in typed_after.items():
             setattr(config, field, value)
+        _apply_companion_config_changes(company, companion_changes)
         database.session.flush()
         return config
     return pending
