@@ -223,6 +223,7 @@
       },
 
       applyBankAccount: function (option) {
+        const previousCurrency = this.header.currency;
         this.header.bank_account_id = option.value || '';
         this.header.currency = option.currency || (option.extra && option.extra.currency) || '';
         this.header.bank_default_external_counter_id = option.default_external_counter_id
@@ -234,6 +235,13 @@
         if (this.isCheckPayment()) {
           this.header.external_counter_id = this.header.bank_default_external_counter_id || this.header.external_counter_id || '';
           this.header.external_number = this.header.bank_default_external_number || this.header.external_number || '';
+        }
+        if (previousCurrency !== this.header.currency) {
+          this.lines.forEach((line) => {
+            line.payment_exchange_rate = line.currency === this.header.currency ? '1' : '0';
+            line.payment_amount = '0';
+          });
+          this.calculateTotal();
         }
       },
 
