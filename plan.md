@@ -6,9 +6,9 @@
 
 **Rama de trabajo:** `estabilizacion`, con seguimiento de la rama remota `origin/estabilizacion`.
 
-**Corte de estado:** 2026-11-28. Consulta del API de GitHub sin PR. El plan referencia **261 issues abiertos únicos** y retira **295 referencias a issues cerrados**. Estado de los referenciados: {'OPEN': 261}. Flujo: 21 `fix-proposed`, 217 `needs-work`, 23 `sin flujo`.
+**Corte de estado:** 2026-11-30. Consulta del API de GitHub sin PR. El plan referencia **182 issues abiertos únicos** y retira **79 referencias a issues cerrados**. Estado de los referenciados: {'OPEN': 182}. Flujo: 9 `fix-proposed`, 151 `needs-work`, 22 `sin flujo`.
 
-**Estado de commits al corte:** `HEAD` local `9a169812`; `origin/estabilizacion` `7fc2b18b`. Los hashes históricos citados en los issues deben verificarse contra la rama antes de considerarse integrados.
+**Estado de commits al corte:** `origin/estabilizacion` `a3491d50`; el commit documental local con este plan no ha sido pusheado. Los hashes históricos citados en los issues deben verificarse contra la rama antes de considerarse integrados.
 
 ## Alcance de ejecución
 
@@ -63,57 +63,30 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 
 | Issue | Título | Flujo |
 |---|---|---|
-| [#1777](https://github.com/cacao-accounting/cacao-accounting/issues/1777) | [MEDIUM][R2R] El formulario de confirmación expone contactos de terceros sin alcance de compañía | needs-work |
-| [#2131](https://github.com/cacao-accounting/cacao-accounting/issues/2131) | [AUDIT][PRINTING] Seguridad de plantillas y consistencia de validación | needs-work |
+| [#1777](https://github.com/cacao-accounting/cacao-accounting/issues/1777) | [MEDIUM][R2R] El formulario de confirmación expone contactos de terceros sin alcance de compañía | fix-proposed |
 
 ### Fase 2 — Persistencia y garantías transversales
 
 | Issue | Título | Flujo |
 |---|---|---|
-| [#923](https://github.com/cacao-accounting/cacao-accounting/issues/923) | [HIGH][S2P][O2C][Append-only] DocumentRelation y conciliaciones permiten reescritura sin auditoría | needs-work |
-| [#1318](https://github.com/cacao-accounting/cacao-accounting/issues/1318) | Integra o backfill bancario o elimina | needs-work |
-| [#1680](https://github.com/cacao-accounting/cacao-accounting/issues/1680) | [Database] Detecta ediciones concurrentes obsoletas | needs-work |
-| [#1898](https://github.com/cacao-accounting/cacao-accounting/issues/1898) | [AUDIT][DB] Define el contrato de upgrades para bases existentes | needs-work |
+| [#1898](https://github.com/cacao-accounting/cacao-accounting/issues/1898) | [PRE-ALPHA][DB] Simplificar bootstrap: create_all() y Alembic dummy, sin migraciones | fix-proposed |
 
 ### Fase 3 — Entradas, maestros y contratos de API
 
 | Issue | Título | Flujo |
 |---|---|---|
-| [#1059](https://github.com/cacao-accounting/cacao-accounting/issues/1059) | Importación de órdenes: definir tratamiento de impuesto | fix-proposed |
-| [#1062](https://github.com/cacao-accounting/cacao-accounting/issues/1062) | Importación: lotes fallidos quedan sin recuperación | fix-proposed |
-| [#1199](https://github.com/cacao-accounting/cacao-accounting/issues/1199) | Eliminar adaptador de órdenes de compra sin uso productivo | fix-proposed |
-| [#1300](https://github.com/cacao-accounting/cacao-accounting/issues/1300) | Rechaza cuentas AR/AP no contabilizables | fixed |
-| [#1302](https://github.com/cacao-accounting/cacao-accounting/issues/1302) | Valida proveedor activo al aprobar factura de compra | fixed |
-| [#1339](https://github.com/cacao-accounting/cacao-accounting/issues/1339) | Impide agregar valores a dimensiones inactivas | fixed |
-| [#1340](https://github.com/cacao-accounting/cacao-accounting/issues/1340) | Define unicidad y precedencia de valores dimensionales | fix-proposed |
-| [#1342](https://github.com/cacao-accounting/cacao-accounting/issues/1342) | Valida cuenta bancaria al elegir plantilla de cheque | fixed |
-| [#1383](https://github.com/cacao-accounting/cacao-accounting/issues/1383) | fix: conserva grupo al importar terceros | fixed |
-| [#1389](https://github.com/cacao-accounting/cacao-accounting/issues/1389) | Evita insertar dos veces líneas importadas | fix-proposed |
-| [#1390](https://github.com/cacao-accounting/cacao-accounting/issues/1390) | Calcula la fecha predeterminada en la zona local | fix-proposed |
-| [#1393](https://github.com/cacao-accounting/cacao-accounting/issues/1393) | Permite corregir lotes con errores desde la interfaz | needs-work |
-| [#1395](https://github.com/cacao-accounting/cacao-accounting/issues/1395) | Limita la cancelación de lotes al estado procesando | needs-work |
-| [#1396](https://github.com/cacao-accounting/cacao-accounting/issues/1396) | Importación ODS omite filas repetidas | fix-proposed |
-| [#1397](https://github.com/cacao-accounting/cacao-accounting/issues/1397) | Valida líneas importadas junto al comprobante existente | fix-proposed |
-| [#1398](https://github.com/cacao-accounting/cacao-accounting/issues/1398) | Valida acumulados de pagos en importación de conciliaciones | needs-work |
-| [#1403](https://github.com/cacao-accounting/cacao-accounting/issues/1403) | Rechaza ajustes de cambio negativos al conciliar pagos | fix-proposed |
-| [#1435](https://github.com/cacao-accounting/cacao-accounting/issues/1435) | Importar artículos de landed cost pierde las líneas | fix-proposed |
-| [#1439](https://github.com/cacao-accounting/cacao-accounting/issues/1439) | Importación de conciliaciones no acumula aplicaciones | needs-work |
-| [#1472](https://github.com/cacao-accounting/cacao-accounting/issues/1472) | [Imports] XLSX rechaza fecha final del período abierto | needs-work |
-| [#1475](https://github.com/cacao-accounting/cacao-accounting/issues/1475) | ODS: celdas combinadas desplazan datos de columna | needs-work |
-| [#1477](https://github.com/cacao-accounting/cacao-accounting/issues/1477) | Importación transaccional acepta tercero de rol incorrecto | needs-work |
-| [#1478](https://github.com/cacao-accounting/cacao-accounting/issues/1478) | Importación ignora encabezados distintos dentro del documento | needs-work |
-| [#1479](https://github.com/cacao-accounting/cacao-accounting/issues/1479) | Importación de líneas pierde valores con encabezados duplicados | needs-work |
-| [#1506](https://github.com/cacao-accounting/cacao-accounting/issues/1506) | Evita interpretar fechas ambiguas del extracto | fix-proposed |
+| [#1398](https://github.com/cacao-accounting/cacao-accounting/issues/1398) | Valida acumulados de pagos en importación de conciliaciones | fix-proposed |
+| [#1439](https://github.com/cacao-accounting/cacao-accounting/issues/1439) | Importación de conciliaciones no acumula aplicaciones | fix-proposed |
+| [#1479](https://github.com/cacao-accounting/cacao-accounting/issues/1479) | Importación de líneas pierde valores con encabezados duplicados | fix-proposed |
 | [#1512](https://github.com/cacao-accounting/cacao-accounting/issues/1512) | Preservar decimales al serializar pagos en Alpine | needs-work |
-| [#1514](https://github.com/cacao-accounting/cacao-accounting/issues/1514) | Evitar desfases UTC en fechas contables predeterminadas | needs-work |
-| [#1681](https://github.com/cacao-accounting/cacao-accounting/issues/1681) | [Database] Verifica el alcance único de códigos | needs-work |
+| [#1514](https://github.com/cacao-accounting/cacao-accounting/issues/1514) | Evitar desfases UTC en fechas contables predeterminadas | fix-proposed |
 | [#2132](https://github.com/cacao-accounting/cacao-accounting/issues/2132) | [AUDIT][CORE] Utilidades: num2words, permisos fail-open y propuestas concurrentes | needs-work |
 
 ### Fase 4 — Invariantes contables y ciclo documental
 
 | Issue | Título | Flujo |
 |---|---|---|
-| [#444](https://github.com/cacao-accounting/cacao-accounting/issues/444) | INV-ALPHA-01 [HIGH] — Anular una salida serializada no restaura el estado del serial | needs-work |
+| [#444](https://github.com/cacao-accounting/cacao-accounting/issues/444) | INV-ALPHA-01 [HIGH] — Anular una salida serializada no restaura el estado del serial | fix-proposed |
 | [#546](https://github.com/cacao-accounting/cacao-accounting/issues/546) | [AUDIT][R2R][Multimoneda] Las tasas de cambio históricas pueden editarse después de ser usadas | needs-work |
 | [#1091](https://github.com/cacao-accounting/cacao-accounting/issues/1091) | Reconstruir vales y gastos pendientes al corte histórico | needs-work |
 | [#1105](https://github.com/cacao-accounting/cacao-accounting/issues/1105) | Define contabilización de recepciones sin cuenta puente | needs-work |
@@ -124,10 +97,8 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1149](https://github.com/cacao-accounting/cacao-accounting/issues/1149) | fix: aplica la frecuencia de diarios recurrentes | needs-work |
 | [#1211](https://github.com/cacao-accounting/cacao-accounting/issues/1211) | Valida costo de inventario consumido al cancelar landed cost | needs-work |
 | [#1232](https://github.com/cacao-accounting/cacao-accounting/issues/1232) | Libera gastos de reposiciones canceladas | needs-work |
-| [#1237](https://github.com/cacao-accounting/cacao-accounting/issues/1237) | Aplica el rango de cuentas al presupuesto comparado | fix-proposed |
 | [#1242](https://github.com/cacao-accounting/cacao-accounting/issues/1242) | Conserva reversiones de stock en su fecha efectiva | needs-work |
 | [#1244](https://github.com/cacao-accounting/cacao-accounting/issues/1244) | Define valoración de inventario por libro en conciliación | needs-work |
-| [#1249](https://github.com/cacao-accounting/cacao-accounting/issues/1249) | Evita mapeos EFE sin efecto en cuentas P&L | needs-work |
 | [#1250](https://github.com/cacao-accounting/cacao-accounting/issues/1250) | Detecta cuentas de efectivo sin clasificar en el EFE | needs-work |
 | [#1251](https://github.com/cacao-accounting/cacao-accounting/issues/1251) | Alinea moneda del saldo bancario reportado | needs-work |
 | [#1252](https://github.com/cacao-accounting/cacao-accounting/issues/1252) | Separa conciliaciones bancarias de AR/AP en el reporte | needs-work |
@@ -140,7 +111,6 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1293](https://github.com/cacao-accounting/cacao-accounting/issues/1293) | Evita reutilizar números al retroceder la fecha de posting | needs-work |
 | [#1297](https://github.com/cacao-accounting/cacao-accounting/issues/1297) | Aplica la plantilla fiscal configurada para el tercero | needs-work |
 | [#1311](https://github.com/cacao-accounting/cacao-accounting/issues/1311) | Respeta la fecha de corte al calcular saldo FX | needs-work |
-| [#1315](https://github.com/cacao-accounting/cacao-accounting/issues/1315) | Lista cierres fiscales desde el modelo equivocado | needs-work |
 | [#1337](https://github.com/cacao-accounting/cacao-accounting/issues/1337) | Conecta las dimensiones analíticas con el ledger GL | needs-work |
 | [#1341](https://github.com/cacao-accounting/cacao-accounting/issues/1341) | Incluye saldo inicial en balanza de query tools | needs-work |
 | [#1348](https://github.com/cacao-accounting/cacao-accounting/issues/1348) | El saldo acumulado bancario omite el saldo anterior al rango | needs-work |
@@ -154,39 +124,23 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1377](https://github.com/cacao-accounting/cacao-accounting/issues/1377) | fix: incluye créditos abiertos en saldo por pagar | needs-work |
 | [#1378](https://github.com/cacao-accounting/cacao-accounting/issues/1378) | fix: muestra la moneda correcta al relacionar pagos | needs-work |
 | [#1380](https://github.com/cacao-accounting/cacao-accounting/issues/1380) | fix: actualiza tasas al cambiar la cuenta bancaria | needs-work |
-| [#1381](https://github.com/cacao-accounting/cacao-accounting/issues/1381) | fix: bloquea imports en pronósticos aprobados | needs-work |
-| [#1382](https://github.com/cacao-accounting/cacao-accounting/issues/1382) | fix: rechaza tasas cero numéricas al importar | needs-work |
 | [#1386](https://github.com/cacao-accounting/cacao-accounting/issues/1386) | fix: respeta selección de libros en asientos | needs-work |
-| [#1423](https://github.com/cacao-accounting/cacao-accounting/issues/1423) | No cierres solicitudes con ofertas canceladas | needs-work |
-| [#1430](https://github.com/cacao-accounting/cacao-accounting/issues/1430) | Rechaza adjudicaciones sin líneas válidas | needs-work |
 | [#1434](https://github.com/cacao-accounting/cacao-accounting/issues/1434) | Excluye órdenes completadas del dashboard | needs-work |
 | [#1437](https://github.com/cacao-accounting/cacao-accounting/issues/1437) | Notas de crédito muestran preview fiscal de factura | needs-work |
 | [#1438](https://github.com/cacao-accounting/cacao-accounting/issues/1438) | Preview de factura de compra usa NIO en vez de su moneda | needs-work |
 | [#1440](https://github.com/cacao-accounting/cacao-accounting/issues/1440) | Saldo de pagos previos se duplica al prorratear | needs-work |
 | [#1441](https://github.com/cacao-accounting/cacao-accounting/issues/1441) | Asiento fiscal omite impuestos sin cuenta configurada | needs-work |
 | [#1460](https://github.com/cacao-accounting/cacao-accounting/issues/1460) | Prorratea mal el valor de anticipos multimoneda | needs-work |
-| [#1490](https://github.com/cacao-accounting/cacao-accounting/issues/1490) | Guarda cambios de libro y año fiscal del presupuesto | needs-work |
-| [#1499](https://github.com/cacao-accounting/cacao-accounting/issues/1499) | Incluye reversas de GL en el pronóstico real de caja | needs-work |
-| [#1501](https://github.com/cacao-accounting/cacao-accounting/issues/1501) | Valida fechas de proyecciones dentro del año fiscal | needs-work |
-| [#1502](https://github.com/cacao-accounting/cacao-accounting/issues/1502) | Permite conciliar reversas contabilizadas de otro período | needs-work |
-| [#1503](https://github.com/cacao-accounting/cacao-accounting/issues/1503) | Reporta auto conciliación antes de aprobación requerida | fix-proposed |
-| [#1513](https://github.com/cacao-accounting/cacao-accounting/issues/1513) | Descartar vistas previas fiscales obsoletas en pagos | needs-work |
 | [#1523](https://github.com/cacao-accounting/cacao-accounting/issues/1523) | fix: respeta el corte histórico de conciliación | needs-work |
 | [#1539](https://github.com/cacao-accounting/cacao-accounting/issues/1539) | Revertir recepción bloquea recibir de nuevo el serial | needs-work |
 | [#1565](https://github.com/cacao-accounting/cacao-accounting/issues/1565) | Un rango solapado permite aprobar con un nivel inferior | needs-work |
 | [#1566](https://github.com/cacao-accounting/cacao-accounting/issues/1566) | El rechazo registra una regla ajena al monto | needs-work |
 | [#1569](https://github.com/cacao-accounting/cacao-accounting/issues/1569) | El neteo de anticipos sobreestima el importe en otras monedas | needs-work |
 | [#1577](https://github.com/cacao-accounting/cacao-accounting/issues/1577) | Evita reiniciar secuencias al volver a un periodo previo | needs-work |
-| [#1589](https://github.com/cacao-accounting/cacao-accounting/issues/1589) | Calcula saldo inicial en detalle bancario | fix-proposed |
-| [#1592](https://github.com/cacao-accounting/cacao-accounting/issues/1592) | Revisa estado de órdenes de servicio facturadas | needs-work |
 | [#1596](https://github.com/cacao-accounting/cacao-accounting/issues/1596) | La conciliación de caja chica no reconstruye el estado al corte | needs-work |
 | [#1604](https://github.com/cacao-accounting/cacao-accounting/issues/1604) | Corrige pagos con moneda distinta a la factura | needs-work |
-| [#1634](https://github.com/cacao-accounting/cacao-accounting/issues/1634) | El motor fiscal aplica reglas de otros países | fix-proposed |
+| [#1634](https://github.com/cacao-accounting/cacao-accounting/issues/1634) | El motor fiscal aplica reglas de otros países | needs-work |
 | [#1686](https://github.com/cacao-accounting/cacao-accounting/issues/1686) | [Audit][Fiscal] Consolida impuestos en un solo motor | needs-work |
-| [#1812](https://github.com/cacao-accounting/cacao-accounting/issues/1812) | [HIGH][O2C] La nota de entrega auto-generada puede cancelarse con la factura activa | fix-proposed |
-| [#1830](https://github.com/cacao-accounting/cacao-accounting/issues/1830) | [MEDIUM][CTM] El saldo histórico de vales abiertos usa el estado actual del vale | needs-work |
-| [#1930](https://github.com/cacao-accounting/cacao-accounting/issues/1930) | [AUDIT][PRINT] Define uso de tamaño y orientación PDF | needs-work |
-| [#1955](https://github.com/cacao-accounting/cacao-accounting/issues/1955) | [AUDIT][R2R] Decide el alcance de fechas en Kardex y bancos | needs-work |
 | [#2058](https://github.com/cacao-accounting/cacao-accounting/issues/2058) | [AUDIT][FISCAL] `affects_inventory` no gobierna la salida fiscal | needs-work |
 
 ### Fase 5 — Subledgers y flujos operativos
@@ -237,9 +191,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1239](https://github.com/cacao-accounting/cacao-accounting/issues/1239) | Integra el análisis semántico de stock negativo | needs-work |
 | [#1246](https://github.com/cacao-accounting/cacao-accounting/issues/1246) | Define promedio temporal para rotación de inventario | needs-work |
 | [#1264](https://github.com/cacao-accounting/cacao-accounting/issues/1264) | Protege cuenta GL de caja chica con historial | needs-work |
-| [#1304](https://github.com/cacao-accounting/cacao-accounting/issues/1304) | Elimina el fallback a referencias de pago sin relación | fix-proposed |
 | [#1307](https://github.com/cacao-accounting/cacao-accounting/issues/1307) | Evalúa cambio de UOM base tras movimientos anulados | needs-work |
-| [#1316](https://github.com/cacao-accounting/cacao-accounting/issues/1316) | Revierte la conciliación al anular su asiento GL | fix-proposed |
 | [#1333](https://github.com/cacao-accounting/cacao-accounting/issues/1333) | Revalida cantidades al duplicar órdenes de compra | needs-work |
 | [#1334](https://github.com/cacao-accounting/cacao-accounting/issues/1334) | Bloquea cambio de UOM si hay cotizaciones históricas | needs-work |
 | [#1335](https://github.com/cacao-accounting/cacao-accounting/issues/1335) | Reconstruye también bins sin movimientos de ledger | needs-work |
@@ -247,42 +199,25 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1349](https://github.com/cacao-accounting/cacao-accounting/issues/1349) | Define el umbral mostrado por alertas de reposición | needs-work |
 | [#1351](https://github.com/cacao-accounting/cacao-accounting/issues/1351) | Conserva liquidaciones válidas en cortes previos a cancelar el pago | needs-work |
 | [#1363](https://github.com/cacao-accounting/cacao-accounting/issues/1363) | [Auditoría] Normaliza eventos al reconstruir conciliación | needs-work |
-| [#1379](https://github.com/cacao-accounting/cacao-accounting/issues/1379) | fix: limpia referencias al cambiar el tercero del pago | needs-work |
 | [#1387](https://github.com/cacao-accounting/cacao-accounting/issues/1387) | Invalida los documentos fuente al cambiar el tercero | needs-work |
 | [#1391](https://github.com/cacao-accounting/cacao-accounting/issues/1391) | Revalida capacidad fuente al aprobar documentos O2C | needs-work |
 | [#1402](https://github.com/cacao-accounting/cacao-accounting/issues/1402) | Limpia conciliación al cambiar sus filtros | needs-work |
-| [#1413](https://github.com/cacao-accounting/cacao-accounting/issues/1413) | Valida lotes con saldo posterior a la fecha del movimiento | fix-proposed |
 | [#1414](https://github.com/cacao-accounting/cacao-accounting/issues/1414) | La reconstrucción deja bins sin movimientos intactos | needs-work |
 | [#1415](https://github.com/cacao-accounting/cacao-accounting/issues/1415) | Rebuild de capas rompe referencias de costo capitalizable | needs-work |
 | [#1420](https://github.com/cacao-accounting/cacao-accounting/issues/1420) | Limpiar un artículo conserva y reenvía la selección anterior | needs-work |
-| [#1425](https://github.com/cacao-accounting/cacao-accounting/issues/1425) | Calcula tarifas solo con líneas pendientes | needs-work |
-| [#1426](https://github.com/cacao-accounting/cacao-accounting/issues/1426) | Respeta la línea origen al asignar facturas | needs-work |
 | [#1429](https://github.com/cacao-accounting/cacao-accounting/issues/1429) | Normaliza UOM al adjudicar ofertas | needs-work |
 | [#1431](https://github.com/cacao-accounting/cacao-accounting/issues/1431) | Usa relaciones para alinear líneas de ofertas | needs-work |
 | [#1458](https://github.com/cacao-accounting/cacao-accounting/issues/1458) | Pago destino: borrador reduce saldo cacheado de factura | needs-work |
 | [#1459](https://github.com/cacao-accounting/cacao-accounting/issues/1459) | Cuenta en cero el remanente de reembolsos AR/AP | needs-work |
-| [#1464](https://github.com/cacao-accounting/cacao-accounting/issues/1464) | La búsqueda documental omite resultados tras deduplicar GL | needs-work |
 | [#1470](https://github.com/cacao-accounting/cacao-accounting/issues/1470) | [Cash] La conciliación automática ignora ambigüedad entre reglas | needs-work |
-| [#1481](https://github.com/cacao-accounting/cacao-accounting/issues/1481) | Adjudicación mezcla cantidad y precio entre unidades | needs-work |
-| [#1482](https://github.com/cacao-accounting/cacao-accounting/issues/1482) | Comparativo asigna cotización a línea RFQ equivocada | needs-work |
-| [#1496](https://github.com/cacao-accounting/cacao-accounting/issues/1496) | Valida el tercero en relaciones documentales | needs-work |
 | [#1497](https://github.com/cacao-accounting/cacao-accounting/issues/1497) | Rechaza tipos de pago no admitidos | fix-proposed |
-| [#1504](https://github.com/cacao-accounting/cacao-accounting/issues/1504) | Asocia la regla incorrecta al resultado de auto conciliación | fix-proposed |
 | [#1508](https://github.com/cacao-accounting/cacao-accounting/issues/1508) | Detiene auto conciliación ante candidatos ambiguos entre reglas | needs-work |
-| [#1516](https://github.com/cacao-accounting/cacao-accounting/issues/1516) | El flujo documental falla con 500 al apuntar a journal_entry | needs-work |
 | [#1521](https://github.com/cacao-accounting/cacao-accounting/issues/1521) | fix: soporta devoluciones con artículos repetidos | needs-work |
 | [#1522](https://github.com/cacao-accounting/cacao-accounting/issues/1522) | fix: limita crédito acumulado a la devolución física | needs-work |
-| [#1545](https://github.com/cacao-accounting/cacao-accounting/issues/1545) | Revisar tasa histórica en aplicaciones posteriores AR/AP | fix-proposed |
 | [#1550](https://github.com/cacao-accounting/cacao-accounting/issues/1550) | Prorratea reclasificaciones por cuenta compartida | needs-work |
 | [#1551](https://github.com/cacao-accounting/cacao-accounting/issues/1551) | Desactiva contactos y direcciones compartidos | needs-work |
-| [#1552](https://github.com/cacao-accounting/cacao-accounting/issues/1552) | Valida el origen al cerrar saldos de flujo | fix-proposed |
-| [#1559](https://github.com/cacao-accounting/cacao-accounting/issues/1559) | El dashboard cuenta órdenes de compra cerradas como abiertas | needs-work |
-| [#1570](https://github.com/cacao-accounting/cacao-accounting/issues/1570) | La nota de débito de ventas queda como abierta sin cobrar | needs-work |
 | [#1578](https://github.com/cacao-accounting/cacao-accounting/issues/1578) | Evita recursión ilimitada al actualizar jerarquías | needs-work |
-| [#1585](https://github.com/cacao-accounting/cacao-accounting/issues/1585) | Incluye devoluciones en reportes de CxP | needs-work |
 | [#1618](https://github.com/cacao-accounting/cacao-accounting/issues/1618) | Factura duplicada pierde descuentos por línea | needs-work |
-| [#1802](https://github.com/cacao-accounting/cacao-accounting/issues/1802) | [AUDIT][O2C][Integridad] Retorno desde entrega ligada a orden no aprueba | needs-work |
-| [#1847](https://github.com/cacao-accounting/cacao-accounting/issues/1847) | [MEDIUM][I2F/S2P/O2C] Protege snapshots UOM base | fix-proposed |
 | [#1858](https://github.com/cacao-accounting/cacao-accounting/issues/1858) | [MEDIUM][I2F] La reversa no conserva capas FIFO | needs-work |
 
 ### Fase 6 — Reportes y experiencia de usuario
@@ -291,10 +226,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 |---|---|---|
 | [#1071](https://github.com/cacao-accounting/cacao-accounting/issues/1071) | Eliminar la ruta legacy del árbol documental | needs-work |
 | [#1092](https://github.com/cacao-accounting/cacao-accounting/issues/1092) | Completar rutas enlazadas en lista de reposiciones | needs-work |
-| [#1111](https://github.com/cacao-accounting/cacao-accounting/issues/1111) | fix: permite agregar correos en confirmación | needs-work |
 | [#1112](https://github.com/cacao-accounting/cacao-accounting/issues/1112) | fix: muestra historial de confirmaciones por tercero | needs-work |
-| [#1119](https://github.com/cacao-accounting/cacao-accounting/issues/1119) | refactor: elimina fallbacks gettext muertos y recursivos | needs-work |
-| [#1131](https://github.com/cacao-accounting/cacao-accounting/issues/1131) | refactor: elimina fechas inertes en consultas de lotes | fix-proposed |
 | [#1213](https://github.com/cacao-accounting/cacao-accounting/issues/1213) | Descarta snapshots tardíos en conciliación de inventario | needs-work |
 | [#1285](https://github.com/cacao-accounting/cacao-accounting/issues/1285) | Elimina o conecta la ruta de carga de adjuntos sin uso | needs-work |
 | [#1331](https://github.com/cacao-accounting/cacao-accounting/issues/1331) | Elimina o integra el flujo de adjuntos sin uso | needs-work |
@@ -303,11 +235,8 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#1455](https://github.com/cacao-accounting/cacao-accounting/issues/1455) | Conciliación: importación XLSX pisa líneas editadas | needs-work |
 | [#1457](https://github.com/cacao-accounting/cacao-accounting/issues/1457) | Conciliación: mostrar candidatos de filtros anteriores | needs-work |
 | [#1463](https://github.com/cacao-accounting/cacao-accounting/issues/1463) | Limpia selectores dependientes al editar una selección | needs-work |
-| [#1480](https://github.com/cacao-accounting/cacao-accounting/issues/1480) | Validación tardía reemplaza filas nuevas del comprobante | needs-work |
-| [#1485](https://github.com/cacao-accounting/cacao-accounting/issues/1485) | Corrige acciones rotas en listas de Caja Chica | needs-work |
-| [#1487](https://github.com/cacao-accounting/cacao-accounting/issues/1487) | Registra el filtro de moneda de presupuestos | needs-work |
+| [#1485](https://github.com/cacao-accounting/cacao-accounting/issues/1485) | Corrige acciones rotas en listas de Caja Chica | fix-proposed |
 | [#1567](https://github.com/cacao-accounting/cacao-accounting/issues/1567) | La configuración de anticipos se aplica fuera de la aprobación | needs-work |
-| [#1574](https://github.com/cacao-accounting/cacao-accounting/issues/1574) | Traduce las etiquetas del esquema de importación | needs-work |
 | [#1647](https://github.com/cacao-accounting/cacao-accounting/issues/1647) | Listas de caja chica usan endpoints inexistentes | needs-work |
 | [#1814](https://github.com/cacao-accounting/cacao-accounting/issues/1814) | [AUDIT][R2R] Localiza los estados del asistente de cierre mensual | needs-work |
 
@@ -315,17 +244,10 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 
 | Issue | Título | Flujo |
 |---|---|---|
-| [#647](https://github.com/cacao-accounting/cacao-accounting/issues/647) | [MEDIO][R2R] Validación de balance permite discrepancias de /nix/store/rdd4pnr4x9rqc9wgbibhngv217w2xvxl-bash-interactive-5.2p26/bin/bash.01 | needs-work |
 | [#1041](https://github.com/cacao-accounting/cacao-accounting/issues/1041) | O2C: el descuento de la línea del pedido de venta no se hereda al convertir a cotización/orden | needs-work |
-| [#1042](https://github.com/cacao-accounting/cacao-accounting/issues/1042) | Comprobantes: una nota con texto 'Diferencia cambiaria' elude la validación de balance por moneda en el GL | needs-work |
-| [#1067](https://github.com/cacao-accounting/cacao-accounting/issues/1067) | Importación bancaria: conservar actor en conciliación asíncrona | needs-work |
 | [#1079](https://github.com/cacao-accounting/cacao-accounting/issues/1079) | Evitar cotizaciones huérfanas de rondas cerradas | needs-work |
 | [#1151](https://github.com/cacao-accounting/cacao-accounting/issues/1151) | fix: controla la reaplicación de diarios revertidos | needs-work |
-| [#1226](https://github.com/cacao-accounting/cacao-accounting/issues/1226) | Omite servicios al generar entrega desde factura | needs-work |
-| [#1303](https://github.com/cacao-accounting/cacao-accounting/issues/1303) | Aísla por cuenta las piernas de transferencia al conciliar | needs-work |
 | [#1370](https://github.com/cacao-accounting/cacao-accounting/issues/1370) | fix: inicializa DB_CONN en verifica_coneccion_db | needs-work |
-| [#1748](https://github.com/cacao-accounting/cacao-accounting/issues/1748) | Paginar la bandeja de aprobaciones y evitar consultas por solicitud | fix-proposed |
-| [#1837](https://github.com/cacao-accounting/cacao-accounting/issues/1837) | [AUDIT][R2R] La conciliación AR/AP-vs-GL omite filas GL sin party o sin libro en la matriz | needs-work |
 
 ### Issues de coordinación y contratos
 
@@ -357,7 +279,6 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#2225](https://github.com/cacao-accounting/cacao-accounting/issues/2225) | Consolidación causa-raíz: Vinculación física de crédito/devoluciones y facturas | sin flujo |
 | [#2227](https://github.com/cacao-accounting/cacao-accounting/issues/2227) | Consolidación causa-raíz: Contrato de relaciones N:M documentadas (estado por vínculo, scalar_one) | sin flujo |
 | [#2230](https://github.com/cacao-accounting/cacao-accounting/issues/2230) | Consolidación causa-raíz: Invariantes de consistencia con origen/configuración validadas solo aguas abajo | sin flujo |
-| [#2234](https://github.com/cacao-accounting/cacao-accounting/issues/2234) | Consolidación causa-raíz: Contrato de migraciones de esquema sobre bases con datos | sin flujo |
 | [#2248](https://github.com/cacao-accounting/cacao-accounting/issues/2248) | Plan de estabilización del backlog — tracker maestro (2026-11-07) | sin flujo |
 
 ## Validación y cierre progresivo
