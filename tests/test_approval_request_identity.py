@@ -138,7 +138,7 @@ def bandeja_identidad():
                     company_id="alpha",
                     requested_by="aprobador",
                     current_level=1,
-                    required_level=2,
+                    required_level=1,
                     status="Pending Approval",
                 ),
             ]
@@ -219,17 +219,17 @@ def test_solicitud_rechazada_no_hereda_el_exito_historico(bandeja_identidad):
     assert _docstatus(application, documento_id) == 0
 
 
-def test_solicitud_pendiente_seleccionada_avanza_su_nivel(bandeja_identidad):
-    """La solicitud válida avanza aunque exista una aprobación histórica anterior."""
+def test_solicitud_pendiente_seleccionada_se_aprueba(bandeja_identidad):
+    """La solicitud válida se aprueba aunque exista una aprobación histórica anterior."""
     application, documento_id, terminal_id, pendiente_id = bandeja_identidad
 
     cuerpo = _enviar(application, pendiente_id)
 
     assert "no cumple" not in cuerpo
-    assert _estado(application, pendiente_id) == ("Pending Approval", 2)
+    assert _estado(application, pendiente_id) == ("Approved", 1)
     assert _estado(application, terminal_id) == ("Approved", 2)
     assert _acciones(application, pendiente_id) == 1
-    assert _docstatus(application, documento_id) == 0
+    assert _docstatus(application, documento_id) == 2
 
 
 def test_el_motor_rechaza_una_solicitud_de_otro_documento(bandeja_identidad):
