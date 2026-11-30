@@ -765,7 +765,9 @@ def _append_payment_reference_nodes(
                 relation_status=_payment_reference_relation_status(ref),
                 related_doctype="payment_entry",
                 related_id=ref.payment_id,
-                allocated_amount=str(Decimal(str(ref.allocated_amount or 0))),
+                allocated_amount=str(
+                    Decimal(str(ref.payment_amount if ref.payment_amount is not None else ref.allocated_amount or 0))
+                ),
                 visited=visited,
                 depth=depth,
                 max_depth=max_depth,

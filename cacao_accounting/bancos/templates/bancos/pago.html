@@ -226,7 +226,7 @@
       <tfoot>
         <tr>
           <td colspan="7" class="text-end fw-semibold">{{ _('Total aplicado') }}</td>
-          <td class="text-end fw-semibold">{{ registro.currency or '' }} {{ "{:,.2f}".format(referencias | sum(attribute='allocated_amount')) }}</td>
+          <td class="text-end fw-semibold">{{ registro.currency or '' }} {{ "{:,.2f}".format(referencias | sum(attribute='payment_amount')) }}</td>
           <td></td>
         </tr>
       </tfoot>
