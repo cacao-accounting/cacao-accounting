@@ -1999,6 +1999,7 @@ def get_reconciliation_report(
             ReconciliationItem.reconciliation_id == Reconciliation.id,
         )
         .filter(Reconciliation.company == company)
+        .filter(Reconciliation.recon_type == "bank")
     )
     if as_of_date:
         query = query.where(Reconciliation.recon_date <= as_of_date)
