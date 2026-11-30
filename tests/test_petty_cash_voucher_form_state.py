@@ -311,3 +311,23 @@ def test_formulario_de_gasto_limpia_la_moneda_al_cambiar_compania(caja_vale_esta
     assert "company-selected" in cuerpo
     assert "getElementById('pc_currency')" in cuerpo
     assert "fund-selected" in cuerpo
+
+
+def test_mensajes_de_edicion_de_vale_resuelven_en_ingles():
+    """#1485: las cadenas nuevas de edición existen en el catálogo compilado."""
+    from gettext import GNUTranslations
+    from pathlib import Path
+
+    mo_path = Path("cacao_accounting/translations/en/LC_MESSAGES/messages.mo")
+    assert mo_path.is_file()
+    with mo_path.open("rb") as handle:
+        catalog = GNUTranslations(handle)
+
+    esperado = {
+        "Editar Vale de Caja Chica": "Edit Petty Cash Voucher",
+        "Vale de caja chica actualizado.": "Petty cash voucher updated.",
+        "No se puede cambiar la compañía del vale.": "The voucher company cannot be changed.",
+        "Solo se pueden editar vales en estado borrador.": "Only vouchers in draft status can be edited.",
+    }
+    for msgid, msgstr in esperado.items():
+        assert catalog.gettext(msgid) == msgstr

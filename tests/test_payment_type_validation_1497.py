@@ -64,3 +64,17 @@ def test_builder_rechaza_el_tipo_antes_de_crear_el_borrador():
     """La validación ocurre antes de cualquier acceso a la base de datos."""
     with pytest.raises(ValueError, match="bogus"):
         _build_payment_from_payload({"payment_type": "bogus"})
+
+
+def test_el_mensaje_de_tipo_invalido_resuelve_en_ingles():
+    """#1497: el error visible tiene traducción en el catálogo compilado."""
+    from gettext import GNUTranslations
+    from pathlib import Path
+
+    mo_path = Path("cacao_accounting/translations/en/LC_MESSAGES/messages.mo")
+    assert mo_path.is_file()
+    with mo_path.open("rb") as handle:
+        catalog = GNUTranslations(handle)
+
+    msgid = "El tipo de pago '%(payment_type)s' no es válido."
+    assert catalog.gettext(msgid) == "The payment type '%(payment_type)s' is not valid."
