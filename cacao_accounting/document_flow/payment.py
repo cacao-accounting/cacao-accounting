@@ -2301,9 +2301,9 @@ def _persist_payment_target_allocation(
         rate=allocated,
         amount=allocated,
     )
-    setattr(invoice, "outstanding_amount", outstanding - allocated)
-    setattr(invoice, "base_outstanding_amount", _base_amount(outstanding - allocated, invoice))
     if getattr(payment, "docstatus", 0) == 1:
+        setattr(invoice, "outstanding_amount", outstanding - allocated)
+        setattr(invoice, "base_outstanding_amount", _base_amount(outstanding - allocated, invoice))
         from cacao_accounting.contabilidad.arap_ledger_service import post_payment_application_ar_ap
 
         post_payment_application_ar_ap(
