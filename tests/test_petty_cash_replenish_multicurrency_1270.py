@@ -9,6 +9,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from flask_login import login_user
 
 from cacao_accounting.bancos.services import petty_cash_ledger_balance, replenish_petty_cash
@@ -139,3 +140,20 @@ def test_reposicion_en_usd_acredita_el_fondo_en_nio(entorno_contable_aislado):
     assert bank_lines[0].credit == Decimal("360")
     bank_payment = database.session.get(type(replenishment), ids["replenishment"])
     assert bank_payment.bank_debit_note_id == payment_id
+
+
+def test_reposicion_sin_tasa_se_bloquea(entorno_contable_aislado):
+    """Banco USD y fondo NIO sin tasa vigente no generan un pago parcial."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        ids = _escenario()
+        database.session.query(ExchangeRate).delete()
+        database.session.commit()
+        admin = database.session.get(User, ids["admin"])
+
+    with app.test_request_context("/"):
+        login_user(admin)
+        with app.app_context():
+            replenishment = database.session.get(PettyCashReplenishment, ids["replenishment"])
+            with pytest.raises(ValueError):
+                replenish_petty_cash(replenishment, bank_account_id=ids["bank"], actor_id=ids["admin"])

@@ -2815,8 +2815,16 @@ def _payment_reference_amount_context(
     gain_loss_amount = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
     difference_amount = coerce_decimal(line.get("difference_amount") or gain_loss_amount or "0", "diferencia")
     cross_rate = coerce_decimal(line.get("payment_exchange_rate") or "0", "tasa de cambio")
+    expected_cross_rate = (document_rate / payment_rate).quantize(Decimal("0.000000001"))
     if cross_rate <= 0:
-        cross_rate = (document_rate / payment_rate).quantize(Decimal("0.000000001"))
+        cross_rate = expected_cross_rate
+    elif cross_rate.quantize(Decimal("0.000000001")) != expected_cross_rate:
+        raise ValueError(
+            _(
+                "La tasa de cambio de la referencia no corresponde a la tasa vigente del documento "
+                "y del pago; actualice el formulario antes de guardar."
+            )
+        )
     if cross_rate <= 0:
         raise ValueError(_("La tasa de cambio de la referencia debe ser mayor que cero."))
     cash_document_amount = allocated - discount_amount - gain_loss_amount

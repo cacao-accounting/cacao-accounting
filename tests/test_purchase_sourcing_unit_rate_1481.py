@@ -14,9 +14,14 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
-from cacao_accounting.compras.purchase_sourcing_service import create_purchase_quotation_award
+from cacao_accounting.compras.purchase_sourcing_service import (
+    PurchaseSourcingError,
+    _award_qty_in_supplier_uom,
+    create_purchase_quotation_award,
+)
 from cacao_accounting.compras.routes import _rfq_offer_base_rates
 from cacao_accounting.database import (
     Item,
@@ -140,3 +145,15 @@ def test_tarifa_normalizada_por_uom_no_marca_override(entorno_contable_aislado):
     assert awarded.amount == Decimal("100.0000")
     assert rates[offer_a][rfq_item.id] == Decimal("10.000000000")
     assert rates[offer_b][rfq_item.id] == Decimal("20.000000000")
+
+
+def test_oferta_sin_snapshot_base_se_rechaza(entorno_contable_aislado):
+    """No se adjudica una oferta sin cantidad base persistida."""
+    with entorno_contable_aislado.app.app_context():
+        _rfq, rfq_item, offer_a, _offer_b = _escenario()
+        line = database.session.execute(select(SupplierQuotationItem).filter_by(supplier_quotation_id=offer_a)).scalar_one()
+        line.qty_in_base_uom = None
+        database.session.commit()
+
+        with pytest.raises(PurchaseSourcingError, match="cantidad base"):
+            _award_qty_in_supplier_uom(rfq_item, line)

@@ -239,6 +239,28 @@ def test_three_way_partial_reports_only_persisted_qty(matching_scenario):
         assert result.matched_qty == _persisted_qty(result.reconciliation_id)
 
 
+def test_three_way_con_uom_omitida_en_recepcion_usa_base(matching_scenario):
+    """Una recepción sin UOM no rompe el match 3-way contra una factura en EA."""
+    app, ids = matching_scenario
+
+    with app.app_context():
+        config = database.session.execute(database.select(PurchaseMatchingConfig).filter_by(company="alpha")).scalar_one()
+        config.matching_type = "3-way"
+        receipt_item = database.session.execute(
+            database.select(PurchaseReceiptItem).filter(
+                PurchaseReceiptItem.purchase_receipt_id
+                == database.session.get(PurchaseInvoice, ids["three_way"]).purchase_receipt_id
+            )
+        ).scalar_one()
+        receipt_item.uom = None
+        database.session.commit()
+
+        result = reconcile_purchase_invoice(ids["three_way"])
+
+        assert result.matching_result in {"MATCH_PARTIAL", "MATCH_OK"}
+        assert result.matched_qty > 0
+
+
 def test_failed_match_reports_zero_qty_because_nothing_is_assigned(matching_scenario):
     """A rejected match persists no source lines, so it reports zero quantity."""
     app, ids = matching_scenario
