@@ -15689,6 +15689,10 @@ msgstr "Capitalization Asset Account"
 msgid "La fecha final no puede ser anterior a la fecha de inicio."
 msgstr "The end date cannot be earlier than the start date."
 
+#: cacao_accounting/setup/repository.py:314
+msgid "Debe indicar la fecha de inicio y la fecha de fin del año fiscal, o ninguna de las dos."
+msgstr "Provide both the fiscal year start and end dates, or neither."
+
 #: cacao_accounting/contabilidad/forms.py:361
 #: cacao_accounting/contabilidad/templates/contabilidad/external_counter_lista.html:49
 #: cacao_accounting/contabilidad/templates/contabilidad/external_counter_nuevo.html:38

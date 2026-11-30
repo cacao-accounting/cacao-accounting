@@ -162,6 +162,7 @@ SETUP_TEXTS: dict[str, dict[str, str]] = {
         "invalid_currency": "La moneda seleccionada no existe o no está activa.",
         "invalid_company": "Complete los datos de la empresa correctamente.",
         "invalid_fiscal_range": "La fecha final no puede ser anterior a la fecha de inicio.",
+        "incomplete_fiscal_range": "Indique la fecha de inicio y la fecha de fin del año fiscal, o ninguna de las dos.",
         "catalog_required": "Seleccione un catálogo de cuentas existente.",
         "setup_complete": "Configuración inicial completada.",
         "petty_cash_not_created": (
@@ -212,6 +213,7 @@ SETUP_TEXTS: dict[str, dict[str, str]] = {
         "invalid_currency": "The selected currency does not exist or is not active.",
         "invalid_company": "Complete the company details correctly.",
         "invalid_fiscal_range": "The end date cannot be earlier than the start date.",
+        "incomplete_fiscal_range": "Provide both the fiscal year start and end dates, or neither.",
         "catalog_required": "Select an existing chart of accounts.",
         "setup_complete": "Initial setup completed.",
         "petty_cash_not_created": (

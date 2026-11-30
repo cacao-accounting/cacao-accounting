@@ -95,11 +95,15 @@ class SetupCompanyForm(FlaskForm):
             self.catalogo_origen.data = ""
 
     def validate(self, extra_validators=None):
-        """Rechaza un rango fiscal invertido antes de crear datos."""
+        """Rechaza un rango fiscal incompleto o invertido antes de crear datos."""
         if not super().validate(extra_validators=extra_validators):
             return False
         start = self.inicio_anio_fiscal.data
         end = self.fin_anio_fiscal.data
+        if bool(start) != bool(end):
+            campo = self.fin_anio_fiscal if start else self.inicio_anio_fiscal
+            campo.errors.append(setup_texts(self.language)["incomplete_fiscal_range"])
+            return False
         if start and end and start > end:
             self.fin_anio_fiscal.errors.append(setup_texts(self.language)["invalid_fiscal_range"])
             return False

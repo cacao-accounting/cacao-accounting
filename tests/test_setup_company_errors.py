@@ -11,11 +11,15 @@ corregible con el formulario intacto.
 
 from __future__ import annotations
 
+from datetime import date
+
+import pytest
 from sqlalchemy.pool import StaticPool
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Currency, Entity, User, database
+from cacao_accounting.database import Currency, Entity, FiscalYear, User, database
+from cacao_accounting.setup.repository import create_default_fiscal_year
 
 CONTRASENA = "setup-company-2026"
 
@@ -121,6 +125,53 @@ def test_rango_fiscal_invertido_no_crea_compania():
         with application.app_context():
             creada = database.session.execute(database.select(Entity).filter_by(code="INVERTIDO")).scalar_one_or_none()
             assert creada is None
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("inicio", "fin"),
+    [
+        ("2020-04-01", ""),
+        ("", "2020-04-30"),
+    ],
+)
+def test_rango_fiscal_parcial_no_crea_compania(inicio, fin):
+    """Una sola fecha fiscal se rechaza en lugar de sustituirse por el año calendario."""
+    application = _crear_app()
+    try:
+        client = _cliente(application)
+        datos = _formulario("PARCIAL")
+        datos["inicio_anio_fiscal"] = inicio
+        datos["fin_anio_fiscal"] = fin
+
+        respuesta = client.post("/setup/", data=datos)
+
+        assert respuesta.status_code == 200
+        assert "o ninguna de las dos" in respuesta.get_data(as_text=True)
+        with application.app_context():
+            creada = database.session.execute(database.select(Entity).filter_by(code="PARCIAL")).scalar_one_or_none()
+            assert creada is None
+            assert database.session.execute(database.select(FiscalYear)).scalars().all() == []
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()
+
+
+def test_repositorio_rechaza_una_sola_fecha_fiscal():
+    """El servicio tampoco sustituye una fecha parcial por el año calendario."""
+    application = _crear_app()
+    try:
+        with application.app_context():
+            entidad = database.session.execute(database.select(Entity).filter_by(code="CAFE")).scalar_one()
+
+            with pytest.raises(ValueError, match="o ninguna de las dos"):
+                create_default_fiscal_year(entidad, year_start_date=date(2020, 4, 1), reference_date=date(2026, 10, 31))
+
+            assert database.session.execute(database.select(FiscalYear)).scalars().all() == []
     finally:
         with application.app_context():
             database.session.remove()
