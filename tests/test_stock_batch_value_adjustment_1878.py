@@ -336,6 +336,7 @@ def test_salida_no_puede_dejar_el_valor_del_lote_negativo(app_1878):
         assert Decimal(str(valor)) == Decimal("2")
 
 
+@pytest.mark.database
 def test_ajuste_y_salida_concurrentes_comparten_lock_y_revalidan_el_lote():
     """#2373: el ajuste ganador debe proteger su valor de una salida concurrente."""
     url, database_name = _crear_base_postgresql_aislada()
@@ -382,9 +383,10 @@ def test_ajuste_y_salida_concurrentes_comparten_lock_y_revalidan_el_lote():
                 ]
             )
             database.session.flush()
+            database.session.add(UOM(code=f"U{suffix}", name="Unidad", is_active=True))
+            database.session.flush()
             database.session.add_all(
                 [
-                    UOM(code=f"U{suffix}", name="Unidad", is_active=True),
                     Warehouse(code=warehouse_code, name="Bodega de prueba", company=company),
                     Item(
                         code=item_code,
