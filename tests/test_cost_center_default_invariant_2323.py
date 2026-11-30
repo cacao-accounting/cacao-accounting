@@ -3,11 +3,24 @@
 
 from __future__ import annotations
 
+import os
 from uuid import uuid4
 
 import pytest
 
+from cacao_accounting import create_app
+from cacao_accounting.config import configuracion
 from cacao_accounting.database import CostCenter, Entity, Modules, database
+
+
+def _database_uri(tmp_path) -> str:
+    """Usa SQLite aislado o el motor Tier 1 configurado para la matriz database."""
+    uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
+    if uri.startswith("sqlite"):
+        return f"sqlite:///{tmp_path / 'cost-centers-2323.sqlite'}"
+    if os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
+        pytest.skip("Los motores externos requieren CHECK_DATABASE=true y una base dedicada.")
+    return uri
 
 
 @pytest.fixture
@@ -254,20 +267,23 @@ def test_normaliza_main_historico_no_posteable(app):
         assert defaults[0].code == "MAIN"
 
 
+@pytest.mark.database
 def test_dos_cambios_concurrentes_dejan_un_solo_default(tmp_path, monkeypatch):
     """#2323: dos cambios simultáneos no pueden dejar dos predeterminados."""
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier, BrokenBarrierError
 
-    from cacao_accounting import create_app
-    from cacao_accounting.config import configuracion
     from cacao_accounting.contabilidad import services as cost_center_services
     from cacao_accounting.contabilidad.services import _ensure_single_default_cost_center
 
-    database_uri = f"sqlite:///{tmp_path / 'cost-centers-2323.sqlite'}"
+    database_uri = _database_uri(tmp_path)
+    engine_options = dict(configuracion.get("SQLALCHEMY_ENGINE_OPTIONS") or {})
+    if not database_uri.startswith("sqlite"):
+        engine_options.update({"pool_size": 2, "max_overflow": 0})
     settings = {
         **configuracion,
         "SQLALCHEMY_DATABASE_URI": database_uri,
+        "SQLALCHEMY_ENGINE_OPTIONS": engine_options,
         "SQLALCHEMY_TRACK_MODIFICATIONS": False,
         "WTF_CSRF_ENABLED": False,
         "TESTING": True,
@@ -280,8 +296,9 @@ def test_dos_cambios_concurrentes_dejan_un_solo_default(tmp_path, monkeypatch):
         from cacao_accounting.database import Currency
 
         database.create_all()
-        database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
-        database.session.flush()
+        if database.session.execute(database.select(Currency).filter_by(code="NIO")).scalar_one_or_none() is None:
+            database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
+            database.session.flush()
         database.session.add(
             Entity(
                 code=entity,
@@ -347,6 +364,9 @@ def test_dos_cambios_concurrentes_dejan_un_solo_default(tmp_path, monkeypatch):
         defaults = database.session.execute(database.select(CostCenter).filter_by(entity=entity, default=True)).scalars().all()
         assert len(defaults) == 1
         assert defaults[0].code in {"A", "B"}
+        database.session.execute(database.delete(CostCenter).where(CostCenter.entity == entity))
+        database.session.execute(database.delete(Entity).where(Entity.code == entity))
+        database.session.commit()
         database.session.remove()
         database.engine.dispose()
     with reader.app_context():
