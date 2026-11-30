@@ -208,11 +208,13 @@ def _seed_worker_base_data(app: Flask) -> None:
                 )
             )
 
-        if database.session.execute(select(Book).filter_by(code="DEFAULT_BOOK")).scalar_one_or_none() is None:
+        dialect = database.session.get_bind().dialect.name
+        primary_book_code = "DEFAULT" if dialect in {"postgresql", "mysql", "mariadb"} else "DEFAULT_BOOK"
+        if database.session.execute(select(Book).filter_by(code=primary_book_code)).scalar_one_or_none() is None:
             database.session.add(
                 Book(
                     entity="cacao",
-                    code="DEFAULT_BOOK",
+                    code=primary_book_code,
                     name="Default",
                     status="activo",
                     is_primary=True,
@@ -515,7 +517,10 @@ def _sembrar_entorno(
     with app.app_context():
         company = database.session.execute(select(Entity).filter_by(code="cacao")).scalar_one()
         admin_user = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
-        book_primary = database.session.execute(select(Book).filter_by(code="DEFAULT_BOOK")).scalar_one()
+        book_primary = database.session.execute(select(Book).filter_by(code="DEFAULT_BOOK")).scalars().first()
+        if book_primary is None:
+            book_primary = database.session.execute(select(Book).filter_by(is_primary=True)).scalars().first()
+        assert book_primary is not None
 
         # #1828: en Cloud la clasificación admin no concede compañías por sí
         # sola; las pruebas que ejercen servicios con Permisos necesitan el

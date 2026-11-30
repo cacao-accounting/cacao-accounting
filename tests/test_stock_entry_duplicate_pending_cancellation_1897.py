@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -169,6 +170,7 @@ def test_duplicate_allowed_after_cancel_rejected(duplicate_pending_scenario):
         assert len(entries) == 2
 
 
+@pytest.mark.database
 def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
     """#1897: la solicitud en curso y la duplicación no pueden leer sin lock."""
     from concurrent.futures import ThreadPoolExecutor
@@ -179,7 +181,16 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
     from cacao_accounting.inventario import routes as inv_routes
 
     suffix = uuid4().hex[:6]
-    uri = f"sqlite:///{tmp_path / 'duplicate-1897.sqlite'}"
+    company = f"A{suffix[:6]}"
+    currency = f"N{suffix[:6]}"
+    uom_code = f"U{suffix[:6]}"
+    configured = str(configuracion.get("SQLALCHEMY_DATABASE_URI", ""))
+    if os.environ.get("CHECK_DATABASE", "").strip().lower() in {"1", "true", "yes", "on"} and not configured.startswith(
+        "sqlite:"
+    ):
+        uri = configured
+    else:
+        uri = f"sqlite:///{tmp_path / 'duplicate-1897.sqlite'}"
     settings = {
         **configuracion,
         "SQLALCHEMY_DATABASE_URI": uri,
@@ -194,25 +205,26 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
         database.create_all()
         database.session.add_all(
             [
-                Currency(code="NIO", name="Cordoba", decimals=2, active=True, default=True),
-                Modules(module="inventory", default=False, enabled=True),
+                Currency(code=currency, name="Cordoba", decimals=2, active=True, default=False),
                 Entity(
-                    code="alpha",
+                    code=company,
                     name="Alpha",
                     company_name=f"Alpha {suffix}",
                     tax_id=f"TAX-{suffix}",
-                    currency="NIO",
+                    currency=currency,
                     enabled=True,
                     status="default",
                 ),
-                UOM(code="EA", name="Each", is_active=True),
+                UOM(code=uom_code, name="Each", is_active=True),
             ]
         )
+        if database.session.execute(database.select(Modules).filter_by(module="inventory")).scalar_one_or_none() is None:
+            database.session.add(Modules(module="inventory", default=False, enabled=True))
         database.session.flush()
         from cacao_accounting.database import AccountingPeriod, FiscalYear
 
         fy = FiscalYear(
-            entity="alpha",
+            entity=company,
             name=f"FY{suffix}",
             year_start_date=date(2026, 1, 1),
             year_end_date=date(2026, 12, 31),
@@ -223,7 +235,7 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
         database.session.add(
             AccountingPeriod(
                 fiscal_year_id=fy.id,
-                entity="alpha",
+                entity=company,
                 name=f"2026-05-{suffix}",
                 start=date(2026, 5, 1),
                 end=date(2026, 5, 31),
@@ -233,13 +245,13 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
         )
         database.session.flush()
         database.session.add(
-            Item(code=f"ITEM-{suffix}", name="Articulo", item_type="goods", is_stock_item=True, default_uom="EA")
+            Item(code=f"ITEM-{suffix}", name="Articulo", item_type="goods", is_stock_item=True, default_uom=uom_code)
         )
         admin = User(id=f"inv-{suffix}", user=f"inv-{suffix}", name="Inv", password=b"unused", active=True)
         database.session.add(admin)
         database.session.flush()
         entry = StockEntry(
-            company="alpha",
+            company=company,
             document_no=f"SE-{suffix}",
             posting_date=date(2026, 5, 10),
             docstatus=1,
@@ -252,7 +264,7 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
                 stock_entry_id=entry.id,
                 item_code=f"ITEM-{suffix}",
                 qty=Decimal("1"),
-                uom="EA",
+                uom=uom_code,
                 qty_in_base_uom=Decimal("1"),
             )
         )
@@ -281,7 +293,7 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
                     document_type="cancel_stock_entry",
                     document_id=entry_id,
                     status="Pending Cancellation",
-                    company_id="alpha",
+                    company_id=company,
                     requested_by=user_id,
                 )
             )
@@ -314,7 +326,7 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
         assert second.result(timeout=30) == "conflict"
 
     with writer.app_context():
-        entries = database.session.execute(database.select(StockEntry).filter_by(company="alpha")).scalars().all()
+        entries = database.session.execute(database.select(StockEntry).filter_by(company=company)).scalars().all()
         assert len(entries) == 1
         database.session.remove()
         database.engine.dispose()
