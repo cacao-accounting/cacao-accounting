@@ -4123,15 +4123,16 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
     criteria = [
         (LandedCostAllocation.document_type == "purchase_receipt") & (LandedCostAllocation.document_id == source.id),
     ]
+    other_criteria = []
     if invoice_ids:
-        criteria.append(
+        other_criteria.append(
             (LandedCostAllocation.document_type == "purchase_invoice") & LandedCostAllocation.document_id.in_(invoice_ids)
         )
     if import_ids:
-        criteria.append(
+        other_criteria.append(
             (LandedCostAllocation.document_type == "import_landed_cost") & LandedCostAllocation.document_id.in_(import_ids)
         )
-    landed_total = database.session.execute(
+    receipt_landed_total = database.session.execute(
         select(func.coalesce(func.sum(LandedCostAllocation.allocated_amount), 0)).where(
             LandedCostAllocation.company == document.company,
             LandedCostAllocation.item_code == line.item_code,
@@ -4139,7 +4140,35 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
             or_(*criteria),
         )
     ).scalar_one()
-    return (_decimal_value(landed_total) / source_qty).quantize(Decimal("0.000000001"))
+    other_landed_total = Decimal("0")
+    allocated_total = source_qty
+    if other_criteria:
+        other_landed_total = database.session.execute(
+            select(func.coalesce(func.sum(LandedCostAllocation.allocated_amount), 0)).where(
+                LandedCostAllocation.company == document.company,
+                LandedCostAllocation.item_code == line.item_code,
+                LandedCostAllocation.warehouse == warehouse,
+                or_(*other_criteria),
+            )
+        ).scalar_one()
+        if invoice_ids:
+            allocated_total = database.session.execute(
+                select(func.coalesce(func.sum(PurchaseInvoiceReceiptAllocation.qty_in_base_uom), 0))
+                .join(PurchaseInvoiceItem, PurchaseInvoiceItem.id == PurchaseInvoiceReceiptAllocation.invoice_item_id)
+                .join(PurchaseReceiptItem, PurchaseReceiptItem.id == PurchaseInvoiceReceiptAllocation.receipt_item_id)
+                .where(
+                    PurchaseInvoiceItem.purchase_invoice_id.in_(invoice_ids),
+                    PurchaseInvoiceReceiptAllocation.status == "active",
+                    PurchaseInvoiceItem.item_code == line.item_code,
+                    PurchaseReceiptItem.warehouse == warehouse,
+                )
+            ).scalar_one()
+            allocated_total = _decimal_value(allocated_total)
+            if allocated_total <= 0:
+                allocated_total = source_qty
+    return (
+        (_decimal_value(receipt_landed_total) / source_qty) + (_decimal_value(other_landed_total) / allocated_total)
+    ).quantize(Decimal("0.000000001"))
 
 
 def _prepare_purchase_return_inventory_costs(document: Any) -> None:
