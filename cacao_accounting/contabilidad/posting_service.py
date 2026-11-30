@@ -4669,7 +4669,7 @@ def _add_multi_layer_restoration(
     qty_after: Decimal,
     stock_value_after: Decimal,
 ) -> None:
-    """Persiste una capa positiva por cada capa consumida por la salida."""
+    """Persist one positive valuation layer for each consumed layer."""
     remaining_qty = qty_change
     remaining_value = value_change
     for index, part in enumerate(composition):

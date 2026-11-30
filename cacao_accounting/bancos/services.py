@@ -695,6 +695,14 @@ def _ensure_petty_cash_account_change_is_safe(petty_cash: PettyCashAccount, acco
         )
 
 
+def _validate_petty_cash_edit_amounts(float_amount: Decimal | None, overdraft_limit: Decimal | None) -> None:
+    """Reject negative authorized float or overdraft values."""
+    if float_amount is not None and float_amount < 0:
+        raise ValueError(_("El fondo autorizado debe ser un importe no negativo."))
+    if overdraft_limit is not None and overdraft_limit < 0:
+        raise ValueError(_("El límite de sobregiro debe ser un importe no negativo."))
+
+
 def update_petty_cash_account(
     petty_cash: PettyCashAccount,
     *,
@@ -717,10 +725,7 @@ def update_petty_cash_account(
         assert account is not None
 
     normalized_name = _validate_petty_cash_name(petty_cash, name)
-    if float_amount is not None and float_amount < 0:
-        raise ValueError(_("El fondo autorizado debe ser un importe no negativo."))
-    if overdraft_limit is not None and overdraft_limit < 0:
-        raise ValueError(_("El límite de sobregiro debe ser un importe no negativo."))
+    _validate_petty_cash_edit_amounts(float_amount, overdraft_limit)
 
     validated_currency = None
     if account is not None:
