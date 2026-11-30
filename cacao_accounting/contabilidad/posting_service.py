@@ -2088,6 +2088,17 @@ def _create_bank_debit_note_entries(
         company,
         "No existe cuenta de gasto configurada para la nota de debito bancaria.",
     )
+    debit_account = database.session.get(Accounts, expense_account_id)
+    destination_currency = (debit_account.currency if debit_account else None) or context.transaction_currency
+    if destination_currency and destination_currency != context.transaction_currency:
+        return _cross_currency_bank_debit_note_entries(
+            context=context,
+            document=document,
+            amount=amount,
+            debit_account_id=expense_account_id,
+            credit_account_id=bank_account_id,
+            destination_currency=destination_currency,
+        )
     return _normal_entries_for_amount(
         context=context,
         debit_account_id=expense_account_id,
@@ -2097,6 +2108,51 @@ def _create_bank_debit_note_entries(
         credit_remarks="Retiro bancario",
         credit_bank_account_id=document.bank_account_id,
     )
+
+
+def _cross_currency_bank_debit_note_entries(
+    *,
+    context: LedgerContext,
+    document: PaymentEntry,
+    amount: Decimal,
+    debit_account_id: str,
+    credit_account_id: str,
+    destination_currency: str,
+) -> list[GLEntry]:
+    """Contabiliza una nota de débito con cuentas en monedas distintas."""
+    assert context.transaction_currency is not None
+    assert context.company_currency is not None
+    bank_rate = context.exchange_rate or _lookup_exchange_rate(
+        context.transaction_currency, context.company_currency, context.posting_date
+    )
+    destination_rate = (
+        _lookup_exchange_rate(destination_currency, context.company_currency, context.posting_date)
+        if destination_currency != context.company_currency
+        else Decimal("1")
+    )
+    destination_amount = (amount * bank_rate / destination_rate).quantize(Decimal("0.00000001"))
+    debit_context = _ledger_context_with_currency(context, destination_currency, destination_rate)
+    return [
+        _create_gl_entry(
+            context=debit_context,
+            params=GLEntryParams(
+                account_id=debit_account_id,
+                debit=destination_amount,
+                credit=Decimal("0"),
+                entry_remarks="Nota de debito bancaria",
+            ),
+        ),
+        _create_gl_entry(
+            context=context,
+            params=GLEntryParams(
+                account_id=credit_account_id,
+                debit=Decimal("0"),
+                credit=amount,
+                bank_account_id=document.bank_account_id,
+                entry_remarks="Retiro bancario",
+            ),
+        ),
+    ]
 
 
 def _create_bank_credit_note_entries(
