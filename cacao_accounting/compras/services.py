@@ -458,6 +458,19 @@ def _validate_supplier_quotation_supplier(source: Any, supplier_id: str | None) 
         raise DocumentFlowError(_("La cotización debe pertenecer al mismo proveedor del documento origen."), 400)
 
 
+def _validated_supplier_negotiation_round_id(round_id: str | None, rfq_id: str | None) -> str | None:
+    """Rechaza una ronda cerrada, inexistente o ajena a la RFQ."""
+    if not round_id:
+        return None
+    negotiation_round = database.session.get(PurchaseNegotiationRound, round_id)
+    if not negotiation_round or negotiation_round.purchase_quotation_id != rfq_id or negotiation_round.status != "open":
+        raise DocumentFlowError(
+            _("La ronda de negociación seleccionada ya no está abierta; abra una nueva ronda."),
+            409,
+        )
+    return round_id
+
+
 def _create_supplier_quotation_from_request():
     """Crea una cotizacion de proveedor a partir del formulario enviado."""
     try:
@@ -467,15 +480,10 @@ def _create_supplier_quotation_from_request():
         source = _supplier_quotation_origin(from_request_id, from_rfq_id)
         company, transaction_currency = _validate_supplier_quotation_header(source)
         exige_acceso_compania("purchases", company, "crear")
-        negotiation_round_id = request.form.get("negotiation_round_id") or None
-        if negotiation_round_id:
-            negotiation_round = database.session.get(PurchaseNegotiationRound, negotiation_round_id)
-            if (
-                not negotiation_round
-                or negotiation_round.purchase_quotation_id != from_rfq_id
-                or negotiation_round.status != "open"
-            ):
-                negotiation_round_id = None
+        negotiation_round_id = _validated_supplier_negotiation_round_id(
+            request.form.get("negotiation_round_id") or None,
+            from_rfq_id,
+        )
         supplier_id = request.form.get("supplier_id") or None
         _validate_supplier_quotation_supplier(source, supplier_id)
         supplier = database.session.get(Party, supplier_id) if supplier_id else None
