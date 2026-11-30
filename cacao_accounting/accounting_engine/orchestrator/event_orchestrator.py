@@ -83,8 +83,9 @@ class BusinessEventOrchestrator:
                 options=SettlementOptions(
                     rounding_policy=context.rounding_policy,
                     transaction_direction=context.transaction_direction,
-                    document_currency=context.currency,
+                    document_currency=(context.references.get("settlement_document_currency") or context.currency),
                     company_currency=context.company_currency,
+                    settlement_currency=context.references.get("settlement_currency") or context.currency,
                     document_exchange_rate=context.exchange_rate,
                     settlement_exchange_rate=settlement_exchange_rate,
                     actual_cash_amount=context.references.get("actual_cash_amount"),

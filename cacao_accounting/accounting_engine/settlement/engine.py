@@ -15,6 +15,7 @@ from cacao_accounting.accounting_engine.common.context import (
     SettlementResult,
 )
 from cacao_accounting.accounting_engine.common.rounding import RoundingManager
+from cacao_accounting.i18n import _
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class SettlementOptions:
     transaction_direction: Optional[str] = None
     document_currency: Optional[str] = None
     company_currency: Optional[str] = None
+    settlement_currency: Optional[str] = None
     document_exchange_rate: Optional[Decimal] = None
     settlement_exchange_rate: Optional[Decimal] = None
     actual_cash_amount: Optional[Decimal] = None
@@ -50,8 +52,10 @@ class SettlementEngine:
         transaction_direction = opts.transaction_direction
         document_currency = opts.document_currency
         company_currency = opts.company_currency
+        settlement_currency = opts.settlement_currency or document_currency
         document_exchange_rate = opts.document_exchange_rate
         settlement_exchange_rate = opts.settlement_exchange_rate
+        foreign_settlement = bool(document_currency and settlement_currency and document_currency != settlement_currency)
         actual_cash_amount = opts.actual_cash_amount
         eligible_discount_amount = opts.eligible_discount_amount
         explicit_exchange_difference = opts.explicit_exchange_difference
@@ -71,37 +75,15 @@ class SettlementEngine:
         rounding_manager = RoundingManager(rounding_policy)
         proportion = (settlement_amount / document_total) if document_total > 0 else Decimal("1")
 
-        for rule in withholding_rules:
-            full_base = document_total
-            rule_base = rounding_manager.round(full_base * proportion, context_key="fiscal")
-            amount = rounding_manager.round(rule_base * rule.rate / Decimal("100"), context_key="fiscal")
-
-            line = SettlementLine(
-                line_id=f"SETTLE-{step_counter:03}",
-                concept=rule.concept,
-                type="withholding" if rule.tax_type == "withholding" else rule.tax_type,
-                base_amount=rule_base,
-                rate=rule.rate,
-                amount=amount,
-                recognition_event=rule.recognition_event,
-                accounting_treatment=rule.accounting_treatment,
-                account_id=getattr(rule, "account_id", None),
-                affects_settlement=bool(getattr(rule, "affects_settlement", False) or rule.tax_type == "withholding"),
-            )
-            settlement_lines.append(line)
-            withholding_total += amount
-            audit_trail.append(
-                AuditStep(
-                    step=step_counter,
-                    concept=rule.concept,
-                    formula=f"({full_base} * {proportion}) * {rule.rate}%",
-                    base_amount=rule_base,
-                    rate=rule.rate,
-                    result=amount,
-                    reason=f"Proportional withholding for {proportion * 100}% of document.",
-                )
-            )
-            step_counter += 1
+        settlement_lines, audit_trail, withholding_total, step_counter = self._build_withholding_lines(
+            withholding_rules=withholding_rules,
+            document_total=document_total,
+            proportion=proportion,
+            rounding_manager=rounding_manager,
+            settlement_lines=settlement_lines,
+            audit_trail=audit_trail,
+            step_counter=step_counter,
+        )
 
         if withholding_total > settlement_amount:
             return SettlementResult(
@@ -112,66 +94,85 @@ class SettlementEngine:
                 errors=["Las retenciones calculadas no pueden ser mayores que el monto a liquidar."],
             )
 
-        requested_cash_amount = actual_cash_amount if actual_cash_amount is not None else settlement_amount - withholding_total
+        document_rate, settlement_rate = self._effective_rates(
+            document_currency=document_currency,
+            company_currency=company_currency,
+            settlement_currency=settlement_currency,
+            document_exchange_rate=document_exchange_rate,
+            settlement_exchange_rate=settlement_exchange_rate,
+        )
+        if foreign_settlement and (not document_rate or not settlement_rate or document_rate <= 0 or settlement_rate <= 0):
+            return SettlementResult(
+                gross_settlement_amount=settlement_amount,
+                withholding_amount=withholding_total,
+                settlement_lines=settlement_lines,
+                audit_trail=audit_trail,
+                errors=[_("No existe una tasa de cambio vigente para conciliar moneda documental y moneda del pago.")],
+            )
+        if foreign_settlement:
+            requested_cash_amount, cash_gap = self._foreign_cash_values(
+                settlement_amount=settlement_amount,
+                withholding_total=withholding_total,
+                actual_cash_amount=actual_cash_amount,
+                document_rate=document_rate or Decimal("1"),
+                settlement_rate=settlement_rate or Decimal("1"),
+            )
+        else:
+            requested_cash_amount = (
+                actual_cash_amount if actual_cash_amount is not None else settlement_amount - withholding_total
+            )
+            cash_gap = settlement_amount - requested_cash_amount - withholding_total
         explicit_exchange_difference = explicit_exchange_difference or Decimal("0")
-        cash_gap = settlement_amount - requested_cash_amount - withholding_total
-        discount_capacity = settlement_amount - withholding_total if cash_gap < 0 else cash_gap
-        if eligible_discount_amount and discount_capacity > 0:
-            payment_discount_amount = min(discount_capacity, eligible_discount_amount)
-            settlement_lines.append(
-                SettlementLine(
-                    line_id=f"SETTLE-{step_counter:03}",
-                    concept="payment_discount",
-                    type="discount",
-                    base_amount=settlement_amount,
-                    rate=Decimal("0"),
-                    amount=payment_discount_amount,
-                    recognition_event="settlement",
-                    accounting_treatment="payment_discount",
-                )
-            )
-            audit_trail.append(
-                AuditStep(
-                    step=step_counter,
-                    concept="payment_discount",
-                    formula=f"min({discount_capacity}, {eligible_discount_amount})",
-                    base_amount=settlement_amount,
-                    rate=Decimal("0"),
-                    result=payment_discount_amount,
-                    reason="Early payment discount applied to settlement.",
-                )
-            )
-            step_counter += 1
+        payment_discount_amount, step_counter = self._apply_payment_discount(
+            settlement_lines=settlement_lines,
+            audit_trail=audit_trail,
+            step_counter=step_counter,
+            settlement_amount=settlement_amount,
+            withholding_total=withholding_total,
+            cash_gap=cash_gap,
+            eligible_discount_amount=eligible_discount_amount,
+        )
         cash_amount = requested_cash_amount
-        unallocated_difference = settlement_amount - cash_amount - withholding_total - payment_discount_amount
-        unallocated_difference -= explicit_exchange_difference
+        unallocated_difference = self._unallocated_difference(
+            settlement_amount=settlement_amount,
+            cash_amount=cash_amount,
+            withholding_total=withholding_total,
+            payment_discount_amount=payment_discount_amount,
+            explicit_exchange_difference=explicit_exchange_difference,
+            foreign_settlement=foreign_settlement,
+            document_rate=document_rate,
+            settlement_rate=settlement_rate,
+        )
         if unallocated_difference > 0:
             errors.append(
                 "El efectivo declarado, las retenciones y el descuento no cuadran con la liquidación. "
                 "Registre la diferencia mediante un ajuste contable explícito."
             )
-        if self._uses_foreign_currency(document_currency, company_currency):
-            exchange_difference, carried_balance_company = self._calculate_exchange_difference(
-                open_balance=open_balance,
-                settlement_amount=settlement_amount,
-                proportion=proportion,
-                transaction_direction=transaction_direction,
-                rounding_manager=rounding_manager,
-                document_exchange_rate=document_exchange_rate,
-                settlement_exchange_rate=settlement_exchange_rate,
+        exchange_values = self._exchange_components(
+            open_balance=open_balance,
+            settlement_amount=settlement_amount,
+            document_total=document_total,
+            proportion=proportion,
+            transaction_direction=transaction_direction,
+            rounding_manager=rounding_manager,
+            document_currency=document_currency,
+            company_currency=company_currency,
+            settlement_currency=settlement_currency,
+            foreign_settlement=foreign_settlement,
+            document_rate=document_rate,
+            settlement_rate=settlement_rate,
+        )
+        if exchange_values is None:
+            return SettlementResult(
+                gross_settlement_amount=settlement_amount,
+                cash_amount=cash_amount,
+                withholding_amount=withholding_total,
+                settlement_lines=settlement_lines,
+                audit_trail=audit_trail,
+                warnings=warnings,
+                errors=[_("No existe una tasa de cambio vigente para valorar la liquidación.")],
             )
-            remaining_balance = open_balance - carried_balance_company
-            unrealized_exchange_difference = self._calculate_unrealized_exchange_difference(
-                open_balance=open_balance,
-                settlement_amount=settlement_amount,
-                document_total=document_total,
-                remaining_balance=remaining_balance,
-                transaction_direction=transaction_direction,
-                rounding_manager=rounding_manager,
-                settlement_exchange_rate=settlement_exchange_rate,
-            )
-        else:
-            remaining_balance = open_balance - settlement_amount
+        exchange_difference, unrealized_exchange_difference, remaining_balance = exchange_values
         exchange_difference += explicit_exchange_difference
         return SettlementResult(
             gross_settlement_amount=settlement_amount,
@@ -186,6 +187,207 @@ class SettlementEngine:
             warnings=warnings,
             errors=errors,
         )
+
+    def _build_withholding_lines(
+        self,
+        *,
+        withholding_rules: List[Any],
+        document_total: Decimal,
+        proportion: Decimal,
+        rounding_manager: RoundingManager,
+        settlement_lines: list[SettlementLine],
+        audit_trail: list[AuditStep],
+        step_counter: int,
+    ) -> tuple[list[SettlementLine], list[AuditStep], Decimal, int]:
+        """Calcula retenciones y componentes de settlement proporcionales."""
+        withholding_total = Decimal("0")
+        for rule in withholding_rules:
+            rule_base = rounding_manager.round(document_total * proportion, context_key="fiscal")
+            amount = rounding_manager.round(rule_base * rule.rate / Decimal("100"), context_key="fiscal")
+            settlement_lines.append(
+                SettlementLine(
+                    line_id=f"SETTLE-{step_counter:03}",
+                    concept=rule.concept,
+                    type="withholding" if rule.tax_type == "withholding" else rule.tax_type,
+                    base_amount=rule_base,
+                    rate=rule.rate,
+                    amount=amount,
+                    recognition_event=rule.recognition_event,
+                    accounting_treatment=rule.accounting_treatment,
+                    account_id=getattr(rule, "account_id", None),
+                    affects_settlement=bool(getattr(rule, "affects_settlement", False) or rule.tax_type == "withholding"),
+                )
+            )
+            withholding_total += amount
+            audit_trail.append(
+                AuditStep(
+                    step=step_counter,
+                    concept=rule.concept,
+                    formula=f"({document_total} * {proportion}) * {rule.rate}%",
+                    base_amount=rule_base,
+                    rate=rule.rate,
+                    result=amount,
+                    reason=f"Proportional withholding for {proportion * 100}% of document.",
+                )
+            )
+            step_counter += 1
+        return settlement_lines, audit_trail, withholding_total, step_counter
+
+    def _apply_payment_discount(
+        self,
+        *,
+        settlement_lines: list[SettlementLine],
+        audit_trail: list[AuditStep],
+        step_counter: int,
+        settlement_amount: Decimal,
+        withholding_total: Decimal,
+        cash_gap: Decimal,
+        eligible_discount_amount: Optional[Decimal],
+    ) -> tuple[Decimal, int]:
+        """Agrega el descuento por pronto pago y devuelve importe y siguiente paso."""
+        discount_capacity = settlement_amount - withholding_total if cash_gap < 0 else cash_gap
+        if not eligible_discount_amount or discount_capacity <= 0:
+            return Decimal("0"), step_counter
+        payment_discount_amount = min(discount_capacity, eligible_discount_amount)
+        settlement_lines.append(
+            SettlementLine(
+                line_id=f"SETTLE-{step_counter:03}",
+                concept="payment_discount",
+                type="discount",
+                base_amount=settlement_amount,
+                rate=Decimal("0"),
+                amount=payment_discount_amount,
+                recognition_event="settlement",
+                accounting_treatment="payment_discount",
+            )
+        )
+        audit_trail.append(
+            AuditStep(
+                step=step_counter,
+                concept="payment_discount",
+                formula=f"min({discount_capacity}, {eligible_discount_amount})",
+                base_amount=settlement_amount,
+                rate=Decimal("0"),
+                result=payment_discount_amount,
+                reason="Early payment discount applied to settlement.",
+            )
+        )
+        return payment_discount_amount, step_counter + 1
+
+    def _effective_rates(
+        self,
+        *,
+        document_currency: Optional[str],
+        company_currency: Optional[str],
+        settlement_currency: Optional[str],
+        document_exchange_rate: Optional[Decimal],
+        settlement_exchange_rate: Optional[Decimal],
+    ) -> tuple[Optional[Decimal], Optional[Decimal]]:
+        """Resuelve las tasas efectivas a moneda compañía para documento y efectivo."""
+        document_rate = document_exchange_rate
+        if document_rate is None and document_currency == company_currency:
+            document_rate = Decimal("1")
+        settlement_rate = settlement_exchange_rate
+        if settlement_rate is None and settlement_currency == company_currency:
+            settlement_rate = Decimal("1")
+        return document_rate, settlement_rate
+
+    def _foreign_cash_values(
+        self,
+        *,
+        settlement_amount: Decimal,
+        withholding_total: Decimal,
+        actual_cash_amount: Optional[Decimal],
+        document_rate: Decimal,
+        settlement_rate: Decimal,
+    ) -> tuple[Decimal, Decimal]:
+        """Calcula efectivo solicitado y brecha comparando valores en moneda compañía."""
+        settlement_in_payment_currency = (settlement_amount * document_rate / settlement_rate).quantize(Decimal("0.000000001"))
+        requested_cash_amount = (
+            actual_cash_amount
+            if actual_cash_amount is not None
+            else settlement_in_payment_currency - (withholding_total * document_rate / settlement_rate)
+        )
+        cash_gap = (
+            (settlement_amount * document_rate)
+            - (requested_cash_amount * settlement_rate)
+            - (withholding_total * document_rate)
+        )
+        return requested_cash_amount, cash_gap
+
+    def _unallocated_difference(
+        self,
+        *,
+        settlement_amount: Decimal,
+        cash_amount: Decimal,
+        withholding_total: Decimal,
+        payment_discount_amount: Decimal,
+        explicit_exchange_difference: Decimal,
+        foreign_settlement: bool,
+        document_rate: Optional[Decimal],
+        settlement_rate: Optional[Decimal],
+    ) -> Decimal:
+        """Compara la liquidación en una base monetaria común."""
+        if foreign_settlement:
+            difference = (
+                (settlement_amount * (document_rate or Decimal("1")))
+                - (cash_amount * (settlement_rate or Decimal("1")))
+                - (withholding_total * (document_rate or Decimal("1")))
+                - (payment_discount_amount * (document_rate or Decimal("1")))
+            )
+        else:
+            difference = settlement_amount - cash_amount - withholding_total - payment_discount_amount
+        return difference - explicit_exchange_difference
+
+    def _exchange_components(
+        self,
+        *,
+        open_balance: Decimal,
+        settlement_amount: Decimal,
+        document_total: Decimal,
+        proportion: Decimal,
+        transaction_direction: Optional[str],
+        rounding_manager: RoundingManager,
+        document_currency: Optional[str],
+        company_currency: Optional[str],
+        settlement_currency: Optional[str],
+        foreign_settlement: bool,
+        document_rate: Optional[Decimal],
+        settlement_rate: Optional[Decimal],
+    ) -> Optional[tuple[Decimal, Decimal, Decimal]]:
+        """Calcula diferencia realizada, no realizada y saldo remanente."""
+        if not self._uses_foreign_currency(document_currency, company_currency) and not foreign_settlement:
+            return Decimal("0"), Decimal("0"), open_balance - settlement_amount
+        if foreign_settlement and (not document_rate or not settlement_rate or settlement_rate <= 0):
+            return None
+        settlement_for_difference = settlement_amount
+        unrealized_rate = settlement_rate
+        if foreign_settlement:
+            effective_settlement_rate = settlement_rate or Decimal("0")
+            settlement_for_difference = (
+                settlement_amount * (document_rate or Decimal("1")) / effective_settlement_rate
+            ).quantize(Decimal("0.000000001"))
+            unrealized_rate = document_rate
+        exchange_difference, carried_balance_company = self._calculate_exchange_difference(
+            open_balance=open_balance,
+            settlement_amount=settlement_for_difference,
+            proportion=proportion,
+            transaction_direction=transaction_direction,
+            rounding_manager=rounding_manager,
+            document_exchange_rate=document_rate,
+            settlement_exchange_rate=settlement_rate,
+        )
+        remaining_balance = open_balance - carried_balance_company
+        unrealized_exchange_difference = self._calculate_unrealized_exchange_difference(
+            open_balance=open_balance,
+            settlement_amount=settlement_amount,
+            document_total=document_total,
+            remaining_balance=remaining_balance,
+            transaction_direction=transaction_direction,
+            rounding_manager=rounding_manager,
+            settlement_exchange_rate=unrealized_rate,
+        )
+        return exchange_difference, unrealized_exchange_difference, remaining_balance
 
     def _uses_foreign_currency(self, document_currency: Optional[str], company_currency: Optional[str]) -> bool:
         """Indica si la liquidacion requiere calculo cambiario."""

@@ -1081,6 +1081,14 @@ def _payment_accounting_references(
     has_any_reference: bool,
 ) -> AccountingReferences:
     """Build accounting references for the payment mapper."""
+    custom_references = _payment_custom_references(settlement_references, amounts, has_any_reference)
+    payment_currency = _document_currency(document, company)
+    document_currency = next(
+        (str(reference.currency) for reference in settlement_references if reference.currency),
+        payment_currency,
+    )
+    custom_references["settlement_currency"] = payment_currency
+    custom_references["settlement_document_currency"] = document_currency
     return _build_references(
         company=company,
         party_id=document.party_id,
@@ -1088,7 +1096,7 @@ def _payment_accounting_references(
         account_lines=[],
         cash_account=_payment_cash_account(document),
         open_balance=amounts.company_open_balance,
-        custom_references=_payment_custom_references(settlement_references, amounts, has_any_reference),
+        custom_references=custom_references,
     )
 
 
