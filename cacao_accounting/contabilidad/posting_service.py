@@ -2670,7 +2670,10 @@ def _consume_stock_valuation_layers(
             # con el promedio global del articulo entre todos los lotes.
             cost_amount, average_rate, consumed_layers = _moving_average_valuation(available, total_available, quantity)
             return cost_amount, average_rate, None, consumed_layers
-        if bin_qty >= quantity and bin_qty > 0:
+        # En un posting histórico la tasa viva del bin puede incluir
+        # recepciones posteriores al corte; solo se usa la atajo para el
+        # presente. La valoración cronológica usa las capas disponibles.
+        if bin_qty >= quantity and bin_qty > 0 and as_of_date is None:
             average_rate = bin_value / bin_qty
             _ignored_cost, _ignored_rate, consumed_layers = _moving_average_valuation(available, total_available, quantity)
             return quantity * average_rate, average_rate, None, consumed_layers
@@ -4755,14 +4758,35 @@ def _add_multi_layer_restoration(
 
 
 def _reversed_stock_layer_id(movement: StockLedgerEntry) -> str | None:
-    """Return the valuation layer created by the stock movement being cancelled.
+    """Return the valuation layer created by the exact stock movement cancelled.
 
-    A reversal of an incoming movement is an outgoing valuation layer.  Pinning
-    it to the original layer is essential for FIFO: otherwise a same-date
-    reversal consumes the oldest available receipt instead of the receipt being
-    cancelled.
+    Cuando un voucher contiene líneas idénticas (misma cantidad y valor), el
+    primer layer no identifica la línea correcta. Se usa el orden estable de
+    movimientos y capas del mismo voucher para asociar cada movimiento con su
+    capa correspondiente, sin reutilizar ``first()`` (#1858-B).
     """
-    original_layer = (
+    movement_ids = list(
+        database.session.execute(
+            select(StockLedgerEntry.id)
+            .where(
+                StockLedgerEntry.company == movement.company,
+                StockLedgerEntry.item_code == movement.item_code,
+                StockLedgerEntry.warehouse == movement.warehouse,
+                StockLedgerEntry.voucher_type == movement.voucher_type,
+                StockLedgerEntry.voucher_id == movement.voucher_id,
+                StockLedgerEntry.qty_change == movement.qty_change,
+                StockLedgerEntry.stock_value_difference == movement.stock_value_difference,
+            )
+            .order_by(StockLedgerEntry.created, StockLedgerEntry.id)
+        )
+        .scalars()
+        .all()
+    )
+    try:
+        ordinal = movement_ids.index(movement.id)
+    except ValueError:
+        return None
+    layer_ids = list(
         database.session.execute(
             select(StockValuationLayer.id)
             .where(
@@ -4777,9 +4801,9 @@ def _reversed_stock_layer_id(movement: StockLedgerEntry) -> str | None:
             .order_by(StockValuationLayer.created, StockValuationLayer.id)
         )
         .scalars()
-        .first()
+        .all()
     )
-    return str(original_layer) if original_layer is not None else None
+    return str(layer_ids[ordinal]) if ordinal < len(layer_ids) else None
 
 
 def _create_stock_reversal(
