@@ -40,9 +40,13 @@ def test_reporte_excluye_transferencias_sin_contabilizar(app):
         database.session.flush()
         draft = _crear_transferencia("ART-1118", "BOD-1118A", 0, "UND1118")
         posted = _crear_transferencia("ART-1118", "BOD-1118B", 1, "UND1118")
+        cancelled = _crear_transferencia("ART-1118", "BOD-1118C", 2, "UND1118")
 
         report = get_inventory_transfers(OperationalReportFilters(company="cacao"))
 
         transfer_ids = {row.values["transfer_id"] for row in report.rows}
         assert posted.id in transfer_ids
         assert draft.id not in transfer_ids
+        assert cancelled.id not in transfer_ids
+        assert report.totals["qty"] == Decimal("10")
+        assert report.rows[0].values["status"] == "submitted"
