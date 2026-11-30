@@ -1300,6 +1300,7 @@ def _apply_recurring_templates(
     application_date: date,
     user_id: str,
     company: str | None = None,
+    application_dates: dict[str, date] | None = None,
 ) -> tuple[int, list[str]]:
     from cacao_accounting.contabilidad.recurring_journal_service import (
         RecurringJournalError,
@@ -1314,7 +1315,7 @@ def _apply_recurring_templates(
                 template_id=tid,
                 fiscal_year=fiscal_year,
                 period_name=period_name,
-                application_date=application_date,
+                application_date=(application_dates or {}).get(tid, application_date),
                 user_id=user_id,
                 company=company,
                 submit=True,

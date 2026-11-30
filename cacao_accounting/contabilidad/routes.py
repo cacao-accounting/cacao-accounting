@@ -3695,6 +3695,27 @@ def ver_cierre_mensual(identifier: str):
     )
 
 
+def _recurring_application_dates(template_ids: list[str], period: Any) -> tuple[dict[str, date], list[str]]:
+    """Resuelve y valida la fecha de aplicación individual de cada plantilla."""
+    dates: dict[str, date] = {}
+    errors: list[str] = []
+    for template_id in template_ids:
+        raw = (request.form.get(f"application_date_{template_id}") or "").strip()
+        if not raw:
+            dates[template_id] = period.end
+            continue
+        try:
+            application_date = date.fromisoformat(raw)
+        except ValueError:
+            errors.append(_("La fecha de aplicación de la plantilla no es válida."))
+            continue
+        if not period.start <= application_date <= period.end:
+            errors.append(_("La fecha de aplicación de la plantilla debe estar dentro del período seleccionado."))
+            continue
+        dates[template_id] = application_date
+    return dates, errors
+
+
 @contabilidad.route("/period-close/monthly/<identifier>/apply-recurring", methods=["POST"])
 @login_required
 @modulo_activo("accounting")
@@ -3710,6 +3731,8 @@ def aplicar_recurrentes_cierre(identifier: str):
     if not template_ids:
         template_ids = _discover_applicable_templates(close_run.company, period.id, period.end)
 
+    application_dates, date_errors = _recurring_application_dates(template_ids, period)
+    template_ids = [tid for tid in template_ids if tid in application_dates]
     success_count, errors = _apply_recurring_templates(
         template_ids,
         fiscal_year=str(period.fiscal_year_id),
@@ -3717,7 +3740,9 @@ def aplicar_recurrentes_cierre(identifier: str):
         application_date=period.end,
         user_id=str(current_user.id),
         company=close_run.company,
+        application_dates=application_dates,
     )
+    errors = date_errors + errors
 
     locked_state = _locked_close_step_state(identifier)
     if not isinstance(locked_state, tuple):

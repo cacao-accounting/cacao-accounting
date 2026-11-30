@@ -197,7 +197,7 @@
 <section class="ca-card mb-3">
   <div class="ca-card-header d-flex justify-content-between align-items-center">
     <h5 class="ca-card-title mb-0">{{ _('Paso 1: aplicar comprobantes recurrentes') }}</h5>
-    <form action="{{ url_for('contabilidad.aplicar_recurrentes_cierre', identifier=close_run.id) }}" method="post">
+    <form id="recurring-close-form" action="{{ url_for('contabilidad.aplicar_recurrentes_cierre', identifier=close_run.id) }}" method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {% for template in templates %}
       {% if template.id not in applied_ids %}
@@ -216,6 +216,7 @@
         <tr>
           <th>{{ _('Plantilla') }}</th>
           <th>{{ _('Descripción') }}</th>
+          <th>{{ _('Fecha de aplicación') }}</th>
           <th>{{ _('Estado') }}</th>
         </tr>
       </thead>
@@ -224,6 +225,12 @@
         <tr>
           <td>{{ template.name }}</td>
           <td>{{ template.description or '-' }}</td>
+          <td>
+            {% if template.id not in applied_ids %}
+            <input class="form-control form-control-sm" type="date" form="recurring-close-form"
+                   name="application_date_{{ template.id }}" value="{{ selected_period.end }}">
+            {% else %}-{% endif %}
+          </td>
           <td>
             {% if template.id in applied_ids %}
             <span class="badge text-bg-success">{{ _('Aplicada') }}</span>
@@ -234,7 +241,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="3" class="text-center text-muted py-3">{{ _('No hay plantillas recurrentes aplicables.') }}</td>
+          <td colspan="4" class="text-center text-muted py-3">{{ _('No hay plantillas recurrentes aplicables.') }}</td>
         </tr>
         {% endfor %}
       </tbody>

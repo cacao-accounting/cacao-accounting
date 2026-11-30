@@ -28773,3 +28773,9 @@ msgstr "Only vouchers in draft status can be edited."
 
 msgid "Editar Vale de Caja Chica"
 msgstr "Edit Petty Cash Voucher"
+
+msgid "La fecha de aplicación de la plantilla no es válida."
+msgstr "The template application date is invalid."
+
+msgid "La fecha de aplicación de la plantilla debe estar dentro del período seleccionado."
+msgstr "The template application date must fall within the selected period."
