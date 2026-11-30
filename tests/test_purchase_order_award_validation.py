@@ -1101,3 +1101,61 @@ def test_adjudicacion_usada_sigue_rechazando_nueva_orden_manual(adjudicaciones, 
             .all()
         )
         assert len(ordenes) == ordenes_generadas
+
+
+def _crear_orden_manual(application, ids, monkeypatch, reason: str):
+    """Crea una orden manual con la excepción de comparativo indicada."""
+    from types import SimpleNamespace
+
+    from flask_login import login_user
+
+    form = {
+        "company": ids["company"],
+        "supplier_id": ids["proveedor_a"],
+        "posting_date": FECHA.isoformat(),
+        "transaction_currency": "NIO",
+        "comparison_exception_reason": reason,
+        "item_code_0": ids["item_code"],
+        "qty_0": "1",
+        "rate_0": "10",
+        "uom_0": "BOX",
+    }
+    monkeypatch.setattr(compras_services, "assign_document_identifier", lambda **kwargs: None)
+    monkeypatch.setattr(
+        compras_services,
+        "get_purchase_sourcing_config",
+        lambda: SimpleNamespace(require_comparison=True),
+    )
+    monkeypatch.setattr(compras_services, "is_purchase_manager", lambda user_id: True)
+    with application.test_request_context("/buying/purchase-order/new", method="POST", data=form):
+        login_user(database.session.get(User, ids["user"]))
+        return _create_purchase_order_from_request(form)
+
+
+def test_excepcion_de_comparativo_rechaza_justificacion_vacia(adjudicaciones, monkeypatch):
+    """Una justificación de solo espacios no autoriza la compra sin comparativo."""
+    application, ids = adjudicaciones
+
+    _crear_orden_manual(application, ids, monkeypatch, "   ")
+
+    with application.app_context():
+        ordenes = (
+            database.session.execute(database.select(PurchaseOrder).where(PurchaseOrder.company == ids["company"]))
+            .scalars()
+            .all()
+        )
+        assert ordenes == []
+
+
+def test_excepcion_de_comparativo_persiste_justificacion_y_aprobador(adjudicaciones, monkeypatch):
+    """La orden conserva la justificación normalizada y quién la autorizó."""
+    application, ids = adjudicaciones
+
+    _crear_orden_manual(application, ids, monkeypatch, "  Compra urgente de producción  ")
+
+    with application.app_context():
+        orden = database.session.execute(
+            database.select(PurchaseOrder).where(PurchaseOrder.company == ids["company"])
+        ).scalar_one()
+        assert orden.comparison_exception_reason == "Compra urgente de producción"
+        assert orden.comparison_exception_approved_by == ids["user"]
