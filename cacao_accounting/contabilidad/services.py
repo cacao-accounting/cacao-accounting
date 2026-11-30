@@ -753,16 +753,17 @@ def _update_project_from_form(
         proyecto.capitalization_account_id = None
 
 
-def _get_templates_and_applied_ids(close_run: Any, period: Any) -> tuple[Sequence[Any], list[str], list[str]]:
-    """Obtiene plantillas, aplicaciones completadas y aplicaciones recuperables.
+def _get_templates_and_applied_ids(close_run: Any, period: Any) -> tuple[Sequence[Any], list[str], list[str], dict[str, str]]:
+    """Obtiene plantillas, aplicaciones completadas, pendientes y sus comprobantes.
 
     Una aplicación ``pending`` no cuenta como completada: debe volver a enviarse
-    en el reintento para que se recupere su comprobante y llegue a GL.
+    en el reintento para que se recupere su comprobante y llegue a GL. El mapa
+    de comprobantes permite enlazar la aplicación pendiente desde el asistente.
     """
     from cacao_accounting.database import RecurringJournalApplication, RecurringJournalTemplate
 
     if not period:
-        return (), [], []
+        return (), [], [], {}
 
     templates = (
         database.session.execute(
@@ -788,7 +789,8 @@ def _get_templates_and_applied_ids(close_run: Any, period: Any) -> tuple[Sequenc
     )
     applied_ids = [app.template_id for app in applied_apps if app.status == "applied"]
     pending_ids = [app.template_id for app in applied_apps if app.status == "pending"]
-    return templates, applied_ids, pending_ids
+    pending_journals = {app.template_id: app.journal_id for app in applied_apps if app.status == "pending" and app.journal_id}
+    return templates, applied_ids, pending_ids, pending_journals
 
 
 def _get_period_close_checks(close_run: Any) -> list[Any]:

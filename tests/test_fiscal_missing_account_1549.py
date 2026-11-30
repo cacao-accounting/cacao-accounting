@@ -37,7 +37,13 @@ def _contexto() -> CalculationContext:
     )
 
 
-def _fiscal(account_id: str | None, treatment: str = "separate_tax_account") -> FiscalResult:
+def _fiscal(
+    account_id: str | None,
+    treatment: str = "separate_tax_account",
+    *,
+    amount: str = "10",
+) -> FiscalResult:
+    tax_amount = Decimal(amount)
     return FiscalResult(
         tax_lines=[
             FiscalLine(
@@ -47,7 +53,7 @@ def _fiscal(account_id: str | None, treatment: str = "separate_tax_account") -> 
                 rate=Decimal("10"),
                 calculation_method="percentage",
                 base_amount=Decimal("100"),
-                amount=Decimal("10"),
+                amount=tax_amount,
                 recognition_event="sales_invoice_confirmed",
                 accounting_treatment=treatment,
                 affects_inventory=False,
@@ -61,8 +67,8 @@ def _fiscal(account_id: str | None, treatment: str = "separate_tax_account") -> 
             )
         ],
         net_goods_total=Decimal("100"),
-        document_tax_total=Decimal("10"),
-        separate_tax_total=Decimal("10"),
+        document_tax_total=tax_amount,
+        separate_tax_total=tax_amount,
     )
 
 
@@ -83,3 +89,10 @@ def test_impuesto_con_cuenta_se_mapea():
     proforma = AccountingMapper().map_to_proforma(_contexto(), _fiscal("2105"))
 
     assert any(line.account_id == "2105" and line.credit == Decimal("10") for line in proforma.lines)
+
+
+def test_linea_fiscal_en_cero_sin_cuenta_no_bloquea_el_asiento():
+    """Una regla exenta al 0 % no mueve importe y puede omitir cuenta."""
+    proforma = AccountingMapper().map_to_proforma(_contexto(), _fiscal(None, amount="0"))
+
+    assert not any(line.account_id is None for line in proforma.lines)

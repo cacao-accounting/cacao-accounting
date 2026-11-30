@@ -265,10 +265,13 @@ def _moving_accounts(company: str, ledger: Book, period_start: Any, period_end: 
         .where(*_movement_scope_filters(company, ledger, period_start, period_end))
     ).all()
     deltas: dict[str, Decimal] = {}
+    window_deltas: dict[str, Decimal] = {}
     by_account: dict[str, Accounts] = {}
     for account, delta in rows:
         by_account[account.id] = account
-        deltas[account.id] = deltas.get(account.id, Decimal("0")) + Decimal(str(delta or "0"))
+        window_delta = Decimal(str(delta or "0"))
+        window_deltas[account.id] = window_deltas.get(account.id, Decimal("0")) + window_delta
+        deltas[account.id] = deltas.get(account.id, Decimal("0")) + window_delta
     if period_start:
         opening_rows = database.session.execute(
             select(Accounts, func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0))
@@ -285,7 +288,13 @@ def _moving_accounts(company: str, ledger: Book, period_start: Any, period_end: 
         for account, opening in opening_rows:
             by_account[account.id] = account
             deltas[account.id] = deltas.get(account.id, Decimal("0")) + Decimal(str(opening or "0"))
-    return [(by_account[account_id], delta) for account_id, delta in deltas.items() if delta != 0]
+    # Una cuenta con movimiento de ventana debe permanecer visible aunque ese
+    # movimiento cancele exactamente su saldo de apertura (#2413).
+    return [
+        (by_account[account_id], delta)
+        for account_id, delta in deltas.items()
+        if delta != 0 or window_deltas.get(account_id, Decimal("0")) != 0
+    ]
 
 
 def get_cash_flow_configuration_status(
