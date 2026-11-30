@@ -204,6 +204,7 @@ from cacao_accounting.compras.services import (
     _set_purchase_receipt_totals,
     _validate_receipt_quantities_against_po,
     _lock_receipt_purchase_orders,
+    _validate_purchase_order_source_capacity,
     _validate_invoice_quantities_against_receipt,
     _validate_invoice_requires_supplier_link,
     _purchase_invoice_selected_company,
@@ -2558,6 +2559,7 @@ def compras_orden_compra_submit(order_id: str):
                 raise ValueError(_("El item %(item)s no está habilitado para compra.") % {"item": item.item_code})
         _validated_purchase_supplier(registro.supplier_id, registro.company)
         validate_submit_prerequisites(registro, items=items, require_party=True, require_rate_positive=True)
+        _validate_purchase_order_source_capacity(registro.id)
         check_budget_control(
             company=registro.company,
             posting_date=registro.posting_date,
