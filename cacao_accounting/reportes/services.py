@@ -1682,6 +1682,19 @@ def _record_turnover_entry(
         outgoing_quantities[key] += abs(qty_change)
 
 
+def _add_turnover_idle_stock(
+    running_balances: dict[tuple[str, str], Decimal],
+    keys_with_activity: set[tuple[str, str]],
+    stock_observations: dict[tuple[str, str], list[Decimal]],
+) -> None:
+    """Incluye claves con existencia inicial pero sin movimientos en el rango."""
+    for key, balance in running_balances.items():
+        if key in keys_with_activity or balance <= 0:
+            continue
+        keys_with_activity.add(key)
+        stock_observations[key].append(balance)
+
+
 def _turnover_rows(
     keys_with_activity: set[tuple[str, str]],
     stock_observations: dict[tuple[str, str], list[Decimal]],
@@ -1738,6 +1751,8 @@ def get_inventory_turnover(filters: OperationalReportFilters) -> PaginatedReport
             outgoing_quantities,
             initial_stock_recorded,
         )
+
+    _add_turnover_idle_stock(running_balances, keys_with_activity, stock_observations)
 
     rows = _turnover_rows(keys_with_activity, stock_observations, outgoing_quantities)
     return PaginatedReport(rows=rows, totals={"outgoing_qty": sum((row.values["outgoing_qty"] for row in rows), Decimal("0"))})
