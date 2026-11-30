@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+# SPDX-FileCopyrightText: 2026 William José Moreno Reyes
 
-"""Contrato mínimo de cadena Alembic (#1898/#1849)."""
+"""Contrato dummy de Alembic para el esquema nuevo Pre-Alpha (#1898)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from cacao_accounting import alembic, create_app
 from cacao_accounting.database import database
 
 
-def test_alembic_head_round_trip_without_building_schema(tmp_path):
-    """upgrade head registra revisiones sin crear esquema de aplicación."""
+def test_alembic_solo_mantiene_un_baseline_noop(tmp_path):
+    """La única revisión marca versión sin construir ni destruir el esquema."""
     app = create_app(
         {
             "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'baseline-migration.sqlite'}",
@@ -23,19 +23,15 @@ def test_alembic_head_round_trip_without_building_schema(tmp_path):
     )
 
     with app.app_context():
-        # El head cambia con cada migración nueva (p. ej. #2285); fijar un
-        # número literal convierte cada adición en una regresión falsa. El
-        # contrato es que `upgrade("head")` sella el head vigente.
-        expected_heads = set(alembic.script_directory.get_heads())
-        assert expected_heads, "La cadena Alembic no declara ningún head."
+        assert alembic.script_directory.get_heads() == ["20260809_0001"]
         alembic.upgrade("head")
-        revisions = {script.revision for script in alembic.current()}
-        assert expected_heads <= revisions
+        assert {script.revision for script in alembic.current()} == {"20260809_0001"}
         inspector = sa.inspect(database.engine)
         assert not inspector.has_table("user")
+        assert not inspector.has_table("audit_trail")
 
         alembic.downgrade("base")
         assert alembic.current() == ()
-        alembic.upgrade("head")
+        assert not sa.inspect(database.engine).has_table("user")
         database.session.remove()
         database.engine.dispose()
