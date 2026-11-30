@@ -90,4 +90,31 @@ def test_rotacion_conserva_salidas_del_rango(entorno_contable_aislado):
 
     fila = next(fila.values for fila in reporte.rows if fila.values["item_code"] == "ART-MOVE-1129")
     assert fila["outgoing_qty"] == Decimal("4")
-    assert fila["average_stock_qty"] == Decimal("8")
+    assert fila["average_stock_qty"] == Decimal("7.2")
+
+
+def test_rotacion_pondera_saldo_por_dias(entorno_contable_aislado):
+    """Un movimiento al final del mes no domina el promedio de todo el rango."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        warehouse = database.session.execute(database.select(Warehouse).filter_by(company="cacao")).scalars().first()
+        database.session.add(
+            Item(
+                code="ART-WEIGHT-1246",
+                name="Articulo ponderado 1246",
+                item_type="goods",
+                is_stock_item=True,
+                default_uom="UND",
+            )
+        )
+        _stock_entry("ART-WEIGHT-1246", warehouse.code, date(2026, 1, 30), "100")
+        _stock_entry("ART-WEIGHT-1246", warehouse.code, date(2026, 1, 31), "-10")
+        database.session.commit()
+
+        reporte = get_inventory_turnover(
+            OperationalReportFilters(company="cacao", date_from=date(2026, 1, 1), date_to=date(2026, 1, 31))
+        )
+
+    fila = next(fila.values for fila in reporte.rows if fila.values["item_code"] == "ART-WEIGHT-1246")
+    assert fila["outgoing_qty"] == Decimal("10")
+    assert fila["average_stock_qty"] == Decimal("190") / Decimal("31")

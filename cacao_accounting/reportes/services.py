@@ -1667,50 +1667,42 @@ def _record_turnover_entry(
     filters: OperationalReportFilters,
     running_balances: dict[tuple[str, str], Decimal],
     keys_with_activity: set[tuple[str, str]],
-    stock_observations: dict[tuple[str, str], list[Decimal]],
+    weighted_totals: dict[tuple[str, str], Decimal],
+    last_dates: dict[tuple[str, str], date],
     outgoing_quantities: dict[tuple[str, str], Decimal],
-    initial_stock_recorded: dict[tuple[str, str], bool],
 ) -> None:
-    """Update turnover accumulators with one chronological stock movement."""
+    """Acumula saldo ponderado por días con un movimiento cronológico."""
     key = (entry.item_code, entry.warehouse)
     qty_change = _decimal_value(entry.qty_change)
-    if entry.posting_date < filters.date_from:
+    period_start = filters.date_from
+    if period_start is None:
+        return
+    if entry.posting_date < period_start:
         running_balances[key] += qty_change
         return
-    keys_with_activity.add(key)
-    if not initial_stock_recorded[key]:
-        stock_observations[key].append(max(running_balances[key], Decimal("0")))
-        initial_stock_recorded[key] = True
+    if key not in last_dates:
+        last_dates[key] = period_start
+    days = (entry.posting_date - last_dates[key]).days
+    if days > 0:
+        weighted_totals[key] += max(running_balances[key], Decimal("0")) * days
+        last_dates[key] = entry.posting_date
     running_balances[key] += qty_change
-    stock_observations[key].append(max(running_balances[key], Decimal("0")))
+    keys_with_activity.add(key)
     if qty_change < 0:
         outgoing_quantities[key] += abs(qty_change)
 
 
-def _add_turnover_idle_stock(
-    running_balances: dict[tuple[str, str], Decimal],
-    keys_with_activity: set[tuple[str, str]],
-    stock_observations: dict[tuple[str, str], list[Decimal]],
-) -> None:
-    """Incluye claves con existencia inicial pero sin movimientos en el rango."""
-    for key, balance in running_balances.items():
-        if key in keys_with_activity or balance <= 0:
-            continue
-        keys_with_activity.add(key)
-        stock_observations[key].append(balance)
-
-
 def _turnover_rows(
     keys_with_activity: set[tuple[str, str]],
-    stock_observations: dict[tuple[str, str], list[Decimal]],
+    weighted_totals: dict[tuple[str, str], Decimal],
     outgoing_quantities: dict[tuple[str, str], Decimal],
+    total_days: int,
 ) -> list[ReportRow]:
-    """Build report rows from the accumulated turnover measurements."""
+    """Build report rows from time-weighted stock balances."""
     rows: list[ReportRow] = []
     for item_code, warehouse in sorted(keys_with_activity):
-        observations = stock_observations[(item_code, warehouse)]
+        average_stock = weighted_totals[(item_code, warehouse)] / total_days if total_days else Decimal("0")
         outgoing_qty = outgoing_quantities[(item_code, warehouse)]
-        average_stock = sum(observations, Decimal("0")) / len(observations) if observations else Decimal("0")
         rows.append(
             ReportRow(
                 values={
@@ -1726,7 +1718,7 @@ def _turnover_rows(
 
 
 def get_inventory_turnover(filters: OperationalReportFilters) -> PaginatedReport:
-    """Calcula rotación por artículo/almacén como salidas sobre stock promedio reconstruido de forma cronológica."""
+    """Calcula rotación con stock promedio ponderado por días del rango."""
     if not filters.date_from or not filters.date_to or filters.date_to < filters.date_from:
         raise ValueError(_("date_from y date_to válidos son obligatorios para calcular rotación"))
     query = exclude_cancelled_stock_entries(select(StockLedgerEntry), filters.date_to).where(
@@ -1738,11 +1730,15 @@ def get_inventory_turnover(filters: OperationalReportFilters) -> PaginatedReport
     if filters.warehouse:
         query = query.where(StockLedgerEntry.warehouse == filters.warehouse)
 
+    period_from = filters.date_from
+    period_to = filters.date_to
+    if period_from is None or period_to is None:
+        raise ValueError(_("date_from y date_to válidos son obligatorios para calcular rotación"))
     running_balances: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
     keys_with_activity: set[tuple[str, str]] = set()
-    stock_observations: dict[tuple[str, str], list[Decimal]] = defaultdict(list)
+    weighted_totals: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
+    last_dates: dict[tuple[str, str], date] = {}
     outgoing_quantities: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
-    initial_stock_recorded: dict[tuple[str, str], bool] = defaultdict(bool)
 
     for entry in database.session.execute(
         query.order_by(StockLedgerEntry.posting_date, StockLedgerEntry.created, StockLedgerEntry.id)
@@ -1752,14 +1748,24 @@ def get_inventory_turnover(filters: OperationalReportFilters) -> PaginatedReport
             filters,
             running_balances,
             keys_with_activity,
-            stock_observations,
+            weighted_totals,
+            last_dates,
             outgoing_quantities,
-            initial_stock_recorded,
         )
 
-    _add_turnover_idle_stock(running_balances, keys_with_activity, stock_observations)
+    for key, balance in running_balances.items():
+        if key not in keys_with_activity and balance > 0:
+            keys_with_activity.add(key)
+            last_dates[key] = period_from
 
-    rows = _turnover_rows(keys_with_activity, stock_observations, outgoing_quantities)
+    total_days = (period_to - period_from).days + 1
+    for key in keys_with_activity:
+        start_date = last_dates.get(key, period_from)
+        remaining_days = (period_to - start_date).days + 1
+        if remaining_days > 0:
+            weighted_totals[key] += max(running_balances[key], Decimal("0")) * remaining_days
+
+    rows = _turnover_rows(keys_with_activity, weighted_totals, outgoing_quantities, total_days)
     return PaginatedReport(rows=rows, totals={"outgoing_qty": sum((row.values["outgoing_qty"] for row in rows), Decimal("0"))})
 
 
