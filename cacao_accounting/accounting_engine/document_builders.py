@@ -1745,11 +1745,11 @@ def _prior_payment_document_net(
     for payment_id, allocated in prior_references:
         key = str(payment_id)
         document_allocations[key] = document_allocations.get(key, Decimal("0")) + _decimal_value(allocated)
-    payment_entries_net = voucher_net("payment_entry", list(allocated_by_payment))
     payments_net = Decimal("0")
     for payment_id, document_allocated in document_allocations.items():
         payment_total = payment_totals.get(payment_id, Decimal("0"))
         if payment_total > 0:
+            payment_entries_net = voucher_net("payment_entry", [payment_id])
             payments_net += payment_entries_net * (document_allocated / payment_total)
     return payments_net
 
