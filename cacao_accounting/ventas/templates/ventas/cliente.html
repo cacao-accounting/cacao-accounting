@@ -79,7 +79,7 @@
         </tr>
       </thead>
       <tbody>
-        {% set conf_history = get_balance_confirmations_history(registro.id, 'customer') %}
+        {% set conf_history = get_balance_confirmations_history(registro.id, 'customer', registro.company) %}
         {% if conf_history %}
           {% for conf in conf_history %}
             <tr>

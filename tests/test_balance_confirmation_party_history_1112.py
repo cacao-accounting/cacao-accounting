@@ -10,8 +10,9 @@ from datetime import date
 from cacao_accounting.database import BalanceConfirmation, Party, database
 
 
-def test_cliente_y_proveedor_muestran_confirmaciones(entorno_contable, authenticated_client):
+def test_cliente_y_proveedor_muestran_confirmaciones(entorno_contable, authenticated_client, monkeypatch):
     """El helper usa las compañías autorizadas cuando la plantilla no pasa company."""
+    monkeypatch.setitem(entorno_contable.app.config, "MODO_ESCRITORIO", False)
     with entorno_contable.app.app_context():
         customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
         supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()

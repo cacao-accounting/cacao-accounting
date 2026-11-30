@@ -166,6 +166,7 @@ def cash_flow_business_case(tmp_path):
             [
                 CashFlowAccountMapping(company=company_code, account_id=accounts["cash"].id, flow_section="cash"),
                 CashFlowAccountMapping(company=company_code, account_id=accounts["asset"].id, flow_section="investing"),
+                CashFlowAccountMapping(company=company_code, account_id=accounts["equity"].id, flow_section="financing"),
             ]
         )
         postings = [
