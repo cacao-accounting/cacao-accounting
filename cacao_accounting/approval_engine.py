@@ -593,7 +593,7 @@ class ApprovalEngine:
         if not covering_rules:
             return 0
 
-        return min(r.approval_level for r in covering_rules)
+        return max(r.approval_level for r in covering_rules)
 
     @staticmethod
     def _assert_approval_snapshot(req: ApprovalRequest, document: Any) -> None:
@@ -1047,7 +1047,7 @@ class ApprovalEngine:
                 max_amount=amount,
                 enabled=True,
             )
-        covering = [rule for rule in rules if _rule_amount_matches(rule, amount)]
+        covering = [rule for rule in rules if _rule_amount_matches(rule, amount) and rule.approval_level >= req_level]
         return max(covering, key=_rule_selection_key) if covering else None
 
     @classmethod
