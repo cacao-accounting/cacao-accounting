@@ -154,3 +154,76 @@ def test_sin_relacion_conserva_la_ocurrencia(entorno_contable_aislado):
     assert second_line is not None
     assert first_line.qty == Decimal("5.000000000")
     assert second_line.qty == Decimal("7.000000000")
+
+
+def test_oferta_de_ronda_anterior_no_se_adjudica(entorno_contable_aislado):
+    """La adjudicación solo acepta ofertas de la ronda vigente, no de rondas cerradas."""
+    import pytest
+
+    from cacao_accounting.compras.purchase_sourcing_service import PurchaseSourcingError, validate_award_request
+    from cacao_accounting.database import PurchaseNegotiationRound
+
+    with entorno_contable_aislado.app.app_context():
+        suffix = uuid4().hex[:6]
+        supplier = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
+        item = database.session.execute(select(Item).filter_by(code="ART01")).scalar_one()
+        uom = database.session.execute(select(UOM).filter_by(code="UND")).scalar_one()
+        rfq = PurchaseQuotation(
+            company="cacao",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            posting_date=date(2026, 5, 10),
+            docstatus=1,
+            transaction_currency="NIO",
+            document_no=f"RFQ-RONDA-{suffix}",
+        )
+        database.session.add(rfq)
+        database.session.flush()
+        rfq_item = PurchaseQuotationItem(
+            purchase_quotation_id=rfq.id,
+            item_code=item.code,
+            qty=Decimal("5"),
+            uom=uom.code,
+            qty_in_base_uom=Decimal("5"),
+        )
+        database.session.add(rfq_item)
+        database.session.flush()
+        old_round = PurchaseNegotiationRound(purchase_quotation_id=rfq.id, round_number=1, status="closed", created_by=None)
+        current_round = PurchaseNegotiationRound(purchase_quotation_id=rfq.id, round_number=2, status="open", created_by=None)
+        database.session.add_all([old_round, current_round])
+        database.session.flush()
+
+        def _quotation(round_id: str, number: str, rate: str) -> SupplierQuotation:
+            quotation = SupplierQuotation(
+                company="cacao",
+                supplier_id=supplier.id,
+                supplier_name=supplier.name,
+                purchase_quotation_id=rfq.id,
+                negotiation_round_id=round_id,
+                posting_date=date(2026, 5, 11),
+                docstatus=1,
+                transaction_currency="NIO",
+                document_no=number,
+            )
+            database.session.add(quotation)
+            database.session.flush()
+            database.session.add(
+                SupplierQuotationItem(
+                    supplier_quotation_id=quotation.id,
+                    item_code=item.code,
+                    qty=Decimal("5"),
+                    uom=uom.code,
+                    qty_in_base_uom=Decimal("5"),
+                    rate=Decimal(rate),
+                )
+            )
+            database.session.flush()
+            return quotation
+
+        old_quotation = _quotation(old_round.id, f"SQ-OLD-{suffix}", "10")
+        _quotation(current_round.id, f"SQ-NEW-{suffix}", "12")
+        _quotation(current_round.id, f"SQ-NEW2-{suffix}", "13")
+        database.session.commit()
+
+        with pytest.raises(PurchaseSourcingError, match="no cubre"):
+            validate_award_request(rfq, {rfq_item.id: old_quotation.id}, user_id=None, reason=None)
