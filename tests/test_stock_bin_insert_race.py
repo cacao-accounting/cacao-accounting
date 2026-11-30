@@ -88,6 +88,11 @@ def pg_stock_bin_app():
         )
         with aplicacion.app_context():
             database.create_all()
+            # El grafo de dependencias del ORM sitúa UOM después de Item; en
+            # PostgreSQL la FK se comprueba al insertar, así que la unidad se
+            # confirma primero para sembrar masters en orden válido.
+            database.session.add(UOM(code="UND2358", name="Unidad 2358"))
+            database.session.flush()
             database.session.add_all(
                 [
                     Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True),
@@ -99,7 +104,6 @@ def pg_stock_bin_app():
                         currency="NIO",
                         enabled=True,
                     ),
-                    UOM(code="UND2358", name="Unidad 2358"),
                     Item(
                         code="ART-2358",
                         name="Artículo 2358",
