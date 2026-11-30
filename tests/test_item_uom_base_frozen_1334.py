@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+
+"""#1334: una línea histórica impide cambiar la UOM base del artículo."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from uuid import uuid4
+
+from cacao_accounting.database import (
+    Item,
+    Party,
+    SalesRequest,
+    SalesRequestItem,
+    database,
+)
+from cacao_accounting.inventario.service import default_uom_change_allowed
+
+
+def test_solicitud_de_venta_bloquea_cambio_de_uom_base(entorno_contable):
+    """La solicitud guarda cantidad/UOM y debe contar como evidencia histórica."""
+    with entorno_contable.app.app_context():
+        suffix = uuid4().hex[:6]
+        customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        item = Item(
+            code=f"ART-1334-{suffix}",
+            name="Artículo 1334",
+            item_type="goods",
+            is_stock_item=True,
+            default_uom="UND",
+        )
+        request = SalesRequest(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            customer_id=customer.id,
+            customer_name=customer.name,
+        )
+        database.session.add_all([item, request])
+        database.session.flush()
+        database.session.add(
+            SalesRequestItem(
+                sales_request_id=request.id,
+                item_code=item.code,
+                item_name=item.name,
+                qty=Decimal("2"),
+                qty_in_base_uom=Decimal("2"),
+                uom="UND",
+                rate=Decimal("10"),
+                amount=Decimal("20"),
+            )
+        )
+        database.session.commit()
+
+        assert default_uom_change_allowed(item.code, "CAJA") is False
