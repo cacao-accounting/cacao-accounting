@@ -2542,8 +2542,10 @@ def _payment_reference_model(reference_type: str) -> type[Any]:
 def _payment_reference_expected_payment_type(flow_source_type: str) -> str | None:
     """Devuelve el tipo de pago esperado para un tipo documental origen."""
     return {
+        "purchase_invoice": "pay",
         "purchase_credit_note": "receive",
         "purchase_debit_note": "pay",
+        "sales_invoice": "receive",
         "sales_credit_note": "pay",
         "sales_return": "pay",
         "sales_debit_note": "receive",
