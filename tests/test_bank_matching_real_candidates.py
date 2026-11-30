@@ -442,3 +442,42 @@ def test_reglas_fuera_de_alcance_no_habilitan_matching_automatico(entorno_contab
         assert resultado.reconciled is False
         assert resultado.reason == "no_active_rule"
         assert database.session.get(BankTransaction, transaction.id).is_reconciled is False
+
+
+def test_movimiento_parcialmente_conciliado_limita_el_candidato_al_saldo(entorno_contable_aislado):
+    """Un candidato no puede ofrecer más que el saldo bancario pendiente."""
+    app = entorno_contable_aislado.app
+    actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
+    with app.test_request_context("/"):
+        login_user(database.session.get(User, actor_id))
+        _, transaction, payment = _escenario()
+        reconciliation = Reconciliation(company="cacao", recon_date=date(2026, 5, 15), recon_type="bank")
+        database.session.add(reconciliation)
+        database.session.flush()
+        database.session.add(
+            ReconciliationItem(
+                reconciliation_id=reconciliation.id,
+                reference_type="payment_entry",
+                reference_id="documento-previo",
+                source_type="bank_transaction",
+                source_id=transaction.id,
+                target_type="payment_entry",
+                target_id="documento-previo",
+                amount=Decimal("60"),
+                allocated_amount=Decimal("60"),
+                status="reconciled",
+                currency="NIO",
+            )
+        )
+        database.session.commit()
+
+        candidates = find_bank_reconciliation_candidates(transaction.id, days_tolerance=0, amount_tolerance=Decimal("0"))
+
+        assert len(candidates) == 1
+        assert candidates[0].reference_id == payment.id
+        assert candidates[0].amount == Decimal("40")
+        assert candidates[0].status == "partial"
+
+        result = auto_reconcile_bank_transaction(transaction.id)
+        assert result.reconciled is False
+        assert result.reason == "no_unique_exact_match"
