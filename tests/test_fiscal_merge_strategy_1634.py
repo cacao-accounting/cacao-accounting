@@ -58,6 +58,8 @@ def _rule(
     tax_type: str = "tax",
     order: int = 10,
     categories: list[str] | None = None,
+    treatment: str = "separate_tax_account",
+    affects_inventory: bool = False,
 ) -> TaxRuleContext:
     """Regla fiscal de prueba con estrategia explícita."""
     return TaxRuleContext(
@@ -73,6 +75,8 @@ def _rule(
         order=order,
         company=company,
         allowed_item_categories=categories or [],
+        accounting_treatment=treatment,
+        affects_inventory=affects_inventory,
     )
 
 
@@ -377,3 +381,24 @@ def test_preview_aplica_la_misma_precedencia_que_el_motor() -> None:
         with application.app_context():
             database.session.remove()
             database.engine.dispose()
+
+
+def test_flag_de_inventario_capitaliza_aunque_el_tratamiento_sea_separado() -> None:
+    """El check Afecta inventario gobierna la línea fiscal y el total capitalizable."""
+    result = FiscalEngine().calculate(_context([_rule("INV-FLAG", affects_inventory=True, treatment="separate_tax_account")]))
+
+    line = next(line for line in result.tax_lines if line.source_rule_id == "INV-FLAG")
+    assert line.affects_inventory is True
+    assert result.capitalizable_tax_total == Decimal("15")
+    assert result.separate_tax_total == Decimal("0")
+
+
+def test_tratamiento_capitalizable_activa_inventario_sin_flag() -> None:
+    """El tratamiento contable sigue siendo fuente válida cuando el flag está apagado."""
+    result = FiscalEngine().calculate(
+        _context([_rule("INV-TREATMENT", affects_inventory=False, treatment="capitalizable_inventory_cost")])
+    )
+
+    line = next(line for line in result.tax_lines if line.source_rule_id == "INV-TREATMENT")
+    assert line.affects_inventory is True
+    assert result.capitalizable_tax_total == Decimal("15")

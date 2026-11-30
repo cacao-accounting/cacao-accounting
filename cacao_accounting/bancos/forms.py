@@ -62,6 +62,7 @@ class FormularioCajaChica(FlaskForm):
     currency = SelectField(_l("Moneda"), choices=[])
     custodian_id = SelectField(_l("Responsable"), choices=[], validators=[Optional()])
     float_amount = StringField(_l("Fondo autorizado"))
+    overdraft_limit = StringField(_l("Límite de sobregiro"))
     is_default = BooleanField(_l("Predeterminada"), default=False)
     is_active = BooleanField(_l("Activa"), default=True)
     notes = TextAreaField(_l("Notas"), validators=[Optional()])

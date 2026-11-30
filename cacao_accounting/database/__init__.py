@@ -3253,6 +3253,7 @@ class PettyCashAccount(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True, index=True
     )
     float_amount = database.Column(database.Numeric(20, 8), nullable=False, default=0)
+    overdraft_limit = database.Column(database.Numeric(20, 8), nullable=False, default=0)
     is_default = database.Column(database.Boolean(), default=False, nullable=False)
     is_active = database.Column(database.Boolean(), default=True, nullable=False)
     notes = database.Column(database.Text(), nullable=True)
@@ -3350,6 +3351,10 @@ class PettyCashExpense(database.Model, DocBase):  # type: ignore[name-defined]
         database.String(10), database.ForeignKey(_PROJECT_CODE_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     remarks = database.Column(database.Text(), nullable=True)
+    overdraft_reason = database.Column(database.Text(), nullable=True)
+    overdraft_authorized_by = database.Column(
+        database.String(26), database.ForeignKey(USER_ID, ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True
+    )
     # Comprobante contable generado por el Posting Engine.
     journal_id = database.Column(
         database.String(26),
@@ -6234,6 +6239,19 @@ class ApprovalRequest(database.Model, BaseTabla):  # type: ignore[name-defined]
     """Solicitud de aprobación para un documento transaccional."""
 
     __tablename__ = "approval_request"
+    __table_args__ = (
+        Index(
+            "uq_approval_pending_review",
+            "document_type",
+            "document_id",
+            "company_id",
+            unique=True,
+            sqlite_where=text("status = 'Pending Approval'"),
+            postgresql_where=text("status = 'Pending Approval'"),
+        ).ddl_if(
+            dialect=("sqlite", "postgresql")
+        ),  # type: ignore[arg-type]
+    )
 
     document_type = database.Column(database.String(50), nullable=False, index=True)
     document_id = database.Column(database.String(26), nullable=False, index=True)

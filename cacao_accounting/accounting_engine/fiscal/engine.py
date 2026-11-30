@@ -276,7 +276,7 @@ class FiscalEngine:
             amount=amount,
             recognition_event=rule.recognition_event,
             accounting_treatment=rule.accounting_treatment,
-            affects_inventory=affects_inventory_from_treatment(rule.accounting_treatment),
+            affects_inventory=bool(rule.affects_inventory) or affects_inventory_from_treatment(rule.accounting_treatment),
             affects_document_total=rule.affects_document_total,
             included_in_price=rule.included_in_price,
             source_rule_id=rule.rule_id,
@@ -308,11 +308,15 @@ class FiscalEngine:
             Decimal("0"),
         )
         capitalizable_total = sum(
-            (line_item.amount for line_item in tax_lines if line_item.accounting_treatment == "capitalizable_inventory_cost"),
+            (line_item.amount for line_item in tax_lines if line_item.affects_inventory),
             Decimal("0"),
         )
         separate_tax_total = sum(
-            (line_item.amount for line_item in tax_lines if line_item.accounting_treatment == "separate_tax_account"),
+            (
+                line_item.amount
+                for line_item in tax_lines
+                if line_item.accounting_treatment == "separate_tax_account" and not line_item.affects_inventory
+            ),
             Decimal("0"),
         )
         withholding_total = sum((line_item.amount for line_item in tax_lines if line_item.type == "withholding"), Decimal("0"))

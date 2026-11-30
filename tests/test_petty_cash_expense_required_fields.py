@@ -93,7 +93,7 @@ def caja_gasto_centro_costo():
         database.session.flush()
         modulo_caja = database.session.execute(database.select(Modules).filter_by(module="cash")).scalar_one()
         database.session.add(
-            RolesAccess(rol_id=rol_liquidador.id, module_id=modulo_caja.id, access=True, create=True, view=True)
+            RolesAccess(rol_id=rol_liquidador.id, module_id=modulo_caja.id, access=True, create=True, view=True, approve=True)
         )
         modulo_contable = database.session.execute(database.select(Modules).filter_by(module="accounting")).scalar_one()
         database.session.add(
@@ -169,6 +169,7 @@ def caja_gasto_centro_costo():
             name="Fondo Gasto Centro Costo",
             currency="NIO",
             float_amount=Decimal("1000"),
+            overdraft_limit=Decimal("1000000"),
             is_default=True,
             is_active=True,
         )
@@ -197,6 +198,7 @@ def _postear_gasto(client, ids, **reemplazos):
         "expense_account_code": "5.01.01.001",
         "amount": "25.00",
         "cost_center_code": "CC-GASTO",
+        "overdraft_reason": "Prueba de gasto",
     }
     for clave, valor in reemplazos.items():
         if valor is None:

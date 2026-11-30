@@ -281,6 +281,7 @@ def _to_context(rule: TaxRule) -> TaxRuleContext:
         country=rule.country,
         account_id=rule.account_id,
         company=rule.company,
+        affects_settlement=bool(rule.affects_settlement),
     )
 
 

@@ -141,6 +141,8 @@
     <div class="col-12">
       <label class="form-label" for="remarks">{{ _('Observaciones') }}</label>
       {{ form.remarks(class="form-control form-control-sm", id="remarks", rows=3) }}
+      <label class="form-label" for="overdraft_reason">{{ _('Justificación de sobregiro') }}</label>
+      <textarea class="form-control form-control-sm" id="overdraft_reason" name="overdraft_reason" rows="2" placeholder="{{ _('Requerida solo si el gasto excede el efectivo disponible') }}">{{ request.form.get('overdraft_reason', '') }}</textarea>
     </div>
   </form>
 </div>

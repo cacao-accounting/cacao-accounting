@@ -589,6 +589,7 @@ def create_petty_cash_account(
     currency: str | None,
     custodian_id: str | None,
     float_amount: Decimal = Decimal("0"),
+    overdraft_limit: Decimal = Decimal("0"),
     is_default: bool = False,
     is_active: bool = True,
     notes: str | None = None,
@@ -598,6 +599,8 @@ def create_petty_cash_account(
         raise ValueError(_("El nombre de la caja chica es obligatorio."))
     if float_amount is None or float_amount < 0:
         raise ValueError(_("El fondo autorizado debe ser un importe no negativo."))
+    if overdraft_limit is None or overdraft_limit < 0:
+        raise ValueError(_("El límite de sobregiro debe ser un importe no negativo."))
     account = _validate_petty_cash_account(company, account_id)
     assert account is not None
     currency = _validate_petty_cash_currency(company, currency, account)
@@ -619,6 +622,7 @@ def create_petty_cash_account(
         currency=currency,
         custodian_id=custodian_id,
         float_amount=float_amount,
+        overdraft_limit=overdraft_limit,
         is_default=is_default,
         is_active=is_active,
         notes=notes,
@@ -699,6 +703,7 @@ def update_petty_cash_account(
     currency: str | None = None,
     custodian_id: str | None = None,
     float_amount: Decimal | None = None,
+    overdraft_limit: Decimal | None = None,
     notes: str | None = None,
 ) -> PettyCashAccount:
     """Actualiza los campos editables de una caja chica."""
@@ -714,6 +719,8 @@ def update_petty_cash_account(
     normalized_name = _validate_petty_cash_name(petty_cash, name)
     if float_amount is not None and float_amount < 0:
         raise ValueError(_("El fondo autorizado debe ser un importe no negativo."))
+    if overdraft_limit is not None and overdraft_limit < 0:
+        raise ValueError(_("El límite de sobregiro debe ser un importe no negativo."))
 
     validated_currency = None
     if account is not None:
@@ -734,6 +741,8 @@ def update_petty_cash_account(
         petty_cash.account_id = account_id
     if float_amount is not None:
         petty_cash.float_amount = float_amount
+    if overdraft_limit is not None:
+        petty_cash.overdraft_limit = overdraft_limit
     if currency is not None:
         assert validated_currency is not None
         petty_cash.currency = validated_currency
@@ -1197,6 +1206,46 @@ def _validate_petty_cash_expense_precision(amount: Decimal, fund: PettyCashAccou
     coerce_decimal(amount, "amount", max_fractional_digits=decimals)
 
 
+def _petty_cash_available_cash(fund: PettyCashAccount, as_of_date: date, voucher: PettyCashVoucher | None) -> Decimal:
+    """Efectivo disponible del fondo a la fecha, incluyendo el vale que se liquida."""
+    ledger = petty_cash_ledger_balance(fund, as_of_date)
+    available = _petty_cash_ledger_balance_in_fund_currency(fund, ledger, as_of_date)
+    available -= petty_cash_open_vouchers_total(fund, as_of_date)
+    if voucher is not None:
+        available += Decimal(str(voucher.amount or 0))
+    return available
+
+
+def _validate_petty_cash_overdraft(
+    *,
+    fund: PettyCashAccount,
+    company: str,
+    amount: Decimal,
+    posted_date: date,
+    voucher: PettyCashVoucher | None,
+    overdraft_reason: str | None,
+    actor_id: str | None,
+) -> str | None:
+    """Autoriza un sobregiro dentro del límite configurado y devuelve al aprobador."""
+    available = _petty_cash_available_cash(fund, posted_date, voucher)
+    shortfall = amount - available
+    if shortfall <= 0:
+        return None
+    limit = Decimal(str(fund.overdraft_limit or 0))
+    if limit <= 0 or shortfall > limit:
+        raise ValueError(_("El gasto excede el efectivo disponible y el límite de sobregiro del fondo."))
+    reason = (overdraft_reason or "").strip()
+    if not reason:
+        raise ValueError(_("El sobregiro requiere una justificación."))
+    from cacao_accounting.approval_policy import authorized, is_admin
+    from cacao_accounting.database import User
+
+    actor = database.session.get(User, actor_id) if actor_id else None
+    if actor is None or not (authorized(actor, company, "cash", action="approve") or is_admin(actor)):
+        raise ValueError(_("El sobregiro requiere autorización de un usuario con permiso de aprobación de caja."))
+    return str(actor.id)
+
+
 def create_petty_cash_expense(
     *,
     company: str,
@@ -1214,6 +1263,7 @@ def create_petty_cash_expense(
     actor_id: str | None = None,
     naming_series_id: str | None = None,
     allow_inactive_fund: bool = False,
+    overdraft_reason: str | None = None,
 ) -> PettyCashExpense:
     """Crea y postea un gasto; solo el flujo de vale puede usar un fondo inactivo."""
     from cacao_accounting.approval_preflight import ensure_approval_flow_supported
@@ -1224,6 +1274,9 @@ def create_petty_cash_expense(
 
         posted_date = _date.today()
     fund = _validate_petty_cash_fund(petty_cash_id, company, allow_inactive=allow_inactive_fund and voucher_id is not None)
+    fund = database.session.execute(
+        database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
+    ).scalar_one()
     _validate_petty_cash_expense_precision(amount, fund)
     _validate_petty_cash_expense_request(
         company=company,
@@ -1235,6 +1288,15 @@ def create_petty_cash_expense(
         project_code=project_code,
     )
     voucher = _lock_and_validate_petty_cash_voucher(voucher_id, company, petty_cash_id, amount)
+    overdraft_authorized_by = _validate_petty_cash_overdraft(
+        fund=fund,
+        company=company,
+        amount=amount,
+        posted_date=posted_date,
+        voucher=voucher,
+        overdraft_reason=overdraft_reason,
+        actor_id=actor_id,
+    )
     # #1992: honrar la serie elegida en el formulario de gasto; rechazar una
     # serie ajena o inactiva sin consumir el contador default.
     if naming_series_id:
@@ -1272,6 +1334,8 @@ def create_petty_cash_expense(
             unit_code=unit_code or None,
             project_code=project_code or None,
             remarks=remarks or None,
+            overdraft_reason=(overdraft_reason or "").strip() or None,
+            overdraft_authorized_by=overdraft_authorized_by,
             posting_date=posted_date,
             transaction_currency=fund.currency or _company_currency(company),
             journal_id=str(journal.id),

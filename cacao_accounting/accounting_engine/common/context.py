@@ -65,6 +65,7 @@ class TaxRuleContext:
     country: Optional[str] = None
     account_id: Optional[str] = None
     company: Optional[str] = None
+    affects_settlement: bool = False
 
 
 @dataclass(frozen=True)
@@ -224,6 +225,7 @@ class SettlementLine:
     recognition_event: str
     accounting_treatment: str
     account_id: Optional[str] = None
+    affects_settlement: bool = False
 
 
 @dataclass(frozen=True)

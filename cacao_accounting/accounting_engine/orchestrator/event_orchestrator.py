@@ -47,7 +47,7 @@ class BusinessEventOrchestrator:
             capitalizable_lines = [
                 line_item
                 for line_item in fiscal_result.tax_lines
-                if line_item.accounting_treatment == "capitalizable_inventory_cost"
+                if line_item.affects_inventory
                 and (
                     not is_invoice
                     or (
@@ -69,7 +69,8 @@ class BusinessEventOrchestrator:
             withholding_rules = [
                 rule_item
                 for rule_item in context.tax_rules
-                if rule_item.tax_type == "withholding" and rule_item.recognition_event in recognition_events
+                if (rule_item.tax_type == "withholding" or rule_item.affects_settlement)
+                and rule_item.recognition_event in recognition_events
             ]
             settlement_amount = context.settlement_amount or Decimal("0")
             settlement_exchange_rate = context.references.get("settlement_exchange_rate", context.exchange_rate)
