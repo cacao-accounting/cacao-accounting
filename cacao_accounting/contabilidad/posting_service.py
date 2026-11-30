@@ -2463,17 +2463,18 @@ def _valuation_queue(
     item_code: str,
     warehouse: str,
     batch_id: str | None = None,
+    as_of_date: Any = None,
 ) -> list[list]:
-    """Reconstruye la cola de capas disponibles ``[layer_id, qty, rate]``."""
-    layers = (
-        database.session.execute(
-            select(StockValuationLayer)
-            .filter_by(company=company, item_code=item_code, warehouse=warehouse)
-            .order_by(StockValuationLayer.posting_date, StockValuationLayer.id)
-        )
-        .scalars()
-        .all()
-    )
+    """Reconstruye la cola de capas disponibles ``[layer_id, qty, rate]``.
+
+    Cuando se indica ``as_of_date`` excluye capas posteriores: una salida no
+    puede valorarse con una recepción que todavía no existía a su fecha, pues
+    ocultaría una falta histórica de existencias (#1214).
+    """
+    query = select(StockValuationLayer).filter_by(company=company, item_code=item_code, warehouse=warehouse)
+    if as_of_date is not None:
+        query = query.where(StockValuationLayer.posting_date <= as_of_date)
+    layers = database.session.execute(query.order_by(StockValuationLayer.posting_date, StockValuationLayer.id)).scalars().all()
     if batch_id:
         layers = _filter_batch_valuation_layers(layers, company, item_code, warehouse, batch_id)
     scheduled = _schedule_valuation_layers(layers)
@@ -2606,6 +2607,7 @@ def _consume_stock_valuation_layers(
     warehouse: str,
     quantity: Decimal,
     batch_id: str | None = None,
+    as_of_date: Any = None,
 ) -> tuple[Decimal, Decimal, str | None, list[dict[str, Any]]]:
     """Consume capas y retorna ``(costo, tasa, capa_origen_predominante, composicion_capas)``."""
     if quantity <= 0:
@@ -2617,7 +2619,7 @@ def _consume_stock_valuation_layers(
     # through the later `_upsert_stock_bin` in the same transaction, so two
     # outgoing postings cannot price the same moving-average/FIFO snapshot.
     locked_bin = _stock_bin_for(company, item_code, warehouse, lock=True)
-    available = _valuation_queue(company, item_code, warehouse, batch_id=batch_id)
+    available = _valuation_queue(company, item_code, warehouse, batch_id=batch_id, as_of_date=as_of_date)
     total_available: Decimal = sum((entry[1] for entry in available), Decimal("0"))
     if total_available < quantity:
         raise PostingError(
@@ -2655,9 +2657,10 @@ def _consume_available_layers_for_negative_stock(
     total_qty: Decimal,
     fallback_rate: Decimal,
     batch_id: str | None = None,
+    as_of_date: Any = None,
 ) -> Decimal:
     """Consume las capas disponibles para stock negativo, retorna la tasa promedio."""
-    available = _valuation_queue(company, item_code, warehouse, batch_id=batch_id)
+    available = _valuation_queue(company, item_code, warehouse, batch_id=batch_id, as_of_date=as_of_date)
     total_available = sum((entry[1] for entry in available), Decimal("0"))
     if total_available > 0:
         _, avg_rate, _source_layer, _consumed = _consume_stock_valuation_layers(
@@ -2666,6 +2669,7 @@ def _consume_available_layers_for_negative_stock(
             warehouse=warehouse,
             quantity=total_available,
             batch_id=batch_id,
+            as_of_date=as_of_date,
         )
         return avg_rate
     return fallback_rate
@@ -3150,6 +3154,7 @@ def _create_stock_movement(
                 warehouse=warehouse,
                 quantity=abs(qty_change),
                 batch_id=getattr(line, "batch_id", None),
+                as_of_date=getattr(document, "posting_date", None),
             )
             source_layer_id = consumed_source_layer
             valuation_rate = cost_rate
@@ -3166,6 +3171,7 @@ def _create_stock_movement(
                 total_qty=abs(qty_change),
                 fallback_rate=_line_rate(line),
                 batch_id=getattr(line, "batch_id", None),
+                as_of_date=getattr(document, "posting_date", None),
             )
             cost_amount = cost_rate * abs(qty_change)
             line._inventory_cost_amount = cost_amount
@@ -3478,6 +3484,7 @@ def _consume_reconciliation_stock(document, line, warehouse, qty_change, target_
             warehouse=warehouse,
             quantity=abs(qty_change),
             batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
         )
         line._inventory_source_layer_id = source_layer_id
         line._consumed_layers = consumed_layers
@@ -3491,6 +3498,7 @@ def _consume_reconciliation_stock(document, line, warehouse, qty_change, target_
             total_qty=abs(qty_change),
             fallback_rate=target_value / counted_qty if counted_qty > 0 else Decimal("0"),
             batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
         )
         cost_amount = rate * abs(qty_change)
         # Sin capas valoradas ni tasa objetivo, el respaldo cero descontaría
@@ -3648,6 +3656,7 @@ def _consume_outflow_stock_valuation(
             warehouse=source_warehouse,
             quantity=qty,
             batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
         )
     except PostingError:
         if not item.allow_negative_stock:
@@ -3659,6 +3668,7 @@ def _consume_outflow_stock_valuation(
             total_qty=qty,
             fallback_rate=fallback_rate,
             batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
         )
         cost_amount = cost_rate * qty
         # Sin capas ni tasa de respaldo, descontar unidades a costo cero dejaría
@@ -4281,6 +4291,7 @@ def _outgoing_stock_values(
             warehouse=warehouse,
             quantity=abs(qty_change),
             batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
         )
     except PostingError:
         if not item.allow_negative_stock:
@@ -4292,6 +4303,7 @@ def _outgoing_stock_values(
             total_qty=abs(qty_change),
             fallback_rate=_line_rate_generic(line),
             batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
         )
         cost_amount = cost_rate * abs(qty_change)
         source_layer_id = None
