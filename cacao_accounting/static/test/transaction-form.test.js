@@ -173,6 +173,23 @@ describe('transaction-form', function () {
     assert.strictEqual(component.submitError, '');
   });
 
+  it('sends the purchase transaction currency to the fiscal preview', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      initialHeader: { company: 'cacao', transaction_currency: 'USD' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+
+    assert.strictEqual(component.buildFiscalPayload().currency, 'USD');
+
+    component.header.transaction_currency = 'EUR';
+
+    assert.strictEqual(component.buildFiscalPayload().currency, 'EUR');
+  });
+
   it('preserves a manually entered amount for value-only inventory adjustments', function () {
     const create = loadTransactionForm();
     const component = create({
