@@ -59,6 +59,22 @@ def test_regla_sin_affects_settlement_no_reduce_el_efectivo():
     assert rule.affects_settlement is False
 
 
+def test_componente_de_liquidacion_parcial_separa_efectivo_y_deduccion():
+    """En un pago parcial el componente reduce el saldo y el efectivo se calcula aparte."""
+    result = SettlementEngine().calculate(
+        document_total=Decimal("1000"),
+        open_balance=Decimal("1000"),
+        settlement_amount=Decimal("400"),
+        withholding_rules=[_rule_context(affects_settlement=True, tax_type="tax")],
+    )
+
+    assert result.errors == []
+    assert result.withholding_amount == Decimal("40")
+    assert result.cash_amount == Decimal("360")
+    assert result.remaining_balance == Decimal("600")
+    assert result.settlement_lines[0].amount == Decimal("40")
+
+
 def test_to_context_propaga_affects_settlement(entorno_contable):
     """La regla persistida conserva el flag al convertirse en contexto."""
     with entorno_contable.app.app_context():
