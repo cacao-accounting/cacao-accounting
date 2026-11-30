@@ -89,7 +89,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#444](https://github.com/cacao-accounting/cacao-accounting/issues/444) | INV-ALPHA-01 [HIGH] — Anular una salida serializada no restaura el estado del serial | fix-proposed |
 | [#546](https://github.com/cacao-accounting/cacao-accounting/issues/546) | [AUDIT][R2R][Multimoneda] Las tasas de cambio históricas pueden editarse después de ser usadas | fix-proposed |
 | [#1091](https://github.com/cacao-accounting/cacao-accounting/issues/1091) | Reconstruir vales y gastos pendientes al corte histórico | fix-proposed |
-| [#1105](https://github.com/cacao-accounting/cacao-accounting/issues/1105) | Define contabilización de recepciones sin cuenta puente | needs-work |
+| [#1105](https://github.com/cacao-accounting/cacao-accounting/issues/1105) | Define contabilización de recepciones sin cuenta puente | fix-proposed |
 | [#1118](https://github.com/cacao-accounting/cacao-accounting/issues/1118) | fix: excluye traslados sin contabilizar del reporte | needs-work |
 | [#1124](https://github.com/cacao-accounting/cacao-accounting/issues/1124) | fix: conserva facturas en reportes históricos | needs-work |
 | [#1132](https://github.com/cacao-accounting/cacao-accounting/issues/1132) | fix: define saldo acumulado en detalle del mayor | needs-work |
