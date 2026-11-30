@@ -6,7 +6,7 @@
 
 **Rama de trabajo:** `estabilizacion`, con seguimiento de la rama remota `origin/estabilizacion`.
 
-**Corte de estado:** 2026-11-29. Verificacion en GitHub; PR abierto: #1660. El plan referencia **182 issues abiertos unicos**; se retiraron **79 referencias a issues cerrados** desde el corte anterior. Flujo: 10 `fix-proposed`, 150 `needs-work`, 22 `sin flujo`, 0 `needs-review`.
+**Corte de estado:** 2026-11-29. Verificacion en GitHub; PR abierto: #1660. El plan referencia **182 issues abiertos unicos**; se retiraron **79 referencias a issues cerrados** desde el corte anterior. Flujo: 11 `fix-proposed`, 149 `needs-work`, 22 `sin flujo`, 0 `needs-review`.
 
 **Estado de commits al corte:** `HEAD` local `7c068c6b`; `origin/estabilizacion` `63753d83`. Los hashes historicos citados en los issues deben verificarse contra la rama antes de considerarse integrados.
 
@@ -88,7 +88,7 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 |---|---|---|
 | [#444](https://github.com/cacao-accounting/cacao-accounting/issues/444) | INV-ALPHA-01 [HIGH] — Anular una salida serializada no restaura el estado del serial | fix-proposed |
 | [#546](https://github.com/cacao-accounting/cacao-accounting/issues/546) | [AUDIT][R2R][Multimoneda] Las tasas de cambio históricas pueden editarse después de ser usadas | fix-proposed |
-| [#1091](https://github.com/cacao-accounting/cacao-accounting/issues/1091) | Reconstruir vales y gastos pendientes al corte histórico | needs-work |
+| [#1091](https://github.com/cacao-accounting/cacao-accounting/issues/1091) | Reconstruir vales y gastos pendientes al corte histórico | fix-proposed |
 | [#1105](https://github.com/cacao-accounting/cacao-accounting/issues/1105) | Define contabilización de recepciones sin cuenta puente | needs-work |
 | [#1118](https://github.com/cacao-accounting/cacao-accounting/issues/1118) | fix: excluye traslados sin contabilizar del reporte | needs-work |
 | [#1124](https://github.com/cacao-accounting/cacao-accounting/issues/1124) | fix: conserva facturas en reportes históricos | needs-work |
