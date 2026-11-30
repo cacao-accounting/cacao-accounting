@@ -700,6 +700,20 @@ def _inventory_editable_companies() -> set[str] | None:
     return set(str(company) for company in permissions.obtener_companias_autorizadas())
 
 
+def _uom_conversions_changed(item_code: str, rows: list[ItemUOMRow], default_uom: str) -> bool:
+    """Detecta cambios en el mapa de conversiones de un artículo usado."""
+    current = {
+        (conversion.from_uom, conversion.to_uom): Decimal(str(conversion.conversion_factor))
+        for conversion in database.session.execute(select(ItemUOMConversion).filter_by(item_code=item_code)).scalars()
+    }
+    proposed = {
+        (row.uom_code, default_uom): Decimal(str(row.conversion_factor))
+        for row in rows
+        if row.uom_code and row.uom_code != default_uom
+    }
+    return current != proposed
+
+
 def update_item_with_uoms(
     item_code: str,
     params: ItemParams,
@@ -726,6 +740,8 @@ def update_item_with_uoms(
     _validate_item_dimensions(params)
     if _item_has_records(item_code) and _controles_de_inventario_cambiaron(item, resolved_stock_flag, params):
         raise InventoryServiceError(_("No se pueden cambiar los controles de inventario después de usar el item."))
+    if _item_has_records(item_code) and _uom_conversions_changed(item_code, resolved_uom_rows, params.default_uom):
+        raise InventoryServiceError(_("No se pueden cambiar las conversiones de UOM si el item tiene documentos históricos."))
     validate_item_account_rows(
         resolved_item_type,
         resolved_stock_flag,
