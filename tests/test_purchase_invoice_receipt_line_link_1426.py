@@ -42,7 +42,7 @@ from cacao_accounting.database import (
 
 pytestmark = pytest.mark.database
 
-BODEGA = "BOD01"
+BODEGA_PREFIX = "BOD"
 
 
 @pytest.fixture(name="repeated_item_scenario")
@@ -67,6 +67,7 @@ def repeated_item_scenario_fixture(tmp_path: Path):
     )
     sufijo = uuid4().hex[:6].upper()
     item_code = f"ITEM-{sufijo}"
+    bodega = f"{BODEGA_PREFIX}-{sufijo}"
     with app.app_context():
         database.create_all()
         if database.session.execute(select(Currency).filter_by(code="NIO")).scalar_one_or_none() is None:
@@ -90,7 +91,7 @@ def repeated_item_scenario_fixture(tmp_path: Path):
         database.session.add(Item(code=item_code, name="Artículo", item_type="goods", is_stock_item=True, default_uom="EA"))
         database.session.flush()
         database.session.add(
-            Warehouse(code=BODEGA, name="Bodega principal", company=f"AL-{sufijo}", is_group=False, is_active=True)
+            Warehouse(code=bodega, name="Bodega principal", company=f"AL-{sufijo}", is_group=False, is_active=True)
         )
         database.session.flush()
         proveedor = Party(code=f"SUP-{sufijo}", name="Proveedor", is_supplier=True, is_active=True)
@@ -132,7 +133,7 @@ def repeated_item_scenario_fixture(tmp_path: Path):
                 uom="EA",
                 rate=tarifa,
                 amount=Decimal("5") * tarifa,
-                warehouse=BODEGA,
+                warehouse=bodega,
             )
             database.session.add(linea)
             lineas_recepcion.append(linea)
