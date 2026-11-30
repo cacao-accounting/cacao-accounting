@@ -1039,33 +1039,41 @@ def check_hierarchy_cycle(node_class, node_id, proposed_parent_id, *, entity: st
 
 
 def update_hierarchy_attributes(node) -> None:
-    """Calcula y actualiza recursivamente nivel y path (RN-004).
+    """Calcula y actualiza nivel y path de forma iterativa (RN-004).
 
     Los hijos se releen con ``FOR UPDATE`` después de cada flush para no
     reutilizar una colección ``children`` cacheada antes del commit rival
-    (#2188). Los motores que ignoran el lock mantienen la lectura actual.
+    (#2188). El recorrido usa una pila explícita para tolerar jerarquías
+    profundas sin agotar la pila de Python (#1578). Los motores que ignoran
+    el lock mantienen la lectura actual.
     """
-    if not node.parent_id:
-        node.level = 0
-        node.path = node.name
-    else:
-        parent = node.parent
-        if parent:
-            node.level = parent.level + 1
-            node.path = f"{parent.path} / {node.name}"
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if not current.parent_id:
+            current.level = 0
+            current.path = current.name
         else:
-            node.level = 0
-            node.path = node.name
-    database.session.flush()
-    children = database.session.execute(
-        database.select(type(node))
-        .where(type(node).parent_id == node.id)
-        .order_by(type(node).id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).scalars()
-    for child in children:
-        update_hierarchy_attributes(child)
+            parent = current.parent
+            if parent:
+                current.level = parent.level + 1
+                current.path = f"{parent.path} / {current.name}"
+            else:
+                current.level = 0
+                current.path = current.name
+        database.session.flush()
+        children = (
+            database.session.execute(
+                database.select(type(current))
+                .where(type(current).parent_id == current.id)
+                .order_by(type(current).id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            .scalars()
+            .all()
+        )
+        pending.extend(reversed(children))
 
 
 def get_descendant_ids(node_class, node_id, *, for_update: bool = False) -> list[str]:
