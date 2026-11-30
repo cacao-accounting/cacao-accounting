@@ -95,6 +95,43 @@ describe('pago destino limpia referencias al cambiar el tercero', function () {
     assert.ok(references.includes('INV-B'), `INV-B vigente debe conservarse: ${references}`);
   });
 
+  it('invalida tasas de referencia al cambiar la moneda de la cuenta', function () {
+    const create = loadPaymentEntryForm();
+    const component = create({ initial: { payment_type: 'pay', party_type: 'supplier', company: 'cacao' } });
+    component.fetchTaxPreview = () => {};
+    component.header.currency = 'NIO';
+    component.lines = [
+      {
+        currency: 'USD',
+        allocated_amount: '100',
+        outstanding_amount: '100',
+        payment_exchange_rate: '36.5',
+        payment_amount: '3650',
+      },
+    ];
+
+    component.applyBankAccount({ value: 'BANK-EUR', currency: 'EUR' });
+
+    assert.strictEqual(component.header.currency, 'EUR');
+    assert.strictEqual(component.lines[0].payment_exchange_rate, '0');
+    assert.strictEqual(component.lines[0].payment_amount, '0');
+
+    component.header.currency = 'NIO';
+    component.lines = [
+      {
+        currency: 'EUR',
+        allocated_amount: '100',
+        outstanding_amount: '100',
+        payment_exchange_rate: '40',
+        payment_amount: '4000',
+      },
+    ];
+    component.applyBankAccount({ value: 'BANK-EUR', currency: 'EUR' });
+
+    assert.strictEqual(component.lines[0].payment_exchange_rate, '1');
+    assert.strictEqual(component.lines[0].payment_amount, '100');
+  });
+
   it('conserva las lineas iniciales cuando el tercero no cambia', function () {
     const create = loadPaymentEntryForm();
     const component = create({
