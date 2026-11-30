@@ -191,6 +191,11 @@ class FiscalEngine:
 
         # Basic goods total
         goods_total = sum((item.net_amount for item in context.items), Decimal("0"))
+        try:
+            sequential_included = self._sequential_included_amounts(sorted_rules, goods_total)
+            template_net_bases = self._template_net_document_bases(sorted_rules, goods_total)
+        except ValueError as exc:
+            return FiscalResult(errors=[str(exc)])
 
         # Concept amounts for cascading
         concept_amounts: Dict[str, Decimal] = {"goods": goods_total}
@@ -201,11 +206,16 @@ class FiscalEngine:
         for rule in sorted_rules:
             try:
                 rule_goods_total = _restricted_goods_total(rule, context.items, goods_total)
-                base_amount = self._calculate_base(rule, concept_amounts, rule_goods_total)
+                base_amount = self._calculate_base(
+                    rule,
+                    concept_amounts,
+                    rule_goods_total,
+                    template_net_bases=template_net_bases,
+                )
                 if rule.included_in_price:
                     base_key = self._included_base_key(rule)
                     base_amount = included_bases.setdefault(base_key, base_amount)
-                amount = self._calculate_amount(rule, base_amount, sorted_rules)
+                amount = self._calculate_amount(rule, base_amount, sorted_rules, sequential_included)
 
                 # Use rounding manager
                 amount = rounding_manager.round(amount, context_key="fiscal")
@@ -377,9 +387,56 @@ class FiscalEngine:
             for rule in rules
         }
 
-    def _calculate_base(self, rule: TaxRuleContext, concept_amounts: Dict[str, Decimal], goods_total: Decimal) -> Decimal:
+    def _template_net_document_bases(
+        self, rules: list[TaxRuleContext], displayed_total: Decimal
+    ) -> dict[tuple[Any, ...], Decimal]:
+        """Calcula la base neta de grupos inclusivos net_document/net_line.
+
+        La base neta se prepara antes de recorrer reglas para que un cargo
+        aditivo use el mismo neto aunque la fila inclusiva aparezca después.
+        """
+        groups: dict[tuple[Any, ...], list[TaxRuleContext]] = {}
+        for rule in rules:
+            if (
+                rule.included_in_price
+                and rule.base_mode == "goods"
+                and rule.template_calculation_base in {"net_document", "net_line"}
+            ):
+                groups.setdefault(self._included_base_key(rule), []).append(rule)
+        bases: dict[tuple[Any, ...], Decimal] = {}
+        for key, group in groups.items():
+            rates = sum(
+                (candidate.rate for candidate in group if candidate.calculation_method == "percentage"),
+                Decimal("0"),
+            )
+            fixed = sum(
+                (candidate.amount for candidate in group if candidate.calculation_method in {"fixed", "manual"}),
+                Decimal("0"),
+            )
+            net = (displayed_total - fixed) / (Decimal("1") + rates / Decimal("100"))
+            if not net.is_finite() or net < 0:
+                raise ValueError(_("La tasa inclusiva configurada produce una base nula o negativa."))
+            bases[key] = net
+        return bases
+
+    def _calculate_base(
+        self,
+        rule: TaxRuleContext,
+        concept_amounts: Dict[str, Decimal],
+        goods_total: Decimal,
+        *,
+        template_net_bases: Optional[dict[tuple[Any, ...], Decimal]] = None,
+    ) -> Decimal:
         if rule.allowed_item_categories:
             return goods_total
+        if (
+            not rule.included_in_price
+            and rule.template_calculation_base in {"net_document", "net_line"}
+            and template_net_bases
+        ):
+            net_base = template_net_bases.get(self._included_base_key(rule))
+            if net_base is not None:
+                return net_base
         if rule.base_mode == "goods":
             return concept_amounts.get("goods", goods_total)
         if rule.base_mode == "accumulated":
@@ -401,9 +458,43 @@ class FiscalEngine:
             tuple(rule.allowed_item_categories),
         )
 
+    def _sequential_included_amounts(self, rules: list[TaxRuleContext], displayed_total: Decimal) -> dict[str, Decimal]:
+        """Descompone impuestos inclusivos de base ``previous_total`` en orden inverso.
+
+        Reproduce la semántica de las plantillas heredadas sin un calculador
+        paralelo: el total mostrado se reduce de atrás hacia adelante y el
+        importe de cada fila queda asociado a su ``rule_id``.
+        """
+        included = [rule for rule in rules if rule.included_in_price and rule.template_calculation_base == "previous_total"]
+        remaining = displayed_total
+        amounts: dict[str, Decimal] = {}
+        for rule in reversed(included):
+            if rule.calculation_method in {"fixed", "manual"}:
+                amount = rule.amount
+                remaining -= amount
+            elif rule.calculation_method == "percentage":
+                factor = Decimal("1") + rule.rate / Decimal("100")
+                if factor <= 0:
+                    raise ValueError(_("La tasa inclusiva configurada produce una base nula o negativa."))
+                previous_total = remaining / factor
+                amount = previous_total * rule.rate / Decimal("100")
+                remaining = previous_total
+            else:
+                raise ValueError(
+                    _("El método de cálculo fiscal no está soportado: %(method)s.") % {"method": rule.calculation_method}
+                )
+            amounts[rule.rule_id] = amount.quantize(Decimal("0.0001"))
+        return amounts
+
     def _calculate_amount(
-        self, rule: TaxRuleContext, base_amount: Decimal, all_rules: Optional[list[TaxRuleContext]] = None
+        self,
+        rule: TaxRuleContext,
+        base_amount: Decimal,
+        all_rules: Optional[list[TaxRuleContext]] = None,
+        sequential_included: Optional[dict[str, Decimal]] = None,
     ) -> Decimal:
+        if sequential_included and rule.rule_id in sequential_included:
+            return sequential_included[rule.rule_id]
         if rule.calculation_method == "percentage":
             if rule.included_in_price:
                 # Tax Decomposition for multiple included taxes
