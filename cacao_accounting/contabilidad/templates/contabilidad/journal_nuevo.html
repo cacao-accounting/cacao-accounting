@@ -492,6 +492,7 @@
       },
 
       openImportModal: function () {
+        this._invalidateImportValidation();
         this.importModal.importFileRequestId = (this.importModal.importFileRequestId || 0) + 1;
         this.importModal.schema = null;
         this.importModal.pastedText = '';
