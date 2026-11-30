@@ -668,6 +668,29 @@ def _validate_petty_cash_name(petty_cash: PettyCashAccount, name: str | None) ->
     return normalized_name
 
 
+def _petty_cash_has_ledger_history(petty_cash: PettyCashAccount) -> bool:
+    """Indica si el fondo ya tiene movimientos que dependen de su cuenta GL."""
+    if petty_cash_ledger_balance(petty_cash) != 0:
+        return True
+    for model in (PettyCashExpense, PettyCashVoucher, PettyCashReplenishment):
+        exists = database.session.execute(
+            database.select(model.id).where(model.petty_cash_id == petty_cash.id).limit(1)
+        ).scalar_one_or_none()
+        if exists is not None:
+            return True
+    return False
+
+
+def _ensure_petty_cash_account_change_is_safe(petty_cash: PettyCashAccount, account_id: str | None) -> None:
+    """Impide mover un fondo con historial a otra cuenta contable."""
+    if not account_id or account_id == petty_cash.account_id:
+        return
+    if _petty_cash_has_ledger_history(petty_cash):
+        raise ValueError(
+            _("No se puede cambiar la cuenta de una caja chica con movimientos registrados; cree un nuevo fondo.")
+        )
+
+
 def update_petty_cash_account(
     petty_cash: PettyCashAccount,
     *,
@@ -679,6 +702,7 @@ def update_petty_cash_account(
     notes: str | None = None,
 ) -> PettyCashAccount:
     """Actualiza los campos editables de una caja chica."""
+    _ensure_petty_cash_account_change_is_safe(petty_cash, account_id)
     account = (
         _validate_petty_cash_account(petty_cash.company, account_id)
         if account_id
