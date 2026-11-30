@@ -309,6 +309,9 @@ def create_default_fiscal_year(
     from datetime import date as _date
     from cacao_accounting.database import FiscalYear
 
+    if (year_start_date is None) != (year_end_date is None):
+        raise ValueError(_("Debe indicar la fecha de inicio y la fecha de fin del año fiscal, o ninguna de las dos."))
+
     if year_start_date is not None and year_end_date is not None:
         start = year_start_date
         end = year_end_date
