@@ -1110,11 +1110,17 @@ def _stock_entry_has_pending_cancellation(entry_id: str) -> bool:
 
     return (
         database.session.execute(
-            database.select(ApprovalRequest.id).where(
+            database.select(ApprovalRequest.id)
+            .where(
                 ApprovalRequest.document_type == "cancel_stock_entry",
                 ApprovalRequest.document_id == entry_id,
                 ApprovalRequest.status.startswith("Pending"),
             )
+            # MySQL REPEATABLE READ: una lectura normal posterior al lock puede
+            # conservar la instantánea anterior. La lectura bloqueante refresca
+            # el estado terminal confirmado por la transacción rival (#1897/#2429).
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         is not None
     )

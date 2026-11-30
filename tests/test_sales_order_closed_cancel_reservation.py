@@ -102,13 +102,23 @@ def _seed_two_orders(app):
         return so_a.id, so_b.id
 
 
+def _race_database_uri(tmp_path: Path) -> str:
+    """Usa el motor de la matriz cuando está habilitado; SQLite aislado en local."""
+    configured = str(configuracion.get("SQLALCHEMY_DATABASE_URI", ""))
+    if os.environ.get("CHECK_DATABASE", "").strip().lower() in {"1", "true", "yes", "on"} and not configured.startswith(
+        "sqlite:"
+    ):
+        return configured
+    return f"sqlite:///{tmp_path / 'reservation-race.sqlite'}"
+
+
 @pytest.fixture
 def reservation_race_app(tmp_path: Path, request):
-    """App Desktop con SQLite de archivo para competir con sesiones reales."""
+    """App Desktop con el motor de prueba para competir con sesiones reales."""
     app = create_app(
         {
             **configuracion,
-            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'reservation-race.sqlite'}",
+            "SQLALCHEMY_DATABASE_URI": _race_database_uri(tmp_path),
             "SQLALCHEMY_TRACK_MODIFICATIONS": False,
             "WTF_CSRF_ENABLED": False,
             "TESTING": True,
@@ -238,6 +248,7 @@ def test_late_cancellation_approval_after_close_does_not_consume_other_reservati
             assert "cambi" in str(snapshot_error).lower() or "snapshot" in str(snapshot_error).lower()
 
 
+@pytest.mark.database
 @pytest.mark.parametrize("winner", ["close", "cancel"])
 def test_close_and_cancel_order_serialize_state(reservation_race_app, monkeypatch, winner):
     """Cierre y cancelación releen la orden bajo el mismo lock antes de reservar."""

@@ -10,9 +10,12 @@ número menor. El contador no puede retroceder.
 
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 from uuid import uuid4
+
+import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -26,9 +29,16 @@ from cacao_accounting.database import (
 from cacao_accounting.document_identifiers import _register_external_number
 
 
+@pytest.mark.database
 def test_last_used_no_retrocede_con_commit_invertido(tmp_path):
     """El contador conserva el mayor número aunque la transacción tardía sea menor."""
-    uri = f"sqlite:///{tmp_path / 'external-counter-2371.sqlite'}"
+    configured = str(configuracion.get("SQLALCHEMY_DATABASE_URI", ""))
+    if os.environ.get("CHECK_DATABASE", "").strip().lower() in {"1", "true", "yes", "on"} and not configured.startswith(
+        "sqlite:"
+    ):
+        uri = configured
+    else:
+        uri = f"sqlite:///{tmp_path / 'external-counter-2371.sqlite'}"
     settings = {
         **configuracion,
         "SQLALCHEMY_DATABASE_URI": uri,
@@ -38,21 +48,24 @@ def test_last_used_no_retrocede_con_commit_invertido(tmp_path):
         "TESTING": True,
     }
     app = create_app(settings)
+    suffix = uuid4().hex[:6].upper()
+    company = f"C{suffix}"
+    currency = f"N{suffix}"
     with app.app_context():
         database.create_all()
-        database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
+        database.session.add(Currency(code=currency, name="Moneda 2371", decimals=2, active=True, default=False))
         database.session.add(
             Entity(
-                code="cacao",
-                name="Cacao",
-                company_name="Cacao SA",
-                tax_id=f"J-{uuid4().hex[:6]}",
-                currency="NIO",
+                code=company,
+                name=f"Compañía {suffix}",
+                company_name=f"Compañía {suffix} SA",
+                tax_id=f"J-{suffix}",
+                currency=currency,
                 enabled=True,
             )
         )
         database.session.flush()
-        counter = ExternalCounter(company="cacao", name="Facturas", prefix="INV-", last_used=10, is_active=True)
+        counter = ExternalCounter(company=company, name="Facturas", prefix="INV-", last_used=10, is_active=True)
         database.session.add(counter)
         database.session.commit()
         counter_id = counter.id

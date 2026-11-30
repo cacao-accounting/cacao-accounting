@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
@@ -49,13 +50,23 @@ def _cliente(app):
     return client
 
 
+def _race_database_uri(tmp_path: Path) -> str:
+    """Usa el motor de la matriz cuando está habilitado; SQLite aislado en local."""
+    configured = str(configuracion.get("SQLALCHEMY_DATABASE_URI", ""))
+    if os.environ.get("CHECK_DATABASE", "").strip().lower() in {"1", "true", "yes", "on"} and not configured.startswith(
+        "sqlite:"
+    ):
+        return configured
+    return f"sqlite:///{tmp_path / 'approval-edit.sqlite'}"
+
+
 @pytest.fixture
 def approval_edit_app(tmp_path: Path, request):
-    """App Cloud con SQLite de archivo para competir con sesiones reales."""
+    """App Cloud con el motor de prueba para competir con sesiones reales."""
     app = create_app(
         {
             **configuracion,
-            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'approval-edit.sqlite'}",
+            "SQLALCHEMY_DATABASE_URI": _race_database_uri(tmp_path),
             "SQLALCHEMY_TRACK_MODIFICATIONS": False,
             "WTF_CSRF_ENABLED": False,
             "TESTING": True,
@@ -77,7 +88,13 @@ def _seed_approval_document(app, model, doctype: str) -> tuple[str, str, int]:
     """Crea un borrador y la regla de aprobación real para su doctype."""
     with app.app_context():
         admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
-        database.session.add(CacaoConfig(key="approval_engine_enabled_cacao", value="true"))
+        config = database.session.execute(
+            select(CacaoConfig).filter_by(key="approval_engine_enabled_cacao")
+        ).scalar_one_or_none()
+        if config is None:
+            database.session.add(CacaoConfig(key="approval_engine_enabled_cacao", value="true"))
+        else:
+            config.value = "true"
         database.session.add(
             ApprovalMatrix(
                 company_id="cacao",
@@ -154,6 +171,7 @@ def test_edicion_pendiente_devuelve_409_sin_mutar(entorno_contable_aislado, mode
         assert persisted.docstatus == 0
 
 
+@pytest.mark.database
 @pytest.mark.parametrize("model,doctype,path", CASOS)
 @pytest.mark.parametrize("order", ["edit_first", "approval_first"])
 def test_edicion_y_aprobacion_concurrentes_serializan(approval_edit_app, monkeypatch, model, doctype, path, order):
@@ -250,7 +268,13 @@ def test_edicion_y_aprobacion_concurrentes_serializan(approval_edit_app, monkeyp
         assert second_result == 409
 
     with app.app_context():
+        # La verificación final debe abrir una lectura nueva; MySQL REPEATABLE
+        # READ conserva la instantánea de la sesión de verificación anterior.
+        database.session.rollback()
+        database.session.expire_all()
         document = database.session.get(model, document_id)
+        assert document is not None
+        database.session.refresh(document)
         requests = (
             database.session.execute(select(ApprovalRequest).filter_by(document_type=doctype, document_id=document_id))
             .scalars()

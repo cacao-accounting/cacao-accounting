@@ -443,7 +443,16 @@ class ApprovalEngine:
 
             spec = get_document_type(doctype)
             parent_field = spec.parent_field
-            rows = database.session.execute(select(spec.item_model).filter_by(**{parent_field: document.id})).scalars().all()
+            rows = (
+                database.session.execute(
+                    select(spec.item_model)
+                    .filter_by(**{parent_field: document.id})
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                .scalars()
+                .all()
+            )
             for row in sorted(rows, key=lambda value: str(getattr(value, "id", ""))):
                 row_table = getattr(row, "__table__", None)
                 if row_table is None:
@@ -632,11 +641,16 @@ class ApprovalEngine:
         doctype = ApprovalEngine._resolve_doctype(document)
         ApprovalEngine._lock_document(document)
         pending = database.session.execute(
-            select(ApprovalRequest.id).where(
+            select(ApprovalRequest.id)
+            .where(
                 ApprovalRequest.document_id == document.id,
                 ApprovalRequest.document_type.in_({doctype, f"cancel_{doctype}"}),
                 ApprovalRequest.status.in_({PENDING_APPROVAL_STATUS, PENDING_CANCELLATION_STATUS}),
             )
+            # MySQL REPEATABLE READ: la lectura corriente posterior al lock
+            # debe ver la solicitud confirmada por la transacción rival.
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if pending:
             raise ValueError(_("El documento tiene una solicitud de aprobación pendiente y no puede editarse."))
@@ -880,21 +894,22 @@ class ApprovalEngine:
         return str(user.id)
 
     @staticmethod
-    def _lock_document(document: Any) -> None:
-        """Serializa aprobación y edición, y refresca el documento bajo lock."""
+    def _lock_document(document: Any) -> Any:
+        """Serializa aprobación y edición y devuelve la instancia refrescada."""
         from cacao_accounting.document_flow import lock_document_flow_document
 
         doctype = ApprovalEngine._resolve_doctype(document)
         lock_document_flow_document(doctype, str(document.id))
         model = type(document)
-        database.session.execute(
+        locked = database.session.execute(
             select(model).where(model.id == document.id).with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
+        return locked or document
 
     @classmethod
     def request_approval(cls, document: Any, *, actor: Any = None) -> ApprovalRequest | None:
         """Crea una solicitud de aprobación para el documento si no existe."""
-        cls._lock_document(document)
+        document = cls._lock_document(document)
         company_id = (
             getattr(document, "company", None) or getattr(document, "company_id", None) or getattr(document, "entity", None)
         )
@@ -957,7 +972,7 @@ class ApprovalEngine:
             from cacao_accounting.default_scope import lock_default_scope
 
             lock_default_scope("stock_entry_duplicate", document.id)
-        cls._lock_document(document)
+        document = cls._lock_document(document)
         company_id = (
             getattr(document, "company", None) or getattr(document, "company_id", None) or getattr(document, "entity", None)
         )
