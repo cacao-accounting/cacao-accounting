@@ -532,6 +532,8 @@ def _landed_cost_consumption_dependencies(
             key = (str(layer.voucher_type), str(layer.voucher_id))
             if key in seen or not _stock_consumption_is_active(*key):
                 continue
+            if not _layer_consumes_source(layer, str(allocated_layer.id)):
+                continue
             if _landed_cost_movement_is_attributed(layer):
                 # La salida registró su share del costo capitalizado; la
                 # reversión puede separar inventario remanente de costo consumido.
@@ -539,6 +541,31 @@ def _landed_cost_consumption_dependencies(
             seen.add(key)
             dependencies.append(CancellationDependency("consumo de inventario", key[1], key[0]))
     return dependencies
+
+
+def _layer_consumes_source(layer: StockValuationLayer, source_layer_id: str) -> bool:
+    """Indica si una salida consumió efectivamente la capa origen indicada."""
+    if str(getattr(layer, "source_layer_id", "") or "") == source_layer_id:
+        return True
+    raw = getattr(layer, "consumed_layers", None)
+    if not raw:
+        # Sin composición no puede descartarse el consumo: conservar el bloqueo.
+        return True
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return True
+    if not isinstance(payload, list):
+        return True
+    for entry in payload:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("layer_id") or "") == source_layer_id:
+            return True
+        landed_costs = entry.get("landed_costs")
+        if isinstance(landed_costs, dict) and source_layer_id in {str(key) for key in landed_costs}:
+            return True
+    return False
 
 
 def _landed_cost_movement_is_attributed(layer: StockValuationLayer) -> bool:
