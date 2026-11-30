@@ -1084,7 +1084,9 @@ class ExchangeRevaluationService:
         def _rate(pair_origin: str, pair_destination: str, target_date: date) -> Decimal | None:
             rate = (
                 database.session.execute(
-                    select(ExchangeRate).filter_by(origin=pair_origin, destination=pair_destination, date=target_date)
+                    select(ExchangeRate)
+                    .filter_by(origin=pair_origin, destination=pair_destination, date=target_date)
+                    .with_for_update()
                 )
                 .scalars()
                 .first()
@@ -1100,6 +1102,7 @@ class ExchangeRevaluationService:
                     .filter_by(origin=origin, destination=destination)
                     .where(ExchangeRate.date <= target_date)
                     .order_by(ExchangeRate.date.desc())
+                    .with_for_update()
                 )
                 .scalars()
                 .first()

@@ -912,6 +912,7 @@ def _lookup_exchange_rate_details(origin: str, destination: str, posting_date: A
                 select(ExchangeRate)
                 .where(ExchangeRate.origin == source, ExchangeRate.destination == target, ExchangeRate.date <= posting_date)
                 .order_by(ExchangeRate.date.desc())
+                .with_for_update()
             )
             .scalars()
             .first()
