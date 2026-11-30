@@ -66,7 +66,7 @@ def test_procesar_documento_invalida_y_expone_el_tercero(app, entorno_contable, 
         servicio = import_service.ImportService.__new__(import_service.ImportService)
         monkeypatch.setattr(servicio, "_validate_document_period", lambda *a, **k: None)
 
-        servicio._process_document(adapter, "ref", [{}], {}, lote, lote_id)
+        servicio._process_document(adapter, "ref", [{}], {"import_fingerprint": uuid4().hex}, lote, lote_id)
 
         assert "smart-select-master-data" in invalidados
         resultado = search_select("customer", nombre, {"company": ["cacao"]}, limit=5)
@@ -100,7 +100,7 @@ def _importar_tercero(app, monkeypatch, nombre: str, sufijo: str) -> str:
         )
         servicio = import_service.ImportService.__new__(import_service.ImportService)
         monkeypatch.setattr(servicio, "_validate_document_period", lambda *a, **k: None)
-        servicio._process_document(adapter, "ref", [{}], {}, lote, lote_id)
+        servicio._process_document(adapter, "ref", [{}], {"import_fingerprint": uuid4().hex}, lote, lote_id)
     return lote_id
 
 
