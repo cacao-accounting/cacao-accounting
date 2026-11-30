@@ -2007,7 +2007,64 @@ def _validate_sales_source_link(document: Any, source_type: str, source_id: str,
             source_id=source_id,
             items=list(items),
         )
+        _validate_sales_source_capacity(document, source_type, source_id, list(items))
     return source
+
+
+def _validate_sales_source_capacity(
+    document: Any,
+    source_type: str,
+    source_id: str,
+    items: list[Any],
+) -> None:
+    """Revalida que las líneas aprobadas no excedan la capacidad del origen."""
+    target_types = {
+        SalesQuotation: "sales_quotation",
+        SalesOrder: "sales_order",
+        DeliveryNote: "delivery_note",
+        SalesInvoice: "sales_invoice",
+    }
+    target_type = target_types.get(type(document))
+    if target_type is None:
+        return
+    source_models = {
+        "sales_request": SalesRequestItem,
+        "sales_quotation": SalesQuotationItem,
+        "sales_order": SalesOrderItem,
+        "delivery_note": DeliveryNoteItem,
+    }
+    source_item_model = source_models.get(source_type)
+    if source_item_model is None:
+        return
+    relations = database.session.execute(
+        database.select(DocumentRelation).filter_by(
+            target_type=target_type,
+            target_id=document.id,
+            source_type=source_type,
+            source_id=source_id,
+            status="active",
+        )
+    ).scalars()
+    for relation in relations:
+        if not relation.source_item_id:
+            continue
+        source_item = database.session.get(source_item_model, relation.source_item_id)
+        if source_item is None:
+            continue
+        consumed = consumed_qty_for_source(
+            source_type,
+            source_id,
+            relation.source_item_id,
+            target_type,
+            exclude_draft_targets=True,
+            include_target_id=document.id,
+        )
+        available = source_qty_in_base_uom(source_item)
+        if consumed > available:
+            raise ValueError(
+                _("La cantidad aprobada (%(consumed)s) excede la capacidad disponible del origen (%(available)s).")
+                % {"consumed": consumed, "available": available}
+            )
 
 
 def _validate_delivery_note_submit_source(document: Any, items: Sequence[Any]) -> None:
