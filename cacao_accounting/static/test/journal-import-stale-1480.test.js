@@ -153,3 +153,47 @@ describe("journal XLSX import keeps newer pasted rows (#1454)", function () {
     assert.strictEqual(component.importModal.fileLoading, false);
   });
 });
+
+describe("journal import reopen invalidates pending validation (#1453)", function () {
+  afterEach(function () {
+    delete globalThis.document;
+    delete globalThis.Alpine;
+    delete globalThis.bootstrap;
+    delete globalThis.cacaoLocalIsoDate;
+    delete globalThis.fetch;
+    delete globalThis.journalEntryForm;
+  });
+
+  it("does not apply a validation started before the modal was reopened", async function () {
+    let resolveValidation;
+    globalThis.fetch = (url) =>
+      url.includes("/api/line-import/validate")
+        ? new Promise((resolve) => {
+            resolveValidation = resolve;
+          })
+        : Promise.resolve({ ok: true, json: async () => ({ columns: [] }) });
+    const factory = loadJournalForm();
+    const component = factory({ messages: {}, initialJournal: {} });
+    component.header.company = "cacao";
+    component.importModal.schema = {
+      columns: [
+        { key: "account", label: "Cuenta" },
+        { key: "debit", label: "Debe" },
+        { key: "credit", label: "Haber" },
+      ],
+    };
+    component.importModal.parsedRows = [{ account: "OLD", debit: "1", credit: "0" }];
+
+    component.validateImport();
+    component.openImportModal();
+    resolveValidation({
+      ok: true,
+      json: async () => ({ valid: true, rows: [{ account: "OLD", debit: "1", credit: "0" }] }),
+    });
+    await flushPromises();
+    await flushPromises();
+
+    assert.strictEqual(component.importModal.isValidated, false);
+    assert.deepStrictEqual(component.importModal.parsedRows, []);
+  });
+});
