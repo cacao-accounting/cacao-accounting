@@ -106,3 +106,50 @@ describe("journal import validation (#1480)", function () {
     assert.strictEqual(component.importModal.validating, false);
   });
 });
+
+describe("journal XLSX import keeps newer pasted rows (#1454)", function () {
+  afterEach(function () {
+    delete globalThis.document;
+    delete globalThis.Alpine;
+    delete globalThis.bootstrap;
+    delete globalThis.cacaoLocalIsoDate;
+    delete globalThis.fetch;
+    delete globalThis.journalEntryForm;
+  });
+
+  it("ignores a file response after the paste area changes", async function () {
+    let resolveFetch;
+    globalThis.fetch = () =>
+      new Promise((resolve) => {
+        resolveFetch = resolve;
+      });
+    const factory = loadJournalForm();
+    const component = factory({ messages: {}, initialJournal: {} });
+    component.importModal.schema = {
+      columns: [
+        { key: "account", label: "Cuenta" },
+        { key: "debit", label: "Debe" },
+        { key: "credit", label: "Haber" },
+      ],
+    };
+
+    const pendingUpload = component.handleFileUpload({ target: { files: [{}], value: "" } });
+    await flushPromises();
+    component.importModal.pastedText = "account\tdebit\tcredit\nNEW\t2\t0";
+    component.onPasteAreaInput();
+    resolveFetch({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          valid: true,
+          rows: [{ account: "OLD", debit: "1", credit: "0" }],
+        }),
+    });
+    await pendingUpload;
+    await flushPromises();
+
+    assert.strictEqual(component.importModal.pastedText, "account\tdebit\tcredit\nNEW\t2\t0");
+    assert.strictEqual(component.importModal.parsedRows[0].account, "NEW");
+    assert.strictEqual(component.importModal.fileLoading, false);
+  });
+});
