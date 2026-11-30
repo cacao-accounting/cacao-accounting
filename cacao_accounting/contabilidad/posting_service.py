@@ -81,7 +81,7 @@ from cacao_accounting.contabilidad.cancellation_service import (
 
 from cacao_accounting.document_identifiers import resolve_accounting_period, validate_accounting_period
 
-from cacao_accounting.tax_pricing_service import TaxCalculationResult, calculate_taxes
+from cacao_accounting.tax_pricing_service import TaxCalculationResult, tax_calculation_result_from_fiscal
 
 
 from cacao_accounting.i18n import _
@@ -1200,11 +1200,22 @@ def _create_payable_entry(
 
 
 def _tax_result_for_document(document: Any, items: Sequence[Any]) -> TaxCalculationResult | None:
-    template_id = getattr(document, "tax_template_id", None)
-    if not template_id:
+    """Lee el resultado fiscal canónico, priorizando el snapshot confirmado."""
+    from cacao_accounting.fiscal_resolution_service import calculate_document_fiscal_result
+
+    item_list = list(items)
+    setattr(document, "_tax_items", item_list)
+    result = calculate_document_fiscal_result(
+        document,
+        item_list,
+        company=getattr(document, "company", None),
+        include_snapshot=True,
+    )
+    if not result.tax_lines and not result.errors:
         return None
-    setattr(document, "_tax_items", items)
-    return calculate_taxes(document, template_id)
+    if result.errors:
+        raise PostingError("; ".join(result.errors))
+    return tax_calculation_result_from_fiscal(result)
 
 
 def _payment_has_references(payment_id: str) -> bool:

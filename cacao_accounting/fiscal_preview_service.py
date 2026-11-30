@@ -412,28 +412,59 @@ def _build_tax_rules(
     currency: str,
     posting_date: date,
 ) -> list[TaxRuleContext]:
-    """Resuelve reglas fiscales desde payload manual o matriz persistida."""
-    persisted_rules = build_tax_rule_contexts(
-        company=company,
-        applies_to=profile.applies_to,
-        currency=currency,
-        at_date=posting_date,
-        recognition_event=profile.recognition_event,
+    """Resuelve reglas fiscales con el mismo contrato que preview y guardado."""
+    from types import SimpleNamespace
+
+    from cacao_accounting.fiscal_resolution_service import (
+        default_party_tax_template_id,
+        normalize_applies_to,
+        resolve_document_tax_rules,
     )
-    payload_lines = payload.get("tax_lines")
-    if persisted_rules:
-        manual_rules = _manual_tax_rules_from_payload(
-            payload_lines,
-            profile.recognition_event,
-            start_order=max((rule.order for rule in persisted_rules), default=0) + 1,
+
+    direction = normalize_applies_to(profile.applies_to)
+    party_id = str(payload.get("party_id") or "").strip() or None
+    explicit_template = str(payload.get("tax_template_id") or "").strip() or None
+    template_id = explicit_template or default_party_tax_template_id(company, party_id, direction)
+    party_fields = (
+        {"customer_id": party_id, "supplier_id": None}
+        if direction == "sales"
+        else {"customer_id": None, "supplier_id": party_id}
+    )
+    document = SimpleNamespace(
+        id=None,
+        company=company,
+        document_type=profile.document_type,
+        transaction_currency=currency,
+        currency=currency,
+        posting_date=posting_date,
+        **party_fields,
+    )
+    if template_id:
+        rules = resolve_document_tax_rules(
+            document,
+            [],
+            company=company,
+            applies_to=direction,
+            event_type=profile.recognition_event,
+            template_id=template_id,
+            include_snapshot=False,
         )
-        return [*persisted_rules, *manual_rules]
-    if isinstance(payload_lines, list) and payload_lines:
-        return [
-            _tax_rule_context_from_payload(item, profile.recognition_event, order=index)
-            for index, item in enumerate(payload_lines, start=1)
-        ]
-    return []
+    else:
+        rules = build_tax_rule_contexts(
+            company=company,
+            applies_to=direction,
+            currency=currency,
+            at_date=posting_date,
+            recognition_event=profile.recognition_event,
+            country=_company_country(company),
+            filter_country=True,
+        )
+    manual_rules = _manual_tax_rules_from_payload(
+        payload.get("tax_lines"),
+        profile.recognition_event,
+        start_order=max((rule.order for rule in rules), default=0) + 1,
+    )
+    return [*rules, *manual_rules]
 
 
 def _manual_tax_line_validation_error(payload_lines: Any) -> str | None:
