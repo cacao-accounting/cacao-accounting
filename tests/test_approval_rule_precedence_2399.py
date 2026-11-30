@@ -53,6 +53,7 @@ def _regla(
     usuario: User | None = None,
     rol_id: str | None = None,
     maximo: Decimal,
+    nivel: int = 1,
 ) -> ApprovalMatrix:
     """Construye una regla de venta habilitada para el rango indicado."""
     regla = ApprovalMatrix(
@@ -62,7 +63,7 @@ def _regla(
         role_id=rol_id,
         min_amount=Decimal("0"),
         max_amount=maximo,
-        approval_level=1,
+        approval_level=nivel,
         enabled=True,
     )
     database.session.add(regla)
@@ -89,7 +90,7 @@ def _documento_con_solicitud(usuario: User, importe: str) -> tuple[SalesInvoice,
         company_id="cacao",
         requested_by=solicitante.id,
         current_level=1,
-        required_level=1,
+        required_level=ApprovalEngine._get_required_level("cacao", "sales_invoice", Decimal(importe)),
         status="Pending Approval",
     )
     database.session.add(solicitud)
@@ -168,3 +169,15 @@ def test_ninguna_regla_cubre_el_importe_y_deniega(entorno_contable_aislado):
         documento, solicitud = _documento_con_solicitud(usuario, "150")
 
         assert ApprovalEngine.can_approve(documento, usuario, req=solicitud) is False
+
+
+def test_rangos_solapados_exigen_el_nivel_mas_alto(entorno_contable_aislado):
+    """Una regla de nivel bajo no reduce el control cuando otra de mayor nivel cubre el monto."""
+    with entorno_contable_aislado.app.app_context():
+        aprobador_bajo = _usuario()
+        _regla(usuario=aprobador_bajo, maximo=Decimal("5000"), nivel=1)
+        _regla(maximo=Decimal("10000"), nivel=3)
+        documento, solicitud = _documento_con_solicitud(aprobador_bajo, "2000")
+
+        assert ApprovalEngine._get_required_level("cacao", "sales_invoice", Decimal("2000")) == 3
+        assert ApprovalEngine.can_approve(documento, aprobador_bajo, req=solicitud) is False
