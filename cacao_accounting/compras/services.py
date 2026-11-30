@@ -2589,6 +2589,44 @@ def _validate_receipt_quantities_against_po(receipt_id: str) -> None:
             )
 
 
+def _validate_purchase_order_source_capacity(order_id: str) -> None:
+    """Rechaza aprobar una orden que excede la capacidad de su documento origen."""
+    source_models = {
+        "purchase_request": PurchaseRequestItem,
+        "purchase_quotation": PurchaseQuotationItem,
+        "supplier_quotation": SupplierQuotationItem,
+    }
+    relations = database.session.execute(
+        database.select(DocumentRelation).filter_by(
+            target_type="purchase_order",
+            target_id=order_id,
+            status="active",
+        )
+    ).scalars()
+    for relation in relations:
+        model = source_models.get(relation.source_type)
+        if model is None or not relation.source_item_id:
+            continue
+        source_item = database.session.get(model, relation.source_item_id)
+        if source_item is None:
+            continue
+        consumed = consumed_qty_for_source(
+            relation.source_type,
+            relation.source_id,
+            relation.source_item_id,
+            "purchase_order",
+            exclude_draft_targets=True,
+            include_target_id=order_id,
+            for_update=True,
+        )
+        available = source_qty_in_base_uom(source_item)
+        if consumed > available:
+            raise ValueError(
+                _("La cantidad aprobada (%(consumed)s) excede la capacidad disponible del origen (%(available)s).")
+                % {"consumed": consumed, "available": available}
+            )
+
+
 def _validate_invoice_quantities_against_receipt(invoice_id: str) -> None:
     """Valida que las cantidades facturadas no excedan las recibidas/recepcionadas (3-way match).
 
