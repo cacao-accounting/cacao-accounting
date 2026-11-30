@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""Migración dummy que nunca falla.
+"""Baseline dummy de Pre-Alpha; los modelos SQLAlchemy son el esquema.
 
-Cacao Accounting crea su esquema completo con ``create_all`` durante la
-inicialización (``cacaoctl db init``), por lo que no se aplican migraciones
-incrementales. Esta revisión no modifica ningún dato: solo existe para que
-el comando ``cacaoctl db migrate`` funcione como no-op idempotente.
+El esquema funcional se crea exclusivamente con ``create_all`` durante una
+inicialización nueva. Esta revisión no crea tablas, columnas, índices ni datos.
+Las bases incompatibles se descartan y se recrean; no existe una cadena de
+upgrade/downgrade de negocio.
 """
 
 from collections.abc import Sequence
