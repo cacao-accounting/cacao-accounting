@@ -156,6 +156,31 @@ def test_settlement_moneda_extranjera_calculo_diferencia_realizada_y_pendiente(
     assert resultado.remaining_balance == Decimal("600")
 
 
+@pytest.mark.parametrize("direccion", ["sales", "purchase"])
+def test_settlement_pago_en_moneda_distinta_no_inventa_diferencia(direccion):
+    """NIO 3,600 aplicados con USD 100 a tasa 36 no generan diferencia cambiaria."""
+    resultado = SettlementEngine().calculate(
+        document_total=Decimal("3600"),
+        open_balance=Decimal("3600"),
+        settlement_amount=Decimal("3600"),
+        withholding_rules=[],
+        options=SettlementOptions(
+            transaction_direction=direccion,
+            document_currency="NIO",
+            settlement_currency="USD",
+            company_currency="NIO",
+            document_exchange_rate=Decimal("1"),
+            settlement_exchange_rate=Decimal("36"),
+            actual_cash_amount=Decimal("100"),
+        ),
+    )
+
+    assert resultado.errors == []
+    assert resultado.cash_amount == Decimal("100")
+    assert resultado.exchange_difference == Decimal("0")
+    assert resultado.remaining_balance == Decimal("0")
+
+
 def _fingerprint_derivado(snapshot: dict) -> str:
     """Recalcula la huella canónica del snapshot sin su propia huella."""
     canonico = json.loads(json.dumps(snapshot, cls=EngineJSONEncoder, sort_keys=True))
