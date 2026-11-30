@@ -24,8 +24,9 @@ from cacao_accounting.accounting_engine.common.context import (
 )
 from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Currency, Entity, database
-from cacao_accounting.fiscal_preview_service import fiscal_preview
+from cacao_accounting.database import Currency, Entity, TaxRule, database
+from cacao_accounting.fiscal_persistence_service import _line_payload_snapshot, _tax_rule_snapshot
+from cacao_accounting.fiscal_preview_service import _tax_rule_context_from_payload, fiscal_preview
 from cacao_accounting.tax_rule_service import (
     TaxRuleServiceError,
     build_tax_rule_contexts,
@@ -391,6 +392,47 @@ def test_flag_de_inventario_capitaliza_aunque_el_tratamiento_sea_separado() -> N
     assert line.affects_inventory is True
     assert result.capitalizable_tax_total == Decimal("15")
     assert result.separate_tax_total == Decimal("0")
+
+
+def test_snapshot_y_preview_conservan_affects_inventory() -> None:
+    """El flag configurado llega al snapshot, preview y contexto sin derivarse solo del tratamiento."""
+    rule = TaxRule(
+        id="INV-SNAPSHOT",
+        name="Inventario explícito",
+        concept="IVA",
+        tax_type="tax",
+        calculation_method="percentage",
+        rate=Decimal("15"),
+        recognition_event="sales_invoice_confirmed",
+        accounting_treatment="separate_tax_account",
+        affects_inventory=True,
+    )
+    snapshot = _tax_rule_snapshot(rule)
+    manual_context = _tax_rule_context_from_payload(
+        {
+            "source_rule_id": "MANUAL-INV",
+            "concept": "Ajuste inventario",
+            "type": "tax",
+            "rate": "0",
+            "amount": "0",
+            "accounting_treatment": "separate_tax_account",
+            "affects_inventory": True,
+        },
+        "sales_invoice_confirmed",
+        1,
+    )
+    line_snapshot = _line_payload_snapshot(
+        rule_id="MANUAL-INV",
+        line_payload={
+            "concept": "Ajuste inventario",
+            "accounting_treatment": "separate_tax_account",
+            "affects_inventory": True,
+        },
+    )
+
+    assert snapshot["affects_inventory"] is True
+    assert manual_context.affects_inventory is True
+    assert line_snapshot["affects_inventory"] is True
 
 
 def test_tratamiento_capitalizable_activa_inventario_sin_flag() -> None:
