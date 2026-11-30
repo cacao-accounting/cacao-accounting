@@ -330,11 +330,11 @@ def _document_payment_references(document: Any, as_of_date: date | None = None) 
 
     relation_query = (
         select(PaymentReference)
+        .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
         .join(
             DocumentRelation,
             (DocumentRelation.target_item_id == PaymentReference.id) & (DocumentRelation.target_id == PaymentEntry.id),
         )
-        .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
         .where(
             DocumentRelation.source_type == document_type,
             DocumentRelation.source_id == document_id,
@@ -606,6 +606,7 @@ def list_active_payment_references(payment: PaymentEntry) -> list[PaymentReferen
     """Devuelve referencias con relación canónica activa y ambos endpoints válidos."""
     query = (
         select(PaymentReference)
+        .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
         .join(
             DocumentRelation,
             (DocumentRelation.target_item_id == PaymentReference.id)
@@ -617,7 +618,6 @@ def list_active_payment_references(payment: PaymentEntry) -> list[PaymentReferen
             )
             & (DocumentRelation.source_id == PaymentReference.reference_id),
         )
-        .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
         .where(
             PaymentReference.payment_id == payment.id,
             PaymentEntry.company == payment.company,
