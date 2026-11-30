@@ -2148,7 +2148,7 @@ def reconstruct_reconciliation_state(company: str, document_id: str) -> Reconcil
     events_list: list[dict[str, Any]] = [
         {
             "id": ev.id,
-            "event_type": ev.event_type,
+            "event_type": ev.event_type.value if isinstance(ev.event_type, EventType) else str(ev.event_type),
             "document_type": ev.document_type,
             "document_id": ev.document_id,
             "payload": _json.loads(ev.payload) if ev.payload else {},
@@ -2158,20 +2158,22 @@ def reconstruct_reconciliation_state(company: str, document_id: str) -> Reconcil
         for ev in deduplicated
     ]
 
-    # Derive current status by replaying events in order
+    # Derive current status by replaying events in order. Los eventos se
+    # persisten como texto; normalizar el valor evita que el replay dependa de
+    # comparar el enum con la cadena almacenada (#1363).
     derived_status = "unknown"
     for event_row in events_list:
         match event_row["event_type"]:
-            case EventType.MATCH_COMPLETED:
+            case "MATCH_COMPLETED":
                 payload = event_row.get("payload", {})
                 derived_status = payload.get("matching_result", "reconciled")
                 if derived_status == MatchingResult.MATCH_OK.value:
                     derived_status = "reconciled"
                 elif derived_status == MatchingResult.MATCH_PARTIAL.value:
                     derived_status = "partial"
-            case EventType.MATCH_FAILED:
+            case "MATCH_FAILED":
                 derived_status = "disputed"
-            case EventType.MATCH_CANCELLED | "GOODS_RECEIVED_CANCELLED":
+            case "MATCH_CANCELLED" | "GOODS_RECEIVED_CANCELLED":
                 derived_status = "cancelled"
 
     return ReconciliationStateSnapshot(
