@@ -4114,7 +4114,21 @@ def _purchase_return_cost(document: Any, line: Any, warehouse: str, quantity: De
     )
     if not incoming_layers:
         raise PostingError(_("La recepción origen no tiene capas de valuación para la devolución."))
-    total_available = sum(_decimal_value(layer.remaining_qty) for layer in incoming_layers)
+    # ``remaining_qty`` es un snapshot de la existencia global de la capa.
+    # Los consumos FIFO posteriores viven en ``consumed_layers`` de las capas
+    # negativas; la cola de valuación es la fuente que refleja la cantidad
+    # realmente disponible de cada capa origen (#1133).
+    valuation_queue = _valuation_queue(
+        document.company,
+        line.item_code,
+        warehouse,
+        as_of_date=getattr(document, "posting_date", None),
+    )
+    available_by_layer = {str(entry[0]): _decimal_value(entry[1]) for entry in valuation_queue}
+    total_available = sum(
+        min(_decimal_value(layer.remaining_qty), available_by_layer.get(str(layer.id), Decimal("0")))
+        for layer in incoming_layers
+    )
     if total_available < quantity:
         raise PostingError(
             _("La devolución (%(quantity)s) excede la cantidad disponible en la recepción origen (%(total_available)s).")
@@ -4125,7 +4139,10 @@ def _purchase_return_cost(document: Any, line: Any, warehouse: str, quantity: De
     cost = Decimal("0")
     consumed_by_layer: dict[str, Decimal] = {}
     for layer in incoming_layers:
-        layer_qty = _decimal_value(layer.remaining_qty)
+        layer_qty = min(
+            _decimal_value(layer.remaining_qty),
+            available_by_layer.get(str(layer.id), Decimal("0")),
+        )
         if layer_qty <= 0:
             continue
         if remaining_to_skip >= layer_qty:
