@@ -333,9 +333,10 @@ def _document_payment_references(document: Any, as_of_date: date | None = None) 
         .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
         .join(
             DocumentRelation,
-            (DocumentRelation.target_item_id == PaymentReference.id) & (DocumentRelation.target_id == PaymentEntry.id),
+            DocumentRelation.target_item_id == PaymentReference.id,
         )
         .where(
+            DocumentRelation.target_id == PaymentEntry.id,
             DocumentRelation.source_type == document_type,
             DocumentRelation.source_id == document_id,
             DocumentRelation.target_type == "payment_entry",
@@ -611,7 +612,6 @@ def list_active_payment_references(payment: PaymentEntry) -> list[PaymentReferen
             DocumentRelation,
             (DocumentRelation.target_item_id == PaymentReference.id)
             & (DocumentRelation.target_type == "payment_entry")
-            & (DocumentRelation.target_id == PaymentEntry.id)
             & (
                 DocumentRelation.source_type
                 == func.coalesce(func.nullif(PaymentReference.flow_source_type, ""), PaymentReference.reference_type)
@@ -619,6 +619,7 @@ def list_active_payment_references(payment: PaymentEntry) -> list[PaymentReferen
             & (DocumentRelation.source_id == PaymentReference.reference_id),
         )
         .where(
+            DocumentRelation.target_id == PaymentEntry.id,
             PaymentReference.payment_id == payment.id,
             PaymentEntry.company == payment.company,
             DocumentRelation.status == "active",
