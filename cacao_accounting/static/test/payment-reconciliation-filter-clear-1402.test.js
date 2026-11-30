@@ -99,3 +99,49 @@ describe('payment reconciliation filters (#1402)', function () {
     assert.deepStrictEqual(component.documents, [{ id: 'NEW' }]);
   });
 });
+
+describe('payment reconciliation XLSX import (#1455)', function () {
+  afterEach(function () {
+    delete globalThis.document;
+    delete globalThis.fetch;
+  });
+
+  it('does not replace lines edited while the workbook is being validated', async function () {
+    const component = loadComponent();
+    globalThis.document = { querySelector: () => ({ value: 'csrf' }) };
+    let resolveValidation;
+    let notifyValidationStarted;
+    const validationStarted = new Promise((resolve) => {
+      notifyValidationStarted = resolve;
+    });
+    const validationResponse = new Promise((resolve) => {
+      resolveValidation = resolve;
+    });
+    globalThis.fetch = (url) => {
+      if (url.includes('parse-xlsx')) {
+        return Promise.resolve({ ok: true, json: async () => ({ valid: true, rows: [{ item_code: 'IMPORTED' }] }) });
+      }
+      notifyValidationStarted();
+      return validationResponse;
+    };
+    component.lines = [{ uid: 'EXISTING', payment_id: 'PAY-1', reference_id: 'INV-1', allocated_amount: 10 }];
+
+    const pendingImport = component.importExcel({ target: { files: [{}], value: '' } });
+    await validationStarted;
+    component.lines.push({ uid: 'MANUAL', payment_id: '', reference_id: 'INV-2', allocated_amount: 5 });
+    resolveValidation({
+      ok: true,
+      json: async () => ({
+        valid: true,
+        rows: [{ payment_id: 'PAY-IMPORTED', reference_type: 'purchase_invoice', reference_id: 'INV-IMPORTED' }],
+      }),
+    });
+    await pendingImport;
+
+    assert.deepStrictEqual(
+      component.lines.map((line) => line.uid),
+      ['EXISTING', 'MANUAL'],
+    );
+    assert.strictEqual(component.importing, false);
+  });
+});

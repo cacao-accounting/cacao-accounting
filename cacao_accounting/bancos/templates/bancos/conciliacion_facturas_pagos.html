@@ -201,6 +201,8 @@ function paymentReconciliation() {
     error: '',
     importError: '',
     candidateRequestId: 0,
+    importRequestId: 0,
+    importing: false,
     init() {
       for (const field of ['filters.company', 'filters.party_type', 'filters.party_id', 'filters.currency']) {
         this.$watch(field, () => this.invalidateCandidates());
@@ -216,6 +218,8 @@ function paymentReconciliation() {
     },
     invalidateCandidates() {
       this.candidateRequestId += 1;
+      this.importRequestId += 1;
+      this.importing = false;
       this.clearCandidates();
     },
     async loadCandidates() {
@@ -243,6 +247,9 @@ function paymentReconciliation() {
     async importExcel(event) {
       const file = event && event.target && event.target.files ? event.target.files[0] : null;
       if (!file) return;
+      const requestId = ++this.importRequestId;
+      const initialLines = JSON.stringify(this.lines);
+      this.importing = true;
       this.importError = '';
       const formData = new FormData();
       formData.append('doctype', 'payment_reconciliation');
@@ -252,7 +259,9 @@ function paymentReconciliation() {
         const parsedResponse = await fetch('/api/line-import/parse-xlsx', {
           method: 'POST', headers: { 'X-CSRFToken': csrf ? csrf.value : '' }, credentials: 'same-origin', body: formData,
         });
+        if (requestId !== this.importRequestId) return;
         const parsed = await parsedResponse.json();
+        if (requestId !== this.importRequestId) return;
         if (!parsedResponse.ok || !parsed.valid) {
           this.importError = (parsed.errors || []).map((item) => item.message).join(' | ');
           return;
@@ -262,9 +271,15 @@ function paymentReconciliation() {
           credentials: 'same-origin',
           body: JSON.stringify({ doctype: 'payment_reconciliation', context: { company_id: this.filters.company, allocation_date: this.filters.allocation_date, filters: { party_type: this.filters.party_type, party_id: this.filters.party_id } }, rows: parsed.rows }),
         });
+        if (requestId !== this.importRequestId) return;
         const validation = await validationResponse.json();
+        if (requestId !== this.importRequestId) return;
         if (!validationResponse.ok || !validation.valid) {
           this.importError = (validation.errors || []).map((item) => item.message).join(' | ');
+          return;
+        }
+        if (JSON.stringify(this.lines) !== initialLines) {
+          this.importError = '{{ _("Las líneas cambiaron durante la importación; vuelva a intentarlo.") }}';
           return;
         }
         this.lines = (validation.rows || []).map((row) => ({
@@ -282,8 +297,11 @@ function paymentReconciliation() {
           notes: row.notes || '',
         }));
       } catch {
-        this.importError = '{{ _("No se pudo validar el archivo.") }}';
+        if (requestId === this.importRequestId) {
+          this.importError = '{{ _("No se pudo validar el archivo.") }}';
+        }
       } finally {
+        if (requestId === this.importRequestId) this.importing = false;
         if (event && event.target) event.target.value = '';
       }
     },
