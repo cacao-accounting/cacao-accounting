@@ -120,6 +120,76 @@ def test_saldo_del_pago_se_acumula_entre_lineas(app, entorno_contable):
     assert all(error.get("row") != 1 for error in errors)
 
 
+def test_api_rechaza_acumulado_del_pago_entre_documentos_distintos(app, entorno_contable, authenticated_client):
+    """La API detecta 60 + 60 contra el mismo pago disponible por 100."""
+    suffix = uuid4().hex[:8]
+    with app.app_context():
+        customer = Party(code=f"BATCH-{suffix}", name="Cliente batch", is_customer=True, is_active=True)
+        database.session.add(customer)
+        database.session.flush()
+        invoices = [
+            SalesInvoice(
+                company="cacao",
+                posting_date=date(2026, 5, 15),
+                docstatus=1,
+                document_no=f"BATCH-{suffix}-{index}",
+                document_type="sales_invoice",
+                customer_id=customer.id,
+                customer_name=customer.name,
+                transaction_currency="NIO",
+                base_currency="NIO",
+                exchange_rate=Decimal("1"),
+                grand_total=Decimal("60"),
+                outstanding_amount=Decimal("60"),
+            )
+            for index in (1, 2)
+        ]
+        payment = PaymentEntry(
+            company="cacao",
+            payment_type="receive",
+            posting_date=date(2026, 5, 15),
+            paid_amount=Decimal("100"),
+            received_amount=Decimal("100"),
+            currency="NIO",
+            party_type="customer",
+            party_id=customer.id,
+            docstatus=1,
+            document_no=f"BATCH-PAY-{suffix}",
+        )
+        database.session.add_all([*invoices, payment])
+        database.session.commit()
+        party_id = customer.id
+        payment_id = payment.id
+        invoice_ids = [invoice.id for invoice in invoices]
+
+    response = authenticated_client("admin").post(
+        "/api/line-import/validate",
+        json={
+            "doctype": "payment_reconciliation",
+            "context": {
+                "company_id": "cacao",
+                "allocation_date": "2026-05-15",
+                "filters": {"party_type": "customer", "party_id": party_id},
+            },
+            "rows": [
+                {
+                    "payment_id": payment_id,
+                    "reference_type": "sales_invoice",
+                    "reference_id": invoice_id,
+                    "allocated_amount": "60",
+                }
+                for invoice_id in invoice_ids
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    payload = response.get_json()
+    assert payload["valid"] is False
+    assert any(error["row"] == 2 and "saldo disponible del pago" in error["message"] for error in payload["errors"])
+    assert all(error["row"] != 1 for error in payload["errors"])
+
+
 def test_filas_dentro_del_saldo_disponible_se_aceptan(app, entorno_contable):
     """Control positivo: dos filas de 40 caben en el saldo de 100."""
     ids = _escenario(app)
