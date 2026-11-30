@@ -2044,6 +2044,12 @@ class PurchaseOrder(database.Model, DocBase):  # type: ignore[name-defined]
         nullable=True,
         index=True,
     )
+    comparison_exception_reason = database.Column(database.Text(), nullable=True)
+    comparison_exception_approved_by = database.Column(
+        database.String(26),
+        database.ForeignKey(USER_ID, ondelete=FK_SET_NULL, onupdate=FK_CASCADE),
+        nullable=True,
+    )
     items = database.relationship(
         "PurchaseOrderItem",
         back_populates="purchase_order",

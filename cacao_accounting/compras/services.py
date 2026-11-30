@@ -1568,8 +1568,9 @@ def _validate_purchase_order_sourcing(
 ) -> bool:
     """Validate comparison or authorized exception requirements for an order."""
     direct_supplier_quotation = isinstance(source, SupplierQuotation) and bool(source.purchase_quotation_id)
+    normalized_reason = (exception_reason or "").strip()
     if sourcing_config.require_comparison and not award_id:
-        if not direct_supplier_quotation and not (is_purchase_manager(current_user.id) and exception_reason):
+        if not direct_supplier_quotation and not (is_purchase_manager(current_user.id) and normalized_reason):
             flash_error(
                 PurchaseSourcingError(
                     _("La Orden de Compra debe originarse en un comparativo o incluir una excepción autorizada.")
@@ -1897,6 +1898,20 @@ def _purchase_order_comparison_open(source: Any) -> bool:
     )
 
 
+def _purchase_order_exception_audit(
+    *, source: Any, award_id: str | None, exception_reason: str | None, require_comparison: bool
+) -> tuple[str | None, str | None]:
+    """Normaliza la justificación y resuelve el aprobador cuando se usa la excepción."""
+    normalized = (exception_reason or "").strip() or None
+    direct_quotation = isinstance(source, SupplierQuotation) and bool(source.purchase_quotation_id)
+    used = bool(normalized and require_comparison and not award_id and not direct_quotation)
+    approver = None
+    if used:
+        user_id = getattr(current_user, "id", None)
+        approver = str(user_id) if user_id else None
+    return (normalized if used else None), approver
+
+
 def _purchase_order_context(form: dict):
     """Validate sourcing data and resolve the context for a purchase order."""
     award_id = form.get("purchase_award_id") or None
@@ -1905,6 +1920,12 @@ def _purchase_order_context(form: dict):
     source = _purchase_order_source(form)
     if not _validate_purchase_order_sourcing(sourcing_config, source, award_id, exception_reason):
         return None
+    audited_reason, audited_approver = _purchase_order_exception_audit(
+        source=source,
+        award_id=award_id,
+        exception_reason=exception_reason,
+        require_comparison=bool(sourcing_config.require_comparison),
+    )
     valid_award = _validate_purchase_order_award(
         award_id,
         form.get("company") or None,
@@ -1920,7 +1941,17 @@ def _purchase_order_context(form: dict):
     company, transaction_currency = _validate_purchase_flow_header(source, form)
     transaction_currency = transaction_currency or form.get("transaction_currency") or form.get("currency") or None
     supplier = _validated_purchase_supplier(supplier_id, company)
-    return award_id, supplier_id, supplier, posting_date, company, transaction_currency, comparison_open
+    return (
+        award_id,
+        supplier_id,
+        supplier,
+        posting_date,
+        company,
+        transaction_currency,
+        comparison_open,
+        audited_reason,
+        audited_approver,
+    )
 
 
 def _create_purchase_order_from_request(form: dict):
@@ -1933,7 +1964,17 @@ def _create_purchase_order_from_request(form: dict):
         return None
     if context is None:
         return None
-    award_id, supplier_id, supplier, posting_date, company, transaction_currency, comparison_open = context
+    (
+        award_id,
+        supplier_id,
+        supplier,
+        posting_date,
+        company,
+        transaction_currency,
+        comparison_open,
+        exception_reason,
+        exception_approved_by,
+    ) = context
     exige_acceso_compania("purchases", company, "crear")
     orden = PurchaseOrder(
         supplier_id=supplier_id,
@@ -1944,6 +1985,8 @@ def _create_purchase_order_from_request(form: dict):
         transaction_currency=transaction_currency,
         base_currency=company_currency(company),
         purchase_award_id=award_id,
+        comparison_exception_reason=exception_reason,
+        comparison_exception_approved_by=exception_approved_by,
         docstatus=0,
     )
     source = None
