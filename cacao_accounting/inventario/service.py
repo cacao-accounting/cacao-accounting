@@ -1301,16 +1301,7 @@ def default_uom_change_allowed(item_code: str, new_default_uom: str) -> bool:
 
 def _item_has_records(item_code: str) -> bool:
     """Detect active stock usage or a positive migrated stock balance."""
-    stock_statement = (
-        select(1)
-        .select_from(StockLedgerEntry)
-        .where(
-            StockLedgerEntry.item_code == item_code,
-            StockLedgerEntry.is_cancelled.is_(False),
-            StockLedgerEntry.is_reversal.is_(False),
-        )
-        .limit(1)
-    )
+    stock_statement = select(1).select_from(StockLedgerEntry).where(StockLedgerEntry.item_code == item_code).limit(1)
     if database.session.execute(stock_statement).first():
         return True
 
@@ -1351,7 +1342,7 @@ def _item_has_records(item_code: str) -> bool:
             select(1)
             .select_from(line_table)
             .join(document_table, line_reference == document_table.c.id)
-            .where(line_table.c.item_code == item_code, document_table.c.docstatus != 2)
+            .where(line_table.c.item_code == item_code)
             .limit(1)
         )
         if database.session.execute(statement).first():

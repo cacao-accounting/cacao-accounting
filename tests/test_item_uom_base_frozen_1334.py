@@ -14,6 +14,8 @@ from cacao_accounting.database import (
     Party,
     SalesRequest,
     SalesRequestItem,
+    StockLedgerEntry,
+    Warehouse,
     database,
 )
 from cacao_accounting.inventario.service import default_uom_change_allowed
@@ -50,6 +52,38 @@ def test_solicitud_de_venta_bloquea_cambio_de_uom_base(entorno_contable):
                 uom="UND",
                 rate=Decimal("10"),
                 amount=Decimal("20"),
+            )
+        )
+        database.session.commit()
+
+        assert default_uom_change_allowed(item.code, "CAJA") is False
+
+
+def test_movimiento_cancelado_bloquea_cambio_de_uom(entorno_contable):
+    """El ledger bajo lapida sigue siendo evidencia de la UOM historica."""
+    with entorno_contable.app.app_context():
+        suffix = uuid4().hex[:6]
+        item = Item(
+            code=f"ART-1307-{suffix}",
+            name="Artículo 1307",
+            item_type="goods",
+            is_stock_item=True,
+            default_uom="UND",
+        )
+        warehouse = database.session.execute(database.select(Warehouse).filter_by(company="cacao")).scalars().first()
+        database.session.add(item)
+        database.session.flush()
+        database.session.add(
+            StockLedgerEntry(
+                company="cacao",
+                item_code=item.code,
+                warehouse=warehouse.code,
+                posting_date=date(2026, 5, 15),
+                qty_change=Decimal("10"),
+                stock_value_difference=Decimal("100"),
+                voucher_type="stock_entry",
+                voucher_id=f"STOCK-1307-{suffix}",
+                is_cancelled=True,
             )
         )
         database.session.commit()
