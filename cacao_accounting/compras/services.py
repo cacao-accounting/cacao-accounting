@@ -3134,6 +3134,27 @@ def _validate_supplier_company_membership(supplier_id: str | None, company: str 
         raise ValueError(_("El proveedor no está habilitado para la compañía seleccionada."))
 
 
+def _resolve_purchase_tax_template(
+    *,
+    company: str,
+    supplier_id: str | None,
+    explicit_template_id: str | None,
+    transaction_currency: str | None,
+) -> str | None:
+    """Resuelve la plantilla documental o la configurada para el proveedor."""
+    template_id = explicit_template_id
+    if not template_id and supplier_id:
+        template_id = database.session.execute(
+            database.select(CompanyParty.tax_template_id).filter_by(
+                company=company,
+                party_id=supplier_id,
+                is_active=True,
+            )
+        ).scalar_one_or_none()
+    _validate_purchase_tax_template(company, template_id, transaction_currency)
+    return template_id
+
+
 def _validate_purchase_tax_template(company: str, template_id: str | None, currency: str | None) -> None:
     """Validate a purchase tax template before storing it on the invoice."""
     if not template_id:
@@ -3669,9 +3690,13 @@ def _purchase_invoice_creation_context() -> dict[str, Any]:
     company, transaction_currency = _validate_purchase_flow_header(source)
     company = cast(str, company)
     exige_acceso_compania("purchases", company, "crear")
-    tax_template_id = request.form.get("tax_template_id") or getattr(source, "tax_template_id", None)
-    _validate_purchase_tax_template(company, tax_template_id, transaction_currency)
     supplier_id = context["supplier_id"] or getattr(source, "supplier_id", None)
+    tax_template_id = _resolve_purchase_tax_template(
+        company=company,
+        supplier_id=supplier_id,
+        explicit_template_id=request.form.get("tax_template_id") or getattr(source, "tax_template_id", None),
+        transaction_currency=transaction_currency,
+    )
     supplier = database.session.get(Party, supplier_id) if supplier_id else None
     transaction_currency = transaction_currency or request.form.get("transaction_currency") or None
     _validate_supplier_company_membership(supplier_id, company)
