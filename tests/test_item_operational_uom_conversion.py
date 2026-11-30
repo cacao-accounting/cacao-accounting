@@ -133,3 +133,46 @@ def test_creacion_rechaza_uom_base_vacia(item_uom_scenario):
     with item_uom_scenario.app_context():
         with pytest.raises(InventoryServiceError, match="predeterminada es obligatoria"):
             create_item_with_uoms(_params(default_uom=""))
+
+
+def test_edicion_no_cambia_conversiones_con_documento_historico(item_uom_scenario):
+    """Una solicitud de venta congela el factor de conversión usado."""
+    from cacao_accounting.database import Party, SalesRequest, SalesRequestItem
+
+    with item_uom_scenario.app_context():
+        item = create_item_with_uoms(
+            _params(purchase_uom="BOX", sale_uom="BOX", uom_rows=[ItemUOMRow(uom_code="BOX", conversion_factor=Decimal("12"))])
+        )
+        customer = Party(code="CLI-1180", name="Cliente 1180", is_customer=True)
+        request = SalesRequest(
+            company="cacao",
+            posting_date=FECHA,
+            docstatus=1,
+            customer_id=customer.id,
+            customer_name=customer.name,
+        )
+        database.session.add_all([customer, request])
+        database.session.flush()
+        database.session.add(
+            SalesRequestItem(
+                sales_request_id=request.id,
+                item_code=item.code,
+                item_name=item.name,
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("12"),
+                uom="BOX",
+                rate=Decimal("10"),
+                amount=Decimal("10"),
+            )
+        )
+        database.session.commit()
+
+        with pytest.raises(InventoryServiceError, match="conversiones de UOM"):
+            update_item_with_uoms(
+                item.code,
+                _params(
+                    purchase_uom="BOX",
+                    sale_uom="BOX",
+                    uom_rows=[ItemUOMRow(uom_code="BOX", conversion_factor=Decimal("13"))],
+                ),
+            )
