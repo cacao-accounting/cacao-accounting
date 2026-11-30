@@ -823,6 +823,20 @@ def _validate_physical_return_binding(
     max_credit_amount = _decimal_value(return_invoice_amount) * _item_qty_in_base_uom(note_item) / source_qty
     if amount > max_credit_amount:
         raise PurchaseReconciliationError(_("La nota física excede el importe correspondiente a la devolución."))
+    previous_qty = database.session.execute(
+        select(func.coalesce(func.sum(PurchaseInvoiceItem.qty_in_base_uom), 0))
+        .join(
+            PurchaseCreditNoteAllocation,
+            PurchaseCreditNoteAllocation.credit_note_item_id == PurchaseInvoiceItem.id,
+        )
+        .where(
+            PurchaseCreditNoteAllocation.return_receipt_item_id == return_item.id,
+            PurchaseCreditNoteAllocation.status == "active",
+            PurchaseCreditNoteAllocation.allocation_type == "physical_return",
+        )
+    ).scalar_one()
+    if _decimal_value(previous_qty) + _item_qty_in_base_uom(note_item) > _item_qty_in_base_uom(return_item):
+        raise PurchaseReconciliationError(_("La nota física excede la cantidad acumulada de la devolución."))
 
 
 def _build_credit_note_allocation(

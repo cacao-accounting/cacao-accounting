@@ -276,3 +276,65 @@ def test_nota_fisica_no_puede_acreditar_toda_la_factura_por_una_unidad(entorno_c
 
         with pytest.raises(PurchaseReconciliationError, match="importe correspondiente"):
             _validate_physical_return_binding(note_item, source_item, return_item, Decimal("100"))
+
+
+def test_nota_fisica_no_excede_cantidad_acumulada_de_la_devolucion(entorno_contable_aislado):
+    """Dos notas no pueden superar la cantidad de la misma línea devuelta."""
+    app = entorno_contable_aislado.app
+    _seed_bridge_and_warehouse_account(entorno_contable_aislado)
+    ids = _seed_posted_return(app)
+    with app.app_context():
+        source_item = database.session.execute(
+            database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=ids["source_invoice_id"])
+        ).scalar_one()
+        return_item = database.session.get(PurchaseReceiptItem, ids["return_item_id"])
+        assert return_item is not None
+        previous_note = PurchaseInvoice(
+            company="cacao",
+            posting_date=date(2026, 5, 20),
+            docstatus=1,
+            document_no=f"CN-PREV-{uuid4().hex[:6]}",
+            document_type="purchase_credit_note",
+            supplier_id=ids["supplier_id"],
+            supplier_name="Proveedor",
+            purchase_receipt_id=ids["return_id"],
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            is_return=True,
+        )
+        database.session.add(previous_note)
+        database.session.flush()
+        previous_item = PurchaseInvoiceItem(
+            purchase_invoice_id=previous_note.id,
+            item_code=ITEM_CODE,
+            item_name="Artículo devuelto",
+            qty=Decimal("4"),
+            qty_in_base_uom=Decimal("4"),
+            uom=UOM_CODE,
+            rate=Decimal("10"),
+            amount=Decimal("40"),
+            base_amount=Decimal("40"),
+        )
+        database.session.add(previous_item)
+        database.session.flush()
+        database.session.add(
+            PurchaseCreditNoteAllocation(
+                credit_note_item_id=previous_item.id,
+                invoice_item_id=source_item.id,
+                return_receipt_item_id=return_item.id,
+                company="cacao",
+                amount=Decimal("40"),
+                base_amount=Decimal("40"),
+                allocation_type="physical_return",
+                transaction_currency="NIO",
+                base_currency="NIO",
+                exchange_rate=Decimal("1"),
+                status="active",
+            )
+        )
+        database.session.flush()
+        note_item = SimpleNamespace(qty=Decimal("1"), qty_in_base_uom=Decimal("1"), uom=return_item.uom)
+
+        with pytest.raises(PurchaseReconciliationError, match="cantidad acumulada"):
+            _validate_physical_return_binding(note_item, source_item, return_item, Decimal("10"))
