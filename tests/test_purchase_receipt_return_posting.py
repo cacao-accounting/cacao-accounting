@@ -145,6 +145,79 @@ def _post(receipt: PurchaseReceipt, actor: User) -> None:
     database.session.commit()
 
 
+def test_recepcion_sin_cuenta_puente_no_crea_evidencia_aunque_no_sea_requerida(entorno_contable_aislado):
+    """El ajuste de matching no puede permitir inventario posteado sin GL."""
+    with entorno_contable_aislado.app.app_context():
+        _seed_bridge_and_warehouse_account(entorno_contable_aislado)
+        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.bridge_account_id = None
+        database.session.add(PurchaseMatchingConfig(company="cacao", bridge_account_required=False))
+        database.session.commit()
+
+        receipt = _receipt(is_return=False, reversal_of=None, qty="2", amount="20")
+        receipt.docstatus = 0
+        database.session.commit()
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(receipt, actor.id):
+            with pytest.raises(PostingError, match="cuenta puente"):
+                submit_document(receipt)
+        database.session.rollback()
+
+        assert database.session.get(PurchaseReceipt, receipt.id).docstatus == 0
+
+        assert (
+            database.session.execute(
+                database.select(StockLedgerEntry).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
+            )
+            .scalars()
+            .all()
+            == []
+        )
+        assert (
+            database.session.execute(
+                database.select(StockValuationLayer).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
+            )
+            .scalars()
+            .all()
+            == []
+        )
+        assert (
+            database.session.execute(
+                database.select(GLEntry).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
+            )
+            .scalars()
+            .all()
+            == []
+        )
+
+
+def test_recepcion_con_cuenta_puente_valida_se_postea_con_configuracion_opcional(entorno_contable_aislado):
+    """Una cuenta puente mapeada mantiene el GL aunque matching no la exija."""
+    with entorno_contable_aislado.app.app_context():
+        _seed_bridge_and_warehouse_account(entorno_contable_aislado)
+        database.session.add(PurchaseMatchingConfig(company="cacao", bridge_account_required=False))
+        database.session.commit()
+        receipt = _receipt(is_return=False, reversal_of=None, qty="2", amount="20")
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+
+        _post(receipt, actor)
+
+        assert (
+            database.session.execute(
+                database.select(StockLedgerEntry).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
+            )
+            .scalars()
+            .all()
+        )
+        assert (
+            database.session.execute(
+                database.select(GLEntry).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
+            )
+            .scalars()
+            .all()
+        )
+
+
 def _layer_snapshot(layer: StockValuationLayer) -> dict[str, object]:
     """Capture the historical layer values that must remain unchanged."""
     return {
