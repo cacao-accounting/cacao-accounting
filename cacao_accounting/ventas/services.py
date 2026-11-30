@@ -2850,6 +2850,8 @@ def _cancel_linked_delivery_note(
             requested_at=requested_at,
         )  # type: ignore[misc]
     _restore_reservation_for_delivery_note(dn)
+    revert_relations_for_target("delivery_note", dn.id)
+    refresh_source_caches_for_target("delivery_note", dn.id)
     log_cancel(dn)
     flash(
         _("Se ha cancelado la Nota de Entrega %(document)s asociada.") % {"document": dn.document_no or dn.id},

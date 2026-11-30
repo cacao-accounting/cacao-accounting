@@ -30,6 +30,8 @@ from cacao_accounting.database import (
     Party,
     SalesInvoice,
     SalesInvoiceItem,
+    SalesOrder,
+    SalesOrderItem,
     StockBin,
     StockEntry,
     StockEntryItem,
@@ -321,3 +323,72 @@ def test_no_genera_segunda_dn_si_las_lineas_ya_provienen_de_una_dn(entorno_conta
 
         after = database.session.execute(select(database.func.count()).select_from(DeliveryNote)).scalar_one()
         assert after == before
+
+
+def test_factura_cancela_dn_y_revierte_relaciones_con_la_orden(entorno_contable_aislado):
+    """#1040: la DN cancelada revierte la relación con la orden y su cache."""
+    app = entorno_contable_aislado.app
+    item_code, warehouse_code = _preparar_inventario(app)
+    with app.app_context():
+        invoice_id = _factura(app, item_code, warehouse_code)
+        dn_id = _dn_automatica(app, invoice_id)
+        customer = database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one()
+        orden = SalesOrder(
+            company="cacao",
+            customer_id=customer.id,
+            posting_date=FECHA,
+            docstatus=1,
+            status="open",
+        )
+        database.session.add(orden)
+        database.session.flush()
+        linea = SalesOrderItem(
+            sales_order_id=orden.id,
+            item_code=item_code,
+            item_name="Artículo propiedad",
+            qty=Decimal("1"),
+            uom="UND",
+            qty_in_base_uom=Decimal("1"),
+            rate=Decimal("100"),
+            amount=Decimal("100"),
+            delivered_qty=Decimal("1"),
+        )
+        database.session.add(linea)
+        database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                company="cacao",
+                source_type="sales_order",
+                source_id=orden.id,
+                source_item_id=linea.id,
+                target_type="delivery_note",
+                target_id=dn_id,
+                target_item_id=linea.id,
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom="UND",
+                rate=Decimal("100"),
+                amount=Decimal("100"),
+                relation_type="delivery",
+                status="active",
+            )
+        )
+        database.session.commit()
+        invoice = database.session.get(SalesInvoice, invoice_id)
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with app.test_request_context("/sales"), audit_actor(actor.id, actor.name):
+            _cancel_linked_delivery_note(invoice, reason="Cancelar factura", actor_user_id=actor.id)
+        database.session.commit()
+
+        relation = database.session.execute(
+            select(DocumentRelation).filter_by(
+                source_type="sales_order",
+                source_id=orden.id,
+                target_type="delivery_note",
+                target_id=dn_id,
+            )
+        ).scalar_one()
+        database.session.refresh(linea)
+
+    assert relation.status == "reverted"
+    assert linea.delivered_qty == Decimal("0")
