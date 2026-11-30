@@ -304,3 +304,18 @@ def test_deleting_reconciled_source_lines_preserves_reconciliation_evidence(matc
 
         assert database.session.get(PurchaseReconciliationItem, reconciliation_item_id) is not None
         assert database.session.get(source_model, source_id) is not None
+
+
+def test_uom_omitida_equivale_a_la_uom_base_del_articulo(matching_scenario):
+    """Una línea de OC sin UOM y otra con EA forman el mismo grupo de matching."""
+    app, ids = matching_scenario
+
+    with app.app_context():
+        order_item = database.session.execute(database.select(PurchaseOrderItem)).scalar_one()
+        order_item.uom = None
+        database.session.commit()
+
+        result = reconcile_purchase_invoice(ids["two_way"])
+
+        assert result.matching_result == "MATCH_PARTIAL"
+        assert result.matched_qty == Decimal("5")

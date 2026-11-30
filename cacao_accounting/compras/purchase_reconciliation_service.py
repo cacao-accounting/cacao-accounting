@@ -991,8 +991,12 @@ def _normalized_line_uom(line: Any) -> str | None:
         or database.session.execute(select(Item).filter_by(code=item_code)).scalar_one_or_none()
     )
     base_uom = getattr(item, "default_uom", None) if item else None
-    if not base_uom or not uom or uom == base_uom:
+    if not base_uom:
         return uom
+    if not uom:
+        return base_uom
+    if uom == base_uom:
+        return base_uom
     conversion = database.session.execute(
         select(ItemUOMConversion.id).where(
             ItemUOMConversion.item_code == item_code,
