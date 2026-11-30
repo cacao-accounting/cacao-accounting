@@ -256,11 +256,9 @@ class AccountingMapper:
                 continue
             account_id = self._resolve_tax_account(context, fiscal_line.account_id, concept=fiscal_line.concept)
             if not account_id:
-                if fiscal_line.accounting_treatment == "separate_tax_account":
-                    raise ValueError(
-                        _("La línea fiscal '%(concept)s' requiere una cuenta contable.") % {"concept": fiscal_line.concept}
-                    )
-                continue
+                raise ValueError(
+                    _("La línea fiscal '%(concept)s' requiere una cuenta contable.") % {"concept": fiscal_line.concept}
+                )
             is_debit = (context.transaction_direction == "purchase" and fiscal_line.type != "withholding") or (
                 context.transaction_direction == "sales" and fiscal_line.type == "withholding"
             )
