@@ -269,8 +269,18 @@ def test_dos_sesiones_concurrentes_dejan_un_nombre_y_un_conflicto(tmp_path, monk
     suffix = uuid4().hex[:8]
     with app.app_context():
         database.create_all()
-        database.session.add_all(
-            [
+        with database.session.no_autoflush:
+            entity_existe = (
+                database.session.execute(database.select(Entity).filter_by(code="cacao")).scalar_one_or_none() is not None
+            )
+            moneda_existe = (
+                database.session.execute(database.select(Currency).filter_by(code="NIO")).scalar_one_or_none() is not None
+            )
+        if not moneda_existe:
+            database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
+            database.session.flush()
+        if not entity_existe:
+            database.session.add(
                 Entity(
                     code="cacao",
                     name="Cacao",
@@ -278,14 +288,12 @@ def test_dos_sesiones_concurrentes_dejan_un_nombre_y_un_conflicto(tmp_path, monk
                     tax_id="J0001",
                     currency="NIO",
                     enabled=True,
-                ),
-                Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True),
-            ]
-        )
+                )
+            )
         database.session.flush()
         account = Accounts(
             entity="cacao",
-            code="1101",
+            code=f"1101-{suffix}",
             name="Caja",
             classification="asset",
             account_type="petty_cash",
@@ -351,6 +359,13 @@ def test_error_de_integridad_ajeno_no_se_confunde_con_duplicado():
     assert bank_services._is_petty_cash_name_conflict(
         IntegrityError(
             "INSERT", {}, Exception("UNIQUE constraint failed: petty_cash_account.company, petty_cash_account.name")
+        )
+    )
+    assert bank_services._is_petty_cash_name_conflict(
+        IntegrityError(
+            "UPDATE",
+            {},
+            Exception("(1062, \"Duplicate entry 'cacao-Caja' for key 'petty_cash_account.uq_petty_cash_account'\")"),
         )
     )
     assert (
