@@ -182,6 +182,7 @@ def test_editar_conciliacion_sin_libro_activo_rechaza_controlado(app, authentica
         f"/cash_management/petty-cash-reconciliation/{rec_id}/edit",
         data={
             "reconciliation_date": date.today().isoformat(),
+            "version": "1",
             "counted_cash": "90.00",
             "explanation": "edit",
         },

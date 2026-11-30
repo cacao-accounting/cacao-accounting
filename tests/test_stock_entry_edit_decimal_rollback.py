@@ -82,6 +82,7 @@ def _formulario(series_id: str, **extra: str) -> dict[str, str]:
         "from_warehouse": "BOD01",
         "to_warehouse": "BOD01",
         "remarks": "Cabecera editada",
+        "version": "1",
         "item_code_0": "ART01",
         "qty_0": "2",
         "uom_0": "UND",

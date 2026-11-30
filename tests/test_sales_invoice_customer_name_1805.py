@@ -85,13 +85,13 @@ def test_factura_creada_y_editada_actualiza_nombre_del_cliente(entorno_contable_
         invoice = database.session.execute(
             select(SalesInvoice).filter_by(remarks=f"CLIENTE-1805-{suffix}", docstatus=0)
         ).scalar_one()
-        invoice_id = invoice.id
+        invoice_id, version = invoice.id, invoice.version
         assert invoice.customer_id == first_id
         assert invoice.customer_name == f"Cliente 1805A-{suffix}"
 
     edited = client.post(
         f"/sales/sales-invoice/{invoice_id}/edit",
-        data=_form(second_id, f"CLIENTE-1805-EDIT-{suffix}"),
+        data={**_form(second_id, f"CLIENTE-1805-EDIT-{suffix}"), "version": str(version)},
     )
     assert edited.status_code == 302
 

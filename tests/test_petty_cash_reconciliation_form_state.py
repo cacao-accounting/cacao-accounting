@@ -74,6 +74,7 @@ def test_edicion_rechazada_conserva_conteo_y_explicacion(app, authenticated_clie
         URL_EDITAR.format(id=conciliacion_borrador["reconciliation"]),
         data={
             "reconciliation_date": "2026-05-20",
+            "version": "1",
             "counted_cash": "-5",
             "explanation": "Conteo rechazado",
         },

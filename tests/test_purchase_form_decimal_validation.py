@@ -197,7 +197,7 @@ def test_edicion_solicitud_conserva_lineas_con_decimal_invalido(app, entorno_con
     solicitud_id, _sufijo = _solicitud_inicial(app)
     respuesta = authenticated_client().post(
         f"/buying/purchase-request/{solicitud_id}/edit",
-        data=_datos_linea("edición inválida", "qty_0", "NaN", _supplier_id(app)),
+        data={**_datos_linea("edición inválida", "qty_0", "NaN", _supplier_id(app)), "version": "1"},
     )
 
     assert respuesta.status_code == 200

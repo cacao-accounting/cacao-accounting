@@ -438,7 +438,7 @@ def test_edicion_rechaza_entrega_hermana_y_conserva_linea_y_vinculo(flujo_entreg
 
     response = client.post(
         RUTA_EDICION.format(invoice_id=note_id),
-        data=_formulario_nota(sources, sources["delivery_b_id"]),
+        data={**_formulario_nota(sources, sources["delivery_b_id"]), "version": "1"},
     )
 
     assert response.status_code == 302

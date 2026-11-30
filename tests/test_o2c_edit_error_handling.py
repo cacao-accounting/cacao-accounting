@@ -143,6 +143,7 @@ def test_edicion_sin_lineas_responde_controlado_y_conserva_lineas(entorno_contab
             "posting_date": FECHA.isoformat(),
             "customer_id": cliente_id,
             "remarks": marcador,
+            "version": "1",
         },
     )
     assert respuesta.status_code == 302, "El handler de edición debe capturar el error y redirigir, no romper."
@@ -185,6 +186,7 @@ def test_edicion_con_error_de_totales_responde_controlado_y_conserva_lineas(
             "posting_date": FECHA.isoformat(),
             "customer_id": cliente_id,
             "remarks": marcador,
+            "version": "1",
             "item_code_0": "ART01",
             "item_name_0": "Articulo Comercial",
             "qty_0": "2",
@@ -241,6 +243,7 @@ def test_edicion_orden_venta_persiste_linea_despues_de_hueco(entorno_contable, a
             "posting_date": FECHA.isoformat(),
             "customer_id": customer_id,
             "remarks": marker,
+            "version": "1",
             "item_code_0": "ART01",
             "item_name_0": "Articulo Comercial",
             "qty_0": "2",

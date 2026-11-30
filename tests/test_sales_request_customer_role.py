@@ -90,6 +90,7 @@ def test_edicion_rechaza_proveedor_y_conserva_cabecera(app, authenticated_client
             "currency": "NIO",
             "posting_date": "2026-05-16",
             "customer_id": proveedor_sin_rol_cliente,
+            "version": "1",
         },
         follow_redirects=True,
     )

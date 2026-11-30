@@ -150,6 +150,7 @@ def _form_from_render(config: dict, **header_overrides: str) -> dict[str, str]:
         "transaction_currency": header.get("currency", "NIO"),
         "posting_date": "2026-05-16",
         "remarks": "Edited header",
+        "version": "1",
     }
     form.update(header_overrides)
     for index, line in enumerate(config["initialLines"]):
