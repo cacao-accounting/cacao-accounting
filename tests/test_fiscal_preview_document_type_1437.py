@@ -60,13 +60,13 @@ def fiscal_scene():
         database.engine.dispose()
 
 
-def _tax_rule(*, applies_to: str, event: str, rate: str) -> str:
+def _tax_rule(*, applies_to: str, event: str, rate: str, tax_type: str = "tax", concept: str = "IVA") -> str:
     rule = TaxRule(
         company="cacao",
-        name=f"Regla {event}",
+        name=f"Regla {event} {concept}",
         applies_to=applies_to,
-        concept="IVA",
-        tax_type="tax",
+        concept=concept,
+        tax_type=tax_type,
         calculation_method="percentage",
         rate=Decimal(rate),
         recognition_event=event,
@@ -169,3 +169,31 @@ def test_credit_note_preview_ignores_invoice_rules(fiscal_scene):
     assert [Decimal(line["rate"]) for line in result["tax_lines"]] == [Decimal("5")]
     assert Decimal(result["summary"]["document_tax_total"]) == Decimal("5")
     assert Decimal(result["summary"]["grand_total"]) == Decimal("105")
+
+
+def test_regla_deduction_resta_del_total(fiscal_scene):
+    """Una regla de descuento reduce el total del preview, no lo incrementa."""
+    with fiscal_scene.app_context():
+        _tax_rule(
+            applies_to="sales",
+            event="sales_invoice_confirmed",
+            rate="10",
+            tax_type="deduction",
+            concept="Descuento",
+        )
+
+        result = fiscal_preview(
+            {
+                "document_type": "sales_invoice",
+                "company": "cacao",
+                "currency": "NIO",
+                "posting_date": "2026-05-15",
+                "party_type": "customer",
+                "party_id": "CLI-1",
+                "lines": [{"item_code": "ITEM-1", "qty": "1", "rate": "100"}],
+            }
+        )
+
+    assert result["tax_lines"][0]["type"] == "deduction"
+    assert Decimal(result["summary"]["document_tax_total"]) == Decimal("-10")
+    assert Decimal(result["summary"]["grand_total"]) == Decimal("90")

@@ -301,7 +301,7 @@ class FiscalEngine:
         # Consolidate totals
         doc_tax_total = sum(
             (
-                line_item.amount
+                -line_item.amount if line_item.type == "deduction" else line_item.amount
                 for line_item in tax_lines
                 if line_item.affects_document_total and not line_item.included_in_price and line_item.type != "withholding"
             ),
