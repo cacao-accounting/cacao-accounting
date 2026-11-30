@@ -28758,3 +28758,18 @@ msgstr "The file or documents changed after part of the batch was committed. Kee
 
 msgid "No se pudo verificar el archivo fuente para guardar el progreso del lote."
 msgstr "The source file could not be verified to save batch progress."
+
+msgid "El tipo de pago '%(payment_type)s' no es válido."
+msgstr "The payment type '%(payment_type)s' is not valid."
+
+msgid "Vale de caja chica actualizado."
+msgstr "Petty cash voucher updated."
+
+msgid "No se puede cambiar la compañía del vale."
+msgstr "The voucher company cannot be changed."
+
+msgid "Solo se pueden editar vales en estado borrador."
+msgstr "Only vouchers in draft status can be edited."
+
+msgid "Editar Vale de Caja Chica"
+msgstr "Edit Petty Cash Voucher"
