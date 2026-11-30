@@ -683,20 +683,33 @@ def _load_credit_note_and_source(
     return note, source
 
 
-def _physical_return_items_by_code(note: PurchaseInvoice) -> dict[str, list[Any]]:
-    """Index the physical return lines, requiring a posted return when applicable."""
-    # La cancelación de la devolución bloquea su documento; esta lectura
-    # bloqueante impide confirmar la nota contra una devolución que dejó de
-    # estar aprobada entre la validación y el commit (#2355).
-    return_receipt = (
-        database.session.get(PurchaseReceipt, note.purchase_receipt_id, with_for_update=True, populate_existing=True)
-        if note.purchase_receipt_id
-        else None
+def ensure_physical_return_is_approved(note: PurchaseInvoice) -> PurchaseReceipt | None:
+    """Lock and validate the return receipt referenced by a physical credit note.
+
+    La cancelación de la devolución actualiza su estado bajo el lock de fila.
+    Esta lectura bloqueante debe ejecutarse antes de cualquier validación
+    genérica del enlace documental para que el POST de la nota no confirme
+    contra una devolución que dejó de estar aprobada entre la validación y el
+    commit (#2355/#2421).
+    """
+    if note.credit_note_type != "physical_return" or not note.purchase_receipt_id:
+        return None
+    return_receipt = database.session.get(
+        PurchaseReceipt,
+        note.purchase_receipt_id,
+        with_for_update=True,
+        populate_existing=True,
     )
-    if note.credit_note_type != "physical_return":
-        return {}
     if return_receipt is None or not return_receipt.is_return or return_receipt.docstatus != 1:
         raise PurchaseReconciliationError(_("La nota física requiere una devolución de recepción aprobada."))
+    return return_receipt
+
+
+def _physical_return_items_by_code(note: PurchaseInvoice) -> dict[str, list[Any]]:
+    """Index the physical return lines, requiring a posted return when applicable."""
+    return_receipt = ensure_physical_return_is_approved(note)
+    if return_receipt is None:
+        return {}
     return _index_items_by_code(_receipt_items(return_receipt.id))
 
 

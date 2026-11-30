@@ -42,7 +42,7 @@ def test_fila_vacia_no_trunca_las_lineas_siguientes(app, monkeypatch):
 
 def test_fila_vacia_no_trunca_lineas_de_conciliacion(app, monkeypatch):
     """Las conciliaciones también procesan cada línea enviada después de un hueco."""
-    validadas: list[tuple[str, str | None]] = []
+    validadas: list[tuple[str, str | None, str | None]] = []
     guardadas: list[tuple[int, str, str | None]] = []
 
     def validar(company, lines):
@@ -76,7 +76,7 @@ def test_fila_vacia_no_trunca_lineas_de_conciliacion(app, monkeypatch):
         total = inventario._save_stock_reconciliation_items(entry)
 
     assert total == Decimal("20")
-    assert validadas == [("A", "WH-A"), ("B", "WH-A")]
+    assert validadas == [("A", "WH-A", None), ("B", "WH-A", None)]
     assert guardadas == [(1, "A", "WH-A"), (2, "B", "WH-A")]
 
 

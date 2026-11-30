@@ -25,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from flask_login import current_user, login_required
 
 from cacao_accounting.compras.purchase_reconciliation_service import (
+    ensure_physical_return_is_approved,
     get_purchase_order_status_report,
     get_purchase_reconciliation_panel_groups,
     get_purchase_reconciliation_pending,
@@ -3602,6 +3603,10 @@ def compras_factura_compra_submit(invoice_id: str):
         abort(400)
     try:
         _validated_purchase_supplier(registro.supplier_id, registro.company)
+        # #2421: el guard de la devolución física debe tomar su lock antes de
+        # las validaciones genéricas del enlace documental; así una
+        # cancelación concurrente se observa con el rechazo canónico.
+        ensure_physical_return_is_approved(registro)
         items = (
             database.session.execute(
                 database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=registro.id, is_superseded=False)
