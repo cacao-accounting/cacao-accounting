@@ -897,7 +897,7 @@ def _create_line_relation(
         "purchase_order": {"purchase_request", "purchase_quotation", "supplier_quotation"},
         "purchase_quotation": {"purchase_request"},
         "supplier_quotation": {"purchase_request", "purchase_quotation"},
-        "purchase_receipt": {"purchase_order"},
+        "purchase_receipt": {"purchase_order", "purchase_receipt"},
         "purchase_invoice": {"purchase_order", "purchase_receipt", "purchase_invoice"},
     }
     if source_type not in allowed_source_types.get(target_type, set()):
@@ -1317,8 +1317,7 @@ def _save_purchase_receipt_items(receipt_id: str) -> tuple[Decimal, Decimal]:
             linea.base_amount, _base_rate = _compute_base_amounts(amount, exchange_rate)
             database.session.add(linea)
             database.session.flush()
-            if not getattr(receipt, "is_return", False):
-                _create_line_relation(i, "purchase_receipt", receipt_id, linea.id, qty, uom, rate, amount)
+            _create_line_relation(i, "purchase_receipt", receipt_id, linea.id, qty, uom, rate, amount)
             total_qty += qty
             total += amount
             line_count += 1

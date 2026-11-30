@@ -579,6 +579,29 @@ def allocate_purchase_invoice_receipt_lines(
     return allocations
 
 
+def _return_original_item_from_relation(
+    return_item: PurchaseReceiptItem,
+    original: PurchaseReceipt,
+) -> PurchaseReceiptItem | None:
+    """Resuelve la línea original exacta mediante la relación de la devolución."""
+    relation = database.session.execute(
+        select(DocumentRelation).where(
+            DocumentRelation.source_type == "purchase_receipt",
+            DocumentRelation.source_id == original.id,
+            DocumentRelation.target_type == "purchase_receipt",
+            DocumentRelation.target_id == return_item.purchase_receipt_id,
+            DocumentRelation.target_item_id == return_item.id,
+            DocumentRelation.status == "active",
+        )
+    ).scalar_one_or_none()
+    if relation is None or not relation.source_item_id:
+        return None
+    source_item = database.session.get(PurchaseReceiptItem, relation.source_item_id)
+    if source_item is None or source_item.purchase_receipt_id != original.id:
+        return None
+    return source_item
+
+
 def create_purchase_receipt_return_allocations(receipt_id: str) -> list[PurchaseReceiptReturnAllocation]:
     """Validate and persist physical return allocations against a receipt."""
     returned_receipt = database.session.get(PurchaseReceipt, receipt_id, with_for_update=True)
@@ -596,12 +619,14 @@ def create_purchase_receipt_return_allocations(receipt_id: str) -> list[Purchase
         original_items[item.item_code].append(item)
     allocations: list[PurchaseReceiptReturnAllocation] = []
     for return_item in _receipt_items(returned_receipt.id):
-        original_candidates = original_items.get(return_item.item_code, [])
-        if len(original_candidates) != 1:
-            raise PurchaseReconciliationError(
-                _("La línea de devolución no corresponde de forma unívoca a la recepción original.")
-            )
-        original_item = original_candidates[0]
+        original_item = _return_original_item_from_relation(return_item, original)
+        if original_item is None:
+            original_candidates = original_items.get(return_item.item_code, [])
+            if len(original_candidates) != 1:
+                raise PurchaseReconciliationError(
+                    _("La línea de devolución no corresponde de forma unívoca a la recepción original.")
+                )
+            original_item = original_candidates[0]
         qty = _decimal_value(return_item.qty)
         qty_in_base_uom = _item_qty_in_base_uom(return_item)
         already_returned = sum(
