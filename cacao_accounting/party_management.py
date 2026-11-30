@@ -510,11 +510,18 @@ def update_party_contact(party_id: str, link_id: str, values: Mapping[str, str |
 
 
 def deactivate_party_contact(party_id: str, link_id: str) -> None:
-    """Desactiva un contacto vinculado al tercero."""
+    """Desactiva el vínculo del contacto, preservando otros terceros que lo comparten."""
     link = _party_contact_link(party_id, link_id)
-    contact = database.session.get(Contact, link.contact_id)
-    if contact:
-        contact.is_active = False
+    contact_id = link.contact_id
+    database.session.delete(link)
+    database.session.flush()
+    remaining = database.session.execute(
+        select(PartyContact.id).where(PartyContact.contact_id == contact_id).limit(1)
+    ).scalar_one_or_none()
+    if remaining is None:
+        contact = database.session.get(Contact, contact_id)
+        if contact:
+            contact.is_active = False
 
 
 def create_party_address(party_id: str, values: Mapping[str, str | None]) -> Address:
@@ -564,11 +571,18 @@ def update_party_address(party_id: str, link_id: str, values: Mapping[str, str |
 
 
 def deactivate_party_address(party_id: str, link_id: str) -> None:
-    """Desactiva una direccion vinculada al tercero."""
+    """Desactiva el vínculo de la dirección, preservando otros terceros."""
     link = _party_address_link(party_id, link_id)
-    address = database.session.get(Address, link.address_id)
-    if address:
-        address.is_active = False
+    address_id = link.address_id
+    database.session.delete(link)
+    database.session.flush()
+    remaining = database.session.execute(
+        select(PartyAddress.id).where(PartyAddress.address_id == address_id).limit(1)
+    ).scalar_one_or_none()
+    if remaining is None:
+        address = database.session.get(Address, address_id)
+        if address:
+            address.is_active = False
 
 
 def _party_contact_link(party_id: str, link_id: str) -> PartyContact:
