@@ -473,6 +473,7 @@ def _book_exchange_rate(company: str, source: str, target: str, posting_date: da
         .where(ExchangeRate.origin == source, ExchangeRate.destination == target, ExchangeRate.date <= posting_date)
         .order_by(ExchangeRate.date.desc())
         .limit(1)
+        .with_for_update()
     ).scalar_one_or_none()
     direct_rate = _positive_finite_rate(row.rate) if row else None
     if direct_rate is not None:
@@ -482,6 +483,7 @@ def _book_exchange_rate(company: str, source: str, target: str, posting_date: da
         .where(ExchangeRate.origin == target, ExchangeRate.destination == source, ExchangeRate.date <= posting_date)
         .order_by(ExchangeRate.date.desc())
         .limit(1)
+        .with_for_update()
     ).scalar_one_or_none()
     inverse_rate = _positive_finite_rate(inverse.rate) if inverse else None
     if inverse_rate is not None:
