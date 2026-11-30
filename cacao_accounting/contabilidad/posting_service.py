@@ -4783,13 +4783,12 @@ def post_purchase_receipt(document: PurchaseReceipt, ledger_code: str | None = N
         create_purchase_receipt_return_allocations,
     )
 
-    matching_config = get_matching_config(company)
+    get_matching_config(company)
     bridge_account_id = _resolve_item_account_id(None, company, "bridge")
-    if matching_config.bridge_account_required:
-        bridge_account_id = _require_account(
-            bridge_account_id,
-            "Falta la cuenta puente configurada para lacompañia.",
-        )
+    bridge_account_id = _require_account(
+        bridge_account_id,
+        "Falta la cuenta puente configurada para la compañía.",
+    )
     if document.is_return:
         create_purchase_receipt_return_allocations(document.id)
         _prepare_purchase_return_inventory_costs(document)
