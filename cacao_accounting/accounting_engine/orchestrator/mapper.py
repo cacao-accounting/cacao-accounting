@@ -256,6 +256,10 @@ class AccountingMapper:
                 continue
             account_id = self._resolve_tax_account(context, fiscal_line.account_id, concept=fiscal_line.concept)
             if not account_id:
+                # Una regla exenta o al 0 % no mueve importe y puede omitir
+                # cuenta; bloquearla impediría contabilizar el documento (#2410).
+                if fiscal_line.amount == 0:
+                    continue
                 raise ValueError(
                     _("La línea fiscal '%(concept)s' requiere una cuenta contable.") % {"concept": fiscal_line.concept}
                 )

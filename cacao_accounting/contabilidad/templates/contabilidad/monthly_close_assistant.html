@@ -234,6 +234,8 @@
           <td>
             {% if template.id in applied_ids %}
             <span class="badge text-bg-success">{{ _('Aplicada') }}</span>
+            {% elif template.id in pending_ids and pending_journals.get(template.id) %}
+            <a class="badge text-bg-info text-decoration-none" href="{{ url_for('contabilidad.ver_comprobante', identifier=pending_journals[template.id]) }}">{{ _('Pendiente') }}</a>
             {% else %}
             <span class="badge {% if template.id in pending_ids %}text-bg-info{% else %}text-bg-warning{% endif %}">{{ _('Pendiente') }}</span>
             {% endif %}

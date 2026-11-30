@@ -71,3 +71,67 @@ def test_cuenta_con_saldo_inicial_sin_movimiento_queda_pendiente(entorno_contabl
 
     assert status.has_cash_accounts is True
     assert any(item["id"] == opening.id for item in status.pending_accounts)
+
+
+def test_cuenta_cuya_ventana_cancela_la_apertura_sigue_pendiente(entorno_contable_aislado):
+    """Un movimiento de ventana que deja cierre cero no oculta la cuenta sin mapeo."""
+    with entorno_contable_aislado.app.app_context():
+        suffix = uuid4().hex[:6]
+        book = database.session.execute(database.select(Book).filter_by(code="DEFAULT_BOOK")).scalar_one()
+        cash = Accounts(
+            entity="cacao",
+            code=f"1201{suffix[:2]}",
+            name="Caja mapeada 2413",
+            group=False,
+            active=True,
+            enabled=True,
+            classification="asset",
+            account_type="cash",
+        )
+        unmapped = Accounts(
+            entity="cacao",
+            code=f"1202{suffix[:2]}",
+            name="Cuenta con cierre cero",
+            group=False,
+            active=True,
+            enabled=True,
+            classification="asset",
+            account_type="bank",
+        )
+        database.session.add_all([cash, unmapped])
+        database.session.flush()
+        database.session.add(CashFlowAccountMapping(company="cacao", account_id=cash.id, flow_section="cash"))
+        database.session.add_all(
+            [
+                GLEntry(
+                    company="cacao",
+                    ledger_id=book.id,
+                    account_id=unmapped.id,
+                    posting_date=date(2026, 4, 15),
+                    debit=Decimal("100"),
+                    credit=Decimal("0"),
+                    account_currency="NIO",
+                    company_currency="NIO",
+                    voucher_type="journal_entry",
+                    voucher_id="OPENING-2413",
+                ),
+                GLEntry(
+                    company="cacao",
+                    ledger_id=book.id,
+                    account_id=unmapped.id,
+                    posting_date=date(2026, 5, 10),
+                    debit=Decimal("0"),
+                    credit=Decimal("100"),
+                    account_currency="NIO",
+                    company_currency="NIO",
+                    voucher_type="journal_entry",
+                    voucher_id="WINDOW-2413",
+                ),
+            ]
+        )
+        database.session.commit()
+
+        status = get_cash_flow_configuration_status("cacao", None, "P2026-05")
+
+    assert status.has_cash_accounts is True
+    assert any(item["id"] == unmapped.id for item in status.pending_accounts)

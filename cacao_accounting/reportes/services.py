@@ -4096,8 +4096,16 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
         qty_base = getattr(item, "qty_in_base_uom", None)
         row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
         row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
+    base_uoms = _item_base_uoms(totals)
     rows = [
-        ReportRow({"item_code": item_code, "qty": values["qty"], "amount": values["amount"]})
+        ReportRow(
+            {
+                "item_code": item_code,
+                "qty": values["qty"],
+                "uom": base_uoms.get(item_code),
+                "amount": values["amount"],
+            }
+        )
         for item_code, values in sorted(totals.items())
     ]
     return PaginatedReport(
@@ -4107,6 +4115,14 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
             "amount": sum((values["amount"] for values in totals.values()), Decimal("0")),
         },
     )
+
+
+def _item_base_uoms(totals: dict[str, dict[str, Decimal]]) -> dict[str, str]:
+    """Resuelve la UOM base que etiqueta las cantidades agregadas por item."""
+    if not totals:
+        return {}
+    rows = database.session.execute(select(Item.code, Item.default_uom).where(Item.code.in_(totals))).all()
+    return {code: uom for code, uom in rows if uom}
 
 
 def get_sales_by_customer(filters: OperationalReportFilters) -> PaginatedReport:
@@ -4147,8 +4163,16 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
         qty_base = getattr(item, "qty_in_base_uom", None)
         row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
         row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
+    base_uoms = _item_base_uoms(totals)
     rows = [
-        ReportRow({"item_code": item_code, "qty": values["qty"], "amount": values["amount"]})
+        ReportRow(
+            {
+                "item_code": item_code,
+                "qty": values["qty"],
+                "uom": base_uoms.get(item_code),
+                "amount": values["amount"],
+            }
+        )
         for item_code, values in sorted(totals.items())
     ]
     return PaginatedReport(

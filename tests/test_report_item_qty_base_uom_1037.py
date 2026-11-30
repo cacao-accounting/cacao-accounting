@@ -62,6 +62,7 @@ def test_ventas_por_item_usan_cantidad_base(entorno_contable_aislado):
         database.session.flush()
         item = database.session.execute(database.select(Item).filter_by(code="ART01")).scalar_one()
         item_code = item.code
+        item_uom = item.default_uom
         first = SalesInvoice(
             company="cacao",
             posting_date=date(2026, 5, 10),
@@ -93,6 +94,47 @@ def test_ventas_por_item_usan_cantidad_base(entorno_contable_aislado):
 
     row = next(row for row in report.rows if row.values["item_code"] == item_code)
     assert row.values["qty"] == Decimal("22")
+    assert row.values["uom"] == item_uom
+
+
+def test_reporte_usa_qty_transaccional_si_falta_la_base(entorno_contable_aislado):
+    """Una línea histórica sin qty_in_base_uom conserva su cantidad transaccional."""
+    app = entorno_contable_aislado.app
+    suffix = uuid4().hex[:6]
+    with app.app_context():
+        item = database.session.execute(database.select(Item).filter_by(code="ART01")).scalar_one()
+        item_code, item_uom = item.code, item.default_uom
+        invoice = SalesInvoice(
+            company="cacao",
+            posting_date=date(2026, 5, 11),
+            docstatus=1,
+            document_no=f"SV-FALLBACK-{suffix}",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            is_return=False,
+        )
+        database.session.add(invoice)
+        database.session.flush()
+        database.session.add(
+            SalesInvoiceItem(
+                sales_invoice_id=invoice.id,
+                item_code=item.code,
+                item_name="Artículo 1037",
+                qty=Decimal("7"),
+                qty_in_base_uom=None,
+                uom=item_uom,
+                rate=Decimal("10"),
+                amount=Decimal("70"),
+            )
+        )
+        database.session.commit()
+
+        report = get_sales_by_item(OperationalReportFilters(company="cacao"))
+
+    row = next(row for row in report.rows if row.values["item_code"] == item_code)
+    assert row.values["qty"] == Decimal("7")
+    assert row.values["uom"] == item_uom
 
 
 def test_compras_por_item_usan_cantidad_base(entorno_contable_aislado):
