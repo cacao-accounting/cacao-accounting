@@ -4123,6 +4123,10 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
     criteria = [
         (LandedCostAllocation.document_type == "purchase_receipt") & (LandedCostAllocation.document_id == source.id),
     ]
+    if invoice_ids:
+        criteria.append(
+            (LandedCostAllocation.document_type == "purchase_invoice") & LandedCostAllocation.document_id.in_(invoice_ids)
+        )
     if import_ids:
         criteria.append(
             (LandedCostAllocation.document_type == "import_landed_cost") & LandedCostAllocation.document_id.in_(import_ids)
@@ -4132,7 +4136,7 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
             LandedCostAllocation.company == document.company,
             LandedCostAllocation.item_code == line.item_code,
             LandedCostAllocation.warehouse == warehouse,
-            (criteria[0] if len(criteria) == 1 else criteria[0] | criteria[1]),
+            or_(*criteria),
         )
     ).scalar_one()
     return (_decimal_value(landed_total) / source_qty).quantize(Decimal("0.000000001"))
