@@ -292,3 +292,54 @@ def test_descubrimiento_conserva_aplicaciones_pendientes(entorno_contable_aislad
         )
         assert len(entries) == 2
         assert _ultimo_check(run_id).check_status == "passed"
+
+
+def test_cierre_aplica_plantillas_en_fechas_distintas_del_periodo(entorno_contable_aislado):
+    """#1149: el asistente respeta una fecha de aplicación por plantilla."""
+    env = entorno_contable_aislado
+    first = _plantilla(env, f"FECHA-A-{uuid4().hex[:6]}")
+    second = _plantilla(env, f"FECHA-B-{uuid4().hex[:6]}")
+    run_id, period_id = _cierre(env)
+
+    response = _cliente(env).post(
+        f"/accounting/period-close/monthly/{run_id}/apply-recurring",
+        data={
+            "template_ids": [first, second],
+            f"application_date_{first}": "2026-05-05",
+            f"application_date_{second}": "2026-05-19",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    with env.app.app_context():
+        dates = {
+            app.template_id: app.application_date
+            for app in database.session.execute(
+                select(RecurringJournalApplication).filter_by(accounting_period_id=period_id)
+            ).scalars()
+        }
+        assert dates[first] == date(2026, 5, 5)
+        assert dates[second] == date(2026, 5, 19)
+        assert _ultimo_check(run_id).check_status == "passed"
+
+
+def test_cierre_rechaza_fecha_de_aplicacion_fuera_del_periodo(entorno_contable_aislado):
+    """Una fecha fuera del período no genera aplicación ni diario."""
+    env = entorno_contable_aislado
+    template_id = _plantilla(env, f"FUERA-{uuid4().hex[:6]}")
+    run_id, period_id = _cierre(env)
+
+    response = _cliente(env).post(
+        f"/accounting/period-close/monthly/{run_id}/apply-recurring",
+        data={
+            "template_ids": [template_id],
+            f"application_date_{template_id}": "2026-06-01",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    with env.app.app_context():
+        assert _aplicaciones(period_id, template_id) == []
+        assert _ultimo_check(run_id).check_status == "failed"
