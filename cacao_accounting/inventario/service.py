@@ -71,15 +71,24 @@ class InventoryServiceError(ValueError):
     """Error controlado de servicios de inventario."""
 
 
-def validate_stock_reconciliation_line_keys(company: str | None, lines: Sequence[tuple[str | None, str | None]]) -> None:
-    """Rechaza saldos repetidos de artículo y bodega en un mismo conteo físico."""
-    seen: set[tuple[str, str, str]] = set()
-    for item_code, warehouse in lines:
+def validate_stock_reconciliation_line_keys(
+    company: str | None, lines: Sequence[tuple[str | None, str | None] | tuple[str | None, str | None, str | None]]
+) -> None:
+    """Rechaza saldos repetidos de artículo, bodega y dimensión de lote/serial."""
+    seen: set[tuple[str, str, str, str]] = set()
+    for raw_line in lines:
+        item_code, warehouse = raw_line[0], raw_line[1]
+        dimension = raw_line[2] if len(raw_line) > 2 else None
         normalized_item = str(item_code or "").strip()
         normalized_warehouse = str(warehouse or "").strip()
         if not normalized_item or not normalized_warehouse:
             continue
-        key = (str(company or "").strip(), normalized_item, normalized_warehouse)
+        key = (
+            str(company or "").strip(),
+            normalized_item,
+            normalized_warehouse,
+            str(dimension or "").strip(),
+        )
         if key in seen:
             raise InventoryServiceError(_("La conciliación no puede repetir el mismo artículo y bodega."))
         seen.add(key)

@@ -173,8 +173,8 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
     """#1897: la solicitud en curso y la duplicación no pueden leer sin lock."""
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
-    from time import sleep
 
+    from cacao_accounting import default_scope
     from cacao_accounting.default_scope import lock_default_scope
     from cacao_accounting.inventario import routes as inv_routes
 
@@ -261,6 +261,17 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
 
     monkeypatch.setattr(inv_routes, "exige_acceso_compania", lambda *args, **kwargs: None)
     request_ready = Event()
+    reader_started = Event()
+    reader_lock_attempted = Event()
+    release_writer = Event()
+    original_lock = default_scope.lock_default_scope
+
+    def observed_lock(scope, *args, **kwargs):
+        if reader_started.is_set():
+            reader_lock_attempted.set()
+        return original_lock(scope, *args, **kwargs)
+
+    monkeypatch.setattr(default_scope, "lock_default_scope", observed_lock)
 
     def _request_cancellation() -> str:
         with writer.app_context():
@@ -276,12 +287,13 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
             )
             database.session.flush()
             request_ready.set()
-            sleep(0.3)
+            assert release_writer.wait(timeout=10)
             database.session.commit()
             return "requested"
 
     def _duplicate() -> str:
         request_ready.wait(timeout=10)
+        reader_started.set()
         with reader.app_context():
             user = database.session.get(User, user_id)
             try:
@@ -296,6 +308,8 @@ def test_duplicar_con_cancelacion_en_curso_se_serializa(tmp_path, monkeypatch):
     with ThreadPoolExecutor(max_workers=2) as workers:
         first = workers.submit(_request_cancellation)
         second = workers.submit(_duplicate)
+        assert reader_lock_attempted.wait(timeout=10), "La duplicación no intentó el lock compartido."
+        release_writer.set()
         assert first.result(timeout=30) == "requested"
         assert second.result(timeout=30) == "conflict"
 
