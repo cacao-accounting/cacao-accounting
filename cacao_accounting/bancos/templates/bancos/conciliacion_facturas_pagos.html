@@ -43,7 +43,7 @@
       </div>
       <div class="col-md-2">
         <label class="form-label" for="party_type">{{ _("Tipo de tercero") }}</label>
-        <select class="form-select" id="party_type" x-model="filters.party_type" @change="filters.party_id = ''; filters.party_label = ''; clearCandidates()">
+        <select class="form-select" id="party_type" x-model="filters.party_type" @change="filters.party_id = ''; filters.party_label = ''; invalidateCandidates()">
           <option value="customer">{{ _("Cliente") }}</option>
           <option value="supplier">{{ _("Proveedor") }}</option>
         </select>
@@ -200,6 +200,12 @@ function paymentReconciliation() {
     payload: '{}',
     error: '',
     importError: '',
+    candidateRequestId: 0,
+    init() {
+      for (const field of ['filters.company', 'filters.party_type', 'filters.party_id', 'filters.currency']) {
+        this.$watch(field, () => this.invalidateCandidates());
+      }
+    },
     formatMoney(value) {
       return Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     },
@@ -208,7 +214,13 @@ function paymentReconciliation() {
       this.documents = [];
       this.lines = [];
     },
+    invalidateCandidates() {
+      this.candidateRequestId += 1;
+      this.clearCandidates();
+    },
     async loadCandidates() {
+      const requestId = this.candidateRequestId + 1;
+      this.candidateRequestId = requestId;
       this.error = '';
       const params = new URLSearchParams({
         company: this.filters.company || '',
@@ -217,11 +229,13 @@ function paymentReconciliation() {
         currency: this.filters.currency || '',
       });
       const response = await fetch(`/api/document-flow/payment-reconciliation-candidates?${params.toString()}`, { credentials: 'same-origin' });
+      if (requestId !== this.candidateRequestId) return;
       if (!response.ok) {
         this.error = '{{ _("No se pudieron cargar candidatos.") }}';
         return;
       }
       const data = await response.json();
+      if (requestId !== this.candidateRequestId) return;
       this.payments = data.payments || [];
       this.documents = data.documents || [];
       this.lines = [];
