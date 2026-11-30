@@ -251,3 +251,67 @@ def test_pendiente_se_expresa_en_la_uom_de_presentacion(entorno_contable_aislado
     assert item_entrega.qty_in_base_uom == Decimal("24")
     assert relacion.qty == Decimal("2")
     assert relacion.qty_in_base_uom == Decimal("24")
+
+
+def test_estado_pendiente_compara_cantidades_base_consumidas(entorno_contable_aislado):
+    """#966: 5 EA consumidas de 24 EA dejan 19 EA pendientes, no 0."""
+    from cacao_accounting.document_flow.status import calculate_document_status
+
+    app = entorno_contable_aislado.app
+    sufijo = uuid4().hex[:6]
+    with app.app_context():
+        database.session.add(UOM(code="CAJA-966", name="Caja 966", is_active=True))
+        database.session.flush()
+        orden = SalesOrder(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            status="open",
+            customer_name="Cliente 966",
+            document_no=f"SO-966-{sufijo}",
+        )
+        database.session.add(orden)
+        database.session.flush()
+        linea = SalesOrderItem(
+            sales_order_id=orden.id,
+            item_code="ART01",
+            item_name="Artículo 966",
+            qty=Decimal("2"),
+            uom="CAJA-966",
+            qty_in_base_uom=Decimal("24"),
+            rate=Decimal("5"),
+            amount=Decimal("10"),
+        )
+        entrega = DeliveryNote(
+            company="cacao",
+            posting_date=date(2026, 5, 16),
+            docstatus=1,
+            customer_name="Cliente 966",
+            document_no=f"DN-966-{sufijo}",
+        )
+        database.session.add_all([linea, entrega])
+        database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                company="cacao",
+                source_type="sales_order",
+                source_id=orden.id,
+                source_item_id=linea.id,
+                target_type="delivery_note",
+                target_id=entrega.id,
+                target_item_id=linea.id,
+                qty=Decimal("5"),
+                qty_in_base_uom=Decimal("5"),
+                uom="UND",
+                rate=Decimal("5"),
+                amount=Decimal("25"),
+                relation_type="delivery",
+                status="active",
+            )
+        )
+        database.session.commit()
+
+        estado = calculate_document_status("sales_order", orden)
+
+    assert estado.code == "partially_delivered"
+    assert estado.label != "Completado"
