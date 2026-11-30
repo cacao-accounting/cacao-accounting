@@ -6,7 +6,7 @@
 
 **Rama de trabajo:** `estabilizacion`, con seguimiento de la rama remota `origin/estabilizacion`.
 
-**Corte de estado:** 2026-11-29. Verificacion en GitHub; PR abierto: #1660. El plan referencia **182 issues abiertos unicos**; se retiraron **79 referencias a issues cerrados** desde el corte anterior. Flujo: 11 `fix-proposed`, 149 `needs-work`, 22 `sin flujo`, 0 `needs-review`.
+**Corte de estado:** 2026-11-29. Verificacion en GitHub; PR abierto: #1660. El plan referencia **182 issues abiertos unicos**; se retiraron **79 referencias a issues cerrados** desde el corte anterior. Flujo: 13 `fix-proposed`, 147 `needs-work`, 22 `sin flujo`, 0 `needs-review`.
 
 **Estado de commits al corte:** `HEAD` local `7c068c6b`; `origin/estabilizacion` `63753d83`. Los hashes historicos citados en los issues deben verificarse contra la rama antes de considerarse integrados.
 
@@ -90,9 +90,9 @@ Cada entrega de implementación sigue este flujo: leer issue y todos sus comenta
 | [#546](https://github.com/cacao-accounting/cacao-accounting/issues/546) | [AUDIT][R2R][Multimoneda] Las tasas de cambio históricas pueden editarse después de ser usadas | fix-proposed |
 | [#1091](https://github.com/cacao-accounting/cacao-accounting/issues/1091) | Reconstruir vales y gastos pendientes al corte histórico | fix-proposed |
 | [#1105](https://github.com/cacao-accounting/cacao-accounting/issues/1105) | Define contabilización de recepciones sin cuenta puente | fix-proposed |
-| [#1118](https://github.com/cacao-accounting/cacao-accounting/issues/1118) | fix: excluye traslados sin contabilizar del reporte | needs-work |
+| [#1118](https://github.com/cacao-accounting/cacao-accounting/issues/1118) | fix: excluye traslados sin contabilizar del reporte | fix-proposed |
 | [#1124](https://github.com/cacao-accounting/cacao-accounting/issues/1124) | fix: conserva facturas en reportes históricos | needs-work |
-| [#1132](https://github.com/cacao-accounting/cacao-accounting/issues/1132) | fix: define saldo acumulado en detalle del mayor | needs-work |
+| [#1132](https://github.com/cacao-accounting/cacao-accounting/issues/1132) | fix: define saldo acumulado en detalle del mayor | fix-proposed |
 | [#1134](https://github.com/cacao-accounting/cacao-accounting/issues/1134) | fix: reconstruye GRNI con asignaciones vigentes al corte | needs-work |
 | [#1149](https://github.com/cacao-accounting/cacao-accounting/issues/1149) | fix: aplica la frecuencia de diarios recurrentes | needs-work |
 | [#1211](https://github.com/cacao-accounting/cacao-accounting/issues/1211) | Valida costo de inventario consumido al cancelar landed cost | needs-work |
