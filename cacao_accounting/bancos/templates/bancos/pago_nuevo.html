@@ -237,9 +237,8 @@
         }
       },
 
-      parseNumber: function (value) {
-        const parsed = Number.parseFloat(value);
-        return Number.isFinite(parsed) ? parsed : 0;
+      formatDecimal: function (value, decimals = 2) {
+        return globalThis.cacaoDecimal.formatFixed(value || 0, decimals, 'es-NI');
       },
 
       toCurrencyString: function (value) {
@@ -323,7 +322,7 @@
       },
 
       formatCurrency: function (val) {
-        return (this.header.currency || 'NIO') + ' ' + this.parseNumber(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return (this.header.currency || 'NIO') + ' ' + this.formatDecimal(val, 2);
       },
 
       normalizeReferenceAllocation: function (line) {
@@ -943,8 +942,8 @@
                         <td class="text-center" x-text="index + 1"></td>
                         <td x-text="line.reference_label || line.flow_source_type || line.reference_type"></td>
                         <td x-text="line.document_no"></td>
-                        <td class="text-end" x-text="(line.currency || '') + ' ' + parseNumber(line.total_amount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
-                        <td class="text-end" x-text="(line.currency || '') + ' ' + parseNumber(line.outstanding_amount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
+                        <td class="text-end" x-text="(line.currency || '') + ' ' + formatDecimal(line.total_amount, 2)"></td>
+                        <td class="text-end" x-text="(line.currency || '') + ' ' + formatDecimal(line.outstanding_amount, 2)"></td>
                         <td class="text-end">
                             <input type="number" step="0.01" min="0" class="form-control form-control-sm text-end border-0 bg-transparent"
                                    x-model="line.allocated_amount" @input="normalizeReferenceAllocation(line); calculateTotal()">
@@ -1034,9 +1033,9 @@
                             <td class="text-center" x-text="index + 1"></td>
                             <td x-text="line.concept"></td>
                             <td x-text="line.type"></td>
-                            <td class="text-end" x-text="Number(line.base_amount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
-                            <td class="text-end" x-text="Number(line.rate || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
-                            <td class="text-end" x-text="Number(line.amount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
+                            <td class="text-end" x-text="formatDecimal(line.base_amount, 2)"></td>
+                            <td class="text-end" x-text="formatDecimal(line.rate, 2)"></td>
+                            <td class="text-end" x-text="formatDecimal(line.amount, 2)"></td>
                             <td>
                                 <div class="ca-payment-actions">
                                     <button class="btn btn-sm text-primary p-0" type="button" @click="openTaxLineDetails(index)" title="{{ _('Editar') }}">

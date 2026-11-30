@@ -39,6 +39,37 @@ def test_payment_to_currency_string_preserves_decimal_precision():
     assert lines == ["9999999999999.9999", "123456789012.3456", "12.34", "0"]
 
 
+def test_payment_form_displays_large_amounts_without_binary_float():
+    """Payment summaries, document balances, and tax rows format decimal text exactly."""
+    template = Path("cacao_accounting/bancos/templates/bancos/pago_nuevo.html").read_text(encoding="utf-8")
+    match = re.search(r"globalThis\.paymentEntryForm = function \(config\) \{.*?\n  \};", template, re.DOTALL)
+    assert match, "paymentEntryForm not found"
+    source = re.sub(r"\{\{.*?\}\}", "x", match.group(0), flags=re.DOTALL)
+    script = (
+        "globalThis.cacaoLocalIsoDate=()=> '2026-11-01';"
+        "globalThis.cacaoDecimal=require(process.argv[2]);"
+        "function cloneModalLine(line){return line ? {...line} : null;}" + source + """
+const form=globalThis.paymentEntryForm({initial:{currency:'NIO',paid_amount:'9007199254740993.20'}});
+process.stdout.write(JSON.stringify({
+  summary:form.formatCurrency('9007199254740993.20'),
+  document:form.formatDecimal('9007199254740993.20',2),
+  tax:form.formatDecimal('9999999999999.9999',2)
+}));
+"""
+    )
+    result = json.loads(
+        _run_node(script, "cacao_accounting/bancos/templates/bancos/pago_nuevo.html", "cacao_accounting/static/js/decimal.js")
+    )
+
+    assert result == {
+        "summary": "NIO 9,007,199,254,740,993.20",
+        "document": "9,007,199,254,740,993.20",
+        "tax": "10,000,000,000,000.00",
+    }
+    assert "parseNumber(line.total_amount" not in template
+    assert "Number(line.base_amount" not in template
+
+
 def test_payment_alpine_payload_preserves_high_precision_amounts():
     """El flujo completo normaliza y serializa la asignación sin pasar por Number."""
     html = Path("cacao_accounting/bancos/templates/bancos/pago_nuevo.html").read_text(encoding="utf-8")
