@@ -195,6 +195,8 @@ def test_inventario_1841_permanece_retirado(modulo: str, simbolo: str):
         "cacao_accounting/accounting_engine/fiscal/resolver.py",
         "cacao_accounting/compras/purchase_invoice_draft_service.py",
         "cacao_accounting/compras/purchase_order_comparison_service.py",
+        "cacao_accounting/compras/gr_ir_service.py",
+        "cacao_accounting/compras/templates/compras/gr_ir.html",
     ],
 )
 def test_modulos_sin_consumidor_no_reaparecen(ruta: str):
