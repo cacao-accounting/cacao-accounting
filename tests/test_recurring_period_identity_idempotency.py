@@ -100,6 +100,7 @@ def _limpia(codigo: str, periodo_id: str | None = None) -> None:
         for linea in lineas:
             database.session.delete(linea)
         database.session.delete(plantilla)
+        database.session.flush()
     if periodo_id is not None:
         periodo = database.session.get(AccountingPeriod, periodo_id)
         if periodo is not None:
@@ -161,3 +162,22 @@ def test_nombre_inequivoco_es_requerido(app, entorno_contable):
     finally:
         with app.app_context():
             _limpia(codigo)
+
+
+def test_no_reaplica_una_plantilla_revertida_en_el_mismo_periodo(entorno_contable_aislado):
+    """La clave idempotente no se libera al revertir; se devuelve error de negocio."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        codigo, admin = _nueva_plantilla()
+        plantilla = database.session.execute(database.select(RecurringJournalTemplate).filter_by(code=codigo)).scalar_one()
+        periodo = _nuevo_periodo()
+        try:
+            apply_recurring_template(plantilla.id, "FY2026", periodo.name, date(2026, 6, 30), admin, company="cacao")
+            aplicacion = _aplicaciones_de(codigo)[0]
+            aplicacion.status = "reversed"
+            database.session.commit()
+
+            with pytest.raises(RecurringJournalError, match="revertida"):
+                apply_recurring_template(plantilla.id, "FY2026", periodo.name, date(2026, 6, 30), admin, company="cacao")
+        finally:
+            _limpia(codigo, periodo.id)

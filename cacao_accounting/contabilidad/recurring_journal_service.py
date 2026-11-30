@@ -402,6 +402,8 @@ def apply_recurring_template(
     if existing and existing.status == "pending":
         # #1776: reintento idempotente: recuperar aplicaci?n pendiente.
         return _resume_pending_recurring_application(existing, user_id)
+    if existing and existing.status == "reversed":
+        raise RecurringJournalError(_("La plantilla ya fue aplicada y revertida en este período; use un contraasiento."))
 
     items = _recurring_application_items(template)
     base_currency, transaction_currency, primary_book = _recurring_application_currency(template)
