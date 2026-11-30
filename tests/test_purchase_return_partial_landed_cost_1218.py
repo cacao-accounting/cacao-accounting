@@ -152,3 +152,89 @@ def test_landed_cost_de_factura_se_reparte_entre_dos_recibos(entorno_contable):
 
     assert first == Decimal("1")
     assert second == Decimal("1")
+
+
+def test_landed_cost_cancelado_no_se_suma_a_la_devolucion(entorno_contable):
+    """Una asignación histórica de un costo de importación cancelado no vuelve al costo."""
+    with entorno_contable.app.app_context():
+        suffix = uuid4().hex[:6]
+        supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+        warehouse = database.session.execute(database.select(Warehouse).filter_by(company="cacao")).scalars().first()
+        receipt = PurchaseReceipt(
+            company="cacao",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            document_no=f"REC-1217-{suffix}",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add(receipt)
+        database.session.flush()
+        database.session.add(
+            PurchaseReceiptItem(
+                purchase_receipt_id=receipt.id,
+                item_code="ART01",
+                item_name="Artículo 1217",
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom="UND",
+                rate=Decimal("100"),
+                amount=Decimal("100"),
+                warehouse=warehouse.code,
+            )
+        )
+        invoice = PurchaseInvoice(
+            company="cacao",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            document_no=f"PI-1217-{suffix}",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            purchase_receipt_id=receipt.id,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add(invoice)
+        database.session.flush()
+        landed = ImportLandedCost(
+            company="cacao",
+            purchase_invoice_id=invoice.id,
+            document_no=f"LC-1217-{suffix}",
+            posting_date=date(2026, 5, 15),
+            docstatus=2,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            total_charges_amount=Decimal("20"),
+            grand_total=Decimal("20"),
+        )
+        database.session.add(landed)
+        database.session.flush()
+        database.session.add(
+            LandedCostAllocation(
+                company="cacao",
+                document_type="import_landed_cost",
+                document_id=landed.id,
+                document_line_id=f"LC-LINE-{suffix}",
+                item_code="ART01",
+                warehouse=warehouse.code,
+                posting_date=date(2026, 5, 15),
+                base_amount=Decimal("20"),
+                allocated_amount=Decimal("20"),
+                final_inventory_cost=Decimal("120"),
+                unit_inventory_cost=Decimal("120"),
+            )
+        )
+        database.session.commit()
+
+        per_unit = _purchase_return_landed_cost_per_unit(
+            SimpleNamespace(company="cacao"),
+            SimpleNamespace(item_code="ART01"),
+            warehouse.code,
+            receipt,
+        )
+
+    assert per_unit == Decimal("0")
