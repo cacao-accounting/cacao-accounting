@@ -95,10 +95,6 @@ class PurchaseReconciliationError(ValueError):
     """Error controlado del motor de conciliacion de compras."""
 
 
-# Alias de compatibilidad — no usar en codigo nuevo
-GRIRServiceError = PurchaseReconciliationError
-
-
 # ---------------------------------------------------------------------------
 # Dataclasses de resultado
 # ---------------------------------------------------------------------------

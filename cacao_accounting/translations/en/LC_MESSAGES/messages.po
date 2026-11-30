@@ -13612,12 +13612,6 @@ msgstr "Commercial adjustment"
 msgid "Devolución física"
 msgstr "Physical return"
 
-#: cacao_accounting/compras/templates/compras/gr_ir.html:8
-#: cacao_accounting/compras/templates/compras/gr_ir.html:14
-msgid "GR/IR Pendiente"
-msgstr "GR/IR Pending"
-
-#: cacao_accounting/compras/templates/compras/gr_ir.html:23
 #: cacao_accounting/compras/templates/compras/purchase_reconciliation.html:23
 #: cacao_accounting/compras/templates/compras/purchase_reconciliation_panel.html:23
 #: cacao_accounting/contabilidad/templates/contabilidad/book_lista.html:38
@@ -13636,10 +13630,6 @@ msgstr "GR/IR Pending"
 msgid "Filtrar"
 msgstr "Filter"
 
-#: cacao_accounting/compras/templates/compras/gr_ir.html:28
-msgid "GR/IR pendiente"
-msgstr "GR/IR pending"
-
 #: cacao_accounting/compras/templates/compras/gr_ir.html:35
 msgid "Cantidad pendiente"
 msgstr "Pending Quantity"
@@ -13647,10 +13637,6 @@ msgstr "Pending Quantity"
 #: cacao_accounting/compras/templates/compras/gr_ir.html:36
 msgid "Monto pendiente"
 msgstr "Pending Amount"
-
-#: cacao_accounting/compras/templates/compras/gr_ir.html:52
-msgid "No hay saldos GR/IR pendientes."
-msgstr "There are no outstanding GR/IR balances."
 
 #: cacao_accounting/compras/templates/compras/import_landed_cost.html:18
 #: cacao_accounting/compras/templates/compras/import_landed_cost_nuevo.html:18
