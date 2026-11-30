@@ -7,11 +7,13 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from uuid import uuid4
 
 from cacao_accounting.contabilidad.posting_service import _cancel_stock_movements_if_needed
 from cacao_accounting.database import (
     Book,
     Item,
+    SerialNumber,
     StockBin,
     StockEntry,
     StockLedgerBookEntry,
@@ -21,6 +23,155 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.internal_control_service import _LEDGER_CANCELLATION_ACTIVE, authorized_posting
+
+
+def test_cancelacion_transferencia_serializada_restablece_bodega_origen(app):
+    """La reversa agrupada deja el serial disponible en origen (#444)."""
+    suffix = uuid4().hex[:8].upper()
+    item_code = f"ART-444-{suffix}"
+    source = f"ORI-444-{suffix}"
+    destination = f"DES-444-{suffix}"
+    serial_no = f"SN-444-{suffix}"
+
+    with app.app_context():
+        database.session.add(UOM(code=f"U444-{suffix}", name="Unidad 444"))
+        database.session.flush()
+        database.session.add(
+            Item(
+                code=item_code,
+                name="Artículo serializado 444",
+                item_type="goods",
+                is_stock_item=True,
+                has_serial_no=True,
+                default_uom=f"U444-{suffix}",
+            )
+        )
+        database.session.add_all(
+            [
+                Warehouse(code=source, name="Origen 444", company="cacao"),
+                Warehouse(code=destination, name="Destino 444", company="cacao"),
+            ]
+        )
+        book = database.session.get(Book, "ledger-001")
+        if book is None:
+            database.session.add(
+                Book(
+                    id="ledger-001",
+                    entity="cacao",
+                    code="LED001",
+                    name="Ledger 001",
+                    currency="NIO",
+                    status="activo",
+                    is_primary=True,
+                )
+            )
+        entry = StockEntry(company="cacao", purpose="material_transfer", status="submitted", docstatus=1)
+        database.session.add(entry)
+        database.session.add_all(
+            [
+                StockBin(
+                    company="cacao",
+                    item_code=item_code,
+                    warehouse=source,
+                    actual_qty=Decimal("0"),
+                    stock_value=Decimal("0"),
+                    valuation_rate=Decimal("10"),
+                ),
+                StockBin(
+                    company="cacao",
+                    item_code=item_code,
+                    warehouse=destination,
+                    actual_qty=Decimal("1"),
+                    stock_value=Decimal("10"),
+                    valuation_rate=Decimal("10"),
+                ),
+                SerialNumber(
+                    item_code=item_code,
+                    serial_no=serial_no,
+                    serial_status="available",
+                    warehouse=destination,
+                ),
+            ]
+        )
+        database.session.flush()
+        originals = [
+            StockLedgerEntry(
+                posting_date=date(2026, 5, 20),
+                company="cacao",
+                item_code=item_code,
+                warehouse=warehouse,
+                qty_change=quantity,
+                qty_after_transaction=after,
+                valuation_rate=Decimal("10"),
+                stock_value_difference=value,
+                stock_value=stock_after,
+                voucher_type="Stock Entry",
+                voucher_id=entry.id,
+                serial_no=serial_no,
+            )
+            for warehouse, quantity, after, value, stock_after in (
+                (source, Decimal("-1"), Decimal("0"), Decimal("-10"), Decimal("0")),
+                (destination, Decimal("1"), Decimal("1"), Decimal("10"), Decimal("10")),
+            )
+        ]
+        database.session.add_all(originals)
+        database.session.flush()
+        database.session.add_all(
+            [
+                StockLedgerBookEntry(
+                    stock_ledger_entry_id=movement.id,
+                    ledger_id="ledger-001",
+                    posting_date=movement.posting_date,
+                    book_currency="NIO",
+                    book_amount=movement.stock_value_difference,
+                    exchange_rate=Decimal("1"),
+                )
+                for movement in originals
+            ]
+        )
+        database.session.commit()
+
+        token = _LEDGER_CANCELLATION_ACTIVE.set(("Stock Entry", entry.id))
+        try:
+            with authorized_posting():
+                _cancel_stock_movements_if_needed(entry, "cacao", "Stock Entry", entry.id, date(2026, 5, 20))
+        finally:
+            _LEDGER_CANCELLATION_ACTIVE.reset(token)
+        database.session.commit()
+        database.session.expire_all()
+
+        serial = database.session.execute(database.select(SerialNumber).filter_by(serial_no=serial_no)).scalar_one()
+        assert serial.serial_status == "available"
+        assert serial.warehouse == source
+
+        persisted_originals = list(
+            database.session.execute(
+                database.select(StockLedgerEntry).where(
+                    StockLedgerEntry.voucher_id == entry.id,
+                    StockLedgerEntry.is_reversal.is_(False),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        reversals = list(
+            database.session.execute(
+                database.select(StockLedgerEntry).where(
+                    StockLedgerEntry.voucher_id == entry.id,
+                    StockLedgerEntry.is_reversal.is_(True),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(persisted_originals) == 2
+        assert all(movement.is_cancelled for movement in persisted_originals)
+        assert len(reversals) == 2
+        assert {reversal.warehouse: reversal.qty_change for reversal in reversals} == {
+            source: Decimal("1"),
+            destination: Decimal("-1"),
+        }
+        assert {str(reversal.reversal_of) for reversal in reversals} == {str(movement.id) for movement in originals}
 
 
 def test_reversa_mantiene_bin_igual_suma_sle(app):
