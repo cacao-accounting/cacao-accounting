@@ -652,6 +652,7 @@ def _is_petty_cash_name_conflict(error: IntegrityError) -> bool:
         "unique constraint failed: petty_cash_account.company, petty_cash_account.name" in message
         or 'duplicate key value violates unique constraint "uq_petty_cash_account"' in message
         or "for key 'uq_petty_cash_account'" in message
+        or "for key 'petty_cash_account.uq_petty_cash_account'" in message
     )
 
 
