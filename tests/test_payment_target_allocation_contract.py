@@ -13,6 +13,7 @@ from cacao_accounting.database import (
     SalesInvoice,
     database,
 )
+from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.document_flow.service import create_target_document
 from cacao_accounting.query_tools.context import QueryContext
 from cacao_accounting.query_tools.handlers.operational import get_payment_applications
@@ -172,8 +173,9 @@ def test_pago_destino_difiere_commit_y_permite_rollback_atomico(entorno_contable
         uncommitted = create_target_document(payload, commit=False)
         rolled_back_payment_id = uncommitted["target_id"]
         assert database.session.get(PaymentEntry, rolled_back_payment_id) is not None
-        assert Decimal(str(database.session.get(SalesInvoice, invoice_id).outstanding_amount)) == Decimal("75")
-        assert Decimal(str(database.session.get(SalesInvoice, invoice_id).base_outstanding_amount)) == Decimal("75")
+        assert Decimal(str(database.session.get(SalesInvoice, invoice_id).outstanding_amount)) == Decimal("100")
+        assert Decimal(str(database.session.get(SalesInvoice, invoice_id).base_outstanding_amount)) == Decimal("100")
+        assert compute_outstanding_amount(database.session.get(SalesInvoice, invoice_id)) == Decimal("100")
         assert (
             database.session.execute(
                 database.select(PaymentReference.id).where(PaymentReference.payment_id == rolled_back_payment_id)
@@ -224,8 +226,9 @@ def test_pago_destino_difiere_commit_y_permite_rollback_atomico(entorno_contable
             ).scalar_one_or_none()
             is not None
         )
-        assert Decimal(str(persisted_invoice.outstanding_amount)) == Decimal("75")
-        assert Decimal(str(persisted_invoice.base_outstanding_amount)) == Decimal("75")
+        assert Decimal(str(persisted_invoice.outstanding_amount)) == Decimal("100")
+        assert Decimal(str(persisted_invoice.base_outstanding_amount)) == Decimal("100")
+        assert compute_outstanding_amount(persisted_invoice) == Decimal("100")
 
 
 def test_pago_destino_registra_cuentas_por_pagar_en_moneda_del_pago(entorno_contable):
