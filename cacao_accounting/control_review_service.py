@@ -15,6 +15,7 @@ from typing import Any
 from collections.abc import Iterator
 
 from flask_login import current_user
+from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.database import ApprovalAction, ApprovalRequest, AuditTrail, User, database
 from cacao_accounting.i18n import _
@@ -141,8 +142,19 @@ def require_review(
         review_payload=payload,
         policy_snapshot=policy,
     )
-    database.session.add(req)
-    database.session.flush()
+    try:
+        with database.session.begin_nested():
+            database.session.add(req)
+            database.session.flush()
+    except IntegrityError:
+        existing = database.session.execute(
+            database.select(ApprovalRequest)
+            .filter_by(document_type=kind, document_id=identifier, company_id=company, status="Pending Approval")
+            .with_for_update()
+        ).scalar_one_or_none()
+        if existing is not None and _digest(existing.review_payload) == _digest(payload):
+            return existing
+        raise ValueError(_("Otra revisión pendiente cambió durante la preparación.")) from None
     _event(req, "approval_requested", actor)
     return req
 

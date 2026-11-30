@@ -51,6 +51,7 @@ def fondos_monetarios(app, entorno_contable):
                 name=f"Fondo {code} {sufijo}",
                 currency=code,
                 float_amount=Decimal("100"),
+                overdraft_limit=Decimal("1000000"),
                 is_default=False,
                 is_active=True,
             )
@@ -93,6 +94,7 @@ def fondo_precision(app, entorno_contable):
                 name=f"Fondo precisión {code}",
                 currency=code,
                 float_amount=Decimal("100"),
+                overdraft_limit=Decimal("1000000"),
                 is_default=False,
                 is_active=True,
             )
@@ -281,6 +283,7 @@ def test_post_http_conserva_ocho_decimales_con_tasa_no_unitaria(app, entorno_con
             "concept": "Compra con tasa no unitaria",
             "amount": "1.00000001",
             "cost_center_code": cost_center_code,
+            "overdraft_reason": "Prueba de precisión",
         },
     )
 
@@ -410,6 +413,7 @@ def test_el_servicio_persiste_tres_decimales_sin_redondear(app, entorno_contable
             cost_center_code="CC2090",
             posted_date=date(2026, 5, 15),
             actor_id=str(reference_users["admin"].id),
+            overdraft_reason="Prueba de precisión",
         )
         assert gasto.amount == Decimal("1.001")
 
@@ -449,6 +453,7 @@ def test_persistencia_y_gl_respetan_la_escala_configurada(
             cost_center_code=cost_center_code,
             posted_date=date(2026, 5, 15),
             actor_id=str(reference_users["admin"].id),
+            overdraft_reason="Prueba de precisión",
         )
         gasto_id = gasto.id
         journal_id = gasto.journal_id

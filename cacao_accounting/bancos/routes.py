@@ -1252,6 +1252,7 @@ def caja_chica_nuevo():
                 currency=request.form.get("currency") or None,
                 custodian_id=request.form.get("custodian_id") or None,
                 float_amount=_form_decimal("float_amount", "0"),
+                overdraft_limit=_form_decimal("overdraft_limit", "0"),
                 is_default=request.form.get("is_default") == "1",
                 is_active=request.form.get("is_active") is not None,
                 notes=request.form.get("notes") or None,
@@ -1315,6 +1316,7 @@ def caja_chica_editar(pc_id):
                 currency=request.form.get("currency") or None,
                 custodian_id=request.form.get("custodian_id") or None,
                 float_amount=_form_decimal("float_amount", "0") if request.form.get("float_amount") else None,
+                overdraft_limit=_form_decimal("overdraft_limit", "0") if request.form.get("overdraft_limit") else None,
                 notes=request.form.get("notes") or None,
             )
         except ValueError as exc:
@@ -1739,6 +1741,7 @@ def _submit_petty_cash_expense_form(formulario, funds, title):
             remarks=request.form.get("remarks") or None,
             actor_id=str(current_user.id),
             naming_series_id=request.form.get("naming_series") or None,
+            overdraft_reason=request.form.get("overdraft_reason") or None,
         )
     except ValueError as exc:
         flash(_(str(exc)), "danger")

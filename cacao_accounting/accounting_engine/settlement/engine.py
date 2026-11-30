@@ -79,13 +79,14 @@ class SettlementEngine:
             line = SettlementLine(
                 line_id=f"SETTLE-{step_counter:03}",
                 concept=rule.concept,
-                type="withholding",
+                type="withholding" if rule.tax_type == "withholding" else rule.tax_type,
                 base_amount=rule_base,
                 rate=rule.rate,
                 amount=amount,
                 recognition_event=rule.recognition_event,
                 accounting_treatment=rule.accounting_treatment,
                 account_id=getattr(rule, "account_id", None),
+                affects_settlement=bool(getattr(rule, "affects_settlement", False) or rule.tax_type == "withholding"),
             )
             settlement_lines.append(line)
             withholding_total += amount

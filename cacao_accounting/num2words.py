@@ -175,6 +175,13 @@ def _es_multiplier(spec: _LanguageSpec, num: int) -> str:
     return " ".join(parte for parte in (prefijo, sufijo) if parte)
 
 
+def _es_scale_count(spec: _LanguageSpec, num: int) -> str:
+    """Convierte el multiplicador de escala sin desbordar las tablas de centenas."""
+    if num < 10**6:
+        return _es_multiplier(spec, num)
+    return _es_resolver(spec, num, apocope=True)
+
+
 def _es_resolver(spec: _LanguageSpec, num: int, apocope: bool = False) -> str:
     """Convierte un entero a letras en español usando escalas declarativas."""
     if num == 0:
@@ -185,7 +192,7 @@ def _es_resolver(spec: _LanguageSpec, num: int, apocope: bool = False) -> str:
         if restante < scale.value:
             continue
         cuenta, restante = divmod(restante, scale.value)
-        partes.append(scale.one_form if cuenta == 1 else f"{_es_multiplier(spec, cuenta)} {scale.plural}")
+        partes.append(scale.one_form if cuenta == 1 else f"{_es_scale_count(spec, cuenta)} {scale.plural}")
     if restante > 0:
         partes.append(_es_three_digits(spec, restante, apocope))
     return " ".join(parte for parte in partes if parte)
@@ -234,6 +241,8 @@ SPANISH = _LanguageSpec(
     tens=DECENAS_ES,
     hundreds=CENTENAS_ES,
     scales=(
+        _Scale(10**24, "UN CUATRILLÓN", "CUATRILLONES"),
+        _Scale(10**18, "UN TRILLÓN", "TRILLONES"),
         _Scale(10**12, "UN BILLÓN", "BILLONES"),
         _Scale(10**6, "UN MILLÓN", "MILLONES"),
         _Scale(10**3, "UN MIL", "MIL"),
@@ -250,6 +259,8 @@ ENGLISH = _LanguageSpec(
     tens=EN_TENS,
     hundred_label="HUNDRED",
     scales=(
+        _Scale(10**18, "ONE QUINTILLION", "QUINTILLION"),
+        _Scale(10**15, "ONE QUADRILLION", "QUADRILLION"),
         _Scale(10**12, "ONE TRILLION", "TRILLION"),
         _Scale(10**9, "ONE BILLION", "BILLION"),
         _Scale(10**6, "ONE MILLION", "MILLION"),
@@ -298,11 +309,23 @@ register_language(ENGLISH)
 
 
 def num2words(amount: Any, currency: str | None = None, lang: str | None = None) -> str:
-    """Convierte un importe numérico a su representación en letras."""
+    """Convierte un importe numérico a su representación en letras.
+
+    Los valores no finitos, el texto inválido y los importes fuera de la
+    precisión soportada se rechazan en lugar de convertirse silenciosamente a
+    cero.
+    """
+    raw = amount if amount is not None and amount != "" else 0
     try:
-        num = Decimal(str(amount or 0)).quantize(Decimal("0.01"))
-    except (TypeError, ValueError, ArithmeticError):
-        num = Decimal("0.00")
+        parsed = Decimal(str(raw))
+    except (TypeError, ValueError, ArithmeticError) as exc:
+        raise ValueError("El importe no es un número válido.") from exc
+    if not parsed.is_finite():
+        raise ValueError("El importe debe ser un número finito.")
+    try:
+        num = parsed.quantize(Decimal("0.01"))
+    except ArithmeticError as exc:
+        raise ValueError("El importe excede la precisión soportada.") from exc
     return _format_amount(_resolve_spec(lang), num, currency)
 
 
