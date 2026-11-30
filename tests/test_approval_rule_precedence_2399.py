@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from cacao_accounting.approval_engine import ApprovalEngine
 from cacao_accounting.database import (
+    ApprovalAction,
     ApprovalMatrix,
     ApprovalRequest,
     Roles,
@@ -54,6 +55,7 @@ def _regla(
     rol_id: str | None = None,
     maximo: Decimal,
     nivel: int = 1,
+    minimo: Decimal = Decimal("0"),
 ) -> ApprovalMatrix:
     """Construye una regla de venta habilitada para el rango indicado."""
     regla = ApprovalMatrix(
@@ -61,7 +63,7 @@ def _regla(
         document_type="sales_invoice",
         user_id=usuario.id if usuario else None,
         role_id=rol_id,
-        min_amount=Decimal("0"),
+        min_amount=minimo,
         max_amount=maximo,
         approval_level=nivel,
         enabled=True,
@@ -181,3 +183,23 @@ def test_rangos_solapados_exigen_el_nivel_mas_alto(entorno_contable_aislado):
 
         assert ApprovalEngine._get_required_level("cacao", "sales_invoice", Decimal("2000")) == 3
         assert ApprovalEngine.can_approve(documento, aprobador_bajo, req=solicitud) is False
+
+
+def test_rechazo_registra_la_regla_que_cubre_el_monto(entorno_contable_aislado):
+    """La evidencia del rechazo no atribuye un límite superior al importe rechazado."""
+    with entorno_contable_aislado.app.app_context():
+        aprobador = _usuario()
+        regla_baja = _regla(usuario=aprobador, maximo=Decimal("99.99"), nivel=1)
+        _regla(usuario=aprobador, minimo=Decimal("100"), maximo=Decimal("10000"), nivel=3)
+        documento, solicitud = _documento_con_solicitud(aprobador, "10")
+
+        ApprovalEngine.reject(documento, aprobador, comments="No aplica", request=solicitud)
+
+        accion = database.session.execute(
+            database.select(ApprovalAction).filter_by(approval_request_id=solicitud.id)
+        ).scalar_one()
+        assert accion.action == "reject"
+        assert accion.document_amount == Decimal("10")
+        assert accion.rule_id == regla_baja.id
+        assert accion.level == 1
+        assert accion.limit_allowed == Decimal("99.99")

@@ -1316,7 +1316,8 @@ class ApprovalEngine:
             raise ValueError(_("El usuario no cumple los permisos, límites o independencia requeridos para aprobar."))
 
         rules = cls._get_user_rules(user.id, company_id, doctype)
-        rule = rules[0] if rules else None
+        document_amount = cls.get_document_amount(document)
+        rule = cls._find_applicable_rule(rules, document_amount, user, req.required_level)
 
         action = ApprovalAction(
             approval_request_id=req.id,
@@ -1324,7 +1325,7 @@ class ApprovalEngine:
             role_id=rule.role_id if rule else None,
             rule_id=rule.id if rule else None,
             limit_allowed=rule.max_amount if rule else None,
-            document_amount=cls.get_document_amount(document),
+            document_amount=document_amount,
             action="reject",
             comments=comments,
             level=rule.approval_level if rule else req.current_level,
