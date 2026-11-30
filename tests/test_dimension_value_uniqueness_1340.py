@@ -315,6 +315,7 @@ def test_unicidad_y_precedencia_en_el_motor_configurado():
                 select(DimensionValue).filter_by(dimension_type_id=dimension_type.id, company=None)
             ).scalar_one()
             database.session.delete(global_row)
+            database.session.flush()
             database.session.delete(dimension_type)
             database.session.delete(entity)
             database.session.commit()
