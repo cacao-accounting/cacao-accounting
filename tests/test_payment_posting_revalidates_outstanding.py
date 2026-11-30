@@ -239,6 +239,29 @@ def _amounts_by_book(payment_id: str, account_id: str, column) -> list[Decimal]:
     return [Decimal(str(value)) for _, value in rows]
 
 
+def test_posting_refresca_cache_de_facturas_referenciadas(entorno_contable_aislado):
+    """#2416: aprobar el pago deja la cache de la factura en su saldo canónico."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        _advance_accounts()
+        bank_account_id = _bank_account()
+        supplier_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
+        invoice = _invoice(PurchaseInvoice, "supplier_id", supplier_id, "PI-2416-CACHE", Decimal("100"))
+        invoice.outstanding_amount = Decimal("100")
+        invoice.base_outstanding_amount = Decimal("100")
+        _seed_invoice_gl_and_books(invoice, supplier_id)
+        payment_id = _payment(bank_account_id, invoice, Decimal("40"), "PAY-2416-CACHE")
+
+        assert invoice.outstanding_amount == Decimal("100")
+        _post(payment_id)
+        database.session.expire_all()
+
+        refreshed = database.session.get(PurchaseInvoice, invoice.id)
+        assert refreshed is not None
+        assert refreshed.outstanding_amount == Decimal("60.0000")
+        assert refreshed.base_outstanding_amount == Decimal("60.0000")
+
+
 def test_segundo_pago_restringe_la_aplicacion_y_deja_anticipo(entorno_contable_aislado):
     """Dos borradores de 100: el segundo no deja la factura en negativo."""
     app = entorno_contable_aislado.app

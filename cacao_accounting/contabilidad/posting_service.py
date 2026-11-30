@@ -1746,6 +1746,7 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
                 from cacao_accounting.withholding_service import create_withholding_certificate
 
                 create_withholding_certificate(document, settlement)
+            _refresh_referenced_outstanding(document)
             return engine_payload.entries
         if _payment_has_realized_fx_difference(document.id):
             raise PostingError(_("Los pagos aplicados con diferencia cambiaria requieren el motor de settlement."))
@@ -1764,7 +1765,25 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
         else:
             raise PostingError(_("Tipo de pago no soportado para contabilizacion."))
 
-    return _add_entries(entries)
+    posted_entries = _add_entries(entries)
+    _refresh_referenced_outstanding(document)
+    return posted_entries
+
+
+def _refresh_referenced_outstanding(document: PaymentEntry) -> None:
+    """Sincroniza el saldo cacheado de las facturas referenciadas por el pago."""
+    from cacao_accounting.document_flow.payment import (
+        list_active_payment_references,
+        refresh_outstanding_amount_cache,
+    )
+
+    for reference in list_active_payment_references(document):
+        if not reference.reference_id:
+            continue
+        target_model = SalesInvoice if str(reference.reference_type).startswith("sales_") else PurchaseInvoice
+        target = database.session.get(target_model, reference.reference_id)
+        if target is not None:
+            refresh_outstanding_amount_cache(target)
 
 
 def _validate_payment_bank_account_ownership(company: str, document: PaymentEntry) -> None:
@@ -4166,7 +4185,12 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
         return Decimal("0")
 
     invoice_ids = set(
-        database.session.execute(select(PurchaseInvoice.id).where(PurchaseInvoice.purchase_receipt_id == source.id)).scalars()
+        database.session.execute(
+            select(PurchaseInvoice.id).where(
+                PurchaseInvoice.purchase_receipt_id == source.id,
+                PurchaseInvoice.docstatus == 1,
+            )
+        ).scalars()
     )
     if source_item_ids:
         invoice_ids.update(
@@ -4176,9 +4200,11 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
                     PurchaseInvoiceReceiptAllocation,
                     PurchaseInvoiceReceiptAllocation.invoice_item_id == PurchaseInvoiceItem.id,
                 )
+                .join(PurchaseInvoice, PurchaseInvoice.id == PurchaseInvoiceItem.purchase_invoice_id)
                 .where(
                     PurchaseInvoiceReceiptAllocation.receipt_item_id.in_(source_item_ids),
                     PurchaseInvoiceReceiptAllocation.status == "active",
+                    PurchaseInvoice.docstatus == 1,
                 )
             ).scalars()
         )

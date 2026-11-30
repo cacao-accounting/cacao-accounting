@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.bancos.services import (
+    _petty_cash_reconciliation_derived_values,
     create_petty_cash_reconciliation,
     reconcile_petty_cash,
 )
@@ -22,6 +23,7 @@ from cacao_accounting.database import (
     Book,
     GLEntry,
     PettyCashAccount,
+    PettyCashExpense,
     database,
 )
 
@@ -82,7 +84,22 @@ def test_confirmacion_recalcula_el_efectivo_esperado(entorno_contable_aislado):
         assert reconciliation.difference == Decimal("0E-8")
 
         _gl(account_id, Decimal("0"), Decimal("30"), "EXP-1230")
+        database.session.add(
+            PettyCashExpense(
+                company="cacao",
+                petty_cash_id=fund_id,
+                concept="Gasto pendiente de reposición",
+                expense_account_code="5201",
+                amount=Decimal("30"),
+                posting_date=FECHA,
+                docstatus=1,
+            )
+        )
         database.session.commit()
+        fund = database.session.get(PettyCashAccount, fund_id)
+        derived = _petty_cash_reconciliation_derived_values(fund, FECHA)
+        assert derived["pending_expenses"] == Decimal("30")
+        assert derived["expected_cash"] == Decimal("70")
         with pytest.raises(ValueError, match="explicacion"):
             reconcile_petty_cash(reconciliation)
         database.session.rollback()

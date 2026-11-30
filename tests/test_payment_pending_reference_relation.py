@@ -64,11 +64,17 @@ def _payment() -> tuple[str, str]:
     return str(payment.id), customer_id
 
 
-def _reference(payment_id: str, customer_id: str, status: str | None) -> None:
+def _reference(
+    payment_id: str,
+    customer_id: str,
+    status: str | None,
+    *,
+    reference_type: str = "sales_invoice",
+) -> None:
     """Añade una referencia de 30 y opcionalmente su relación documental."""
     reference = PaymentReference(
         payment_id=payment_id,
-        reference_type="sales_invoice",
+        reference_type=reference_type,
         reference_id="INV-1404",
         allocated_amount=Decimal("30"),
         payment_amount=Decimal("30"),
@@ -82,7 +88,7 @@ def _reference(payment_id: str, customer_id: str, status: str | None) -> None:
     if status is not None:
         database.session.add(
             DocumentRelation(
-                source_type="sales_invoice",
+                source_type=reference_type,
                 source_id="INV-1404",
                 target_type="payment_entry",
                 target_id=payment_id,
@@ -125,6 +131,17 @@ def test_referencia_legacy_sin_relacion_no_consume_el_pago(entorno_contable_aisl
     with app.app_context():
         payment_id, customer_id = _payment()
         _reference(payment_id, customer_id, None)
+        payment = database.session.get(PaymentEntry, payment_id)
+
+        assert compute_payment_unallocated_amount(payment) == Decimal("100")
+
+
+def test_referencia_a_orden_no_consume_el_saldo_canonico(entorno_contable_aislado):
+    """Un anticipo imputado a una orden conserva su efectivo no aplicado."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        payment_id, customer_id = _payment()
+        _reference(payment_id, customer_id, "active", reference_type="sales_order")
         payment = database.session.get(PaymentEntry, payment_id)
 
         assert compute_payment_unallocated_amount(payment) == Decimal("100")
