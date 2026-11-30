@@ -37,7 +37,7 @@ def _contexto() -> CalculationContext:
     )
 
 
-def _fiscal(account_id: str | None) -> FiscalResult:
+def _fiscal(account_id: str | None, treatment: str = "separate_tax_account") -> FiscalResult:
     return FiscalResult(
         tax_lines=[
             FiscalLine(
@@ -49,7 +49,7 @@ def _fiscal(account_id: str | None) -> FiscalResult:
                 base_amount=Decimal("100"),
                 amount=Decimal("10"),
                 recognition_event="sales_invoice_confirmed",
-                accounting_treatment="separate_tax_account",
+                accounting_treatment=treatment,
                 affects_inventory=False,
                 affects_document_total=True,
                 included_in_price=False,
@@ -70,6 +70,12 @@ def test_impuesto_sin_cuenta_rechaza_el_mapa():
     """No se genera un asiento balanceado que omita el impuesto."""
     with pytest.raises(ValueError, match="requiere una cuenta contable"):
         AccountingMapper().map_to_proforma(_contexto(), _fiscal(None))
+
+
+def test_impuesto_capitalizable_sin_cuenta_rechaza_el_mapa():
+    """La ausencia de cuenta tampoco se omite para tratamiento capitalizable."""
+    with pytest.raises(ValueError, match="requiere una cuenta contable"):
+        AccountingMapper().map_to_proforma(_contexto(), _fiscal(None, "capitalizable_inventory_cost"))
 
 
 def test_impuesto_con_cuenta_se_mapea():
