@@ -1434,6 +1434,36 @@ describe('transaction-form', function () {
     assert.strictEqual(component.loadingSource, false);
   });
 
+  it('invalidates loaded source documents and lines when the party context changes', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      initialHeader: { company: 'company-a', party_type: 'supplier', party: 'supplier-1' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    const watchers = {};
+    component.$watch = (field, callback) => {
+      watchers[field] = callback;
+    };
+    component.init();
+
+    for (const field of ['header.company', 'header.party_type', 'header.party']) {
+      component.sourceDocuments = [{ source_id: 'PO-A', selected: true }];
+      component.sourceItems = [{ source_id: 'PO-A', source_item_id: 'ROW-A', item_code: 'ITEM-A' }];
+      component.sourceLoadError = 'error anterior';
+      component.autofillStep = 2;
+
+      watchers[field]();
+
+      assert.deepStrictEqual(component.sourceDocuments, [], field);
+      assert.deepStrictEqual(component.sourceItems, [], field);
+      assert.strictEqual(component.sourceLoadError, '', field);
+      assert.strictEqual(component.autofillStep, 1, field);
+    }
+  });
+
   it('rejects URL source lines when the target party changes during loading', async function () {
     const pendingRequest = deferred();
     globalThis.fetch = () => pendingRequest.promise;

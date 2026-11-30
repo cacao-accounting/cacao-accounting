@@ -498,7 +498,9 @@
               this.$watch(`header.${field}`, () => {
                 if (pricingFields.has(field)) this.refreshCatalogPrices();
                 if (field === 'company' || field === 'currency') this._invalidateImportValidation();
-                if (field === 'company' || field === 'party_type' || field === 'party') this.sourceLoadError = '';
+                if (field === 'company' || field === 'party_type' || field === 'party') {
+                  this.invalidateSourceSelection();
+                }
                 this.queueTaxPreview();
               });
             }
@@ -1373,6 +1375,16 @@
           this.loadingSource = false;
           this.sourceHydrationPending = false;
           this.sourceLoadError = '';
+          this.sourceItems = [];
+          this.autofillStep = 1;
+        },
+
+        invalidateSourceSelection() {
+          this.beginSourceRequest();
+          this.loadingSource = false;
+          this.sourceHydrationPending = false;
+          this.sourceLoadError = '';
+          this.sourceDocuments = [];
           this.sourceItems = [];
           this.autofillStep = 1;
         },
