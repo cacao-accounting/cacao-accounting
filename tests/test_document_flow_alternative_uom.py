@@ -180,3 +180,74 @@ def test_conversion_ausente_rechaza_todo_el_documento_sin_escrituras(entorno_con
         assert database.session.execute(database.select(SalesOrder.id).limit(1)).scalar_one_or_none() is None
         assert database.session.execute(database.select(SalesOrderItem.id).limit(1)).scalar_one_or_none() is None
         assert database.session.execute(database.select(DocumentRelation.id).limit(1)).scalar_one_or_none() is None
+
+
+def test_pendiente_se_expresa_en_la_uom_de_presentacion(entorno_contable_aislado):
+    """Una orden de 2 CAJA ofrece 2 CAJA pendientes, no 24 con etiqueta CAJA."""
+    app = entorno_contable_aislado.app
+    sufijo = uuid4().hex[:6]
+    with app.app_context():
+        database.session.add(UOM(code="CAJA-PEND", name="Caja pendiente", is_active=True))
+        database.session.flush()
+        database.session.add(
+            ItemUOMConversion(item_code="ART01", from_uom="CAJA-PEND", to_uom="UND", conversion_factor=Decimal("12"))
+        )
+        orden = SalesOrder(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            status="open",
+            customer_name="Cliente 947",
+            document_no=f"SO-{sufijo}",
+        )
+        database.session.add(orden)
+        database.session.flush()
+        linea = SalesOrderItem(
+            sales_order_id=orden.id,
+            item_code="ART01",
+            item_name="Artículo de prueba",
+            qty=Decimal("2"),
+            uom="CAJA-PEND",
+            qty_in_base_uom=Decimal("24"),
+            rate=Decimal("5"),
+            amount=Decimal("10"),
+        )
+        database.session.add(linea)
+        database.session.commit()
+
+        from cacao_accounting.document_flow.service import get_source_items
+
+        payload = get_source_items("sales_order", orden.id, "delivery_note")[0]
+        assert Decimal(str(payload["qty"])) == Decimal("2")
+        assert Decimal(str(payload["pending_qty"])) == Decimal("2")
+        assert Decimal(str(payload["pending_qty_in_base_uom"])) == Decimal("24")
+        assert payload["uom"] == "CAJA-PEND"
+        assert Decimal(str(payload["rate"])) == Decimal("5")
+        assert Decimal(str(payload["amount"])) == Decimal("10")
+
+        entrega = create_target_document(
+            {
+                "target_document_type": "delivery_note",
+                "company": "cacao",
+                "posting_date": "2026-05-16",
+                "lines": [
+                    {
+                        "source_document_type": "sales_order",
+                        "source_document_id": orden.id,
+                        "source_row_id": linea.id,
+                        "qty": "2",
+                    }
+                ],
+            },
+            commit=False,
+        )
+        item_entrega = database.session.get(DeliveryNoteItem, entrega["lines"][0]["target_item_id"])
+        relacion = database.session.execute(
+            database.select(DocumentRelation).filter_by(target_type="delivery_note", target_id=entrega["target_id"])
+        ).scalar_one()
+
+    assert item_entrega.qty == Decimal("2")
+    assert item_entrega.uom == "CAJA-PEND"
+    assert item_entrega.qty_in_base_uom == Decimal("24")
+    assert relacion.qty == Decimal("2")
+    assert relacion.qty_in_base_uom == Decimal("24")
