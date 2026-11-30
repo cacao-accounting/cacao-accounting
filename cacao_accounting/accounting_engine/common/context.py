@@ -66,6 +66,10 @@ class TaxRuleContext:
     account_id: Optional[str] = None
     company: Optional[str] = None
     affects_settlement: bool = False
+    # Base de plantilla (net_line/net_document/previous_total) cuando la regla
+    # proviene de TaxTemplateItem. El motor la usa para descomponer impuestos
+    # inclusivos secuenciales sin delegar en otro calculador.
+    template_calculation_base: Optional[str] = None
 
 
 @dataclass(frozen=True)
