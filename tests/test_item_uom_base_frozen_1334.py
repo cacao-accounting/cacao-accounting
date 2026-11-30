@@ -9,12 +9,20 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from cacao_accounting.database import (
     Item,
     Party,
+    PurchaseQuotation,
+    PurchaseQuotationItem,
+    SalesQuotation,
+    SalesQuotationItem,
     SalesRequest,
     SalesRequestItem,
     StockLedgerEntry,
+    SupplierQuotation,
+    SupplierQuotationItem,
     Warehouse,
     database,
 )
@@ -45,6 +53,49 @@ def test_solicitud_de_venta_bloquea_cambio_de_uom_base(entorno_contable):
         database.session.add(
             SalesRequestItem(
                 sales_request_id=request.id,
+                item_code=item.code,
+                item_name=item.name,
+                qty=Decimal("2"),
+                qty_in_base_uom=Decimal("2"),
+                uom="UND",
+                rate=Decimal("10"),
+                amount=Decimal("20"),
+            )
+        )
+        database.session.commit()
+
+        assert default_uom_change_allowed(item.code, "CAJA") is False
+
+
+@pytest.mark.parametrize(
+    ("header_model", "item_model", "fk_field"),
+    [
+        (PurchaseQuotation, PurchaseQuotationItem, "purchase_quotation_id"),
+        (SupplierQuotation, SupplierQuotationItem, "supplier_quotation_id"),
+        (SalesQuotation, SalesQuotationItem, "sales_quotation_id"),
+    ],
+)
+def test_cotizaciones_historicas_bloquean_cambio_de_uom(entorno_contable, header_model, item_model, fk_field):
+    """Cada tabla de cotización conserva evidencia de la UOM base usada."""
+    with entorno_contable.app.app_context():
+        suffix = uuid4().hex[:6]
+        item = Item(
+            code=f"ART-1334-Q-{suffix}",
+            name="Artículo cotización 1334",
+            item_type="goods",
+            is_stock_item=True,
+            default_uom="UND",
+        )
+        header = header_model(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+        )
+        database.session.add_all([item, header])
+        database.session.flush()
+        database.session.add(
+            item_model(
+                **{fk_field: header.id},
                 item_code=item.code,
                 item_name=item.name,
                 qty=Decimal("2"),
