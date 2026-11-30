@@ -23,6 +23,7 @@ from cacao_accounting.inventario.service import (
     ItemParams,
     ItemUOMRow,
     create_item_with_uoms,
+    update_item_with_uoms,
 )
 
 FECHA = date(2026, 5, 15)
@@ -107,3 +108,28 @@ def test_creacion_acepta_uom_compra_igual_a_base(item_uom_scenario):
     with item_uom_scenario.app_context():
         item = create_item_with_uoms(_params(purchase_uom="EA", sale_uom="EA"))
         assert item.code
+
+
+def test_creacion_completa_uom_operativas_ausentes_con_base(item_uom_scenario):
+    """Crear sin UOM operativas deja la unidad base en compra y venta."""
+    with item_uom_scenario.app_context():
+        item = create_item_with_uoms(_params(purchase_uom=None, sale_uom=None))
+        assert item.default_uom == "EA"
+        assert item.purchase_uom == "EA"
+        assert item.sale_uom == "EA"
+
+
+def test_edicion_completa_uom_operativas_ausentes_con_base(item_uom_scenario):
+    """Editar sin UOM operativas también conserva la unidad base."""
+    with item_uom_scenario.app_context():
+        item = create_item_with_uoms(_params())
+        update_item_with_uoms(item.code, _params(purchase_uom=None, sale_uom=None))
+        assert item.purchase_uom == "EA"
+        assert item.sale_uom == "EA"
+
+
+def test_creacion_rechaza_uom_base_vacia(item_uom_scenario):
+    """La unidad base sigue siendo obligatoria para una carga completa."""
+    with item_uom_scenario.app_context():
+        with pytest.raises(InventoryServiceError, match="predeterminada es obligatoria"):
+            create_item_with_uoms(_params(default_uom=""))

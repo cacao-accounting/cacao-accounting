@@ -720,7 +720,8 @@ def update_item_with_uoms(
     resolved_stock_flag = params.is_stock_item if resolved_item_type != "service" else False
     validate_item_uom_policy(params, item=item)
     validate_item_uom_rows(params.default_uom, resolved_uom_rows)
-    validate_item_operational_uoms(params.default_uom, params.purchase_uom, params.sale_uom, resolved_uom_rows)
+    resolved_purchase_uom, resolved_sale_uom = _resolved_operational_uoms(params)
+    validate_item_operational_uoms(params.default_uom, resolved_purchase_uom, resolved_sale_uom, resolved_uom_rows)
     validate_default_warehouse(params.default_warehouse_id, action="editar")
     _validate_item_dimensions(params)
     if _item_has_records(item_code) and _controles_de_inventario_cambiaron(item, resolved_stock_flag, params):
@@ -731,7 +732,15 @@ def update_item_with_uoms(
         resolved_account_rows,
         action="editar",
     )
-    _aplica_campos_item(item, params, resolved_item_type, resolved_stock_flag, standard_rate)
+    _aplica_campos_item(
+        item,
+        params,
+        resolved_item_type,
+        resolved_stock_flag,
+        standard_rate,
+        purchase_uom=resolved_purchase_uom,
+        sale_uom=resolved_sale_uom,
+    )
     database.session.flush()
     _reemplaza_conversiones_uom(item, resolved_uom_rows, params.default_uom)
     _reemplaza_cuentas_contables(item, resolved_account_rows)
@@ -776,7 +785,14 @@ def _controles_de_inventario_cambiaron(item: Item, resolved_stock_flag: bool, pa
 
 
 def _aplica_campos_item(
-    item: Item, params: ItemParams, resolved_item_type: str, resolved_stock_flag: bool, standard_rate: Decimal | None
+    item: Item,
+    params: ItemParams,
+    resolved_item_type: str,
+    resolved_stock_flag: bool,
+    standard_rate: Decimal | None,
+    *,
+    purchase_uom: str,
+    sale_uom: str,
 ) -> None:
     """Escribe los campos de maestro del item y refresca la sesión."""
     item.name = params.name
@@ -787,8 +803,8 @@ def _aplica_campos_item(
     item.is_sale_item = params.is_sale_item
     item.item_category_id = params.item_category_id
     item.default_uom = params.default_uom
-    item.purchase_uom = params.purchase_uom
-    item.sale_uom = params.sale_uom
+    item.purchase_uom = purchase_uom
+    item.sale_uom = sale_uom
     item.weight = params.weight
     item.weight_uom = params.weight_uom
     item.volume = params.volume
@@ -975,6 +991,16 @@ def validate_item_uom_rows(default_uom: str, rows: list[ItemUOMRow]) -> None:
         seen.add(row.uom_code)
 
 
+def _resolved_operational_uoms(params: ItemParams) -> tuple[str, str]:
+    """Completa las UOM de compra y venta con la unidad base cuando faltan.
+
+    Un artículo sin UOM operativa explícita no puede comprar ni vender; usar la
+    unidad base conserva el comportamiento del maestro y evita dejar campos
+    nulos que los flujos posteriores debían compensar.
+    """
+    return params.purchase_uom or params.default_uom, params.sale_uom or params.default_uom
+
+
 def validate_item_operational_uoms(
     default_uom: str,
     purchase_uom: str | None,
@@ -1012,7 +1038,8 @@ def create_item_with_uoms(
     resolved_account_rows = params.account_rows or []
     validate_item_uom_policy(params)
     validate_item_uom_rows(params.default_uom, resolved_uom_rows)
-    validate_item_operational_uoms(params.default_uom, params.purchase_uom, params.sale_uom, resolved_uom_rows)
+    resolved_purchase_uom, resolved_sale_uom = _resolved_operational_uoms(params)
+    validate_item_operational_uoms(params.default_uom, resolved_purchase_uom, resolved_sale_uom, resolved_uom_rows)
     _validate_item_dimensions(params)
     resolved_item_type = params.item_type or "goods"
     resolved_stock_flag = params.is_stock_item if resolved_item_type != "service" else False
@@ -1039,8 +1066,8 @@ def create_item_with_uoms(
         is_sale_item=params.is_sale_item,
         item_category_id=params.item_category_id,
         default_uom=params.default_uom,
-        purchase_uom=params.purchase_uom,
-        sale_uom=params.sale_uom,
+        purchase_uom=resolved_purchase_uom,
+        sale_uom=resolved_sale_uom,
         weight=params.weight,
         weight_uom=params.weight_uom,
         volume=params.volume,
