@@ -513,11 +513,12 @@ def _append_candidate(
     reference_no: str | None,
     bank_transaction: BankTransaction,
     pending: Decimal,
+    bank_pending: Decimal,
     amount_tolerance: Decimal = Decimal("0"),
 ) -> None:
     """Agrega un candidato con el score y estado derivados."""
     bank_amount = _bank_amount(bank_transaction)
-    allocated_amount = min(amount, pending, bank_amount)
+    allocated_amount = min(amount, pending, bank_pending)
     within_tolerance = abs(amount - bank_amount) <= amount_tolerance
     candidates.append(
         BankCandidate(
@@ -533,7 +534,9 @@ def _append_candidate(
                 reference_no=reference_no,
                 amount_tolerance=amount_tolerance,
             ),
-            status="exact" if (pending == amount and within_tolerance) else "partial",
+            status=(
+                "exact" if (pending == amount and bank_pending >= min(amount, bank_amount) and within_tolerance) else "partial"
+            ),
         )
     )
 
@@ -651,6 +654,7 @@ def _payment_reconciliation_candidates(
         payments_query = payments_query.with_for_update()
     payments = database.session.execute(payments_query).scalars().all()
     candidates: list[BankCandidate] = []
+    bank_pending = bank_transaction_pending_amount(transaction)
     for payment in payments:
         if not _payment_belongs_to_bank(payment, transaction.bank_account_id):
             continue
@@ -673,6 +677,7 @@ def _payment_reconciliation_candidates(
             reference_no=payment.reference_no,
             bank_transaction=transaction,
             pending=pending,
+            bank_pending=bank_pending,
             amount_tolerance=amount_tolerance,
         )
     return candidates
@@ -705,6 +710,7 @@ def _gl_reconciliation_candidates(
 ) -> list[BankCandidate]:
     """Genera candidatos GL compatibles con la transacción bancaria."""
     candidates: list[BankCandidate] = []
+    bank_pending = bank_transaction_pending_amount(transaction)
     for entry in _bank_gl_entries(transaction, company, date_from, date_to):
         if entry.bank_account_id and entry.bank_account_id != transaction.bank_account_id:
             continue
@@ -730,6 +736,7 @@ def _gl_reconciliation_candidates(
             reference_no=entry.document_no,
             bank_transaction=transaction,
             pending=pending,
+            bank_pending=bank_pending,
             amount_tolerance=amount_tolerance,
         )
     return candidates
