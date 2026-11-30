@@ -167,7 +167,10 @@ def get_unapplied_payments(
 ) -> dict[str, Any]:
     validate_permission(context, _PERM_BANKING_REPORTS_READ, "cash", company_id)
     current_page, size = paginate(page, page_size)
-    query = database.select(PaymentEntry).where(PaymentEntry.company == company_id)
+    query = database.select(PaymentEntry).where(
+        PaymentEntry.company == company_id,
+        PaymentEntry.docstatus == 1,
+    )
     start, end = _parse_date(date_from), _parse_date(date_to)
     if start:
         query = query.where(PaymentEntry.posting_date >= start)
