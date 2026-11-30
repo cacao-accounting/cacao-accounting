@@ -10,9 +10,18 @@ conflicto; IntegrityError terminaba en HTTP 500.
 
 from __future__ import annotations
 
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
+from uuid import uuid4
 
+import pytest
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.pool import StaticPool
 
 from cacao_accounting import create_app
@@ -31,11 +40,11 @@ from cacao_accounting.database import (
 )
 
 
-def _crear_app():
+def _crear_app(database_uri: str = "sqlite://"):
     application = create_app(
         {
             **configuracion,
-            "SQLALCHEMY_DATABASE_URI": "sqlite://",
+            "SQLALCHEMY_DATABASE_URI": database_uri,
             "SQLALCHEMY_ENGINE_OPTIONS": {
                 "poolclass": StaticPool,
                 "connect_args": {"check_same_thread": False},
@@ -102,6 +111,51 @@ def _simular_conflicto_confirmado_despues_del_precheck(monkeypatch):
         return original(*args, **kwargs)
 
     monkeypatch.setattr(accounting_routes, "_exchange_rate_conflicts", check_after_concurrent_write)
+
+
+@pytest.fixture
+def postgres_rate_app():
+    """Crea una base PostgreSQL descartable para probar locks entre sesiones."""
+    url = make_url(str(configuracion.get("SQLALCHEMY_DATABASE_URI", "")))
+    if not url.drivername.startswith("postgresql"):
+        pytest.skip("La carrera de edición y contabilización requiere PostgreSQL Tier 1.")
+    if os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
+        pytest.skip("Los motores externos requieren CHECK_DATABASE=true y una base dedicada.")
+
+    database_name = f"exchange_rate_{uuid4().hex[:10]}"
+    admin_url = url.set(database="postgres")
+    admin_engine = create_engine(admin_url)
+    try:
+        with admin_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            connection.execute(text(f'CREATE DATABASE "{database_name}"'))
+    finally:
+        admin_engine.dispose()
+
+    application = None
+    try:
+        application, ids = _crear_app(url.set(database=database_name).render_as_string(hide_password=False))
+        yield application, ids
+    finally:
+        if application is not None:
+            with application.app_context():
+                database.session.remove()
+                database.engine.dispose()
+        admin_engine = create_engine(admin_url)
+        try:
+            with admin_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+                try:
+                    connection.execute(
+                        text(
+                            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                            "WHERE datname = :database_name AND pid <> pg_backend_pid()"
+                        ),
+                        {"database_name": database_name},
+                    )
+                except ProgrammingError:
+                    pass
+                connection.execute(text(f'DROP DATABASE IF EXISTS "{database_name}"'))
+        finally:
+            admin_engine.dispose()
 
 
 def test_edicion_duplicada_responde_formulario_y_conserva_filas():
@@ -370,3 +424,135 @@ def test_alta_sin_colision_se_guarda():
         with application.app_context():
             database.session.remove()
             database.engine.dispose()
+
+
+@pytest.mark.database
+def test_posting_y_edicion_se_serializan_sobre_la_tasa_usada(postgres_rate_app):
+    """La edición espera al posting y luego ve su snapshot antes de mutar (#546)."""
+    from cacao_accounting.contabilidad.posting_service import _lookup_exchange_rate_details
+
+    application, ids = postgres_rate_app
+    with application.app_context():
+        engine = database.engine
+
+    rate_selected = threading.Event()
+    editor_lock_issued = threading.Event()
+    release_posting = threading.Event()
+    thread_state = threading.local()
+    result: dict[str, object] = {}
+
+    def observe_rate_row_lock(connection, cursor, statement, parameters, context, executemany):
+        del connection, cursor, parameters, context, executemany
+        if "FOR UPDATE" not in statement.upper() or "EXCHANGE_RATE" not in statement.upper():
+            return
+        if getattr(thread_state, "role", None) == "posting":
+            result["posting_locked_rate"] = True
+        elif getattr(thread_state, "role", None) == "editor":
+            editor_lock_issued.set()
+
+    def post_gl_snapshot() -> None:
+        with application.app_context():
+            thread_state.role = "posting"
+            try:
+                connection = database.session.connection()
+                result["posting_pid"] = connection.execute(text("SELECT pg_backend_pid()")).scalar_one()
+                rate, _rate_date = _lookup_exchange_rate_details("USD", "NIO", date(2026, 1, 15))
+                result["posted_rate"] = rate
+                rate_selected.set()
+                if not release_posting.wait(timeout=15):
+                    raise TimeoutError("La prueba no liberó el posting.")
+                database.session.add(
+                    GLEntry(
+                        posting_date=date(2026, 1, 15),
+                        company="cacao",
+                        debit=Decimal("37"),
+                        credit=Decimal("0"),
+                        account_currency="USD",
+                        company_currency="NIO",
+                        exchange_rate=rate,
+                        voucher_type="journal_entry",
+                        voucher_id="rate-lock-posting",
+                    )
+                )
+                database.session.commit()
+            except Exception as error:  # pragma: no cover - diagnostics for thread failures
+                result["posting_error"] = repr(error)
+                database.session.rollback()
+            finally:
+                database.session.remove()
+
+    def edit_rate() -> None:
+        with application.app_context():
+            thread_state.role = "editor"
+            try:
+                connection = database.session.connection()
+                result["editor_pid"] = connection.execute(text("SELECT pg_backend_pid()")).scalar_one()
+                response = _cliente(application).post(
+                    f"/accounting/exchange/{ids['segunda']}/edit",
+                    data={"origin": "USD", "destination": "NIO", "rate": "38", "date": "2026-01-12"},
+                )
+                result["editor_status"] = response.status_code
+                result["editor_body"] = response.get_data(as_text=True)
+            except Exception as error:  # pragma: no cover - diagnostics for thread failures
+                result["editor_error"] = repr(error)
+            finally:
+                database.session.remove()
+
+    event.listen(engine, "before_cursor_execute", observe_rate_row_lock)
+    monitor_engine = create_engine(application.config["SQLALCHEMY_DATABASE_URI"])
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        posting_future = executor.submit(post_gl_snapshot)
+        try:
+            assert rate_selected.wait(timeout=10), "El posting no resolvió la tasa histórica."
+            assert result.get("posting_locked_rate") is True, "El posting no bloqueó la tasa seleccionada."
+            editor_future = executor.submit(edit_rate)
+            assert editor_lock_issued.wait(timeout=10), "La edición no intentó bloquear la tasa histórica."
+
+            blocked_by_posting = False
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                editor_pid = result.get("editor_pid")
+                posting_pid = result.get("posting_pid")
+                if editor_pid and posting_pid:
+                    with monitor_engine.connect() as monitor:
+                        wait = (
+                            monitor.execute(
+                                text(
+                                    "SELECT wait_event_type, state, pg_blocking_pids(pid) AS blockers "
+                                    "FROM pg_stat_activity WHERE pid = :pid"
+                                ),
+                                {"pid": editor_pid},
+                            )
+                            .mappings()
+                            .one_or_none()
+                        )
+                    if wait is not None:
+                        blockers = [int(pid) for pid in (wait["blockers"] or [])]
+                        blocked_by_posting = (
+                            wait["wait_event_type"] == "Lock" and wait["state"] == "active" and int(posting_pid) in blockers
+                        )
+                        if blocked_by_posting:
+                            break
+                time.sleep(0.05)
+
+            assert blocked_by_posting, "La edición no esperó el lock que mantiene el posting."
+            release_posting.set()
+            posting_future.result(timeout=15)
+            editor_future.result(timeout=15)
+        finally:
+            release_posting.set()
+            monitor_engine.dispose()
+            event.remove(engine, "before_cursor_execute", observe_rate_row_lock)
+
+    assert "posting_error" not in result, result.get("posting_error")
+    assert "editor_error" not in result, result.get("editor_error")
+    assert result.get("editor_status") == 200
+    assert "No se puede editar una tasa que ya fue utilizada en contabilidad" in str(result.get("editor_body"))
+    with application.app_context():
+        rate = database.session.get(ExchangeRate, ids["segunda"])
+        assert rate is not None
+        assert (rate.date, rate.rate) == (date(2026, 1, 11), Decimal("37.000000000"))
+        snapshot = database.session.execute(
+            database.select(GLEntry.exchange_rate).filter_by(voucher_id="rate-lock-posting")
+        ).scalar_one()
+        assert snapshot == Decimal("37")

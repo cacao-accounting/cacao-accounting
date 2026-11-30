@@ -3085,7 +3085,12 @@ def editar_tasa_cambio(rate_id):
     from cacao_accounting.contabilidad.forms import FormularioTasaCambio
     from cacao_accounting.database import ExchangeRate
 
-    registro = database.session.execute(database.select(ExchangeRate).filter_by(id=rate_id)).scalar_one_or_none()
+    rate_query = database.select(ExchangeRate).filter_by(id=rate_id)
+    if request.method == "POST":
+        # Serialize the usage check and edit with postings that lock the same
+        # historical row while resolving its rate.
+        rate_query = rate_query.with_for_update()
+    registro = database.session.execute(rate_query).scalar_one_or_none()
     if registro is None:
         flash(_("La tasa de cambio indicada no existe."), "warning")
         return redirect(url_for(CONTABILIDAD_TASA_CAMBIO))
