@@ -123,6 +123,7 @@ markers = [
     "database: requiere CHECK_DATABASE=true y un motor real en DATABASE_URL.",
     "cache: pruebas de aislamiento de cache Redis, requieren CACHE_REDIS_URL para el caso de integración.",
     "e2e: Playwright end-to-end.",
+    "deploy: verificación real de la pila Compose; requiere Docker/Podman Compose y RUN_DEPLOY_TESTS=1.",
 ]
 norecursedirs = [
     "build",
