@@ -1747,7 +1747,14 @@ def apply_advance_to_invoice(
 
         _validate_arap_gl_transition(payment, as_of_date=allocation_date)
     refresh_outstanding_amount_cache(invoice)
-    _maybe_settle_advance_against_invoice(payment, invoice, reference_type, amount, allocation_date)
+    _maybe_settle_advance_against_invoice(
+        payment,
+        invoice,
+        reference_type,
+        amount,
+        allocation_date,
+        payment_amount=amount * effective_rate,
+    )
     return reference
 
 
@@ -1757,8 +1764,12 @@ def _maybe_settle_advance_against_invoice(
     reference_type: str,
     amount: Decimal,
     allocation_date: date,
+    payment_amount: Decimal | None = None,
 ) -> None:
     """Netea el anticipo contra la cuenta por pagar/cobrar en GL.
+
+    ``amount`` está en moneda del documento; ``payment_amount`` expresa la
+    misma aplicación en moneda del pago para valorar el anticipo.
 
     El neteo solo se genera cuando la compañía habilita la aplicación automática
     de anticipos. La referencia del subledger se conserva aunque la opción esté
@@ -1789,6 +1800,7 @@ def _maybe_settle_advance_against_invoice(
         payment=payment,
         invoice=invoice,
         amount=amount,
+        payment_amount=payment_amount if payment_amount is not None else amount,
         allocation_date=allocation_date,
         exchange_gain_account_id=defaults.exchange_gain_account_id,
         exchange_loss_account_id=defaults.exchange_loss_account_id,
@@ -1804,6 +1816,7 @@ def _post_advance_settlement_journal(
     payment: PaymentEntry,
     invoice: SalesInvoice | PurchaseInvoice,
     amount: Decimal,
+    payment_amount: Decimal,
     allocation_date: date,
     exchange_gain_account_id: str | None,
     exchange_loss_account_id: str | None,
@@ -1853,6 +1866,7 @@ def _post_advance_settlement_journal(
         payment=payment,
         invoice=invoice,
         amount=amount,
+        payment_amount=payment_amount,
         allocation_date=allocation_date,
         books=books,
         exchange_gain_account_id=exchange_gain_account_id,
@@ -1965,6 +1979,7 @@ def _create_advance_settlement_lines(
     payment: PaymentEntry,
     invoice: SalesInvoice | PurchaseInvoice,
     amount: Decimal,
+    payment_amount: Decimal,
     allocation_date: date,
     books: list[Book],
     exchange_gain_account_id: str | None,
@@ -1997,7 +2012,7 @@ def _create_advance_settlement_lines(
             Decimal("0.0001")
         )
         advance_value = _allocated_carrying_value(
-            payment, advance_account_id, company, book, amount, allocation_date
+            payment, advance_account_id, company, book, payment_amount, allocation_date
         ).quantize(Decimal("0.0001"))
         debit_account, debit_value, credit_account, credit_value = (
             (party_account, party_value, advance_account, advance_value)
