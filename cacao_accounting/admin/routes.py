@@ -1418,7 +1418,7 @@ def _matching_config_form_is_complete(model: str) -> bool:
     return all(request.form.get(campo) in {"on", "_no"} for campo in booleanos)
 
 
-def _save_purchase_matching_config(company: str):
+def _save_purchase_matching_config(company: str, *, apply_advances_automatically: bool):
     """Crea o actualiza la configuración de matching de compras desde el formulario."""
     from cacao_accounting.compras.purchase_reconciliation_service import seed_matching_config_for_company
     from cacao_accounting.matching_config_service import update_matching_config
@@ -1427,6 +1427,10 @@ def _save_purchase_matching_config(company: str):
     if config is None:
         seed_matching_config_for_company(company)
         database.session.flush()
+    defaults = get_company_default_accounts(company)
+    companion = None
+    if defaults is None or bool(defaults.apply_advances_automatically) != apply_advances_automatically:
+        companion = {"apply_advances_automatically": apply_advances_automatically}
     return update_matching_config(
         "purchase",
         company,
@@ -1441,6 +1445,7 @@ def _save_purchase_matching_config(company: str):
             "auto_reconcile": request.form.get("auto_reconcile") == "on",
             "allow_price_difference": request.form.get("allow_price_difference") == "on",
         },
+        companion_changes=companion,
     )
 
 
@@ -1473,20 +1478,18 @@ def config_conciliacion_compras():
             return redirect(url_for("admin.config_conciliacion_compras", company=company))
 
         try:
-            pending = _save_purchase_matching_config(company)
+            pending = _save_purchase_matching_config(
+                company,
+                apply_advances_automatically=request.form.get("apply_advances_automatically") == "on",
+            )
         except ValueError as exc:
             database.session.rollback()
             flash(_(str(exc)), "danger")
             return redirect(url_for("admin.config_conciliacion_compras", company=company))
-        default_accounts = get_company_default_accounts(company)
-        if default_accounts is None:
-            default_accounts = CompanyDefaultAccount(company=company)
-            database.session.add(default_accounts)
-        default_accounts.apply_advances_automatically = request.form.get("apply_advances_automatically") == "on"
         database.session.commit()
         if isinstance(pending, ApprovalRequest):
             flash(
-                _("El cambio de configuración de matching quedó pendiente de aprobación independiente."),
+                _("Los cambios de matching y anticipos quedaron pendientes de aprobación independiente."),
                 "warning",
             )
         else:
