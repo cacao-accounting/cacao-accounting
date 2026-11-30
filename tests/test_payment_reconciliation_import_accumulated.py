@@ -120,8 +120,8 @@ def test_saldo_del_pago_se_acumula_entre_lineas(app, entorno_contable):
     assert all(error.get("row") != 1 for error in errors)
 
 
-def test_api_rechaza_acumulado_del_pago_entre_documentos_distintos(app, entorno_contable, authenticated_client):
-    """La API detecta 60 + 60 contra el mismo pago disponible por 100."""
+def _escenario_api(app, invoice_totals: list[str]) -> dict[str, object]:
+    """Create approved invoices and one payment for validation endpoint tests."""
     suffix = uuid4().hex[:8]
     with app.app_context():
         customer = Party(code=f"BATCH-{suffix}", name="Cliente batch", is_customer=True, is_active=True)
@@ -139,10 +139,10 @@ def test_api_rechaza_acumulado_del_pago_entre_documentos_distintos(app, entorno_
                 transaction_currency="NIO",
                 base_currency="NIO",
                 exchange_rate=Decimal("1"),
-                grand_total=Decimal("60"),
-                outstanding_amount=Decimal("60"),
+                grand_total=Decimal(total),
+                outstanding_amount=Decimal(total),
             )
-            for index in (1, 2)
+            for index, total in enumerate(invoice_totals, start=1)
         ]
         payment = PaymentEntry(
             company="cacao",
@@ -158,10 +158,11 @@ def test_api_rechaza_acumulado_del_pago_entre_documentos_distintos(app, entorno_
         )
         database.session.add_all([*invoices, payment])
         database.session.commit()
-        party_id = customer.id
-        payment_id = payment.id
-        invoice_ids = [invoice.id for invoice in invoices]
+        return {"party": customer.id, "payment": payment.id, "invoices": [invoice.id for invoice in invoices]}
 
+
+def _validar_lote_api(authenticated_client, ids: dict[str, object], invoice_ids: list[str]) -> dict[str, object]:
+    """Submit two 60-unit allocations for the supplied invoice identifiers."""
     response = authenticated_client("admin").post(
         "/api/line-import/validate",
         json={
@@ -169,11 +170,11 @@ def test_api_rechaza_acumulado_del_pago_entre_documentos_distintos(app, entorno_
             "context": {
                 "company_id": "cacao",
                 "allocation_date": "2026-05-15",
-                "filters": {"party_type": "customer", "party_id": party_id},
+                "filters": {"party_type": "customer", "party_id": ids["party"]},
             },
             "rows": [
                 {
-                    "payment_id": payment_id,
+                    "payment_id": ids["payment"],
                     "reference_type": "sales_invoice",
                     "reference_id": invoice_id,
                     "allocated_amount": "60",
@@ -184,9 +185,30 @@ def test_api_rechaza_acumulado_del_pago_entre_documentos_distintos(app, entorno_
     )
 
     assert response.status_code == 200, response.get_data(as_text=True)
-    payload = response.get_json()
+    return response.get_json()
+
+
+def test_api_rechaza_acumulado_del_pago_entre_documentos_distintos(app, entorno_contable, authenticated_client):
+    """The API rejects 60 + 60 across invoices sharing a payment of 100."""
+    ids = _escenario_api(app, ["60", "60"])
+
+    payload = _validar_lote_api(authenticated_client, ids, ids["invoices"])
+
     assert payload["valid"] is False
     assert any(error["row"] == 2 and "saldo disponible del pago" in error["message"] for error in payload["errors"])
+    assert all(error["row"] != 1 for error in payload["errors"])
+
+
+def test_api_rechaza_acumulado_de_pago_y_documento_en_la_misma_pareja(app, entorno_contable, authenticated_client):
+    """The API rejects a 120-unit batch against both payment and invoice balances of 100."""
+    ids = _escenario_api(app, ["100"])
+
+    payload = _validar_lote_api(authenticated_client, ids, [ids["invoices"][0], ids["invoices"][0]])
+
+    assert payload["valid"] is False
+    row_two_errors = [error for error in payload["errors"] if error["row"] == 2]
+    assert any("saldo disponible del pago" in error["message"] for error in row_two_errors)
+    assert any("saldo pendiente del documento" in error["message"] for error in row_two_errors)
     assert all(error["row"] != 1 for error in payload["errors"])
 
 
