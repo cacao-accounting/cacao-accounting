@@ -1525,6 +1525,13 @@ def get_inventory_transfers(filters: OperationalReportFilters) -> PaginatedRepor
         query = query.where(StockEntry.posting_date >= filters.date_from)
     if filters.date_to:
         query = query.where(StockEntry.posting_date <= filters.date_to)
+    entries = database.session.execute(query.order_by(StockEntry.posting_date.desc(), StockEntry.id, StockEntryItem.id)).all()
+    item_codes = {line.item_code for _entry, line in entries if line.item_code}
+    base_uoms: dict[str, str | None] = (
+        dict(database.session.execute(database.select(Item.code, Item.default_uom).where(Item.code.in_(item_codes))).all())
+        if item_codes
+        else {}
+    )
     rows = [
         ReportRow(
             values={
@@ -1535,13 +1542,11 @@ def get_inventory_transfers(filters: OperationalReportFilters) -> PaginatedRepor
                 "from_warehouse": line.source_warehouse or entry.from_warehouse,
                 "to_warehouse": line.target_warehouse or entry.to_warehouse,
                 "qty": source_qty_in_base_uom(line),
-                "uom": line.uom,
+                "uom": base_uoms.get(line.item_code),
                 "status": {0: "draft", 1: "submitted", 2: "cancelled"}.get(entry.docstatus, "unknown"),
             }
         )
-        for entry, line in database.session.execute(
-            query.order_by(StockEntry.posting_date.desc(), StockEntry.id, StockEntryItem.id)
-        ).all()
+        for entry, line in entries
     ]
     return PaginatedReport(
         rows=rows,
