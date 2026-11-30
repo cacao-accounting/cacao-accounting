@@ -423,6 +423,7 @@ def test_edicion_rechaza_dimension_ajena_en_conciliacion(inventario_dimensiones,
                 "cost_center_code": posted_dimensions["cost_center_code"],
                 "unit_code": posted_dimensions["unit_code"],
                 "project_code": posted_dimensions["project_code"],
+                "version": "1",
             },
         )
         assert response.status_code == 200

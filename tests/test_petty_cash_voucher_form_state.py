@@ -233,7 +233,7 @@ def test_edicion_de_vale_borrador_persiste_los_cambios(caja_vale_estado):
     _postear_vale(client, ids)
     with application.app_context():
         voucher = database.session.execute(database.select(PettyCashVoucher)).scalar_one()
-        voucher_id, voucher_no = voucher.id, voucher.voucher_no
+        voucher_id, voucher_no, version = voucher.id, voucher.voucher_no, voucher.version
 
     form = client.get(f"/cash_management/petty-cash-voucher/{voucher_id}/edit")
     assert form.status_code == 200
@@ -248,6 +248,7 @@ def test_edicion_de_vale_borrador_persiste_los_cambios(caja_vale_estado):
             "company": "cacao",
             "petty_cash_id": ids["fondo"],
             "posting_date": "2026-11-13",
+            "version": str(version),
             "delivered_to": "Luis Cajero",
             "concept": "Compra de insumos actualizada",
             "amount": "75.50",

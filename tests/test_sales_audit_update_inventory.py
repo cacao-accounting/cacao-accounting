@@ -57,6 +57,7 @@ def test_edicion_registra_cambio_de_update_inventory(app, entorno_contable, auth
             "company": "cacao",
             "posting_date": FECHA.isoformat(),
             "customer_id": cliente_id,
+            "version": "1",
             "update_inventory": "on",
             "item_code_0": "ART01",
             "item_name_0": "Articulo Comercial",

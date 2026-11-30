@@ -581,6 +581,7 @@ def test_edicion_solicitud_registra_cambio_de_solicitante(app, authenticated_cli
         "company": "cacao",
         "posting_date": "2026-05-15",
         "remarks": ids["sufijo"],
+        "version": "1",
         "item_code_0": "ART01",
         "item_name_0": "Articulo Comercial",
         "qty_0": "2",

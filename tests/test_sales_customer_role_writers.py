@@ -276,6 +276,7 @@ def test_edicion_rechaza_proveedor_y_conserva_documento(entorno_contable_aislado
             "posting_date": "2026-05-16",
             "customer_id": terceros["proveedor"],
             "remarks": marcador,
+            "version": "1",
         },
     )
 
