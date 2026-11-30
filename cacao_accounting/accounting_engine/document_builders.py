@@ -48,12 +48,11 @@ from cacao_accounting.database import (
     SalesInvoiceItem,
     TAX_TYPES,
     Tax,
-    TaxTemplateItem,
     database,
 )
 from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line
-from cacao_accounting.tax_pricing_service import TaxCalculationResult, calculate_taxes
+from cacao_accounting.tax_pricing_service import TaxCalculationResult
 from cacao_accounting.fiscal_persistence_service import build_tax_rule_contexts_from_snapshot
 from cacao_accounting.tax_rule_service import (
     build_tax_rule_context,
@@ -1119,15 +1118,6 @@ def _payment_custom_references(
     }
 
 
-def _fallback_tax_document_type(document: PurchaseInvoice | PurchaseReceipt | SalesInvoice, applies_to: str) -> str:
-    """Resolve the document type used when a fiscal snapshot is unavailable."""
-    if isinstance(document, PurchaseReceipt):
-        return "purchase_receipt"
-    if applies_to == "purchase":
-        return "purchase_invoice"
-    return "sales_invoice"
-
-
 def _document_tax_rules(
     document: PurchaseInvoice | PurchaseReceipt | SalesInvoice,
     items: Iterable[Any],
@@ -1137,29 +1127,18 @@ def _document_tax_rules(
     event_type: str,
 ) -> list[TaxRuleContext]:
     """Load persisted tax rules and fall back to the current tax template if necessary."""
-    fallback_document_type = _fallback_tax_document_type(document, applies_to)
-    persisted_rules = build_tax_rule_contexts_from_snapshot(
-        document_type=getattr(document, "document_type", None) or fallback_document_type,
-        document_id=document.id,
-        recognition_event=event_type,
-    )
-    if persisted_rules:
-        return persisted_rules
-    tax_rules = build_tax_rule_contexts(
+    from cacao_accounting.fiscal_resolution_service import resolve_document_tax_rules
+
+    item_list = list(items)
+    setattr(document, "_tax_items", item_list)
+    return resolve_document_tax_rules(
+        document,
+        item_list,
         company=company,
         applies_to=applies_to,
-        currency=_document_currency(document, company),
-        at_date=document.posting_date,
-        recognition_event=event_type,
+        event_type=event_type,
+        include_snapshot=True,
     )
-    if tax_rules:
-        return tax_rules
-    template_id = getattr(document, "tax_template_id", None)
-    if not template_id:
-        return []
-    setattr(document, "_tax_items", list(items))
-    tax_result = calculate_taxes(document, template_id)
-    return _tax_rules_from_template(document, tax_result, event_type)
 
 
 def _tax_rules_from_template(
@@ -1167,116 +1146,38 @@ def _tax_rules_from_template(
     tax_result: TaxCalculationResult,
     event_type: str,
 ) -> list[TaxRuleContext]:
-    """Convert the legacy tax template result into rules consumable by the new engine."""
-    template_items = (
-        database.session.execute(
-            select(TaxTemplateItem).filter_by(tax_template_id=document.tax_template_id).order_by(TaxTemplateItem.sequence)
-        )
-        .scalars()
-        .all()
-    )
-    items_by_tax: dict[str, list[TaxTemplateItem]] = {}
-    for template_item in template_items:
-        items_by_tax.setdefault(str(template_item.tax_id), []).append(template_item)
-    used_by_tax: dict[str, int] = {}
-    rules: list[TaxRuleContext] = []
-    # El motor acumula por concepto, no por ``running_total``. Para que una
-    # fila ``previous_total`` conserve la base de la plantilla heredada hay
-    # que declarar qué impuestos previos participan y con qué signo.
-    prior_concepts: dict[str, int] = {}
-    for index, tax_line in enumerate(tax_result.lines, start=1):
-        tax_key = str(tax_line.tax_id)
-        candidates = items_by_tax.get(tax_key, [])
-        offset = used_by_tax.get(tax_key, 0)
-        matched_item = candidates[offset] if offset < len(candidates) else None
-        used_by_tax[tax_key] = offset + 1
-        rule = _tax_rule_from_template_line(tax_line, matched_item, index, event_type, prior_concepts)
-        if rule is None:
-            continue
-        rules.append(rule)
-        if not rule.included_in_price:
-            prior_concepts[rule.concept] = -1 if rule.tax_type == "withholding" else 1
-    return rules
+    """Compatibilidad: resuelve la plantilla directamente al contrato canónico.
 
-
-def _tax_rule_from_template_line(
-    tax_line: Any,
-    template_item: TaxTemplateItem | None,
-    order: int,
-    event_type: str,
-    prior_concepts: dict[str, int] | None = None,
-) -> TaxRuleContext | None:
-    """Convert one legacy tax line into a tax rule context."""
-    tax = database.session.get(Tax, tax_line.tax_id)
-    if not tax:
-        return None
-    calculation_method = _template_tax_calculation_method(tax)
-    base_mode = _template_tax_base_mode(template_item)
-    include_concepts, exclude_concepts = _template_tax_dependencies(base_mode, prior_concepts or {})
-    return TaxRuleContext(
-        rule_id=str(tax_line.tax_id),
-        name=tax_line.name,
-        concept=tax_line.name.lower().replace(" ", "_"),
-        tax_type=_template_tax_rule_type(tax_line),
-        calculation_method=calculation_method,
-        rate=_decimal_value(tax.rate),
-        amount=tax_line.amount if calculation_method == "fixed" else Decimal("0"),
-        base_mode=base_mode,
-        include_concepts=include_concepts,
-        exclude_concepts=exclude_concepts,
-        participates_in_next_base=not tax_line.is_inclusive,
-        order=order,
-        accounting_treatment=_template_tax_accounting_treatment(tax_line),
-        recognition_event=event_type,
-        affects_inventory=bool(tax_line.is_capitalizable),
-        affects_document_total=not tax_line.is_inclusive,
-        included_in_price=bool(tax_line.is_inclusive),
-        account_id=tax_line.account_id,
-    )
-
-
-def _template_tax_rule_type(tax_line: Any) -> str:
-    """Resolve the fiscal semantic type for a legacy tax line."""
-    match (bool(tax_line.is_charge), tax_line.behavior):
-        case (True, _):
-            return "charge"
-        case (False, "deductive"):
-            return "withholding"
-        case _:
-            return "tax"
-
-
-def _template_tax_accounting_treatment(tax_line: Any) -> str:
-    """Resolve the accounting treatment for a legacy tax line."""
-    match bool(tax_line.is_capitalizable):
-        case True:
-            return "capitalizable_inventory_cost"
-        case False:
-            return "separate_tax_account"
-
-
-def _template_tax_base_mode(template_item: TaxTemplateItem | None) -> str:
-    """Resolve which fiscal base mode should be used by the engine."""
-    match getattr(template_item, "calculation_base", None):
-        case "previous_total":
-            return "accumulated"
-        case _:
-            return "goods"
-
-
-def _template_tax_dependencies(base_mode: str, prior_concepts: dict[str, int]) -> tuple[list[str], list[str]]:
-    """Resolve the accumulated and deducted concepts of a legacy previous-total tax.
-
-    La plantilla heredada actualiza su ``running_total`` con cada impuesto no
-    incluido: los aditivos suman y las retenciones restan. El motor fiscal
-    reproduce ese total declarando los conceptos previos como incluidos o
-    excluidos de la base acumulada.
+    ``tax_result`` se conserva en la firma para consumidores existentes, pero
+    no se usa para construir reglas ni se recalcula en este adaptador.
     """
-    if base_mode != "accumulated":
-        return [], []
-    include_concepts = ["goods"] + [concept for concept, sign in prior_concepts.items() if sign > 0]
-    exclude_concepts = [concept for concept, sign in prior_concepts.items() if sign < 0]
-    return include_concepts, exclude_concepts
+    del tax_result
+    from cacao_accounting.fiscal_resolution_service import build_template_tax_rules
+
+    template_id = getattr(document, "tax_template_id", None)
+    if not template_id:
+        return []
+    items = list(getattr(document, "_tax_items", None) or [])
+    document_type = str(getattr(document, "document_type", None) or getattr(document, "__tablename__", ""))
+    if document_type:
+        applies_to = "purchase" if document_type.startswith("purchase") else "sales"
+    else:
+        from cacao_accounting.database import TaxTemplate
+
+        template = database.session.get(TaxTemplate, template_id)
+        applies_to = (
+            {"buying": "purchase", "selling": "sales"}.get(template.template_type, "sales")
+            if template is not None
+            else "sales"
+        )
+    return build_template_tax_rules(
+        template_id=str(template_id),
+        document=document,
+        items=items,
+        company=getattr(document, "company", None),
+        applies_to=applies_to,
+        event_type=event_type,
+    )
 
 
 def _template_tax_calculation_method(tax: Tax) -> str:
