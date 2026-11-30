@@ -4606,6 +4606,93 @@ def _restored_source_layer_id(movement: StockLedgerEntry) -> str | None:
     return None
 
 
+def _restored_consumed_layers(movement: StockLedgerEntry) -> list[dict[str, Any]]:
+    """Devuelve la composición de capas consumidas por una salida reversible.
+
+    La reversa de una salida que consumió varias capas debe devolver cantidad y
+    valor a cada capa original, no concentrarlos en la capa predominante.
+    """
+    layers = (
+        database.session.execute(
+            select(StockValuationLayer).where(
+                StockValuationLayer.company == movement.company,
+                StockValuationLayer.item_code == movement.item_code,
+                StockValuationLayer.warehouse == movement.warehouse,
+                StockValuationLayer.voucher_type == movement.voucher_type,
+                StockValuationLayer.voucher_id == movement.voucher_id,
+                StockValuationLayer.qty < 0,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    composition: list[dict[str, Any]] = []
+    for layer in layers:
+        raw = getattr(layer, "consumed_layers", None)
+        if not raw:
+            continue
+        try:
+            entries = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or not entry.get("layer_id"):
+                continue
+            qty = _decimal_value(entry.get("qty"))
+            if qty > 0:
+                composition.append(
+                    {
+                        "layer_id": str(entry["layer_id"]),
+                        "qty": qty,
+                        "rate": _decimal_value(entry.get("rate")),
+                    }
+                )
+    return composition
+
+
+def _add_multi_layer_restoration(
+    *,
+    movement: StockLedgerEntry,
+    composition: list[dict[str, Any]],
+    qty_change: Decimal,
+    value_change: Decimal,
+    posting_date: Any,
+    qty_after: Decimal,
+    stock_value_after: Decimal,
+) -> None:
+    """Persiste una capa positiva por cada capa consumida por la salida."""
+    remaining_qty = qty_change
+    remaining_value = value_change
+    for index, part in enumerate(composition):
+        is_last = index == len(composition) - 1
+        qty = remaining_qty if is_last else min(Decimal(str(part["qty"])), remaining_qty)
+        value = remaining_value if is_last else min(qty * Decimal(str(part["rate"])), remaining_value)
+        if qty <= 0:
+            continue
+        rate = value / qty if qty else Decimal("0")
+        database.session.add(
+            StockValuationLayer(
+                item_code=movement.item_code,
+                warehouse=movement.warehouse,
+                company=movement.company,
+                qty=qty,
+                rate=rate,
+                stock_value_difference=value,
+                remaining_qty=qty,
+                remaining_stock_value=value,
+                voucher_type=movement.voucher_type,
+                voucher_id=movement.voucher_id,
+                posting_date=posting_date,
+                source_layer_id=str(part["layer_id"]),
+                batch_id=movement.batch_id,
+            )
+        )
+        remaining_qty -= qty
+        remaining_value -= value
+
+
 def _reversed_stock_layer_id(movement: StockLedgerEntry) -> str | None:
     """Return the valuation layer created by the stock movement being cancelled.
 
@@ -4675,23 +4762,37 @@ def _create_stock_reversal(
         value_change=value_change,
         allow_value_adjustment_without_stock=_decimal_value(movement.qty_change) == 0,
     )
-    database.session.add(
-        StockValuationLayer(
-            item_code=movement.item_code,
-            warehouse=movement.warehouse,
-            company=movement.company,
-            qty=qty_change,
-            rate=valuation_rate,
-            stock_value_difference=value_change,
-            remaining_qty=max(qty_after, Decimal("0")),
-            remaining_stock_value=max(stock_value_after, Decimal("0")),
-            voucher_type=movement.voucher_type,
-            voucher_id=movement.voucher_id,
+    restored_composition = _restored_consumed_layers(movement) if qty_change > 0 else []
+    if len(restored_composition) > 1:
+        _add_multi_layer_restoration(
+            movement=movement,
+            composition=restored_composition,
+            qty_change=qty_change,
+            value_change=value_change,
             posting_date=posting_date,
-            source_layer_id=(_restored_source_layer_id(movement) if qty_change > 0 else _reversed_stock_layer_id(movement)),
-            batch_id=movement.batch_id,
+            qty_after=qty_after,
+            stock_value_after=stock_value_after,
         )
-    )
+    else:
+        database.session.add(
+            StockValuationLayer(
+                item_code=movement.item_code,
+                warehouse=movement.warehouse,
+                company=movement.company,
+                qty=qty_change,
+                rate=valuation_rate,
+                stock_value_difference=value_change,
+                remaining_qty=max(qty_after, Decimal("0")),
+                remaining_stock_value=max(stock_value_after, Decimal("0")),
+                voucher_type=movement.voucher_type,
+                voucher_id=movement.voucher_id,
+                posting_date=posting_date,
+                source_layer_id=(
+                    _restored_source_layer_id(movement) if qty_change > 0 else _reversed_stock_layer_id(movement)
+                ),
+                batch_id=movement.batch_id,
+            )
+        )
     if movement.serial_no:
         from cacao_accounting.inventario.service import update_serial_state
 
