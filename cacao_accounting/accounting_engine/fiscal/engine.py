@@ -288,6 +288,7 @@ class FiscalEngine:
             accounting_treatment=rule.accounting_treatment,
             affects_inventory=bool(rule.affects_inventory) or affects_inventory_from_treatment(rule.accounting_treatment),
             affects_document_total=rule.affects_document_total,
+            affects_settlement=bool(rule.affects_settlement),
             included_in_price=rule.included_in_price,
             source_rule_id=rule.rule_id,
             applies_to_items=(

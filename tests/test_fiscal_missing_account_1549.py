@@ -58,6 +58,7 @@ def _fiscal(
                 accounting_treatment=treatment,
                 affects_inventory=False,
                 affects_document_total=True,
+                affects_settlement=False,
                 included_in_price=False,
                 source_rule_id="RULE-1",
                 applies_to_items=[],

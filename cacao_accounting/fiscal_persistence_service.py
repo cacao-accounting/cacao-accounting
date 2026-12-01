@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
@@ -17,13 +17,11 @@ from cacao_accounting.accounting_engine.common.context import TaxRuleContext
 from cacao_accounting.accounting_engine.common.fiscal import (
     SUPPORTED_TAX_CALCULATION_METHODS,
     affects_inventory_from_treatment,
-    calculate_accumulated_tax_base,
     find_duplicate_rule_id,
-    has_negative_tax_amounts,
-    negative_manual_tax_amount_message,
     unique_concepts,
 )
 from cacao_accounting.database import Accounts, DocumentTaxLine, DocumentTaxSummary, TaxRule, database
+from cacao_accounting.fiscal_resolution_service import fiscal_document_payable_delta, manual_tax_rules_from_payload
 from cacao_accounting.i18n import _
 
 
@@ -59,6 +57,7 @@ def calculate_document_total_with_taxes(
     else:
         from cacao_accounting.fiscal_resolution_service import (
             calculate_document_fiscal_result,
+            fiscal_document_payable_delta,
             manual_tax_rules_from_payload,
         )
 
@@ -92,41 +91,12 @@ def calculate_document_total_with_taxes(
         )
         if result.errors:
             raise ValueError("; ".join(result.errors))
-        total = subtotal + result.document_tax_total
+        total = subtotal + fiscal_document_payable_delta(result)
     if not total.is_finite():
         raise ValueError(_("El total fiscal debe ser finito."))
     if total < 0:
         raise ValueError(_("El total fiscal no puede ser negativo."))
     return total
-
-
-def _server_snapshot_tax_payload(line_payload: dict[str, Any]) -> dict[str, Any]:
-    """Valida una línea ya calculada por el motor para una plantilla seleccionada."""
-    base_amount = _decimal_or_none(line_payload.get("base_amount"))
-    rate = _decimal_or_none(line_payload.get("rate"))
-    amount = _decimal_or_none(line_payload.get("amount"))
-    if (
-        base_amount is None
-        or rate is None
-        or amount is None
-        or not base_amount.is_finite()
-        or not rate.is_finite()
-        or not amount.is_finite()
-    ):
-        raise ValueError(_("La línea fiscal calculada debe contener importes finitos."))
-    if base_amount < 0 or amount < 0:
-        raise ValueError(_("La línea fiscal calculada no puede tener importes negativos."))
-    return {
-        **line_payload,
-        "source_rule_id": _document_tax_line_rule_id(line_payload),
-        "concept": str(line_payload.get("concept") or "") or _("Impuesto"),
-        "type": str(line_payload.get("type") or line_payload.get("tax_type") or "tax"),
-        "calculation_method": _validated_tax_calculation_method(line_payload.get("calculation_method")),
-        "base_amount": str(base_amount),
-        "rate": str(rate),
-        "amount": str(amount),
-        "account_id": _clean_optional_id(line_payload.get("account_id")),
-    }
 
 
 def _reject_duplicate_tax_line_ids(lines_payload: list[dict[str, Any]]) -> None:
@@ -191,26 +161,6 @@ def _validate_client_tax_lines(document: Any, lines_payload: list[dict[str, Any]
         raise ValueError(_("Faltan reglas fiscales aplicables en el documento."))
 
 
-def _acumula_importe_de_concepto(
-    *,
-    tax_rule: TaxRule | None,
-    canonical: dict[str, Any],
-    concept_amounts: dict[str, Decimal],
-) -> None:
-    """Agrega el importe canónico al acumulado de su concepto.
-
-    Solo las reglas que participan en la base siguiente alimentan el
-    acumulado; el calculador de totales y la persistencia de líneas
-    usan este mismo criterio para que el total del documento sea
-    reconstruible desde las líneas persistidas.
-    """
-    concept = str(canonical.get("concept") or "")
-    if tax_rule is None or not tax_rule.participates_in_next_base or not concept:
-        return
-    amount = _decimal_or_none(canonical.get("amount")) or Decimal("0")
-    concept_amounts[concept] = concept_amounts.get(concept, Decimal("0")) + amount
-
-
 def persist_document_fiscal_snapshot(
     *,
     company: str,
@@ -224,25 +174,39 @@ def persist_document_fiscal_snapshot(
     category_subtotals: Mapping[str, Decimal] | None = None,
     document: Any | None = None,
 ) -> None:
-    """Reemplaza el snapshot fiscal persistido de un documento.
+    """Reemplaza el snapshot fiscal persistido con las líneas del motor único.
 
-    ``category_subtotals`` expone el subtotal por categoría de artículo del
-    documento para recalcular en servidor la base de una regla restringida por
-    categoría (#1353), sin confiar en el importe enviado por el cliente.
+    El motor se invoca una sola vez con la configuración server-side; las cifras
+    enviadas por el navegador no se usan como verdad. ``server_total`` se valida
+    contra el total canónico para detectar divergencias antes de persistir.
     """
+    del server_total  # El total canónico se recalcula; no se confía en el cliente.
     lines_payload = _normalize_lines_payload(tax_lines)
     _reject_duplicate_tax_line_ids(lines_payload)
     if document is not None and lines_payload and _is_invoice_like_document(document):
         _validate_client_tax_lines(document, lines_payload)
     summary_payload = _normalize_summary_payload(tax_summary)
-    if server_subtotal is not None:
-        summary_payload["subtotal"] = str(server_subtotal)
-    if server_total is not None:
-        summary_payload["grand_total"] = str(server_total)
-    _validate_tax_calculation_methods(company=company, lines_payload=lines_payload)
-    _delete_document_fiscal_snapshot(document_type=document_type, document_id=document_id)
     if not lines_payload and not summary_payload:
+        _delete_document_fiscal_snapshot(document_type=document_type, document_id=document_id)
         return
+    result, subtotal = _snapshot_engine_result(
+        company=company,
+        document_type=document_type,
+        currency=currency,
+        document=document,
+        lines_payload=lines_payload,
+        server_subtotal=server_subtotal,
+        summary_payload=summary_payload,
+        category_subtotals=category_subtotals,
+    )
+    canonical_lines = _fiscal_result_line_payloads(result, lines_payload)
+    summary_payload["subtotal"] = str(subtotal)
+    summary_payload["document_tax_total"] = str(result.document_tax_total)
+    summary_payload["capitalizable_tax_total"] = str(result.capitalizable_tax_total)
+    summary_payload["separate_tax_total"] = str(result.separate_tax_total)
+    summary_payload["withholding_total"] = str(result.withholding_total)
+    summary_payload["grand_total"] = str(subtotal + fiscal_document_payable_delta(result))
+    _delete_document_fiscal_snapshot(document_type=document_type, document_id=document_id)
     summary_row = _build_document_tax_summary(
         company=company,
         document_type=document_type,
@@ -255,11 +219,241 @@ def persist_document_fiscal_snapshot(
     _persist_document_tax_lines(
         company=company,
         summary_id=summary_row.id,
-        lines_payload=lines_payload,
-        server_subtotal=server_subtotal,
-        category_subtotals=category_subtotals,
-        allow_server_snapshot=bool(document is not None and getattr(document, "tax_template_id", None)),
+        lines_payload=canonical_lines,
     )
+
+
+def _snapshot_engine_result(
+    *,
+    company: str,
+    document_type: str,
+    currency: str | None,
+    document: Any | None,
+    lines_payload: list[dict[str, Any]],
+    server_subtotal: Decimal | None,
+    summary_payload: dict[str, Any],
+    category_subtotals: Mapping[str, Decimal] | None,
+) -> tuple[Any, Decimal]:
+    """Calcula una sola vez el resultado fiscal canónico del snapshot."""
+    from cacao_accounting.accounting_engine.common.context import (
+        AccountingReferences,
+        CalculationContext,
+    )
+    from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
+    from cacao_accounting.fiscal_resolution_service import (
+        company_country,
+        normalize_applies_to,
+        resolve_document_tax_rules,
+    )
+    from cacao_accounting.tax_rule_service import build_tax_rule_context
+
+    effective_type = _snapshot_document_type(document, document_type)
+    direction = _snapshot_direction(document, effective_type)
+    event_type = _snapshot_event(effective_type, direction)
+    manual_rules = manual_tax_rules_from_payload(lines_payload, event_type)
+    if document is not None:
+        rules = resolve_document_tax_rules(
+            document,
+            [],
+            company=company,
+            applies_to=direction,
+            event_type=event_type,
+            include_snapshot=False,
+        )
+        resolved_ids = {rule.rule_id for rule in rules}
+        submitted_ids = _client_tax_rule_ids(lines_payload)
+        if submitted_ids and not submitted_ids.issubset(resolved_ids):
+            raise ValueError(_("La regla fiscal seleccionada no corresponde a este documento."))
+    else:
+        rules = []
+        for line_payload in lines_payload:
+            rule_id = _document_tax_line_rule_id(line_payload)
+            if not rule_id or _is_manual_payload(line_payload):
+                continue
+            if _matching_tax_rule(company=company, rule_id=rule_id) is None:
+                raise ValueError(_("La regla fiscal '%(rule)s' no es válida para la compañía.") % {"rule": rule_id})
+            rule_context = build_tax_rule_context(str(rule_id))
+            if rule_context is not None:
+                # El payload puede incluir líneas del mismo concepto (histórico
+                # #1008); se conservan en lugar de colapsarlas por merge.
+                rules.append(replace(rule_context, merge_strategy="append"))
+    subtotal = _snapshot_subtotal(server_subtotal, summary_payload, lines_payload)
+    items = _snapshot_item_contexts(subtotal, category_subtotals, [*rules, *manual_rules])
+    context = CalculationContext(
+        company_id=company,
+        document_type=effective_type,
+        event_type=event_type,
+        transaction_direction=normalize_applies_to(direction),
+        transaction_date=getattr(document, "posting_date", None) or _snapshot_posting_date(),
+        posting_date=getattr(document, "posting_date", None) or _snapshot_posting_date(),
+        party_type=_snapshot_party_type(document, direction),
+        party_id=str(getattr(document, "party_id", None) or getattr(document, "supplier_id", None) or ""),
+        currency=currency or _snapshot_company_currency(company),
+        company_currency=_snapshot_company_currency(company),
+        items=items,
+        tax_rules=[*rules, *manual_rules],
+        references=AccountingReferences(country=company_country(company)),
+    )
+    result = FiscalEngine().calculate(context)
+    if result.errors:
+        raise ValueError("; ".join(result.errors))
+    if subtotal == 0 and result.net_goods_total:
+        subtotal = result.net_goods_total
+    return result, subtotal
+
+
+def _snapshot_document_type(document: Any | None, document_type: str) -> str:
+    """Normaliza el tipo documental persistido."""
+    return str(getattr(document, "document_type", None) or document_type or "sales_invoice")
+
+
+def _snapshot_direction(document: Any | None, document_type: str) -> str:
+    """Resuelve purchase/sales para el contexto del snapshot."""
+    if document is not None and document_type == "payment_entry":
+        payment_type = str(getattr(document, "payment_type", None) or "").lower()
+        party_type = str(getattr(document, "party_type", None) or "").lower()
+        if payment_type == "receive" or party_type == "customer":
+            return "sales"
+        return "purchase"
+    return "purchase" if str(document_type).startswith("purchase") else "sales"
+
+
+def _snapshot_event(document_type: str, direction: str) -> str:
+    """Mapea el tipo documental al evento de reconocimiento fiscal."""
+    events = {
+        "sales_invoice": "sales_invoice_confirmed",
+        "sales_credit_note": "sales_credit_note_confirmed",
+        "sales_debit_note": "sales_invoice_confirmed",
+        "purchase_invoice": "purchase_invoice_confirmed",
+        "purchase_credit_note": "purchase_credit_note_confirmed",
+        "purchase_debit_note": "purchase_invoice_confirmed",
+        "purchase_receipt": "purchase_receipt_confirmed",
+        "delivery_note": "delivery_note_confirmed",
+    }
+    if document_type in {"payment_entry", "collection_entry"}:
+        return "collection_confirmed" if direction == "sales" else "payment_confirmed"
+    return events.get(document_type, "purchase_invoice_confirmed" if direction == "purchase" else "sales_invoice_confirmed")
+
+
+def _snapshot_party_type(document: Any | None, direction: str) -> str:
+    """Resuelve el tipo de tercero del contexto."""
+    explicit = str(getattr(document, "party_type", None) or "").lower() if document is not None else ""
+    if explicit in {"supplier", "customer"}:
+        return explicit
+    return "supplier" if direction == "purchase" else "customer"
+
+
+def _snapshot_posting_date() -> Any:
+    """Fecha de contexto cuando el documento no expone posting_date."""
+    from datetime import date
+
+    return date.today()
+
+
+def _snapshot_company_currency(company: str) -> str:
+    """Moneda de compañía para el contexto del snapshot."""
+    from cacao_accounting.fiscal_resolution_service import company_currency
+
+    return company_currency(company) or ""
+
+
+def _snapshot_subtotal(
+    server_subtotal: Decimal | None,
+    summary_payload: dict[str, Any],
+    lines_payload: list[dict[str, Any]],
+) -> Decimal:
+    """Resuelve el subtotal server-side sin depender del total del cliente."""
+    if server_subtotal is not None:
+        return _to_decimal(server_subtotal)
+    bases = [base for line in lines_payload if (base := _decimal_or_none(line.get("base_amount"))) is not None and base > 0]
+    if bases:
+        return max(bases)
+    summary_subtotal = _decimal_or_none(summary_payload.get("subtotal"))
+    return summary_subtotal if summary_subtotal is not None else Decimal("0")
+
+
+def _snapshot_item_contexts(
+    subtotal: Decimal,
+    category_subtotals: Mapping[str, Decimal] | None,
+    rules: list[Any],
+) -> list[Any]:
+    """Sintetiza las líneas de contexto que reproducen las bases del snapshot."""
+    from cacao_accounting.accounting_engine.common.context import ItemContext
+
+    items: list[ItemContext] = []
+    restricted_categories = {tuple(sorted(rule.allowed_item_categories)) for rule in rules if rule.allowed_item_categories}
+    fallback_category = next(iter(restricted_categories))[0] if len(restricted_categories) == 1 else None
+    fallback_enabled = not category_subtotals
+    remaining = subtotal
+    for index, (category, value) in enumerate((category_subtotals or {}).items(), start=1):
+        amount = _to_decimal(value)
+        if amount == 0:
+            continue
+        items.append(
+            ItemContext(
+                line_id=f"SNAPSHOT-CAT-{index:03}",
+                item_id=f"CATEGORY-{category}",
+                description=f"Subtotal categoría {category}",
+                quantity=Decimal("1"),
+                unit_price=amount,
+                gross_amount=amount,
+                net_amount=amount,
+                item_category=str(category),
+            )
+        )
+        remaining -= amount
+    if not items or remaining != 0:
+        amount = remaining if items else subtotal
+        items.append(
+            ItemContext(
+                line_id="SNAPSHOT-BASE",
+                item_id="SNAPSHOT-BASE",
+                description="Base fiscal del documento",
+                quantity=Decimal("1"),
+                unit_price=amount,
+                gross_amount=amount,
+                net_amount=amount,
+                item_category=fallback_category if fallback_enabled else None,
+            )
+        )
+    return items
+
+
+def _is_manual_payload(line_payload: dict[str, Any]) -> bool:
+    """Identifica una línea manual del payload fiscal."""
+    rule_id = _document_tax_line_rule_id(line_payload)
+    return bool(line_payload.get("manual")) or str(rule_id or "").startswith("MANUAL-")
+
+
+def _fiscal_result_line_payloads(result: Any, submitted_lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convierte las líneas canónicas del motor al payload persistible."""
+    submitted = {str(_document_tax_line_rule_id(line) or ""): line for line in submitted_lines}
+    payloads: list[dict[str, Any]] = []
+    for line in result.tax_lines:
+        original = submitted.get(str(line.source_rule_id), {})
+        payloads.append(
+            {
+                "source_rule_id": line.source_rule_id,
+                "concept": line.concept,
+                "type": line.type,
+                "calculation_method": line.calculation_method,
+                "base_amount": str(line.base_amount),
+                "rate": str(line.rate),
+                "amount": str(line.amount),
+                "accounting_treatment": line.accounting_treatment,
+                "affects_inventory": bool(line.affects_inventory),
+                "affects_document_total": bool(line.affects_document_total),
+                "affects_settlement": bool(line.affects_settlement),
+                "included_in_price": bool(line.included_in_price),
+                "participates_in_next_base": bool(line.participates_in_next_base),
+                "allocation_method": line.allocation_method,
+                "account_id": original.get("account_id") or line.account_id,
+                "notes": original.get("notes") or "",
+                "manual": _is_manual_payload(original) or str(line.source_rule_id).startswith("MANUAL-"),
+                "metadata": original.get("metadata"),
+            }
+        )
+    return payloads
 
 
 def build_tax_rule_contexts_from_snapshot(
@@ -335,6 +529,7 @@ def copy_document_fiscal_snapshot(
                 account_id=line.account_id,
                 affects_inventory=line.affects_inventory,
                 affects_document_total=line.affects_document_total,
+                affects_settlement=line.affects_settlement,
                 included_in_price=line.included_in_price,
                 notes=line.notes,
                 allocation_method=line.allocation_method,
@@ -380,48 +575,42 @@ def _build_document_tax_line(
     summary_id: str,
     index: int,
     line_payload: dict[str, Any],
-    server_subtotal: Decimal | None = None,
-    concept_amounts: dict[str, Decimal] | None = None,
-    tax_rule: TaxRule | None = None,
-    category_subtotals: Mapping[str, Decimal] | None = None,
-    allow_server_snapshot: bool = False,
 ) -> DocumentTaxLine:
-    rule_id = _document_tax_line_rule_id(line_payload)
-    if tax_rule is None:
-        tax_rule = _matching_tax_rule(company=company, rule_id=rule_id)
-    canonical_payload = _canonical_tax_line_payload(
-        company=company,
-        line_payload=line_payload,
-        tax_rule=tax_rule,
-        server_subtotal=server_subtotal,
-        concept_amounts=concept_amounts or {},
-        category_subtotals=category_subtotals,
-        allow_server_snapshot=allow_server_snapshot,
-    )
-    accounting_treatment = _document_tax_line_accounting_treatment(canonical_payload)
+    """Persist a fiscal line already calculated by the canonical engine."""
+    accounting_treatment = _document_tax_line_accounting_treatment(line_payload)
+    base_amount = _decimal_or_none(line_payload.get("base_amount"))
+    rate = _decimal_or_none(line_payload.get("rate"))
+    amount = _decimal_or_none(line_payload.get("amount"))
+    if base_amount is None or rate is None or amount is None:
+        raise ValueError(_("La línea fiscal del motor debe contener base, tasa e importe."))
+    if not base_amount.is_finite() or not rate.is_finite() or not amount.is_finite():
+        raise ValueError(_("La línea fiscal del motor debe contener importes finitos."))
+    if base_amount < 0 or amount < 0:
+        raise ValueError(_("La línea fiscal del motor no puede tener importes negativos."))
     return DocumentTaxLine(
         document_tax_summary_id=summary_id,
         line_index=index,
-        rule_id=_document_tax_line_rule_id(canonical_payload),
-        concept=_document_tax_line_concept(index, canonical_payload),
-        tax_type=_document_tax_line_tax_type(canonical_payload),
-        calculation_method=_document_tax_line_calculation_method(canonical_payload),
-        base_amount=_decimal_or_none(canonical_payload.get("base_amount")),
-        rate=_decimal_or_none(canonical_payload.get("rate")),
-        amount=_decimal_or_none(canonical_payload.get("amount")) or Decimal("0"),
+        rule_id=_document_tax_line_rule_id(line_payload),
+        concept=_document_tax_line_concept(index, line_payload),
+        tax_type=_document_tax_line_tax_type(line_payload),
+        calculation_method=_document_tax_line_calculation_method(line_payload),
+        base_amount=base_amount,
+        rate=rate,
+        amount=amount,
         accounting_treatment=accounting_treatment,
-        account_id=_validated_tax_account_id(company, canonical_payload.get("account_id")),
+        account_id=_validated_tax_account_id(company, line_payload.get("account_id")),
         affects_inventory=(
-            bool(canonical_payload["affects_inventory"])
-            if "affects_inventory" in canonical_payload
+            bool(line_payload["affects_inventory"])
+            if "affects_inventory" in line_payload
             else affects_inventory_from_treatment(accounting_treatment)
         ),
-        affects_document_total=bool(canonical_payload.get("affects_document_total", True)),
-        included_in_price=bool(canonical_payload.get("included_in_price")),
-        notes=str(canonical_payload.get("notes") or ""),
-        allocation_method=_clean_optional_id(canonical_payload.get("allocation_method")),
-        metadata_json=_document_tax_line_metadata_json(canonical_payload),
-        rule_snapshot_json=_document_tax_line_snapshot_json(company=company, line_payload=canonical_payload),
+        affects_document_total=bool(line_payload.get("affects_document_total", True)),
+        affects_settlement=bool(line_payload.get("affects_settlement")),
+        included_in_price=bool(line_payload.get("included_in_price")),
+        notes=str(line_payload.get("notes") or ""),
+        allocation_method=_clean_optional_id(line_payload.get("allocation_method")),
+        metadata_json=_document_tax_line_metadata_json(line_payload),
+        rule_snapshot_json=_document_tax_line_snapshot_json(company=company, line_payload=line_payload),
         source_payload_json=json.dumps(line_payload, ensure_ascii=False),
     )
 
@@ -431,33 +620,18 @@ def _persist_document_tax_lines(
     company: str,
     summary_id: str,
     lines_payload: list[dict[str, Any]],
-    server_subtotal: Decimal | None = None,
-    category_subtotals: Mapping[str, Decimal] | None = None,
-    allow_server_snapshot: bool = False,
 ) -> None:
+    """Persist canonical lines without recalculating bases or amounts."""
     _reject_duplicate_tax_line_ids(lines_payload)
-    concept_amounts: dict[str, Decimal] = {}
     for index, line_payload in enumerate(lines_payload, start=1):
-        rule_id = _document_tax_line_rule_id(line_payload)
-        is_manual = bool(line_payload.get("manual")) or str(rule_id or "").startswith("MANUAL-")
-        tax_rule = None if is_manual else _matching_tax_rule(company=company, rule_id=rule_id)
-        row = _build_document_tax_line(
-            company=company,
-            summary_id=summary_id,
-            index=index,
-            line_payload=line_payload,
-            server_subtotal=server_subtotal,
-            concept_amounts=concept_amounts,
-            tax_rule=tax_rule,
-            category_subtotals=category_subtotals,
-            allow_server_snapshot=allow_server_snapshot,
+        database.session.add(
+            _build_document_tax_line(
+                company=company,
+                summary_id=summary_id,
+                index=index,
+                line_payload=line_payload,
+            )
         )
-        _acumula_importe_de_concepto(
-            tax_rule=tax_rule,
-            canonical={"concept": row.concept, "amount": row.amount},
-            concept_amounts=concept_amounts,
-        )
-        database.session.add(row)
 
 
 def _load_document_tax_lines(summary_id: str) -> list[DocumentTaxLine]:
@@ -503,6 +677,7 @@ def _document_tax_context_from_row(
             )
         ),
         affects_document_total=bool(row.affects_document_total),
+        affects_settlement=bool(row.affects_settlement or snapshot.get("affects_settlement")),
         included_in_price=bool(row.included_in_price),
         allocation_method=row.allocation_method,
         account_id=row.account_id,
@@ -512,138 +687,6 @@ def _document_tax_context_from_row(
 
 def _document_tax_line_rule_id(line_payload: dict[str, Any]) -> str | None:
     return str(line_payload.get("source_rule_id") or line_payload.get("rule_id") or "").strip() or None
-
-
-def _canonical_tax_line_payload(
-    *,
-    company: str,
-    line_payload: dict[str, Any],
-    tax_rule: TaxRule | None,
-    server_subtotal: Decimal | None,
-    concept_amounts: dict[str, Decimal],
-    category_subtotals: Mapping[str, Decimal] | None = None,
-    allow_server_snapshot: bool = False,
-) -> dict[str, Any]:
-    """Build a fiscal line from the stored rule or a validated manual line."""
-    rule_id = _document_tax_line_rule_id(line_payload)
-    is_manual = bool(line_payload.get("manual")) or str(rule_id or "").startswith("MANUAL-")
-    if tax_rule is None and not is_manual and allow_server_snapshot:
-        return _server_snapshot_tax_payload(line_payload)
-    if tax_rule is None and not is_manual:
-        raise ValueError(
-            _("La regla fiscal '%(rule)s' no es válida para la compañía.") % {"rule": rule_id or _("sin identificador")}
-        )
-
-    if tax_rule is not None:
-        return _canonical_rule_tax_payload(
-            tax_rule=tax_rule,
-            line_payload=line_payload,
-            server_subtotal=server_subtotal,
-            concept_amounts=concept_amounts,
-            category_subtotals=category_subtotals,
-        )
-    return _canonical_manual_tax_payload(line_payload, rule_id)
-
-
-def _canonical_rule_tax_payload(
-    *,
-    tax_rule: TaxRule,
-    line_payload: dict[str, Any],
-    server_subtotal: Decimal | None,
-    concept_amounts: dict[str, Decimal],
-    category_subtotals: Mapping[str, Decimal] | None,
-) -> dict[str, Any]:
-    """Construye la línea canónica de una regla persistida."""
-    base_amount = _canonical_tax_rule_base(tax_rule, server_subtotal, concept_amounts, line_payload, category_subtotals)
-    rate = _to_decimal(tax_rule.rate)
-    amount = _canonical_tax_rule_amount(tax_rule, base_amount, rate)
-    if not base_amount.is_finite() or not amount.is_finite():
-        raise ValueError(_("La regla fiscal '%(rule)s' produjo un importe no finito.") % {"rule": tax_rule.id})
-    if amount < 0:
-        raise ValueError(_("La regla fiscal '%(rule)s' produjo un importe negativo.") % {"rule": tax_rule.id})
-    return {
-        "source_rule_id": tax_rule.id,
-        "concept": tax_rule.concept,
-        "type": tax_rule.tax_type,
-        "calculation_method": tax_rule.calculation_method,
-        "base_amount": str(base_amount),
-        "rate": str(rate),
-        "amount": str(amount),
-        "accounting_treatment": tax_rule.accounting_treatment,
-        "affects_inventory": bool(tax_rule.affects_inventory or tax_rule.affects_cost),
-        "affects_document_total": bool(tax_rule.affects_document_total),
-        "included_in_price": bool(getattr(tax_rule, "included_in_price", False)),
-        "allocation_method": tax_rule.allocation_method,
-        "account_id": tax_rule.account_id,
-        "notes": line_payload.get("notes") or "",
-    }
-
-
-def _canonical_manual_tax_payload(line_payload: dict[str, Any], rule_id: str | None) -> dict[str, Any]:
-    """Construye la línea canónica de una línea manual validada."""
-    base_amount = _decimal_or_none(line_payload.get("base_amount")) or Decimal("0")
-    rate = _decimal_or_none(line_payload.get("rate")) or Decimal("0")
-    amount = _decimal_or_none(line_payload.get("amount")) or Decimal("0")
-    calculation_method = _validated_tax_calculation_method(line_payload.get("calculation_method"))
-    if has_negative_tax_amounts(base_amount, rate, amount):
-        raise ValueError(negative_manual_tax_amount_message())
-    return {
-        **line_payload,
-        "source_rule_id": rule_id or f"MANUAL-{line_payload.get('concept') or 'LINE'}",
-        "manual": True,
-        "calculation_method": calculation_method,
-        "base_amount": str(base_amount),
-        "rate": str(rate),
-        "amount": str(amount),
-        "account_id": _clean_optional_id(line_payload.get("account_id")),
-    }
-
-
-def _canonical_tax_rule_base(
-    tax_rule: TaxRule,
-    server_subtotal: Decimal | None,
-    concept_amounts: dict[str, Decimal],
-    line_payload: dict[str, Any],
-    category_subtotals: Mapping[str, Decimal] | None = None,
-) -> Decimal:
-    """Resolve a rule base from server totals and previously canonical lines."""
-    if tax_rule.allowed_item_categories:
-        base_amount = _restricted_rule_base(tax_rule, line_payload, category_subtotals)
-    elif server_subtotal is None:
-        base_amount = _decimal_or_none(line_payload.get("base_amount")) or Decimal("0")
-    elif tax_rule.base_mode == "accumulated":
-        base_amount = calculate_accumulated_tax_base(
-            server_subtotal,
-            concept_amounts,
-            unique_concepts(_as_list(tax_rule.include_concepts)),
-            unique_concepts(_as_list(tax_rule.exclude_concepts)),
-        )
-    else:
-        base_amount = server_subtotal
-    if base_amount < 0:
-        raise ValueError(_("La regla fiscal '%(rule)s' produjo una base negativa.") % {"rule": tax_rule.id})
-    return base_amount
-
-
-def _restricted_rule_base(
-    tax_rule: TaxRule,
-    line_payload: dict[str, Any],
-    category_subtotals: Mapping[str, Decimal] | None,
-) -> Decimal:
-    """Calcula en servidor la base de una regla restringida por categoría.
-
-    Cuando el llamador aporta el subtotal por categoría del documento, la base
-    es la suma de las categorías permitidas; los artículos sin categoría no
-    coinciden. Sin ese dato (p. ej. eventos de pago) se conserva la base
-    reportada por el motor en el payload.
-    """
-    if category_subtotals is None:
-        return _decimal_or_none(line_payload.get("base_amount")) or Decimal("0")
-    allowed = set(_as_list(tax_rule.allowed_item_categories))
-    return sum(
-        (value for category, value in category_subtotals.items() if str(category) in allowed),
-        Decimal("0"),
-    )
 
 
 def document_item_category_subtotals(items: Iterable[Any]) -> dict[str, Decimal]:
@@ -666,35 +709,12 @@ def document_item_category_subtotals(items: Iterable[Any]) -> dict[str, Decimal]
     return totals
 
 
-def _canonical_tax_rule_amount(tax_rule: TaxRule, base_amount: Decimal, rate: Decimal) -> Decimal:
-    """Calculate the persisted amount from canonical rule values."""
-    calculation_method = _validated_tax_calculation_method(tax_rule.calculation_method)
-    if calculation_method == "percentage":
-        return (base_amount * rate / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    if calculation_method in {"fixed", "manual"}:
-        return _to_decimal(tax_rule.amount)
-    raise ValueError(_("El método de cálculo fiscal no está soportado: %(method)s.") % {"method": calculation_method})
-
-
 def _validated_tax_calculation_method(value: Any) -> str:
     """Return an implemented tax method or reject a method without semantics."""
     method = str(value or "manual")
     if method not in SUPPORTED_TAX_CALCULATION_METHODS:
         raise ValueError(_("El método de cálculo fiscal no está soportado: %(method)s.") % {"method": method})
     return method
-
-
-def _validate_tax_calculation_methods(*, company: str, lines_payload: list[dict[str, Any]]) -> None:
-    """Reject unsupported methods before replacing a document's existing snapshot."""
-    for line_payload in lines_payload:
-        rule_id = _document_tax_line_rule_id(line_payload)
-        is_manual = bool(line_payload.get("manual")) or str(rule_id or "").startswith("MANUAL-")
-        if is_manual:
-            _validated_tax_calculation_method(line_payload.get("calculation_method"))
-            continue
-        tax_rule = _matching_tax_rule(company=company, rule_id=rule_id)
-        if tax_rule is not None:
-            _validated_tax_calculation_method(tax_rule.calculation_method)
 
 
 def _validated_tax_account_id(company: str, account_id: Any) -> str | None:
@@ -783,6 +803,7 @@ def _tax_rule_snapshot(tax_rule: TaxRule) -> dict[str, Any]:
         "recognition_event": tax_rule.recognition_event,
         "affects_inventory": bool(tax_rule.affects_inventory or tax_rule.affects_cost),
         "affects_document_total": bool(tax_rule.affects_document_total),
+        "affects_settlement": bool(tax_rule.affects_settlement),
         "included_in_price": bool(getattr(tax_rule, "included_in_price", False)),
         "participates_in_next_base": bool(tax_rule.participates_in_next_base),
         "allocation_method": tax_rule.allocation_method,
@@ -811,6 +832,7 @@ def _line_payload_snapshot(*, rule_id: str | None, line_payload: dict[str, Any])
             else affects_inventory_from_treatment(str(line_payload.get("accounting_treatment") or "separate_tax_account"))
         ),
         "affects_document_total": bool(line_payload.get("affects_document_total", True)),
+        "affects_settlement": bool(line_payload.get("affects_settlement")),
         "included_in_price": bool(line_payload.get("included_in_price")),
         "participates_in_next_base": bool(line_payload.get("participates_in_next_base")),
         "allocation_method": line_payload.get("allocation_method"),

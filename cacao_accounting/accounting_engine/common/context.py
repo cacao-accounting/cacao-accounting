@@ -150,6 +150,7 @@ class FiscalLine:
     accounting_treatment: str
     affects_inventory: bool
     affects_document_total: bool
+    affects_settlement: bool
     included_in_price: bool
     source_rule_id: str
     applies_to_items: List[str]

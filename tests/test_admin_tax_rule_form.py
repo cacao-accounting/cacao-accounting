@@ -27,7 +27,7 @@ from cacao_accounting.database import (
 )
 from cacao_accounting.accounting_engine.document_builders import PaymentBuildSpec, _configured_payment_withholding_rule
 from cacao_accounting.contabilidad.posting_service import PostingError, _append_tax_entries
-from cacao_accounting.fiscal_persistence_service import _canonical_tax_rule_amount, persist_document_fiscal_snapshot
+from cacao_accounting.fiscal_persistence_service import _validated_tax_calculation_method, persist_document_fiscal_snapshot
 from cacao_accounting.tax_rule_service import TaxRuleServiceError, _validate_tax_rule_references, build_tax_rule_contexts
 
 
@@ -296,7 +296,7 @@ def test_valid_fiscal_domains_reach_context_and_calculate_capitalized_tax(
     assert unsupported_result.tax_lines == []
     assert any("método de cálculo fiscal no está soportado" in error for error in unsupported_result.errors)
     with pytest.raises(ValueError, match="método de cálculo fiscal no está soportado"):
-        _canonical_tax_rule_amount(TaxRule(calculation_method="quantity", amount=Decimal("0")), Decimal("300"), Decimal("5"))
+        _validated_tax_calculation_method(TaxRule(calculation_method="quantity", amount=Decimal("0")).calculation_method)
 
 
 def test_unsupported_manual_method_preserves_existing_fiscal_snapshot(app, entorno_contable):

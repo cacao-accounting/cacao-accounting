@@ -5008,6 +5008,7 @@ class DocumentTaxLine(database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     affects_inventory = database.Column(database.Boolean(), default=False, nullable=False)
     affects_document_total = database.Column(database.Boolean(), default=True, nullable=False)
+    affects_settlement = database.Column(database.Boolean(), default=False, nullable=False)
     included_in_price = database.Column(database.Boolean(), default=False, nullable=False)
     notes = database.Column(database.Text(), nullable=True)
     allocation_method = database.Column(database.String(30), nullable=True)
