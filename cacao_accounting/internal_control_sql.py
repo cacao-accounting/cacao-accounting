@@ -165,6 +165,20 @@ def _sql_targets(code: str) -> list[str]:
     return [table for pattern in patterns for table in re.findall(pattern, code, flags=re.IGNORECASE)]
 
 
+def _find_sql_keyword(code: str, keyword: str, start: int = 0) -> int:
+    """Devuelve la posicion de una palabra SQL completa sin usar regex."""
+    upper = code.upper()
+    index = upper.find(keyword.upper(), start)
+    while index != -1:
+        before = upper[index - 1] if index > 0 else ""
+        after_index = index + len(keyword)
+        after = upper[after_index] if after_index < len(upper) else ""
+        if (not before or not (before.isalnum() or before == "_")) and (not after or not (after.isalnum() or after == "_")):
+            return index
+        index = upper.find(keyword.upper(), index + 1)
+    return -1
+
+
 def _mysql_multi_delete_references_protected_table(code: str, protected: set[str], dialect_name: str) -> bool:
     """Detect protected tables anywhere in a MySQL multi-table DELETE source."""
     prefix = re.search(
@@ -174,10 +188,10 @@ def _mysql_multi_delete_references_protected_table(code: str, protected: set[str
     )
     if prefix is None:
         return False
-    from_clause = re.search(r"\s+FROM\s+", code[prefix.end() :], re.I)
-    if from_clause is None:
+    from_index = _find_sql_keyword(code, "FROM", prefix.end())
+    if from_index == -1 or not code[from_index - 1].isspace():
         return False
-    sources = _text_before_top_level_clause(code, prefix.end() + from_clause.end(), r"WHERE|ORDER\s+BY|LIMIT", dialect_name)
+    sources = _text_before_top_level_clause(code, from_index + len("FROM"), r"WHERE|ORDER\s+BY|LIMIT", dialect_name)
     return any(re.search(rf"(?<!\w)[\"`]?{re.escape(table)}[\"`]?(?!\w)", sources, re.I) for table in protected)
 
 
@@ -186,15 +200,15 @@ def _mysql_delete_using_targets_protected_table(code: str, protected: set[str]) 
     prefix = re.search(r"\bDELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+FROM\s+", code, re.I)
     if prefix is None:
         return False
-    using = re.search(r"\s+USING\b", code[prefix.end() :], re.I)
-    if using is None:
+    using_index = _find_sql_keyword(code, "USING", prefix.end())
+    if using_index == -1 or not code[using_index - 1].isspace():
         return False
-    target_list = code[prefix.end() : prefix.end() + using.start()]
+    target_list = code[prefix.end() : using_index]
     target_names = {name.lower() for name in re.findall(r'["`]?([\w]+)["`]?', target_list)}
     if protected.intersection(target_names):
         return True
 
-    sources = _text_before_top_level_clause(code, prefix.end() + using.end(), "WHERE", "mysql")
+    sources = _text_before_top_level_clause(code, using_index + len("USING"), "WHERE", "mysql")
     reserved_words = {"as", "cross", "inner", "join", "left", "natural", "on", "outer", "right"}
     for table in protected:
         source_table = (
