@@ -31,7 +31,7 @@ from cacao_accounting.accounting_engine.common.fiscal import (
     unique_concepts,
 )
 from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
-from cacao_accounting.database import CompanyParty, Entity, Tax, TaxTemplate, TaxTemplateItem, database
+from cacao_accounting.database import CompanyParty, Entity, Tax, TaxRule, TaxTemplate, TaxTemplateItem, database
 from cacao_accounting.i18n import _
 from cacao_accounting.tax_rule_service import build_tax_rule_contexts, resolve_item_category_ids
 
@@ -41,6 +41,9 @@ class FiscalResolutionError(ValueError):
 
 
 _TEMPLATE_TYPE_BY_DIRECTION = {"purchase": "buying", "sales": "selling", "buying": "buying", "selling": "selling"}
+SETTLEMENT_DOCUMENT_TYPES = frozenset({"payment_entry", "collection_entry"})
+_PAYMENT_EVENTS = frozenset({"payment", "payment_confirmed"})
+_COLLECTION_EVENTS = frozenset({"collection", "collection_confirmed"})
 
 
 def normalize_applies_to(value: str | None) -> str:
@@ -66,13 +69,25 @@ def company_country(company: str | None) -> str | None:
     return normalized or None
 
 
+def company_currency(company: str | None) -> str | None:
+    """Devuelve la moneda de la compañía, sin valores por defecto hardcodeados."""
+    if not company:
+        return None
+    entity = database.session.execute(select(Entity).filter_by(code=company)).scalars().first()
+    return str(getattr(entity, "currency", None) or "") or None
+
+
 def _document_currency(document: Any, company: str | None) -> str | None:
     """Resuelve la moneda documental usada para validar la plantilla."""
     explicit = getattr(document, "transaction_currency", None) or getattr(document, "currency", None)
     if explicit:
         return str(explicit)
-    entity = database.session.execute(select(Entity).filter_by(code=company)).scalars().first()
-    return str(getattr(entity, "currency", None) or "") or None
+    return company_currency(company)
+
+
+def document_type_of(document: Any) -> str:
+    """Resuelve el tipo documental estable de un modelo o payload."""
+    return str(getattr(document, "document_type", None) or getattr(document, "__tablename__", ""))
 
 
 def _document_party(document: Any) -> tuple[str, str]:
@@ -291,6 +306,121 @@ def _validate_template_tax_applicability(template_type: str, applies_to: str) ->
         raise FiscalResolutionError(_("El impuesto no es aplicable al tipo de plantilla."))
 
 
+def _document_party_type(document: Any, direction: str) -> str | None:
+    """Resuelve el tipo de tercero del documento sin asumir la dirección."""
+    explicit = str(getattr(document, "party_type", None) or "").strip().lower()
+    if explicit in {"supplier", "customer"}:
+        return explicit
+    if getattr(document, "supplier_id", None):
+        return "supplier"
+    if getattr(document, "customer_id", None):
+        return "customer"
+    return "supplier" if direction == "purchase" else "customer"
+
+
+def _rule_is_valid_on_date(rule: TaxRule, at_date: Any) -> bool:
+    """Valida vigencia temporal de una regla sin depender del navegador."""
+    from datetime import date as _date
+
+    if isinstance(at_date, _date):
+        if rule.valid_from is not None and rule.valid_from > at_date:
+            return False
+        if rule.valid_to is not None and rule.valid_to < at_date:
+            return False
+    return True
+
+
+def _rule_matches_currency(rule: TaxRule, currency: str | None) -> bool:
+    """Una regla sin moneda aplica siempre; con moneda exige coincidencia."""
+    rule_currency = str(getattr(rule, "currency", None) or "").strip()
+    if not rule_currency:
+        return True
+    return bool(currency) and rule_currency.upper() == str(currency).strip().upper()
+
+
+def _rule_matches_country(rule: TaxRule, country: str | None) -> bool:
+    """Una regla sin país aplica siempre; con país exige coincidencia."""
+    rule_country = str(getattr(rule, "country", None) or "").strip().upper()
+    if not rule_country:
+        return True
+    return bool(country) and rule_country == str(country).strip().upper()
+
+
+def configured_party_withholding_rule(
+    *,
+    company: str | None,
+    party_type: str | None,
+    party_id: str | None,
+    direction: str,
+    event_type: str,
+    currency: str | None = None,
+    at_date: Any = None,
+    country: str | None = None,
+) -> TaxRuleContext | None:
+    """Resuelve la retención configurada del proveedor dentro del resolver común.
+
+    Solo aplica a pagos a proveedores. La regla debe ser una retención activa,
+    de la compañía (o global), aplicable a compras, al evento de pago, a la
+    moneda, al país y a la fecha del documento. Una regla inválida se ignora sin
+    descartar las retenciones genéricas.
+    """
+    if party_type != "supplier" or direction != "purchase" or event_type not in _PAYMENT_EVENTS:
+        return None
+    if not company or not party_id:
+        return None
+    from cacao_accounting.tax_rule_service import build_tax_rule_context, get_tax_rule
+
+    link = database.session.execute(
+        select(CompanyParty).filter_by(company=company, party_id=party_id, is_active=True)
+    ).scalar_one_or_none()
+    configured_rule_id = getattr(link, "default_tax_rule_id", None) if link else None
+    if not configured_rule_id:
+        return None
+    rule = get_tax_rule(str(configured_rule_id))
+    if rule is None or not rule.is_active:
+        return None
+    if rule.company not in (None, company):
+        return None
+    if rule.applies_to not in {"purchase", "both"}:
+        return None
+    if rule.tax_type != "withholding":
+        return None
+    if rule.recognition_event not in _PAYMENT_EVENTS:
+        return None
+    if not _rule_matches_currency(rule, currency):
+        return None
+    if not _rule_matches_country(rule, country):
+        return None
+    if not _rule_is_valid_on_date(rule, at_date):
+        return None
+    return build_tax_rule_context(str(configured_rule_id))
+
+
+def _apply_party_withholding_override(
+    rules: list[TaxRuleContext],
+    *,
+    document: Any,
+    company: str | None,
+    direction: str,
+    event_type: str,
+) -> list[TaxRuleContext]:
+    """Sustituye solo las retenciones genéricas por la regla del proveedor."""
+    override = configured_party_withholding_rule(
+        company=company,
+        party_type=_document_party_type(document, direction),
+        party_id=str(getattr(document, "party_id", None) or getattr(document, "supplier_id", None) or "") or None,
+        direction=direction,
+        event_type=event_type,
+        currency=_document_currency(document, company),
+        at_date=getattr(document, "posting_date", None),
+        country=company_country(company),
+    )
+    if override is None:
+        return rules
+    filtered = [rule for rule in rules if rule.tax_type != "withholding" and rule.rule_id != override.rule_id]
+    return sorted([*filtered, override], key=lambda rule: (rule.order, rule.rule_id))
+
+
 def resolve_document_tax_rules(
     document: Any,
     items: Iterable[Any],
@@ -306,19 +436,22 @@ def resolve_document_tax_rules(
     El snapshot confirmado es evidencia histórica y tiene prioridad para
     posting/reversas. Para borradores y preview se usa ``include_snapshot=False``
     y se resuelve la configuración vigente. La plantilla explícita del documento
-    o del origen tiene prioridad sobre las reglas generales.
+    o del origen tiene prioridad sobre las reglas generales; en documentos de
+    liquidación nunca se hereda automáticamente una plantilla de factura.
     """
+    document_type = document_type_of(document)
     if include_snapshot and getattr(document, "id", None):
         from cacao_accounting.fiscal_persistence_service import build_tax_rule_contexts_from_snapshot
 
         snapshot_rules = build_tax_rule_contexts_from_snapshot(
-            document_type=str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")),
+            document_type=document_type,
             document_id=str(document.id),
             recognition_event=event_type,
         )
         if snapshot_rules:
             return snapshot_rules
-    selected_template = template_id or getattr(document, "tax_template_id", None)
+    inherited_template = None if document_type in SETTLEMENT_DOCUMENT_TYPES else getattr(document, "tax_template_id", None)
+    selected_template = template_id or inherited_template
     if selected_template:
         return build_template_tax_rules(
             template_id=str(selected_template),
@@ -328,15 +461,25 @@ def resolve_document_tax_rules(
             applies_to=applies_to,
             event_type=event_type,
         )
-    return build_tax_rule_contexts(
+    normalized_direction = normalize_applies_to(applies_to)
+    rules = build_tax_rule_contexts(
         company=company,
-        applies_to=normalize_applies_to(applies_to),
+        applies_to=normalized_direction,
         currency=_document_currency(document, company),
         at_date=getattr(document, "posting_date", None),
         recognition_event=event_type,
         country=company_country(company),
         filter_country=True,
     )
+    if document_type in SETTLEMENT_DOCUMENT_TYPES or event_type in _PAYMENT_EVENTS:
+        rules = _apply_party_withholding_override(
+            rules,
+            document=document,
+            company=company,
+            direction=normalized_direction,
+            event_type=event_type,
+        )
+    return rules
 
 
 def calculate_document_fiscal_result(
@@ -437,6 +580,7 @@ def _manual_rule_from_payload(raw_line: dict[str, Any], recognition_event: str, 
             else affects_inventory_from_treatment(str(raw_line.get("accounting_treatment") or "separate_tax_account"))
         ),
         affects_document_total=bool(raw_line.get("affects_document_total", True)),
+        affects_settlement=bool(raw_line.get("affects_settlement")),
         included_in_price=bool(raw_line.get("included_in_price")),
         allocation_method=str(raw_line.get("allocation_method") or "") or None,
         account_id=raw_line.get("account_id"),
@@ -468,19 +612,19 @@ def _finite_payload_decimal(value: Any) -> Decimal:
     try:
         decimal_value = Decimal(str(value or "0"))
     except (ArithmeticError, ValueError) as exc:
-        raise FiscalResolutionError(_("El importe fiscal no es válido.")) from exc
+        raise FiscalResolutionError(_("Los valores fiscales deben ser números válidos.")) from exc
     if not decimal_value.is_finite():
-        raise FiscalResolutionError(_("El importe fiscal debe ser finito."))
+        raise FiscalResolutionError(_("Los valores fiscales deben ser finitos."))
     return decimal_value
 
 
 def fiscal_document_payable_delta(result: FiscalResult) -> Decimal:
-    """Delta fiscal del documento incluyendo deducciones no inclusivas.
+    """Delta fiscal del documento para el total a pagar/cobrar.
 
-    ``FiscalResult.document_tax_total`` excluye retenciones porque AR/AP las
-    liquida por separado. Las plantillas históricas, en cambio, descontaban
-    una fila deductiva del total documental. Este helper conserva ese contrato
-    sin duplicar el cálculo: solo agrega los importes ya producidos por el motor.
+    ``FiscalResult.document_tax_total`` excluye retenciones porque el mapper las
+    contabiliza por separado; este helper las descuenta para que preview,
+    guardado y posting compartan el mismo total neto. No duplica deducciones:
+    solo agrega el signo de las líneas que ya calculó el motor.
     """
     delta = Decimal("0")
     for line in result.tax_lines:

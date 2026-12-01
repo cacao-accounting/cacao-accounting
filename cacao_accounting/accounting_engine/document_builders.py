@@ -53,13 +53,7 @@ from cacao_accounting.database import (
 from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line
 from cacao_accounting.tax_pricing_service import TaxCalculationResult
-from cacao_accounting.fiscal_persistence_service import build_tax_rule_contexts_from_snapshot
-from cacao_accounting.tax_rule_service import (
-    build_tax_rule_context,
-    build_tax_rule_contexts,
-    get_tax_rule,
-    resolve_item_category_ids,
-)
+from cacao_accounting.tax_rule_service import resolve_item_category_ids
 
 from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
@@ -106,18 +100,22 @@ class PaymentSettlementAmounts:
     eligible_discount_amount: Decimal
 
 
-def build_calculation_context(document: Any) -> CalculationContext | None:
-    """Build a calculation context for a supported transactional document."""
+def build_calculation_context(document: Any, *, include_snapshot: bool = True) -> CalculationContext | None:
+    """Build a calculation context for a supported transactional document.
+
+    ``include_snapshot=False`` resuelve la configuración vigente; la persistencia
+    lo usa para no reutilizar el snapshot que está siendo reemplazado.
+    """
     if isinstance(document, PurchaseReceipt):
-        return _build_purchase_receipt_context(document)
+        return _build_purchase_receipt_context(document, include_snapshot=include_snapshot)
     if isinstance(document, PurchaseInvoice):
-        return _build_purchase_invoice_context(document)
+        return _build_purchase_invoice_context(document, include_snapshot=include_snapshot)
     if isinstance(document, SalesInvoice):
-        return _build_sales_invoice_context(document)
+        return _build_sales_invoice_context(document, include_snapshot=include_snapshot)
     if isinstance(document, PaymentEntry):
-        return _build_payment_context(document)
+        return _build_payment_context(document, include_snapshot=include_snapshot)
     if isinstance(document, ImportLandedCost):
-        return _build_import_landed_cost_context(document)
+        return _build_import_landed_cost_context(document, include_snapshot=include_snapshot)
     return None
 
 
@@ -233,7 +231,7 @@ def _receipt_bridge_line(
     )
 
 
-def _build_purchase_receipt_context(document: PurchaseReceipt) -> CalculationContext:
+def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapshot: bool = True) -> CalculationContext:
     """Build the context for a submitted purchase receipt."""
     company = _require_company(document.company)
     defaults = _company_defaults(company)
@@ -274,7 +272,9 @@ def _build_purchase_receipt_context(document: PurchaseReceipt) -> CalculationCon
         if bridge_line is not None:
             account_lines.append(bridge_line)
         item_contexts.append(_item_context_from_purchase_receipt_item(item, item_categories.get(str(item.item_code))))
-    tax_rules = _document_tax_rules(document, items, company=company, applies_to="purchase", event_type=event_type)
+    tax_rules = _document_tax_rules(
+        document, items, company=company, applies_to="purchase", event_type=event_type, include_snapshot=include_snapshot
+    )
     return CalculationContext(
         company_id=company,
         document_type="purchase_receipt",
@@ -513,7 +513,7 @@ def _subtract_late_receipt_reclassifications(
         amounts[item_code] = max(Decimal("0"), remaining[item_code])
 
 
-def _build_purchase_invoice_context(document: PurchaseInvoice) -> CalculationContext:
+def _build_purchase_invoice_context(document: PurchaseInvoice, *, include_snapshot: bool = True) -> CalculationContext:
     """Build the context for a submitted purchase invoice or credit note."""
     company = _require_company(document.company)
     items = list(
@@ -529,7 +529,9 @@ def _build_purchase_invoice_context(document: PurchaseInvoice) -> CalculationCon
     item_contexts = [
         _item_context_from_purchase_invoice_item(item, item_categories.get(str(item.item_code))) for item in items
     ]
-    tax_rules = _document_tax_rules(document, items, company=company, applies_to="purchase", event_type=event_type)
+    tax_rules = _document_tax_rules(
+        document, items, company=company, applies_to="purchase", event_type=event_type, include_snapshot=include_snapshot
+    )
     already_capitalized = _already_capitalized_component_ids(document, company)
     return CalculationContext(
         company_id=company,
@@ -598,7 +600,7 @@ def _detail_component_ids(detail: dict[str, Any]) -> set[str]:
     return component_ids
 
 
-def _build_sales_invoice_context(document: SalesInvoice) -> CalculationContext:
+def _build_sales_invoice_context(document: SalesInvoice, *, include_snapshot: bool = True) -> CalculationContext:
     """Build the context for a submitted sales invoice or credit note."""
     company = _require_company(document.company)
     items = list(database.session.execute(select(SalesInvoiceItem).filter_by(sales_invoice_id=document.id)).scalars().all())
@@ -620,7 +622,9 @@ def _build_sales_invoice_context(document: SalesInvoice) -> CalculationContext:
     ]
     item_categories = resolve_item_category_ids(item.item_code for item in items)
     item_contexts = [_item_context_from_sales_invoice_item(item, item_categories.get(str(item.item_code))) for item in items]
-    tax_rules = _document_tax_rules(document, items, company=company, applies_to="sales", event_type=event_type)
+    tax_rules = _document_tax_rules(
+        document, items, company=company, applies_to="sales", event_type=event_type, include_snapshot=include_snapshot
+    )
     return CalculationContext(
         company_id=company,
         document_type=document.document_type or "sales_invoice",
@@ -644,7 +648,7 @@ def _build_sales_invoice_context(document: SalesInvoice) -> CalculationContext:
     )
 
 
-def _build_payment_context(document: PaymentEntry) -> CalculationContext | None:
+def _build_payment_context(document: PaymentEntry, *, include_snapshot: bool = True) -> CalculationContext | None:
     """Build the context for a payment or collection document."""
     spec = _payment_build_spec(document)
     if spec is None:
@@ -671,6 +675,7 @@ def _build_payment_context(document: PaymentEntry) -> CalculationContext | None:
         spec=spec,
         company=company,
         transaction_currency=transaction_currency,
+        include_snapshot=include_snapshot,
     )
     return CalculationContext(
         company_id=company,
@@ -771,8 +776,9 @@ def _build_landed_cost_tax_rules(
     return tax_rules
 
 
-def _build_import_landed_cost_context(document: ImportLandedCost) -> CalculationContext:
+def _build_import_landed_cost_context(document: ImportLandedCost, *, include_snapshot: bool = True) -> CalculationContext:
     """Build the context for an import landed cost document."""
+    del include_snapshot  # Los cargos del landed cost no usan resolución por snapshot.
     from cacao_accounting.accounting_engine.landed_cost.engine import validate_allocation_method
 
     company = _require_company(document.company)
@@ -1005,27 +1011,20 @@ def _payment_tax_rules(
     spec: PaymentBuildSpec,
     company: str,
     transaction_currency: str,
+    include_snapshot: bool = True,
 ) -> list[TaxRuleContext]:
-    """Load persisted payment tax rules or current rules for the payment event."""
-    tax_rules = build_tax_rule_contexts_from_snapshot(
-        document_type="payment_entry",
-        document_id=document.id,
-        recognition_event=spec.event_type,
-    )
-    if tax_rules:
-        return tax_rules
-    rules = build_tax_rule_contexts(
+    """Resuelve el pago/cobro con el mismo punto canónico que el resto del flujo."""
+    del transaction_currency
+    from cacao_accounting.fiscal_resolution_service import resolve_document_tax_rules
+
+    return resolve_document_tax_rules(
+        document,
+        [],
         company=company,
         applies_to=spec.direction,
-        currency=transaction_currency,
-        at_date=document.posting_date,
-        recognition_event=spec.event_type,
+        event_type=spec.event_type,
+        include_snapshot=include_snapshot,
     )
-    configured_rule = _configured_payment_withholding_rule(document, spec, company)
-    if configured_rule is not None:
-        rules = [rule for rule in rules if rule.tax_type != "withholding"]
-        rules.append(configured_rule)
-    return sorted(rules, key=lambda rule: rule.order)
 
 
 def _configured_payment_withholding_rule(
@@ -1033,28 +1032,19 @@ def _configured_payment_withholding_rule(
     spec: PaymentBuildSpec,
     company: str,
 ) -> TaxRuleContext | None:
-    """Return the supplier's configured rule when it applies to this payment.
+    """Compatibilidad: delega la retención del proveedor al resolver común."""
+    from cacao_accounting.fiscal_resolution_service import configured_party_withholding_rule
 
-    A supplier's configured rule is authoritative for withholding at payment
-    time. Generic company withholding rules do not override that choice.
-    """
-    if spec.party_type != "supplier" or spec.event_type != "payment_confirmed" or not document.party_id:
-        return None
-    company_party = database.session.execute(
-        select(CompanyParty).filter_by(company=company, party_id=document.party_id, is_active=True)
-    ).scalar_one_or_none()
-    configured_rule_id = getattr(company_party, "default_tax_rule_id", None) if company_party else None
-    if not configured_rule_id:
-        return None
-    configured_rule_row = get_tax_rule(configured_rule_id)
-    if configured_rule_row is None or configured_rule_row.company not in (None, company):
-        return None
-    configured_rule = build_tax_rule_context(str(configured_rule_id))
-    if configured_rule is None or configured_rule.tax_type != "withholding":
-        return None
-    if configured_rule.recognition_event not in {"payment_confirmed", "payment"}:
-        return None
-    return configured_rule
+    return configured_party_withholding_rule(
+        company=company,
+        party_type=spec.party_type,
+        party_id=getattr(document, "party_id", None),
+        direction=spec.direction,
+        event_type=spec.event_type,
+        currency=getattr(document, "currency", None),
+        at_date=getattr(document, "posting_date", None),
+        country=None,
+    )
 
 
 def _payment_item_context(document: PaymentEntry, document_total: Decimal) -> ItemContext:
@@ -1125,6 +1115,7 @@ def _document_tax_rules(
     company: str,
     applies_to: str,
     event_type: str,
+    include_snapshot: bool = True,
 ) -> list[TaxRuleContext]:
     """Load persisted tax rules and fall back to the current tax template if necessary."""
     from cacao_accounting.fiscal_resolution_service import resolve_document_tax_rules
@@ -1137,7 +1128,7 @@ def _document_tax_rules(
         company=company,
         applies_to=applies_to,
         event_type=event_type,
-        include_snapshot=True,
+        include_snapshot=include_snapshot,
     )
 
 
@@ -1980,14 +1971,16 @@ def _company_country(company: str) -> str | None:
 
 
 def _document_currency(document: Any, company: str) -> str:
-    """Resolve the transaction currency for the document."""
+    """Resolve the transaction currency without a hardcoded fallback."""
     entity = _company_entity(company)
-    return str(
+    currency = (
         getattr(document, "transaction_currency", None)
         or getattr(document, "currency", None)
         or getattr(entity, "currency", None)
-        or "NIO"
     )
+    if not currency:
+        raise CalculationContextBuilderError(_("La moneda del documento es obligatoria para calcular impuestos y cargos."))
+    return str(currency)
 
 
 def _company_currency(document: Any, company: str) -> str:
