@@ -9,8 +9,6 @@ from dataclasses import replace
 from decimal import Decimal
 from typing import Any, cast
 
-from sqlalchemy import select
-
 from cacao_accounting.accounting_engine.common.context import CalculationContext, JournalEntryProforma
 from cacao_accounting.contabilidad.posting import (
     GLEntryParams,
@@ -50,40 +48,53 @@ def post_proforma_to_gl(
     entries: list[GLEntry] = []
     for ledger_context in _document_contexts(document, ledger_code=ledger_code):  # type: ignore[misc]
         ledger_proforma = _proforma_for_ledger(document, context, proforma, ledger_context)
-        persistence_context = ledger_context
-        if ledger_context.company_currency != context.company_currency:
-            persistence_context = replace(ledger_context, document_base_currency=ledger_context.company_currency)
+        persistence_context = _persistence_context(context, ledger_context)
         for line in ledger_proforma.lines:
-            account_id = str(line.account_id or "").strip()
-            if not account_id:
-                raise PostingError(
-                    _("Falta una cuenta contable requerida para contabilizar el asiento.")
-                )  # type: ignore[misc]
-            debit = Decimal(line.debit or Decimal("0"))
-            credit = Decimal(line.credit or Decimal("0"))
-            debit_in_account_currency = line.amount_transaction_currency if debit > 0 else None
-            credit_in_account_currency = line.amount_transaction_currency if credit > 0 else None
-            entry = _create_gl_entry(  # type: ignore[misc]
-                context=persistence_context,
-                params=GLEntryParams(
-                    account_id=account_id,
-                    debit=debit,
-                    credit=credit,
-                    debit_in_account_currency=debit_in_account_currency,
-                    credit_in_account_currency=credit_in_account_currency,
-                    exchange_rate=Decimal(line.exchange_rate_used or Decimal("1")),
-                    party_type=context.party_type if line.party_id else None,
-                    party_id=line.party_id,
-                    bank_account_id=_bank_account_id_for_line(document, account_id),
-                    cost_center_code=line.cost_center_id,
-                    project_code=line.project_id,
-                    entry_remarks=line.description or proforma.memo,
-                ),
-            )
+            entry = _gl_entry_from_line(document, context, persistence_context, proforma, line)
             if entry.debit == 0 and entry.credit == 0:
                 continue
             entries.append(entry)
     return _add_entries(entries)  # type: ignore[misc]
+
+
+def _persistence_context(context: CalculationContext, ledger_context: LedgerContext) -> LedgerContext:
+    """Pick the persistence context for a foreign-currency ledger."""
+    if ledger_context.company_currency != context.company_currency:
+        return replace(ledger_context, document_base_currency=ledger_context.company_currency)
+    return ledger_context
+
+
+def _gl_entry_from_line(
+    document: Any,
+    context: CalculationContext,
+    persistence_context: LedgerContext,
+    proforma: JournalEntryProforma,
+    line: Any,
+) -> GLEntry:
+    """Build one GLEntry from a pro-forma line."""
+    account_id = str(line.account_id or "").strip()
+    if not account_id:
+        raise PostingError(_("Falta una cuenta contable requerida para contabilizar el asiento."))  # type: ignore[misc]
+    debit = Decimal(line.debit or Decimal("0"))
+    credit = Decimal(line.credit or Decimal("0"))
+    return _create_gl_entry(  # type: ignore[misc]
+        context=persistence_context,
+        params=GLEntryParams(
+            account_id=account_id,
+            debit=debit,
+            credit=credit,
+            debit_in_account_currency=line.amount_transaction_currency if debit > 0 else None,
+            credit_in_account_currency=line.amount_transaction_currency if credit > 0 else None,
+            exchange_rate=Decimal(line.exchange_rate_used or Decimal("1")),
+            party_type=context.party_type if line.party_id else None,
+            party_id=line.party_id,
+            bank_account_id=_bank_account_id_for_line(document, account_id),
+            cost_center_code=line.cost_center_id,
+            project_code=line.project_id,
+            entry_remarks=line.description or proforma.memo,
+            is_internal_fx_difference=line.is_internal_fx_difference,
+        ),
+    )
 
 
 def _bank_account_id_for_line(document: Any, account_id: str) -> str | None:
@@ -112,7 +123,11 @@ def _proforma_for_ledger(
     from cacao_accounting.accounting_engine.orchestrator.event_orchestrator import BusinessEventOrchestrator
 
     ledger_calculation_context = _calculation_context_for_ledger(document, context, ledger_context)
-    result = BusinessEventOrchestrator().handle_event(ledger_calculation_context).get("proforma")
+    results = BusinessEventOrchestrator().handle_event(ledger_calculation_context)
+    calculation_errors = [message for result in results.values() for message in getattr(result, "errors", [])]
+    if calculation_errors:
+        raise PostingError(" ".join(calculation_errors))  # type: ignore[misc]
+    result = results.get("proforma")
     if not isinstance(result, JournalEntryProforma) or not _is_balanced(result):
         debit = sum((line.debit for line in result.lines), Decimal("0")) if isinstance(result, JournalEntryProforma) else 0
         credit = sum((line.credit for line in result.lines), Decimal("0")) if isinstance(result, JournalEntryProforma) else 0
@@ -127,10 +142,10 @@ def _proforma_for_ledger(
 
 
 def _is_balanced(proforma: JournalEntryProforma) -> bool:
-    """Accept only sub-cent arithmetic noise before GL quantization."""
+    """Require exact balance in the pro-forma ledger currency."""
     debit = sum((line.debit for line in proforma.lines), Decimal("0"))
     credit = sum((line.credit for line in proforma.lines), Decimal("0"))
-    return abs(debit - credit) < Decimal("0.01")
+    return debit == credit
 
 
 def _calculation_context_for_ledger(
@@ -167,7 +182,9 @@ def _payment_open_balance_in_ledger(
     ledger_id: str | None = None,
 ) -> Decimal:
     """Value referenced invoice balances at their carrying value for a book."""
-    references = database.session.execute(select(PaymentReference).filter_by(payment_id=payment.id)).scalars().all()
+    from cacao_accounting.document_flow.payment import list_active_payment_references
+
+    references = list_active_payment_references(payment)
     fallback_currency = str(payment.base_currency or payment.transaction_currency or ledger_currency)
     valued_balance = Decimal("0")
     has_carrying_value = False

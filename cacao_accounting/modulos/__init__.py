@@ -104,12 +104,18 @@ MODULOS_ADICIONALES: list[str] | None = modulos_adicionales_detectados or None
 
 
 def _parse_plugin_module_name(package_name: str) -> str:
-    """Extrae el nombre lógico del modulo a partir del paquete detectado."""
+    """Extrae el nombre lógico del modulo a partir del paquete detectado.
+
+    Un paquete cuyo nombre coincide exactamente con el prefijo no puede
+    registrar un módulo vacío; se conserva el nombre completo como fallback.
+    """
     if package_name.startswith("cacao_accounting_modulo_"):
-        return package_name.removeprefix("cacao_accounting_modulo_")
-    if package_name.startswith("cacao_accounting_module_"):
-        return package_name.removeprefix("cacao_accounting_module_")
-    return package_name
+        suffix = package_name.removeprefix("cacao_accounting_modulo_")
+    elif package_name.startswith("cacao_accounting_module_"):
+        suffix = package_name.removeprefix("cacao_accounting_module_")
+    else:
+        suffix = package_name
+    return suffix.strip() or package_name
 
 
 def registrar_modulo(entrada: dict) -> None:
@@ -225,16 +231,3 @@ def registrar_modulos_adicionales(flaskapp: Flask) -> None:
     else:
         modulos_extra = None
     flaskapp.jinja_env.globals["modulos_extra"] = modulos_extra
-
-
-def lista_tipos_documentos() -> list:
-    """Devuelve listado de documentos."""
-    DOCUMENTOS = [
-        ("journal", "Comprobante de Diario"),
-        ("sales-invoice", "Factura de Venta"),
-        ("purchase-invoice", "Factura de Compra"),
-    ]
-
-    # Pendiente logica para cargar documentos de modulos adicionales
-
-    return DOCUMENTOS

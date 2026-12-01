@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block contenido %}
-{% import "transaction_form_macros.html" as tf_macros %}
+{% import "transaction_form_macros.html" as tf_macros with context %}
 
 {%- if TESTING -%}
 <div data-test_info="La Plantilla fue renderizada correctamente: cacao_accounting/bancos/templates/bancos/conciliacion_facturas_pagos.html"></div>
 {%- endif -%}
 
-<nav aria-label="breadcrumb">
+<nav aria-label="{{ _('Ruta de navegación') }}">
   <ol class="breadcrumb lh-sm">
     <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark"><i class="bi bi-house"></i> {{ _("Inicio") }}</a></li>
     <li class="breadcrumb-item"><a href="{{ url_for('bancos.bancos_') }}" class="link-dark">{{ _("Bancos") }}</a></li>
@@ -43,7 +43,7 @@
       </div>
       <div class="col-md-2">
         <label class="form-label" for="party_type">{{ _("Tipo de tercero") }}</label>
-        <select class="form-select" id="party_type" x-model="filters.party_type" @change="filters.party_id = ''; filters.party_label = ''; clearCandidates()">
+        <select class="form-select" id="party_type" x-model="filters.party_type" @change="filters.party_id = ''; filters.party_label = ''; invalidateCandidates()">
           <option value="customer">{{ _("Cliente") }}</option>
           <option value="supplier">{{ _("Proveedor") }}</option>
         </select>
@@ -192,7 +192,7 @@ function paymentReconciliation() {
       party_id: '',
       party_label: '',
       currency: '',
-      allocation_date: new Date().toISOString().slice(0, 10),
+      allocation_date: globalThis.cacaoLocalIsoDate(new Date()),
     },
     payments: [],
     documents: [],
@@ -200,6 +200,14 @@ function paymentReconciliation() {
     payload: '{}',
     error: '',
     importError: '',
+    candidateRequestId: 0,
+    importRequestId: 0,
+    importing: false,
+    init() {
+      for (const field of ['filters.company', 'filters.party_type', 'filters.party_id', 'filters.currency']) {
+        this.$watch(field, () => this.invalidateCandidates());
+      }
+    },
     formatMoney(value) {
       return Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     },
@@ -208,7 +216,15 @@ function paymentReconciliation() {
       this.documents = [];
       this.lines = [];
     },
+    invalidateCandidates() {
+      this.candidateRequestId += 1;
+      this.importRequestId += 1;
+      this.importing = false;
+      this.clearCandidates();
+    },
     async loadCandidates() {
+      const requestId = this.candidateRequestId + 1;
+      this.candidateRequestId = requestId;
       this.error = '';
       const params = new URLSearchParams({
         company: this.filters.company || '',
@@ -217,11 +233,13 @@ function paymentReconciliation() {
         currency: this.filters.currency || '',
       });
       const response = await fetch(`/api/document-flow/payment-reconciliation-candidates?${params.toString()}`, { credentials: 'same-origin' });
+      if (requestId !== this.candidateRequestId) return;
       if (!response.ok) {
         this.error = '{{ _("No se pudieron cargar candidatos.") }}';
         return;
       }
       const data = await response.json();
+      if (requestId !== this.candidateRequestId) return;
       this.payments = data.payments || [];
       this.documents = data.documents || [];
       this.lines = [];
@@ -229,6 +247,9 @@ function paymentReconciliation() {
     async importExcel(event) {
       const file = event && event.target && event.target.files ? event.target.files[0] : null;
       if (!file) return;
+      const requestId = ++this.importRequestId;
+      const initialLines = JSON.stringify(this.lines);
+      this.importing = true;
       this.importError = '';
       const formData = new FormData();
       formData.append('doctype', 'payment_reconciliation');
@@ -238,7 +259,9 @@ function paymentReconciliation() {
         const parsedResponse = await fetch('/api/line-import/parse-xlsx', {
           method: 'POST', headers: { 'X-CSRFToken': csrf ? csrf.value : '' }, credentials: 'same-origin', body: formData,
         });
+        if (requestId !== this.importRequestId) return;
         const parsed = await parsedResponse.json();
+        if (requestId !== this.importRequestId) return;
         if (!parsedResponse.ok || !parsed.valid) {
           this.importError = (parsed.errors || []).map((item) => item.message).join(' | ');
           return;
@@ -246,11 +269,17 @@ function paymentReconciliation() {
         const validationResponse = await fetch('/api/line-import/validate', {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf ? csrf.value : '' },
           credentials: 'same-origin',
-          body: JSON.stringify({ doctype: 'payment_reconciliation', context: { company_id: this.filters.company }, rows: parsed.rows }),
+          body: JSON.stringify({ doctype: 'payment_reconciliation', context: { company_id: this.filters.company, allocation_date: this.filters.allocation_date, filters: { party_type: this.filters.party_type, party_id: this.filters.party_id } }, rows: parsed.rows }),
         });
+        if (requestId !== this.importRequestId) return;
         const validation = await validationResponse.json();
+        if (requestId !== this.importRequestId) return;
         if (!validationResponse.ok || !validation.valid) {
           this.importError = (validation.errors || []).map((item) => item.message).join(' | ');
+          return;
+        }
+        if (JSON.stringify(this.lines) !== initialLines) {
+          this.importError = '{{ _("Las líneas cambiaron durante la importación; vuelva a intentarlo.") }}';
           return;
         }
         this.lines = (validation.rows || []).map((row) => ({
@@ -268,8 +297,11 @@ function paymentReconciliation() {
           notes: row.notes || '',
         }));
       } catch {
-        this.importError = '{{ _("No se pudo validar el archivo.") }}';
+        if (requestId === this.importRequestId) {
+          this.importError = '{{ _("No se pudo validar el archivo.") }}';
+        }
       } finally {
+        if (requestId === this.importRequestId) this.importing = false;
         if (event && event.target) event.target.value = '';
       }
     },

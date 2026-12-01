@@ -17,9 +17,13 @@ class PrintPermissionError(PrintingError):
     """Raised when a user or company cannot access a print resource."""
 
 
-class PrintableDocumentNotRegisteredError(PrintingError):
-    """Raised when a document type is not registered."""
-
-
 class TemplateValidationError(PrintingError):
     """Raised when template validation fails."""
+
+
+class PDFNotSupportedError(PrintingError):
+    """Raised when a continuous-paper template cannot be exported as PDF."""
+
+
+class PrintableDocumentNotRegisteredError(PrintingError):
+    """Raised when a printable document type is not registered."""

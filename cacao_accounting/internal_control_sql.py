@@ -135,48 +135,80 @@ def _sql_code(statement: str, dialect_name: str) -> str:
 
 
 def _sql_targets(code: str) -> list[str]:
-    """Return target table names covered by supported SQL write forms."""
+    """Return target table names covered by supported SQL write forms.
+
+    Las palabras DML deben ser instrucciones, no referencias cualificadas a
+    columnas llamadas ``update`` o ``delete`` (``roles_access.delete``): sin la
+    comprobación previa, un ``SELECT`` que proyecta esas columnas se leía como
+    un ``DELETE ... FROM roles_access`` y quedaba bloqueado.
+    """
     qualified_table = r'(?:["`]?\w+["`]?\.)?["`]?([\w]+)'
+    dml = r"(?<![\w.\"`])(?:%s)"
     patterns = (
-        r"\b(?:INSERT(?:(?:\s+OR\s+\w+)|(?:\s+(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)))*"
-        r"\s+(?:INTO\s+)?|REPLACE(?:\s+(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY))*\s+(?:INTO\s+)?)" + qualified_table,
-        r"\bUPDATE(?:(?:\s+OR\s+\w+)|(?:\s+(?:LOW_PRIORITY|IGNORE)))*\s+(?:ONLY\s+)?" + qualified_table,
-        r"\bDELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+FROM\s+(?:ONLY\s+)?" + qualified_table,
-        r"\bDELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+[\w`\".*]+(?:\s*,\s*[\w`\".*]+)*"
+        dml
+        % (
+            r"INSERT(?:(?:\s+OR\s+\w+)|(?:\s+(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)))*"
+            r"\s+(?:INTO\s+)?"
+            r"|REPLACE(?:\s+(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY))*\s+(?:INTO\s+)?"
+        )
+        + qualified_table,
+        dml % r"UPDATE(?:(?:\s+OR\s+\w+)|(?:\s+(?:LOW_PRIORITY|IGNORE)))*\s+(?:ONLY\s+)?" + qualified_table,
+        dml % r"DELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+FROM\s+(?:ONLY\s+)?" + qualified_table,
+        dml % r"DELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+[\w`\".*]+(?:\s*,\s*[\w`\".*]+)*"
         + r"\s+FROM\s+(?:ONLY\s+)?"
         + qualified_table,
-        r"\bTRUNCATE(?:\s+TABLE)?\s+(?:ONLY\s+)?" + qualified_table,
-        r"\bMERGE\s+INTO\s+(?:ONLY\s+)?" + qualified_table,
-        r"\bCOPY(?:\s+BINARY)?\s+" + qualified_table + r"\b[^;]*?\bFROM\b",
-        r"\bLOAD\s+(?:DATA|XML)\b[^;]*?\bINTO\s+TABLE\s+" + qualified_table,
+        dml % r"TRUNCATE(?:\s+TABLE)?\s+(?:ONLY\s+)?" + qualified_table,
+        dml % r"MERGE\s+INTO\s+(?:ONLY\s+)?" + qualified_table,
+        dml % r"COPY(?:\s+BINARY)?\s+" + qualified_table + r"\b[^;]*?\bFROM\b",
+        dml % r"LOAD\s+(?:DATA|XML)\b[^;]*?\bINTO\s+TABLE\s+" + qualified_table,
     )
     return [table for pattern in patterns for table in re.findall(pattern, code, flags=re.IGNORECASE)]
 
 
+def _find_sql_keyword(code: str, keyword: str, start: int = 0) -> int:
+    """Devuelve la posicion de una palabra SQL completa sin usar regex."""
+    upper = code.upper()
+    index = upper.find(keyword.upper(), start)
+    while index != -1:
+        before = upper[index - 1] if index > 0 else ""
+        after_index = index + len(keyword)
+        after = upper[after_index] if after_index < len(upper) else ""
+        if (not before or not (before.isalnum() or before == "_")) and (not after or not (after.isalnum() or after == "_")):
+            return index
+        index = upper.find(keyword.upper(), index + 1)
+    return -1
+
+
 def _mysql_multi_delete_references_protected_table(code: str, protected: set[str], dialect_name: str) -> bool:
     """Detect protected tables anywhere in a MySQL multi-table DELETE source."""
-    match = re.search(r"\bDELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+(?!FROM\b)[\s\S]+?\s+FROM\s+", code, re.I)
-    if match is None:
+    prefix = re.search(
+        r"(?<![\w.\"`])DELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+(?!FROM\b)",
+        code,
+        re.I,
+    )
+    if prefix is None:
         return False
-    sources = _text_before_top_level_clause(code, match.end(), r"WHERE|ORDER\s+BY|LIMIT", dialect_name)
+    from_index = _find_sql_keyword(code, "FROM", prefix.end())
+    if from_index == -1 or not code[from_index - 1].isspace():
+        return False
+    sources = _text_before_top_level_clause(code, from_index + len("FROM"), r"WHERE|ORDER\s+BY|LIMIT", dialect_name)
     return any(re.search(rf"(?<!\w)[\"`]?{re.escape(table)}[\"`]?(?!\w)", sources, re.I) for table in protected)
 
 
 def _mysql_delete_using_targets_protected_table(code: str, protected: set[str]) -> bool:
     """Detect protected targets in MySQL's DELETE FROM ... USING form."""
-    match = re.search(
-        r"\bDELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+FROM\s+(?P<targets>[\s\S]+?)\s+USING\b",
-        code,
-        re.I,
-    )
-    if match is None:
+    prefix = re.search(r"\bDELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+FROM\s+", code, re.I)
+    if prefix is None:
         return False
-    target_list = match.group("targets")
+    using_index = _find_sql_keyword(code, "USING", prefix.end())
+    if using_index == -1 or not code[using_index - 1].isspace():
+        return False
+    target_list = code[prefix.end() : using_index]
     target_names = {name.lower() for name in re.findall(r'["`]?([\w]+)["`]?', target_list)}
     if protected.intersection(target_names):
         return True
 
-    sources = _text_before_top_level_clause(code, match.end(), "WHERE", "mysql")
+    sources = _text_before_top_level_clause(code, using_index + len("USING"), "WHERE", "mysql")
     reserved_words = {"as", "cross", "inner", "join", "left", "natural", "on", "outer", "right"}
     for table in protected:
         source_table = (

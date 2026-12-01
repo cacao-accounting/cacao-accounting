@@ -20,7 +20,13 @@ from cacao_accounting.database import (
     Project,
     database,
 )
-from cacao_accounting.reportes.services import ReportRow, PaginatedReport
+from cacao_accounting.i18n import _
+from cacao_accounting.reportes.services import (
+    PaginatedReport,
+    ReportRow,
+    account_classification_is_debit_positive,
+    normalize_account_classification,
+)
 
 
 class BudgetReportService:
@@ -56,6 +62,8 @@ class BudgetReportService:
         budget = database.session.get(Budget, budget_id)
         if not budget:
             return self._empty_report()
+        if budget.status != "approved":
+            return self._empty_report()
         if not company or not fiscal_year_id or not ledger_id or not budget_id:
             return self._empty_report()
         if not self._validate_budget_access(budget, company, ledger_id, fiscal_year_id):
@@ -67,7 +75,7 @@ class BudgetReportService:
         project_id = self._translate_project_filter(project_id, p_map)
 
         all_periods = self._get_all_periods(fiscal_year_id)
-        period_range_ids = self._get_period_range_ids(all_periods, period_from_id, period_to_id)
+        period_range_ids = self._get_period_range_ids(company, all_periods, period_from_id, period_to_id)
 
         include_descendants = filters.get("include_descendants") == "true" or filters.get("include_descendants") is True
         from cacao_accounting.database import Unit as DBUnit, Project as DBProject
@@ -76,7 +84,14 @@ class BudgetReportService:
         p_ids = self._resolve_descendant_ids(project_id, DBProject, include_descendants)
 
         budget_lines = self._get_budget_lines(
-            budget_id, period_range_ids, cost_center_id, business_unit_id, project_id, bu_ids=bu_ids, p_ids=p_ids
+            budget_id,
+            period_range_ids,
+            cost_center_id,
+            business_unit_id,
+            project_id,
+            bu_ids=bu_ids,
+            p_ids=p_ids,
+            account_range=(account_from, account_to) if account_from or account_to else None,
         )
         actual_entries = self._get_actual_gl_entries(company, ledger_id, period_range_ids, account_from, account_to)
 
@@ -179,16 +194,42 @@ class BudgetReportService:
         )
 
     def _get_period_range_ids(
-        self, all_periods: List[AccountingPeriod], period_from_id: Optional[str], period_to_id: Optional[str]
+        self,
+        company: str,
+        all_periods: List[AccountingPeriod],
+        period_from_id: Optional[str],
+        period_to_id: Optional[str],
     ) -> List[str]:
-        """Build list of period IDs within the requested range."""
-        if not (period_from_id and period_to_id):
+        """Construye el rango validando extremos contra compañía y calendario."""
+        if not period_from_id and not period_to_id:
             return [p.id for p in all_periods]
-        start_p = database.session.get(AccountingPeriod, period_from_id)
-        end_p = database.session.get(AccountingPeriod, period_to_id)
-        if not (start_p and end_p):
-            return [p.id for p in all_periods]
-        return [p.id for p in all_periods if p.start >= start_p.start and p.end <= end_p.end]
+
+        period_ids = {period.id for period in all_periods}
+        start_p = self._validate_period_bound(company, period_from_id, period_ids)
+        end_p = self._validate_period_bound(company, period_to_id, period_ids)
+        if start_p is not None and end_p is not None and start_p.start > end_p.start:
+            raise ValueError(_("El período inicial no puede ser posterior al período final."))
+
+        return [
+            period.id
+            for period in all_periods
+            if (start_p is None or period.start >= start_p.start) and (end_p is None or period.end <= end_p.end)
+        ]
+
+    def _validate_period_bound(
+        self, company: str, period_id: Optional[str], calendar_period_ids: set[str]
+    ) -> AccountingPeriod | None:
+        """Resuelve un extremo y rechaza IDs ausentes o ajenos al calendario."""
+        if not period_id:
+            return None
+        period = database.session.get(AccountingPeriod, period_id)
+        if period is None:
+            raise ValueError(_("No existe el periodo contable seleccionado."))
+        if period.entity != company:
+            raise ValueError(_("El periodo contable no pertenece a la compañía seleccionada."))
+        if period.id not in calendar_period_ids:
+            raise ValueError(_("El período no pertenece al año fiscal del presupuesto."))
+        return period
 
     def _get_budget_lines(
         self,
@@ -199,6 +240,8 @@ class BudgetReportService:
         project_id: Optional[str],
         bu_ids: Optional[List[str]] = None,
         p_ids: Optional[List[str]] = None,
+        *,
+        account_range: Optional[Tuple[Optional[str], Optional[str]]],
     ) -> List[Any]:
         """Query budget lines with filters."""
         query = database.session.query(
@@ -219,6 +262,17 @@ class BudgetReportService:
             query = query.filter(BudgetLine.project_id.in_(p_ids))
         elif project_id:
             query = query.filter(BudgetLine.project_id == project_id)
+        if account_range:
+            account_from, account_to = account_range
+            query = (
+                query.join(Accounts, BudgetLine.account_id == Accounts.id)
+                .join(Budget, BudgetLine.budget_id == Budget.id)
+                .filter(Accounts.entity == Budget.company)
+            )
+            if account_from:
+                query = query.filter(Accounts.code >= account_from)
+            if account_to:
+                query = query.filter(Accounts.code <= account_to)
         return query.all()
 
     def _get_actual_gl_entries(
@@ -230,6 +284,8 @@ class BudgetReportService:
         account_to: Optional[str],
     ) -> List[Any]:
         """Query GL entries for actual amounts."""
+        from cacao_accounting.cancellation_scope import effective_gl_scope
+
         g_query = (
             database.session.query(
                 GLEntry.account_id,
@@ -239,6 +295,7 @@ class BudgetReportService:
                 GLEntry.project_code,
                 GLEntry.accounting_period_id,
                 Accounts.classification,
+                Accounts.account_type,
                 func.sum(GLEntry.debit).label("debit"),
                 func.sum(GLEntry.credit).label("credit"),
             )
@@ -247,8 +304,7 @@ class BudgetReportService:
                 GLEntry.company == company,
                 GLEntry.ledger_id == ledger_id,
                 GLEntry.accounting_period_id.in_(period_range_ids),
-                GLEntry.is_cancelled.is_(False),
-                GLEntry.is_reversal.is_(False),
+                *effective_gl_scope(),
                 GLEntry.is_fiscal_year_closing.is_(False),
             )
         )
@@ -264,6 +320,7 @@ class BudgetReportService:
             GLEntry.project_code,
             GLEntry.accounting_period_id,
             Accounts.classification,
+            Accounts.account_type,
         ).all()
 
     def _build_period_to_group(self, all_periods: List[AccountingPeriod], granularity: str) -> Dict[str, str]:
@@ -332,10 +389,10 @@ class BudgetReportService:
         self._ensure_bucket(data_map, key)
         data_map[key]["budget"] += budget_line.amount
 
-    def _actual_amount(self, classification: Any, debit: Any, credit: Any) -> Decimal:
-        """Return the signed amount for a GL entry based on account classification."""
-        classif = classification.lower() if classification else ""
-        if classif in ("gastos", "activo", "expense", "asset"):
+    def _actual_amount(self, classification: Any, account_type: Any, debit: Any, credit: Any) -> Decimal:
+        """Return the signed amount for a GL entry using its normalized classification."""
+        resolved = normalize_account_classification(classification, account_type)
+        if account_classification_is_debit_positive(resolved):
             return debit - credit
         return credit - debit
 
@@ -419,7 +476,12 @@ class BudgetReportService:
             actual_group,
         )
         self._ensure_bucket(data_map, key)
-        data_map[key]["actual"] += self._actual_amount(actual_entry.classification, actual_entry.debit, actual_entry.credit)
+        data_map[key]["actual"] += self._actual_amount(
+            actual_entry.classification,
+            getattr(actual_entry, "account_type", None),
+            actual_entry.debit,
+            actual_entry.credit,
+        )
 
     def _build_report_rows(
         self,

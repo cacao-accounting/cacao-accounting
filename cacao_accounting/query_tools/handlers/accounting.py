@@ -8,7 +8,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, case, func, or_
 
 from cacao_accounting.database import (
     AccountingPeriod,
@@ -26,6 +26,7 @@ from cacao_accounting.query_tools.permissions import (
     validate_permission,
 )
 from cacao_accounting.i18n import _l
+from cacao_accounting.reportes.services import account_classification_filter_values
 
 _PERM_ACCOUNTING_REPORTS_READ = "accounting.reports.read"
 
@@ -118,7 +119,6 @@ def list_accounting_periods(
             "query": {"type": "string"},
             "classification": {
                 "type": "string",
-                "enum": ["Activo", "Pasivo", "Patrimonio", "Ingresos", "Gastos"],
             },
             "page": {"type": "integer", "default": 1},
             "page_size": {"type": "integer", "default": 100, "maximum": 500},
@@ -151,7 +151,8 @@ def search_accounts(
         like = f"%{query}%"
         q = q.where(or_(Accounts.code.ilike(like), Accounts.name.ilike(like)))
     if classification:
-        q = q.where(Accounts.classification == classification)
+        values = account_classification_filter_values(classification)
+        q = q.where(func.lower(func.trim(Accounts.classification)).in_(values))
 
     total = database.session.execute(database.select(func.count()).select_from(q.subquery())).scalar() or 0
 
@@ -222,40 +223,72 @@ def get_trial_balance(
     )
 
     _page, _page_size = paginate(page, page_size)
+    from cacao_accounting.cancellation_scope import effective_gl_scope
 
     query = (
         database.select(
             GLEntry.account_id,
             Accounts.code,
             Accounts.name,
-            func.sum(GLEntry.debit).label("total_debit"),
-            func.sum(GLEntry.credit).label("total_credit"),
+            func.coalesce(
+                func.sum(case((GLEntry.posting_date < date_from, GLEntry.debit - GLEntry.credit), else_=0)), 0
+            ).label("opening_balance"),
+            func.coalesce(
+                func.sum(
+                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.debit), else_=0)
+                ),
+                0,
+            ).label("total_debit"),
+            func.coalesce(
+                func.sum(
+                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.credit), else_=0)
+                ),
+                0,
+            ).label("total_credit"),
         )
         .join(Accounts, GLEntry.account_id == Accounts.id)
         .where(GLEntry.company == company_id)
         .where(GLEntry.ledger_id == ledger_id)
-        .where(GLEntry.posting_date >= date_from)
         .where(GLEntry.posting_date <= date_to)
-        .where(GLEntry.is_cancelled.is_(False))
-        .where(GLEntry.is_reversal.is_(False))
+        .where(*effective_gl_scope(date_to))
         .group_by(GLEntry.account_id, Accounts.code, Accounts.name)
+        .having(
+            or_(
+                func.sum(case((GLEntry.posting_date < date_from, GLEntry.debit - GLEntry.credit), else_=0)) != 0,
+                func.sum(
+                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.debit), else_=0)
+                )
+                != 0,
+                func.sum(
+                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.credit), else_=0)
+                )
+                != 0,
+            )
+        )
     )
 
     total = database.session.execute(database.select(func.count()).select_from(query.subquery())).scalar() or 0
 
     rows = database.session.execute(query.order_by(Accounts.code).offset((_page - 1) * _page_size).limit(_page_size)).all()
 
-    items = [
-        {
-            "account_id": r.account_id,
-            "account_code": r.code,
-            "account_name": r.name,
-            "total_debit": str(r.total_debit),
-            "total_credit": str(r.total_credit),
-            "balance": str(abs(Decimal(str(r.total_debit)) - Decimal(str(r.total_credit)))),
-        }
-        for r in rows
-    ]
+    items = []
+    for r in rows:
+        opening = Decimal(str(r.opening_balance))
+        debit = Decimal(str(r.total_debit))
+        credit = Decimal(str(r.total_credit))
+        ending = opening + debit - credit
+        items.append(
+            {
+                "account_id": r.account_id,
+                "account_code": r.code,
+                "account_name": r.name,
+                "opening_balance": str(opening),
+                "total_debit": str(debit),
+                "total_credit": str(credit),
+                "ending_balance": str(ending),
+                "balance": str(abs(ending)),
+            }
+        )
 
     result = PaginatedResult(
         page=_page,
@@ -306,6 +339,7 @@ def get_general_ledger(
     )
 
     _page, _page_size = paginate(page, page_size)
+    from cacao_accounting.cancellation_scope import effective_gl_scope
 
     query = (
         database.select(GLEntry)
@@ -313,8 +347,7 @@ def get_general_ledger(
         .where(GLEntry.ledger_id == ledger_id)
         .where(GLEntry.posting_date >= date_from)
         .where(GLEntry.posting_date <= date_to)
-        .where(GLEntry.is_cancelled.is_(False))
-        .where(GLEntry.is_reversal.is_(False))
+        .where(*effective_gl_scope(date_to))
     )
 
     if account_id:

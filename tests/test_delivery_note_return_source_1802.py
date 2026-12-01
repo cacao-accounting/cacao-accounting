@@ -1,0 +1,401 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+
+"""#1802: la devolución de una entrega se valida contra la entrega origen."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import inspect
+
+from cacao_accounting.approval_engine import approved_execution
+from cacao_accounting.contabilidad.posting_service import post_delivery_note
+from cacao_accounting.database import (
+    Accounts,
+    CompanyDefaultAccount,
+    DeliveryNote,
+    DeliveryNoteItem,
+    DocumentRelation,
+    Entity,
+    GLEntry,
+    Party,
+    SalesOrder,
+    SalesOrderItem,
+    StockBin,
+    StockLedgerBookEntry,
+    StockLedgerEntry,
+    StockValuationLayer,
+    User,
+    WarehouseCompanyAccount,
+    database,
+)
+from cacao_accounting.internal_control_service import audit_actor
+from cacao_accounting.ventas.services import (
+    _validate_delivery_note_submit_source,
+    _validate_sales_source_link,
+)
+
+FECHA = date(2026, 5, 15)
+
+
+def _escenario(entorno) -> tuple[str, str]:
+    with entorno.app.app_context():
+        cliente = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        orden = SalesOrder(
+            company="cacao",
+            posting_date=FECHA,
+            docstatus=1,
+            customer_id=cliente.id,
+            customer_name=cliente.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add(orden)
+        database.session.flush()
+        orden_linea = SalesOrderItem(
+            sales_order_id=orden.id,
+            item_code="ART01",
+            item_name="Artículo",
+            qty=Decimal("5"),
+            uom="UND",
+            qty_in_base_uom=Decimal("5"),
+            rate=Decimal("10"),
+            amount=Decimal("50"),
+        )
+        database.session.add(orden_linea)
+        database.session.flush()
+        entrega = DeliveryNote(
+            company="cacao",
+            posting_date=FECHA,
+            docstatus=1,
+            sales_order_id=orden.id,
+            customer_id=cliente.id,
+            customer_name=cliente.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            total=Decimal("20"),
+            base_total=Decimal("20"),
+            grand_total=Decimal("20"),
+            base_grand_total=Decimal("20"),
+        )
+        database.session.add(entrega)
+        database.session.flush()
+        entrega_linea = DeliveryNoteItem(
+            delivery_note_id=entrega.id,
+            item_code="ART01",
+            item_name="Artículo",
+            qty=Decimal("2"),
+            uom="UND",
+            qty_in_base_uom=Decimal("2"),
+            rate=Decimal("10"),
+            amount=Decimal("20"),
+            warehouse="BOD01",
+        )
+        database.session.add(entrega_linea)
+        database.session.flush()
+        devolucion = DeliveryNote(
+            company="cacao",
+            posting_date=FECHA,
+            docstatus=0,
+            is_return=True,
+            reversal_of=entrega.id,
+            sales_order_id=orden.id,
+            customer_id=cliente.id,
+            customer_name=cliente.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            total=Decimal("20"),
+            base_total=Decimal("20"),
+            grand_total=Decimal("20"),
+            base_grand_total=Decimal("20"),
+        )
+        database.session.add(devolucion)
+        database.session.flush()
+        devolucion_linea = DeliveryNoteItem(
+            delivery_note_id=devolucion.id,
+            item_code="ART01",
+            item_name="Artículo",
+            qty=Decimal("2"),
+            uom="UND",
+            qty_in_base_uom=Decimal("2"),
+            rate=Decimal("10"),
+            amount=Decimal("20"),
+            warehouse="BOD01",
+        )
+        database.session.add(devolucion_linea)
+        database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                company="cacao",
+                source_type="sales_order",
+                source_id=orden.id,
+                source_item_id=orden_linea.id,
+                target_type="delivery_note",
+                target_id=entrega.id,
+                target_item_id=entrega_linea.id,
+                qty=Decimal("2"),
+                qty_in_base_uom=Decimal("2"),
+                uom="UND",
+                rate=Decimal("10"),
+                amount=Decimal("20"),
+                relation_type="delivery",
+                status="active",
+            )
+        )
+        database.session.add(
+            DocumentRelation(
+                company="cacao",
+                source_type="delivery_note",
+                source_id=entrega.id,
+                source_item_id=entrega_linea.id,
+                target_type="delivery_note",
+                target_id=devolucion.id,
+                target_item_id=devolucion_linea.id,
+                qty=Decimal("2"),
+                qty_in_base_uom=Decimal("2"),
+                uom="UND",
+                rate=Decimal("10"),
+                amount=Decimal("20"),
+                relation_type="delivery_return",
+                status="active",
+            )
+        )
+        database.session.commit()
+        return devolucion.id, orden.id
+
+
+def test_devolucion_valida_contra_la_entrega_origen(entorno_contable_aislado):
+    """El submit usa delivery_note y no el sales_order heredado en el header."""
+    with entorno_contable_aislado.app.app_context():
+        devolucion_id, orden_id = _escenario(entorno_contable_aislado)
+        devolucion = database.session.get(DeliveryNote, devolucion_id)
+        items = list(
+            database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=devolucion_id)).scalars()
+        )
+        assert devolucion is not None
+
+        _validate_delivery_note_submit_source(devolucion, items)
+
+        with pytest.raises(ValueError, match="relación activa con el documento origen"):
+            _validate_sales_source_link(devolucion, "sales_order", orden_id, items)
+
+
+def _cliente(entorno):
+    """Autentica al administrador sobre la app SQLite aislada."""
+    user_id = str(inspect(entorno.admin_user).identity[0])
+    client = entorno.app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = user_id
+        session["_fresh"] = True
+    return client
+
+
+def _post_source(entorno) -> tuple[str, str, str, str]:
+    """Crea una entrega real con stock, capa, SLE y GL antes de la devolución."""
+    with entorno.app.app_context():
+        devolucion_id, _ = _escenario(entorno)
+        devolucion = database.session.get(DeliveryNote, devolucion_id)
+        source = database.session.get(DeliveryNote, devolucion.reversal_of)
+        source_item = database.session.execute(
+            database.select(DeliveryNoteItem).filter_by(delivery_note_id=source.id)
+        ).scalar_one()
+        return_item = database.session.execute(
+            database.select(DeliveryNoteItem).filter_by(delivery_note_id=devolucion.id)
+        ).scalar_one()
+        entity = database.session.execute(database.select(Entity).filter_by(code="cacao")).scalar_one()
+        entity.valuation_method = "fifo"
+        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        inventory = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1109")).scalar_one()
+        cogs = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="5101")).scalar_one()
+        defaults.default_cogs = cogs.id
+        mapping = database.session.execute(
+            database.select(WarehouseCompanyAccount).filter_by(warehouse_code="BOD01", company="cacao")
+        ).scalar_one_or_none()
+        if mapping is None:
+            database.session.add(
+                WarehouseCompanyAccount(warehouse_code="BOD01", company="cacao", inventory_account_id=inventory.id)
+            )
+        else:
+            mapping.inventory_account_id = inventory.id
+        database.session.add(
+            StockBin(
+                company="cacao",
+                item_code="ART01",
+                warehouse="BOD01",
+                actual_qty=Decimal("5"),
+                stock_value=Decimal("50"),
+                valuation_rate=Decimal("10"),
+            )
+        )
+        database.session.add(
+            StockValuationLayer(
+                company="cacao",
+                item_code="ART01",
+                warehouse="BOD01",
+                qty=Decimal("5"),
+                rate=Decimal("10"),
+                stock_value_difference=Decimal("50"),
+                remaining_qty=Decimal("5"),
+                remaining_stock_value=Decimal("50"),
+                posting_date=date(2026, 5, 1),
+                voucher_type="stock_entry",
+                voucher_id="SEED-1802",
+            )
+        )
+        database.session.commit()
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(source, actor.id):
+            post_delivery_note(source)
+        database.session.commit()
+        return source.id, source_item.id, devolucion.id, return_item.id
+
+
+def _assert_gl_balanced(entries: list[GLEntry]) -> None:
+    """Cada libro activo deja el mismo débito que crédito."""
+    assert entries
+    for ledger_id in {entry.ledger_id for entry in entries}:
+        ledger_entries = [entry for entry in entries if entry.ledger_id == ledger_id]
+        assert sum((entry.debit for entry in ledger_entries), Decimal("0")) == sum(
+            (entry.credit for entry in ledger_entries), Decimal("0")
+        )
+
+
+def test_submit_http_devolucion_aprueba_y_contabiliza_stock_y_gl(entorno_contable_aislado):
+    """El flujo HTTP restituye dos unidades y conserva la relación con la entrega."""
+    app = entorno_contable_aislado.app
+    source_id, source_item_id, return_id, return_item_id = _post_source(entorno_contable_aislado)
+    client = _cliente(entorno_contable_aislado)
+
+    response = client.post(f"/sales/delivery-note/{return_id}/submit", follow_redirects=True)
+
+    assert response.status_code == 200
+    assert "Nota de entrega aprobada." in response.get_data(as_text=True)
+    with app.app_context():
+        devolucion = database.session.get(DeliveryNote, return_id)
+        source_line = database.session.get(DeliveryNoteItem, source_item_id)
+        assert devolucion.docstatus == 1
+        assert devolucion.is_return is True
+        assert devolucion.reversal_of == source_id
+        assert Decimal(str(source_line.qty)) == Decimal("2")
+
+        relation = database.session.execute(
+            database.select(DocumentRelation).filter_by(
+                source_type="delivery_note",
+                source_id=source_id,
+                source_item_id=source_item_id,
+                target_type="delivery_note",
+                target_id=return_id,
+                target_item_id=return_item_id,
+            )
+        ).scalar_one()
+        assert relation.status == "active"
+        assert Decimal(str(relation.qty)) == Decimal("2")
+
+        source_movements = (
+            database.session.execute(
+                database.select(StockLedgerEntry).filter_by(voucher_type="delivery_note", voucher_id=source_id)
+            )
+            .scalars()
+            .all()
+        )
+        return_movements = (
+            database.session.execute(
+                database.select(StockLedgerEntry).filter_by(voucher_type="delivery_note", voucher_id=return_id)
+            )
+            .scalars()
+            .all()
+        )
+        assert sum((row.qty_change for row in source_movements), Decimal("0")) == Decimal("-2")
+        assert sum((row.qty_change for row in return_movements), Decimal("0")) == Decimal("2")
+        assert sum((row.stock_value_difference for row in return_movements), Decimal("0")) == Decimal("20")
+
+        stock_bin = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
+        ).scalar_one()
+        assert Decimal(str(stock_bin.actual_qty)) == Decimal("5")
+        assert Decimal(str(stock_bin.stock_value)) == Decimal("50")
+        return_layers = (
+            database.session.execute(
+                database.select(StockValuationLayer).filter_by(voucher_type="delivery_note", voucher_id=return_id)
+            )
+            .scalars()
+            .all()
+        )
+        assert sum((row.qty for row in return_layers), Decimal("0")) == Decimal("2")
+        assert sum((row.stock_value_difference for row in return_layers), Decimal("0")) == Decimal("20")
+
+        return_books = (
+            database.session.execute(
+                database.select(StockLedgerBookEntry).where(
+                    StockLedgerBookEntry.stock_ledger_entry_id.in_([row.id for row in return_movements])
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(return_books) == 2
+        assert all(Decimal(str(row.book_amount)) == Decimal("20") for row in return_books)
+
+        source_gl = database.session.execute(database.select(GLEntry).filter_by(voucher_id=source_id)).scalars().all()
+        return_gl = database.session.execute(database.select(GLEntry).filter_by(voucher_id=return_id)).scalars().all()
+        _assert_gl_balanced(source_gl)
+        _assert_gl_balanced(return_gl)
+        assert sum((entry.debit for entry in return_gl), Decimal("0")) == Decimal("40")
+
+
+@pytest.mark.parametrize("fallo", ["relacion", "cantidad"])
+def test_submit_http_rechaza_devolucion_invalida_sin_evidencia(entorno_contable_aislado, fallo):
+    """Un vínculo inválido o exceder lo entregado deja el borrador sin SLE/GL."""
+    app = entorno_contable_aislado.app
+    source_id, _, return_id, return_item_id = _post_source(entorno_contable_aislado)
+    with app.app_context():
+        relation = database.session.execute(
+            database.select(DocumentRelation).filter_by(target_type="delivery_note", target_id=return_id)
+        ).scalar_one()
+        if fallo == "relacion":
+            relation.status = "reverted"
+            mensaje = "relación activa con el documento origen"
+        else:
+            item = database.session.get(DeliveryNoteItem, return_item_id)
+            item.qty = Decimal("3")
+            item.qty_in_base_uom = Decimal("3")
+            item.amount = Decimal("30")
+            relation.qty = Decimal("3")
+            relation.qty_in_base_uom = Decimal("3")
+            relation.amount = Decimal("30")
+            mensaje = "excede la capacidad disponible del origen"
+        database.session.commit()
+
+    response = _cliente(entorno_contable_aislado).post(f"/sales/delivery-note/{return_id}/submit", follow_redirects=True)
+
+    assert response.status_code == 200
+    assert mensaje in response.get_data(as_text=True)
+    with app.app_context():
+        assert database.session.get(DeliveryNote, return_id).docstatus == 0
+        assert (
+            database.session.execute(
+                database.select(StockLedgerEntry).filter_by(voucher_type="delivery_note", voucher_id=return_id)
+            )
+            .scalars()
+            .all()
+            == []
+        )
+        assert database.session.execute(database.select(GLEntry).filter_by(voucher_id=return_id)).scalars().all() == []
+        stock_bin = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
+        ).scalar_one()
+        assert Decimal(str(stock_bin.actual_qty)) == Decimal("3")
+        assert Decimal(str(stock_bin.stock_value)) == Decimal("30")
+        assert (
+            database.session.execute(
+                database.select(StockLedgerEntry).filter_by(voucher_type="delivery_note", voucher_id=source_id)
+            )
+            .scalars()
+            .all()
+        )

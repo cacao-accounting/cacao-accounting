@@ -13,7 +13,7 @@ from sqlalchemy import or_, select
 from cacao_accounting.database import Entity, PurchaseInvoice, SalesInvoice, database
 from cacao_accounting.document_flow.payment import _document_active_at_cutoff, compute_outstanding_amount
 from cacao_accounting.query_tools.pagination import PaginatedResult, paginate
-from cacao_accounting.reportes.services import AgingFilters, get_aging_report
+from cacao_accounting.reportes.services import AgingFilters, _document_sign, get_aging_report
 
 
 @dataclass(frozen=True)
@@ -106,7 +106,7 @@ def _aging_item(
         party_name_field: getattr(document, party_name_field),
         "posting_date": values["posting_date"].isoformat() if values["posting_date"] else None,
         "total": str(document.total),
-        "outstanding": str(compute_outstanding_amount(document, query.as_of_date)),
+        "outstanding": str(_document_sign(document) * compute_outstanding_amount(document, query.as_of_date)),
         "transaction_currency": values["transaction_currency"],
         "base_currency": values["currency"],
         "exchange_rate": str(document.exchange_rate) if document.exchange_rate else None,

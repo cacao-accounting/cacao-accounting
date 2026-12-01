@@ -21,10 +21,13 @@ from flask_login import current_user, login_required
 from cacao_accounting.database import (
     DeliveryNote,
     DeliveryNoteItem,
+    DocumentRelation,
     Item,
+    ItemUOMConversion,
     Party,
     SalesInvoice,
     SalesInvoiceItem,
+    SalesMatchingConfig,
     SalesOrder,
     SalesOrderItem,
     SalesQuotation,
@@ -45,8 +48,10 @@ from cacao_accounting.contabilidad.posting import PostingError, cancel_document,
 from cacao_accounting.document_identifiers import assign_document_identifier
 
 from cacao_accounting.document_flow import (
+    assert_relation_same_party,
     close_document_balances,
     get_target_line_source,
+    lock_document_flow_document,
     refresh_source_caches_for_target,
     revert_relations_for_target,
     validate_submit_prerequisites,
@@ -59,7 +64,6 @@ from cacao_accounting.document_flow.repository import has_active_source_relation
 
 from cacao_accounting.decorators import (  # noqa: F401
     exige_acceso_compania,
-    exige_acceso_compania_cualquiera,
     modulo_activo,
     verifica_acceso as verifica_acceso,
     verifica_permiso,
@@ -73,6 +77,9 @@ from cacao_accounting.party_settings import (
 
 from cacao_accounting.party_management import (  # noqa: F401
     apply_party_group,
+    companias_autorizadas_por_accion,
+    exigir_companias_tercero,
+    requiere_edicion_tercero,
     apply_party_profile,
     build_party_detail_context,
     create_party_address,
@@ -93,6 +100,7 @@ from cacao_accounting.version import APPNAME
 from cacao_accounting.audit_trail_service import format_document_timeline, log_cancel, log_create, log_submit, log_update
 
 from cacao_accounting.ventas.services import (
+    _authorized_companies,
     _sales_logistics_values,
     _copy_sales_logistics,
     _parse_date,
@@ -100,6 +108,7 @@ from cacao_accounting.ventas.services import (
     _party_or_404,
     _item_by_code,
     _validate_and_reserve_stock_for_sales_order,
+    _lock_sales_order_for_reservation,
     _release_reservation_for_sales_order,
     _release_reservation_for_closed_sales_order,
     _release_reservation_for_delivery_note,
@@ -119,8 +128,14 @@ from cacao_accounting.ventas.services import (
     _validate_delivery_quantities_against_so,
     _validate_sales_invoice_quantities,
     _validate_sales_invoice_line_amounts,
+    _validate_sales_items_eligible,
+    _validated_delivery_customer,
+    _validate_delivery_customer_source,
+    _validate_delivery_note_submit_source,
+    _validate_sales_order_source_capacities,
     _validate_sales_source_link,
     _validate_sales_order_requirement,
+    _validated_customer,
     _sales_order_initial_source_type,
     _build_sales_order_transaction_config,
     _handle_sales_order_new_post,
@@ -135,15 +150,57 @@ from cacao_accounting.ventas.services import (
     _handle_sales_invoice_edit_post,
     _cancel_linked_delivery_note,
     _validate_credit_limit_and_overdue,
-    _validate_reversal_of,
+    _validate_sales_reversal_submission,
     is_sales_price_editor,
     sales_order_is_ready_to_close,
     sales_order_line_closure_reasons,
 )
 
 from cacao_accounting.i18n import _, _l
+from cacao_accounting.document_flow.validation import validate_sales_invoice_document_type
 
 ventas = Blueprint("ventas", __name__, template_folder="templates")
+
+
+def _item_catalog_for_transaction_form() -> list[dict[str, Any]]:
+    """Catalogo de items con UOM permitidas, factores y trazabilidad.
+
+    #1624: el formulario necesita las UOM comerciales del articulo para no
+    reemplazar una unidad valida por la base conservando la cantidad. Los
+    catalogos que solo enviaban code/name/uom perdian esa informacion.
+    """
+    items = database.session.execute(database.select(Item)).scalars().all()
+    item_codes = [item.code for item in items]
+    conversions = (
+        database.session.execute(database.select(ItemUOMConversion).where(ItemUOMConversion.item_code.in_(item_codes)))
+        .scalars()
+        .all()
+        if item_codes
+        else []
+    )
+    conversions_by_item: dict[str, list[ItemUOMConversion]] = {}
+    for conversion in conversions:
+        conversions_by_item.setdefault(conversion.item_code, []).append(conversion)
+
+    catalog: list[dict[str, Any]] = []
+    for item in items:
+        factors = {item.default_uom: "1"} if item.default_uom else {}
+        for conversion in conversions_by_item.get(item.code, []):
+            factors[conversion.from_uom] = str(conversion.conversion_factor)
+        catalog.append(
+            {
+                "code": item.code,
+                "name": item.name,
+                "uom": item.default_uom,
+                "allowed_uoms": list(factors),
+                "uom_factors": factors,
+                "has_batch": item.has_batch,
+                "has_serial_no": item.has_serial_no,
+                "has_expiry_date": item.has_expiry_date,
+            }
+        )
+    return catalog
+
 
 VENTAS_CLIENTE_NUEVO_TEMPLATE = "ventas/cliente_nuevo.html"
 
@@ -197,9 +254,22 @@ class _DeliveryNoteNewContext:
 
 
 def _load_delivery_note_sources(from_order_id: str | None, from_note_id: str | None) -> tuple[Any, Any]:
-    """Load optional sales-order and delivery-note sources for the new form."""
+    """Load optional sales-order and delivery-note sources for the new form.
+
+    El origen aporta compañía, cliente y logística al formulario; se autoriza
+    antes de exponer esos metadatos, no solo al confirmar el POST.
+    """
     order_source = database.session.get(SalesOrder, from_order_id) if from_order_id else None
     delivery_source = database.session.get(DeliveryNote, from_note_id) if from_note_id else None
+    for source in (order_source, delivery_source):
+        if source is None:
+            continue
+        source_company = getattr(source, "company", None)
+        if not source_company:
+            abort(404)
+        # #1332/#2052: la entrega la ejecuta Inventario; el origen solo exige
+        # el permiso de creación de Inventario sobre su compañía.
+        exige_acceso_compania("inventory", str(source_company), "crear")
     return order_source, delivery_source
 
 
@@ -251,6 +321,33 @@ def _build_delivery_note_transaction_config(
     }
 
 
+def _delivery_note_transaction_config_with_pricing(
+    items: list[dict[str, Any]],
+    uoms: list[dict[str, Any]],
+    warehouses: list[dict[str, Any]],
+    initial_source_type: str,
+    *,
+    show_pricing: bool,
+) -> dict[str, Any]:
+    """Build the delivery-note config hiding pricing for non-sales readers."""
+    config = _build_delivery_note_transaction_config(items, uoms, warehouses, initial_source_type)
+    config["showPricing"] = show_pricing
+    return config
+
+
+def _can_read_sales_company(company: str | None) -> bool:
+    """Return whether the current user may read commercial sales data."""
+    if not company:
+        return False
+    from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+
+    permisos = Permisos(modulo=obtener_id_modulo_por_nombre("sales"), usuario=current_user.id)
+    if getattr(permisos, "administrador", False):
+        return True
+    return bool(getattr(permisos, "consultar", False) and permisos.tiene_acceso_compania(company))
+
+
 def _build_delivery_note_new_context() -> _DeliveryNoteNewContext:
     """Prepare form data, catalogs, and source defaults for a new delivery note."""
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
@@ -282,16 +379,27 @@ def _build_delivery_note_new_context() -> _DeliveryNoteNewContext:
         initial_source_type = "delivery_note"
     else:
         initial_source_type = ""
-    transaction_config = _build_delivery_note_transaction_config(items, uoms, warehouses, initial_source_type)
+    # #1332/#1515: el perfil de Inventario completa la entrega sin recibir
+    # precios ni datos comerciales del origen; el backend los resuelve.
+    can_read_sales = _can_read_sales_company(getattr(source_document, "company", selected_company))
+    transaction_config = _delivery_note_transaction_config_with_pricing(
+        items, uoms, warehouses, initial_source_type, show_pricing=can_read_sales
+    )
     if source_document:
-        transaction_config["initialHeader"] = {
+        initial_header = {
             "company": source_document.company or "",
             "currency": effective_currency(source_document) or "",
-            "party": source_document.customer_id or "",
-            "party_label": source_document.customer_name or "",
             "posting_date": str(date.today()),
-            **_sales_logistics_values(source_document),
         }
+        logistics = _sales_logistics_values(source_document)
+        if can_read_sales:
+            initial_header.update(
+                {"party": source_document.customer_id or "", "party_label": source_document.customer_name or ""}
+            )
+        else:
+            logistics = {field: value for field, value in logistics.items() if field in ("delivery_date", "delivery_place")}
+        initial_header.update(logistics)
+        transaction_config["initialHeader"] = initial_header
     return _DeliveryNoteNewContext(
         form=formulario,
         title="Nueva Nota de Entrega - " + APPNAME,
@@ -341,9 +449,14 @@ def _handle_delivery_note_new_post() -> ResponseReturnValue:
         request.form.get("company") or None,
         request.form.get("currency") or request.form.get("transaction_currency") or None,
     )
-    exige_acceso_compania("sales", company, "crear")
-    customer_id = customer_id or getattr(source, "customer_id", None)
-    customer = database.session.get(Party, customer_id) if customer_id else None
+    # #1332/#2052: el alta de entrega la ejecuta Inventario; el backend
+    # resuelve cliente y precio desde el origen sin exigir permisos de Ventas.
+    exige_acceso_compania("inventory", company, "crear")
+    source_customer_id = getattr(source, "customer_id", None)
+    if source_customer_id and customer_id and customer_id != source_customer_id:
+        raise ValueError(_("El cliente debe coincidir con el documento origen."))
+    customer_id = customer_id or source_customer_id
+    customer = _validated_delivery_customer(customer_id, company)
     entrega = DeliveryNote(
         customer_id=customer_id,
         customer_name=customer.name if customer else None,
@@ -431,10 +544,7 @@ def ventas_pedido_venta_nuevo():
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     titulo = _("Nuevo Pedido de Venta") + " - " + APPNAME
     transaction_config = {
@@ -448,7 +558,6 @@ def ventas_pedido_venta_nuevo():
     if request.method == "POST":
         try:
             customer_id = request.form.get("customer_id") or None
-            customer = database.session.get(Party, customer_id) if customer_id else None
             posting_date = _parse_date(request.form.get("posting_date"))
             company, transaction_currency = validate_immutable_header(
                 None,
@@ -456,6 +565,7 @@ def ventas_pedido_venta_nuevo():
                 request.form.get("currency") or request.form.get("transaction_currency") or None,
             )
             exige_acceso_compania("sales", company, "crear")
+            customer = _validated_customer(customer_id, company)
             pedido = SalesRequest(
                 customer_id=customer_id,
                 customer_name=customer.name if customer else None,
@@ -538,10 +648,7 @@ def ventas_pedido_venta_editar(request_id: str):
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
 
     if request.method == "POST":
@@ -599,9 +706,15 @@ def ventas_pedido_venta_duplicar(request_id: str):
     if origen.docstatus == 2:
         abort(400)
 
+    try:
+        customer = _validated_customer(origen.customer_id, origen.company)
+    except ValueError as exc:
+        flash_error(exc)
+        return redirect(url_for(_ENDPOINT_PEDIDO_VENTA, request_id=request_id))
+
     duplicado = SalesRequest(
         customer_id=origen.customer_id,
-        customer_name=origen.customer_name,
+        customer_name=customer.name if customer else None,
         company=origen.company,
         transaction_currency=origen.transaction_currency,
         base_currency=origen.base_currency,
@@ -624,6 +737,8 @@ def ventas_pedido_venta_duplicar(request_id: str):
             sales_request_id=duplicado.id,
             item_code=item.item_code,
             item_name=item.item_name,
+            description=item.description,
+            warehouse=item.warehouse,
             qty=item.qty,
             qty_in_base_uom=item.qty_in_base_uom,
             uom=item.uom,
@@ -691,6 +806,7 @@ def ventas_pedido_venta_cancel(request_id: str):
     exige_acceso_compania("sales", registro.company, "anular")
     if registro.docstatus != 1:
         abort(400)
+    lock_document_flow_document("sales_request", request_id)
     if has_active_source_relations("sales_request", request_id):
         flash(_("No se puede cancelar el pedido de venta porque tiene cotizaciones u órdenes de venta activas."), "danger")
         return redirect(url_for(_ENDPOINT_PEDIDO_VENTA, request_id=request_id))
@@ -698,7 +814,7 @@ def ventas_pedido_venta_cancel(request_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(_ENDPOINT_PEDIDO_VENTA, request_id=request_id))
@@ -708,9 +824,10 @@ def ventas_pedido_venta_cancel(request_id: str):
         revert_relations_for_target("sales_request", request_id)
         refresh_source_caches_for_target("sales_request", request_id)
         database.session.commit()
-    except SQLAlchemyError as exc:
+    except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(_ENDPOINT_PEDIDO_VENTA, request_id=request_id))
     flash(_("Pedido de venta cancelado."), "warning")
     return redirect(url_for(_ENDPOINT_PEDIDO_VENTA, request_id=request_id))
 
@@ -767,6 +884,8 @@ def ventas_factura_venta_nota_debito_lista():
         new_button_label=_("Nueva Nota de Débito"),
         page_caption=_("Listado de notas de débito de venta."),
         new_document_type="sales_debit_note",
+        document_type="sales_debit_note",
+        list_endpoint="ventas.ventas_factura_venta_nota_debito_lista",
     )
 
 
@@ -789,6 +908,8 @@ def ventas_factura_venta_devolucion_lista():
         new_button_label=_("Nueva Devolución"),
         page_caption=_("Listado de devoluciones y notas de crédito de venta."),
         new_document_type="sales_return",
+        document_type="sales_credit_note",
+        list_endpoint="ventas.ventas_factura_venta_devolucion_lista",
     )
 
 
@@ -811,12 +932,18 @@ def ventas_factura_venta_devolucion_nueva():
 @ventas.route("/customer/list")
 @modulo_activo("sales")
 @login_required
+@verifica_permiso("sales", "consultar")
 def ventas_cliente_lista():
     """Listado de clientes."""
+    from cacao_accounting.party_management import filtrar_parties_por_companias
+
     consulta = _paginate_list(
         Party,
         (Party.code, Party.name, Party.comercial_name, Party.tax_id),
-        database.select(Party).filter(Party.is_customer.is_(True)),
+        filtrar_parties_por_companias(
+            database.select(Party).filter(Party.is_customer.is_(True)),
+            _authorized_companies(("sales",)),
+        ),
         include_status=False,
     )
     titulo = _("Listado de Clientes") + " - " + APPNAME
@@ -826,6 +953,7 @@ def ventas_cliente_lista():
 @ventas.route("/customer/new", methods=["GET", "POST"])
 @modulo_activo("sales")
 @login_required
+@verifica_permiso("sales", "crear")
 def ventas_cliente_nuevo():
     """Formulario para crear un nuevo cliente."""
     from cacao_accounting.ventas.forms import FormularioCliente
@@ -833,10 +961,20 @@ def ventas_cliente_nuevo():
 
     formulario = FormularioCliente()
     titulo = _("Nuevo Cliente") + " - " + APPNAME
-    company_choices = obtener_lista_entidades_por_id_razonsocial()
-    selected_company = request.values.get("company") or (company_choices[0][0] if company_choices else None)
+    allowed_companies = set(companias_autorizadas_por_accion("sales", "crear"))
+    company_choices = [
+        choice for choice in obtener_lista_entidades_por_id_razonsocial() if str(choice[0]) in allowed_companies
+    ]
+    requested_company = request.values.get("company")
+    if requested_company and requested_company not in allowed_companies:
+        abort(403)
+    selected_company = requested_company or (company_choices[0][0] if company_choices else None)
+    if selected_company is None:
+        abort(403)
     company_settings_rows = party_company_settings_rows(None, selected_company, role="customer")
     if request.method == "POST":
+        if any(company not in allowed_companies for company in request.form.getlist("company") if company):
+            abort(403)
         return _handle_cliente_create(request.form, selected_company, company_choices, formulario, titulo)
     return render_template(
         VENTAS_CLIENTE_NUEVO_TEMPLATE,
@@ -845,6 +983,8 @@ def ventas_cliente_nuevo():
         company_choices=company_choices,
         selected_company=selected_company,
         company_settings_rows=company_settings_rows,
+        company_scope_module="sales",
+        company_scope_action="crear",
         group_label=party_group_label(request.form.get("party_group_id") or None),
     )
 
@@ -854,19 +994,30 @@ def ventas_cliente_nuevo():
 @login_required
 def ventas_cliente(customer_id):
     """Detalle de cliente."""
+    from cacao_accounting.party_management import tercero_tiene_vinculo_autorizado
+
     registro = database.session.execute(
         database.select(Party).filter_by(id=customer_id).filter(Party.is_customer.is_(True))
     ).first()
     if not registro:
         abort(404)
+    # #1525: el detalle solo se muestra si el usuario consulta ventas en una
+    # de las compañías vinculadas al tercero.
+    authorized_companies = _authorized_companies(("sales",))
+    if not tercero_tiene_vinculo_autorizado(registro[0].id, authorized_companies):
+        abort(403)
     titulo = registro[0].name + " - " + APPNAME
-    detail = build_party_detail_context(registro[0])
+    detail = build_party_detail_context(registro[0], authorized_companies)
     return render_template(
         "ventas/cliente.html",
         registro=registro[0],
         detail=detail,
-        company_settings_rows=party_company_settings_rows(registro[0].id, None, role="customer"),
+        company_settings_rows=party_company_settings_rows(
+            registro[0].id, None, role="customer", authorized_companies=authorized_companies
+        ),
         company_settings_form_action=url_for("ventas.ventas_cliente_configuracion_compania", customer_id=registro[0].id),
+        company_scope_module="sales",
+        company_scope_action="editar",
         titulo=titulo,
     )
 
@@ -881,6 +1032,9 @@ def ventas_cliente_configuracion_compania(customer_id: str):
     ).scalar_one_or_none()
     if not registro:
         abort(404)
+    # #1280: el POST procesa compañías presentes y elimina las omitidas;
+    # ambas listas exigen permiso de edición por compañía antes de mutar.
+    exigir_companias_tercero(registro.id, "sales", request.form.getlist("company"))
     try:
         upsert_party_company_settings_rows(customer_id, "customer", request.form)
         database.session.commit()
@@ -895,6 +1049,7 @@ def ventas_cliente_configuracion_compania(customer_id: str):
 @ventas.route("/customer/<customer_id>/edit", methods=["GET", "POST"])
 @modulo_activo("sales")
 @login_required
+@verifica_permiso("sales", "editar")
 def ventas_cliente_editar(customer_id: str):
     """Formulario para editar un cliente."""
     from cacao_accounting.ventas.forms import FormularioCliente
@@ -905,12 +1060,24 @@ def ventas_cliente_editar(customer_id: str):
     ).scalar_one_or_none()
     if not cliente:
         abort(404)
+    requiere_edicion_tercero(cliente.id, "sales")
     formulario = FormularioCliente(obj=cliente)
     titulo = _("Editar Cliente") + " - " + APPNAME
-    company_choices = obtener_lista_entidades_por_id_razonsocial()
-    selected_company = request.values.get("company") or (company_choices[0][0] if company_choices else None)
-    company_settings_rows = party_company_settings_rows(cliente.id, selected_company, role="customer")
+    allowed_companies = set(companias_autorizadas_por_accion("sales", "editar"))
+    company_choices = [
+        choice for choice in obtener_lista_entidades_por_id_razonsocial() if str(choice[0]) in allowed_companies
+    ]
+    requested_company = request.values.get("company")
+    if requested_company and requested_company not in allowed_companies:
+        abort(403)
+    selected_company = requested_company or (company_choices[0][0] if company_choices else None)
+    if selected_company is None:
+        abort(403)
+    company_settings_rows = party_company_settings_rows(
+        cliente.id, selected_company, role="customer", authorized_companies=allowed_companies
+    )
     if request.method == "POST":
+        exigir_companias_tercero(cliente.id, "sales", request.form.getlist("company"))
         return _handle_cliente_update(cliente, request.form, selected_company, company_choices, formulario, titulo)
     return render_template(
         VENTAS_CLIENTE_NUEVO_TEMPLATE,
@@ -921,6 +1088,8 @@ def ventas_cliente_editar(customer_id: str):
         company_choices=company_choices,
         selected_company=selected_company,
         company_settings_rows=company_settings_rows,
+        company_scope_module="sales",
+        company_scope_action="editar",
         group_label=party_group_label(cliente.party_group_id),
     )
 
@@ -931,6 +1100,7 @@ def ventas_cliente_editar(customer_id: str):
 def ventas_cliente_contacto_crear(customer_id: str):
     """Crea un contacto para un cliente."""
     _party_or_404(customer_id, "customer")
+    requiere_edicion_tercero(customer_id, "sales")
     try:
         create_party_contact(customer_id, request.form)
         database.session.commit()
@@ -947,6 +1117,7 @@ def ventas_cliente_contacto_crear(customer_id: str):
 def ventas_cliente_contacto_editar(customer_id: str, link_id: str):
     """Edita un contacto de cliente."""
     _party_or_404(customer_id, "customer")
+    requiere_edicion_tercero(customer_id, "sales")
     try:
         update_party_contact(customer_id, link_id, request.form)
         database.session.commit()
@@ -963,8 +1134,13 @@ def ventas_cliente_contacto_editar(customer_id: str, link_id: str):
 def ventas_cliente_contacto_desactivar(customer_id: str, link_id: str):
     """Desactiva un contacto de cliente."""
     _party_or_404(customer_id, "customer")
-    deactivate_party_contact(customer_id, link_id)
-    database.session.commit()
+    requiere_edicion_tercero(customer_id, "sales")
+    try:
+        deactivate_party_contact(customer_id, link_id)
+        database.session.commit()
+    except ValueError:
+        database.session.rollback()
+        abort(404)
     flash(_("Contacto desactivado correctamente."), "success")
     return redirect(url_for(_ENDPOINT_CLIENTE, customer_id=customer_id))
 
@@ -975,6 +1151,7 @@ def ventas_cliente_contacto_desactivar(customer_id: str, link_id: str):
 def ventas_cliente_direccion_crear(customer_id: str):
     """Crea una direccion para un cliente."""
     _party_or_404(customer_id, "customer")
+    requiere_edicion_tercero(customer_id, "sales")
     try:
         create_party_address(customer_id, request.form)
         database.session.commit()
@@ -991,6 +1168,7 @@ def ventas_cliente_direccion_crear(customer_id: str):
 def ventas_cliente_direccion_editar(customer_id: str, link_id: str):
     """Edita una direccion de cliente."""
     _party_or_404(customer_id, "customer")
+    requiere_edicion_tercero(customer_id, "sales")
     try:
         update_party_address(customer_id, link_id, request.form)
         database.session.commit()
@@ -1007,8 +1185,13 @@ def ventas_cliente_direccion_editar(customer_id: str, link_id: str):
 def ventas_cliente_direccion_desactivar(customer_id: str, link_id: str):
     """Desactiva una direccion de cliente."""
     _party_or_404(customer_id, "customer")
-    deactivate_party_address(customer_id, link_id)
-    database.session.commit()
+    requiere_edicion_tercero(customer_id, "sales")
+    try:
+        deactivate_party_address(customer_id, link_id)
+        database.session.commit()
+    except ValueError:
+        database.session.rollback()
+        abort(404)
     flash(_("Dirección desactivada correctamente."), "success")
     return redirect(url_for(_ENDPOINT_CLIENTE, customer_id=customer_id))
 
@@ -1032,16 +1215,16 @@ def ventas_orden_venta_nuevo():
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    from_order_id = request.args.get("from_order") or request.form.get("from_order")
     from_request_id = request.args.get("from_request") or request.form.get("from_request")
     from_quotation_id = request.args.get("from_quotation") or request.form.get("from_quotation")
-    orden_origen = database.session.get(SalesOrder, from_order_id) if from_order_id else None
     solicitud_origen = database.session.get(SalesRequest, from_request_id) if from_request_id else None
     cotizacion_origen = database.session.get(SalesQuotation, from_quotation_id) if from_quotation_id else None
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    # #2045: el parámetro "from_order" no tiene consumidor en la ruta de alta;
+    # se retira su lectura y el contexto asociado.
+    for origen in (solicitud_origen, cotizacion_origen):
+        if origen is not None:
+            _require_sales_document_access(origen, "consultar")
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     from cacao_accounting.database import Warehouse
 
@@ -1063,10 +1246,8 @@ def ventas_orden_venta_nuevo():
         "ventas/orden_venta_nuevo.html",
         form=formulario,
         titulo=titulo,
-        orden_origen=orden_origen,
         solicitud_origen=solicitud_origen,
         cotizacion_origen=cotizacion_origen,
-        from_order_id=from_order_id,
         from_request_id=from_request_id,
         from_quotation_id=from_quotation_id,
         items_disponibles=items_disponibles,
@@ -1074,6 +1255,21 @@ def ventas_orden_venta_nuevo():
         bodegas_disponibles=bodegas_disponibles,
         transaction_config=transaction_config,
     )
+
+
+def _sales_detail_permissions() -> dict[str, bool]:
+    """Devuelve las acciones de venta que el usuario puede ejecutar."""
+    from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+
+    permisos = Permisos(modulo=obtener_id_modulo_por_nombre("sales"), usuario=current_user.id)
+    return {
+        "editar": bool(permisos.editar),
+        "crear": bool(permisos.crear),
+        "autorizar": bool(permisos.autorizar),
+        "anular": bool(permisos.anular),
+        "cerrar": bool(permisos.cerrar),
+    }
 
 
 @ventas.route("/sales-order/<order_id>")
@@ -1088,14 +1284,19 @@ def ventas_orden_venta(order_id):
     items = database.session.execute(database.select(SalesOrderItem).filter_by(sales_order_id=order_id)).all()
     titulo = (registro.document_no or order_id) + " - " + APPNAME
     audit_timeline = format_document_timeline("sales_order", registro.id)
-    can_close = registro.docstatus == 1 and registro.status != "closed" and sales_order_is_ready_to_close(registro)
+    puede_cerrar = registro.docstatus == 1 and registro.status != "closed" and sales_order_is_ready_to_close(registro)
+    permisos = _sales_detail_permissions()
     return render_template(
         "ventas/orden_venta.html",
         registro=registro,
         items=items,
         titulo=titulo,
         audit_timeline=audit_timeline,
-        can_close=can_close,
+        can_close=puede_cerrar and permisos["cerrar"],
+        can_edit=permisos["editar"],
+        can_create=permisos["crear"],
+        can_approve=permisos["autorizar"],
+        can_cancel=permisos["anular"],
     )
 
 
@@ -1136,10 +1337,7 @@ def ventas_orden_venta_editar(order_id: str):
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     from cacao_accounting.database import Warehouse
 
@@ -1161,6 +1359,8 @@ def ventas_orden_venta_editar(order_id: str):
         "items": items_disponibles,
         "uoms": uoms_disponibles,
         "warehouses": bodegas_disponibles,
+        "showLineWarehouse": True,
+        "columns": [{"field": "warehouse", "label": _("Almacén"), "visible": True, "width": 2}],
         "availableSourceTypes": [
             {"value": "sales_request", "label": str(_LABEL_PEDIDO_VENTA)},
             {"value": "sales_quotation", "label": _("Cotización de Venta")},
@@ -1217,6 +1417,12 @@ def ventas_orden_venta_duplicar(order_id: str):
     if origen.docstatus == 2:
         abort(400)
 
+    try:
+        _validated_customer(origen.customer_id, origen.company)
+    except ValueError as exc:
+        flash_error(exc)
+        return redirect(url_for(_ENDPOINT_ORDEN_VENTA, order_id=order_id))
+
     duplicado = SalesOrder(
         customer_id=origen.customer_id,
         customer_name=origen.customer_name,
@@ -1242,11 +1448,15 @@ def ventas_orden_venta_duplicar(order_id: str):
             sales_order_id=duplicado.id,
             item_code=item.item_code,
             item_name=item.item_name,
+            description=item.description,
             qty=item.qty,
             qty_in_base_uom=item.qty_in_base_uom,
             uom=item.uom,
             rate=item.rate,
             amount=item.amount,
+            discount_percentage=item.discount_percentage,
+            discount_amount=item.discount_amount,
+            warehouse=item.warehouse,
         )
         database.session.add(linea)
         total += item.amount or Decimal("0")
@@ -1275,7 +1485,6 @@ def _create_sales_quotation_from_request(from_request_id: str | None, source: An
     """Create a quotation from the submitted form and return its redirect."""
     try:
         customer_id = request.form.get("customer_id") or None
-        customer = database.session.get(Party, customer_id) if customer_id else None
         posting_date = _parse_date(request.form.get("posting_date"))
         company, transaction_currency = validate_immutable_header(
             source,
@@ -1283,6 +1492,7 @@ def _create_sales_quotation_from_request(from_request_id: str | None, source: An
             request.form.get("currency") or request.form.get("transaction_currency") or None,
         )
         exige_acceso_compania("sales", company, "crear")
+        customer = _validated_customer(customer_id, company)
         quotation = SalesQuotation(
             customer_id=customer_id,
             customer_name=customer.name if customer else None,
@@ -1343,10 +1553,9 @@ def ventas_cotizacion_nueva():
     ]
     from_request_id = request.args.get("from_request") or request.form.get("from_request")
     solicitud_origen = database.session.get(SalesRequest, from_request_id) if from_request_id else None
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    if solicitud_origen:
+        _require_sales_document_access(solicitud_origen, "consultar")
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     titulo = _("Nueva Cotización") + " - " + APPNAME
     transaction_config = {
@@ -1389,6 +1598,8 @@ def ventas_cotizacion_nueva():
 @login_required
 def ventas_cotizacion(quotation_id: str):
     """Detalle de cotización de venta."""
+    from cacao_accounting.document_flow.status import calculate_document_status
+
     registro = database.session.get(SalesQuotation, quotation_id)
     if not registro:
         abort(404)
@@ -1397,7 +1608,12 @@ def ventas_cotizacion(quotation_id: str):
     titulo = (registro.document_no or quotation_id) + " - " + APPNAME
     audit_timeline = format_document_timeline("sales_quotation", registro.id)
     return render_template(
-        "ventas/cotizacion.html", registro=registro, items=items, titulo=titulo, audit_timeline=audit_timeline
+        "ventas/cotizacion.html",
+        registro=registro,
+        items=items,
+        titulo=titulo,
+        audit_timeline=audit_timeline,
+        document_status=calculate_document_status("sales_quotation", registro),
     )
 
 
@@ -1413,6 +1629,12 @@ def ventas_cotizacion_editar(quotation_id: str):
     if not registro:
         abort(404)
     _require_sales_document_access(registro, "editar")
+    from cacao_accounting.approval_engine import ApprovalEngine
+
+    try:
+        ApprovalEngine.ensure_document_editable(registro)
+    except ValueError:
+        abort(409)
     if registro.docstatus != 0:
         abort(400)
 
@@ -1424,10 +1646,7 @@ def ventas_cotizacion_editar(quotation_id: str):
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
 
     if request.method == "POST":
@@ -1489,6 +1708,12 @@ def ventas_cotizacion_duplicar(quotation_id: str):
     _require_sales_document_access(origen, "crear")
     if origen.docstatus == 2:
         abort(400)
+
+    try:
+        _validated_customer(origen.customer_id, origen.company)
+    except ValueError as exc:
+        flash_error(exc)
+        return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=quotation_id))
 
     duplicado = SalesQuotation(
         customer_id=origen.customer_id,
@@ -1553,6 +1778,7 @@ def ventas_cotizacion_submit(quotation_id: str):
             .scalars()
             .all()
         )
+        _validate_sales_items_eligible(registro, items)
         validate_submit_prerequisites(
             registro, items=items, require_party=True, require_rate_positive=True, require_amount_nonzero=True
         )
@@ -1586,6 +1812,7 @@ def ventas_cotizacion_cancel(quotation_id: str):
     exige_acceso_compania("sales", registro.company, "anular")
     if registro.docstatus != 1:
         abort(400)
+    lock_document_flow_document("sales_quotation", quotation_id)
     if has_active_source_relations("sales_quotation", quotation_id):
         flash(_("No se puede cancelar la cotización de venta porque tiene órdenes de venta activas."), "danger")
         return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=quotation_id))
@@ -1593,7 +1820,7 @@ def ventas_cotizacion_cancel(quotation_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=quotation_id))
@@ -1603,9 +1830,10 @@ def ventas_cotizacion_cancel(quotation_id: str):
         revert_relations_for_target("sales_quotation", quotation_id)
         refresh_source_caches_for_target("sales_quotation", quotation_id)
         database.session.commit()
-    except SQLAlchemyError as exc:
+    except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=quotation_id))
     flash(_("Cotización de venta cancelada."), "warning")
     return redirect(url_for(_ENDPOINT_COTIZACION, quotation_id=quotation_id))
 
@@ -1633,6 +1861,7 @@ def ventas_orden_venta_submit(order_id: str):
         )
         if registro.sales_quotation_id:
             _validate_sales_source_link(registro, "sales_quotation", registro.sales_quotation_id, items)
+        _validate_sales_order_source_capacities(registro, items)
         if not getattr(registro, "is_return", False):
             _validate_credit_limit_and_overdue(
                 registro.company, registro.customer_id, registro.grand_total or Decimal("0"), current_document=registro
@@ -1665,7 +1894,10 @@ def ventas_orden_venta_cancel(order_id: str):
     if not registro:
         abort(404)
     exige_acceso_compania("sales", registro.company, "anular")
-    if registro.docstatus != 1:
+    registro = _lock_sales_order_for_reservation(order_id)
+    if registro is None:
+        abort(404)
+    if registro.docstatus != 1 or registro.status == "closed":
         abort(400)
     if has_active_source_relations("sales_order", order_id):
         flash(_("No se puede cancelar la orden de venta porque tiene notas de entrega o facturas activas."), "danger")
@@ -1674,7 +1906,7 @@ def ventas_orden_venta_cancel(order_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(registro)
+            ApprovalEngine.request_cancellation_or_fail(registro)
             database.session.commit()
             flash(str(SOLICITUD_CANCELACION_PENDIENTE_MSG), "info")
             return redirect(url_for(_ENDPOINT_ORDEN_VENTA, order_id=order_id))
@@ -1685,9 +1917,10 @@ def ventas_orden_venta_cancel(order_id: str):
         revert_relations_for_target("sales_order", order_id)
         refresh_source_caches_for_target("sales_order", order_id)
         database.session.commit()
-    except SQLAlchemyError as exc:
+    except (ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
+        return redirect(url_for(_ENDPOINT_ORDEN_VENTA, order_id=order_id))
     flash(_("Orden de venta cancelada y reserva liberada."), "warning")
     return redirect(url_for(_ENDPOINT_ORDEN_VENTA, order_id=order_id))
 
@@ -1702,6 +1935,9 @@ def ventas_orden_venta_close(order_id: str):
     if not registro:
         abort(404)
     exige_acceso_compania("sales", registro.company, "autorizar")
+    registro = _lock_sales_order_for_reservation(order_id)
+    if registro is None:
+        abort(404)
     if registro.docstatus != 1 or registro.status == "closed":
         abort(400)
     if not sales_order_is_ready_to_close(registro):
@@ -1743,7 +1979,7 @@ def ventas_orden_venta_close(order_id: str):
 
 
 @ventas.route("/delivery-note/new", methods=["GET", "POST"])
-@modulo_activo("inventory")
+@modulo_activo(("sales", "inventory"))
 @login_required
 @verifica_permiso("inventory", "crear")
 def ventas_entrega_nuevo():
@@ -1820,17 +2056,7 @@ def ventas_entrega_editar(note_id: str):
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
-    items_disponibles = [
-        {
-            "code": item.code,
-            "name": item.name,
-            "uom": item.default_uom,
-            "has_batch": item.has_batch,
-            "has_serial_no": item.has_serial_no,
-            "has_expiry_date": item.has_expiry_date,
-        }
-        for (item,) in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = _item_catalog_for_transaction_form()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     # INV-03: Filtrar almacenes por compañía usando WarehouseCompanyAccount
     bodegas_disponibles = [
@@ -1889,6 +2115,53 @@ def ventas_entrega_editar(note_id: str):
     )
 
 
+def _copy_active_sales_document_relations(
+    source_id: str,
+    target_id: str,
+    target_company: str | None,
+    item_ids: dict[str, str],
+    *,
+    exclude_source_types: set[str] | None = None,
+) -> None:
+    """Copia relaciones activas de línea al borrador duplicado de ventas."""
+    excluded = exclude_source_types or set()
+    relations = (
+        database.session.execute(
+            database.select(DocumentRelation)
+            .filter_by(target_id=source_id, status="active")
+            .order_by(DocumentRelation.created.asc(), DocumentRelation.id.asc())
+        )
+        .scalars()
+        .all()
+    )
+    for relation in relations:
+        if relation.source_type in excluded:
+            continue
+        target_item_id = item_ids.get(relation.target_item_id) if relation.target_item_id else None
+        if relation.target_item_id and target_item_id is None:
+            continue
+        assert_relation_same_party(relation.source_type, relation.source_id, relation.target_type, target_id)
+        database.session.add(
+            DocumentRelation(
+                source_type=relation.source_type,
+                source_id=relation.source_id,
+                source_item_id=relation.source_item_id,
+                target_type=relation.target_type,
+                target_id=target_id,
+                target_item_id=target_item_id,
+                company=relation.company or target_company,
+                qty=relation.qty,
+                qty_in_base_uom=relation.qty_in_base_uom,
+                uom=relation.uom,
+                rate=relation.rate,
+                amount=relation.amount,
+                relation_type=relation.relation_type,
+                status="active",
+                metadata_json=relation.metadata_json,
+            )
+        )
+
+
 @ventas.route("/delivery-note/<note_id>/duplicate", methods=["POST"])
 @modulo_activo("inventory")
 @login_required
@@ -1901,6 +2174,12 @@ def ventas_entrega_duplicar(note_id: str):
     _require_delivery_note_access(origen, "crear")
     if origen.docstatus == 2:
         abort(400)
+
+    try:
+        _validated_delivery_customer(origen.customer_id, origen.company)
+    except ValueError as exc:
+        flash_error(exc)
+        return redirect(url_for(_ENDPOINT_ENTREGA, note_id=note_id))
 
     duplicado = DeliveryNote(
         customer_id=origen.customer_id,
@@ -1925,22 +2204,29 @@ def ventas_entrega_duplicar(note_id: str):
         naming_series_id=None,
     )
     total = Decimal("0")
+    item_ids: dict[str, str] = {}
     for item in database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=origen.id)).scalars():
         linea = DeliveryNoteItem(
             delivery_note_id=duplicado.id,
             item_code=item.item_code,
             item_name=item.item_name,
+            description=item.description,
             qty=item.qty,
             qty_in_base_uom=item.qty_in_base_uom,
             uom=item.uom,
             rate=item.rate,
             amount=item.amount,
+            discount_percentage=item.discount_percentage,
+            discount_amount=item.discount_amount,
             warehouse=item.warehouse,
             batch_id=item.batch_id,
             serial_no=item.serial_no,
         )
         database.session.add(linea)
+        database.session.flush()
+        item_ids[item.id] = linea.id
         total += item.amount or Decimal("0")
+    _copy_active_sales_document_relations(origen.id, duplicado.id, duplicado.company, item_ids)
     _set_sales_document_totals(duplicado, total)
     log_create(duplicado)
     database.session.commit()
@@ -1970,6 +2256,8 @@ def ventas_entrega_submit(note_id: str):
         items = (
             database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=registro.id)).scalars().all()
         )
+        _validate_sales_items_eligible(registro, items)
+        _validate_delivery_customer_source(registro, registro.customer_id)
         validate_submit_prerequisites(
             registro,
             items=items,
@@ -1978,8 +2266,7 @@ def ventas_entrega_submit(note_id: str):
             require_rate_positive=True,
             require_amount_nonzero=True,
         )
-        if registro.sales_order_id:
-            _validate_sales_source_link(registro, "sales_order", registro.sales_order_id, items)
+        _validate_delivery_note_submit_source(registro, items)
         _validate_sales_invoice_line_amounts(registro, items)
         _validate_delivery_quantities_against_so(note_id)
         from cacao_accounting.inventario.service import validate_batch_serial_draft
@@ -2017,6 +2304,7 @@ def ventas_entrega_cancel(note_id: str):
     if not reason:
         flash(_("Debe indicar el motivo de la anulación."), "danger")
         return redirect(url_for(_ENDPOINT_ENTREGA, note_id=note_id))
+    lock_document_flow_document("delivery_note", note_id)
     if has_active_source_relations("delivery_note", note_id):
         flash(_("No se puede cancelar la nota de entrega porque tiene facturas de venta activas."), "danger")
         return redirect(url_for(_ENDPOINT_ENTREGA, note_id=note_id))
@@ -2024,7 +2312,7 @@ def ventas_entrega_cancel(note_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 registro,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
@@ -2041,7 +2329,7 @@ def ventas_entrega_cancel(note_id: str):
             cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
         )
         flash(_("Nota de entrega cancelada."), "warning")
-    except PostingError as exc:  # type: ignore[misc]
+    except (PostingError, ValueError, SQLAlchemyError) as exc:  # type: ignore[misc]
         database.session.rollback()
         flash_error(exc)
     return redirect(url_for(_ENDPOINT_ENTREGA, note_id=note_id))
@@ -2092,6 +2380,7 @@ def ventas_factura_venta_nuevo():
 
     transaction_config = {
         "formKey": _FORMKEY_SALES_INVOICE,
+        "documentType": src["document_type"],
         "canEditPrices": is_sales_price_editor(str(current_user.id)),
         "enableLineDiscounts": True,
         "viewKey": "draft",
@@ -2138,6 +2427,19 @@ def ventas_factura_venta_nuevo():
     )
 
 
+SALES_DOCUMENT_TYPE_LABELS = {
+    "sales_invoice": _l("Factura de Venta"),
+    "sales_credit_note": _l("Nota de Crédito de Venta"),
+    "sales_debit_note": _l("Nota de Débito de Venta"),
+    "sales_return": _l("Devolución de Venta"),
+}
+
+
+def _sales_document_type_label(registro: SalesInvoice) -> str:
+    """Devuelve la etiqueta localizada del tipo documental real."""
+    return str(SALES_DOCUMENT_TYPE_LABELS.get(registro.document_type or "sales_invoice", _l("Documento de Venta")))
+
+
 @ventas.route("/sales-invoice/<invoice_id>")
 @modulo_activo("sales")
 @login_required
@@ -2150,8 +2452,18 @@ def ventas_factura_venta(invoice_id):
     items = database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice_id)).all()
     titulo = (registro.document_no or invoice_id) + " - " + APPNAME
     audit_timeline = format_document_timeline(registro.document_type or "sales_invoice", registro.id)
+    permisos = _sales_detail_permissions()
     return render_template(
-        "ventas/factura_venta.html", registro=registro, items=items, titulo=titulo, audit_timeline=audit_timeline
+        "ventas/factura_venta.html",
+        registro=registro,
+        items=items,
+        titulo=titulo,
+        audit_timeline=audit_timeline,
+        document_type_label=_sales_document_type_label(registro),
+        can_edit=permisos["editar"],
+        can_create=permisos["crear"],
+        can_approve=permisos["autorizar"],
+        can_cancel=permisos["anular"],
     )
 
 
@@ -2182,6 +2494,7 @@ def _build_sales_invoice_edit_config(
     header_warehouse = _sales_header_warehouse(lineas)
     return {
         "formKey": _FORMKEY_SALES_INVOICE,
+        "documentType": registro.document_type or "sales_invoice",
         "canEditPrices": is_sales_price_editor(str(current_user.id)),
         "enableLineDiscounts": True,
         "viewKey": "draft",
@@ -2209,6 +2522,8 @@ def _build_sales_invoice_edit_config(
                 "qty": str(item.qty),
                 "uom": item.uom or "",
                 "rate": str(item.rate or 0),
+                "discount_percentage": str(item.discount_percentage or 0),
+                "discount_amount": str(item.discount_amount or 0),
                 "amount": str(item.amount or 0),
                 "warehouse": item.warehouse or "",
                 "batch_id": item.batch_id or "",
@@ -2285,6 +2600,40 @@ def ventas_factura_venta_duplicar(invoice_id: str):
     if origen.docstatus == 2:
         abort(400)
 
+    try:
+        _validated_customer(origen.customer_id, origen.company)
+    except ValueError as exc:
+        flash_error(exc)
+        return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+
+    config = database.session.execute(
+        database.select(SalesMatchingConfig).filter_by(company=origen.company)
+    ).scalar_one_or_none()
+    non_positive = origen.document_type in {"sales_credit_note", "sales_debit_note", "sales_return"} or origen.is_return
+    if config and not non_positive:
+        if config.matching_type == "3-way":
+            flash_error(_("La modalidad 3-way no permite duplicar facturas positivas."))
+            return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+        if config.require_sales_order:
+            invoice_lines = set(
+                database.session.execute(database.select(SalesInvoiceItem.id).filter_by(sales_invoice_id=origen.id)).scalars()
+            )
+            linked_lines = set(
+                database.session.execute(
+                    database.select(DocumentRelation.target_item_id).where(
+                        DocumentRelation.source_type == "sales_order",
+                        DocumentRelation.source_id == origen.sales_order_id,
+                        DocumentRelation.target_type == "sales_invoice",
+                        DocumentRelation.target_id == origen.id,
+                        DocumentRelation.target_item_id.is_not(None),
+                        DocumentRelation.status == "active",
+                    )
+                ).scalars()
+            )
+            if not origen.sales_order_id or not invoice_lines or not invoice_lines.issubset(linked_lines):
+                flash_error(_("La factura no tiene una Orden de Venta vinculada y no puede duplicarse en esta modalidad."))
+                return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+
     duplicado = SalesInvoice(
         customer_id=origen.customer_id,
         customer_name=origen.customer_name,
@@ -2298,8 +2647,9 @@ def ventas_factura_venta_duplicar(invoice_id: str):
         base_currency=origen.base_currency,
         exchange_rate=origen.exchange_rate,
         tax_template_id=origen.tax_template_id,
-        sales_order_id=origen.sales_order_id,
-        delivery_note_id=origen.delivery_note_id,
+        update_inventory=origen.update_inventory,
+        sales_order_id=None,
+        delivery_note_id=None,
         reversal_of=origen.reversal_of,
     )
     database.session.add(duplicado)
@@ -2311,23 +2661,40 @@ def ventas_factura_venta_duplicar(invoice_id: str):
         naming_series_id=None,
     )
     total = Decimal("0")
+    item_ids: dict[str, str] = {}
     for item in database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=origen.id)).scalars():
         linea = SalesInvoiceItem(
             sales_invoice_id=duplicado.id,
             item_code=item.item_code,
             item_name=item.item_name,
+            description=item.description,
             qty=item.qty,
             qty_in_base_uom=item.qty_in_base_uom,
             uom=item.uom,
             rate=item.rate,
             amount=item.amount,
+            discount_percentage=item.discount_percentage,
+            discount_amount=item.discount_amount,
             warehouse=getattr(item, "warehouse", None),
             batch_id=item.batch_id,
             serial_no=item.serial_no,
             income_account_id=getattr(item, "income_account_id", None),
         )
         database.session.add(linea)
+        database.session.flush()
+        item_ids[item.id] = linea.id
         total += item.amount or Decimal("0")
+    # #1618: el duplicado es un borrador independiente; no conserva vínculos
+    # de origen para evitar re-consumo de cantidades al enviar.
+
+    from cacao_accounting.fiscal_persistence_service import copy_document_fiscal_snapshot
+
+    copy_document_fiscal_snapshot(
+        source_document_type=origen.document_type or "sales_invoice",
+        source_document_id=origen.id,
+        target_document_type=duplicado.document_type or "sales_invoice",
+        target_document_id=duplicado.id,
+    )
     duplicado.total = total
     duplicado.base_total = origen.base_total
     duplicado.grand_total = origen.grand_total
@@ -2353,9 +2720,11 @@ def ventas_factura_venta_submit(invoice_id: str):
     if registro.docstatus != 0:
         abort(400)
     try:
+        validate_sales_invoice_document_type(registro.document_type)
         items = (
             database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=registro.id)).scalars().all()
         )
+        _validate_sales_items_eligible(registro, items)
         validate_submit_prerequisites(
             registro,
             items=items,
@@ -2373,20 +2742,7 @@ def ventas_factura_venta_submit(invoice_id: str):
         _validate_sales_invoice_line_amounts(registro, items)
         warnings = _validate_invoice_prices_against_source(registro)
         if registro.document_type in ("sales_credit_note", "sales_return", "sales_debit_note") and registro.reversal_of:
-            note_amount = (
-                Decimal(str(registro.grand_total or "0"))
-                if registro.document_type in ("sales_credit_note", "sales_return")
-                else None
-            )
-            _validate_reversal_of(
-                registro.reversal_of,
-                registro.customer_id,
-                registro.company,
-                note_amount=note_amount,
-                document_type=registro.document_type,
-                posting_date=registro.posting_date,
-                lock_source=True,
-            )
+            _validate_sales_reversal_submission(registro, lock_source=True)
         from cacao_accounting.inventario.service import validate_batch_serial_draft
 
         validate_batch_serial_draft(items)
@@ -2404,11 +2760,12 @@ def ventas_factura_venta_submit(invoice_id: str):
             and not registro.delivery_note_id
         ):
             dn = _create_delivery_note_from_invoice(registro)
-            flash(
-                _("Se ha creado y aprobado la Nota de Entrega %(document)s asociada a esta factura.")
-                % {"document": dn.document_no or dn.id},
-                "info",
-            )
+            if dn is not None:
+                flash(
+                    _("Se ha creado y aprobado la Nota de Entrega %(document)s asociada a esta factura.")
+                    % {"document": dn.document_no or dn.id},
+                    "info",
+                )
         log_submit(registro)
         database.session.commit()
     except ValueError as exc:
@@ -2437,6 +2794,7 @@ def ventas_factura_venta_cancel(invoice_id: str):
     if not reason:
         flash(_("Debe indicar el motivo de la anulación."), "danger")
         return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+    lock_document_flow_document("sales_invoice", invoice_id)
     if has_active_source_relations("sales_invoice", invoice_id):
         flash(_("No se puede cancelar la factura de venta porque tiene documentos financieros activos."), "danger")
         return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
@@ -2444,7 +2802,7 @@ def ventas_factura_venta_cancel(invoice_id: str):
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.is_enabled(registro.company):
-            ApprovalEngine.request_cancellation(
+            ApprovalEngine.request_cancellation_or_fail(
                 registro,
                 reason=reason,
                 cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
@@ -2457,7 +2815,6 @@ def ventas_factura_venta_cancel(invoice_id: str):
             registro,
             reason=reason,
             actor_user_id=str(current_user.id),
-            cancellation_date=request.form.get("cancellation_date") or registro.posting_date,
         )
         cancel_document(
             registro,
@@ -2476,7 +2833,7 @@ def ventas_factura_venta_cancel(invoice_id: str):
             if source:
                 refresh_outstanding_amount_cache(source)
         database.session.commit()
-    except PostingError as exc:  # type: ignore[misc]
+    except (PostingError, ValueError, SQLAlchemyError) as exc:  # type: ignore[misc]
         database.session.rollback()
         flash(_(str(exc)), "danger")
         return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
@@ -2489,6 +2846,9 @@ def ventas_factura_venta_cancel(invoice_id: str):
 @login_required
 def ventas_cliente_habilitar_proveedor(customer_id: str):
     """Habilita un cliente como proveedor."""
+    # #1282: el rol concedido pertenece a Compras; la transición exige
+    # edición del módulo destino, no solo del módulo de origen.
+    requiere_edicion_tercero(customer_id, "purchases")
     try:
         toggle_party_supplier_role(customer_id, enable=True, user_id=current_user.id)
         database.session.commit()
@@ -2505,6 +2865,9 @@ def ventas_cliente_habilitar_proveedor(customer_id: str):
 @login_required
 def ventas_cliente_deshabilitar_proveedor(customer_id: str):
     """Deshabilita el rol de proveedor de un cliente."""
+    # #1282: el rol concedido pertenece a Compras; la transición exige
+    # edición del módulo destino, no solo del módulo de origen.
+    requiere_edicion_tercero(customer_id, "purchases")
     try:
         toggle_party_supplier_role(customer_id, enable=False, user_id=current_user.id)
         database.session.commit()

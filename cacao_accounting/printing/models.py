@@ -36,6 +36,7 @@ class PrintTemplate(database.Model):  # type: ignore[name-defined]
 
     paper_size = database.Column(database.String(20), default="letter", nullable=False)
     orientation = database.Column(database.String(20), default="portrait", nullable=False)
+    is_fixed_size = database.Column(database.Boolean, default=True, nullable=False)
 
     status = database.Column(database.String(20), default="draft", nullable=False)
     is_system = database.Column(database.Boolean, default=False, nullable=False)
@@ -55,11 +56,13 @@ class PrintTemplate(database.Model):  # type: ignore[name-defined]
     )
 
     __table_args__ = (
-        database.UniqueConstraint(
-            "company_code",
+        database.Index(
+            "uq_print_template_company_document_code",
+            database.func.coalesce(database.literal_column("company_code IS NOT NULL"), database.false()),
+            database.func.coalesce(database.literal_column("company_code"), ""),
             "document_type",
             "code",
-            name="uq_print_template_company_document_code",
+            unique=True,
         ),
     )
 
@@ -84,6 +87,7 @@ class PrintTemplateVersion(database.Model):  # type: ignore[name-defined]
 
     paper_size = database.Column(database.String(20), nullable=False)
     orientation = database.Column(database.String(20), nullable=False)
+    is_fixed_size = database.Column(database.Boolean, default=True, nullable=False)
     status = database.Column(database.String(20), nullable=False)
 
     changed_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))
@@ -126,6 +130,10 @@ class PublicDocumentValidation(database.Model):  # type: ignore[name-defined]
     """Modelo para la validación pública de documentos mediante QR."""
 
     __tablename__ = "public_document_validations"
+
+    # #2131: un documento tiene una sola fila de validación. Sin constraint, dos
+    # posteos concurrentes duplicaban la fila y el QR resolvía con .first().
+    __table_args__ = (database.UniqueConstraint("document_type", "document_id", name="uq_public_validation_document"),)
 
     id = database.Column(database.Integer, primary_key=True)
 

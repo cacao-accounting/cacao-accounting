@@ -26,6 +26,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
 from cacao_accounting.database import (
+    DocumentRelation,
     Item,
     ItemUOMConversion,
     PurchaseEconomicEvent,
@@ -94,10 +95,6 @@ class PurchaseReconciliationError(ValueError):
     """Error controlado del motor de conciliacion de compras."""
 
 
-# Alias de compatibilidad — no usar en codigo nuevo
-GRIRServiceError = PurchaseReconciliationError
-
-
 # ---------------------------------------------------------------------------
 # Dataclasses de resultado
 # ---------------------------------------------------------------------------
@@ -127,6 +124,7 @@ class PurchasePendingRow:
     pending_qty: Decimal
     pending_amount: Decimal
     status: str
+    transaction_currency: str | None
 
 
 @dataclass
@@ -214,9 +212,9 @@ def _required_base_qty(line: Any) -> Decimal:
 
 
 def _line_amount(line: Any) -> Decimal:
-    amount = _decimal_value(getattr(line, "amount", None))
-    if amount:
-        return amount
+    raw_amount = getattr(line, "amount", None)
+    if raw_amount is not None:
+        return _decimal_value(raw_amount)
     return _line_qty(line) * _decimal_value(getattr(line, "rate", None) or getattr(line, "valuation_rate", None))
 
 
@@ -227,52 +225,160 @@ def _line_rate(line: Any) -> Decimal:
     return _line_amount(line) / qty
 
 
-def _matched_qty_for_receipt_item(receipt_item_id: str) -> Decimal:
-    matched = database.session.execute(
-        select(func.coalesce(func.sum(PurchaseReconciliationItem.matched_qty), 0))
-        .filter_by(
-            purchase_receipt_item_id=receipt_item_id,
+def _pending_line_totals(lines: list[Any], *, order_mode: bool) -> tuple[Decimal, Decimal]:
+    """Suma cantidad e importe de las líneas fuente que siguen pendientes (#1425).
+
+    El promedio del grupo histórico completo (`_AggregatedLines.rate`) mezcla
+    líneas ya consumidas con líneas disponibles. El matching debe comparar la
+    factura contra las tarifas de las líneas que aún pueden asignarse.
+    """
+    pending_qty = Decimal("0")
+    pending_amount = Decimal("0")
+    for line in lines:
+        matched_qty = _matched_qty_for_order_item(line.id) if order_mode else _matched_qty_for_receipt_item(line.id)
+        available_qty = _line_qty(line) - matched_qty
+        if available_qty <= 0:
+            continue
+        pending_qty += available_qty
+        pending_amount += _line_rate(line) * available_qty
+    return pending_qty, pending_amount
+
+
+def _pending_line_rate(lines: list[Any], *, order_mode: bool) -> tuple[Decimal, Decimal, Decimal]:
+    """Devuelve cantidad, importe y tarifa de referencia de las líneas pendientes."""
+    pending_qty, pending_amount = _pending_line_totals(lines, order_mode=order_mode)
+    if pending_qty <= 0:
+        return pending_qty, pending_amount, Decimal("0")
+    return pending_qty, pending_amount, pending_amount / pending_qty
+
+
+def _apply_as_of_cutoff(query: Any, effective_date: Any, as_of_date: date | None) -> Any:
+    """Restringe la consulta a la evidencia efectiva hasta la fecha de corte."""
+    if as_of_date is None:
+        return query
+    return query.where(effective_date <= as_of_date)
+
+
+def _reconciliation_effective_date() -> Any:
+    """Fecha contable de una conciliacion de compras.
+
+    ``matched_date`` se persiste al conciliar. Las filas historicas que no lo
+    registraron usan como respaldo la fecha de la factura que origino el match.
+    """
+    return func.coalesce(PurchaseReconciliation.matched_date, PurchaseInvoice.posting_date)
+
+
+def _reconciled_sum_for_receipt_item(receipt_item_id: str, column: Any, as_of_date: date | None) -> Decimal:
+    """Suma evidencia de conciliacion aplicada hasta la fecha de corte."""
+    query = (
+        select(func.coalesce(func.sum(column), 0))
+        .join(
+            PurchaseReconciliation,
+            PurchaseReconciliation.id == PurchaseReconciliationItem.purchase_reconciliation_id,
         )
-        .where(PurchaseReconciliationItem.status != "cancelled")
-    ).scalar_one()
-    allocated = database.session.execute(
-        select(func.coalesce(func.sum(PurchaseInvoiceReceiptAllocation.qty_in_base_uom), 0)).where(
+        .join(
+            PurchaseInvoiceItem,
+            PurchaseInvoiceItem.id == PurchaseReconciliationItem.purchase_invoice_item_id,
+        )
+        .join(
+            PurchaseInvoice,
+            PurchaseInvoice.id == PurchaseInvoiceItem.purchase_invoice_id,
+        )
+        .where(
+            PurchaseReconciliationItem.purchase_receipt_item_id == receipt_item_id,
+            PurchaseReconciliationItem.status != "cancelled",
+        )
+    )
+    return _decimal_value(
+        database.session.execute(_apply_as_of_cutoff(query, _reconciliation_effective_date(), as_of_date)).scalar_one()
+    )
+
+
+def _allocated_sum_for_receipt_item(receipt_item_id: str, column: Any, as_of_date: date | None) -> Decimal:
+    """Suma asignaciones factura/recepcion efectivas hasta la fecha de corte."""
+    query = (
+        select(func.coalesce(func.sum(column), 0))
+        .join(
+            PurchaseInvoiceItem,
+            PurchaseInvoiceItem.id == PurchaseInvoiceReceiptAllocation.invoice_item_id,
+        )
+        .join(
+            PurchaseInvoice,
+            PurchaseInvoice.id == PurchaseInvoiceItem.purchase_invoice_id,
+        )
+        .where(
             PurchaseInvoiceReceiptAllocation.receipt_item_id == receipt_item_id,
             PurchaseInvoiceReceiptAllocation.status == "active",
         )
-    ).scalar_one()
-    returned = database.session.execute(
-        select(func.coalesce(func.sum(PurchaseReceiptReturnAllocation.qty_in_base_uom), 0)).where(
+    )
+    return _decimal_value(
+        database.session.execute(_apply_as_of_cutoff(query, PurchaseInvoice.posting_date, as_of_date)).scalar_one()
+    )
+
+
+def get_purchase_receipt_for_update(receipt_id: str) -> PurchaseReceipt | None:
+    """Relee una recepción bajo lock, refrescando entidades ya cargadas (#2283)."""
+    return database.session.execute(
+        select(PurchaseReceipt)
+        .where(PurchaseReceipt.id == receipt_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+
+
+def get_active_return_allocations_for_update(original_receipt_item_id: str) -> list[PurchaseReceiptReturnAllocation]:
+    """Devuelve bajo lock las devoluciones activas de una línea receptora (#2283)."""
+    return list(
+        database.session.execute(
+            select(PurchaseReceiptReturnAllocation)
+            .where(
+                PurchaseReceiptReturnAllocation.original_receipt_item_id == original_receipt_item_id,
+                PurchaseReceiptReturnAllocation.status == "active",
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalars()
+    )
+
+
+def _returned_sum_for_receipt_item(receipt_item_id: str, column: Any, as_of_date: date | None) -> Decimal:
+    """Suma devoluciones fisicas efectivas hasta la fecha de corte."""
+    query = (
+        select(func.coalesce(func.sum(column), 0))
+        .join(
+            PurchaseReceiptItem,
+            PurchaseReceiptItem.id == PurchaseReceiptReturnAllocation.return_receipt_item_id,
+        )
+        .join(
+            PurchaseReceipt,
+            PurchaseReceipt.id == PurchaseReceiptItem.purchase_receipt_id,
+        )
+        .where(
             PurchaseReceiptReturnAllocation.original_receipt_item_id == receipt_item_id,
             PurchaseReceiptReturnAllocation.status == "active",
         )
-    ).scalar_one()
-    matched_value = _decimal_value(allocated) if _decimal_value(allocated) > 0 else _decimal_value(matched)
-    return matched_value + _decimal_value(returned)
+    )
+    return _decimal_value(
+        database.session.execute(_apply_as_of_cutoff(query, PurchaseReceipt.posting_date, as_of_date)).scalar_one()
+    )
 
 
-def _matched_amount_for_receipt_item(receipt_item_id: str) -> Decimal:
-    matched = database.session.execute(
-        select(func.coalesce(func.sum(PurchaseReconciliationItem.matched_amount), 0))
-        .filter_by(
-            purchase_receipt_item_id=receipt_item_id,
-        )
-        .where(PurchaseReconciliationItem.status != "cancelled")
-    ).scalar_one()
-    allocated = database.session.execute(
-        select(func.coalesce(func.sum(PurchaseInvoiceReceiptAllocation.receipt_amount), 0)).where(
-            PurchaseInvoiceReceiptAllocation.receipt_item_id == receipt_item_id,
-            PurchaseInvoiceReceiptAllocation.status == "active",
-        )
-    ).scalar_one()
-    returned = database.session.execute(
-        select(func.coalesce(func.sum(PurchaseReceiptReturnAllocation.amount), 0)).where(
-            PurchaseReceiptReturnAllocation.original_receipt_item_id == receipt_item_id,
-            PurchaseReceiptReturnAllocation.status == "active",
-        )
-    ).scalar_one()
-    matched_value = _decimal_value(allocated) if _decimal_value(allocated) > 0 else _decimal_value(matched)
-    return matched_value + _decimal_value(returned)
+def _matched_qty_for_receipt_item(receipt_item_id: str, as_of_date: date | None = None) -> Decimal:
+    """Cantidad aplicada a una linea de recepcion, opcionalmente a una fecha."""
+    matched = _reconciled_sum_for_receipt_item(receipt_item_id, PurchaseReconciliationItem.matched_qty, as_of_date)
+    allocated = _allocated_sum_for_receipt_item(receipt_item_id, PurchaseInvoiceReceiptAllocation.qty_in_base_uom, as_of_date)
+    returned = _returned_sum_for_receipt_item(receipt_item_id, PurchaseReceiptReturnAllocation.qty_in_base_uom, as_of_date)
+    matched_value = allocated if allocated > 0 else matched
+    return matched_value + returned
+
+
+def _matched_amount_for_receipt_item(receipt_item_id: str, as_of_date: date | None = None) -> Decimal:
+    """Devuelve el importe aplicado a una linea de recepcion, opcionalmente a una fecha."""
+    matched = _reconciled_sum_for_receipt_item(receipt_item_id, PurchaseReconciliationItem.matched_amount, as_of_date)
+    allocated = _allocated_sum_for_receipt_item(receipt_item_id, PurchaseInvoiceReceiptAllocation.receipt_amount, as_of_date)
+    returned = _returned_sum_for_receipt_item(receipt_item_id, PurchaseReceiptReturnAllocation.amount, as_of_date)
+    matched_value = allocated if allocated > 0 else matched
+    return matched_value + returned
 
 
 def _item_qty_in_base_uom(item: Any) -> Decimal:
@@ -282,13 +388,14 @@ def _item_qty_in_base_uom(item: Any) -> Decimal:
 
 def _allocated_invoice_qty(invoice_item_id: str) -> Decimal:
     """Return the active quantity already allocated from an invoice line."""
-    value = database.session.execute(
-        select(func.coalesce(func.sum(PurchaseInvoiceReceiptAllocation.qty_in_base_uom), 0)).where(
-            PurchaseInvoiceReceiptAllocation.invoice_item_id == invoice_item_id,
-            PurchaseInvoiceReceiptAllocation.status == "active",
-        )
-    ).scalar_one()
-    return _decimal_value(value)
+    consulta = select(PurchaseInvoiceReceiptAllocation.qty_in_base_uom).where(
+        PurchaseInvoiceReceiptAllocation.invoice_item_id == invoice_item_id,
+        PurchaseInvoiceReceiptAllocation.status == "active",
+    )
+    if database.engine.dialect.name != "sqlite":
+        consulta = consulta.with_for_update()
+    cantidades = database.session.execute(consulta).scalars().all()
+    return sum((_decimal_value(cantidad) for cantidad in cantidades), Decimal("0"))
 
 
 def _allocated_receipt_qty(receipt_item_id: str) -> Decimal:
@@ -382,6 +489,41 @@ def _build_invoice_receipt_allocation(
     )
 
 
+def _active_receipt_item_for_invoice_line(
+    receipt: PurchaseReceipt,
+    invoice_item: PurchaseInvoiceItem,
+    receipt_items: list[PurchaseReceiptItem],
+) -> PurchaseReceiptItem | None:
+    """Resuelve la línea de recepción vinculada a la línea de factura (#1426).
+
+    La captura de la factura guarda ``source_item_id`` en ``DocumentRelation``.
+    Cuando la recepción repite un artículo esa relación es la única identidad
+    inequívoca; elegir por ``item_code`` podría consumir otra línea (con distinto
+    costo, bodega o lote) de la que el usuario vinculó.
+    """
+    by_id = {item.id: item for item in receipt_items}
+    linked_ids = {
+        str(source_item_id)
+        for source_item_id in database.session.execute(
+            select(DocumentRelation.source_item_id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.source_id == receipt.id,
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_id == invoice_item.purchase_invoice_id,
+                DocumentRelation.target_item_id == invoice_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+        if source_item_id
+    }
+    if len(linked_ids) != 1:
+        return None
+    linked = by_id.get(linked_ids.pop())
+    if linked is None or linked.item_code != invoice_item.item_code:
+        return None
+    return linked
+
+
 def _allocate_invoice_lines(
     receipt: PurchaseReceipt,
     invoice: PurchaseInvoice,
@@ -389,11 +531,13 @@ def _allocate_invoice_lines(
 ) -> list[PurchaseInvoiceReceiptAllocation]:
     """Allocate every pending invoice line against the remaining receipt quantities."""
     allocations: list[PurchaseInvoiceReceiptAllocation] = []
-    for invoice_item in _invoice_items(invoice.id):
+    for invoice_item in _lock_invoice_items(invoice.id):
         remaining_invoice_qty = _item_qty_in_base_uom(invoice_item) - _allocated_invoice_qty(invoice_item.id)
         if remaining_invoice_qty <= 0:
             continue
-        for receipt_item in receipt_items:
+        linked_item = _active_receipt_item_for_invoice_line(receipt, invoice_item, receipt_items)
+        candidates = [linked_item] if linked_item is not None else receipt_items
+        for receipt_item in candidates:
             if remaining_invoice_qty <= 0:
                 break
             if receipt_item.item_code != invoice_item.item_code:
@@ -427,9 +571,35 @@ def allocate_purchase_invoice_receipt_lines(
     allocations: list[PurchaseInvoiceReceiptAllocation] = []
     for invoice in invoices:
         _assert_same_transaction_currency(invoice, receipt)
+        from cacao_accounting.document_flow.service import lock_document_flow_document
+
+        lock_document_flow_document("purchase_invoice", invoice.id)
         allocations.extend(_allocate_invoice_lines(receipt, invoice, receipt_items))
     database.session.flush()
     return allocations
+
+
+def _return_original_item_from_relation(
+    return_item: PurchaseReceiptItem,
+    original: PurchaseReceipt,
+) -> PurchaseReceiptItem | None:
+    """Resuelve la línea original exacta mediante la relación de la devolución."""
+    relation = database.session.execute(
+        select(DocumentRelation).where(
+            DocumentRelation.source_type == "purchase_receipt",
+            DocumentRelation.source_id == original.id,
+            DocumentRelation.target_type == "purchase_receipt",
+            DocumentRelation.target_id == return_item.purchase_receipt_id,
+            DocumentRelation.target_item_id == return_item.id,
+            DocumentRelation.status == "active",
+        )
+    ).scalar_one_or_none()
+    if relation is None or not relation.source_item_id:
+        return None
+    source_item = database.session.get(PurchaseReceiptItem, relation.source_item_id)
+    if source_item is None or source_item.purchase_receipt_id != original.id:
+        return None
+    return source_item
 
 
 def create_purchase_receipt_return_allocations(receipt_id: str) -> list[PurchaseReceiptReturnAllocation]:
@@ -439,7 +609,7 @@ def create_purchase_receipt_return_allocations(receipt_id: str) -> list[Purchase
         return []
     if not returned_receipt.reversal_of:
         raise PurchaseReconciliationError(_("La devolución requiere una recepción original."))
-    original = database.session.get(PurchaseReceipt, returned_receipt.reversal_of, with_for_update=True)
+    original = get_purchase_receipt_for_update(returned_receipt.reversal_of)
     if original is None or original.docstatus != 1:
         raise PurchaseReconciliationError(_("La recepción original debe estar aprobada."))
     if original.company != returned_receipt.company or original.supplier_id != returned_receipt.supplier_id:
@@ -449,20 +619,23 @@ def create_purchase_receipt_return_allocations(receipt_id: str) -> list[Purchase
         original_items[item.item_code].append(item)
     allocations: list[PurchaseReceiptReturnAllocation] = []
     for return_item in _receipt_items(returned_receipt.id):
-        original_candidates = original_items.get(return_item.item_code, [])
-        if len(original_candidates) != 1:
-            raise PurchaseReconciliationError(
-                _("La línea de devolución no corresponde de forma unívoca a la recepción original.")
-            )
-        original_item = original_candidates[0]
+        original_item = _return_original_item_from_relation(return_item, original)
+        if original_item is None:
+            original_candidates = original_items.get(return_item.item_code, [])
+            if len(original_candidates) != 1:
+                raise PurchaseReconciliationError(
+                    _("La línea de devolución no corresponde de forma unívoca a la recepción original.")
+                )
+            original_item = original_candidates[0]
         qty = _decimal_value(return_item.qty)
         qty_in_base_uom = _item_qty_in_base_uom(return_item)
-        already_returned = database.session.execute(
-            select(func.coalesce(func.sum(PurchaseReceiptReturnAllocation.qty_in_base_uom), 0)).where(
-                PurchaseReceiptReturnAllocation.original_receipt_item_id == original_item.id,
-                PurchaseReceiptReturnAllocation.status == "active",
-            )
-        ).scalar_one()
+        already_returned = sum(
+            (
+                allocation.qty_in_base_uom or Decimal("0")
+                for allocation in get_active_return_allocations_for_update(original_item.id)
+            ),
+            Decimal("0"),
+        )
         if qty_in_base_uom + _decimal_value(already_returned) > _item_qty_in_base_uom(original_item):
             raise PurchaseReconciliationError(_("La devolución excede la cantidad recibida original."))
         receipt_fx = _decimal_value(returned_receipt.exchange_rate) or Decimal("1")
@@ -510,13 +683,33 @@ def _load_credit_note_and_source(
     return note, source
 
 
-def _physical_return_items_by_code(note: PurchaseInvoice) -> dict[str, list[Any]]:
-    """Index the physical return lines, requiring a posted return when applicable."""
-    return_receipt = database.session.get(PurchaseReceipt, note.purchase_receipt_id) if note.purchase_receipt_id else None
-    if note.credit_note_type != "physical_return":
-        return {}
+def ensure_physical_return_is_approved(note: PurchaseInvoice) -> PurchaseReceipt | None:
+    """Lock and validate the return receipt referenced by a physical credit note.
+
+    La cancelación de la devolución actualiza su estado bajo el lock de fila.
+    Esta lectura bloqueante debe ejecutarse antes de cualquier validación
+    genérica del enlace documental para que el POST de la nota no confirme
+    contra una devolución que dejó de estar aprobada entre la validación y el
+    commit (#2355/#2421).
+    """
+    if note.credit_note_type != "physical_return" or not note.purchase_receipt_id:
+        return None
+    return_receipt = database.session.get(
+        PurchaseReceipt,
+        note.purchase_receipt_id,
+        with_for_update=True,
+        populate_existing=True,
+    )
     if return_receipt is None or not return_receipt.is_return or return_receipt.docstatus != 1:
         raise PurchaseReconciliationError(_("La nota física requiere una devolución de recepción aprobada."))
+    return return_receipt
+
+
+def _physical_return_items_by_code(note: PurchaseInvoice) -> dict[str, list[Any]]:
+    """Index the physical return lines, requiring a posted return when applicable."""
+    return_receipt = ensure_physical_return_is_approved(note)
+    if return_receipt is None:
+        return {}
     return _index_items_by_code(_receipt_items(return_receipt.id))
 
 
@@ -530,8 +723,52 @@ def _existing_credit_note_allocation(note_item: PurchaseInvoiceItem) -> Purchase
     ).scalar_one_or_none()
 
 
-def _single_source_item(note_item: PurchaseInvoiceItem, source_by_code: dict[str, list[Any]]) -> PurchaseInvoiceItem:
-    """Resolve the unique source invoice line matching a credit note line."""
+def _linked_source_item(
+    note_item: PurchaseInvoiceItem,
+    source_id: str,
+    target_type: str,
+    source_by_code: dict[str, list[Any]],
+) -> PurchaseInvoiceItem | None:
+    """Resuelve la línea origen exacta desde la relación documental activa.
+
+    La captura de la nota guarda ``source_item_id`` en ``DocumentRelation``;
+    cuando la factura repite el código de artículo esa relación es la única
+    identidad inequívoca (#1424).
+    """
+    source_item_ids = {
+        str(source_item_id)
+        for source_item_id in database.session.execute(
+            select(DocumentRelation.source_item_id).where(
+                DocumentRelation.source_type == "purchase_invoice",
+                DocumentRelation.source_id == source_id,
+                DocumentRelation.target_type == target_type,
+                DocumentRelation.target_id == note_item.purchase_invoice_id,
+                DocumentRelation.target_item_id == note_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+        if source_item_id
+    }
+    if len(source_item_ids) != 1:
+        return None
+    linked = database.session.get(PurchaseInvoiceItem, source_item_ids.pop())
+    if linked is None or linked.purchase_invoice_id != source_id:
+        return None
+    if not any(candidate.id == linked.id for candidate in source_by_code.get(linked.item_code, [])):
+        return None
+    return linked
+
+
+def _single_source_item(
+    note_item: PurchaseInvoiceItem,
+    source_by_code: dict[str, list[Any]],
+    source_id: str | None = None,
+    target_type: str = "purchase_credit_note",
+) -> PurchaseInvoiceItem:
+    """Resuelve la línea origen, priorizando la relación documental (#1424)."""
+    linked = _linked_source_item(note_item, source_id, target_type, source_by_code) if source_id else None
+    if linked is not None:
+        return linked
     candidates = source_by_code.get(note_item.item_code, [])
     if len(candidates) != 1:
         raise PurchaseReconciliationError(_("La línea de la nota debe corresponder a una única línea de la factura origen."))
@@ -593,8 +830,26 @@ def _validate_physical_return_binding(
             PurchaseInvoiceReceiptAllocation.status == "active",
         )
     ).scalar_one()
-    if amount > _decimal_value(return_invoice_amount):
-        raise PurchaseReconciliationError(_("La nota física excede el importe facturado de la devolución."))
+    source_qty = _item_qty_in_base_uom(source_item)
+    if source_qty <= 0:
+        raise PurchaseReconciliationError(_("La línea de factura origen no tiene cantidad válida."))
+    max_credit_amount = _decimal_value(return_invoice_amount) * _item_qty_in_base_uom(note_item) / source_qty
+    if amount > max_credit_amount:
+        raise PurchaseReconciliationError(_("La nota física excede el importe correspondiente a la devolución."))
+    previous_qty = database.session.execute(
+        select(func.coalesce(func.sum(PurchaseInvoiceItem.qty_in_base_uom), 0))
+        .join(
+            PurchaseCreditNoteAllocation,
+            PurchaseCreditNoteAllocation.credit_note_item_id == PurchaseInvoiceItem.id,
+        )
+        .where(
+            PurchaseCreditNoteAllocation.return_receipt_item_id == return_item.id,
+            PurchaseCreditNoteAllocation.status == "active",
+            PurchaseCreditNoteAllocation.allocation_type == "physical_return",
+        )
+    ).scalar_one()
+    if _decimal_value(previous_qty) + _item_qty_in_base_uom(note_item) > _item_qty_in_base_uom(return_item):
+        raise PurchaseReconciliationError(_("La nota física excede la cantidad acumulada de la devolución."))
 
 
 def _build_credit_note_allocation(
@@ -643,7 +898,7 @@ def create_purchase_credit_note_allocations(credit_note_id: str) -> list[Purchas
         if existing is not None:
             allocations.append(existing)
             continue
-        source_item = _single_source_item(note_item, source_by_code)
+        source_item = _single_source_item(note_item, source_by_code, source.id, note.document_type)
         amount = _line_amount(note_item)
         _validate_credit_note_line_capacity(source_item, amount)
         return_item = None
@@ -707,6 +962,31 @@ def cancel_purchase_settlement_allocations(*, receipt_id: str | None = None, inv
         database.session.flush()
 
 
+def cancel_purchase_credit_note_allocations(credit_note_id: str) -> None:
+    """Cancel only line allocations owned by the cancelled credit note."""
+    note_item_ids = [item.id for item in _invoice_items(credit_note_id)]
+    if not note_item_ids:
+        return
+    allocations = (
+        database.session.execute(
+            select(PurchaseCreditNoteAllocation).where(
+                PurchaseCreditNoteAllocation.credit_note_item_id.in_(note_item_ids),
+                PurchaseCreditNoteAllocation.status == "active",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not allocations:
+        return
+    from cacao_accounting.internal_control_service import flow_evidence_transition
+
+    with flow_evidence_transition(*allocations):
+        for allocation in allocations:
+            allocation.status = "cancelled"
+        database.session.flush()
+
+
 def _matched_qty_for_order_item(order_item_id: str) -> Decimal:
     matched = database.session.execute(
         select(func.coalesce(func.sum(PurchaseReconciliationItem.matched_qty), 0))
@@ -737,6 +1017,19 @@ def _lock_receipt_items(receipt_id: str) -> list[PurchaseReceiptItem]:
     )
 
 
+def _lock_invoice_items(invoice_id: str) -> list[PurchaseInvoiceItem]:
+    """Carga y bloquea líneas de factura durante la asignación (#1689)."""
+    return list(
+        database.session.execute(
+            select(PurchaseInvoiceItem)
+            .where(PurchaseInvoiceItem.purchase_invoice_id == invoice_id, PurchaseInvoiceItem.is_superseded.is_(False))
+            .with_for_update()
+        )
+        .scalars()
+        .all()
+    )
+
+
 def _invoice_items(invoice_id: str) -> list[PurchaseInvoiceItem]:
     return list(
         database.session.execute(select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice_id, is_superseded=False))
@@ -754,8 +1047,12 @@ def _normalized_line_uom(line: Any) -> str | None:
         or database.session.execute(select(Item).filter_by(code=item_code)).scalar_one_or_none()
     )
     base_uom = getattr(item, "default_uom", None) if item else None
-    if not base_uom or not uom or uom == base_uom:
+    if not base_uom:
         return uom
+    if not uom:
+        return base_uom
+    if uom == base_uom:
+        return base_uom
     conversion = database.session.execute(
         select(ItemUOMConversion.id).where(
             ItemUOMConversion.item_code == item_code,
@@ -795,13 +1092,6 @@ def _compatible_group(groups: dict, line: Any) -> Any | None:
     return None
 
 
-def _group_lines_by_item_and_uom(lines: list[Any]) -> dict[tuple[str, str | None, str | None], list[Any]]:
-    grouped: dict[tuple[str, str | None, str | None], list[Any]] = defaultdict(list)
-    for line in lines:
-        grouped[_line_key(line)].append(line)
-    return grouped
-
-
 def _aggregate_lines_by_item_and_uom(
     lines: list[Any],
 ) -> dict[tuple[str, str | None, str | None], _AggregatedLines]:
@@ -820,34 +1110,6 @@ def _apply_config_snapshot(reconciliation: PurchaseReconciliation, config: Match
     reconciliation.price_tolerance_value = config.price_tolerance_value
     reconciliation.qty_tolerance_type = config.qty_tolerance_type
     reconciliation.qty_tolerance_value = config.qty_tolerance_value
-
-
-def _find_receipt_item_for_invoice_line(
-    receipt_items: list[PurchaseReceiptItem],
-    invoice_item: PurchaseInvoiceItem,
-) -> PurchaseReceiptItem:
-    candidates = [
-        ri
-        for ri in receipt_items
-        if _line_key(ri)[:2] == _line_key(invoice_item)[:2]
-        and (invoice_item.warehouse is None or ri.warehouse == invoice_item.warehouse)
-    ]
-    if not candidates:
-        raise PurchaseReconciliationError(RECEIPT_LINE_NOT_FOUND_ERROR)
-    if len(candidates) > 1 and invoice_item.warehouse is None:
-        raise PurchaseReconciliationError(_("La línea de factura requiere almacén para conciliar sin ambigüedad."))
-    return candidates[0]
-
-
-def _find_order_item_for_invoice_line(order_items: list[Any], invoice_item: PurchaseInvoiceItem) -> Any:
-    candidates = [order_item for order_item in order_items if _line_key(order_item)[:2] == _line_key(invoice_item)[:2]]
-    if not candidates:
-        raise PurchaseReconciliationError(
-            _("No existe línea de OC compatible para el ítem %(item_code)s.") % {"item_code": invoice_item.item_code}
-        )
-    if len(candidates) > 1:
-        raise PurchaseReconciliationError(_("La línea de factura requiere una OC sin líneas duplicadas ambiguas."))
-    return candidates[0]
 
 
 def _available_line_slices(
@@ -1099,10 +1361,11 @@ def _find_reconciliation_by_idempotency_key(idempotency_key: str) -> PurchaseRec
     Permite que peticiones de retry, network retry o job replay retornen el
     resultado anterior sin crear un posting duplicado.
     """
+    # La clave es única incluso para conciliaciones canceladas. Incluir la
+    # fila cancelada permite responder un conflicto de negocio en lugar de
+    # dejar que la restricción única produzca un IntegrityError sin traducir.
     return database.session.execute(
-        select(PurchaseReconciliation)
-        .filter_by(idempotency_key=idempotency_key)
-        .where(PurchaseReconciliation.status != "cancelled")
+        select(PurchaseReconciliation).filter_by(idempotency_key=idempotency_key)
     ).scalar_one_or_none()
 
 
@@ -1162,19 +1425,21 @@ def reconcile_purchase_invoice(
     reenviar la misma peticion con la misma clave y obtener el mismo resultado
     sin crear un posting duplicado.
     """
-    # Replay por idempotency key: si la peticion es un retry, devolvemos el
-    # resultado previo sin tocar la base de datos transaccional.
-    if idempotency_key is not None:
-        existing = _find_reconciliation_by_idempotency_key(idempotency_key)
-        if existing is not None:
-            return _result_from_existing_reconciliation(existing)
-
-    # Lock the economic document before checking for an existing reconciliation.
-    # Without this ordering two workers can both observe no row and create a
-    # duplicate reconciliation for the same invoice.
+    # Lock the economic document before resolving the replay. En PostgreSQL el
+    # segundo retry espera el lock y luego observa la conciliación ya creada,
+    # devolviendo el mismo resultado en vez de un conflicto (#1076).
     invoice = database.session.get(PurchaseInvoice, purchase_invoice_id, with_for_update=True)
     if not invoice:
         raise PurchaseReconciliationError(_("La factura de compra no existe."))
+
+    if idempotency_key is not None:
+        existing = _find_reconciliation_by_idempotency_key(idempotency_key)
+        if existing is not None:
+            if existing.status == "cancelled":
+                raise PurchaseReconciliationError(_("La clave de idempotencia pertenece a una conciliación cancelada."))
+            if str(existing.purchase_invoice_id or "") != str(purchase_invoice_id):
+                raise PurchaseReconciliationError(_("La clave de idempotencia ya pertenece a otra factura de compra."))
+            return _result_from_existing_reconciliation(existing)
 
     duplicate = database.session.execute(
         select(PurchaseReconciliation.id)
@@ -1208,7 +1473,7 @@ def _calculate_three_way_totals(
 ) -> _MatchingTotals:
     """Calculate quantity, amount and tolerance totals for a 3-way match."""
     totals = _MatchingTotals(
-        total_qty=sum((aggregate.qty for aggregate in invoice_groups.values()), Decimal("0")),
+        total_qty=Decimal("0"),
         total_amount=Decimal("0"),
         total_price_difference=Decimal("0"),
         total_amount_difference=Decimal("0"),
@@ -1222,14 +1487,11 @@ def _calculate_three_way_totals(
             raise PurchaseReconciliationError(RECEIPT_LINE_NOT_FOUND_ERROR)
         if invoice_group.qty <= 0:
             raise PurchaseReconciliationError(_("La cantidad facturada debe ser positiva."))
-        pending_qty = sum(
-            (_line_qty(line) - _matched_qty_for_receipt_item(line.id) for line in receipt_group.lines),
-            Decimal("0"),
-        )
-        reference_qty = min(receipt_group.qty, pending_qty)
-        reference_amount = reference_qty * receipt_group.rate
-        matched_amount = min(invoice_group.qty, reference_qty) * receipt_group.rate
-        price_difference = invoice_group.rate - receipt_group.rate
+        pending_qty, _pending_amount, pending_rate = _pending_line_rate(receipt_group.lines, order_mode=False)
+        reference_qty = min(invoice_group.qty, pending_qty)
+        reference_amount = reference_qty * pending_rate
+        matched_amount = min(invoice_group.qty, reference_qty) * pending_rate
+        price_difference = invoice_group.rate - pending_rate
         amount_difference = invoice_group.amount - reference_amount
         line_price_difference = price_difference * min(invoice_group.qty, reference_qty)
         tolerance_failed = reference_qty > 0 and not _within_tolerance(
@@ -1239,7 +1501,7 @@ def _calculate_three_way_totals(
             config.price_tolerance_value,
         )
         totals = _MatchingTotals(
-            total_qty=totals.total_qty,
+            total_qty=totals.total_qty + min(invoice_group.qty, reference_qty),
             total_amount=totals.total_amount + matched_amount,
             total_price_difference=totals.total_price_difference + line_price_difference,
             total_amount_difference=totals.total_amount_difference + amount_difference,
@@ -1358,7 +1620,7 @@ def _require_compatible_group(order_groups: dict[Any, Any], invoice_line: Any, k
 def _two_way_totals(invoice_groups: dict[Any, Any], order_groups: dict[Any, Any], config: MatchingConfig) -> _TwoWayTotals:
     """Accumulate the 2-way matched, variance and tolerance figures."""
     totals = _TwoWayTotals(
-        total_qty=sum((aggregate.qty for aggregate in invoice_groups.values()), Decimal("0")),
+        total_qty=Decimal("0"),
         total_amount=Decimal("0"),
         total_price_difference=Decimal("0"),
         total_amount_difference=Decimal("0"),
@@ -1370,14 +1632,11 @@ def _two_way_totals(invoice_groups: dict[Any, Any], order_groups: dict[Any, Any]
         order_group = _require_compatible_group(order_groups, invoice_group.lines[0], key)
         if invoice_group.qty <= 0:
             raise PurchaseReconciliationError(_("La cantidad facturada debe ser positiva."))
-        pending_qty = sum(
-            (_line_qty(line) - _matched_qty_for_order_item(line.id) for line in order_group.lines),
-            Decimal("0"),
-        )
-        reference_qty = min(order_group.qty, pending_qty)
-        reference_amount = reference_qty * order_group.rate
-        matched_amount = min(invoice_group.qty, reference_qty) * order_group.rate
-        line_price_difference = (invoice_group.rate - order_group.rate) * min(invoice_group.qty, reference_qty)
+        pending_qty, _pending_amount, pending_rate = _pending_line_rate(order_group.lines, order_mode=True)
+        reference_qty = min(invoice_group.qty, pending_qty)
+        reference_amount = reference_qty * pending_rate
+        matched_amount = min(invoice_group.qty, reference_qty) * pending_rate
+        line_price_difference = (invoice_group.rate - pending_rate) * min(invoice_group.qty, reference_qty)
         if reference_qty > 0 and not _within_tolerance(
             line_price_difference,
             reference_amount,
@@ -1386,6 +1645,7 @@ def _two_way_totals(invoice_groups: dict[Any, Any], order_groups: dict[Any, Any]
         ):
             totals.price_tolerance_failed = True
 
+        totals.total_qty += min(invoice_group.qty, reference_qty)
         totals.total_amount += matched_amount
         totals.total_price_difference += line_price_difference
         totals.total_amount_difference += invoice_group.amount - reference_amount
@@ -1635,6 +1895,10 @@ def _finalize_reconciliation(
     reconciliation.status = _derive_reconciliation_status(matching_result, total_invoiced_qty, total_reference_qty)
     event_type = EventType.MATCH_FAILED if matching_result == MatchingResult.MATCH_FAILED else EventType.MATCH_COMPLETED
     reconciliation.matched_amount = total_amount
+    # Sin conciliacion aceptada no se persisten asignaciones a lineas fuente:
+    # publicar la cantidad teorica haria que el encabezado no reconciliara con
+    # el detalle almacenado (ni con el replay de idempotencia).
+    matched_qty = total_qty if matching_result != MatchingResult.MATCH_FAILED else Decimal("0")
 
     emit_economic_event(
         event_type=event_type,
@@ -1645,7 +1909,7 @@ def _finalize_reconciliation(
             "purchase_invoice_id": invoice.id,
             "purchase_receipt_id": receipt_id,
             "purchase_order_id": reconciliation.purchase_order_id,
-            "matched_qty": str(total_qty),
+            "matched_qty": str(matched_qty),
             "matched_amount": str(total_amount),
             "price_difference": str(total_price_difference),
             "amount_difference": str(total_amount_difference),
@@ -1660,7 +1924,7 @@ def _finalize_reconciliation(
 
     return PurchaseReconciliationResult(
         reconciliation_id=reconciliation.id,
-        matched_qty=total_qty,
+        matched_qty=matched_qty,
         matched_amount=total_amount,
         price_difference=total_price_difference,
         status=str(reconciliation.status),
@@ -1733,8 +1997,10 @@ def get_purchase_reconciliation_pending(company: str, as_of_date: date | None = 
     for receipt, item in database.session.execute(query).all():
         item_qty = _line_qty(item)
         item_amount = _line_amount(item)
-        pending_qty = max(Decimal("0"), item_qty - _matched_qty_for_receipt_item(item.id))
-        pending_amount = max(Decimal("0"), item_amount - _matched_amount_for_receipt_item(item.id))
+        matched_qty = _matched_qty_for_receipt_item(item.id, as_of_date)
+        matched_amount = _matched_amount_for_receipt_item(item.id, as_of_date)
+        pending_qty = max(Decimal("0"), item_qty - matched_qty)
+        pending_amount = max(Decimal("0"), item_amount - matched_amount)
         if pending_qty <= 0 and pending_amount <= 0:
             continue
         rows.append(
@@ -1747,6 +2013,7 @@ def get_purchase_reconciliation_pending(company: str, as_of_date: date | None = 
                 pending_qty=pending_qty,
                 pending_amount=pending_amount,
                 status="partial" if pending_qty < item_qty else "open",
+                transaction_currency=receipt.transaction_currency,
             )
         )
     return rows
@@ -1764,6 +2031,29 @@ def get_purchase_reconciliation_panel_groups(company: str) -> list[PurchaseRecon
         .scalars()
         .all()
     )
+    from cacao_accounting.database import PurchaseOrder
+
+    currencies_by_document: dict[str, str | None] = {}
+    for model, foreign_key in (
+        (PurchaseInvoice, "purchase_invoice_id"),
+        (PurchaseReceipt, "purchase_receipt_id"),
+        (PurchaseOrder, "purchase_order_id"),
+    ):
+        document_ids = {getattr(reconciliation, foreign_key) for reconciliation in reconciliations}
+        document_ids.discard(None)
+        if document_ids:
+            currencies_by_document.update(
+                dict(
+                    database.session.execute(
+                        select(model.id, model.transaction_currency).where(model.id.in_(document_ids))
+                    ).all()
+                )
+            )
+    for reconciliation in reconciliations:
+        document_id = (
+            reconciliation.purchase_invoice_id or reconciliation.purchase_receipt_id or reconciliation.purchase_order_id
+        )
+        reconciliation.display_currency = currencies_by_document.get(document_id)
     status_rank: dict[str, int] = {
         "disputed": 0,
         "partial": 1,
@@ -1914,7 +2204,7 @@ def reconstruct_reconciliation_state(company: str, document_id: str) -> Reconcil
     events_list: list[dict[str, Any]] = [
         {
             "id": ev.id,
-            "event_type": ev.event_type,
+            "event_type": ev.event_type.value if isinstance(ev.event_type, EventType) else str(ev.event_type),
             "document_type": ev.document_type,
             "document_id": ev.document_id,
             "payload": _json.loads(ev.payload) if ev.payload else {},
@@ -1924,20 +2214,22 @@ def reconstruct_reconciliation_state(company: str, document_id: str) -> Reconcil
         for ev in deduplicated
     ]
 
-    # Derive current status by replaying events in order
+    # Derive current status by replaying events in order. Los eventos se
+    # persisten como texto; normalizar el valor evita que el replay dependa de
+    # comparar el enum con la cadena almacenada (#1363).
     derived_status = "unknown"
     for event_row in events_list:
         match event_row["event_type"]:
-            case EventType.MATCH_COMPLETED:
+            case "MATCH_COMPLETED":
                 payload = event_row.get("payload", {})
                 derived_status = payload.get("matching_result", "reconciled")
                 if derived_status == MatchingResult.MATCH_OK.value:
                     derived_status = "reconciled"
                 elif derived_status == MatchingResult.MATCH_PARTIAL.value:
                     derived_status = "partial"
-            case EventType.MATCH_FAILED:
+            case "MATCH_FAILED":
                 derived_status = "disputed"
-            case EventType.MATCH_CANCELLED | "GOODS_RECEIVED_CANCELLED":
+            case "MATCH_CANCELLED" | "GOODS_RECEIVED_CANCELLED":
                 derived_status = "cancelled"
 
     return ReconciliationStateSnapshot(
@@ -1974,26 +2266,36 @@ def get_purchase_order_status_report(company: str) -> list[dict[str, Any]]:
     report_rows = []
     for order in orders:
         order_items = cast(list[Any], order.items)
-        ordered_qty = sum((_decimal_value(item.qty) for item in order_items), Decimal("0"))
-        received_qty = sum((_decimal_value(item.received_qty) for item in order_items), Decimal("0"))
-        billed_qty = sum((_decimal_value(item.billed_qty) for item in order_items), Decimal("0"))
+        ordered_values = [
+            _decimal_value(item.qty_in_base_uom if item.qty_in_base_uom is not None else item.qty) for item in order_items
+        ]
+        received_values = [_decimal_value(item.received_qty) for item in order_items]
+        billed_values = [_decimal_value(item.billed_qty) for item in order_items]
+        ordered_qty = sum(ordered_values, Decimal("0"))
+        received_qty = sum(received_values, Decimal("0"))
+        billed_qty = sum(billed_values, Decimal("0"))
+        positive_order = [
+            (ordered, received, billed)
+            for ordered, received, billed in zip(ordered_values, received_values, billed_values)
+            if ordered > 0
+        ]
 
-        # Receipt Status
-        if ordered_qty <= 0:
+        # Receipt Status: cada línea se evalúa por separado en UOM base.
+        if not positive_order:
             receipt_status = "Pendiente"
-        elif received_qty >= ordered_qty:
+        elif all(received >= ordered for ordered, received, _billed in positive_order):
             receipt_status = "Completado"
-        elif received_qty > 0:
+        elif any(received > 0 for _ordered, received, _billed in positive_order):
             receipt_status = "Parcial"
         else:
             receipt_status = "Pendiente"
 
         # Billing Status
-        if ordered_qty <= 0:
+        if not positive_order:
             billing_status = "Pendiente"
-        elif billed_qty >= ordered_qty:
+        elif all(billed >= ordered for ordered, _received, billed in positive_order):
             billing_status = "Completado"
-        elif billed_qty > 0:
+        elif any(billed > 0 for _ordered, _received, billed in positive_order):
             billing_status = "Parcial"
         else:
             billing_status = "Pendiente"
@@ -2006,6 +2308,7 @@ def get_purchase_order_status_report(company: str) -> list[dict[str, Any]]:
                 "supplier_id": order.supplier_id,
                 "supplier_name": order.supplier_name or "",
                 "grand_total": order.grand_total or Decimal("0"),
+                "transaction_currency": order.transaction_currency,
                 "ordered_qty": ordered_qty,
                 "received_qty": received_qty,
                 "billed_qty": billed_qty,
@@ -2064,6 +2367,7 @@ def get_unlinked_purchase_invoices(company: str) -> list[dict[str, Any]]:
                 "supplier_id": inv.supplier_id,
                 "supplier_name": _resolve_supplier_name(inv.supplier_id, inv.supplier_name),
                 "grand_total": inv.grand_total or Decimal("0"),
+                "transaction_currency": inv.transaction_currency,
                 "purchase_order_id": inv.purchase_order_id,
                 "purchase_order_no": _resolve_po_number(inv.purchase_order_id),
             }
@@ -2114,6 +2418,7 @@ def get_unlinked_purchase_receipts_summary(company: str) -> list[dict[str, Any]]
                 "purchase_order_no": _resolve_po_number(receipt.purchase_order_id),
                 "pending_qty": totals["pending_qty"],
                 "pending_amount": totals["pending_amount"],
+                "transaction_currency": receipt.transaction_currency,
             }
         )
 

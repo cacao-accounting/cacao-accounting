@@ -15,6 +15,7 @@ from typing import Any
 from collections.abc import Iterator
 
 from flask_login import current_user
+from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.database import ApprovalAction, ApprovalRequest, AuditTrail, User, database
 from cacao_accounting.i18n import _
@@ -141,8 +142,19 @@ def require_review(
         review_payload=payload,
         policy_snapshot=policy,
     )
-    database.session.add(req)
-    database.session.flush()
+    try:
+        with database.session.begin_nested():
+            database.session.add(req)
+            database.session.flush()
+    except IntegrityError:
+        existing = database.session.execute(
+            database.select(ApprovalRequest)
+            .filter_by(document_type=kind, document_id=identifier, company_id=company, status="Pending Approval")
+            .with_for_update()
+        ).scalar_one_or_none()
+        if existing is not None and _digest(existing.review_payload) == _digest(payload):
+            return existing
+        raise ValueError(_("Otra revisión pendiente cambió durante la preparación.")) from None
     _event(req, "approval_requested", actor)
     return req
 
@@ -191,7 +203,12 @@ def _execute(req: Any, user: Any) -> Any:
         from cacao_accounting.matching_config_service import update_matching_config
 
         return update_matching_config(
-            payload["model"], req.company_id, payload["after"], actor_id=str(user.id), expected_before=payload["before"]
+            payload["model"],
+            req.company_id,
+            payload["after"],
+            actor_id=str(user.id),
+            expected_before=payload["before"],
+            companion_changes=payload.get("companion_changes"),
         )
     if req.document_type == "monthly_close":
         from cacao_accounting.contabilidad.services import finalize_monthly_close
@@ -267,7 +284,7 @@ def reject_review(req: Any, user: Any, comments: str | None = None) -> None:
         database.session.flush()
 
 
-def review_pending_info(req: Any, user: Any) -> dict | None:
+def review_pending_info(req: Any, user: Any, *, requester_name: str | None = None) -> dict | None:
     """Represent a review in the existing pending approval inbox."""
     if not review_is_allowed(req, user):
         return None
@@ -295,13 +312,13 @@ def review_pending_info(req: Any, user: Any) -> dict | None:
         else req.document_id
     )
     endpoint = endpoints[req.document_type]
-    requester = database.session.get(User, req.requested_by)
+    requester = database.session.get(User, req.requested_by) if requester_name is None else None
     return {
         "request": req,
         "document": req,
         "label": labels[req.document_type],
         "detail_url": url_for(endpoint[0], _external=False, **endpoint[1]),
-        "requester_name": requester.name or requester.user if requester else req.requested_by,
+        "requester_name": requester_name or (requester.name or requester.user if requester else req.requested_by),
         "amount": Decimal("0"),
         "doc_no": document_id,
         "review_payload": req.review_payload,

@@ -3,6 +3,8 @@
 
 """Modelos para el servicio de importación."""
 
+from sqlalchemy import UniqueConstraint
+
 from cacao_accounting.database import (
     database,
     BaseTabla,
@@ -49,6 +51,20 @@ class ImportBatch(database.Model, BaseTabla):  # type: ignore[name-defined]
     completed_at = database.Column(database.DateTime)
 
 
+class ImportBatchDocumentCheckpoint(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Evidencia durable de un documento confirmado dentro de un lote."""
+
+    __tablename__ = "import_batch_document_checkpoint"
+    __table_args__ = (UniqueConstraint("batch_id", "document_ref", name="uq_import_batch_checkpoint_document"),)
+
+    batch_id = database.Column(
+        database.String(26), database.ForeignKey("import_batch.id", ondelete=FK_CASCADE, onupdate=FK_CASCADE), nullable=False
+    )
+    document_ref = database.Column(database.String(100), nullable=False)
+    source_fingerprint = database.Column(database.String(64), nullable=False)
+    row_count = database.Column(database.Integer(), nullable=False)
+
+
 class ImportBatchError(database.Model, BaseTabla):  # type: ignore[name-defined]
     """Errores encontrados durante la importación."""
 
@@ -62,3 +78,4 @@ class ImportBatchError(database.Model, BaseTabla):  # type: ignore[name-defined]
     field_name = database.Column(database.String(100))
     error_type = database.Column(database.String(50))
     message = database.Column(database.Text())
+    is_current = database.Column(database.Boolean(), default=True, nullable=False, index=True)
