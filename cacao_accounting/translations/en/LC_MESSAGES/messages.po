@@ -28803,3 +28803,18 @@ msgstr "An overdraft requires authorization from a user with cash approval permi
 
 msgid "El límite de sobregiro debe ser un importe no negativo."
 msgstr "The overdraft limit must be a non-negative amount."
+
+msgid "La moneda del documento es obligatoria para calcular impuestos y cargos."
+msgstr "The document currency is required to calculate taxes and charges."
+
+msgid "La regla fiscal del motor debe contener base, tasa e importe."
+msgstr "The engine tax line must contain base, rate and amount."
+
+msgid "La línea fiscal del motor debe contener importes finitos."
+msgstr "The engine tax line must contain finite amounts."
+
+msgid "La línea fiscal del motor no puede tener importes negativos."
+msgstr "The engine tax line cannot contain negative amounts."
+
+msgid "El tipo de operación fiscal '%(value)s' no es válido."
+msgstr "The fiscal operation type '%(value)s' is not valid."
