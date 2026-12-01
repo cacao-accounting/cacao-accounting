@@ -1,4 +1,8 @@
 (function initDashboardModule() {
+  const decimal = globalThis.cacaoDecimal || (typeof module !== 'undefined' && module.exports
+    ? require('./decimal.js')
+    : null);
+
   function buildFallbackConfig() {
     return {
       initialCompany: "",
@@ -6,6 +10,7 @@
       companies: [],
       messages: {
         dashboardLoadError: "No se pudo cargar el dashboard.",
+        dashboardLoading: "Cargando dashboard...",
       },
       titles: {
         accounting: "Resumen financiero",
@@ -100,6 +105,9 @@
 
         this.loading = true;
         this.error = "";
+        // La cuadrícula depende del payload: vaciarlo evita seguir mostrando
+        // cifras del período anterior mientras llega la respuesta solicitada.
+        this.payload = { sections: {} };
         const params = new URLSearchParams({ company: this.filters.company });
         if (this.filters.period) {
           params.set("period", this.filters.period);
@@ -116,6 +124,7 @@
           })
           .catch(() => {
             if (requestId !== latestRequestId) return;
+            this.payload = { sections: {} };
             this.error = config.messages.dashboardLoadError;
           })
           .finally(() => {
@@ -177,7 +186,7 @@
           inventory: [
             { key: "item_name", value: `${row.item_code} · ${row.item_name}` },
             { key: "warehouse", value: row.warehouse },
-            { key: "current_qty", value: this.formatNumber(row.current_qty), className: "text-end" },
+            { key: "current_qty", value: this.formatQuantity(row.current_qty), className: "text-end" },
           ],
           sales: [
             { key: "name", value: row.name },
@@ -189,6 +198,7 @@
       rowKey(row) {
         if (row.document_no) return `document:${row.document_no}`;
         if (row.item_code) return `item:${row.item_code}:${row.warehouse || ''}`;
+        if (row.customer_id) return `customer:${row.customer_id}`;
         if (row.name) return `name:${row.name}`;
         if (row.label) return `label:${row.label}`;
         return JSON.stringify(row);
@@ -201,7 +211,7 @@
         const rows = this.section("accounting").charts?.monthly_result || [];
         this.renderLineChart(
           "accountingChart",
-          rows.map((row) => this.monthName(row.month)),
+          rows.map((row) => this.periodLabel(row)),
           [
             { label: config.chartLabels.income, data: rows.map((row) => row.income), borderColor: "#BB6A40" },
             { label: config.chartLabels.expense, data: rows.map((row) => row.expenses), borderColor: "#dc2626" },
@@ -212,7 +222,7 @@
         const rows = this.section("sales").charts?.trend || [];
         this.renderLineChart(
           "salesChart",
-          rows.map((row) => this.monthName(row.month)),
+          rows.map((row) => this.periodLabel(row)),
           [{ label: config.chartLabels.sales, data: rows.map((row) => row.total), borderColor: "#BB6A40" }]
         );
       },
@@ -261,20 +271,36 @@
         return this.formatNumber(kpi.value);
       },
       formatCurrency(value, currency = "USD") {
-        return new Intl.NumberFormat("es-NI", {
-          style: "currency",
-          currency,
+        return decimal.formatCurrency(value, currency, "es-NI", {
           minimumFractionDigits: 2,
-        }).format(Number(value || 0));
+          maximumFractionDigits: 2,
+        });
       },
       formatNumber(value) {
-        return new Intl.NumberFormat("es-NI", { maximumFractionDigits: 2 }).format(Number(value || 0));
+        return decimal.format(value, {
+          locale: "es-NI",
+          minimumFractionDigits: 0,
+          maximumFractionDigits: 2,
+        });
+      },
+      formatQuantity(value) {
+        // StockBin.actual_qty usa Numeric(20, 9): la tabla no debe redondear
+        // a cero una existencia positiva ni ocultar fracciones de unidad.
+        return decimal.format(value, {
+          locale: "es-NI",
+          maximumFractionDigits: 9,
+          minimumFractionDigits: 0,
+        });
       },
       companyCurrency() {
         return this.payload.company?.currency || "USD";
       },
       monthName(month) {
         return config.monthNames[Number(month) - 1] || "";
+      },
+      periodLabel(row) {
+        const month = this.monthName(row.month);
+        return row.year ? `${month} ${row.year}` : month;
       },
     };
   };

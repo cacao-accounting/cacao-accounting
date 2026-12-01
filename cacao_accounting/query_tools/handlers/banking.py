@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 
 from cacao_accounting.database import BankAccount, BankTransaction, Bank, GLEntry, database
 from cacao_accounting.ledger_queries import exclude_cancelled_gl_entries, primary_ledger_id
@@ -24,14 +24,39 @@ _PERM_BANKING_REPORTS_READ = "banking.reports.read"
 
 
 def _get_gl_balances(company_id: str, bank_account_ids: list[str]) -> dict[str, Any]:
-    """Calcula saldos del libro de lectura para las cuentas indicadas."""
+    """Calcula saldos en la moneda propia de cada cuenta bancaria.
+
+    ``GLEntry.debit``/``credit`` están en moneda base de la compañía. Cuando la
+    cuenta bancaria usa otra moneda, el saldo debe tomar el importe en moneda de
+    cuenta para no etiquetar un valor base como si fuera de la cuenta (#1560).
+    """
     if not bank_account_ids:
         return {}
 
+    account_currencies: dict[str, str | None] = dict(
+        database.session.execute(
+            database.select(BankAccount.id, BankAccount.currency).where(BankAccount.id.in_(bank_account_ids))
+        ).all()
+    )
+    entry_currency = case(
+        (
+            GLEntry.debit_in_account_currency.is_not(None) & (GLEntry.debit > 0),
+            GLEntry.account_currency,
+        ),
+        (
+            GLEntry.credit_in_account_currency.is_not(None) & (GLEntry.credit > 0),
+            GLEntry.account_currency,
+        ),
+        else_=GLEntry.company_currency,
+    )
+    account_amount = func.coalesce(GLEntry.debit_in_account_currency, GLEntry.debit) - func.coalesce(
+        GLEntry.credit_in_account_currency, GLEntry.credit
+    )
     balance_query = exclude_cancelled_gl_entries(
         database.select(
             GLEntry.bank_account_id,
-            func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0).label("balance"),
+            entry_currency.label("currency"),
+            func.coalesce(func.sum(account_amount), 0).label("balance"),
         )
     ).where(
         GLEntry.company == company_id,
@@ -41,8 +66,12 @@ def _get_gl_balances(company_id: str, bank_account_ids: list[str]) -> dict[str, 
     if ledger_id:
         balance_query = balance_query.where(GLEntry.ledger_id == ledger_id)
 
-    balance_rows = database.session.execute(balance_query.group_by(GLEntry.bank_account_id)).all()
-    return {row.bank_account_id: row.balance for row in balance_rows}
+    balance_rows = database.session.execute(balance_query.group_by(GLEntry.bank_account_id, entry_currency)).all()
+    balances: dict[str, Any] = {}
+    for row in balance_rows:
+        if row.currency == account_currencies.get(row.bank_account_id):
+            balances[row.bank_account_id] = row.balance
+    return balances
 
 
 @query_tool(

@@ -38,6 +38,9 @@ class CapitalizationLine:
     value: Decimal
 
 
+CAPITALIZATION_VOUCHER_TYPE = "Capitalización Automática de Proyecto"
+
+
 def _is_eligible_capitalization_entry(entry: GLEntry) -> bool:
     """Determina si una entrada GL es elegible para capitalizacion."""
     if entry.is_reversal:
@@ -57,6 +60,34 @@ def _is_already_capitalized(entry: GLEntry) -> bool:
     """Verifica si la entrada ya fue capitalizada."""
     orig_journal = database.session.get(ComprobanteContable, entry.voucher_id)
     return bool(orig_journal and orig_journal.capitalized_by_id)
+
+
+def _entry_journal(entry: GLEntry) -> ComprobanteContable | None:
+    """Devuelve el comprobante al que pertenece una entrada GL."""
+    return database.session.get(ComprobanteContable, entry.voucher_id)
+
+
+def _is_reversal_entry(entry: GLEntry) -> bool:
+    """Indica si la entrada pertenece a una reversión append-only."""
+    if entry.is_reversal:
+        return True
+    journal = _entry_journal(entry)
+    return bool(journal and journal.reversal_of)
+
+
+def _reversal_source_capitalized(entry: GLEntry) -> bool:
+    """Comprueba que la entrada original de una reversión fue capitalizada.
+
+    Evita generar capitalizaciones negativas para reversas de gastos que nunca
+    entraron al activo del proyecto (#1774).
+    """
+    if not entry.reversal_of:
+        return False
+    original = database.session.get(GLEntry, entry.reversal_of)
+    if original is None:
+        return False
+    source_journal = database.session.get(ComprobanteContable, original.voucher_id)
+    return bool(source_journal and source_journal.capitalized_by_id)
 
 
 def _resolve_capitalization_accounts(entry: GLEntry, proj: Project) -> tuple[str, str, Decimal]:
@@ -101,7 +132,7 @@ def _create_capitalization_journal(
         base_currency=entry.company_currency or transaction_currency,
         # Resolve the rate independently for each active book at posting time.
         exchange_rate=None,
-        voucher_type="Capitalización Automática de Proyecto",
+        voucher_type=CAPITALIZATION_VOUCHER_TYPE,
         document_no=doc_no,
         capitalization_origin_id=entry.voucher_id,
         book_codes=json.dumps(
@@ -165,10 +196,11 @@ class ProjectCapitalizationService:
 
         for voucher_id, lines in groups.items():
             try:
-                if self._process_group(company, voucher_id, lines, user_id):
-                    success_count += 1
+                with database.session.begin_nested():
+                    if self._process_group(company, voucher_id, lines, user_id):
+                        success_count += 1
             except Exception as e:
-                database.session.rollback()
+                # begin_nested revierte solo el grupo; grupos previos siguen pendientes de commit.
                 log.exception(f"Error capitalizando comprobante {voucher_id}")
                 errors.append(f"Comprobante {voucher_id}: {str(e)}")
 
@@ -181,6 +213,11 @@ class ProjectCapitalizationService:
         groups: dict[str, list[CapitalizationLine]] = {}
         for entry in cls._query_eligible_entries(company, period_id):
             if not _is_eligible_capitalization_entry(entry) or _is_already_capitalized(entry):
+                continue
+            journal = _entry_journal(entry)
+            if journal is None or journal.voucher_type == CAPITALIZATION_VOUCHER_TYPE:
+                continue
+            if _is_reversal_entry(entry) and not _reversal_source_capitalized(entry):
                 continue
             project = _find_capitalizable_project(company, entry.project_code)
             if not project:
@@ -198,7 +235,11 @@ class ProjectCapitalizationService:
 
     @staticmethod
     def _query_eligible_entries(company: str, period_id: str) -> list[GLEntry]:
-        """Consulta las entradas GL elegibles para capitalizacion."""
+        """Consulta las entradas GL elegibles para capitalizacion.
+
+        Incluye las entradas de reversión append-only: su rama de capitalización
+        invierte las cuentas y revierte el activo del proyecto (#1774).
+        """
         query = (
             database.session.query(GLEntry)
             .join(Accounts, GLEntry.account_id == Accounts.id)
@@ -206,7 +247,6 @@ class ProjectCapitalizationService:
                 GLEntry.company == company,
                 GLEntry.accounting_period_id == period_id,
                 GLEntry.is_cancelled.is_(False),
-                GLEntry.is_reversal.is_(False),
                 GLEntry.project_code.isnot(None),
                 func.lower(Accounts.classification).in_(["gasto", "gastos", "expense"]),
             )
@@ -236,9 +276,13 @@ class ProjectCapitalizationService:
         capitalization_journals = [
             _create_capitalization_journal(company, currency_lines, user_id) for currency_lines in lines_by_currency.values()
         ]
-        orig_journal.capitalized_by_id = capitalization_journals[0].id
-        database.session.add(orig_journal)
 
         for cap_journal in capitalization_journals:
-            submit_journal(cap_journal.id, user_id=user_id)
+            # Atomicidad por fuente (#1784): no confirmar por diario; si una moneda falla,
+            # el rollback del grupo revierte diarios y vínculo de capitalización.
+            submit_journal(cap_journal.id, user_id=user_id, commit=False)
+
+        orig_journal.capitalized_by_id = capitalization_journals[0].id
+        database.session.add(orig_journal)
+        database.session.flush()
         return True

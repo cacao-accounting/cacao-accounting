@@ -4,7 +4,7 @@
 """Rutas para el submódulo de Presupuesto."""
 
 from cacao_accounting.exceptions import flash_error
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from cacao_accounting.auth.permisos import Permisos
@@ -70,7 +70,19 @@ def enforce_budget_company_access():
     if budget is not None:
         action = "consultar"
         if request.method == "POST":
-            action = "editar" if "/edit" in request.path else "crear"
+            path = request.path.rstrip("/")
+            if path.endswith("/approve"):
+                action = "autorizar"
+            elif path.endswith("/close"):
+                action = "cerrar"
+            elif path.endswith("/import"):
+                action = "importar"
+            elif path.endswith("/delete"):
+                action = "eliminar"
+            elif "/edit" in path:
+                action = "editar"
+            else:
+                action = "crear"
         _enforce_budget_company_access(budget.company, action)
 
 
@@ -103,7 +115,7 @@ def listar():
 @presupuestos.route("/new", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
-@verifica_acceso("accounting")
+@verifica_acceso("accounting", "crear")
 def nuevo():
     """Nuevo presupuesto."""
     permisos = Permisos(modulo=obtener_id_modulo_por_nombre("accounting"), usuario=current_user.id)
@@ -178,7 +190,7 @@ def detalle(budget_id):
 @presupuestos.route("/<budget_id>/edit", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
-@verifica_acceso("accounting")
+@verifica_acceso("accounting", "editar")
 def editar(budget_id):
     """Editar encabezado de presupuesto."""
     permisos = Permisos(modulo=obtener_id_modulo_por_nombre("accounting"), usuario=current_user.id)
@@ -214,7 +226,7 @@ def editar(budget_id):
 @presupuestos.route("/<budget_id>/line/new", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
-@verifica_acceso("accounting")
+@verifica_acceso("accounting", "crear")
 def nueva_linea(budget_id):
     """Agregar línea manual."""
     permisos = Permisos(modulo=obtener_id_modulo_por_nombre("accounting"), usuario=current_user.id)
@@ -270,7 +282,7 @@ def nueva_linea(budget_id):
 @presupuestos.route("/line/<line_id>/edit", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
-@verifica_acceso("accounting")
+@verifica_acceso("accounting", "editar")
 def editar_linea(line_id):
     """Editar línea manual."""
     permisos = Permisos(modulo=obtener_id_modulo_por_nombre("accounting"), usuario=current_user.id)
@@ -423,7 +435,7 @@ def _handle_budget_import_post(budget: Budget, budget_id: str):
     import_id = request.form.get("import_id")
     if import_id:
         try:
-            BudgetImportService().insert_lines(import_id, str(current_user.id))
+            BudgetImportService().insert_lines(import_id, str(current_user.id), budget_id=budget_id)
             flash(_("Importación completada exitosamente."), "success")
             return redirect(url_for(_ENDPOINT_DETALLE, budget_id=budget_id))
         except (BudgetError, SQLAlchemyError) as e:
@@ -502,11 +514,17 @@ def reporte():
             "cost_center_id": request.form.get("cost_center_id"),
             "business_unit_id": request.form.get("business_unit_id"),
             "project_id": request.form.get("project_id"),
+            "account_from": request.form.get("account_from") or request.args.get("account_from"),
+            "account_to": request.form.get("account_to") or request.args.get("account_to"),
+            "period_from_id": request.form.get("period_from_id") or request.args.get("period_from_id"),
+            "period_to_id": request.form.get("period_to_id") or request.args.get("period_to_id"),
         }
 
         if all([filters["company"], filters["budget_id"], filters["ledger_id"], filters["fiscal_year_id"]]):
             try:
                 report_data = BudgetReportService().get_real_vs_budget_report(filters)
+            except ValueError as e:
+                abort(400, description=str(e))
             except SQLAlchemyError as e:
                 flash(_("Error al generar reporte: %(error)s") % {"error": e}, "danger")
 

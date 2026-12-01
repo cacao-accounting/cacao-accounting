@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block contenido %}
 {% import "macros.html" as macros %}
-{% import "transaction_form_macros.html" as tf_macros %}
-<nav aria-label="breadcrumb">
+{% import "transaction_form_macros.html" as tf_macros with context %}
+<nav aria-label="{{ _('Ruta de navegación') }}">
   <ol class="breadcrumb lh-sm">
     <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark"><i
           class="bi bi-house"></i> {{ _('Inicio') }}</a></li>
@@ -13,7 +13,7 @@
 </nav>
 <form method="post" id="form-main" x-data='transactionForm({{ transaction_config | tojson }})'>
   {{ form.csrf_token }}
-  {{ tf_macros.transaction_form_header(_('Editar Pedido de Venta') if edit else _('Pedido de Venta')) }}
+  {{ tf_macros.transaction_form_header(_('Editar Pedido de Venta') if edit else _('Pedido de Venta'), document_version=registro.version if edit else none) }}
   <div class="ca-card p-3 mb-3">
     <div class="row g-3">
       <div class="col-md-6">
@@ -33,6 +33,6 @@
       </div>
     </div>
   </div>
-  {{ tf_macros.transaction_grid(items_disponibles, uoms_disponibles) }}
+  {{ tf_macros.transaction_grid() }}
 </form>
 {% endblock %}

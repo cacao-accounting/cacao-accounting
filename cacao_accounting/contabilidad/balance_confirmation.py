@@ -27,7 +27,7 @@ from cacao_accounting.database import (
     AuditTrail,
     ARAPLedgerEntry,
 )
-from cacao_accounting.document_flow.payment import compute_outstanding_amount
+from cacao_accounting.document_flow.payment import _relation_active_at_cutoff, compute_outstanding_amount
 from cacao_accounting.contabilidad.arap_allocation import list_open_items
 from cacao_accounting.audit_trail_service import log_balance_confirmation_event
 
@@ -169,36 +169,15 @@ def compute_payment_unallocated_amount_at_date(
 def compute_applied_credit_document_amount(document: Any, as_of_date: date) -> Decimal:
     """Suma el monto de una nota de crédito/débito ya aplicado a facturas al corte.
 
-    Las notas de crédito y débito aplicadas a una factura se reflejan en el saldo
-    vivo de esa factura a través de la relación documental ``invoice_reversal``.
-    Para evitar contarlas dos veces como partidas abiertas, la confirmación resta
-    ese monto aplicado del saldo independiente de la nota.
+    La aplicación de una nota vive en ``DocumentRelation`` y puede no generar
+    una asignación en el ledger de la propia nota. Se consulta primero esa
+    relación; el saldo canónico solo se usa como fallback para datos legacy.
     """
     raw_document_type = getattr(document, "document_type", None) or getattr(document, "__tablename__", "")
     document_type = str(raw_document_type or "")
     if document_type not in {"sales_credit_note", "sales_debit_note", "purchase_credit_note", "purchase_debit_note"}:
         return Decimal("0")
     document_id = getattr(document, "id", "")
-
-    currency = getattr(document, "transaction_currency", None) or getattr(document, "currency", None)
-    canonical_rows = database.session.execute(
-        select(ARAPLedgerEntry.id)
-        .where(
-            ARAPLedgerEntry.document_type == document_type,
-            ARAPLedgerEntry.document_id == str(document_id),
-            ARAPLedgerEntry.posting_date <= as_of_date,
-        )
-        .limit(1)
-    ).scalar_one_or_none()
-    if canonical_rows is not None:
-        balance = ARAPLedgerEntry.document_balance(
-            document_type,
-            str(document_id),
-            as_of_date=as_of_date,
-            currency=currency,
-        )
-        original = abs(Decimal(str(getattr(document, "grand_total", 0) or 0)))
-        return max(Decimal("0"), original - abs(balance))
 
     def _sum_applied(source_types: tuple[str, ...], invoice_model: Any) -> Decimal:
         query = (
@@ -211,7 +190,7 @@ def compute_applied_credit_document_amount(document: Any, as_of_date: date) -> D
                 DocumentRelation.relation_type == "invoice_reversal",
                 DocumentRelation.target_type == document_type,
                 DocumentRelation.target_id == document_id,
-                DocumentRelation.status == "active",
+                _relation_active_at_cutoff(as_of_date),
                 invoice_model.docstatus == 1,
                 invoice_model.posting_date <= as_of_date,
             )
@@ -219,7 +198,29 @@ def compute_applied_credit_document_amount(document: Any, as_of_date: date) -> D
         return Decimal(str(database.session.execute(query).scalar() or 0))
 
     applied = _sum_applied(("sales_invoice",), SalesInvoice) + _sum_applied(("purchase_invoice",), PurchaseInvoice)
-    return applied
+    if applied > 0:
+        return applied
+
+    currency = getattr(document, "transaction_currency", None) or getattr(document, "currency", None)
+    canonical_rows = database.session.execute(
+        select(ARAPLedgerEntry.id)
+        .where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == str(document_id),
+            ARAPLedgerEntry.posting_date <= as_of_date,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if canonical_rows is None:
+        return Decimal("0")
+    balance = ARAPLedgerEntry.document_balance(
+        document_type,
+        str(document_id),
+        as_of_date=as_of_date,
+        currency=currency,
+    )
+    original = abs(Decimal(str(getattr(document, "grand_total", 0) or 0)))
+    return max(Decimal("0"), original - abs(balance))
 
 
 def _document_type_label(document: Any, default_label: str) -> str:
@@ -255,6 +256,24 @@ def _invoice_item(document: Any, default_label: str, outstanding: Decimal) -> di
     }
 
 
+def _credit_outstanding_at_cutoff(document: Any, cutoff_date: date) -> Decimal:
+    """Saldo de una nota descontando aplicaciones que el ledger no refleja.
+
+    El saldo canónico ya descuenta las asignaciones registradas en el ledger
+    de la nota. Las relaciones ``invoice_reversal`` que no generaron esa
+    asignación deben descontarse una sola vez para no presentar como abierta
+    una nota ya aplicada (#1547).
+    """
+    outstanding = compute_outstanding_amount(document, as_of_date=cutoff_date)
+    applied = compute_applied_credit_document_amount(document, cutoff_date)
+    if applied <= 0:
+        return outstanding
+    original = abs(Decimal(str(getattr(document, "grand_total", 0) or 0)))
+    represented_in_ledger = max(Decimal("0"), original - outstanding)
+    unrepresented = max(Decimal("0"), applied - represented_in_ledger)
+    return max(Decimal("0"), outstanding - unrepresented)
+
+
 def _invoice_open_items(
     company_id: str,
     party_id: str,
@@ -267,10 +286,6 @@ def _invoice_open_items(
         SalesInvoice.customer_id == party_id if party_type == "customer" else PurchaseInvoice.supplier_id == party_id
     )
     default_label = "Factura" if party_type == "customer" else "Factura de Compra"
-    canonical_items = {
-        (item.document_type, item.document_id)
-        for item in list_open_items(company=company_id, party_type=party_type, party_id=party_id, as_of_date=cutoff_date)
-    }
     stmt = select(model_class).where(
         model_class.company == company_id,
         party_filter,
@@ -284,20 +299,10 @@ def _invoice_open_items(
         ):
             continue
         is_credit = _invoice_is_credit(document)
-        canonical_key = (str(document.document_type or model_class.__tablename__), str(document.id))
-        if canonical_key in canonical_items:
-            outstanding = abs(
-                ARAPLedgerEntry.document_balance(
-                    canonical_key[0],
-                    canonical_key[1],
-                    as_of_date=cutoff_date,
-                    currency=getattr(document, "transaction_currency", None),
-                )
-            )
+        if is_credit:
+            outstanding = _credit_outstanding_at_cutoff(document, cutoff_date)
         else:
             outstanding = compute_outstanding_amount(document, as_of_date=cutoff_date)
-        if is_credit:
-            outstanding -= compute_applied_credit_document_amount(document, cutoff_date)
         if outstanding <= 0:
             continue
         items.append(_invoice_item(document, default_label, outstanding))
@@ -376,13 +381,21 @@ def get_open_documents_at_cutoff(
     return items
 
 
-def prepare_invitation_token(invitation: Any) -> tuple[str, str]:
-    """Genera de forma segura nuevos tokens y códigos de verificación."""
+def generate_invitation_credentials() -> tuple[str, str, str, str]:
+    """Generate raw invitation credentials and their persisted hashes."""
     raw_token = secrets.token_urlsafe(32)
     raw_code = "".join(secrets.choice("0123456789") for _ in range(6))
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    code_hash = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
+    return raw_token, raw_code, token_hash, code_hash
 
-    invitation.token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-    invitation.verification_code_hash = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
+
+def prepare_invitation_token(invitation: Any) -> tuple[str, str]:
+    """Generate credentials and store their hashes on an invitation."""
+    raw_token, raw_code, token_hash, code_hash = generate_invitation_credentials()
+
+    invitation.token_hash = token_hash
+    invitation.verification_code_hash = code_hash
 
     # Almacenar temporalmente los códigos para el envío (no se guardan en la bd en texto plano)
     invitation._raw_token = raw_token
@@ -400,8 +413,18 @@ def verify_snapshot_hash(confirmation: BalanceConfirmation) -> bool:
     """Valida que el snapshot almacenado conserve el hash inmutable original."""
     if not confirmation.snapshot_json or not confirmation.snapshot_hash:
         return False
-    snapshot_data = json.loads(confirmation.snapshot_json)
+    try:
+        snapshot_data = json.loads(confirmation.snapshot_json)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(snapshot_data, dict):
+        return False
     return hmac.compare_digest(compute_snapshot_hash(snapshot_data), confirmation.snapshot_hash)
+
+
+def _balance_confirmation_document_no(confirmation_id: str) -> str:
+    """Deriva el número visible del ULID completo para evitar colisiones."""
+    return f"CONF-{confirmation_id.upper()}"
 
 
 def create_balance_confirmation(
@@ -475,8 +498,9 @@ def create_balance_confirmation(
     database.session.add(confirmation)
     database.session.flush()
 
-    # Generar document_no único
-    confirmation.document_no = f"CONF-{confirmation.id[:8].upper()}"
+    # Generar document_no único: el ID completo evita la colisión del prefijo
+    # temporal de los ULID generados consecutivamente (#1703).
+    confirmation.document_no = _balance_confirmation_document_no(confirmation.id)
 
     # Log audit event
     log_balance_confirmation_event(

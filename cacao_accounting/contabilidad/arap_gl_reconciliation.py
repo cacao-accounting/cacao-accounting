@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Iterable, Literal, Mapping
 
 from flask import current_app, has_app_context
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from cacao_accounting.database import (
     Accounts,
@@ -221,7 +221,7 @@ def _subledger_totals(
 def _gl_entry_matrix_value(
     entry: GLEntry,
     account: Accounts,
-    book: Book,
+    book: Book | None,
     company: str,
 ) -> tuple[ARAPGLReconciliationKey, Decimal] | None:
     """Convert one control-account GL row into a reconciliation key and amount."""
@@ -234,11 +234,11 @@ def _gl_entry_matrix_value(
     amount = debit - credit if ledger_type == "AR" else credit - debit
     key = ARAPGLReconciliationKey(
         company=company,
-        ledger_id=str(entry.ledger_id),
+        ledger_id=str(entry.ledger_id or ""),
         ledger_type=ledger_type,
         party_type=str(entry.party_type or ("customer" if ledger_type == "AR" else "supplier")),
-        party_id=str(entry.party_id),
-        currency=str(book.currency or entry.company_currency or ""),
+        party_id=str(entry.party_id or ""),
+        currency=str((book.currency if book else None) or entry.company_currency or ""),
     )
     return key, amount
 
@@ -262,11 +262,10 @@ def _gl_totals(
     query = (
         select(GLEntry, Accounts, Book)
         .join(Accounts, Accounts.id == GLEntry.account_id)
-        .join(Book, Book.id == GLEntry.ledger_id)
+        .outerjoin(Book, Book.id == GLEntry.ledger_id)
         .where(
             GLEntry.company == company,
             GLEntry.posting_date <= as_of_date,
-            GLEntry.party_id.is_not(None),
             GLEntry.voucher_type != EXCHANGE_REVALUATION_VOUCHER_TYPE,
         )
     )
@@ -277,7 +276,7 @@ def _gl_totals(
     if ledger_ids:
         query = query.where(GLEntry.ledger_id.in_(ledger_ids))
     if currencies:
-        query = query.where(Book.currency.in_(currencies))
+        query = query.where(func.coalesce(Book.currency, GLEntry.company_currency).in_(currencies))
     totals: dict[ARAPGLReconciliationKey, Decimal] = {}
     for entry, account, book in database.session.execute(query):
         matrix_value = _gl_entry_matrix_value(entry, account, book, company)
@@ -342,12 +341,3 @@ def enforce_arap_gl_policy(result: ARAPGLReconciliationResult) -> None:
         warnings.warn(result.message, RuntimeWarning, stacklevel=2)
         return
     _LOGGER.error(result.message)
-
-
-def reconcile_companies_arap_to_gl(
-    companies: Iterable[str], *, as_of_date: date, mode: str | None = None, tolerance: Decimal | str | None = None
-) -> tuple[ARAPGLReconciliationResult, ...]:
-    """Reconcile multiple companies without hiding which matrix failed."""
-    return tuple(
-        reconcile_arap_to_gl(company=company, as_of_date=as_of_date, mode=mode, tolerance=tolerance) for company in companies
-    )

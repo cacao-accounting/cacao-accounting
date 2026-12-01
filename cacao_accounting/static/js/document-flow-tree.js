@@ -15,6 +15,9 @@
  */
 
 (function () {
+  const decimal = globalThis.cacaoDecimal || (typeof module !== 'undefined' && module.exports
+    ? require('./decimal.js')
+    : null);
   const DEFAULT_MESSAGES = {
     total: 'Total:',
     relationship: 'Relación:',
@@ -69,16 +72,12 @@
       .replace(/'/g, '&#039;');
   }
 
-  function fmtAmount(n, currency) {
-    let formatted;
-    try {
-      formatted = Number(n).toLocaleString('es-NI', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      });
-    } catch (e) {
-      formatted = String(n);
-    }
+  function fmtAmount(value, currency) {
+    const formatted = decimal.format(value, {
+      locale: 'es-NI',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
     return currency ? `${escHtml(currency)} ${formatted}` : formatted;
   }
 
@@ -104,9 +103,19 @@
 
   function statusBadgeClass(node) {
     if (node.docstatus === 2) return 'ca-flow-badge--cancelled';
+    const code = String(node?.status?.code || '').toLowerCase();
+    if (code === 'approved' || code === 'paid' || code === 'completed') return 'ca-flow-badge--approved';
+    if (code.startsWith('pending_') || code.startsWith('partially_') || code === 'open') {
+      return 'ca-flow-badge--partial';
+    }
+    if (code === 'draft') return 'ca-flow-badge--draft';
     const label = String(node?.status?.label || '').toLowerCase();
-    if (label.includes('aprob') || label.includes('pagad')) return 'ca-flow-badge--approved';
-    if (label.includes('pend') || label.includes('parcial')) return 'ca-flow-badge--partial';
+    if (label.includes('aprob') || label.includes('approved') || label.includes('pagad') || label.includes('paid')) {
+      return 'ca-flow-badge--approved';
+    }
+    if (label.includes('pend') || label.includes('pending') || label.includes('parcial') || label.includes('partial')) {
+      return 'ca-flow-badge--partial';
+    }
     if (label.includes('borrador') || label.includes('draft')) return 'ca-flow-badge--draft';
     return '';
   }
@@ -233,18 +242,18 @@
       },
       get currentAppliedAmount() {
         if (!this.current || this.current.document_type !== 'payment_entry') return null;
-        if (this.isCancelled) return 0;
-        const total = Number(this.current.total);
-        const unallocated = Number(this.current.unallocated_amount);
-        if (!Number.isFinite(total) || !Number.isFinite(unallocated)) return null;
-        return Math.max(0, total - Math.max(0, unallocated));
+        if (this.isCancelled) return '0';
+        const total = this.current.total;
+        const rawUnallocated = this.current.unallocated_amount;
+        if (total == null || rawUnallocated == null || !decimal.isValid(total) || !decimal.isValid(rawUnallocated)) return null;
+        const unallocated = decimal.maximum(rawUnallocated, '0');
+        return decimal.maximum(decimal.subtract(total, unallocated), '0');
       },
       get currentUnallocatedAmount() {
         if (!this.current || this.current.document_type !== 'payment_entry') return null;
-        if (this.isCancelled) return 0;
-        const unallocated = Number(this.current.unallocated_amount);
-        if (!Number.isFinite(unallocated)) return null;
-        return Math.max(0, unallocated);
+        if (this.isCancelled) return '0';
+        if (this.current.unallocated_amount == null || !decimal.isValid(this.current.unallocated_amount)) return null;
+        return decimal.maximum(this.current.unallocated_amount, '0');
       },
 
       toggle() {
@@ -295,7 +304,7 @@
           if (this.currentAppliedAmount != null) {
             html += `<span class="ca-flow-badge ca-flow-badge--approved">${escHtml(this.messages.applied)} ${fmtAmount(this.currentAppliedAmount, this.current.currency)}</span>`;
           }
-          if (this.currentUnallocatedAmount != null && this.currentUnallocatedAmount > 0) {
+          if (this.currentUnallocatedAmount != null && decimal.isPositive(this.currentUnallocatedAmount)) {
             html += `<span class="ca-flow-badge ca-flow-badge--partial">${escHtml(this.messages.unallocated)} ${fmtAmount(this.currentUnallocatedAmount, this.current.currency)}</span>`;
           }
           html += '</div>';

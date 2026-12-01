@@ -23,6 +23,7 @@ class ItemContext:
     discount_amount: Decimal = Decimal("0")
     net_amount: Decimal = Decimal("0")
     item_type: str = "inventory"  # inventory, service
+    item_category: Optional[str] = None
     uom: str = "unit"
     weight: Decimal = Decimal("0")
     volume: Decimal = Decimal("0")
@@ -39,7 +40,7 @@ class TaxRuleContext:
     name: str
     concept: str
     tax_type: str  # tax, charge, withholding, deduction
-    calculation_method: str  # percentage, fixed, manual, quantity
+    calculation_method: str  # percentage, fixed, manual
     rate: Decimal = Decimal("0")
     amount: Decimal = Decimal("0")
     base_mode: str = "goods"  # goods, accumulated
@@ -63,6 +64,12 @@ class TaxRuleContext:
     allowed_item_categories: List[str] = field(default_factory=list)
     country: Optional[str] = None
     account_id: Optional[str] = None
+    company: Optional[str] = None
+    affects_settlement: bool = False
+    # Base de plantilla (net_line/net_document/previous_total) cuando la regla
+    # proviene de TaxTemplateItem. El motor la usa para descomponer impuestos
+    # inclusivos secuenciales sin delegar en otro calculador.
+    template_calculation_base: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +150,7 @@ class FiscalLine:
     accounting_treatment: str
     affects_inventory: bool
     affects_document_total: bool
+    affects_settlement: bool
     included_in_price: bool
     source_rule_id: str
     applies_to_items: List[str]
@@ -222,6 +230,7 @@ class SettlementLine:
     recognition_event: str
     accounting_treatment: str
     account_id: Optional[str] = None
+    affects_settlement: bool = False
 
 
 @dataclass(frozen=True)
@@ -243,6 +252,7 @@ class JournalEntryLineProforma:
     party_id: Optional[str] = None
     reference_type: Optional[str] = None
     reference_id: Optional[str] = None
+    is_internal_fx_difference: bool = False
 
 
 @dataclass(frozen=True)

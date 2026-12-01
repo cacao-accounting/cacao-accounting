@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable, Sequence
 
-from sqlalchemy import ColumnElement, Select, and_, case, cast, func, literal, or_, select, true
+from sqlalchemy import ColumnElement, Select, and_, case, cast, false, func, literal, or_, select, true
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 
 from cacao_accounting.database import (
@@ -24,6 +24,7 @@ from cacao_accounting.database import (
     CompanyParty,
     CostCenter,
     Currency,
+    DimensionType,
     Entity,
     ExternalCounter,
     FiscalYear,
@@ -41,11 +42,15 @@ from cacao_accounting.database import (
     Unit,
     UOM,
     User,
+    UserCompanyAccess,
     Warehouse,
+    StockLedgerEntry,
+    StockValuationLayer,
     GLEntry,
     database,
 )
 
+from cacao_accounting.dimension_service import dimension_values_statement
 from cacao_accounting.i18n import LazyText, _, _l
 
 _DEDUP_QUERY_LIMIT_MULTIPLIER = 5
@@ -83,6 +88,7 @@ class SearchSelectSpec:
     default_filters: dict[str, str | bool]
     limit: int = 20
     deduplicate_by_value: bool = False
+    value_builder: Callable[[Any], str] | None = None
 
 
 def _account_label(account: Accounts) -> str:
@@ -207,6 +213,16 @@ def _document_no_label(entry: GLEntry) -> str:
     return str(getattr(entry, "document_no", "") or getattr(entry, "voucher_id", "") or "")
 
 
+def _document_no_value(entry: GLEntry) -> str:
+    """Identidad estable del documento aunque ``document_no`` sea nulo (#1464).
+
+    ``GLEntry.document_no`` es opcional. Cuando falta, la etiqueta ya usa
+    ``voucher_id``; el valor/id debe seguir la misma regla para no emitir una
+    opción ``"None"`` que colapse filas distintas.
+    """
+    return str(getattr(entry, "document_no", "") or getattr(entry, "voucher_id", "") or "")
+
+
 def _voucher_type_catalog(query: str, filters: dict[str, list[str]], limit: int | None) -> dict[str, Any]:
     """Publica únicamente tipos documentales que pueden generar entradas GL."""
     allowed_filters = {"company", "ledger"}
@@ -254,6 +270,53 @@ def _voucher_type_catalog(query: str, filters: dict[str, list[str]], limit: int 
     }
 
 
+def _dimension_value_catalog(
+    query: str,
+    filters: dict[str, list[str]],
+    limit: int | None,
+    company_scope: set[str] | None,
+) -> dict[str, Any]:
+    """Resuelve valores dimensionales con la misma precedencia que discovery."""
+    allowed_filters = {"company", "dimension_type_id"}
+    rejected = sorted(set(filters) - allowed_filters)
+    if rejected:
+        raise SearchSelectError(_("Filtros no permitidos: ") + ", ".join(rejected))
+    normalized_filters = _normalize_company_filter_values(dict(filters))
+    companies = [value.strip() for value in normalized_filters.get("company", []) if value.strip()]
+    dimension_types = [value.strip() for value in normalized_filters.get("dimension_type_id", []) if value.strip()]
+    if len(companies) != 1 or len(dimension_types) != 1:
+        raise SearchSelectError(_("Debe seleccionar una compañía y un tipo de dimensión."))
+    company = companies[0]
+    if company_scope is None or company not in company_scope:
+        raise SearchSelectError(_("No se encuentra autorizado para consultar los valores de esta compañía."), 403)
+    dimension_type = database.session.get(DimensionType, dimension_types[0])
+    if dimension_type is None or not dimension_type.is_active:
+        raise SearchSelectError(_("El tipo de dimensión seleccionado no es válido."), 404)
+    max_results = _normalize_limit(limit, default_limit=20)
+    statement = dimension_values_statement(
+        company_id=company,
+        dimension_type_id=dimension_types[0],
+        query=query,
+    )
+    rows = database.session.execute(statement.limit(max_results + 1)).scalars().all()
+    results = [
+        {
+            "id": row.id,
+            "value": row.id,
+            "label": row.value,
+            "display_name": row.value,
+            "dimension_type_id": row.dimension_type_id,
+        }
+        for row in rows[:max_results]
+    ]
+    return {
+        "doctype": "dimension_value",
+        "query": query.strip(),
+        "results": results,
+        "has_more": len(rows) > max_results,
+    }
+
+
 _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
     "company": SearchSelectSpec(
         doctype="company",
@@ -261,7 +324,7 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         search_fields=("code", "company_name", "name", "tax_id"),
         value_field="code",
         label_builder=_company_label,
-        allowed_filters={"is_active": "enabled"},
+        allowed_filters={"is_active": "enabled", "company": "code"},
         default_filters={"enabled": True},
     ),
     "currency": SearchSelectSpec(
@@ -524,7 +587,7 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         doctype="item_category",
         model=ItemCategory,
         search_fields=("name", "description"),
-        value_field="name",
+        value_field="id",
         label_builder=_item_category_label,
         allowed_filters={"is_active": "is_active"},
         default_filters={"is_active": True},
@@ -633,7 +696,7 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         search_fields=("user", "name", "last_name"),
         value_field="id",
         label_builder=_user_label,
-        allowed_filters={"active": "active"},
+        allowed_filters={"active": "active", "company": "company"},
         default_filters={"active": True},
     ),
     "external_counter": SearchSelectSpec(
@@ -669,6 +732,7 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         allowed_filters={"company": "company", "ledger": "ledger_id"},
         default_filters={},
         deduplicate_by_value=True,
+        value_builder=_document_no_value,
     ),
 }
 SEARCH_SELECT_REGISTRY = MappingProxyType(_SEARCH_SELECT_REGISTRY)
@@ -688,27 +752,71 @@ def _build_base_query(spec: SearchSelectSpec, normalized_filters: dict[str, Any]
     """Build the initial query with company and party scoping."""
     statement = select(spec.model)
     if spec.model is Entity and company_scope is not None:
-        statement = statement.where(Entity.code.in_(sorted(company_scope)))
+        return statement.where(Entity.code.in_(sorted(company_scope)))
+    if spec.model is User and company_scope is not None:
+        return _apply_user_catalog_scope(statement, normalized_filters, company_scope)
     if spec.model is Party and (normalized_filters.get("company") or company_scope is not None):
-        target_companies: set[str] | None = None
-        if normalized_filters.get("company"):
-            target_companies = set(normalized_filters["company"])
-            if company_scope is not None:
-                target_companies = target_companies & company_scope
-        else:
-            target_companies = company_scope
-
-        cp_scope = select(CompanyParty.party_id).where(CompanyParty.is_active.is_(True))
-        if target_companies is not None:
-            cp_scope = cp_scope.where(CompanyParty.company.in_(sorted(target_companies)))
-        # La pertenencia por IN (subconsulta) garantiza una fila por tercero.
-        # Con EXISTS y una lista IN multi-valor SQLite devuelve una fila del
-        # tercero por cada compania coincidente; DISTINCT no es opcion porque
-        # invalida el ORDER BY por relevancia en PostgreSQL.
-        statement = statement.where(Party.id.in_(cp_scope))
-    elif company_scope is not None and spec.model is not Item and "company" in spec.allowed_filters:
-        statement = statement.where(_column_for(spec.model, spec.allowed_filters["company"]).in_(sorted(company_scope)))
+        return _apply_party_scope(statement, normalized_filters, company_scope)
+    if spec.model is Batch and company_scope is not None:
+        return _apply_batch_scope(statement, company_scope)
+    if company_scope is not None and spec.model is not Item and "company" in spec.allowed_filters:
+        return statement.where(_column_for(spec.model, spec.allowed_filters["company"]).in_(sorted(company_scope)))
     return statement
+
+
+def _apply_batch_scope(statement: Any, company_scope: set[str]) -> Any:
+    """Limita los lotes a los que tienen evidencia de inventario autorizada.
+
+    `Batch` no guarda compañía: su pertenencia se deriva del libro de stock y
+    de las capas de valoración. Un lote sin evidencia en las compañías
+    autorizadas no debe ser enumerable por el selector (#N6).
+    """
+    companies = sorted(company_scope)
+    valuation_batches = select(StockValuationLayer.batch_id).where(
+        StockValuationLayer.company.in_(companies),
+        StockValuationLayer.batch_id.is_not(None),
+    )
+    ledger_batches = select(StockLedgerEntry.batch_id).where(
+        StockLedgerEntry.company.in_(companies),
+        StockLedgerEntry.batch_id.is_not(None),
+    )
+    return statement.where(or_(Batch.id.in_(valuation_batches), Batch.id.in_(ledger_batches)))
+
+
+def _apply_user_catalog_scope(statement: Any, normalized_filters: dict[str, Any], company_scope: set[str]) -> Any:
+    """Limita el directorio de usuarios a las compañías autorizadas (#1321).
+
+    El filtro explícito `company` se intersecta con el alcance; una compañía
+    fuera de alcance queda descartada aunque el ACL ya la haya rechazado.
+    """
+    scopes = sorted(company_scope)
+    requested_companies = {str(value) for value in normalized_filters.get("company") or [] if str(value).strip()}
+    if requested_companies:
+        scopes = sorted(set(scopes) & requested_companies)
+    if not scopes:
+        return statement.where(false())
+    scoped_user_ids = select(UserCompanyAccess.user_id).where(UserCompanyAccess.company_code.in_(scopes))
+    return statement.where(or_(User.company.in_(scopes), User.id.in_(scoped_user_ids)))
+
+
+def _apply_party_scope(statement: Any, normalized_filters: dict[str, Any], company_scope: set[str] | None) -> Any:
+    """Filtra terceros por sus vínculos de compañía vigentes."""
+    target_companies: set[str] | None
+    if normalized_filters.get("company"):
+        target_companies = set(normalized_filters["company"])
+        if company_scope is not None:
+            target_companies = target_companies & company_scope
+    else:
+        target_companies = company_scope
+
+    cp_scope = select(CompanyParty.party_id).where(CompanyParty.is_active.is_(True))
+    if target_companies is not None:
+        cp_scope = cp_scope.where(CompanyParty.company.in_(sorted(target_companies)))
+    # La pertenencia por IN (subconsulta) garantiza una fila por tercero.
+    # Con EXISTS y una lista IN multi-valor SQLite devuelve una fila del
+    # tercero por cada compania coincidente; DISTINCT no es opcion porque
+    # invalida el ORDER BY por relevancia en PostgreSQL.
+    return statement.where(Party.id.in_(cp_scope))
 
 
 def _apply_active_only_filters(statement: Any, spec: SearchSelectSpec, active_only: bool) -> Any:
@@ -740,6 +848,8 @@ def search_select(
     """Busca opciones para un doctype registrado y devuelve un payload uniforme."""
     if doctype == "voucher_type":
         return _voucher_type_catalog(query, filters, limit)
+    if doctype == "dimension_value":
+        return _dimension_value_catalog(query, filters, limit, company_scope)
     if doctype in _STATIC_SEARCH_SELECT_OPTIONS:
         if filters:
             raise SearchSelectError(_("Filtros no permitidos para este tipo de seleccion."))
@@ -750,6 +860,7 @@ def search_select(
         raise SearchSelectError(_("Tipo de seleccion no registrado."), 404)
 
     normalized_filters, active_only = _normalize_active_filters(filters)
+    normalized_filters = _normalize_company_filter_values(normalized_filters)
 
     rejected_filters = sorted(set(normalized_filters) - set(spec.allowed_filters))
     if rejected_filters:
@@ -763,11 +874,12 @@ def search_select(
     statement = _apply_active_only_filters(statement, spec, active_only)
     statement = _apply_request_filters(statement, spec, normalized_filters)
     statement = _apply_search(statement, spec, normalized_query)
-    query_limit = _compute_query_limit(max_results, spec)
-    statement = statement.limit(query_limit)
 
-    rows = database.session.execute(statement).scalars().all()
-    serialized_results = _serialize_results(spec, rows)
+    if spec.deduplicate_by_value:
+        serialized_results = _collect_unique_values(statement, spec, max_results + 1)
+    else:
+        rows = database.session.execute(statement.limit(max_results + 1)).scalars().all()
+        serialized_results = _serialize_results(spec, rows)
     visible_rows = serialized_results[:max_results]
     return {
         "doctype": doctype,
@@ -775,6 +887,37 @@ def search_select(
         "results": visible_rows,
         "has_more": len(serialized_results) > max_results,
     }
+
+
+def _collect_unique_values(statement: Any, spec: SearchSelectSpec, wanted: int) -> list[dict[str, Any]]:
+    """Pagina la consulta hasta reunir suficientes valores distintos (#1464).
+
+    Un documento puede repetir su ``document_no`` en cada línea GL; limitar las
+    filas antes de deduplicar ocultaba documentos posteriores. Se recorre por
+    páginas con orden determinista hasta juntar ``wanted`` valores o agotar la
+    consulta, descartando filas sin valor (``NULL``) que producirían una opción
+    vacía o ``"None"``.
+    """
+    page_size = max(_compute_query_limit(wanted, spec), wanted)
+    ordered = statement.order_by(spec.model.id)
+    collected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    offset = 0
+    while len(collected) < wanted:
+        page = database.session.execute(ordered.offset(offset).limit(page_size)).scalars().all()
+        for row in page:
+            payload = _serialize_result(spec, row)
+            value = str(payload.get("value", ""))
+            if not value or value in seen:
+                continue
+            seen.add(value)
+            collected.append(payload)
+            if len(collected) >= wanted:
+                break
+        if len(page) < page_size:
+            break
+        offset += page_size
+    return collected
 
 
 def _search_static_options(doctype: str, query: str, limit: int | None) -> dict[str, Any]:
@@ -840,9 +983,33 @@ def _apply_default_filters(
         if spec.model is Party and field == "role":
             statement = _apply_role_filter(statement, [str(value)] if isinstance(value, str) else [value])
             continue
+        if spec.model is User and field == "company":
+            # #1321: la compañía del directorio incluye vínculos explícitos,
+            # no solo la compañía principal; ya se aplicó en _build_base_query.
+            continue
         column = _column_for(spec.model, field)
         statement = statement.where(_condition_for(column, [str(value)] if isinstance(value, str) else [value]))
     return statement
+
+
+def _normalize_company_filter_values(filters: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Convierte ULID de compañía a código antes de filtrar (#1327).
+
+    La capa de ACL acepta código o ID; los modelos de negocio guardan el
+    código. Normalizar aquí evita un catálogo vacío al usar el identificador.
+    """
+    values = filters.get("company")
+    if not values:
+        return filters
+    resolved: list[str] = []
+    for value in values:
+        entity = database.session.execute(
+            select(Entity.code).where((Entity.code == value) | (Entity.id == value))
+        ).scalar_one_or_none()
+        resolved.append(str(entity) if entity else value)
+    normalized = dict(filters)
+    normalized["company"] = resolved
+    return normalized
 
 
 def _is_activity_default(field: str, value: str | bool) -> bool:
@@ -869,6 +1036,8 @@ def _apply_single_request_filter(
     if spec.model is Item and filter_name == "company":
         return statement
     if spec.model is Party and filter_name == "company":
+        return statement
+    if spec.model is User and filter_name == "company":
         return statement
     if spec.model is Party and filter_name in ("role", "party_type"):
         return _apply_role_filter(statement, clean_values)
@@ -986,7 +1155,10 @@ def _column_for(model: type[Any], field: str) -> InstrumentedAttribute[Any]:
 
 
 def _serialize_result(spec: SearchSelectSpec, row: Any) -> dict[str, Any]:
-    value = str(getattr(row, spec.value_field))
+    if spec.value_builder is not None:
+        value = spec.value_builder(row)
+    else:
+        value = str(getattr(row, spec.value_field))
     label = spec.label_builder(row)
     payload: dict[str, Any] = {"id": value, "value": value, "label": label, "display_name": label}
     for field in (
@@ -1004,6 +1176,10 @@ def _serialize_result(spec: SearchSelectSpec, row: Any) -> dict[str, Any]:
         "default_uom",
         "default_naming_series_id",
         "default_external_counter_id",
+        "weight",
+        "weight_uom",
+        "volume",
+        "volume_uom",
         "has_batch",
         "has_serial_no",
         "has_expiry_date",

@@ -9,7 +9,7 @@
 </div>
 {%- endif -%}
 
-<nav aria-label="breadcrumb">
+<nav aria-label="{{ _('Ruta de navegación') }}">
   <ol class="breadcrumb lh-sm">
     <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark"><i
           class="bi bi-house"></i> {{ _('Inicio') }}</a></li>
@@ -44,7 +44,7 @@
 {{ macros.detail_nav_buttons(
             url_for('compras.compras_orden_compra_lista'),
             url_for('compras.compras_orden_compra_nuevo')) }}
-{{ macros.document_print_button("purchase_order", registro.id) }}
+{{ macros.document_print_button("purchase_order", registro.id, company=registro.company) }}
 {{ macros.document_create_actions("purchase_order", registro) }}
 {% endset %}
 {% set currency_code = document_currency_code(registro) %}
@@ -59,6 +59,7 @@
       (_('Fecha'), registro.posting_date),
       (_('Proveedor'), registro.supplier_name or registro.supplier_id),
       (_('Total'), format_money_with_currency(registro.grand_total, currency_code)),
+      (_('Impuestos'), format_money_with_currency(registro.tax_total, currency_code)),
       (_('Moneda'), currency_code),
       (_('Observaciones'), registro.remarks)
     ],

@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 
-{% block content %}
+{% block contenido %}
 <div class="container-fluid">
     <div class="pt-3 pb-2 mb-3 border-bottom">
         <h1 class="h2">{% if template %}{{ _('Editar') }}{% else %}{{ _('Nuevo') }}{% endif %} {{ _('formato de impresión') }}</h1>
     </div>
 
     <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="row">
             <div class="col-md-8">
                 <div class="card mb-4 shadow-sm">
@@ -61,6 +62,13 @@
                             </select>
                             <div class="form-text">{{ _("Solo aplica a formatos de cheque; cada banco puede tener su propio formato.") }}</div>
                         </div>
+                        <div x-data="{ fixed: {{ (not template or template.is_fixed_size) | tojson }} }">
+                            <div class="form-check mb-3">
+                                <input type="hidden" name="is_fixed_size" value="0">
+                                <input class="form-check-input" type="checkbox" name="is_fixed_size" id="is_fixed_size" value="1" x-model="fixed">
+                                <label class="form-check-label" for="is_fixed_size">{{ _('Tamaño de papel fijo') }}</label>
+                            </div>
+                            <div x-show="fixed">
                         <div class="row">
                             <div class="col-6">
                                 <div class="mb-3">
@@ -81,12 +89,14 @@
                                 </div>
                             </div>
                         </div>
+                            </div>
                         {% if template %}
                         <div class="mb-3">
                             <label class="form-label small fw-bold">{{ _('Nota de cambio') }} ({{ _('Versión') }} {{ template.version }})</label>
                             <input type="text" name="change_note" class="form-control form-control-sm" placeholder="{{ _('¿Qué cambió?') }}">
                         </div>
                         {% endif %}
+                        </div>
                         <hr>
                         <button type="submit" class="btn btn-primary btn-sm w-100 mb-2">
                             <i class="bi bi-save me-1"></i>{{ _('Guardar cambios') }}

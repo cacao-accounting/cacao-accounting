@@ -34,22 +34,6 @@ from cacao_accounting.database import (
 
 from cacao_accounting.i18n import LazyText, _, _l
 
-try:  # pragma: no cover - fallback defensivo para contextos sin Flask-Babel inicializado.
-    from flask_babel import gettext as _fallback_gettext
-except ImportError:  # pragma: no cover
-
-    def _fallback_gettext(value: str) -> str:
-        return value
-
-else:
-
-    def _fallback_gettext(value: str) -> str:
-        try:
-            return _fallback_gettext(value)
-        except (KeyError, RuntimeError):
-            return value
-
-
 SECTION_OPERATING = "operating"
 SECTION_INVESTING = "investing"
 SECTION_FINANCING = "financing"
@@ -168,6 +152,8 @@ def suggest_section(account: Accounts) -> str | None:
     El resultado nunca configura nada por sí mismo: solo preselecciona el
     valor del formulario hasta que el usuario guarda el mapeo explícito.
     """
+    if is_profit_and_loss_account(account):
+        return None
     suggestion = _SUGGESTION_BY_ACCOUNT_TYPE.get((account.account_type or "").strip().lower())
     if suggestion:
         return suggestion
@@ -177,6 +163,16 @@ def suggest_section(account: Accounts) -> str | None:
     if classification in {"pasivo", "liability", "patrimonio", "equity"}:
         return SECTION_FINANCING
     return None
+
+
+def is_profit_and_loss_account(account: Accounts) -> bool:
+    """Indica si la cuenta alimenta el resultado neto del EFE (IAS 7, #1249).
+
+    Las cuentas de ingresos, costos y gastos no se mapean a operación,
+    inversión ni financiamiento: su efecto se reporta dentro de la utilidad
+    neta. Los ajustes del método indirecto se representan aparte.
+    """
+    return normalize_classification(account.classification) in _PL_CLASSIFICATIONS
 
 
 def load_cash_flow_mappings(company: str) -> dict[str, str]:
@@ -197,17 +193,23 @@ def save_cash_flow_mappings(company: str, overrides: dict[str, str | None]) -> N
     configuraciones inválidas desde la vista dedicada.
     """
     clean: dict[str, str] = {}
+    # Validar todas las cuentas recibidas, incluso las que llegan sin sección,
+    # para impedir que un origen parcial o manipulado borre mappings ajenos.
     for account_id, raw_section in overrides.items():
-        section = (raw_section or "").strip().lower()
-        if not section:
-            continue
-        if section not in VALID_SECTIONS:
-            raise ValueError(_("Sección de flujo inválida: %(section)s") % {"section": section})
         account = database.session.execute(
             select(Accounts).where(Accounts.id == account_id, Accounts.entity == company)
         ).scalar_one_or_none()
         if account is None:
             raise ValueError(_("La cuenta indicada no pertenece a la compañía."))
+        section = (raw_section or "").strip().lower()
+        if not section:
+            continue
+        if section not in VALID_SECTIONS:
+            raise ValueError(_("Sección de flujo inválida: %(section)s") % {"section": section})
+        if is_profit_and_loss_account(account) and section != SECTION_CASH:
+            # IAS 7 / decisión #1249: las cuentas de resultado no se reclasifican
+            # por mapeo; su efecto vive en la utilidad neta del EFE.
+            raise ValueError(_("Las cuentas de ingresos, costos y gastos no se mapean a secciones del estado de flujo."))
         clean[account_id] = section
 
     existing = {
@@ -216,7 +218,11 @@ def save_cash_flow_mappings(company: str, overrides: dict[str, str | None]) -> N
             select(CashFlowAccountMapping.account_id, CashFlowAccountMapping).where(CashFlowAccountMapping.company == company)
         ).all()
     }
+    # Solo se tocan los mapeos de las cuentas presentes en ``overrides``; los
+    # omitidos se conservan para que un POST parcial no los elimine.
     for account_id, mapping in existing.items():
+        if account_id not in overrides:
+            continue
         target = clean.get(account_id)
         if target is None:
             database.session.delete(mapping)
@@ -230,15 +236,15 @@ def save_cash_flow_mappings(company: str, overrides: dict[str, str | None]) -> N
 def _movement_scope_filters(company: str, ledger: Book, period_start: Any, period_end: Any) -> list[Any]:
     """Filtros comunes del alcance contable del EFE.
 
-    Excluye anulados, reversas y comprobantes de cierre fiscal: mismas bases
-    de la balanza de comprobación por defecto, de modo que la utilidad y los
-    movimientos de balance provengan del mismo universo de líneas.
+    Conserva las reversiones interperíodo vigentes y excluye las anulaciones
+    del mismo período mediante el alcance efectivo del GL.
     """
+    from cacao_accounting.cancellation_scope import effective_gl_scope
+
     filters = [
         GLEntry.company == company,
         GLEntry.ledger_id == ledger.id,
-        GLEntry.is_cancelled.is_(False),
-        GLEntry.is_reversal.is_(False),
+        *effective_gl_scope(),
         GLEntry.is_fiscal_year_closing.is_(False),
     ]
     if period_start:
@@ -249,18 +255,46 @@ def _movement_scope_filters(company: str, ledger: Book, period_start: Any, perio
 
 
 def _moving_accounts(company: str, ledger: Book, period_start: Any, period_end: Any) -> list[tuple[Accounts, Any]]:
-    """Cuentas con movimiento neto distinto de cero dentro de la ventana."""
+    """Cuentas con movimiento en la ventana o saldo de apertura distinto de cero."""
+    from cacao_accounting.cancellation_scope import effective_gl_scope
+    from sqlalchemy import func
+
     rows = database.session.execute(
         select(Accounts, GLEntry.debit - GLEntry.credit)
         .join(GLEntry, GLEntry.account_id == Accounts.id)
         .where(*_movement_scope_filters(company, ledger, period_start, period_end))
     ).all()
     deltas: dict[str, Decimal] = {}
+    window_deltas: dict[str, Decimal] = {}
     by_account: dict[str, Accounts] = {}
     for account, delta in rows:
         by_account[account.id] = account
-        deltas[account.id] = deltas.get(account.id, Decimal("0")) + Decimal(str(delta or "0"))
-    return [(by_account[account_id], delta) for account_id, delta in deltas.items() if delta != 0]
+        window_delta = Decimal(str(delta or "0"))
+        window_deltas[account.id] = window_deltas.get(account.id, Decimal("0")) + window_delta
+        deltas[account.id] = deltas.get(account.id, Decimal("0")) + window_delta
+    if period_start:
+        opening_rows = database.session.execute(
+            select(Accounts, func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0))
+            .join(GLEntry, GLEntry.account_id == Accounts.id)
+            .where(
+                GLEntry.company == company,
+                GLEntry.ledger_id == ledger.id,
+                *effective_gl_scope(),
+                GLEntry.is_fiscal_year_closing.is_(False),
+                GLEntry.posting_date < period_start,
+            )
+            .group_by(Accounts.id)
+        ).all()
+        for account, opening in opening_rows:
+            by_account[account.id] = account
+            deltas[account.id] = deltas.get(account.id, Decimal("0")) + Decimal(str(opening or "0"))
+    # Una cuenta con movimiento de ventana debe permanecer visible aunque ese
+    # movimiento cancele exactamente su saldo de apertura (#2413).
+    return [
+        (by_account[account_id], delta)
+        for account_id, delta in deltas.items()
+        if delta != 0 or window_deltas.get(account_id, Decimal("0")) != 0
+    ]
 
 
 def get_cash_flow_configuration_status(
@@ -327,40 +361,45 @@ def _cash_flow_movement_totals(
         .where(*_movement_scope_filters(filters.company, ledger, None, period_end))
     )
     for entry, account in database.session.execute(query).all():
-        if account is None:
-            continue
-        delta = _decimal_value(entry.debit) - _decimal_value(entry.credit)
-        before_start = bool(period_start) and entry.posting_date < period_start
-        if before_start:
-            if mappings.get(account.id) == SECTION_CASH:
-                totals.cash_opening += delta
-            continue
-        if mappings.get(account.id) == SECTION_CASH:
-            totals.cash_window_delta += delta
-            continue
-        classification = normalize_classification(account.classification)
-        if classification in {"ingreso", "income"}:
-            totals.net_profit += _decimal_value(entry.credit) - _decimal_value(entry.debit)
-            continue
-        if classification in {"costo", "cost", "gasto", "expense"}:
-            totals.net_profit -= delta
-            continue
-        section = mappings.get(account.id)
-        if section not in totals.section_totals:
-            continue
-        contribution = -delta
-        totals.section_totals[section] += contribution
-        detail = totals.section_details[section].setdefault(
-            account.id,
-            {
-                "account_code": account.code or "",
-                "account_name": account.name or "",
-                "amount": Decimal("0"),
-                "level": (account.code or "").count(".") + 1,
-            },
-        )
-        detail["amount"] += contribution
+        _accumulate_cash_flow_entry(totals, entry, account, period_start, mappings, _decimal_value)
     return totals
+
+
+def _accumulate_cash_flow_entry(totals, entry, account, period_start, mappings, decimal_value) -> None:
+    """Update cash-flow totals for one ledger entry and its account."""
+    if account is None:
+        return
+    delta = decimal_value(entry.debit) - decimal_value(entry.credit)
+    before_start = bool(period_start) and entry.posting_date < period_start
+    section = mappings.get(account.id)
+    if before_start:
+        if section == SECTION_CASH:
+            totals.cash_opening += delta
+        return
+    if section == SECTION_CASH:
+        totals.cash_window_delta += delta
+        return
+    classification = normalize_classification(account.classification)
+    if classification in {"ingreso", "income"}:
+        totals.net_profit += decimal_value(entry.credit) - decimal_value(entry.debit)
+        return
+    if classification in {"costo", "cost", "gasto", "expense"}:
+        totals.net_profit -= delta
+        return
+    if section not in totals.section_totals:
+        return
+    contribution = -delta
+    totals.section_totals[section] += contribution
+    detail = totals.section_details[section].setdefault(
+        account.id,
+        {
+            "account_code": account.code or "",
+            "account_name": account.name or "",
+            "amount": Decimal("0"),
+            "level": (account.code or "").count(".") + 1,
+        },
+    )
+    detail["amount"] += contribution
 
 
 def _cash_flow_detail_rows(section: str, details: dict[str, dict[str, Any]]) -> list[Any]:
@@ -568,8 +607,9 @@ def get_cash_flow_config_overview(company: str) -> dict[str, Any]:
             "classification": normalize_classification(account.classification) or "",
             "account_type": account.account_type or "",
             "suggestion": suggest_section(account),
-            "section": mappings.get(account.id),
+            "section": None if is_profit_and_loss_account(account) else mappings.get(account.id),
             "has_movement": account.id in accounts_with_movement,
+            "mappable": not is_profit_and_loss_account(account),
         }
         for account in accounts_list
     ]
@@ -578,6 +618,6 @@ def get_cash_flow_config_overview(company: str) -> dict[str, Any]:
     return {
         "rows": rows,
         "mapped_count": mapped_count,
-        "pending_count": sum(1 for row in rows if row["section"] is None and row["has_movement"]),
+        "pending_count": sum(1 for row in rows if row["mappable"] and row["section"] is None and row["has_movement"]),
         "sections": VALID_SECTIONS,
     }

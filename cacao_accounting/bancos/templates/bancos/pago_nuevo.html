@@ -137,7 +137,7 @@
     return {
       header: {
         payment_type: config.initial.payment_type || 'receive',
-        posting_date: config.initial.posting_date || new Date().toISOString().slice(0, 10),
+        posting_date: config.initial.posting_date || globalThis.cacaoLocalIsoDate(new Date()),
         mode_of_payment: config.initial.mode_of_payment || 'transfer',
         company: config.initial.company || '',
         company_locked: Boolean(config.initial.flow_locked),
@@ -166,7 +166,12 @@
       references: {
         activeIndex: null,
         modalLine: null,
+        requestId: 0,
+        boundParty: config.initial.party_id || '',
+        boundCompany: config.initial.company || '',
       },
+      taxPreviewRequestId: 0,
+      taxPreviewSignature: '',
       taxCharges: {
         loading: false,
         error: '',
@@ -203,9 +208,11 @@
           }
         });
         this.$watch('header.party_id', (val) => {
+          this.resetReferenceSelection(val, this.header.company);
           if (val && this.header.company) this.fetchPendingReferences();
         });
         this.$watch('header.company', (val) => {
+          this.resetReferenceSelection(this.header.party_id, val);
           if (val && this.header.party_id) this.fetchPendingReferences();
         });
         this.fetchTaxPreview();
@@ -216,6 +223,7 @@
       },
 
       applyBankAccount: function (option) {
+        const previousCurrency = this.header.currency;
         this.header.bank_account_id = option.value || '';
         this.header.currency = option.currency || (option.extra && option.extra.currency) || '';
         this.header.bank_default_external_counter_id = option.default_external_counter_id
@@ -228,45 +236,125 @@
           this.header.external_counter_id = this.header.bank_default_external_counter_id || this.header.external_counter_id || '';
           this.header.external_number = this.header.bank_default_external_number || this.header.external_number || '';
         }
+        if (previousCurrency !== this.header.currency) {
+          this.lines.forEach((line) => {
+            line.payment_exchange_rate = line.currency === this.header.currency ? '1' : '0';
+            line.payment_amount = '0';
+          });
+          this.calculateTotal();
+        }
       },
 
-      parseNumber: function (value) {
-        const parsed = Number.parseFloat(value);
-        return Number.isFinite(parsed) ? parsed : 0;
+      formatDecimal: function (value, decimals = 2) {
+        return globalThis.cacaoDecimal.formatFixed(value || 0, decimals, 'es-NI');
       },
 
       toCurrencyString: function (value) {
         if (value === null || value === undefined || value === '') return '0';
-        const str = typeof value === 'string' ? value.trim() : String(value);
+        let str = typeof value === 'string' ? value.trim() : String(value);
         if (!str) return '0';
-        const num = Number(str);
-        if (Number.isNaN(num) || !Number.isFinite(num)) return '0';
-        const formatted = num.toFixed(9).replace(/0{1,9}$/, '').replace(/\.$/, '') || '0';
-        return formatted === '-0' ? '0' : formatted;
+        // Normalizar notacion exponencial de JS sin pasar por Number para preservar decimales.
+        const expMatch = str.match(/^([-+]?)(\d+)(?:\.(\d+))?[eE]([-+]?\d+)$/);
+        if (expMatch) {
+          const sign = expMatch[1] || '';
+          const digits = (expMatch[2] + (expMatch[3] || '')).replace(/^0+/, '') || '0';
+          const exp = Number.parseInt(expMatch[4], 10) - (expMatch[3] || '').length;
+          if (exp >= 0) str = sign + digits + '0'.repeat(exp);
+          else {
+            const pos = digits.length + exp;
+            str = sign + (pos > 0 ? digits.slice(0, pos) + '.' + digits.slice(pos) : '0.' + '0'.repeat(-pos) + digits);
+          }
+        }
+        if (!/^[-+]?\d+(?:\.\d+)?$/.test(str)) return '0';
+        const sign = str.startsWith('-') ? '-' : '';
+        const unsigned = str.replace(/^[-+]/, '');
+        const [intPartRaw, fracRaw = ''] = unsigned.split('.');
+        const intPart = intPartRaw.replace(/^0+(?=\d)/, '') || '0';
+        let frac = fracRaw.slice(0, 9);
+        while (frac.endsWith('0')) frac = frac.slice(0, -1);
+        const formatted = frac ? intPart + '.' + frac : intPart;
+        return sign && formatted !== '0' ? sign + formatted : formatted;
+      },
+
+      decimalParts: function (value) {
+        const str = this.toCurrencyString(value);
+        const negative = str.startsWith('-');
+        const unsigned = str.replace(/^-/, '');
+        const [intPart, fracPart = ''] = unsigned.split('.');
+        return { negative, digits: BigInt(intPart + fracPart), scale: fracPart.length };
+      },
+
+      decimalFromParts: function (negative, digits, scale) {
+        let text = digits.toString();
+        if (scale > 0) {
+          text = text.padStart(scale + 1, '0');
+          text = text.slice(0, -scale) + '.' + text.slice(-scale);
+          while (text.endsWith('0')) text = text.slice(0, -1);
+          text = text.replace(/\.$/, '');
+        }
+        text = text || '0';
+        return negative && text !== '0' ? '-' + text : text;
+      },
+
+      decimalAdd: function (left, right) {
+        const a = this.decimalParts(left);
+        const b = this.decimalParts(right);
+        const scale = Math.max(a.scale, b.scale);
+        const av = (a.negative ? -a.digits : a.digits) * (10n ** BigInt(scale - a.scale));
+        const bv = (b.negative ? -b.digits : b.digits) * (10n ** BigInt(scale - b.scale));
+        const total = av + bv;
+        return this.decimalFromParts(total < 0n, total < 0n ? -total : total, scale);
+      },
+
+      decimalSubtract: function (left, right) {
+        return this.decimalAdd(left, this.toCurrencyString(right).startsWith('-')
+          ? this.toCurrencyString(right).slice(1)
+          : '-' + this.toCurrencyString(right));
+      },
+
+      decimalMultiply: function (left, right) {
+        const a = this.decimalParts(left);
+        const b = this.decimalParts(right);
+        return this.decimalFromParts(a.negative !== b.negative, a.digits * b.digits, a.scale + b.scale);
+      },
+
+      decimalCompare: function (left, right) {
+        const a = this.decimalParts(left);
+        const b = this.decimalParts(right);
+        const scale = Math.max(a.scale, b.scale);
+        const av = (a.negative ? -a.digits : a.digits) * (10n ** BigInt(scale - a.scale));
+        const bv = (b.negative ? -b.digits : b.digits) * (10n ** BigInt(scale - b.scale));
+        return av < bv ? -1 : av > bv ? 1 : 0;
+      },
+
+      decimalMax: function (left, right) {
+        return this.decimalCompare(left, right) >= 0 ? this.toCurrencyString(left) : this.toCurrencyString(right);
       },
 
       formatCurrency: function (val) {
-        return (this.header.currency || 'NIO') + ' ' + this.parseNumber(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return (this.header.currency || 'NIO') + ' ' + this.formatDecimal(val, 2);
       },
 
       normalizeReferenceAllocation: function (line) {
         if (!line) return null;
-        const allocated = this.parseNumber(line.allocated_amount || 0);
-        const outstanding = this.parseNumber(line.outstanding_amount || 0);
-        if (allocated < 0) {
-          line.allocated_amount = 0;
-        } else if (outstanding > 0 && allocated > outstanding) {
-          line.allocated_amount = outstanding;
-        } else {
-          line.allocated_amount = allocated;
+        let allocated = this.toCurrencyString(line.allocated_amount || 0);
+        const outstanding = this.toCurrencyString(line.outstanding_amount || 0);
+        if (this.decimalCompare(allocated, 0) < 0) {
+          allocated = '0';
+        } else if (this.decimalCompare(outstanding, 0) > 0 && this.decimalCompare(allocated, outstanding) > 0) {
+          allocated = outstanding;
         }
+        line.allocated_amount = allocated;
         const documentCurrency = line.currency || this.header.currency;
         const paymentCurrency = this.header.currency;
-        let crossRate = this.parseNumber(line.payment_exchange_rate || 0);
-        if (!crossRate && documentCurrency === paymentCurrency) crossRate = 1;
-        line.payment_exchange_rate = crossRate || line.payment_exchange_rate || 0;
-        const cashDocumentAmount = Math.max(allocated - this.parseNumber(line.discount_amount || 0) - this.parseNumber(line.gain_loss_amount || 0), 0);
-        line.payment_amount = cashDocumentAmount * this.parseNumber(line.payment_exchange_rate || 0);
+        let crossRate = this.toCurrencyString(line.payment_exchange_rate || 0);
+        if (this.decimalCompare(crossRate, 0) === 0 && documentCurrency === paymentCurrency) crossRate = '1';
+        line.payment_exchange_rate = crossRate;
+        const cashDocumentAmount = this.decimalMax(
+          this.decimalSubtract(this.decimalSubtract(allocated, line.discount_amount || 0), line.gain_loss_amount || 0),
+          0
+        );
+        line.payment_amount = this.decimalMultiply(cashDocumentAmount, line.payment_exchange_rate || 0);
         return line;
       },
 
@@ -276,19 +364,19 @@
       },
 
       totalApplied: function () {
-        return this.lines.reduce((sum, line) => sum + this.parseNumber(line.payment_amount || 0), 0);
+        return this.lines.reduce((sum, line) => this.decimalAdd(sum, line.payment_amount || 0), '0');
       },
 
       withholdingTotal: function () {
         return (this.taxCharges.lines || []).reduce((sum, line) => {
-          return line.type === 'withholding' ? sum + this.parseNumber(line.amount || 0) : sum;
-        }, 0);
+          return line.type === 'withholding' ? this.decimalAdd(sum, line.amount || 0) : sum;
+        }, '0');
       },
 
       unallocatedAmount: function () {
-        const headerTotal = this.parseNumber(this.header.paid_amount || 0);
-        const delta = headerTotal - this.totalApplied();
-        return Math.max(delta, 0);
+        const headerTotal = this.toCurrencyString(this.header.paid_amount || 0);
+        const delta = this.decimalSubtract(headerTotal, this.totalApplied());
+        return this.decimalMax(delta, 0);
       },
 
       removeReferenceLine: function (index) {
@@ -313,14 +401,26 @@
         if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
       },
 
+      resetReferenceSelection: function (partyId, company) {
+        // Invalida cualquier respuesta en curso y limpia las asignaciones previas
+        // para no enviar referencias de otro tercero/compañía (#1379).
+        const changed = partyId !== this.references.boundParty || company !== this.references.boundCompany;
+        this.references.boundParty = partyId;
+        this.references.boundCompany = company;
+        this.references.requestId += 1;
+        if (!changed) return;
+        this.lines = [];
+        this.references.activeIndex = null;
+        this.references.modalLine = null;
+        this.calculateTotal();
+      },
+
       fetchPendingReferences: async function () {
         if (!this.header.company || !this.header.party_id) return;
         const party_type = this.header.party_type;
         const company = this.header.company;
         const party_id = this.header.party_id;
-
-        // Limpiar líneas si el tercero cambió radicalmente (opcional, pero seguro)
-        // this.lines = [];
+        const requestId = ++this.references.requestId;
 
         const sourceTypes = party_type === 'customer'
           ? ['sales_invoice', 'sales_debit_note', 'sales_credit_note']
@@ -341,6 +441,8 @@
         try {
           const response = await fetch(`/api/document-flow/payment-reference-candidates?${params.toString()}`, { credentials: 'same-origin' });
           const data = await response.json();
+          // Descarta respuestas obsoletas de un tercero/compañía que ya no está vigente.
+          if (requestId !== this.references.requestId) return;
           if (response.ok && data.items) {
             const existingKeys = new Set(this.lines.map(l => `${l.flow_source_type || l.reference_type || ''}:${l.reference_id}`));
             data.items.forEach(item => {
@@ -392,8 +494,15 @@
         };
       },
 
+      _taxPreviewStateSignature: function () {
+        return JSON.stringify({ company: this.header.company || '', total: this.toCurrencyString(this.totalApplied()) });
+      },
+
       fetchTaxPreview: async function () {
         if (!this.header.company) return;
+        const requestId = ++this.taxPreviewRequestId;
+        const signature = this._taxPreviewStateSignature();
+        this.taxPreviewSignature = '';
         this.taxCharges.loading = true;
         this.taxCharges.error = '';
         const csrfInput = document.querySelector('input[name="csrf_token"]');
@@ -406,16 +515,21 @@
             body: JSON.stringify(this.buildFiscalPayload())
           });
           const data = await response.json();
+          if (requestId !== this.taxPreviewRequestId) return;
           if (!response.ok) {
             this.taxCharges.error = data.message || '{{ _("No se pudo calcular.") }}';
+            this.taxCharges.lines = [];
             this.taxCharges.loading = false;
             return;
           }
           this.taxCharges.summary = data.summary || this.taxCharges.summary;
           this.taxCharges.lines = data.tax_lines || [];
+          this.taxPreviewSignature = signature;
           this.taxCharges.loading = false;
         } catch {
+          if (requestId !== this.taxPreviewRequestId) return;
           this.taxCharges.error = '{{ _("No se pudo calcular.") }}';
+          this.taxCharges.lines = [];
           this.taxCharges.loading = false;
         }
       },
@@ -487,12 +601,12 @@
       },
 
       calculateTaxLine: function (line) {
-        line.base_amount = this.parseNumber(line.base_amount || this.totalApplied() || 0);
-        line.rate = this.parseNumber(line.rate || 0);
+        line.base_amount = this.toCurrencyString(line.base_amount || this.totalApplied() || 0);
+        line.rate = this.toCurrencyString(line.rate || 0);
         if (line.calculation_method === 'percentage') {
-          line.amount = line.base_amount * line.rate / 100;
+          line.amount = this.decimalMultiply(this.decimalMultiply(line.base_amount, line.rate), '0.01');
         } else {
-          line.amount = this.parseNumber(line.amount || 0);
+          line.amount = this.toCurrencyString(line.amount || 0);
         }
       },
 
@@ -500,20 +614,20 @@
         const lines = this.taxCharges.lines || [];
         const documentTaxTotal = lines.reduce((total, line) => {
           if (line.type === 'withholding' || line.included_in_price || line.affects_document_total === false) return total;
-          return total + this.parseNumber(line.amount || 0);
-        }, 0);
+          return this.decimalAdd(total, line.amount || 0);
+        }, '0');
         const capitalizableTaxTotal = lines.reduce((total, line) => {
           if (line.accounting_treatment !== 'capitalizable_inventory_cost') return total;
-          return total + this.parseNumber(line.amount || 0);
-        }, 0);
+          return this.decimalAdd(total, line.amount || 0);
+        }, '0');
         const separateTaxTotal = lines.reduce((total, line) => {
           if (line.accounting_treatment !== 'separate_tax_account') return total;
-          return total + this.parseNumber(line.amount || 0);
-        }, 0);
+          return this.decimalAdd(total, line.amount || 0);
+        }, '0');
         const withholdingTotal = lines.reduce((total, line) => {
           if (line.type !== 'withholding') return total;
-          return total + this.parseNumber(line.amount || 0);
-        }, 0);
+          return this.decimalAdd(total, line.amount || 0);
+        }, '0');
         const subtotal = this.totalApplied();
         this.taxCharges.summary = {
           subtotal: this.toCurrencyString(subtotal),
@@ -521,20 +635,30 @@
           capitalizable_tax_total: this.toCurrencyString(capitalizableTaxTotal),
           separate_tax_total: this.toCurrencyString(separateTaxTotal),
           withholding_total: this.toCurrencyString(withholdingTotal),
-          grand_total: this.toCurrencyString(subtotal + documentTaxTotal)
+          grand_total: this.toCurrencyString(this.decimalAdd(subtotal, documentTaxTotal))
         };
       },
 
       prepareSubmit: function (event) {
-        if (!this.header.company || !this.header.bank_account_id || this.header.paid_amount < 0) {
+        if (!this.header.company || !this.header.bank_account_id || this.decimalCompare(this.header.paid_amount || 0, 0) < 0) {
           event.preventDefault();
           alert("{{ _('Por favor complete los campos obligatorios.') }}");
+          return;
+        }
+        // #1513: nunca serializar líneas fiscales calculadas para otro importe
+        // o compañía; una respuesta tardía o una edición sin recalcular deja
+        // el preview fuera de vigor y bloquea el guardado hasta recalcularlo.
+        const currentSignature = this._taxPreviewStateSignature();
+        if (this.taxCharges.loading || (this.taxPreviewSignature && this.taxPreviewSignature !== currentSignature)) {
+          event.preventDefault();
+          this.taxCharges.error = '{{ _("El preview fiscal quedó desactualizado; vuelva a calcularlo antes de guardar.") }}';
           return;
         }
         for (const line of this.lines) {
           this.normalizeReferenceAllocation(line);
         }
-        if (this.totalApplied() > this.parseNumber(this.header.paid_amount || 0) + this.withholdingTotal() + 0.01) {
+        const available = this.decimalAdd(this.decimalAdd(this.header.paid_amount || 0, this.withholdingTotal()), '0.01');
+        if (this.decimalCompare(this.totalApplied(), available) > 0) {
           event.preventDefault();
           alert("{{ _('El total aplicado no puede ser mayor al monto total del pago.') }}");
           return;
@@ -586,7 +710,7 @@
     <div class="row g-3">
       <div class="col-md-3">
           <label class="form-label text-muted small mb-1">{{ _('Tipo de pago') }} <span class="text-danger">*</span></label>
-          <select class="form-select bg-light" x-model="header.payment_type">
+          <select id="payment_type" class="form-select bg-light" x-model="header.payment_type">
               <option value="receive">{{ _('Recibir/Recibido') }}</option>
               <option value="pay">{{ _('Pagar/Pagado') }}</option>
           </select>
@@ -610,7 +734,7 @@
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar compañía...') }}" required :readonly="header.company_locked">
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
-              <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+              <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
             </template>
           </div>
         </div>
@@ -632,7 +756,7 @@
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta...') }}" required>
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
-              <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+              <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
             </template>
           </div>
         </div>
@@ -652,7 +776,7 @@
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Forma de pago...') }}" required>
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
-              <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+              <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
             </template>
           </div>
         </div>
@@ -662,8 +786,11 @@
         <div class="ca-smart-select" x-data='smartSelect({
             doctype: "naming_series",
             name: "naming_series_id",
-            filters: { company: { selector: "#company_val" }, entity_type: function() { return "payment_entry" } },
-            filterSources: ["#company_val"],
+            filters: {
+              company: { selector: "#company_val" },
+              entity_type: function() { return header.payment_type === 'pay' ? 'bank_payment' : 'bank_receipt' }
+            },
+            filterSources: ["#company_val", "#payment_type"],
             requiredFilters: ["company"],
             preload: true,
             loadOnFilterChange: true,
@@ -674,7 +801,7 @@
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Secuencia...') }}" required>
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
-              <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+              <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
             </template>
           </div>
         </div>
@@ -702,13 +829,17 @@
               onSelect: function(opt) {
                 header.external_counter_id = opt.value;
                 header.external_number = opt.next_suggested_formatted || "";
+              },
+              onClear: function() {
+                header.external_counter_id = "";
+                header.external_number = "";
               }
             })'>
             <input type="hidden" x-model="selectedValue">
             <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar chequera...') }}">
             <div class="ca-smart-select-menu" x-show="open" x-cloak>
               <template x-for="opt in options" :key="opt.value">
-                <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+                <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
               </template>
             </div>
           </div>
@@ -742,7 +873,7 @@
                 <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Tipo de tercero...') }}" required>
                 <div class="ca-smart-select-menu" x-show="open" x-cloak>
                   <template x-for="opt in options" :key="opt.value">
-                    <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+                    <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
                   </template>
                 </div>
               </div>
@@ -757,13 +888,14 @@
                   requiredFilters: ["party_type"],
                   initialValue: "{{ initial_payment.party_id if initial_payment else "" }}",
                   preloadOnFocus: true,
-                  onSelect: function(opt) { header.party_id = opt.value; header.party_name = opt.display_name; }
+                  onSelect: function(opt) { header.party_id = opt.value; header.party_name = opt.display_name; },
+                  onClear: function() { header.party_id = ""; header.party_name = ""; }
                 })'>
                 <input type="hidden" x-model="selectedValue">
                 <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar tercero...') }}">
                 <div class="ca-smart-select-menu" x-show="open" x-cloak>
                   <template x-for="opt in options" :key="opt.value">
-                    <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+                    <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
                   </template>
                 </div>
               </div>
@@ -820,8 +952,8 @@
                         <td class="text-center" x-text="index + 1"></td>
                         <td x-text="line.reference_label || line.flow_source_type || line.reference_type"></td>
                         <td x-text="line.document_no"></td>
-                        <td class="text-end" x-text="(line.currency || '') + ' ' + parseNumber(line.total_amount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
-                        <td class="text-end" x-text="(line.currency || '') + ' ' + parseNumber(line.outstanding_amount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
+                        <td class="text-end" x-text="(line.currency || '') + ' ' + formatDecimal(line.total_amount, 2)"></td>
+                        <td class="text-end" x-text="(line.currency || '') + ' ' + formatDecimal(line.outstanding_amount, 2)"></td>
                         <td class="text-end">
                             <input type="number" step="0.01" min="0" class="form-control form-control-sm text-end border-0 bg-transparent"
                                    x-model="line.allocated_amount" @input="normalizeReferenceAllocation(line); calculateTotal()">
@@ -911,9 +1043,9 @@
                             <td class="text-center" x-text="index + 1"></td>
                             <td x-text="line.concept"></td>
                             <td x-text="line.type"></td>
-                            <td class="text-end" x-text="Number(line.base_amount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
-                            <td class="text-end" x-text="Number(line.rate || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
-                            <td class="text-end" x-text="Number(line.amount || 0).toLocaleString(undefined, {minimumFractionDigits: 2})"></td>
+                            <td class="text-end" x-text="formatDecimal(line.base_amount, 2)"></td>
+                            <td class="text-end" x-text="formatDecimal(line.rate, 2)"></td>
+                            <td class="text-end" x-text="formatDecimal(line.amount, 2)"></td>
                             <td>
                                 <div class="ca-payment-actions">
                                     <button class="btn btn-sm text-primary p-0" type="button" @click="openTaxLineDetails(index)" title="{{ _('Editar') }}">
@@ -967,7 +1099,7 @@
               <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Centro de costo...') }}">
               <div class="ca-smart-select-menu" x-show="open" x-cloak>
                 <template x-for="opt in options" :key="opt.value">
-                  <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+                  <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
                 </template>
               </div>
             </div>
@@ -984,7 +1116,7 @@
               <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Unidad...') }}">
               <div class="ca-smart-select-menu" x-show="open" x-cloak>
                 <template x-for="opt in options" :key="opt.value">
-                  <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+                  <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
                 </template>
               </div>
             </div>
@@ -1001,7 +1133,7 @@
               <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Proyecto...') }}">
               <div class="ca-smart-select-menu" x-show="open" x-cloak>
                 <template x-for="opt in options" :key="opt.value">
-                  <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+                  <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
                 </template>
               </div>
             </div>
@@ -1116,15 +1248,15 @@
                           </div>
                           <div class="col-md-4">
                               <label class="form-label text-muted small mb-1">{{ _('Base') }}</label>
-                              <input class="form-control text-end" type="number" step="0.0001" x-model.number="taxCharges.modalLine.base_amount" :readonly="!taxCharges.modalLine.manual">
+                              <input class="form-control text-end" type="number" step="0.0001" x-model="taxCharges.modalLine.base_amount" :readonly="!taxCharges.modalLine.manual">
                           </div>
                           <div class="col-md-4">
                               <label class="form-label text-muted small mb-1">{{ _('Tasa') }}</label>
-                              <input class="form-control text-end" type="number" step="0.0001" x-model.number="taxCharges.modalLine.rate" :readonly="!taxCharges.modalLine.manual">
+                              <input class="form-control text-end" type="number" step="0.0001" x-model="taxCharges.modalLine.rate" :readonly="!taxCharges.modalLine.manual">
                           </div>
                           <div class="col-md-4">
                               <label class="form-label text-muted small mb-1">{{ _('Monto') }}</label>
-                              <input class="form-control text-end" type="number" step="0.0001" x-model.number="taxCharges.modalLine.amount" :readonly="!taxCharges.modalLine.manual || taxCharges.modalLine.calculation_method === 'percentage'">
+                              <input class="form-control text-end" type="number" step="0.0001" x-model="taxCharges.modalLine.amount" :readonly="!taxCharges.modalLine.manual || taxCharges.modalLine.calculation_method === 'percentage'">
                           </div>
                           <div class="col-md-6">
                               <label class="form-label text-muted small mb-1">{{ _('Método de cálculo') }}</label>
@@ -1175,7 +1307,7 @@
                                 <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta...') }}">
                                 <div class="ca-smart-select-menu" x-show="open" x-cloak>
                                   <template x-for="opt in options" :key="opt.value">
-                                    <button class="ca-smart-select-option" type="button" @mousedown.prevent="selectOption(opt)" x-text="opt.display_name"></button>
+                                    <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
                                   </template>
                                 </div>
                               </div>

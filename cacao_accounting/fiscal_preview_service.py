@@ -16,29 +16,16 @@ from cacao_accounting.accounting_engine.common.context import (
     ItemContext,
     TaxRuleContext,
 )
-from cacao_accounting.accounting_engine.common.fiscal import affects_inventory_from_treatment
+from cacao_accounting.accounting_engine.common.fiscal import (
+    find_duplicate_rule_id,
+    has_negative_tax_amounts,
+    negative_manual_tax_amount_message,
+)
 from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
-from cacao_accounting.tax_rule_service import build_tax_rule_contexts
+from cacao_accounting.tax_rule_service import resolve_item_category_ids
 
 
 from cacao_accounting.i18n import LazyText, _, _l
-
-try:  # pragma: no cover - fallback para contextos sin Babel.
-    from flask_babel import gettext as _fallback_gettext
-except ImportError:  # pragma: no cover
-
-    def _fallback_gettext(value: str) -> str:
-        """Fallback identity translation."""
-        return value
-
-else:
-
-    def _fallback_gettext(value: str) -> str:
-        """Translate user-facing text when Babel is available."""
-        try:
-            return _fallback_gettext(value)
-        except (KeyError, RuntimeError):  # pragma: no cover
-            return value
 
 
 @dataclass(frozen=True)
@@ -96,6 +83,16 @@ _FISCAL_MATRIX: dict[str, FiscalDocumentProfile] = {
         supports_line_modal=True,
         required_fields=("company", "posting_date", "party_id"),
     ),
+    "purchase_credit_note": FiscalDocumentProfile(
+        document_type="purchase_credit_note",
+        label=_l("Nota de crédito de compra"),
+        applies_to="purchase",
+        recognition_event="purchase_credit_note_confirmed",
+        supports_taxes=True,
+        supports_charges=True,
+        supports_line_modal=True,
+        required_fields=("company", "posting_date", "party_id"),
+    ),
     "import_landed_cost": FiscalDocumentProfile(
         document_type="import_landed_cost",
         label=_l("Costo de importación"),
@@ -141,6 +138,26 @@ _FISCAL_MATRIX: dict[str, FiscalDocumentProfile] = {
         label=_l("Factura de venta"),
         applies_to="sales",
         recognition_event="sales_invoice_confirmed",
+        supports_taxes=True,
+        supports_charges=True,
+        supports_line_modal=True,
+        required_fields=("company", "posting_date", "party_id"),
+    ),
+    "sales_credit_note": FiscalDocumentProfile(
+        document_type="sales_credit_note",
+        label=_l("Nota de crédito de venta"),
+        applies_to="sales",
+        recognition_event="sales_credit_note_confirmed",
+        supports_taxes=True,
+        supports_charges=True,
+        supports_line_modal=True,
+        required_fields=("company", "posting_date", "party_id"),
+    ),
+    "sales_return": FiscalDocumentProfile(
+        document_type="sales_return",
+        label=_l("Devolución de venta"),
+        applies_to="sales",
+        recognition_event="sales_credit_note_confirmed",
         supports_taxes=True,
         supports_charges=True,
         supports_line_modal=True,
@@ -230,6 +247,12 @@ def get_fiscal_document_profile(document_type: str, payment_type: str | None = N
 
 def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
     """Calcula el preview fiscal unificado para los formularios MVP."""
+    from cacao_accounting.fiscal_resolution_service import (
+        company_currency,
+        company_country,
+        fiscal_document_payable_delta,
+    )
+
     document_type = str(payload.get("document_type") or "").strip()
     payment_type = str(payload.get("payment_type") or "").strip()
     profile = get_fiscal_document_profile(document_type, payment_type)
@@ -237,14 +260,25 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
     if not company:
         raise ValueError(_("La compañía es obligatoria para calcular impuestos y cargos."))
     posting_date = _parse_date(payload.get("posting_date"))
-    currency = str(payload.get("currency") or "").strip() or "NIO"
-    company_currency = str(payload.get("company_currency") or currency).strip() or currency
+    company_currency_value = company_currency(company)
+    currency = str(payload.get("currency") or "").strip() or company_currency_value or ""
+    if not currency:
+        raise ValueError(_("La moneda del documento es obligatoria para calcular impuestos y cargos."))
+    company_currency_value = company_currency_value or currency
     lines_payload_raw = payload.get("lines")
     lines_payload = (
         [line for line in lines_payload_raw if isinstance(line, dict)] if isinstance(lines_payload_raw, list) else []
     )
     item_contexts = _build_item_contexts(lines_payload)
     subtotal = sum((item.net_amount for item in item_contexts), Decimal("0"))
+
+    manual_tax_error = _manual_tax_line_validation_error(payload.get("tax_lines"))
+    if manual_tax_error:
+        return {
+            "tax_lines": [],
+            "summary": {"subtotal": str(subtotal), "grand_total": str(subtotal)},
+            "errors": [manual_tax_error],
+        }
 
     tax_rules = _build_tax_rules(
         payload=payload,
@@ -255,6 +289,9 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
     )
     if not profile.supports_taxes and not profile.supports_charges:
         tax_rules = []
+    duplicate_rule_id = find_duplicate_rule_id(rule.rule_id for rule in tax_rules)
+    if duplicate_rule_id is not None:
+        raise ValueError(_("Las líneas fiscales no pueden repetir el identificador '%(rule)s'.") % {"rule": duplicate_rule_id})
 
     context = CalculationContext(
         company_id=company,
@@ -266,10 +303,10 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
         party_type=_party_type_for_profile(profile, payload),
         party_id=str(payload.get("party_id") or ""),
         currency=currency,
-        company_currency=company_currency,
+        company_currency=company_currency_value,
         items=item_contexts,
         tax_rules=tax_rules,
-        references=AccountingReferences(),
+        references=AccountingReferences(country=company_country(company)),
     )
     result = FiscalEngine().calculate(context)
     tax_lines = [
@@ -285,8 +322,9 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
             "amount": str(line.amount),
             "accounting_treatment": line.accounting_treatment,
             "allocation_method": line.allocation_method or "",
-            "affects_inventory": affects_inventory_from_treatment(line.accounting_treatment),
+            "affects_inventory": bool(line.affects_inventory),
             "affects_document_total": bool(line.affects_document_total),
+            "affects_settlement": bool(line.affects_settlement),
             "included_in_price": bool(line.included_in_price),
             "account_id": (
                 line.account_id
@@ -297,7 +335,7 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
         }
         for line in result.tax_lines
     ]
-    grand_total = subtotal + result.document_tax_total
+    grand_total = subtotal + fiscal_document_payable_delta(result)
     return {
         "profile": {
             "document_type": profile.document_type,
@@ -339,20 +377,23 @@ def _build_item_contexts(lines_payload: list[dict[str, Any]]) -> list[ItemContex
             )
         ]
     items: list[ItemContext] = []
+    item_categories = resolve_item_category_ids(str(line.get("item_code") or "") for line in lines_payload)
     for index, line in enumerate(lines_payload, start=1):
         qty = _decimal_value(line.get("qty"), default="1")
         rate = _decimal_value(line.get("rate"), default="0")
         amount = _decimal_value(line.get("amount"), default=str(qty * rate))
+        item_code = str(line.get("item_code") or f"ITEM-{index:03}")
         items.append(
             ItemContext(
                 line_id=str(line.get("uid") or f"LINE-{index:03}"),
-                item_id=str(line.get("item_code") or f"ITEM-{index:03}"),
+                item_id=item_code,
                 description=str(line.get("item_name") or line.get("item_code") or f"Line {index}"),
                 quantity=qty,
                 unit_price=rate,
                 gross_amount=amount,
                 net_amount=amount,
                 item_type="inventory",
+                item_category=item_categories.get(item_code),
                 uom=str(line.get("uom") or "unit"),
             )
         )
@@ -367,64 +408,73 @@ def _build_tax_rules(
     currency: str,
     posting_date: date,
 ) -> list[TaxRuleContext]:
-    """Resuelve reglas fiscales desde payload manual o matriz persistida."""
-    persisted_rules = build_tax_rule_contexts(
+    """Resuelve reglas fiscales con el mismo contrato que preview y guardado."""
+    from types import SimpleNamespace
+
+    from cacao_accounting.fiscal_resolution_service import (
+        default_party_tax_template_id,
+        manual_tax_rules_from_payload,
+        normalize_applies_to,
+        resolve_document_tax_rules,
+    )
+
+    direction = normalize_applies_to(profile.applies_to)
+    party_id = str(payload.get("party_id") or "").strip() or None
+    settlement_event = profile.recognition_event in {"payment_confirmed", "collection_confirmed"}
+    explicit_template = None if settlement_event else str(payload.get("tax_template_id") or "").strip() or None
+    template_id = explicit_template or (
+        None if settlement_event else default_party_tax_template_id(company, party_id, direction)
+    )
+    party_fields = (
+        {"customer_id": party_id, "supplier_id": None}
+        if direction == "sales"
+        else {"customer_id": None, "supplier_id": party_id}
+    )
+    party_type = _party_type_for_profile(profile, payload)
+    document = SimpleNamespace(
+        id=None,
         company=company,
-        applies_to=profile.applies_to,
+        document_type=profile.document_type,
+        transaction_currency=currency,
         currency=currency,
-        at_date=posting_date,
-        recognition_event=profile.recognition_event,
+        posting_date=posting_date,
+        party_type=party_type,
+        party_id=party_id,
+        **party_fields,
     )
-    payload_lines = payload.get("tax_lines")
-    if persisted_rules:
-        manual_rules = _manual_tax_rules_from_payload(
-            payload_lines,
-            profile.recognition_event,
-            start_order=max((rule.order for rule in persisted_rules), default=0) + 1,
-        )
-        return [*persisted_rules, *manual_rules]
-    if isinstance(payload_lines, list) and payload_lines:
-        return [
-            _tax_rule_context_from_payload(item, profile.recognition_event, order=index)
-            for index, item in enumerate(payload_lines, start=1)
-        ]
-    return []
+    rules = resolve_document_tax_rules(
+        document,
+        [],
+        company=company,
+        applies_to=direction,
+        event_type=profile.recognition_event,
+        template_id=template_id,
+        include_snapshot=False,
+    )
+    manual_rules = manual_tax_rules_from_payload(
+        payload.get("tax_lines"),
+        profile.recognition_event,
+        start_order=max((rule.order for rule in rules), default=0) + 1,
+    )
+    return [*rules, *manual_rules]
 
 
-def _manual_tax_rules_from_payload(payload_lines: Any, recognition_event: str, *, start_order: int) -> list[TaxRuleContext]:
-    """Extrae líneas manuales sin duplicar reglas canónicas reenviadas por el cliente."""
+def _manual_tax_line_validation_error(payload_lines: Any) -> str | None:
+    """Return a controlled preview error for a negative manual tax amount."""
     if not isinstance(payload_lines, list):
-        return []
-    manual_lines = [item for item in payload_lines if _is_manual_tax_line(item)]
-    return [
-        _tax_rule_context_from_payload(item, recognition_event, order=start_order + index)
-        for index, item in enumerate(manual_lines)
-    ]
-
-
-def _tax_rule_context_from_payload(raw_line: Any, recognition_event: str, order: int) -> TaxRuleContext:
-    """Convierte una línea JSON a `TaxRuleContext`."""
-    item = raw_line if isinstance(raw_line, dict) else {}
-    return TaxRuleContext(
-        rule_id=str(item.get("source_rule_id") or item.get("rule_id") or f"MANUAL-{order:03}"),
-        name=str(item.get("concept") or item.get("name") or f"rule_{order}"),
-        concept=str(item.get("concept") or item.get("name") or f"rule_{order}"),
-        tax_type=str(item.get("type") or item.get("tax_type") or "tax"),
-        calculation_method=str(item.get("calculation_method") or "percentage"),
-        rate=_decimal_value(item.get("rate"), default="0"),
-        amount=_decimal_value(item.get("amount"), default="0"),
-        base_mode=str(item.get("base_mode") or "goods"),
-        include_concepts=_as_list(item.get("include_concepts")),
-        exclude_concepts=_as_list(item.get("exclude_concepts")),
-        order=order,
-        accounting_treatment=str(item.get("accounting_treatment") or "separate_tax_account"),
-        recognition_event=recognition_event,
-        affects_inventory=affects_inventory_from_treatment(str(item.get("accounting_treatment") or "separate_tax_account")),
-        affects_document_total=bool(item.get("affects_document_total", True)),
-        included_in_price=bool(item.get("included_in_price")),
-        allocation_method=str(item.get("allocation_method") or "") or None,
-        account_id=item.get("account_id"),
-    )
+        return None
+    for raw_line in payload_lines:
+        if not _is_manual_tax_line(raw_line):
+            continue
+        line = raw_line if isinstance(raw_line, dict) else {}
+        values = (
+            _decimal_value(line.get("base_amount"), default="0"),
+            _decimal_value(line.get("rate"), default="0"),
+            _decimal_value(line.get("amount"), default="0"),
+        )
+        if has_negative_tax_amounts(*values):
+            return negative_manual_tax_amount_message()
+    return None
 
 
 def _is_manual_tax_line(raw_line: Any) -> bool:
@@ -495,12 +545,15 @@ def _parse_date(value: Any) -> date:
 
 
 def _decimal_value(value: Any, *, default: str) -> Decimal:
-    """Convierte valores numéricos de payload en Decimal."""
+    """Convierte valores numéricos de payload en Decimal finito."""
     raw = value if value not in (None, "") else default
     try:
-        return Decimal(str(raw))
-    except ArithmeticError:
-        return Decimal(default)
+        amount = Decimal(str(raw))
+    except ArithmeticError as exc:
+        raise ValueError(_("Los valores fiscales deben ser números válidos.")) from exc
+    if not amount.is_finite():
+        raise ValueError(_("Los valores fiscales deben ser finitos."))
+    return amount
 
 
 def _as_list(value: Any) -> list[str]:

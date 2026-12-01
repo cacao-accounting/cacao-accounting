@@ -84,10 +84,26 @@ def calculate_document_status(document_type: str, document_or_id: Any) -> Docume
 
     from cacao_accounting.database import ApprovalRequest, database
 
-    req = database.session.execute(
-        database.select(ApprovalRequest).filter_by(document_type=doctype, document_id=document.id)
-    ).scalar_one_or_none()
-    if req and req.status.startswith("Pending"):
+    pending_requests = (
+        database.session.execute(
+            database.select(ApprovalRequest)
+            .where(
+                ApprovalRequest.document_type.in_((doctype, f"cancel_{doctype}")),
+                ApprovalRequest.document_id == document.id,
+                ApprovalRequest.status.startswith("Pending"),
+            )
+            .order_by(ApprovalRequest.created_at.desc())
+        )
+        .scalars()
+        .all()
+    )
+    if pending_requests:
+        # La solicitud de anulación usa el tipo ``cancel_<doctype>``; si
+        # convive con una aprobación, la anulación gobierna el badge.
+        req = next(
+            (item for item in pending_requests if item.status.startswith("Pending Cancel")),
+            pending_requests[0],
+        )
         if req.status == "Pending Approval":
             return _status("pending_approval", _("Pendiente de Aprobación"), "orange")
         elif req.status == "Pending Cancellation" or req.status.startswith("Pending Cancel"):
@@ -152,6 +168,9 @@ def _payment_status(doctype: str, document: Any) -> DocumentStatusInfo | None:
         "purchase_credit_note",
         "purchase_debit_note",
         "sales_invoice",
+        "sales_credit_note",
+        "sales_debit_note",
+        "sales_return",
     }:
         return None
 
@@ -171,11 +190,43 @@ def _payment_status(doctype: str, document: Any) -> DocumentStatusInfo | None:
 
 def _primary_flow_progress(doctype: str, document: Any) -> FlowProgress | None:
     """Devuelve el flujo operativo que debe gobernar el estado principal."""
-    target_types = _primary_flow_targets(doctype)
+    target_types = _flow_targets_for_document(doctype, document)
+    if doctype == "sales_request":
+        return _combined_flow_progress(doctype, document.id, target_types)
+    physical_target = {"purchase_order": "purchase_receipt", "sales_order": "delivery_note"}.get(doctype)
+    billing_target = {"purchase_order": "purchase_invoice", "sales_order": "sales_invoice"}.get(doctype)
+    if physical_target in target_types and billing_target in target_types:
+        physical = _flow_progress(doctype, document.id, physical_target)
+        billing = _flow_progress(doctype, document.id, billing_target)
+        if physical and billing:
+            if physical.pending_qty > 0:
+                return physical
+            if billing.pending_qty > 0:
+                return billing
+            return billing
     progress = _find_flow_progress_with_activity(doctype, document.id, target_types)
     if progress:
         return progress
     return _find_flow_progress_with_total(doctype, document.id, target_types)
+
+
+def _flow_targets_for_document(doctype: str, document: Any) -> list[str]:
+    """Ajusta los destinos primarios según la naturaleza de las líneas."""
+    targets = _primary_flow_targets(doctype)
+    physical_target = {"purchase_order": "purchase_receipt", "sales_order": "delivery_note"}.get(doctype)
+    if physical_target is None or physical_target not in targets:
+        return targets
+    from cacao_accounting.database import Item, database
+
+    item_codes = {str(item.item_code) for item in get_document_items(doctype, document.id) if getattr(item, "item_code", None)}
+    if not item_codes:
+        return targets
+    requires_receipt = (
+        database.session.query(Item).filter(Item.code.in_(item_codes), Item.is_stock_item.is_(True)).first() is not None
+    )
+    if requires_receipt:
+        return targets
+    return [target for target in targets if target != physical_target]
 
 
 def _primary_flow_targets(doctype: str) -> list[str]:
@@ -190,13 +241,13 @@ def _primary_flow_targets(doctype: str) -> list[str]:
         "supplier_quotation": ["purchase_order"],
         "sales_order": ["delivery_note", "sales_invoice"],
         "delivery_note": ["sales_invoice"],
-        "sales_request": ["sales_quotation"],
+        "sales_request": ["sales_quotation", "sales_order"],
         "sales_quotation": ["sales_order"],
     }.get(doctype, [])
 
 
 def _find_flow_progress_with_activity(doctype: str, source_id: str, target_types: list[str]) -> FlowProgress | None:
-    return _first_matching_flow_progress(doctype, source_id, target_types, _flow_progress_has_pending)
+    return _first_matching_flow_progress(doctype, source_id, target_types, _flow_progress_has_activity)
 
 
 def _find_flow_progress_with_total(doctype: str, source_id: str, target_types: list[str]) -> FlowProgress | None:
@@ -218,17 +269,38 @@ def _first_matching_flow_progress(
     return None
 
 
-def _flow_progress_has_pending(progress: FlowProgress) -> bool:
-    return progress.pending_qty > 0
+def _flow_progress_has_activity(progress: FlowProgress) -> bool:
+    """Indica si el flujo ya tiene consumo o cierre efectivo."""
+    return progress.processed_qty > 0 or progress.closed_qty > 0
 
 
 def _flow_progress_has_total(progress: FlowProgress) -> bool:
     return progress.total_qty > 0
 
 
+def _physical_flow_items(items: list[Any]) -> list[Any]:
+    """Limita el avance físico a las líneas que sí son inventariables."""
+    from cacao_accounting.database import Item, database
+
+    item_codes = {str(item.item_code) for item in items if getattr(item, "item_code", None)}
+    if not item_codes:
+        return []
+    stock_codes = set(
+        database.session.execute(
+            database.select(Item.code).where(Item.code.in_(item_codes), Item.is_stock_item.is_(True))
+        ).scalars()
+    )
+    return [item for item in items if str(getattr(item, "item_code", None)) in stock_codes]
+
+
 def _flow_progress(source_type: str, source_id: str, target_type: str) -> FlowProgress | None:
     """Calcula avance por cantidades para un flujo fuente -> destino."""
     items = get_document_items(source_type, source_id)
+    if (source_type, target_type) in {
+        ("purchase_order", "purchase_receipt"),
+        ("sales_order", "delivery_note"),
+    }:
+        items = _physical_flow_items(items)
     if not items:
         return None
     total = Decimal("0")
@@ -242,7 +314,9 @@ def _flow_progress(source_type: str, source_id: str, target_type: str) -> FlowPr
             source_id,
             item.id,
             target_type,
-            exclude_draft_targets=True,
+            # La solicitud queda consumida al convertirse en orden, aunque la
+            # orden siga en borrador (#1621).
+            exclude_draft_targets=not (source_type == "sales_request" and target_type == "sales_order"),
         )
         closed += decimal_or_zero(getattr(state, "closed_qty", 0)) if state else Decimal("0")
     pending = total - processed - closed
@@ -252,6 +326,44 @@ def _flow_progress(source_type: str, source_id: str, target_type: str) -> FlowPr
     return FlowProgress(
         target_type=target_type,
         relation_type=relation_type,
+        total_qty=total,
+        processed_qty=processed,
+        closed_qty=closed,
+        pending_qty=pending,
+    )
+
+
+def _combined_flow_progress(doctype: str, source_id: str, target_types: list[str]) -> FlowProgress | None:
+    """Suma el avance de todos los destinos permitidos de una solicitud.
+
+    Una ``sales_request`` puede convertirse directamente en orden o pasar por
+    cotización; ambos destinos consumen porciones distintas de la misma línea.
+    El estado debe reflejar el consumo conjunto, no el primer destino con
+    actividad (#1621).
+    """
+    progresses: list[FlowProgress] = []
+    total = Decimal("0")
+    for target_type in target_types:
+        if (doctype, target_type) not in ALLOWED_FLOWS:
+            continue
+        progress = _flow_progress(doctype, source_id, target_type)
+        if progress is not None:
+            progresses.append(progress)
+            total = max(total, progress.total_qty)
+    if not progresses or total <= 0:
+        return None
+    processed = sum((progress.processed_qty for progress in progresses), Decimal("0"))
+    closed = sum((progress.closed_qty for progress in progresses), Decimal("0"))
+    pending = total - processed - closed
+    if pending < 0:
+        pending = Decimal("0")
+    if pending == 0:
+        selected = next((progress for progress in progresses if progress.pending_qty == 0), progresses[0])
+    else:
+        selected = max(progresses, key=lambda progress: progress.processed_qty + progress.closed_qty)
+    return FlowProgress(
+        target_type=selected.target_type,
+        relation_type=selected.relation_type,
         total_qty=total,
         processed_qty=processed,
         closed_qty=closed,

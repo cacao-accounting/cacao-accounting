@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, cast
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from cacao_accounting.accounting_engine.common.context import (
@@ -29,6 +29,7 @@ from cacao_accounting.database import (
     ExchangeRevaluation,
     ExchangeRevaluationItem,
     GLEntry,
+    DocumentRelation,
     ImportLandedCost,
     ImportLandedCostCharge,
     ImportLandedCostItem,
@@ -45,34 +46,17 @@ from cacao_accounting.database import (
     PurchaseReceiptItem,
     SalesInvoice,
     SalesInvoiceItem,
+    TAX_TYPES,
     Tax,
-    TaxTemplateItem,
     database,
 )
 from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line
-from cacao_accounting.tax_pricing_service import TaxCalculationResult, calculate_taxes
-from cacao_accounting.fiscal_persistence_service import build_tax_rule_contexts_from_snapshot
-from cacao_accounting.tax_rule_service import build_tax_rule_context, build_tax_rule_contexts
+from cacao_accounting.tax_pricing_service import TaxCalculationResult
+from cacao_accounting.tax_rule_service import resolve_item_category_ids
 
 from cacao_accounting.i18n import _
-
-try:  # pragma: no cover - fallback defensivo para contextos sin Flask-Babel.
-    from flask_babel import gettext as _fallback_gettext
-except ImportError:  # pragma: no cover
-
-    def _fallback_gettext(value: str) -> str:
-        """Fallback identity translation."""
-        return value
-
-else:
-
-    def _fallback_gettext(value: str) -> str:
-        """Translate user-facing text when Babel is available."""
-        try:
-            return _fallback_gettext(value)
-        except (KeyError, RuntimeError):  # pragma: no cover
-            return value
+from cacao_accounting.party_control_accounts import validate_party_control_account
 
 
 class CalculationContextBuilderError(ValueError):
@@ -116,18 +100,22 @@ class PaymentSettlementAmounts:
     eligible_discount_amount: Decimal
 
 
-def build_calculation_context(document: Any) -> CalculationContext | None:
-    """Build a calculation context for a supported transactional document."""
+def build_calculation_context(document: Any, *, include_snapshot: bool = True) -> CalculationContext | None:
+    """Build a calculation context for a supported transactional document.
+
+    ``include_snapshot=False`` resuelve la configuración vigente; la persistencia
+    lo usa para no reutilizar el snapshot que está siendo reemplazado.
+    """
     if isinstance(document, PurchaseReceipt):
-        return _build_purchase_receipt_context(document)
+        return _build_purchase_receipt_context(document, include_snapshot=include_snapshot)
     if isinstance(document, PurchaseInvoice):
-        return _build_purchase_invoice_context(document)
+        return _build_purchase_invoice_context(document, include_snapshot=include_snapshot)
     if isinstance(document, SalesInvoice):
-        return _build_sales_invoice_context(document)
+        return _build_sales_invoice_context(document, include_snapshot=include_snapshot)
     if isinstance(document, PaymentEntry):
-        return _build_payment_context(document)
+        return _build_payment_context(document, include_snapshot=include_snapshot)
     if isinstance(document, ImportLandedCost):
-        return _build_import_landed_cost_context(document)
+        return _build_import_landed_cost_context(document, include_snapshot=include_snapshot)
     return None
 
 
@@ -243,7 +231,7 @@ def _receipt_bridge_line(
     )
 
 
-def _build_purchase_receipt_context(document: PurchaseReceipt) -> CalculationContext:
+def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapshot: bool = True) -> CalculationContext:
     """Build the context for a submitted purchase receipt."""
     company = _require_company(document.company)
     defaults = _company_defaults(company)
@@ -264,6 +252,7 @@ def _build_purchase_receipt_context(document: PurchaseReceipt) -> CalculationCon
     variance_account_id = getattr(defaults, "purchase_settlement_variance_account_id", None)
     account_lines: list[AccountLineSpec] = []
     item_contexts: list[ItemContext] = []
+    item_categories = resolve_item_category_ids(item.item_code for item in items)
     inventory_side = "credit" if getattr(document, "is_return", False) else "debit"
     bridge_side = "debit" if getattr(document, "is_return", False) else "credit"
     for item in items:
@@ -282,8 +271,10 @@ def _build_purchase_receipt_context(document: PurchaseReceipt) -> CalculationCon
         )
         if bridge_line is not None:
             account_lines.append(bridge_line)
-        item_contexts.append(_item_context_from_purchase_receipt_item(item))
-    tax_rules = _document_tax_rules(document, items, company=company, applies_to="purchase", event_type=event_type)
+        item_contexts.append(_item_context_from_purchase_receipt_item(item, item_categories.get(str(item.item_code))))
+    tax_rules = _document_tax_rules(
+        document, items, company=company, applies_to="purchase", event_type=event_type, include_snapshot=include_snapshot
+    )
     return CalculationContext(
         company_id=company,
         document_type="purchase_receipt",
@@ -367,7 +358,7 @@ def _late_two_way_invoice_amounts(document: PurchaseReceipt) -> dict[str, Decima
         .scalars()
         .all()
     )
-    amounts, invoice_posting_dates = _late_invoice_amounts(invoices)
+    amounts, invoice_posting_dates, invoice_item_ids = _late_invoice_amounts(invoices)
 
     prior_receipts = (
         database.session.execute(
@@ -388,24 +379,67 @@ def _late_two_way_invoice_amounts(document: PurchaseReceipt) -> dict[str, Decima
     )
 
     if prior_receipts and amounts:
-        _subtract_late_receipt_reclassifications(document, amounts, invoice_posting_dates, prior_receipts)
+        _subtract_late_receipt_reclassifications(
+            document, amounts, invoice_posting_dates, prior_receipts, invoice_item_ids=invoice_item_ids
+        )
 
     return amounts
 
 
-def _late_invoice_amounts(invoices: Iterable[PurchaseInvoice]) -> tuple[dict[str, Decimal], dict[str, date]]:
-    """Aggregate two-way invoice values and their earliest posting dates."""
+def _late_invoice_amounts(
+    invoices: Iterable[PurchaseInvoice],
+) -> tuple[dict[str, Decimal], dict[str, date], set[str]]:
+    """Aggregate two-way invoice values, dates and the source item identities."""
     amounts: dict[str, Decimal] = {}
     posting_dates: dict[str, date] = {}
+    invoice_item_ids: set[str] = set()
     for invoice in invoices:
         items = database.session.execute(
             select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice.id, is_superseded=False)
         ).scalars()
         for item in items:
+            invoice_item_ids.add(str(item.id))
             amounts[item.item_code] = amounts.get(item.item_code, Decimal("0")) + _line_amount(item)
             if item.item_code not in posting_dates or invoice.posting_date < posting_dates[item.item_code]:
                 posting_dates[item.item_code] = invoice.posting_date
-    return amounts, posting_dates
+    return amounts, posting_dates, invoice_item_ids
+
+
+def _allocation_amounts_by_receipt_item(
+    document: PurchaseReceipt,
+    receipt_item_ids: list[str],
+    invoice_item_ids: set[str] | None,
+) -> tuple[dict[str, list[tuple[Decimal, date | None]]], set[str]]:
+    """Return candidate allocations and receipt items with any active allocation.
+
+    The second value distinguishes "no active allocations exist" (legacy fallback
+    allowed) from "allocations exist but none are candidate-relevant" (#2277).
+    """
+    from cacao_accounting.database import PurchaseInvoiceReceiptAllocation
+
+    query = (
+        select(
+            PurchaseInvoiceReceiptAllocation,
+            PurchaseInvoice.posting_date,
+            PurchaseInvoiceItem.id.label("invoice_item_id"),
+        )
+        .join(PurchaseInvoiceItem, PurchaseInvoiceReceiptAllocation.invoice_item_id == PurchaseInvoiceItem.id)
+        .join(PurchaseInvoice, PurchaseInvoiceItem.purchase_invoice_id == PurchaseInvoice.id)
+        .where(
+            PurchaseInvoiceReceiptAllocation.company == document.company,
+            PurchaseInvoiceReceiptAllocation.status == "active",
+            PurchaseInvoiceReceiptAllocation.receipt_item_id.in_(receipt_item_ids),
+        )
+    )
+    candidate_rows: dict[str, list[tuple[Decimal, date | None]]] = {}
+    allocated_items: set[str] = set()
+    for allocation, invoice_date, alloc_invoice_item_id in database.session.execute(query):
+        receipt_item_id = str(allocation.receipt_item_id)
+        allocated_items.add(receipt_item_id)
+        if invoice_item_ids is not None and str(alloc_invoice_item_id) not in invoice_item_ids:
+            continue
+        candidate_rows.setdefault(receipt_item_id, []).append((_decimal_value(allocation.invoice_amount), invoice_date))
+    return candidate_rows, allocated_items
 
 
 def _subtract_late_receipt_reclassifications(
@@ -413,43 +447,73 @@ def _subtract_late_receipt_reclassifications(
     amounts: dict[str, Decimal],
     posting_dates: dict[str, date],
     prior_receipts: Iterable[PurchaseReceipt],
+    *,
+    invoice_item_ids: set[str] | None = None,
 ) -> None:
-    """Subtract receipt expense reclassifications from pending invoice values."""
-    from cacao_accounting.database import Book, GLEntry
+    """Resta las reclasificaciones previas conservando la identidad del artículo.
 
-    primary_book = (
-        database.session.execute(
-            select(Book)
-            .where(Book.entity == document.company, Book.status == "activo")
-            .order_by(Book.is_primary.desc(), Book.code)
+    Los créditos del GL se agregan por cuenta de gasto y no conservan la
+    dimensión de artículo. La reclasificación se reconstruye desde las líneas
+    de recepción y sus asignaciones auditables, de modo que cada crédito se
+    resta una sola vez del artículo que lo originó. Solo se consideran
+    asignaciones cuya factura ya estaba contabilizada al postear la recepción.
+    """
+    prior_receipts_list = sorted(prior_receipts, key=lambda receipt: (receipt.posting_date, receipt.id))
+    receipt_items: list[PurchaseReceiptItem] = []
+    for receipt in prior_receipts_list:
+        receipt_items.extend(
+            database.session.execute(
+                select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt.id, is_superseded=False)
+            )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .first()
+    allocated_amounts, allocated_items = (
+        _allocation_amounts_by_receipt_item(
+            document,
+            [item.id for item in receipt_items],
+            invoice_item_ids,
+        )
+        if receipt_items
+        else ({}, set())
     )
-    prior_receipt_list = list(prior_receipts)
-    for item_code, amount in list(amounts.items()):
-        expense_account_id = _item_account_id(item_code, document.company, "expense")
-        if not expense_account_id:
+    receipt_by_id = {receipt.id: receipt for receipt in prior_receipts_list}
+
+    remaining = dict(amounts)
+    for item in receipt_items:
+        item_code = item.item_code
+        available = remaining.get(item_code, Decimal("0"))
+        if available <= 0:
             continue
-        receipt_ids = [receipt.id for receipt in prior_receipt_list if receipt.posting_date >= posting_dates[item_code]]
-        if not receipt_ids:
+        prior_receipt = receipt_by_id.get(item.purchase_receipt_id)
+        invoice_date = posting_dates.get(item_code)
+        if prior_receipt is None or invoice_date is None or prior_receipt.posting_date < invoice_date:
             continue
-        query = select(GLEntry).where(
-            GLEntry.voucher_type == "purchase_receipt",
-            GLEntry.voucher_id.in_(receipt_ids),
-            GLEntry.account_id == expense_account_id,
-            GLEntry.credit > 0,
-            GLEntry.is_cancelled.is_(False),
-            GLEntry.is_reversal.is_(False),
-        )
-        if primary_book:
-            query = query.where(GLEntry.ledger_id == primary_book.id)
-        entries = database.session.execute(query).scalars().all()
-        reclassified = sum((Decimal(str(entry.credit_in_account_currency or entry.credit)) for entry in entries), Decimal("0"))
-        amounts[item_code] = max(Decimal("0"), amount - reclassified)
+        receipt_item_id = str(item.id)
+        rows = allocated_amounts.get(receipt_item_id, [])
+        if rows:
+            as_of = prior_receipt.posting_date
+            reclassified = sum(
+                (amount for amount, source_date in rows if as_of is None or source_date is None or source_date <= as_of),
+                Decimal("0"),
+            )
+        elif receipt_item_id in allocated_items:
+            # #2277: active allocations exist but none are candidate-relevant;
+            # do not treat this as missing evidence and do not apply legacy fallback.
+            reclassified = Decimal("0")
+        else:
+            # Sin evidencia de asignaci?n se conserva la reconstrucci?n legacy.
+            reclassified = min(_line_amount(item), available)
+        reclassified = min(reclassified, available)
+        if reclassified <= 0:
+            continue
+        remaining[item_code] = available - reclassified
+
+    for item_code, amount in amounts.items():
+        amounts[item_code] = max(Decimal("0"), remaining[item_code])
 
 
-def _build_purchase_invoice_context(document: PurchaseInvoice) -> CalculationContext:
+def _build_purchase_invoice_context(document: PurchaseInvoice, *, include_snapshot: bool = True) -> CalculationContext:
     """Build the context for a submitted purchase invoice or credit note."""
     company = _require_company(document.company)
     items = list(
@@ -461,8 +525,13 @@ def _build_purchase_invoice_context(document: PurchaseInvoice) -> CalculationCon
         raise CalculationContextBuilderError(_("La factura de compra no contiene líneas para cálculo."))
     event_type = "purchase_credit_note_confirmed" if _is_purchase_credit_note(document) else "purchase_invoice_confirmed"
     account_lines = _purchase_invoice_account_lines(document, items, company)
-    item_contexts = [_item_context_from_purchase_invoice_item(item) for item in items]
-    tax_rules = _document_tax_rules(document, items, company=company, applies_to="purchase", event_type=event_type)
+    item_categories = resolve_item_category_ids(item.item_code for item in items)
+    item_contexts = [
+        _item_context_from_purchase_invoice_item(item, item_categories.get(str(item.item_code))) for item in items
+    ]
+    tax_rules = _document_tax_rules(
+        document, items, company=company, applies_to="purchase", event_type=event_type, include_snapshot=include_snapshot
+    )
     already_capitalized = _already_capitalized_component_ids(document, company)
     return CalculationContext(
         company_id=company,
@@ -531,7 +600,7 @@ def _detail_component_ids(detail: dict[str, Any]) -> set[str]:
     return component_ids
 
 
-def _build_sales_invoice_context(document: SalesInvoice) -> CalculationContext:
+def _build_sales_invoice_context(document: SalesInvoice, *, include_snapshot: bool = True) -> CalculationContext:
     """Build the context for a submitted sales invoice or credit note."""
     company = _require_company(document.company)
     items = list(database.session.execute(select(SalesInvoiceItem).filter_by(sales_invoice_id=document.id)).scalars().all())
@@ -551,8 +620,11 @@ def _build_sales_invoice_context(document: SalesInvoice) -> CalculationContext:
         )
         for item in items
     ]
-    item_contexts = [_item_context_from_sales_invoice_item(item) for item in items]
-    tax_rules = _document_tax_rules(document, items, company=company, applies_to="sales", event_type=event_type)
+    item_categories = resolve_item_category_ids(item.item_code for item in items)
+    item_contexts = [_item_context_from_sales_invoice_item(item, item_categories.get(str(item.item_code))) for item in items]
+    tax_rules = _document_tax_rules(
+        document, items, company=company, applies_to="sales", event_type=event_type, include_snapshot=include_snapshot
+    )
     return CalculationContext(
         company_id=company,
         document_type=document.document_type or "sales_invoice",
@@ -576,14 +648,20 @@ def _build_sales_invoice_context(document: SalesInvoice) -> CalculationContext:
     )
 
 
-def _build_payment_context(document: PaymentEntry) -> CalculationContext | None:
+def _build_payment_context(document: PaymentEntry, *, include_snapshot: bool = True) -> CalculationContext | None:
     """Build the context for a payment or collection document."""
     spec = _payment_build_spec(document)
     if spec is None:
         return None
     company = _require_company(document.company)
     references = _payment_references(document)
-    settlement_references = [reference for reference in references if not _is_order_payment_reference(reference)]
+    # #1140: una referencia recortada al saldo vigente puede quedar en cero. No
+    # participa de la liquidación; el pago completo se trata como anticipo.
+    settlement_references = [
+        reference
+        for reference in references
+        if not _is_order_payment_reference(reference) and _decimal_value(reference.allocated_amount) > 0
+    ]
     amounts = _payment_settlement_amounts(
         document=document,
         spec=spec,
@@ -597,6 +675,7 @@ def _build_payment_context(document: PaymentEntry) -> CalculationContext | None:
         spec=spec,
         company=company,
         transaction_currency=transaction_currency,
+        include_snapshot=include_snapshot,
     )
     return CalculationContext(
         company_id=company,
@@ -612,7 +691,7 @@ def _build_payment_context(document: PaymentEntry) -> CalculationContext | None:
         exchange_rate=amounts.document_exchange_rate,
         items=[_payment_item_context(document, amounts.document_total)],
         tax_rules=tax_rules,
-        references=_payment_accounting_references(document, company, spec, settlement_references, amounts),
+        references=_payment_accounting_references(document, company, spec, settlement_references, amounts, bool(references)),
         settlement_amount=amounts.settlement_amount,
     )
 
@@ -620,8 +699,12 @@ def _build_payment_context(document: PaymentEntry) -> CalculationContext | None:
 def _build_landed_cost_item_contexts(
     document: ImportLandedCost,
     company: str,
-) -> tuple[list[ItemContext], list[AccountLineSpec]]:
-    """Build item contexts and inventory debit account lines for landed cost items."""
+) -> tuple[list[ItemContext], dict[str, str]]:
+    """Build item contexts and resolve the inventory account of each landed-cost line.
+
+    El documento capitaliza cargos: los importes base de los artículos ya
+    fueron contabilizados por su factura y no se vuelven a debitar (#1757).
+    """
     items = list(
         database.session.execute(select(ImportLandedCostItem).filter_by(import_landed_cost_id=document.id)).scalars().all()
     )
@@ -629,7 +712,8 @@ def _build_landed_cost_item_contexts(
         raise CalculationContextBuilderError(_("El costo de importacion no contiene lineas para calculo."))
 
     item_contexts: list[ItemContext] = []
-    account_lines: list[AccountLineSpec] = []
+    inventory_accounts: dict[str, str] = {}
+    item_categories = resolve_item_category_ids(item.item_code for item in items)
 
     for item in items:
         amount = _decimal_value(item.amount)
@@ -643,24 +727,23 @@ def _build_landed_cost_item_contexts(
                 gross_amount=amount,
                 net_amount=amount,
                 item_type="inventory",
+                item_category=item_categories.get(str(item.item_code)),
                 uom=item.uom or "unit",
+                weight=_decimal_value(item.weight),
+                volume=_decimal_value(item.volume),
             )
         )
         try:
             inventory_account_id = inventory_account_id_for_document_line(document, item, company)
-        except SQLAlchemyError:
-            inventory_account_id = None
-        if inventory_account_id and amount and amount > 0:
-            account_lines.append(
-                AccountLineSpec(
-                    account_id=inventory_account_id,
-                    amount=amount,
-                    side="debit",
-                    description=f"{item.item_name or item.item_code} - Costo Importacion",
-                )
-            )
+        except SQLAlchemyError as exc:
+            raise CalculationContextBuilderError(
+                _("Falta la cuenta de inventario para una línea de recepción de compra.")
+            ) from exc
+        if not inventory_account_id:
+            raise CalculationContextBuilderError(_("Falta la cuenta de inventario para una línea de recepción de compra."))
+        inventory_accounts[str(item.id)] = str(inventory_account_id)
 
-    return item_contexts, account_lines
+    return item_contexts, inventory_accounts
 
 
 def _build_landed_cost_tax_rules(
@@ -693,8 +776,9 @@ def _build_landed_cost_tax_rules(
     return tax_rules
 
 
-def _build_import_landed_cost_context(document: ImportLandedCost) -> CalculationContext:
+def _build_import_landed_cost_context(document: ImportLandedCost, *, include_snapshot: bool = True) -> CalculationContext:
     """Build the context for an import landed cost document."""
+    del include_snapshot  # Los cargos del landed cost no usan resolución por snapshot.
     from cacao_accounting.accounting_engine.landed_cost.engine import validate_allocation_method
 
     company = _require_company(document.company)
@@ -704,7 +788,7 @@ def _build_import_landed_cost_context(document: ImportLandedCost) -> Calculation
         raise CalculationContextBuilderError(str(exc)) from exc
     defaults = _company_defaults(company)
 
-    item_contexts, account_lines = _build_landed_cost_item_contexts(document, company)
+    item_contexts, inventory_accounts = _build_landed_cost_item_contexts(document, company)
 
     charges = list(
         database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=document.id)).scalars().all()
@@ -712,11 +796,20 @@ def _build_import_landed_cost_context(document: ImportLandedCost) -> Calculation
     total_charges_amount = sum((_decimal_value(c.amount) for c in charges), Decimal("0"))
     tax_rules = _build_landed_cost_tax_rules(charges, allocation_method)
 
+    account_lines: list[AccountLineSpec] = []
     bridge_account_id = getattr(defaults, "bridge_account_id", None)
-    if bridge_account_id and account_lines:
+    if total_charges_amount > 0:
+        # #2384: sin cuenta puente el asiento se "cuadraría" con la cuenta de
+        # redondeo y asignaría los cargos a una cuenta incorrecta. Se exige una
+        # cuenta existente de la misma compañía antes de construir el GL.
+        bridge_account = database.session.get(Accounts, bridge_account_id) if bridge_account_id else None
+        if bridge_account is None or bridge_account.entity != company:
+            raise CalculationContextBuilderError(_("Falta la cuenta puente configurada para la compañía."))
+        if not bridge_account.active or not bridge_account.enabled or bridge_account.group:
+            raise CalculationContextBuilderError(_("La cuenta contable debe estar activa, habilitada y ser una cuenta hoja."))
         account_lines.append(
             AccountLineSpec(
-                account_id=bridge_account_id,
+                account_id=str(bridge_account.id),
                 amount=total_charges_amount,
                 side="credit",
                 description=_("Cargos de importacion - Cuenta puente"),
@@ -744,6 +837,7 @@ def _build_import_landed_cost_context(document: ImportLandedCost) -> Calculation
             party_id=document.supplier_id,
             direction="purchase",
             account_lines=account_lines,
+            custom_references={"landed_inventory_accounts": inventory_accounts},
         ),
     )
 
@@ -782,8 +876,10 @@ def _payment_event_type(payment_type: str, party_type: str) -> str:
 
 
 def _payment_references(document: PaymentEntry) -> list[PaymentReference]:
-    """Load references associated with a payment entry."""
-    return list(database.session.execute(select(PaymentReference).filter_by(payment_id=document.id)).scalars().all())
+    """Carga solo referencias con relación documental canónica activa."""
+    from cacao_accounting.document_flow.payment import list_active_payment_references
+
+    return list_active_payment_references(document)
 
 
 def _payment_settlement_amounts(
@@ -915,35 +1011,40 @@ def _payment_tax_rules(
     spec: PaymentBuildSpec,
     company: str,
     transaction_currency: str,
+    include_snapshot: bool = True,
 ) -> list[TaxRuleContext]:
-    """Load persisted payment tax rules or current rules for the payment event."""
-    tax_rules = build_tax_rule_contexts_from_snapshot(
-        document_type="payment_entry",
-        document_id=document.id,
-        recognition_event=spec.event_type,
-    )
-    if tax_rules:
-        return tax_rules
-    rules = build_tax_rule_contexts(
+    """Resuelve el pago/cobro con el mismo punto canónico que el resto del flujo."""
+    del transaction_currency
+    from cacao_accounting.fiscal_resolution_service import resolve_document_tax_rules
+
+    return resolve_document_tax_rules(
+        document,
+        [],
         company=company,
         applies_to=spec.direction,
-        currency=transaction_currency,
-        at_date=document.posting_date,
-        recognition_event=spec.event_type,
+        event_type=spec.event_type,
+        include_snapshot=include_snapshot,
     )
-    # A supplier's configured rule is authoritative for withholding at payment
-    # time. Generic company withholding rules do not override that choice.
-    if spec.party_type == "supplier" and spec.event_type == "payment_confirmed" and document.party_id:
-        company_party = database.session.execute(
-            select(CompanyParty).filter_by(company=company, party_id=document.party_id, is_active=True)
-        ).scalar_one_or_none()
-        configured_rule_id = getattr(company_party, "default_tax_rule_id", None) if company_party else None
-        configured_rule = build_tax_rule_context(configured_rule_id) if configured_rule_id else None
-        if configured_rule and configured_rule.tax_type == "withholding":
-            if configured_rule.recognition_event in {"payment_confirmed", "payment"}:
-                rules = [rule for rule in rules if rule.tax_type != "withholding"]
-                rules.append(configured_rule)
-    return sorted(rules, key=lambda rule: rule.order)
+
+
+def _configured_payment_withholding_rule(
+    document: PaymentEntry,
+    spec: PaymentBuildSpec,
+    company: str,
+) -> TaxRuleContext | None:
+    """Compatibilidad: delega la retención del proveedor al resolver común."""
+    from cacao_accounting.fiscal_resolution_service import configured_party_withholding_rule
+
+    return configured_party_withholding_rule(
+        company=company,
+        party_type=spec.party_type,
+        party_id=getattr(document, "party_id", None),
+        direction=spec.direction,
+        event_type=spec.event_type,
+        currency=getattr(document, "currency", None),
+        at_date=getattr(document, "posting_date", None),
+        country=None,
+    )
 
 
 def _payment_item_context(document: PaymentEntry, document_total: Decimal) -> ItemContext:
@@ -966,8 +1067,17 @@ def _payment_accounting_references(
     spec: PaymentBuildSpec,
     settlement_references: list[PaymentReference],
     amounts: PaymentSettlementAmounts,
+    has_any_reference: bool,
 ) -> AccountingReferences:
     """Build accounting references for the payment mapper."""
+    custom_references = _payment_custom_references(settlement_references, amounts, has_any_reference)
+    payment_currency = _document_currency(document, company)
+    document_currency = next(
+        (str(reference.currency) for reference in settlement_references if reference.currency),
+        payment_currency,
+    )
+    custom_references["settlement_currency"] = payment_currency
+    custom_references["settlement_document_currency"] = document_currency
     return _build_references(
         company=company,
         party_id=document.party_id,
@@ -975,13 +1085,14 @@ def _payment_accounting_references(
         account_lines=[],
         cash_account=_payment_cash_account(document),
         open_balance=amounts.company_open_balance,
-        custom_references=_payment_custom_references(settlement_references, amounts),
+        custom_references=custom_references,
     )
 
 
 def _payment_custom_references(
     settlement_references: list[PaymentReference],
     amounts: PaymentSettlementAmounts,
+    has_any_reference: bool = False,
 ) -> dict[str, Any]:
     """Build custom reference values used by settlement posting."""
     return {
@@ -992,17 +1103,9 @@ def _payment_custom_references(
             (reference.gain_loss_amount or Decimal("0") for reference in settlement_references), Decimal("0")
         ),
         "use_advance_as_party_balance": not settlement_references,
+        "has_any_reference": has_any_reference,
         "open_payment_amount": amounts.open_payment_amount,
     }
-
-
-def _fallback_tax_document_type(document: PurchaseInvoice | PurchaseReceipt | SalesInvoice, applies_to: str) -> str:
-    """Resolve the document type used when a fiscal snapshot is unavailable."""
-    if isinstance(document, PurchaseReceipt):
-        return "purchase_receipt"
-    if applies_to == "purchase":
-        return "purchase_invoice"
-    return "sales_invoice"
 
 
 def _document_tax_rules(
@@ -1012,31 +1115,21 @@ def _document_tax_rules(
     company: str,
     applies_to: str,
     event_type: str,
+    include_snapshot: bool = True,
 ) -> list[TaxRuleContext]:
     """Load persisted tax rules and fall back to the current tax template if necessary."""
-    fallback_document_type = _fallback_tax_document_type(document, applies_to)
-    persisted_rules = build_tax_rule_contexts_from_snapshot(
-        document_type=getattr(document, "document_type", None) or fallback_document_type,
-        document_id=document.id,
-        recognition_event=event_type,
-    )
-    if persisted_rules:
-        return persisted_rules
-    tax_rules = build_tax_rule_contexts(
+    from cacao_accounting.fiscal_resolution_service import resolve_document_tax_rules
+
+    item_list = list(items)
+    setattr(document, "_tax_items", item_list)
+    return resolve_document_tax_rules(
+        document,
+        item_list,
         company=company,
         applies_to=applies_to,
-        currency=_document_currency(document, company),
-        at_date=document.posting_date,
-        recognition_event=event_type,
+        event_type=event_type,
+        include_snapshot=include_snapshot,
     )
-    if tax_rules:
-        return tax_rules
-    template_id = getattr(document, "tax_template_id", None)
-    if not template_id:
-        return []
-    setattr(document, "_tax_items", list(items))
-    tax_result = calculate_taxes(document, template_id)
-    return _tax_rules_from_template(document, tax_result, event_type)
 
 
 def _tax_rules_from_template(
@@ -1044,99 +1137,45 @@ def _tax_rules_from_template(
     tax_result: TaxCalculationResult,
     event_type: str,
 ) -> list[TaxRuleContext]:
-    """Convert the legacy tax template result into rules consumable by the new engine."""
-    template_items = (
-        database.session.execute(
-            select(TaxTemplateItem).filter_by(tax_template_id=document.tax_template_id).order_by(TaxTemplateItem.sequence)
+    """Compatibilidad: resuelve la plantilla directamente al contrato canónico.
+
+    ``tax_result`` se conserva en la firma para consumidores existentes, pero
+    no se usa para construir reglas ni se recalcula en este adaptador.
+    """
+    del tax_result
+    from cacao_accounting.fiscal_resolution_service import build_template_tax_rules
+
+    template_id = getattr(document, "tax_template_id", None)
+    if not template_id:
+        return []
+    items = list(getattr(document, "_tax_items", None) or [])
+    document_type = str(getattr(document, "document_type", None) or getattr(document, "__tablename__", ""))
+    if document_type:
+        applies_to = "purchase" if document_type.startswith("purchase") else "sales"
+    else:
+        from cacao_accounting.database import TaxTemplate
+
+        template = database.session.get(TaxTemplate, template_id)
+        applies_to = (
+            {"buying": "purchase", "selling": "sales"}.get(template.template_type, "sales")
+            if template is not None
+            else "sales"
         )
-        .scalars()
-        .all()
+    return build_template_tax_rules(
+        template_id=str(template_id),
+        document=document,
+        items=items,
+        company=getattr(document, "company", None),
+        applies_to=applies_to,
+        event_type=event_type,
     )
-    rules: list[TaxRuleContext] = []
-    for index, tax_line in enumerate(tax_result.lines, start=1):
-        template_item = template_items[index - 1] if index - 1 < len(template_items) else None
-        if rule := _tax_rule_from_template_line(tax_line, template_item, index, event_type):
-            rules.append(rule)
-    return rules
-
-
-def _tax_rule_from_template_line(
-    tax_line: Any,
-    template_item: TaxTemplateItem | None,
-    order: int,
-    event_type: str,
-) -> TaxRuleContext | None:
-    """Convert one legacy tax line into a tax rule context."""
-    tax = database.session.get(Tax, tax_line.tax_id)
-    if not tax:
-        return None
-    calculation_method = _template_tax_calculation_method(tax)
-    base_mode = _template_tax_base_mode(template_item)
-    return TaxRuleContext(
-        rule_id=str(tax_line.tax_id),
-        name=tax_line.name,
-        concept=tax_line.name.lower().replace(" ", "_"),
-        tax_type=_template_tax_rule_type(tax_line),
-        calculation_method=calculation_method,
-        rate=_decimal_value(tax.rate),
-        amount=tax_line.amount if calculation_method == "fixed" else Decimal("0"),
-        base_mode=base_mode,
-        include_concepts=_template_tax_include_concepts(base_mode),
-        order=order,
-        accounting_treatment=_template_tax_accounting_treatment(tax_line),
-        recognition_event=event_type,
-        affects_inventory=bool(tax_line.is_capitalizable),
-        affects_document_total=not tax_line.is_inclusive,
-        included_in_price=bool(tax_line.is_inclusive),
-        account_id=tax_line.account_id,
-    )
-
-
-def _template_tax_rule_type(tax_line: Any) -> str:
-    """Resolve the fiscal semantic type for a legacy tax line."""
-    match (bool(tax_line.is_charge), tax_line.behavior):
-        case (True, _):
-            return "charge"
-        case (False, "deductive"):
-            return "withholding"
-        case _:
-            return "tax"
-
-
-def _template_tax_accounting_treatment(tax_line: Any) -> str:
-    """Resolve the accounting treatment for a legacy tax line."""
-    match bool(tax_line.is_capitalizable):
-        case True:
-            return "capitalizable_inventory_cost"
-        case False:
-            return "separate_tax_account"
-
-
-def _template_tax_base_mode(template_item: TaxTemplateItem | None) -> str:
-    """Resolve which fiscal base mode should be used by the engine."""
-    match getattr(template_item, "calculation_base", None):
-        case "previous_total":
-            return "accumulated"
-        case _:
-            return "goods"
-
-
-def _template_tax_include_concepts(base_mode: str) -> list[str]:
-    """Resolve dependent concepts for accumulated legacy taxes."""
-    match base_mode:
-        case "accumulated":
-            return ["goods"]
-        case _:
-            return []
 
 
 def _template_tax_calculation_method(tax: Tax) -> str:
-    """Normalize legacy tax calculation methods to engine-supported values."""
-    match tax.tax_type:
-        case "percentage" | "fixed":
-            return str(tax.tax_type)
-        case _:
-            return "percentage"
+    """Return the engine calculation method or reject an unknown tax type."""
+    if tax.tax_type not in TAX_TYPES:
+        raise CalculationContextBuilderError(_("El tipo de impuesto seleccionado no es válido."))
+    return str(tax.tax_type)
 
 
 def _build_references(
@@ -1177,6 +1216,7 @@ def _build_references(
         cash_account=cash_account or getattr(defaults, "default_bank", None) or getattr(defaults, "default_cash", None),
         open_balance=open_balance,
         default_tax_accounts=default_tax_accounts,
+        country=_company_country(company),
         custom_references=custom,
     )
 
@@ -1548,18 +1588,50 @@ def _prior_payment_document_net(
     company: str,
     exclude_payment_id: str,
     voucher_net: Any,
+    as_of_date: date | None = None,
 ) -> Decimal:
-    """Prorratea el neto de pagos previos entre sus documentos aplicados."""
+    """Prorratea el neto de pagos previos entre sus documentos aplicados.
+
+    Con ``as_of_date`` solo considera pagos contabilizados hasta el corte, para
+    que una revalorizacion historica no mezcle liquidaciones posteriores.
+    """
     from sqlalchemy import func
 
-    prior_references = database.session.execute(
-        select(PaymentReference.payment_id, PaymentReference.allocated_amount).where(
+    consulta = (
+        select(PaymentReference.payment_id, PaymentReference.allocated_amount)
+        .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
+        .join(
+            DocumentRelation,
+            (DocumentRelation.target_item_id == PaymentReference.id)
+            & (DocumentRelation.target_type == "payment_entry")
+            & (DocumentRelation.target_id == PaymentEntry.id)
+            & (DocumentRelation.source_type == document_type)
+            & (DocumentRelation.source_id == document_id),
+        )
+        .where(
             PaymentReference.reference_type == document_type,
             PaymentReference.reference_id == document_id,
             PaymentReference.company == company,
             PaymentReference.payment_id != exclude_payment_id,
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+            _payment_relation_active_at_cutoff(as_of_date),
         )
-    ).all()
+    )
+    if as_of_date is not None:
+        consulta = consulta.where(PaymentEntry.posting_date <= as_of_date)
+    if as_of_date is None:
+        consulta = consulta.where(PaymentEntry.docstatus == 1)
+    else:
+        # #2333: una anulación posterior al corte no debe borrar el pago del
+        # histórico; se usa la marca temporal disponible como reconstrucción.
+        corte = _cutoff_timestamp(as_of_date)
+        consulta = consulta.where(
+            or_(
+                PaymentEntry.docstatus == 1,
+                and_(PaymentEntry.docstatus == 2, PaymentEntry.modified >= corte),
+            )
+        )
+    prior_references = database.session.execute(consulta).all()
     if not prior_references:
         return Decimal("0")
     allocated_by_payment = {str(payment_id): Decimal("0") for payment_id, _ in prior_references}
@@ -1573,13 +1645,33 @@ def _prior_payment_document_net(
     for payment_id, allocated in prior_references:
         key = str(payment_id)
         document_allocations[key] = document_allocations.get(key, Decimal("0")) + _decimal_value(allocated)
-    payment_entries_net = voucher_net("payment_entry", list(allocated_by_payment))
     payments_net = Decimal("0")
     for payment_id, document_allocated in document_allocations.items():
         payment_total = payment_totals.get(payment_id, Decimal("0"))
         if payment_total > 0:
+            payment_entries_net = voucher_net("payment_entry", [payment_id])
             payments_net += payment_entries_net * (document_allocated / payment_total)
     return payments_net
+
+
+def _cutoff_timestamp(as_of_date: date) -> datetime:
+    """Primer instante posterior al corte para distinguir bajas posteriores."""
+    return datetime.combine(as_of_date + timedelta(days=1), time.min)
+
+
+def _payment_relation_active_at_cutoff(as_of_date: date | None) -> Any:
+    """Exige una relación existente y vigente al corte solicitado."""
+    if as_of_date is None:
+        return DocumentRelation.status == "active"
+    cutoff_start = _cutoff_timestamp(as_of_date)
+    return and_(
+        DocumentRelation.created < cutoff_start,
+        or_(
+            DocumentRelation.status == "active",
+            and_(DocumentRelation.status == "reverted", DocumentRelation.reversed_at >= cutoff_start),
+            and_(DocumentRelation.status == "cancelled", DocumentRelation.cancelled_at >= cutoff_start),
+        ),
+    )
 
 
 def _document_carrying_value_in_ledger(
@@ -1592,6 +1684,7 @@ def _document_carrying_value_in_ledger(
     ledger_id: str | None,
     receivable: bool,
     include_revaluation_adjustments: bool = False,
+    as_of_date: date | None = None,
 ) -> Decimal | None:
     """Valor en libros previo a la aplicacion de un documento en un libro.
 
@@ -1619,19 +1712,37 @@ def _document_carrying_value_in_ledger(
     def _voucher_net(voucher_type: str, voucher_ids: list[str]) -> Decimal:
         if not voucher_ids:
             return Decimal("0")
+        condiciones = [
+            GLEntry.company == company,
+            GLEntry.ledger_id == ledger_id,
+            GLEntry.account_id == party_account_id,
+            GLEntry.voucher_type == voucher_type,
+            GLEntry.voucher_id.in_(voucher_ids),
+            GLEntry.is_reversal.is_(False),
+        ]
+        if as_of_date is None:
+            condiciones.append(GLEntry.is_cancelled.is_(False))
+        else:
+            # #2333: una baja posterior al corte no elimina la evidencia del
+            # histórico; se reconstruye con la marca temporal disponible.
+            condiciones.append(GLEntry.posting_date <= as_of_date)
+            condiciones.append(or_(GLEntry.is_cancelled.is_(False), GLEntry.modified >= _cutoff_timestamp(as_of_date)))
         row = database.session.execute(
-            select(func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0)).where(
-                GLEntry.company == company,
-                GLEntry.ledger_id == ledger_id,
-                GLEntry.account_id == party_account_id,
-                GLEntry.voucher_type == voucher_type,
-                GLEntry.voucher_id.in_(voucher_ids),
-                GLEntry.is_cancelled.is_(False),
-            )
+            select(func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0)).where(*condiciones)
         ).scalar_one()
         return _decimal_value(row)
 
     document_net = _voucher_net(document_type, [document_id])
+    # #1161: las notas de crédito/débito relacionadas reducen el saldo abierto
+    # del documento, así que su GL debe formar parte del mismo valor contable.
+    document_net += _related_note_document_net(
+        company=company,
+        document_type=document_type,
+        document_id=document_id,
+        ledger_id=ledger_id,
+        party_account_id=party_account_id,
+        as_of_date=as_of_date,
+    )
     if include_revaluation_adjustments:
         document_net += _revaluation_document_net(
             company=company,
@@ -1646,11 +1757,74 @@ def _document_carrying_value_in_ledger(
         company=company,
         exclude_payment_id=exclude_payment_id,
         voucher_net=_voucher_net,
+        as_of_date=as_of_date,
     )
     has_gl = document_net != 0 or payments_net != 0
     if not has_gl:
         return None
     return (_net(document_net + payments_net)).quantize(Decimal("0.0001"))
+
+
+def _related_note_document_net(
+    *,
+    company: str,
+    document_type: str,
+    document_id: str,
+    ledger_id: str,
+    party_account_id: str,
+    as_of_date: date | None = None,
+) -> Decimal:
+    """GL neto de las notas de crédito/débito relacionadas con el documento.
+
+    El saldo abierto de una factura ya descuenta las notas aplicadas; el valor
+    contable anterior debe incluir sus asientos para no generar una diferencia
+    cambiaria ficticia (#1161).
+    """
+    from sqlalchemy import func
+
+    note_types_by_source = {
+        "sales_invoice": ("sales_credit_note", "sales_debit_note", "sales_return"),
+        "purchase_invoice": ("purchase_credit_note", "purchase_debit_note"),
+    }
+    note_types = note_types_by_source.get(document_type, ())
+    if not note_types:
+        return Decimal("0")
+    # #2391: una nota revertida después del corte seguía aplicada al corte.
+    relation_condition = (
+        _payment_relation_active_at_cutoff(as_of_date) if as_of_date is not None else DocumentRelation.status == "active"
+    )
+    relations = database.session.execute(
+        select(DocumentRelation.target_type, DocumentRelation.target_id).where(
+            DocumentRelation.source_type == document_type,
+            DocumentRelation.source_id == document_id,
+            DocumentRelation.relation_type == "invoice_reversal",
+            relation_condition,
+            DocumentRelation.target_type.in_(note_types),
+        )
+    ).all()
+    total = Decimal("0")
+    for note_type in note_types:
+        note_ids = [str(target_id) for target_type, target_id in relations if target_type == note_type and target_id]
+        if not note_ids:
+            continue
+        conditions = [
+            GLEntry.company == company,
+            GLEntry.ledger_id == ledger_id,
+            GLEntry.account_id == party_account_id,
+            GLEntry.voucher_type == note_type,
+            GLEntry.voucher_id.in_(note_ids),
+            GLEntry.is_reversal.is_(False),
+        ]
+        if as_of_date is None:
+            conditions.append(GLEntry.is_cancelled.is_(False))
+        else:
+            # #2391: una nota cancelada después del corte conserva su evidencia
+            # histórica; la baja anterior al corte la excluye.
+            conditions.append(GLEntry.posting_date <= as_of_date)
+            conditions.append(or_(GLEntry.is_cancelled.is_(False), GLEntry.modified >= _cutoff_timestamp(as_of_date)))
+        query = select(func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0)).where(*conditions)
+        total += _decimal_value(database.session.execute(query).scalar_one())
+    return total
 
 
 def _settlement_exchange_rate(
@@ -1677,7 +1851,7 @@ def _payment_cash_account(document: PaymentEntry) -> str | None:
     return None
 
 
-def _item_context_from_purchase_receipt_item(item: PurchaseReceiptItem) -> ItemContext:
+def _item_context_from_purchase_receipt_item(item: PurchaseReceiptItem, item_category: str | None = None) -> ItemContext:
     """Convert a purchase receipt line into an item context."""
     return ItemContext(
         line_id=item.id,
@@ -1687,12 +1861,13 @@ def _item_context_from_purchase_receipt_item(item: PurchaseReceiptItem) -> ItemC
         unit_price=_decimal_value(item.rate),
         gross_amount=_line_amount(item),
         net_amount=_line_amount(item),
+        item_category=item_category,
         uom=item.uom or "unit",
         warehouse_id=item.warehouse,
     )
 
 
-def _item_context_from_purchase_invoice_item(item: PurchaseInvoiceItem) -> ItemContext:
+def _item_context_from_purchase_invoice_item(item: PurchaseInvoiceItem, item_category: str | None = None) -> ItemContext:
     """Convert a purchase invoice line into an item context."""
     return ItemContext(
         line_id=item.id,
@@ -1702,12 +1877,13 @@ def _item_context_from_purchase_invoice_item(item: PurchaseInvoiceItem) -> ItemC
         unit_price=_decimal_value(item.rate),
         gross_amount=_line_amount(item),
         net_amount=_line_amount(item),
+        item_category=item_category,
         uom=item.uom or "unit",
         warehouse_id=item.warehouse,
     )
 
 
-def _item_context_from_sales_invoice_item(item: SalesInvoiceItem) -> ItemContext:
+def _item_context_from_sales_invoice_item(item: SalesInvoiceItem, item_category: str | None = None) -> ItemContext:
     """Convert a sales invoice line into an item context."""
     return ItemContext(
         line_id=item.id,
@@ -1718,6 +1894,7 @@ def _item_context_from_sales_invoice_item(item: SalesInvoiceItem) -> ItemContext
         gross_amount=_line_amount(item),
         discount_amount=_decimal_value(getattr(item, "discount_amount", None)),
         net_amount=_line_amount(item),
+        item_category=item_category,
         uom=item.uom or "unit",
         warehouse_id=item.warehouse,
     )
@@ -1757,18 +1934,22 @@ def _item_account_for_line(line: Any, company: str, account_type: str) -> str | 
 
 def _party_account_id(party_id: str | None, company: str, *, receivable: bool) -> str | None:
     """Resolve a third-party control account."""
+    account_id = None
     if party_id:
         mapping = (
             database.session.execute(select(PartyAccount).filter_by(party_id=party_id, company=company)).scalars().first()
         )
         if mapping is not None:
             account_id = mapping.receivable_account_id if receivable else mapping.payable_account_id
-            if account_id:
-                return account_id
     defaults = _company_defaults(company)
-    if defaults is None:
-        return None
-    return defaults.default_receivable if receivable else defaults.default_payable
+    if not account_id and defaults is not None:
+        account_id = defaults.default_receivable if receivable else defaults.default_payable
+    expected_type = "receivable" if receivable else "payable"
+    try:
+        account = validate_party_control_account(company, account_id, expected_type)
+    except ValueError as exc:
+        raise CalculationContextBuilderError(str(exc)) from exc
+    return account.id if account is not None else None
 
 
 def _company_defaults(company: str) -> CompanyDefaultAccount | None:
@@ -1781,15 +1962,25 @@ def _company_entity(company: str) -> Entity | None:
     return database.session.execute(select(Entity).filter_by(code=company)).scalars().first()
 
 
-def _document_currency(document: Any, company: str) -> str:
-    """Resolve the transaction currency for the document."""
+def _company_country(company: str) -> str | None:
+    """Resolve the normalized country configured for the company."""
     entity = _company_entity(company)
-    return str(
+    value = getattr(entity, "country", None)
+    normalized = str(value).strip().upper() if value else ""
+    return normalized or None
+
+
+def _document_currency(document: Any, company: str) -> str:
+    """Resolve the transaction currency without a hardcoded fallback."""
+    entity = _company_entity(company)
+    currency = (
         getattr(document, "transaction_currency", None)
         or getattr(document, "currency", None)
         or getattr(entity, "currency", None)
-        or "NIO"
     )
+    if not currency:
+        raise CalculationContextBuilderError(_("La moneda del documento es obligatoria para calcular impuestos y cargos."))
+    return str(currency)
 
 
 def _company_currency(document: Any, company: str) -> str:

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block contenido %}
 {% import "macros.html" as macros %}
-{% import "transaction_form_macros.html" as tf_macros %}
+{% import "transaction_form_macros.html" as tf_macros with context %}
 
 {%- if TESTING -%}
 <div
@@ -9,7 +9,7 @@
 </div>
 {%- endif -%}
 
-<nav aria-label="breadcrumb">
+<nav aria-label="{{ _('Ruta de navegación') }}">
   <ol class="breadcrumb lh-sm">
     <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark"><i
           class="bi bi-house"></i> {{ _('Inicio') }}</a></li>
@@ -26,7 +26,7 @@
   {% if from_request_id %}
   <input type="hidden" name="from_request" value="{{ from_request_id }}">
   {% endif %}
-  {{ tf_macros.transaction_form_header(_('Editar Cotización') if edit else _('Cotización'), cancel_url=url_for('ventas.ventas_cotizacion_lista')) }}
+  {{ tf_macros.transaction_form_header(_('Editar Cotización') if edit else _('Cotización'), cancel_url=url_for('ventas.ventas_cotizacion_lista'), document_version=registro.version if edit else none) }}
   <div class="ca-card p-3 mb-3">
     <div class="row g-3">
       <div class="col-md-6">
@@ -53,11 +53,9 @@
   {{ tf_macros.logistics_section(terms_field="sales_terms") }}
 
   {% if from_request_id %}
-  {{ tf_macros.transaction_grid(items_disponibles, uoms_disponibles,
-         source_api_url="/api/document-flow/pending-lines?source_type=sales_request&target_type=sales_quotation&source_id=" ~ from_request_id ~ "&company=" ~ solicitud_origen.company,
-         source_label="Pedido de Venta") }}
+  {{ tf_macros.transaction_grid(source_api_url="/api/document-flow/pending-lines?source_type=sales_request&target_type=sales_quotation&source_id=" ~ from_request_id ~ "&company=" ~ solicitud_origen.company) }}
   {% else %}
-  {{ tf_macros.transaction_grid(items_disponibles, uoms_disponibles) }}
+  {{ tf_macros.transaction_grid() }}
   {% endif %}
 </form>
 
