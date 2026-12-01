@@ -26,7 +26,8 @@ from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, TaxRule, database
 from cacao_accounting.fiscal_persistence_service import _line_payload_snapshot, _tax_rule_snapshot
-from cacao_accounting.fiscal_preview_service import _tax_rule_context_from_payload, fiscal_preview
+from cacao_accounting.fiscal_preview_service import fiscal_preview
+from cacao_accounting.fiscal_resolution_service import manual_tax_rules_from_payload
 from cacao_accounting.tax_rule_service import (
     TaxRuleServiceError,
     build_tax_rule_contexts,
@@ -408,19 +409,22 @@ def test_snapshot_y_preview_conservan_affects_inventory() -> None:
         affects_inventory=True,
     )
     snapshot = _tax_rule_snapshot(rule)
-    manual_context = _tax_rule_context_from_payload(
-        {
-            "source_rule_id": "MANUAL-INV",
-            "concept": "Ajuste inventario",
-            "type": "tax",
-            "rate": "0",
-            "amount": "0",
-            "accounting_treatment": "separate_tax_account",
-            "affects_inventory": True,
-        },
+    manual_context = manual_tax_rules_from_payload(
+        [
+            {
+                "source_rule_id": "MANUAL-INV",
+                "manual": True,
+                "concept": "Ajuste inventario",
+                "type": "tax",
+                "rate": "0",
+                "amount": "0",
+                "accounting_treatment": "separate_tax_account",
+                "affects_inventory": True,
+            }
+        ],
         "sales_invoice_confirmed",
-        1,
-    )
+        start_order=1,
+    )[0]
     line_snapshot = _line_payload_snapshot(
         rule_id="MANUAL-INV",
         line_payload={
