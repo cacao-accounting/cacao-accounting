@@ -183,19 +183,18 @@ def _mysql_multi_delete_references_protected_table(code: str, protected: set[str
 
 def _mysql_delete_using_targets_protected_table(code: str, protected: set[str]) -> bool:
     """Detect protected targets in MySQL's DELETE FROM ... USING form."""
-    match = re.search(
-        r"\bDELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+FROM\s+(?P<targets>[\s\S]+?)\s+USING\b",
-        code,
-        re.I,
-    )
-    if match is None:
+    prefix = re.search(r"\bDELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+FROM\s+", code, re.I)
+    if prefix is None:
         return False
-    target_list = match.group("targets")
+    using = re.search(r"\s+USING\b", code[prefix.end() :], re.I)
+    if using is None:
+        return False
+    target_list = code[prefix.end() : prefix.end() + using.start()]
     target_names = {name.lower() for name in re.findall(r'["`]?([\w]+)["`]?', target_list)}
     if protected.intersection(target_names):
         return True
 
-    sources = _text_before_top_level_clause(code, match.end(), "WHERE", "mysql")
+    sources = _text_before_top_level_clause(code, prefix.end() + using.end(), "WHERE", "mysql")
     reserved_words = {"as", "cross", "inner", "join", "left", "natural", "on", "outer", "right"}
     for table in protected:
         source_table = (
