@@ -441,6 +441,10 @@ def test_admin_cloud_pierde_el_post_al_revocar_su_concesion(aprobaciones_cloud):
 
 def _agregar_solicitudes_paginadas(application, cantidad: int = 25) -> None:
     """Siembra solicitudes visibles con orden temporal estable para la bandeja."""
+    # La bandeja ordena por created_at descendente. Se usa una base posterior a
+    # las solicitudes del escenario para que la paginación no dependa del día
+    # en que se ejecute la prueba (regresión detectada el 2026-12-01).
+    base_temporal = datetime.now() + timedelta(minutes=10)
     with application.app_context():
         for indice in range(cantidad):
             factura = SalesInvoice(
@@ -459,7 +463,7 @@ def _agregar_solicitudes_paginadas(application, cantidad: int = 25) -> None:
                     company_id="alpha",
                     requested_by="aprobador",
                     status="Pending Approval",
-                    created_at=datetime(2026, 12, 1) + timedelta(seconds=indice),
+                    created_at=base_temporal + timedelta(seconds=indice),
                 )
             )
         database.session.commit()
