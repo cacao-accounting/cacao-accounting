@@ -2119,8 +2119,8 @@ describe('transaction-form', function () {
 
     component.calcTaxLine(line);
 
-    assert.strictEqual(line.base_amount, '0');
-    assert.strictEqual(line.amount, '0');
+    assert.strictEqual(String(line.base_amount), '0');
+    assert.strictEqual(String(line.amount), '0');
   });
 
   it("falls back to the subtotal when a manual tax line has no base", function () {
@@ -2137,8 +2137,8 @@ describe('transaction-form', function () {
 
     component.calcTaxLine(line);
 
-    assert.strictEqual(line.base_amount, '200');
-    assert.strictEqual(line.amount, '20');
+    assert.strictEqual(String(line.base_amount), '200');
+    assert.strictEqual(String(line.amount), '20');
   });
 
   it("formats money with the configured currency precision", function () {

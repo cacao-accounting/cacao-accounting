@@ -167,10 +167,17 @@ def _sql_targets(code: str) -> list[str]:
 
 def _mysql_multi_delete_references_protected_table(code: str, protected: set[str], dialect_name: str) -> bool:
     """Detect protected tables anywhere in a MySQL multi-table DELETE source."""
-    match = re.search(r"(?<![\w.\"`])DELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+(?!FROM\b)[\s\S]+?\s+FROM\s+", code, re.I)
-    if match is None:
+    prefix = re.search(
+        r"(?<![\w.\"`])DELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+(?!FROM\b)",
+        code,
+        re.I,
+    )
+    if prefix is None:
         return False
-    sources = _text_before_top_level_clause(code, match.end(), r"WHERE|ORDER\s+BY|LIMIT", dialect_name)
+    from_clause = re.search(r"\s+FROM\s+", code[prefix.end() :], re.I)
+    if from_clause is None:
+        return False
+    sources = _text_before_top_level_clause(code, prefix.end() + from_clause.end(), r"WHERE|ORDER\s+BY|LIMIT", dialect_name)
     return any(re.search(rf"(?<!\w)[\"`]?{re.escape(table)}[\"`]?(?!\w)", sources, re.I) for table in protected)
 
 

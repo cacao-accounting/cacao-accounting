@@ -290,7 +290,7 @@ def deliver_email_queue_item(queue_id: str, *, retry: bool) -> tuple[Any, bool]:
                 _persist_delivery_failure(queue_id, attempts, str(exc))
             except Exception:
                 database.session.rollback()
-                LOGGER.exception("No se pudo persistir el fallo del envío de correo %s", queue_id)
+                LOGGER.exception("No se pudo persistir el fallo del envío de correo.")
             exc = persistence_exc
         raise EmailError(_("No se pudo completar la entrega del correo: %(error)s") % {"error": exc}) from exc
 
@@ -306,7 +306,7 @@ def deliver_email_queue_item(queue_id: str, *, retry: bool) -> tuple[Any, bool]:
             _persist_delivery_failure(queue_id, attempts, str(exc))
         except Exception:
             database.session.rollback()
-            LOGGER.exception("No se pudo persistir el estado reintentable del correo %s", queue_id)
+            LOGGER.exception("No se pudo persistir el estado reintentable del correo.")
         raise EmailError(_("No se pudo completar la entrega del correo: %(error)s") % {"error": exc}) from exc
     return item, True
 

@@ -67,7 +67,7 @@ def validate_template_security(template_body: str) -> None:
     """Valida que la plantilla no contenga elementos prohibidos en su salida."""
     if re.search(r"<!\s*\[\s*cdata\s*\[", template_body, re.IGNORECASE):
         raise TemplateValidationError(_("Las secciones CDATA no están permitidas en plantillas HTML."))
-    ambiguous_comment_endings = r"<!--(?:.*?)--!>|<!-->|<!--->"
+    ambiguous_comment_endings = r"<!--.*?--!>|<!-->|<!--->"
     if re.search(ambiguous_comment_endings, template_body, re.DOTALL):
         raise TemplateValidationError(_("Los delimitadores de comentario HTML ambiguos no están permitidos."))
 

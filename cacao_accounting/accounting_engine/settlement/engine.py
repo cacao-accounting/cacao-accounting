@@ -68,10 +68,6 @@ class SettlementEngine:
             return SettlementResult(errors=["Settlement amount must be greater than zero."])
 
         step_counter = 1
-        withholding_total = Decimal("0")
-        exchange_difference = Decimal("0")
-        unrealized_exchange_difference = Decimal("0")
-        payment_discount_amount = Decimal("0")
         rounding_manager = RoundingManager(rounding_policy)
         proportion = (settlement_amount / document_total) if document_total > 0 else Decimal("1")
 

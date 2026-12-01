@@ -133,6 +133,12 @@
     return line ? { ...line } : null;
   }
 
+  function stripTrailingZeros(text) {
+    let end = text.length;
+    while (end > 0 && text[end - 1] === '0') end -= 1;
+    return text.slice(0, end);
+  }
+
   globalThis.paymentEntryForm = function (config) {
     return {
       header: {
@@ -258,7 +264,7 @@
         if (expMatch) {
           const sign = expMatch[1] || '';
           const digits = (expMatch[2] + (expMatch[3] || '')).replace(/^0+/, '') || '0';
-          const exp = parseInt(expMatch[4], 10) - (expMatch[3] || '').length;
+          const exp = Number.parseInt(expMatch[4], 10) - (expMatch[3] || '').length;
           if (exp >= 0) str = sign + digits + '0'.repeat(exp);
           else {
             const pos = digits.length + exp;
@@ -270,7 +276,7 @@
         const unsigned = str.replace(/^[-+]/, '');
         const [intPartRaw, fracRaw = ''] = unsigned.split('.');
         const intPart = intPartRaw.replace(/^0+(?=\d)/, '') || '0';
-        const frac = fracRaw.slice(0, 9).replace(/0+$/, '');
+        const frac = stripTrailingZeros(fracRaw.slice(0, 9));
         const formatted = frac ? intPart + '.' + frac : intPart;
         return sign && formatted !== '0' ? sign + formatted : formatted;
       },
@@ -288,7 +294,7 @@
         if (scale > 0) {
           text = text.padStart(scale + 1, '0');
           text = text.slice(0, -scale) + '.' + text.slice(-scale);
-          text = text.replace(/0+$/, '').replace(/\.$/, '');
+          text = stripTrailingZeros(text).replace(/\.$/, '');
         }
         text = text || '0';
         return negative && text !== '0' ? '-' + text : text;

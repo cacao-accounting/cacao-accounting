@@ -188,7 +188,7 @@ def _serialize_chain_head(connection: Any) -> None:
     dialect = getattr(getattr(connection, "dialect", None), "name", "")
     if dialect == "mysql":
         connection.exec_driver_sql(
-            "INSERT INTO audit_chain_state (id, head_hash) VALUES (%s, NULL) " "ON DUPLICATE KEY UPDATE id = VALUES(id)",
+            "INSERT INTO audit_chain_state (id, head_hash) VALUES (%s, NULL) ON DUPLICATE KEY UPDATE id = VALUES(id)",
             (_CHAIN_STATE_ID,),
         )
     elif dialect == "sqlite":
@@ -376,10 +376,8 @@ def verify_audit_trail_chain() -> list[dict[str, str]]:
     issues = _payload_hash_issues(hashed_rows) + _chain_link_issues(hashed_rows)
     referenced_hashes = {row.prev_hash for row in hashed_rows if row.prev_hash is not None}
     terminal_hashes = [row.payload_hash for row in hashed_rows if row.payload_hash not in referenced_hashes]
-    if pointer_id is not None:
-        if len(terminal_hashes) == 1 and head != terminal_hashes[0]:
-            issues.append({"row": _CHAIN_STATE_ID, "finding": "head_pointer_mismatch"})
-        elif len(terminal_hashes) != 1 and head is not None:
+    if pointer_id is not None and head is not None:
+        if len(terminal_hashes) != 1 or head != terminal_hashes[0]:
             issues.append({"row": _CHAIN_STATE_ID, "finding": "head_pointer_mismatch"})
     issues.sort(key=lambda issue: (issue["row"], issue["finding"]))
     return issues
