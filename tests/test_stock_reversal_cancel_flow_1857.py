@@ -55,7 +55,7 @@ def _crear_maestros() -> None:
     database.session.commit()
 
 
-def _persistir_movimientos(entry: StockEntry, purpose: str) -> list[str]:
+def _persistir_movimientos(entry: StockEntry, purpose: str, line_ids: list[str] | None = None) -> list[str]:
     """Ejecuta el helper productivo de movimientos y conserva su valoración por libro."""
     database.session.commit()
     lineas = list(
@@ -65,6 +65,9 @@ def _persistir_movimientos(entry: StockEntry, purpose: str) -> list[str]:
         .scalars()
         .all()
     )
+    if line_ids:
+        by_id = {str(line.id): line for line in lineas}
+        lineas = [by_id[line_id] for line_id in line_ids if line_id in by_id]
     movimientos = _create_stock_movements_for_items(entry, lineas, purpose)
     database.session.add_all(movimientos)
     _persist_stock_book_valuations(entry, movimientos)
@@ -89,22 +92,24 @@ def _crear_conciliacion(objetivos: list[tuple[str, str]]) -> tuple[str, list[str
     )
     database.session.add(entry)
     database.session.flush()
+    line_ids: list[str] = []
     for counted_qty, target_rate in objetivos:
-        database.session.add(
-            StockEntryItem(
-                stock_entry_id=entry.id,
-                item_code=ITEM_CODE,
-                qty=Decimal("1"),
-                qty_in_base_uom=Decimal("1"),
-                uom=UOM_CODE,
-                counted_qty=Decimal(counted_qty),
-                target_valuation_rate=Decimal(target_rate),
-                target_stock_value=Decimal(counted_qty) * Decimal(target_rate),
-                source_warehouse=WAREHOUSE,
-                target_warehouse=WAREHOUSE,
-            )
+        line = StockEntryItem(
+            stock_entry_id=entry.id,
+            item_code=ITEM_CODE,
+            qty=Decimal("1"),
+            qty_in_base_uom=Decimal("1"),
+            uom=UOM_CODE,
+            counted_qty=Decimal(counted_qty),
+            target_valuation_rate=Decimal(target_rate),
+            target_stock_value=Decimal(counted_qty) * Decimal(target_rate),
+            source_warehouse=WAREHOUSE,
+            target_warehouse=WAREHOUSE,
         )
-    movimientos = _persistir_movimientos(entry, "stock_reconciliation")
+        database.session.add(line)
+        database.session.flush()
+        line_ids.append(str(line.id))
+    movimientos = _persistir_movimientos(entry, "stock_reconciliation", line_ids)
     return str(entry.id), movimientos
 
 
