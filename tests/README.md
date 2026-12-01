@@ -2,16 +2,6 @@
 
 Este archivo define cómo se construye la suite nueva de Cacao Accounting.
 
-## Estado
-
-- **2026-11-13:** se eliminaron los 195 archivos de prueba anteriores (borrado
-  staged, sin commit). Se conservó `tests/setup_mysql.sql` porque
-  `.github/workflows/databases.yml` lo usa.
-- **Respaldo:** `/tmp/opencode/tests-backup-20261113-130622.tar.gz`.
-- **Decisión:** no se restaura la suite anterior. Se construye una suite de
-  **casos de negocio reales**, no una prueba por issue ni pruebas sintéticas
-  para subir cobertura.
-
 ## Principio
 
 > Las pruebas validan **casos de negocio reales de los flujos O2C, S2P, I2F,
@@ -96,13 +86,3 @@ Mínimos exigidos: 90 % del código nuevo del fix y 85 % del preexistente editad
 Si un caso de negocio no se puede cubrir sin datos artificiales, se documenta la
 limitación en el issue; no se inventa la prueba.
 
-## Seguimiento
-
-| Flujo | Caso de negocio | Archivo | Estado |
-|---|---|---|---|
-| O2C | _pendiente_ | | |
-| S2P | _pendiente_ | | |
-| I2F | _pendiente_ | | |
-| CTM | Importar entradas de pronóstico y rechazar monedas inexistentes | `test_ctm_cash_forecast_import.py` | Inicial, matriz de 3 motores |
-| R2R | Autorizar gastos y rechazar previews de presupuesto obsoletos sin duplicar montos | `test_r2r_budget_line_integrity.py` | Inicial, matriz de 3 motores |
-| R2R | Revaluar exposición bancaria y anular corridas anteriores | `test_r2r_exchange_revaluation.py` | Inicial |
