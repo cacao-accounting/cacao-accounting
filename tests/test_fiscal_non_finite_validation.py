@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import cacao_accounting.fiscal_preview_service as fiscal_preview_module
+import cacao_accounting.fiscal_resolution_service as fiscal_resolution_module
 from cacao_accounting import create_app
 from cacao_accounting.accounting_engine.common.context import (
     CalculationContext,
@@ -125,8 +125,7 @@ def test_preview_and_persistence_reject_negative_manual_tax_values(fiscal_app, f
 
 def test_preview_deduplicates_included_and_excluded_concepts(monkeypatch):
     """The full preview applies each included concept once."""
-    monkeypatch.setattr(fiscal_preview_module, "build_tax_rule_contexts", lambda **_kwargs: [])
-    monkeypatch.setattr(fiscal_preview_module, "_company_country", lambda _company: None)
+    monkeypatch.setattr(fiscal_resolution_module, "resolve_document_tax_rules", lambda *_args, **_kwargs: [])
     result = fiscal_preview(
         {
             "document_type": "sales_invoice",
