@@ -235,64 +235,29 @@ def _snapshot_engine_result(
     category_subtotals: Mapping[str, Decimal] | None,
 ) -> tuple[Any, Decimal]:
     """Calcula una sola vez el resultado fiscal canónico del snapshot."""
-    from cacao_accounting.accounting_engine.common.context import (
-        AccountingReferences,
-        CalculationContext,
-    )
     from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
-    from cacao_accounting.fiscal_resolution_service import (
-        company_country,
-        normalize_applies_to,
-        resolve_document_tax_rules,
-    )
-    from cacao_accounting.tax_rule_service import build_tax_rule_context
 
     effective_type = _snapshot_document_type(document, document_type)
     direction = _snapshot_direction(document, effective_type)
     event_type = _snapshot_event(effective_type, direction)
-    manual_rules = manual_tax_rules_from_payload(lines_payload, event_type)
-    if document is not None:
-        rules = resolve_document_tax_rules(
-            document,
-            [],
-            company=company,
-            applies_to=direction,
-            event_type=event_type,
-            include_snapshot=False,
-        )
-        resolved_ids = {rule.rule_id for rule in rules}
-        submitted_ids = _client_tax_rule_ids(lines_payload)
-        if submitted_ids and not submitted_ids.issubset(resolved_ids):
-            raise ValueError(_("La regla fiscal seleccionada no corresponde a este documento."))
-    else:
-        rules = []
-        for line_payload in lines_payload:
-            rule_id = _document_tax_line_rule_id(line_payload)
-            if not rule_id or _is_manual_payload(line_payload):
-                continue
-            if _matching_tax_rule(company=company, rule_id=rule_id) is None:
-                raise ValueError(_("La regla fiscal '%(rule)s' no es válida para la compañía.") % {"rule": rule_id})
-            rule_context = build_tax_rule_context(str(rule_id))
-            if rule_context is not None:
-                # El payload puede incluir líneas del mismo concepto (histórico
-                # #1008); se conservan en lugar de colapsarlas por merge.
-                rules.append(replace(rule_context, merge_strategy="append"))
-    subtotal = _snapshot_subtotal(server_subtotal, summary_payload, lines_payload)
-    items = _snapshot_item_contexts(subtotal, category_subtotals, [*rules, *manual_rules])
-    context = CalculationContext(
-        company_id=company,
-        document_type=effective_type,
+    rules = _snapshot_rules_for(
+        document=document,
+        company=company,
+        direction=direction,
         event_type=event_type,
-        transaction_direction=normalize_applies_to(direction),
-        transaction_date=getattr(document, "posting_date", None) or _snapshot_posting_date(),
-        posting_date=getattr(document, "posting_date", None) or _snapshot_posting_date(),
-        party_type=_snapshot_party_type(document, direction),
-        party_id=str(getattr(document, "party_id", None) or getattr(document, "supplier_id", None) or ""),
-        currency=currency or _snapshot_company_currency(company),
-        company_currency=_snapshot_company_currency(company),
-        items=items,
-        tax_rules=[*rules, *manual_rules],
-        references=AccountingReferences(country=company_country(company)),
+        lines_payload=lines_payload,
+    )
+    subtotal = _snapshot_subtotal(server_subtotal, summary_payload, lines_payload)
+    context = _snapshot_calculation_context(
+        company=company,
+        effective_type=effective_type,
+        direction=direction,
+        event_type=event_type,
+        currency=currency,
+        document=document,
+        subtotal=subtotal,
+        category_subtotals=category_subtotals,
+        rules=rules,
     )
     result = FiscalEngine().calculate(context)
     if result.errors:
@@ -300,6 +265,89 @@ def _snapshot_engine_result(
     if subtotal == 0 and result.net_goods_total:
         subtotal = result.net_goods_total
     return result, subtotal
+
+
+def _snapshot_rules_for(
+    *,
+    document: Any | None,
+    company: str,
+    direction: str,
+    event_type: str,
+    lines_payload: list[dict[str, Any]],
+) -> list[Any]:
+    """Resuelve las reglas del snapshot desde el documento o desde el payload."""
+    from cacao_accounting.fiscal_resolution_service import resolve_document_tax_rules
+
+    manual_rules = manual_tax_rules_from_payload(lines_payload, event_type)
+    if document is None:
+        return [*_snapshot_payload_rules(company=company, lines_payload=lines_payload), *manual_rules]
+    rules = resolve_document_tax_rules(
+        document,
+        [],
+        company=company,
+        applies_to=direction,
+        event_type=event_type,
+        include_snapshot=False,
+    )
+    submitted_ids = _client_tax_rule_ids(lines_payload)
+    if submitted_ids and not submitted_ids.issubset({rule.rule_id for rule in rules}):
+        raise ValueError(_("La regla fiscal seleccionada no corresponde a este documento."))
+    return [*rules, *manual_rules]
+
+
+def _snapshot_payload_rules(*, company: str, lines_payload: list[dict[str, Any]]) -> list[Any]:
+    """Construye reglas para snapshots sin documento (pagos/eventos externos)."""
+    from dataclasses import replace
+
+    from cacao_accounting.tax_rule_service import build_tax_rule_context
+
+    rules: list[Any] = []
+    for line_payload in lines_payload:
+        rule_id = _document_tax_line_rule_id(line_payload)
+        if not rule_id or _is_manual_payload(line_payload):
+            continue
+        if _matching_tax_rule(company=company, rule_id=rule_id) is None:
+            raise ValueError(_("La regla fiscal '%(rule)s' no es válida para la compañía.") % {"rule": rule_id})
+        rule_context = build_tax_rule_context(str(rule_id))
+        if rule_context is not None:
+            # El payload puede incluir líneas del mismo concepto (histórico
+            # #1008); se conservan en lugar de colapsarlas por merge.
+            rules.append(replace(rule_context, merge_strategy="append"))
+    return rules
+
+
+def _snapshot_calculation_context(
+    *,
+    company: str,
+    effective_type: str,
+    direction: str,
+    event_type: str,
+    currency: str | None,
+    document: Any | None,
+    subtotal: Decimal,
+    category_subtotals: Mapping[str, Decimal] | None,
+    rules: list[Any],
+) -> Any:
+    """Construye el contexto mínimo que consume el motor fiscal."""
+    from cacao_accounting.accounting_engine.common.context import AccountingReferences, CalculationContext
+    from cacao_accounting.fiscal_resolution_service import company_country, normalize_applies_to
+
+    posting_date = getattr(document, "posting_date", None) or _snapshot_posting_date()
+    return CalculationContext(
+        company_id=company,
+        document_type=effective_type,
+        event_type=event_type,
+        transaction_direction=normalize_applies_to(direction),
+        transaction_date=posting_date,
+        posting_date=posting_date,
+        party_type=_snapshot_party_type(document, direction),
+        party_id=str(getattr(document, "party_id", None) or getattr(document, "supplier_id", None) or ""),
+        currency=currency or _snapshot_company_currency(company),
+        company_currency=_snapshot_company_currency(company),
+        items=_snapshot_item_contexts(subtotal, category_subtotals, rules),
+        tax_rules=rules,
+        references=AccountingReferences(country=company_country(company)),
+    )
 
 
 def _snapshot_document_type(document: Any | None, document_type: str) -> str:
