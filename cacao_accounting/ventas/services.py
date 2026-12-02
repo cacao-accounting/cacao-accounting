@@ -8,7 +8,7 @@ from datetime import date
 
 from decimal import Decimal
 
-from typing import Any, NoReturn, Sequence, cast
+from typing import Any, Mapping, NoReturn, Sequence, cast
 
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.cache import invalidate_cache
@@ -2274,6 +2274,165 @@ def _sales_order_source(
     if from_request_id:
         source = database.session.get(SalesRequest, from_request_id)
     return source_type, source_id, source
+
+
+def create_sales_order_from_lines(
+    *,
+    company: str | None,
+    customer_id: str | None,
+    posting_date: date | None,
+    transaction_currency: str | None,
+    lines: Sequence[Mapping[str, Any]],
+    remarks: str | None = None,
+    naming_series: str | None = None,
+    strict_prices: bool = True,
+) -> SalesOrder:
+    """Crea una orden de venta desde líneas estructuradas.
+
+    Es el punto de entrada para integraciones que no provienen de un formulario
+    HTTP. La función valida cliente, artículos, bodega, UOM y precios con las
+    mismas reglas del flujo de ventas, pero no confirma la transacción: el
+    adaptador que la invoca debe hacer ``commit`` o ``rollback`` junto con su
+    propio registro de idempotencia. La autorización por compañía y permiso
+    corresponde al adaptador antes de llamar esta función.
+    """
+    if posting_date is None:
+        raise ValueError(_("La fecha de la orden de venta es obligatoria."))
+    resolved_company, resolved_currency = validate_immutable_header(None, company, transaction_currency)
+    if not resolved_company:
+        raise ValueError(_("La compañía de la orden de venta es obligatoria."))
+    customer = _validated_customer(customer_id, resolved_company)
+    # Un fallo en cualquier línea no debe dejar una cabecera huérfana en la
+    # sesión del adaptador. El savepoint revierte solo este documento y
+    # conserva el trabajo previo del llamador.
+    with database.session.begin_nested():
+        order = SalesOrder(
+            customer_id=customer_id,
+            customer_name=customer.name if customer else None,
+            company=resolved_company,
+            posting_date=posting_date,
+            transaction_currency=resolved_currency,
+            base_currency=company_currency(resolved_company),
+            remarks=remarks,
+            docstatus=0,
+        )
+        database.session.add(order)
+        database.session.flush()
+        assign_document_identifier(
+            document=order,
+            entity_type="sales_order",
+            posting_date_raw=posting_date,
+            naming_series_id=naming_series,
+        )
+        total = Decimal("0")
+        seen_items: set[str] = set()
+        for line in lines:
+            total += _create_sales_order_line_from_mapping(
+                order,
+                line,
+                seen_items,
+                strict_prices=strict_prices,
+            )
+        if not seen_items:
+            raise DocumentFlowError(DOCUMENT_REQUIRES_LINE_MSG, 400)
+        _set_sales_document_totals(order, total)
+        database.session.flush()
+    return order
+
+
+def _create_sales_order_line_from_mapping(
+    order: SalesOrder,
+    line: Mapping[str, Any],
+    seen_items: set[str],
+    *,
+    strict_prices: bool,
+) -> Decimal:
+    """Valida una línea estructurada y agrega su importe neto al total."""
+    if not isinstance(line, Mapping):
+        raise ValueError(_("La línea de la orden de venta es inválida."))
+    item_code = str(line.get("item_code") or "").strip()
+    if not item_code:
+        raise ValueError(_("El código de artículo es obligatorio."))
+    if item_code in seen_items:
+        raise DocumentFlowError(_msg_item_repetido(item_code), 400)
+    item = _require_sale_item(item_code)
+    qty = coerce_decimal(line.get("qty"), _("cantidad"))
+    _require_positive_qty(item_code, qty)
+    uom = str(line.get("uom") or "").strip() or item.default_uom
+    rate = _structured_sales_line_rate(order, item_code, qty, uom, line, strict_prices=strict_prices)
+    gross_amount = (qty * rate).quantize(Decimal("0.0001"))
+    discount_percentage, discount_amount, amount = _structured_line_discount(line, gross_amount)
+    warehouse = str(line.get("warehouse") or "").strip() or None
+    if warehouse:
+        _require_sales_warehouse(order.company, warehouse)
+    sales_line = SalesOrderItem(
+        sales_order_id=order.id,
+        item_code=item_code,
+        item_name=str(line.get("item_name") or item.name or "")[:200] or None,
+        description=line.get("description") or None,
+        qty=qty,
+        uom=uom,
+        qty_in_base_uom=convert_item_qty(item_code, qty, uom, item.default_uom),
+        rate=rate,
+        amount=amount,
+        discount_percentage=discount_percentage,
+        discount_amount=discount_amount,
+        warehouse=warehouse,
+    )
+    database.session.add(sales_line)
+    database.session.flush()
+    seen_items.add(item_code)
+    return amount
+
+
+def _structured_sales_line_rate(
+    order: SalesOrder,
+    item_code: str,
+    qty: Decimal,
+    uom: str,
+    line: Mapping[str, Any],
+    *,
+    strict_prices: bool,
+) -> Decimal:
+    """Resuelve el precio de una línea estructurada y evita tarifas manuales."""
+    supplied_rate = line.get("rate")
+    resolved = resolve_sales_catalog_price(
+        str(order.company),
+        order.customer_id,
+        item_code,
+        qty,
+        uom,
+        order.posting_date,
+        order.transaction_currency,
+    )
+    if supplied_rate in (None, ""):
+        if resolved is None:
+            raise ValueError(
+                _("No existe un precio vigente para el item %(item_code)s en la lista de precios aplicable.")
+                % {"item_code": item_code}
+            )
+        return resolved.price
+    rate = coerce_decimal(supplied_rate, _("precio"), non_negative=True, max_fractional_digits=4)
+    if strict_prices and (resolved is None or rate != resolved.price):
+        raise ValueError(_("El precio de la línea no coincide con el catálogo de ventas vigente."))
+    return rate
+
+
+def _structured_line_discount(
+    line: Mapping[str, Any], gross_amount: Decimal
+) -> tuple[Decimal | None, Decimal | None, Decimal]:
+    """Valida descuentos porcentuales o por importe de una línea estructurada."""
+    percentage = coerce_decimal(line.get("discount_percentage") or "0", _("descuento"))
+    amount = coerce_decimal(line.get("discount_amount") or "0", _("descuento"))
+    if percentage < 0 or percentage > 100 or amount < 0:
+        raise ValueError(_("El descuento de línea debe estar entre 0% y 100% y no puede ser negativo."))
+    if percentage and amount:
+        raise ValueError(_("Indique descuento por porcentaje o por importe, no ambos."))
+    if percentage:
+        amount = (gross_amount * percentage / Decimal("100")).quantize(Decimal("0.0001"))
+    if amount > gross_amount:
+        raise ValueError(_("El descuento de línea no puede exceder el importe bruto."))
+    return percentage or None, amount or None, gross_amount - amount
 
 
 def _handle_sales_order_new_post(from_quotation_id, from_request_id):
