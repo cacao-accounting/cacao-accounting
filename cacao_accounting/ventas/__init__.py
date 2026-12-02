@@ -18,6 +18,7 @@ from cacao_accounting.ventas.services import (  # noqa: F401
     _cancel_linked_delivery_note as _cancel_linked_delivery_note,
     _create_delivery_note_from_invoice as _create_delivery_note_from_invoice,
     _persist_sales_reversal_relation as _persist_sales_reversal_relation,
+    reserve_sales_order_stock as reserve_sales_order_stock,
     _release_reservation_for_delivery_note as _release_reservation_for_delivery_note,
     _release_reservation_for_sales_order as _release_reservation_for_sales_order,
     _restore_reservation_for_delivery_note as _restore_reservation_for_delivery_note,

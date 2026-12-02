@@ -9,6 +9,7 @@ from typing import Any
 
 from cacao_accounting.inventario import routes as _routes
 from cacao_accounting.inventario import services as _services
+from cacao_accounting.inventario.service import InsufficientStockError as InsufficientStockError  # noqa: F401
 
 from cacao_accounting.inventario.routes import (  # noqa: F401
     inventario as inventario,

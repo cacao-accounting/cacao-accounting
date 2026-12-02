@@ -948,6 +948,10 @@ class ApprovalEngine:
         )
         database.session.add(req)
         database.session.flush()
+        if doctype == "sales_order":
+            from cacao_accounting.ventas.services import reserve_sales_order_stock
+
+            reserve_sales_order_stock(str(document.id))
         from cacao_accounting.audit_trail_service import log_approval_requested
 
         from cacao_accounting.internal_control_service import audit_actor
@@ -1348,11 +1352,16 @@ class ApprovalEngine:
         database.session.add(action)
         from cacao_accounting.internal_control_service import approval_request_transition
 
+        rejected_submission = req.status == PENDING_APPROVAL_STATUS and req.document_type == doctype == "sales_order"
         with approval_request_transition(req):
             # Revalidar bajo el lock: otra transacción pudo aprobar/rechazar.
             if req.status not in {PENDING_APPROVAL_STATUS, PENDING_CANCELLATION_STATUS}:
                 raise ValueError(_("La solicitud de aprobación no está pendiente."))
             req.status = "Rejected"
+            if rejected_submission:
+                from cacao_accounting.ventas.services import _release_reservation_for_sales_order
+
+                _release_reservation_for_sales_order(document)
             if (
                 req.document_type == doctype == "journal_entry"
                 and getattr(document, "status", None) == PENDING_APPROVAL_STATUS

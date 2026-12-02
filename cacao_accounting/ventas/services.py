@@ -91,6 +91,7 @@ from cacao_accounting.fiscal_persistence_service import (
 )
 
 from cacao_accounting.inventario.service import convert_item_qty
+from cacao_accounting.inventario.service import InsufficientStockError
 
 from cacao_accounting.list_filters import apply_list_filters
 
@@ -502,38 +503,79 @@ def _reservation_warehouse_for_delivery_note(dn: DeliveryNote, item: DeliveryNot
     return item.warehouse or (item_obj.default_warehouse_id if item_obj else None) or ""
 
 
-def _validate_and_reserve_stock_for_sales_order(so: SalesOrder) -> None:
-    """Valida disponibilidad y reserva inventario al aprobar una Orden de Venta.
+def _validate_and_reserve_stock_for_sales_order(so: SalesOrder) -> SalesOrder:
+    """Reserva todas las líneas de una OV dentro de una sola transacción.
 
-    Para cada linea de la OV con almacen definido, verifica que
-    actual_qty - reserved_qty >= qty. Si hay stock suficiente,
-    incrementa reserved_qty en el StockBin correspondiente.
+    La reserva comparte ``StockBin.reserved_qty`` con los demás flujos. El lock
+    del documento hace idempotentes las repeticiones; los bins se bloquean en
+    orden estable para serializar canales y evitar deadlocks entre órdenes.
     """
-    items = database.session.execute(database.select(SalesOrderItem).filter_by(sales_order_id=so.id)).scalars().all()
+    locked_order = _lock_sales_order_for_reservation(so.id)
+    if locked_order is None:
+        raise ValueError(_("La orden de venta ya no existe."))
+    if locked_order.docstatus == 2 or locked_order.status == "closed":
+        raise ValueError(_("No se puede reservar inventario para una orden cancelada o cerrada."))
+    reservation_status = str(locked_order.stock_reservation_status or "not_reserved")
+    if reservation_status == "reserved":
+        return locked_order
+    if reservation_status == "released":
+        raise ValueError(_("La reserva de inventario de esta orden ya fue liberada y no se puede reactivar."))
+    if reservation_status != "not_reserved":
+        raise ValueError(_("El estado de reserva de la orden de venta no es válido."))
 
+    items = database.session.execute(database.select(SalesOrderItem).filter_by(sales_order_id=locked_order.id)).scalars().all()
+    reservations: list[tuple[str, SalesOrderItem, Decimal]] = []
     for item in items:
         item_obj = _item_by_code(item.item_code)
         if item_obj and not item_obj.is_stock_item:
             continue
-
         warehouse = _resolve_item_warehouse(item, item_obj)
         if not warehouse:
             raise ValueError(
                 _("El item %(item_code)s no tiene almacen asignado en la orden de venta.") % {"item_code": item.item_code}
             )
-        _require_sales_warehouse(so.company, warehouse)
+        _require_sales_warehouse(locked_order.company, warehouse)
+        reservations.append((warehouse, item, _base_qty_for_sales_line(item)))
 
-        bin_row = _stock_bin_or_create(company=so.company, item_code=item.item_code, warehouse=warehouse, for_update=True)
-        available = Decimal(str(bin_row.actual_qty or 0)) - Decimal(str(bin_row.reserved_qty or 0))
-
-        required_qty = _base_qty_for_sales_line(item)
-        if available < required_qty:
-            raise ValueError(
-                _("Stock insuficiente para %(item_code)s en %(warehouse)s: disponible %(available)s, requerido %(required)s.")
-                % {"item_code": item.item_code, "warehouse": warehouse, "available": available, "required": required_qty}
+    with database.session.begin_nested():
+        for warehouse, item, required_qty in sorted(reservations, key=lambda value: (value[1].item_code, value[0])):
+            bin_row = _stock_bin_or_create(
+                company=locked_order.company,
+                item_code=item.item_code,
+                warehouse=warehouse,
+                for_update=True,
             )
+            available = Decimal(str(bin_row.actual_qty or 0)) - Decimal(str(bin_row.reserved_qty or 0))
+            if available < required_qty:
+                raise InsufficientStockError(item.item_code, warehouse, available, required_qty)
+            bin_row.reserved_qty = Decimal(str(bin_row.reserved_qty or 0)) + required_qty
+        locked_order.stock_reservation_status = "reserved" if reservations else "not_reserved"
+        database.session.flush()
+    return locked_order
 
-        bin_row.reserved_qty = Decimal(str(bin_row.reserved_qty or 0)) + required_qty
+
+def reserve_sales_order_stock(order_id: str) -> SalesOrder:
+    """Reserva una OV en borrador de manera atómica e idempotente.
+
+    La transacción pertenece al llamador. Si falla una línea, el savepoint
+    revierte todas las reservas y permite al llamador revertir también su
+    mapeo externo junto con la orden.
+    """
+    order = _lock_sales_order_for_reservation(str(order_id))
+    if order is None:
+        raise ValueError(_("La orden de venta no existe."))
+    if order.docstatus == 2 or order.status == "closed":
+        raise ValueError(_("No se puede reservar inventario para una orden cancelada o cerrada."))
+    reservation_status = str(order.stock_reservation_status or "not_reserved")
+    if reservation_status == "reserved":
+        return order
+    if reservation_status == "released":
+        raise ValueError(_("La reserva de inventario de esta orden ya fue liberada y no se puede reactivar."))
+    if reservation_status != "not_reserved":
+        raise ValueError(_("El estado de reserva de la orden de venta no es válido."))
+    if order.docstatus != 0:
+        raise ValueError(_("Solo se puede reservar inventario para una orden en borrador."))
+    return _validate_and_reserve_stock_for_sales_order(order)
 
 
 def _lock_sales_order_for_reservation(order_id: str) -> SalesOrder | None:
@@ -562,6 +604,8 @@ def _release_reservation_for_sales_order(so: SalesOrder) -> None:
     docstatus = int(getattr(so, "docstatus", 0) or 0)
     if status == "closed" or docstatus == 2 or getattr(so, "cancelled_at", None):
         return
+    if so.stock_reservation_status != "reserved":
+        return
     items = database.session.execute(database.select(SalesOrderItem).filter_by(sales_order_id=so.id)).scalars().all()
 
     for item in items:
@@ -576,8 +620,15 @@ def _release_reservation_for_sales_order(so: SalesOrder) -> None:
 
         bin_row = _stock_bin_or_create(company=so.company, item_code=item.item_code, warehouse=warehouse, for_update=True)
         reserved = Decimal(str(bin_row.reserved_qty or 0))
-        new_reserved = max(Decimal("0"), reserved - _base_qty_for_sales_line(item))
+        release_qty = _reservation_remaining_for_sales_order_line(so, item)
+        if reserved < release_qty:
+            raise ValueError(
+                _("La reserva de %(item_code)s en %(warehouse)s no coincide con el inventario reservado.")
+                % {"item_code": item.item_code, "warehouse": warehouse}
+            )
+        new_reserved = reserved - release_qty
         bin_row.reserved_qty = new_reserved
+    so.stock_reservation_status = "released"
 
 
 def _release_reservation_for_closed_sales_order(so: SalesOrder) -> None:
@@ -592,6 +643,8 @@ def _release_reservation_for_closed_sales_order(so: SalesOrder) -> None:
     if locked_order is None:
         return
     so = locked_order
+    if so.stock_reservation_status != "reserved":
+        return
     for item in database.session.execute(database.select(SalesOrderItem).filter_by(sales_order_id=so.id)).scalars():
         delivered_qty = consumed_qty_for_source(
             "sales_order",
@@ -611,7 +664,20 @@ def _release_reservation_for_closed_sales_order(so: SalesOrder) -> None:
             continue
         _require_sales_warehouse(so.company, warehouse)
         bin_row = _stock_bin_or_create(company=so.company, item_code=item.item_code, warehouse=warehouse, for_update=True)
-        bin_row.reserved_qty = max(Decimal("0"), Decimal(str(bin_row.reserved_qty or 0)) - release_qty)
+        reserved = Decimal(str(bin_row.reserved_qty or 0))
+        if reserved < release_qty:
+            raise ValueError(
+                _("La reserva de %(item_code)s en %(warehouse)s no coincide con el inventario reservado.")
+                % {"item_code": item.item_code, "warehouse": warehouse}
+            )
+        bin_row.reserved_qty = reserved - release_qty
+    so.stock_reservation_status = "released"
+
+
+def _reservation_remaining_for_sales_order_line(so: SalesOrder, item: SalesOrderItem) -> Decimal:
+    """Return the undelivered quantity that still belongs to this order."""
+    delivered = consumed_qty_for_source("sales_order", so.id, item.id, "delivery_note", exclude_draft_targets=True)
+    return max(Decimal("0"), _base_qty_for_sales_line(item) - delivered)
 
 
 def _release_reservation_for_delivery_note(dn: DeliveryNote) -> None:
@@ -630,7 +696,9 @@ def _release_reservation_for_delivery_note(dn: DeliveryNote) -> None:
     if getattr(dn, "reservation_released", False):
         return
 
-    _lock_sales_order_for_reservation(dn.sales_order_id)
+    source_order = _lock_sales_order_for_reservation(dn.sales_order_id)
+    if source_order is None or source_order.stock_reservation_status != "reserved":
+        return
     items = database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=dn.id)).scalars().all()
 
     for item in items:
@@ -663,6 +731,8 @@ def _restore_reservation_for_delivery_note(dn: DeliveryNote) -> None:
     # restaurarla crearía una reserva fantasma (#1820).
     source_order = _lock_sales_order_for_reservation(dn.sales_order_id)
     if source_order is not None and source_order.status == "closed":
+        return
+    if source_order is None or source_order.stock_reservation_status != "reserved":
         return
 
     items = database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=dn.id)).scalars().all()
@@ -2286,15 +2356,16 @@ def create_sales_order_from_lines(
     remarks: str | None = None,
     naming_series: str | None = None,
     strict_prices: bool = True,
+    reserve_stock: bool = False,
 ) -> SalesOrder:
     """Crea una orden de venta desde líneas estructuradas.
 
     Es el punto de entrada para integraciones que no provienen de un formulario
-    HTTP. La función valida cliente, artículos, bodega, UOM y precios con las
-    mismas reglas del flujo de ventas, pero no confirma la transacción: el
-    adaptador que la invoca debe hacer ``commit`` o ``rollback`` junto con su
-    propio registro de idempotencia. La autorización por compañía y permiso
-    corresponde al adaptador antes de llamar esta función.
+    HTTP. Valida cliente, artículos, bodega, UOM y precios con las reglas del
+    flujo de ventas. Si ``reserve_stock`` es verdadero, crea la orden y reserva
+    todas sus líneas en el mismo savepoint. No confirma la transacción: el
+    adaptador debe hacer ``commit`` o ``rollback`` junto con su registro de
+    idempotencia. La autorización por compañía corresponde al adaptador.
     """
     if posting_date is None:
         raise ValueError(_("La fecha de la orden de venta es obligatoria."))
@@ -2336,6 +2407,8 @@ def create_sales_order_from_lines(
         if not seen_items:
             raise DocumentFlowError(DOCUMENT_REQUIRES_LINE_MSG, 400)
         _set_sales_document_totals(order, total)
+        if reserve_stock:
+            _validate_and_reserve_stock_for_sales_order(order)
         database.session.flush()
     return order
 

@@ -2875,6 +2875,7 @@ class SalesOrder(database.Model, DocBase):  # type: ignore[name-defined]
         index=True,
     )
     customer_name = database.Column(database.String(200), nullable=True)
+    stock_reservation_status = database.Column(database.String(20), default="not_reserved", nullable=False)
     sales_quotation_id = database.Column(
         database.String(26),
         database.ForeignKey("sales_quotation.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),

@@ -28973,3 +28973,22 @@ msgstr "The member property values are invalid."
 #, python-format
 msgid "No existe un precio vigente para %(item_code)s en la lista indicada."
 msgstr "No current price exists for %(item_code)s in the indicated list."
+
+msgid "No se puede reservar inventario para una orden cancelada o cerrada."
+msgstr "Inventory cannot be reserved for a canceled or closed order."
+
+msgid "La reserva de inventario de esta orden ya fue liberada y no se puede reactivar."
+msgstr "This order's inventory reservation has already been released and cannot be reactivated."
+
+msgid "El estado de reserva de la orden de venta no es válido."
+msgstr "The sales order reservation status is invalid."
+
+msgid "Solo se puede reservar inventario para una orden en borrador."
+msgstr "Inventory can only be reserved for a draft order."
+
+#, python-format
+msgid "La reserva de %(item_code)s en %(warehouse)s no coincide con el inventario reservado."
+msgstr "The reservation for %(item_code)s in %(warehouse)s does not match reserved inventory."
+
+msgid "No se puede editar una orden de venta que mantiene una reserva de inventario."
+msgstr "A sales order holding an inventory reservation cannot be edited."
