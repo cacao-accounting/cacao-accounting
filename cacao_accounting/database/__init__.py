@@ -3199,6 +3199,8 @@ class SalesInvoice(database.Model, DocBase):  # type: ignore[name-defined]
     delivery_date = database.Column(database.Date(), nullable=True)
     delivery_place = database.Column(database.String(255), nullable=True)
     sales_terms = database.Column(database.Text(), nullable=True)
+    print_customer_name = database.Column(database.String(150), nullable=True)
+    print_customer_nit = database.Column(database.String(50), nullable=True)
 
 
 class SalesInvoiceItem(database.Model, BaseTabla):  # type: ignore[name-defined]
