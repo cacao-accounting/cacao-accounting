@@ -1479,6 +1479,94 @@ class Item(database.Model, BaseTabla):  # type: ignore[name-defined]
     is_active = database.Column(database.Boolean(), default=True, nullable=False, index=True)
 
 
+class ItemProperty(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Propiedad comercial textual de un artículo.
+
+    La identidad del valor se conserva en ``property_code`` y ``value_code``;
+    ``display_value`` es únicamente la etiqueta visible y puede cambiar sin
+    alterar la combinación vendible. Cada artículo admite una fila por código
+    de propiedad.
+    """
+
+    __tablename__ = "item_property"
+    __table_args__ = (UniqueConstraint("item_code", "property_code", name="uq_item_property"),)
+    item_code = database.Column(
+        database.String(50),
+        database.ForeignKey(ITEM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    property_code = database.Column(database.String(50), nullable=False, index=True)
+    value_code = database.Column(database.String(50), nullable=False)
+    display_value = database.Column(database.String(150), nullable=False)
+
+
+class EcommerceProductGroup(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Ficha comercial de un grupo de variantes vendibles.
+
+    El grupo no tiene saldo, precio ni participación documental: cada
+    combinación publicable es un ``Item`` con su propio SKU.
+    """
+
+    __tablename__ = "ecommerce_product_group"
+    __table_args__ = (UniqueConstraint("company", "code", name="uq_ecommerce_product_group"),)
+    company = database.Column(
+        database.String(10),
+        database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    code = database.Column(database.String(50), nullable=False, index=True)
+    name = database.Column(database.String(200), nullable=False)
+    is_active = database.Column(database.Boolean(), default=True, nullable=False, index=True)
+
+
+class EcommerceProductGroupAxis(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Eje ordenado de un grupo comercial definido por código de propiedad."""
+
+    __tablename__ = "ecommerce_product_group_axis"
+    __table_args__ = (
+        UniqueConstraint("group_id", "property_code", name="uq_ecommerce_group_axis_property"),
+        UniqueConstraint("group_id", "position", name="uq_ecommerce_group_axis_position"),
+    )
+    group_id = database.Column(
+        database.String(26),
+        database.ForeignKey("ecommerce_product_group.id", ondelete=FK_CASCADE, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    property_code = database.Column(database.String(50), nullable=False)
+    position = database.Column(database.Integer(), nullable=False)
+
+
+class EcommerceProductGroupItem(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Miembro vendible de un grupo comercial; siempre referencia un SKU real."""
+
+    __tablename__ = "ecommerce_product_group_item"
+    __table_args__ = (
+        UniqueConstraint("group_id", "item_code", name="uq_ecommerce_group_item"),
+        UniqueConstraint("company", "item_code", name="uq_ecommerce_group_item_company"),
+    )
+    group_id = database.Column(
+        database.String(26),
+        database.ForeignKey("ecommerce_product_group.id", ondelete=FK_CASCADE, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    company = database.Column(
+        database.String(10),
+        database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    item_code = database.Column(
+        database.String(50),
+        database.ForeignKey(ITEM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+
+
 class ItemUOMConversion(database.Model, BaseTabla):  # type: ignore[name-defined]
     """Conversiones de unidades de medida por item (no globales)."""
 
