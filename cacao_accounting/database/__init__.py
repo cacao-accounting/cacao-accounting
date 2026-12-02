@@ -3159,6 +3159,7 @@ class SalesInvoice(database.Model, DocBase):  # type: ignore[name-defined]
     customer_name = database.Column(database.String(200), nullable=True)
     document_type = database.Column(database.String(50), nullable=False, default="sales_invoice")
     is_pos = database.Column(database.Boolean(), default=False, nullable=False)
+    poscashregister = database.Column(database.String(30), nullable=True)
     is_return = database.Column(database.Boolean(), default=False, nullable=False)
     sales_order_id = database.Column(
         database.String(26),
