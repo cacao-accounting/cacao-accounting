@@ -2875,9 +2875,10 @@ def _upsert_stock_bin(
     if qty_change < 0 and protect_reserved_qty:
         from cacao_accounting.inventario.service import InsufficientStockError
 
-        available = current_qty - _decimal_value(bin_row.reserved_qty)
+        reserved_qty = _decimal_value(bin_row.reserved_qty)
+        available = current_qty - reserved_qty
         required = abs(qty_change)
-        if available < required:
+        if reserved_qty > 0 and available < required:
             raise InsufficientStockError(item_code, warehouse, available, required)
     if qty_change == 0 and value_change != 0 and current_qty <= 0 and not allow_value_adjustment_without_stock:
         raise PostingError(_("No se puede ajustar el valor de un inventario sin existencias positivas."))
@@ -4452,7 +4453,7 @@ def _create_stock_ledger_for_document(
         value_change, valuation_rate = _incoming_stock_values(document, line, warehouse, qty_change, value_change)
 
     update_serial_state(line, outgoing=qty_change < 0, warehouse=warehouse)
-    delivery_order_id = document.sales_order_id if isinstance(document, DeliveryNote) else None
+    delivery_order_id = document.sales_order_id if isinstance(document, (DeliveryNote, SalesInvoice)) else None
     order_has_reservation = False
     if delivery_order_id:
         order_has_reservation = (
@@ -4469,7 +4470,7 @@ def _create_stock_ledger_for_document(
         valuation_rate=valuation_rate,
         value_change=value_change,
         preserve_reserved_qty=bool(delivery_order_id),
-        protect_reserved_qty=not order_has_reservation,
+        protect_reserved_qty=isinstance(document, (DeliveryNote, SalesInvoice)) and not order_has_reservation,
     )
     if qty_after < 0 and not item.allow_negative_stock:
         raise PostingError(_negative_stock_message(item.name, warehouse))

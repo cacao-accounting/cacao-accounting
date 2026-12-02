@@ -639,9 +639,6 @@ def ventas_pedido_venta_editar(request_id: str):
         abort(409)
     if registro.docstatus != 0:
         abort(400)
-    if registro.stock_reservation_status == "reserved":
-        abort(409, description=_("No se puede editar una orden de venta que mantiene una reserva de inventario."))
-
     formulario = FormularioPedidoVenta(obj=registro)
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
     selected_company = request.values.get("company") or registro.company
@@ -1330,6 +1327,8 @@ def ventas_orden_venta_editar(order_id: str):
         abort(409)
     if registro.docstatus != 0:
         abort(400)
+    if registro.stock_reservation_status == "reserved":
+        abort(409, description=_("No se puede editar una orden de venta que mantiene una reserva de inventario."))
 
     formulario = FormularioOrdenVenta(obj=registro)
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
