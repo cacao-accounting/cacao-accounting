@@ -50,6 +50,7 @@ from cacao_accounting.database import (
     PurchaseReceiptItem,
     SalesInvoice,
     SalesInvoiceItem,
+    SalesOrder,
     StockBin,
     StockEntry,
     StockEntryItem,
@@ -2840,6 +2841,7 @@ def _upsert_stock_bin(
     valuation_rate: Decimal,
     value_change: Decimal,
     preserve_reserved_qty: bool = False,
+    protect_reserved_qty: bool = False,
     reject_negative_stock_value: bool = False,
     allow_value_adjustment_without_stock: bool = False,
 ) -> tuple[Decimal, Decimal]:
@@ -2870,6 +2872,13 @@ def _upsert_stock_bin(
 
     current_stock_value = _decimal_value(bin_row.stock_value)
     current_qty = _decimal_value(bin_row.actual_qty)
+    if qty_change < 0 and protect_reserved_qty:
+        from cacao_accounting.inventario.service import InsufficientStockError
+
+        available = current_qty - _decimal_value(bin_row.reserved_qty)
+        required = abs(qty_change)
+        if available < required:
+            raise InsufficientStockError(item_code, warehouse, available, required)
     if qty_change == 0 and value_change != 0 and current_qty <= 0 and not allow_value_adjustment_without_stock:
         raise PostingError(_("No se puede ajustar el valor de un inventario sin existencias positivas."))
     stock_value_after = current_stock_value + value_change
@@ -4443,6 +4452,15 @@ def _create_stock_ledger_for_document(
         value_change, valuation_rate = _incoming_stock_values(document, line, warehouse, qty_change, value_change)
 
     update_serial_state(line, outgoing=qty_change < 0, warehouse=warehouse)
+    delivery_order_id = document.sales_order_id if isinstance(document, DeliveryNote) else None
+    order_has_reservation = False
+    if delivery_order_id:
+        order_has_reservation = (
+            database.session.execute(
+                select(SalesOrder.stock_reservation_status).where(SalesOrder.id == delivery_order_id)
+            ).scalar_one_or_none()
+            == "reserved"
+        )
     qty_after, stock_value_after = _upsert_stock_bin(
         company=document.company,
         item_code=line.item_code,
@@ -4450,7 +4468,8 @@ def _create_stock_ledger_for_document(
         qty_change=qty_change,
         valuation_rate=valuation_rate,
         value_change=value_change,
-        preserve_reserved_qty=isinstance(document, DeliveryNote) and bool(document.sales_order_id),
+        preserve_reserved_qty=bool(delivery_order_id),
+        protect_reserved_qty=not order_has_reservation,
     )
     if qty_after < 0 and not item.allow_negative_stock:
         raise PostingError(_negative_stock_message(item.name, warehouse))

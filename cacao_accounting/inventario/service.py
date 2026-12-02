@@ -71,6 +71,28 @@ class InventoryServiceError(ValueError):
     """Error controlado de servicios de inventario."""
 
 
+class InsufficientStockError(InventoryServiceError):
+    """Error estable cuando una operación no puede reservar existencias."""
+
+    code = "insufficient_stock"
+
+    def __init__(self, item_code: str, warehouse: str, available: Decimal, required: Decimal) -> None:
+        """Conserva datos estructurados para que una integración clasifique el rechazo."""
+        self.item_code = item_code
+        self.warehouse = warehouse
+        self.available = available
+        self.required = required
+        message = _(
+            "Stock insuficiente para %(item_code)s en %(warehouse)s: disponible %(available)s, requerido %(required)s."
+        ) % {
+            "item_code": item_code,
+            "warehouse": warehouse,
+            "available": available,
+            "required": required,
+        }
+        super().__init__(message)
+
+
 def validate_stock_reconciliation_line_keys(
     company: str | None, lines: Sequence[tuple[str | None, str | None] | tuple[str | None, str | None, str | None]]
 ) -> None:
