@@ -28818,3 +28818,158 @@ msgstr "The engine tax line cannot contain negative amounts."
 
 msgid "El tipo de operación fiscal '%(value)s' no es válido."
 msgstr "The fiscal operation type '%(value)s' is not valid."
+
+# Catálogo comercial genérico para plugins de eCommerce
+msgid "cantidad"
+msgstr "quantity"
+
+msgid "código de grupo"
+msgstr "group code"
+
+msgid "código de propiedad"
+msgstr "property code"
+
+msgid "eje"
+msgstr "axis"
+
+msgid "precio"
+msgstr "price"
+
+msgid "valor de propiedad"
+msgstr "property value"
+
+#, python-format
+msgid "El artículo %(item_code)s está repetido en el grupo."
+msgstr "Item %(item_code)s is repeated in the group."
+
+#, python-format
+msgid "El artículo %(item_code)s no está habilitado para venta."
+msgstr "Item %(item_code)s is not enabled for sale."
+
+#, python-format
+msgid "El artículo %(item_code)s no existe."
+msgstr "Item %(item_code)s does not exist."
+
+#, python-format
+msgid "El artículo %(item_code)s no tiene la propiedad %(property)s requerida por el grupo."
+msgstr "Item %(item_code)s lacks the %(property)s property required by the group."
+
+#, python-format
+msgid "El artículo %(item_code)s ya pertenece a otro grupo de la compañía."
+msgstr "Item %(item_code)s already belongs to another group in the company."
+
+msgid "El artículo no pertenece al grupo indicado."
+msgstr "The item does not belong to the indicated group."
+
+msgid "El artículo no tiene unidad de medida configurada."
+msgstr "The item has no unit of measure configured."
+
+msgid "El código de artículo es obligatorio."
+msgstr "The item code is required."
+
+#, python-format
+msgid "El %(field)s del catálogo es obligatorio."
+msgstr "The catalog %(field)s is required."
+
+#, python-format
+msgid "El %(field)s del catálogo supera los %(length)s caracteres."
+msgstr "The catalog %(field)s exceeds %(length)s characters."
+
+#, python-format
+msgid "El grupo admite como máximo %(max)s ejes."
+msgstr "The group supports at most %(max)s axes."
+
+#, python-format
+msgid "El grupo de productos %(code)s no existe."
+msgstr "Product group %(code)s does not exist."
+
+msgid "El grupo fue modificado por otra operación concurrente."
+msgstr "The group was modified by another concurrent operation."
+
+msgid "El grupo requiere al menos un eje."
+msgstr "The group requires at least one axis."
+
+msgid "El nombre del grupo es obligatorio."
+msgstr "The group name is required."
+
+#, python-format
+msgid "El precio de %(item_code)s no es compatible con la unidad solicitada."
+msgstr "The price for %(item_code)s is not compatible with the requested unit."
+
+#, python-format
+msgid "El valor %(value)s no corresponde al artículo %(item_code)s en la propiedad %(property)s."
+msgstr "Value %(value)s does not match item %(item_code)s for property %(property)s."
+
+msgid "El valor visible de la propiedad es obligatorio."
+msgstr "The property display value is required."
+
+#, python-format
+msgid "Grupo de productos eliminado: %(code)s"
+msgstr "Product group deleted: %(code)s"
+
+#, python-format
+msgid "La bodega %(code)s no existe."
+msgstr "Warehouse %(code)s does not exist."
+
+msgid "La bodega es obligatoria."
+msgstr "The warehouse is required."
+
+msgid "La bodega no está activa."
+msgstr "The warehouse is not active."
+
+msgid "La bodega no pertenece a la compañía indicada."
+msgstr "The warehouse does not belong to the indicated company."
+
+msgid "La combinación de valores del grupo está repetida."
+msgstr "The group value combination is repeated."
+
+msgid "La compañía es obligatoria para consultar el catálogo."
+msgstr "The company is required to read the catalog."
+
+msgid "La compañía no está disponible para consultar el catálogo."
+msgstr "The company is not available to read the catalog."
+
+msgid "La lista de miembros del grupo es inválida."
+msgstr "The group member list is invalid."
+
+msgid "La lista de precios es obligatoria."
+msgstr "The price list is required."
+
+msgid "La lista de precios no está habilitada para venta."
+msgstr "The price list is not enabled for selling."
+
+msgid "La lista de precios no existe."
+msgstr "The price list does not exist."
+
+msgid "La lista de precios no pertenece a la compañía indicada."
+msgstr "The price list does not belong to the indicated company."
+
+msgid "La lista de precios no tiene moneda configurada."
+msgstr "The price list has no currency configured."
+
+msgid "La lista de propiedades es inválida."
+msgstr "The property list is invalid."
+
+msgid "La moneda de destino del precio es obligatoria."
+msgstr "The price target currency is required."
+
+#, python-format
+msgid "La paginación del catálogo debe usar página positiva y tamaño entre 1 y %(max)s."
+msgstr "Catalog pagination must use a positive page and a size between 1 and %(max)s."
+
+msgid "La paginación del catálogo es inválida."
+msgstr "Catalog pagination is invalid."
+
+#, python-format
+msgid "La propiedad %(property)s está repetida en el artículo."
+msgstr "Property %(property)s is repeated in the item."
+
+msgid "Los ejes del grupo deben ser distintos."
+msgstr "Group axes must be distinct."
+
+msgid "Los valores de propiedad del miembro son inválidos."
+msgstr "The member property values are invalid."
+
+#, python-format
+msgid "No existe un precio vigente para %(item_code)s en la lista indicada."
+msgstr "No current price exists for %(item_code)s in the indicated list."
