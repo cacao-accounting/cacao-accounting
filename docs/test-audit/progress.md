@@ -608,7 +608,7 @@
 | `tests/test_concurrency_seed_contract.py` | Pruebas de concurrencia: contrato de semilla | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed. Valida seed histórico, cuentas/enlaces y aislamiento de dos compañías en SQLite. Mutación del default de gasto a ingreso detectada. No se cambió el archivo/producto; commit `e8c8fcec`. |
 | `tests/test_config_env_bool.py` | Configuración: parseo de booleanos de entorno | 14 | 13 | 0 | 0 | 1 | 0 | 0 | 13 | audited | Baseline 14 passed; final 13 passed; conjunto de flags/configuración 21 passed. Conservados valores verdaderos/falsos y default; eliminada lectura estática de flag SQLAlchemy. Mutación que aceptó `no` como true detectada. Sin cambios de producto; commit `140bb06d`. |
 | `tests/test_config_key_legacy_schema_1697.py` | Configuración: esquema antiguo sin unicidad | 3 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | audited | Baseline 3 passed; retirados por probar una tabla histórica reconstruida manualmente, prohibida por la política Pre-Alpha de AGENTS.md. Contrato de unicidad en esquema actual sigue cubierto: grupo relacionado 11 passed. Código productivo sin cambios; commit `713def17`. |
-| `tests/test_config_key_uniqueness.py` | 3 | pending |
+| `tests/test_config_key_uniqueness.py` | Configuración: unicidad e idempotencia de claves | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; grupo relacionado de unicidad/setup 11 passed. Conservados constraint real, actualización por clave y escritor de setup. Mutación que quitó unique fue detectada. Sin cambios de código; registro en commit docs. |
 | `tests/test_config_test_flags.py` | 2 | pending |
 | `tests/test_config_value_get_or_create_1697.py` | 3 | pending |
 | `tests/test_contabilidad_facade_compat.py` | 2 | pending |
@@ -3241,3 +3241,15 @@
 - Cálculos: no aplica. Hallazgos de producto: ninguno; no se alteró `config_values.py` ni el verificador de esquema.
 - Determinismo/alcance: archivo creaba SQLite aislado pero eliminaba/recreaba manualmente la tabla tras `create_all`, contrariando la política de base de datos vigente. Los workflows permanecen intactos. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan; Pylint no está instalado.
 - Commit: `713def17` (`test: retira pruebas de esquema histórico`).
+
+
+### Revisión individual: `tests/test_config_key_uniqueness.py`
+
+- Módulo: configuración persistida; unicidad real de claves y actualización idempotente mediante escritores de configuración y setup.
+- Dependencias/componentes: app Flask SQLite en memoria, tablas creadas desde modelos; `set_config_value`, `set_setup_value` y restricción SQLAlchemy real. No mocks.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_config_key_uniqueness.py -q` — 3 passed en 8.81 s. Resultado final tras restaurar mutación: 3 passed en 9.48 s. Con `test_setup_config_guard.py` y flags de config: 11 passed previamente.
+- Clasificación: KEEP los tres casos: DB rechaza duplicados, el upsert de configuración mantiene una fila con valor actualizado, y el escritor de setup conserva la misma garantía. Son contratos separados de almacenamiento y no solo pruebas de existencia del constraint. Inicial/final 3.
+- Cálculos: no aplica.
+- Capacidad de detección: se retiró temporalmente `UniqueConstraint` de `CacaoConfig`; el caso de duplicados falló porque no se generó `IntegrityError`. Modelo restaurado y `git diff --exit-code -- cacao_accounting/database/__init__.py` pasó.
+- Determinismo/calidad: clave aleatoria por caso y base aislada, xdist final pasó. No hubo cambios de test/producto ni workflow; checks relacionados previos pasaron.
+- Commit: registro pendiente.
