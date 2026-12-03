@@ -432,7 +432,7 @@
 | `tests/test_admin_tax_enums_translation.py` | 4 | audited | 4 REFACTOR; baseline/post 4 passed; relacionados 21 passed; Black/Ruff/Flake8 OK; commit `0d42299e`.
 | `tests/test_admin_tax_rule_form.py` | 40 | audited | 42→40; defecto real de cuenta fiscal multiempresa corregido. `test: audit fiscal rule posting contracts` `f22c6e51`; fix de producto `f5e49e4e`. Suite completa posterior: 5,658 passed, 61 skipped. Linters y 116 pruebas fiscales relacionadas pasan; ver `production-code-changes.md`.
 | `tests/test_admin_tax_type_validation.py` | 9 | audited | 10→9; baseline 10 passed, final 9 passed, relacionados 21 passed. `test: audit tax type validation contracts` `ed7693ef`; Black/Ruff/Flake8/pydocstyle/mypy OK; comentarios en #1685 y #2387.
-| `tests/test_admin_user_errors_i18n.py` | 8 | pending |
+| `tests/test_admin_user_errors_i18n.py` | 8 | audited | 8→8; baseline/final 8 passed, relacionados 31 passed. `test: strengthen user error locale contract` `6b17c438`; Black/Ruff/Flake8 OK; nota en #1740.
 | `tests/test_admin_user_roles_integrity.py` | 5 | pending |
 | `tests/test_advance_allocation_direction.py` | 8 | pending |
 | `tests/test_advance_settlement_currency_1569.py` | 2 | pending |
@@ -1506,3 +1506,16 @@
 - Mutación/defecto de producto: no se detectó defecto de producto. El caso corrupto fuerza de forma controlada un dato inválido mediante `UPDATE` para validar la frontera pública; rollback asegura aislamiento. No se hicieron cambios al código productivo.
 - Linters: Black, Ruff, Flake8 del archivo y los cinco checks CI completos del producto (Flake8, Ruff, pydocstyle, mypy en 262 archivos y Black en 262 archivos) pasaron; `git diff --check` pasó. Sin cambios a workflows.
 - Commit: `ed7693ef` (`test: audit tax type validation contracts`; Refs: 1685, 2387). Comentarios de auditoría publicados en ambos issues; sin cambios de estado ni etiquetas.
+
+
+### Revisión individual: `tests/test_admin_user_errors_i18n.py`
+
+- Módulo: i18n de errores de administración de usuarios.
+- Dependencias: app SQLite por worker, usuario admin de referencia autenticado, locale de usuario cambiado temporalmente a `en` y módulo admin habilitado/restaurado en `finally`.
+- Resultado previo: 8 passed. Final: 8 passed; selección de formulario i18n de roles, revocación de credenciales e identidad de correo: 31 passed.
+- Clasificación: KEEP 7 comprobaciones parametrizadas del contrato de traducción del catálogo (cada msgid tiene msgstr inglés exacto); REFACTOR 1 flujo HTTP de contraseña débil, ahora verifica el texto inglés completo y que la contraseña anterior sigue autenticando, así detecta un cambio parcial indebido.
+- Contratos: errores de portal, usuario/correo duplicados, conversión de usuario con roles y contraseña débil cuentan con traducciones configuradas; un rechazo de contraseña débil se muestra en inglés al usuario con locale inglés y deja vigente la credencial anterior.
+- Cálculos: no aplica. Assertions de mensaje visible, rechazo HTTP y autenticación funcional anterior; sin mocks ni mutación persistida deliberada.
+- Riesgo residual: las seis traducciones distintas de contraseña se verifican en catálogo y uso con gettext; este archivo no envía los POST específicos de portal/duplicados/retiro de roles en locale inglés. Las rutas y sus contratos funcionales están cubiertos en archivos relacionados; el gap de integración en inglés ya estaba documentado en #1740 y no se consideró bloqueante para esta auditoría.
+- Linters: Black (127), Ruff, Flake8 y `git diff --check` pasaron. Sin cambios de producto o workflows.
+- Commit: `6b17c438` (`test: strengthen user error locale contract`; Refs: 1740). Comentario de auditoría añadido al issue sin cambiar estado ni etiquetas.
