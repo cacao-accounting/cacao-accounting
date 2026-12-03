@@ -521,7 +521,7 @@
 | `tests/test_bank_reconciliation_company.py` | CTM/RBAC: conciliación bancaria y alcance por compañía | 5 | 4 | 1 | 0 | 0 | 0 | 2 | 7 | audited | Baseline 5 passed; final 7 passed; relacionados 27 passed; mutaciones de filtro GET y guarda POST detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `2704b980`. |
 | `tests/test_bank_reconciliation_internal_transfer_multicurrency.py` | CTM/multimoneda: conciliación de ambas piernas USD→EUR | 3 | 1 | 2 | 0 | 0 | 0 | 0 | 3 | audited | 3 passed antes y después; relacionados 23 passed; mutaciones de moneda EUR destino y monto USD origen detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `67782b94`. |
 | `tests/test_bank_reconciliation_interperiod_reversal_1502.py` | CTM/R2R: elegibilidad de reversas en conciliación bancaria | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; relacionados 23 passed; mutación que permite candidatas anuladas detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `c1a864ec`. |
-| `tests/test_bank_reconciliation_report_type_1252.py` | 1 | pending |
+| `tests/test_bank_reconciliation_report_type_1252.py` | R2R/CTM: reporte de conciliaciones por tipo | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; reporte multiempresa relacionado 2 passed; mutación sin filtro `recon_type` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; sin cambios, sin commit. |
 | `tests/test_bank_selector_clear_sync.py` | 7 | pending |
 | `tests/test_bank_statement_adapter_fingerprint.py` | 4 | pending |
 | `tests/test_bank_statement_ambiguous_dates_1471.py` | 4 | pending |
@@ -2573,3 +2573,14 @@
 - Capacidad de detección: al inicio, la reversa same-period estaba fuera de la tolerancia de fecha, así que una mutación que permitía todas las anulaciones sobrevivió. Se acercó el par same-period a 2026-10-19/20 dentro del mismo período contable, preservando que la candidata compite por la misma fecha/importe/dirección. Repetir la mutación hizo fallar la prueba porque incluyó la línea same-period. Mutación restaurada; `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: sin mocks. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o política de coverage.
 - Commit de prueba: `c1a864ec` (`test: verify interperiod reversal candidates`).
+
+
+### Revisión individual: `tests/test_bank_reconciliation_report_type_1252.py`
+
+- Módulo: R2R/CTM, contrato del reporte para separar conciliaciones bancarias de conciliaciones AR/AP.
+- Dependencias: aplicación Flask y SQLite `:memory:` exclusiva del caso; dos encabezados de conciliación y dos items persistidos, uno bank por 100 NIO y uno AR por 40 NIO; llamada al servicio público `get_reconciliation_report`.
+- Resultado previo: 1 passed. Resultado final individual: 1 passed; grupo con aislamiento de diagnósticos multiempresa: 2 passed (8.00 s).
+- Clasificación: KEEP el único caso. Protege filas y total bancario frente a una fila AR válida en la misma compañía y fecha. Verifica que el único tipo de conciliación no diagnóstica es `bank`, el importe visible es 100 y el total agregado es 100.
+- Recalculo independiente: el conjunto contiene allocations bancarios 100 NIO y AR 40 NIO; el subtotal del reporte bancario es 100 NIO. Si se mezclaran AR/AP, la fila AR sería visible y un total general sería 140, ambos incumplen el contrato bancario.
+- Capacidad de detección: retirar temporalmente el filtro de `Reconciliation.recon_type == "bank"` hizo aparecer la fila AR junto a la bancaria y falló la assertion de tipos. Código productivo restaurado y `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: DB efímera por ejecución, fecha/moneda/importes deterministas, sin mocks. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin modificaciones al archivo, producto, fixtures comunes, workflows o coverage; por ello no se creó commit vacío.
