@@ -549,7 +549,7 @@
 | `tests/test_base_en_catalog_translation.py` | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; junto con clasificación de reportes 23 passed; mutación española detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `41822973`. |
 | `tests/test_batch_item_ownership_1754.py` | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 11 passed; mutación de propiedad detectada en validador y writer con origen válido; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `46062456`. |
 | `tests/test_book_detail_missing.py` | 2 | 2 | 0 | 0 | 0 | 0 | 2 | 4 | audited | Baseline 2 passed; 2 regresiones nuevas reprodujeron exposición Cloud antes del fix; final y relacionados 11 passed; suite global tras fix: 5.627 passed, 61 skipped; Black/Ruff/Flake8/mypy/pydocstyle/complexipy OK; commits `46c658a1` (test), `f8dee9ed` (fix). |
-| `tests/test_book_edit_mapping_guard_1775.py` | 1 | pending |
+| `tests/test_book_edit_mapping_guard_1775.py` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; mutación al omitir reglas activas hizo fallar la edición (302 en vez de rechazo con mensaje); Black/Ruff/Flake8/mypy/pydocstyle OK; sin cambios ni commit. Refs: 1775. |
 | `tests/test_bootstrap_incomplete_contract.py` | 5 | pending |
 | `tests/test_breadcrumb_accessible_name.py` | 1 | pending |
 | `tests/test_budget_action_permissions.py` | 13 | pending |
@@ -2844,3 +2844,15 @@
 - Validación de regresión: los dos tests nuevos fallaron en HEAD previo por exposición real; después del fix pasan y verifican HTTP 403/supresión de datos en detalle y ausencia en lista. La suite completa paralela posterior al fix pasó. No hubo una mutación artificial aparte de la reproducción del defecto.
 - Linters: Black, Ruff, Flake8, mypy, pydocstyle y `complexipy cacao_accounting/contabilidad/routes.py --max-complexity-allowed 20` pasan; Pylint no está instalado.
 - Commits: tests `46c658a1` (`test: cubre el alcance de libros por compañía`); corrección productiva `f8dee9ed` (`fix: restringe libros contables por compañía`).
+
+
+### Revisión individual: `tests/test_book_edit_mapping_guard_1775.py`
+
+- Módulo: R2R, integridad de reglas activas de mapeo entre libros.
+- Dependencias/componentes: POST HTTP real a editar libro; `Book`, `LedgerMappingRule`, `UserCompanyAccess`, administrador autenticado y SQLite aislada. El test crea un destino secundario de cacao, una regla activa desde `DEFAULT_BOOK` y una entidad beta autorizada al mismo usuario para aislar el guard de mapeo frente a permisos de compañía.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_book_edit_mapping_guard_1775.py -q` — 1 passed en 8.02 s. Resultado final: mismo comando — 1 passed en 8.02 s. El archivo también pasó dentro del grupo de libro/aislamiento, 11 passed.
+- KEEP `test_edicion_de_libro_con_mapeo_activo_se_rechaza`: intenta cambiar la compañía del libro mientras una regla activa lo referencia; espera respuesta de formulario con mensaje de dominio y confirma que la entidad permanece `cacao` y la regla continúa activa. El issue cerrado #1775 describe exactamente el estado huérfano que esta guarda previene; no se amplió el alcance al caso de cambio de moneda porque este escenario solicita un cambio de compañía.
+- Cálculos: no aplica; no se generan movimientos ni importes contables.
+- Capacidad de detección: sustituí temporalmente la consulta de `LedgerMappingRule` por un resultado vacío; el POST permitió la edición y respondió 302, por lo que falló la assertion esperada de rechazo (200). La consulta productiva se restauró y `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo/calidad: fixture restaura la SQLite del worker; el usuario tiene acceso a ambas compañías para que la denegación no sea un falso positivo de ACL. No hay mocks, carreras ni dependencias de orden. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado.
+- Cambios/commit: ninguno; la prueba ya protege la corrección aceptada del issue #1775.
