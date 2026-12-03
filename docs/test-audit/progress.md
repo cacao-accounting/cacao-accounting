@@ -490,7 +490,7 @@
 | `tests/test_balance_confirmation_empty_snapshot.py` | 2 | audited | 2→2 REPLACE: helper privado y source inspection sustituidos por rutas de detalle reales para snapshot ausente y shape items/totals no confiable; mutation sin normalización causó UndefinedError y fue detectada; relacionadas 14 passed; checks OK; `5bd544c5` (`Refs: 2109`). |
 | `tests/test_balance_confirmation_party_history_1112.py` | 1 | audited | 1→1 REFACTOR: el mismo tercero real (cliente/proveedor) tiene historiales separados; verifica ausencia del documento cruzado y href al detalle correcto; mutation quitando filtro party_type expuso el registro ajeno y falló; relacionadas 13 passed; checks OK; `c230840f` (`Refs: 1112`). |
 | `tests/test_balance_confirmation_party_scope.py` | 5 | audited | 5→5; REFACTOR: cutoff fijo y comprobación de que el POST sin permiso de creación no persiste confirmaciones; los otros cuatro escenarios mantienen denegación RBAC, separación consulta/creación, aislamiento de PII extranjera/no asociada y acceso autorizado. Baseline 5 passed; final 5 passed; grupo relacionado 13 passed; mutación de permisos detectada; checks OK; `25b265c0`. |
-| `tests/test_balance_confirmation_terminal_not_expired.py` | 4 | pending |
+| `tests/test_balance_confirmation_terminal_not_expired.py` | 4 | audited | 4→4 REFACTOR: establece confirmed/disputed mediante POST público con snapshot válido; comprueba respuesta, respondiente e invitación intactos tras abrir el enlace vencido; la expiración activa cierra también la invitación. Baseline 4 passed; final 4 passed; relacionadas 16 passed, 2 skips PostgreSQL; mutation de expiración terminal detectada; checks OK; `baab2d74`. |
 | `tests/test_bank_account_company_ownership.py` | 13 | pending |
 | `tests/test_bank_account_currency_validation.py` | 2 | pending |
 | `tests/test_bank_account_duplicate_http.py` | 1 | pending |
@@ -2203,3 +2203,15 @@
 - Capacidad de detección: muté temporalmente ambos controles de creación para tratar `crear` como `consultar`; el POST devolvió 302 en vez del 403 esperado y la prueba falló. Restauré el código productivo, repetí la suite relacionada y confirmé que no hay diff productivo.
 - Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado en `.venv`. No se modificaron fixtures compartidas, workflows, coverage ni código productivo.
 - Commit de prueba: `25b265c0` (`test: guard confirmation create permissions`). No se detectó defecto de producto.
+
+
+### Revisión individual: `tests/test_balance_confirmation_terminal_not_expired.py`
+
+- Módulo: transición de estado y acceso público a confirmaciones de saldo; #1702.
+- Dependencias: SQLite in-memory aislada con `StaticPool`, snapshot JSON/hash válidos, invitación real y sesión externa verificada. Los estados terminales se producen ahora por el POST público `/confirm-balance/<token>/respond`; el caso activo vence por GET público.
+- Resultado previo: 4 passed en 12.15 s. Resultado final: 4 passed en 11.40 s; junto con `delivery_concurrency` y `delivery_failures`: 16 passed, 2 skipped en 19.87 s. Los dos skips son los casos PostgreSQL de la suite relacionada y requieren el job Tier 1.
+- Clasificación individual: REFACTOR los dos parámetros confirmed/disputed para usar la transición externa real y verificar que el GET vencido conserva status, tipo, timestamp y contenido de la respuesta, respondiente e invitación `responded`; REFACTOR el caso de solicitud activa para verificar que el GET sí marca confirmación e invitación `expired` y registra expiración en la invitación posterior a su deadline original; REFACTOR el caso inglés para establecer la respuesta por ruta pública y seguir afirmando el mensaje traducido. Se conservan los cuatro casos efectivos (dos parámetros más dos casos individuales).
+- Cálculos: no hay montos, saldos o reglas fiscales; el contrato evaluado es la precedencia entre estados terminales y expiración.
+- Capacidad de detección: amplié temporalmente los estados que `_mark_expired` puede actualizar para incluir `confirmed` y `disputed`; ambos parámetros fallaron al no mostrar el mensaje de respuesta terminal. Restauré el código productivo, la suite final pasó y `git diff --exit-code -- cacao_accounting` confirmó que no quedó cambio de producto.
+- Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. Sin cambios a workflows o fixtures compartidas.
+- Commit de prueba: `baab2d74` (`test: preserve terminal confirmation response state`). Sin defectos de producto identificados.
