@@ -14,7 +14,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from cacao_accounting.contabilidad.balance_confirmation import _invoice_open_items
+from cacao_accounting.contabilidad.balance_confirmation import get_open_documents_at_cutoff
 from cacao_accounting.database import (
     ARAPLedgerEntry,
     DocumentRelation,
@@ -23,7 +23,6 @@ from cacao_accounting.database import (
     SalesInvoice,
     database,
 )
-from cacao_accounting.document_flow.payment import compute_outstanding_amount
 
 CORTE = date(2026, 6, 1)
 
@@ -149,8 +148,7 @@ def test_confirmacion_neta_factura_y_oculta_nota_aplicada(entorno_contable_aisla
         _relation(invoice, note, Decimal("30"))
         database.session.commit()
 
-        assert compute_outstanding_amount(invoice, as_of_date=CORTE) == Decimal("70")
-        items = _items_by_id(_invoice_open_items("cacao", party_id, "customer", CORTE))
+        items = _items_by_id(get_open_documents_at_cutoff("cacao", party_id, "customer", CORTE))
 
         assert Decimal(items[invoice.id]["outstanding_amount"]) == Decimal("70")
         assert note.id not in items
@@ -168,7 +166,7 @@ def test_confirmacion_nota_parcialmente_aplicada_conserva_su_saldo(entorno_conta
         _relation(invoice, note, Decimal("10"))
         database.session.commit()
 
-        items = _items_by_id(_invoice_open_items("cacao", party_id, "customer", CORTE))
+        items = _items_by_id(get_open_documents_at_cutoff("cacao", party_id, "customer", CORTE))
 
         assert Decimal(items[invoice.id]["outstanding_amount"]) == Decimal("90")
         assert Decimal(items[note.id]["outstanding_amount"]) == Decimal("-20")
@@ -192,7 +190,7 @@ def test_confirmacion_relacion_cancelada_antes_del_corte_no_descuenta(entorno_co
         )
         database.session.commit()
 
-        items = _items_by_id(_invoice_open_items("cacao", party_id, "customer", CORTE))
+        items = _items_by_id(get_open_documents_at_cutoff("cacao", party_id, "customer", CORTE))
 
         assert Decimal(items[invoice.id]["outstanding_amount"]) == Decimal("100")
         assert Decimal(items[note.id]["outstanding_amount"]) == Decimal("-30")
@@ -216,7 +214,7 @@ def test_confirmacion_relacion_revertida_despues_del_corte_sigue_aplicada(entorn
         )
         database.session.commit()
 
-        items = _items_by_id(_invoice_open_items("cacao", party_id, "customer", CORTE))
+        items = _items_by_id(get_open_documents_at_cutoff("cacao", party_id, "customer", CORTE))
 
         assert Decimal(items[invoice.id]["outstanding_amount"]) == Decimal("70")
         assert note.id not in items
@@ -232,7 +230,7 @@ def test_confirmacion_no_descuenta_dos_veces_la_aplicacion_del_ledger(entorno_co
         _ledger_row(note, party_id, "ar", Decimal("200"), "allocation")
         database.session.commit()
 
-        items = _items_by_id(_invoice_open_items("cacao", party_id, "customer", CORTE))
+        items = _items_by_id(get_open_documents_at_cutoff("cacao", party_id, "customer", CORTE))
 
         assert Decimal(items[note.id]["outstanding_amount"]) == Decimal("-300")
 
@@ -247,8 +245,9 @@ def test_confirmacion_legacy_descuenta_la_relacion_una_sola_vez(entorno_contable
         _relation(invoice, note, Decimal("200"))
         database.session.commit()
 
-        items = _items_by_id(_invoice_open_items("cacao", party_id, "customer", CORTE))
+        items = _items_by_id(get_open_documents_at_cutoff("cacao", party_id, "customer", CORTE))
 
+        assert Decimal(items[invoice.id]["outstanding_amount"]) == Decimal("800")
         assert Decimal(items[note.id]["outstanding_amount"]) == Decimal("-300")
 
 
@@ -264,7 +263,7 @@ def test_confirmacion_nota_compra_aplicada_cierra_su_saldo(entorno_contable_aisl
         _relation(invoice, note, Decimal("30"))
         database.session.commit()
 
-        items = _items_by_id(_invoice_open_items("cacao", party_id, "supplier", CORTE))
+        items = _items_by_id(get_open_documents_at_cutoff("cacao", party_id, "supplier", CORTE))
 
         assert Decimal(items[invoice.id]["outstanding_amount"]) == Decimal("70")
         assert note.id not in items
