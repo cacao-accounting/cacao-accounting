@@ -429,7 +429,7 @@
 | `tests/test_admin_role_form_i18n.py` | 4 | audited | 4 KEEP; baseline/post 4 passed; relacionados 16 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_role_list_active_only.py` | 3 | audited | 1 KEEP, 1 REFACTOR, 1 MERGE; final 2; baseline 3 passed, final 2 passed; relacionados 12 passed; lint OK; commit `4ea4e3fb`.
 | `tests/test_admin_role_permission_concurrency.py` | 1 | audited | 1 KEEP; baseline/post 1 passed; repeat xdist n=2 1 passed; related 8 passed; lint OK; no changes.
-| `tests/test_admin_tax_enums_translation.py` | 4 | pending |
+| `tests/test_admin_tax_enums_translation.py` | 4 | audited | 4 REFACTOR; baseline/post 4 passed; relacionados 21 passed; Black/Ruff/Flake8 OK; commit `0d42299e`.
 | `tests/test_admin_tax_rule_form.py` | 42 | pending |
 | `tests/test_admin_tax_type_validation.py` | 10 | pending |
 | `tests/test_admin_user_errors_i18n.py` | 8 | pending |
@@ -1469,3 +1469,15 @@
 - Revisé skip del backend externo: exige `CHECK_DATABASE=true`, y no modifica el módulo admin si la base remota no está preconfigurada.
 - Linters: Black check, Ruff y Flake8 pasaron. La repetición con distinto número de workers es validación de determinismo, no mutación manual.
 - Commit: ninguno; no se requieren cambios. Issue #2000 ya tiene commits de cobertura y estado separado; esta auditoría no cambia etiquetas.
+
+
+### Revisión individual: `tests/test_admin_tax_enums_translation.py`
+
+- Módulo: administración fiscal; traducción de tipos de impuesto, aplicación, plantilla, base y comportamiento de líneas.
+- Dependencias: usuario admin de referencia, módulo admin temporal, filas únicas por UUID. Fixtures restauran el estado del módulo y eliminan líneas, plantilla e impuesto al terminar; se retiró lista global mutable `FONDOS`.
+- Resultado previo: 4 passed. Resultado final: 4 passed; selección relacionada de validación y metadatos fiscales: 21 passed.
+- Clasificación: REFACTOR de las cuatro assertions de presentación para extraer texto visible e ignorar atributos/orden de celdas; REFACTOR de limpieza hacia fixture de datos autónomo. Contratos y número de casos se conservan.
+- Contratos: `percentage`/`both` se muestran como Porcentaje/Compra y venta; `fixed` se muestra como Fixed amount en inglés; `buying`, `net_document`, `additive` se muestran Compra, Documento neto, Aditivo; un impuesto inactivo conserva su nombre histórico en la pantalla y no expone su ID en texto.
+- Cálculos independientes: no hay cálculo fiscal. Tasa 10 solo integra una fila de impuesto de ejemplo y no se afirma resultado impositivo.
+- Linters: Black, Ruff y Flake8 pasaron. La primera validación reveló `InvalidRequestError` al abrir una transacción anidada durante cleanup luego de una solicitud HTTP; se corrigió la fixture para limpiar/confirmar en la sesión ya abierta y el archivo volvió a pasar. Sin cambios al producto.
+- Commit: `0d42299e` (`test: decouple fiscal labels from markup`; Refs: 1911).
