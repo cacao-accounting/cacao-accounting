@@ -22,6 +22,7 @@
 | `tests/imports/test_xls_reader_datemode.py` | Importaciones: seriales de fecha XLS | 12 | 4 | 8 | 0 | 0 | 0 | 0 | 12 | audited | 12 passed antes/después; fechas esperadas independientes; mutación de epoch detectada; commit `26c453af`. |
 | `tests/imports/test_xlsx_reader_date_serials.py` | Importaciones: seriales de fecha XLSX | 7 | 3 | 4 | 0 | 0 | 0 | 0 | 7 | audited | 7 passed antes/después; seriales independientes; mutación de epoch detectada; commit `3dab7593`. |
 | `tests/test_account_group_demotion_guard.py` | R2R: jerarquía del catálogo contable | 4 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Final 3 passed; relacionados 4 passed, 6 omitidos por requerir backend externo; black/ruff/flake8 OK. Eliminado helper privado redundante y sustituido conteo de locks por comportamiento observable; commit `b5859f5f`. |
+| `tests/test_account_hierarchy_entrypoint_snapshot.py` | R2R: concurrencia de jerarquía contable | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Los 4 casos se omiten localmente con SQLite. La corrida inicial de GitHub Actions incluyó la suite `-m database` y pasó en MySQL (280 passed) y PostgreSQL (305 passed); archivo sin cambios. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -145,11 +146,23 @@
 - Linters: black (longitud 127), ruff y flake8 pasan.
 - Commit: `b5859f5f` (`test: audit account group demotion guards`).
 
+### Revisión individual: `tests/test_account_hierarchy_entrypoint_snapshot.py`
+
+- Módulo: R2R, invariantes concurrentes de parent/group para edición HTTP, alta HTTP e importación del plan contable.
+- Dependencias: aplicación Flask aislada sobre el URI externo de CI, usuarios/roles por compañía, dos conexiones simultáneas y `Event` para ordenar snapshots y commits rivales. UUID evita colisiones entre ejecuciones. `monkeypatch` introduce una barrera en los puntos de entrada para forzar el orden de carrera; los servicios/adapter y el backend son reales.
+- Resultado de selección: `.venv/bin/pytest -n auto tests/test_account_hierarchy_entrypoint_snapshot.py` — 4 skipped en 8.11 s porque la configuración local es SQLite y la prueba pide PostgreSQL/MySQL. Revisé la evidencia del CI de referencia `46979502548`: el job `databases / engines` ejecutó `pytest -m database --full --slow=True`; SQLite pasó 263 casos, MySQL 280 y PostgreSQL 305. La suite del archivo pertenece a esa selección `database`, y los cuatro escenarios no se omiten en los motores externos. El archivo no cambió, así que no requiere una segunda línea base modificada.
+- KEEP `test_edicion_ve_hija_confirmada_durante_su_snapshot`: el GET/POST real de edición observa una hija que se confirmó después del snapshot inicial; valida status y que no se pierde ni la hija ni el grupo/nombre original.
+- KEEP `test_alta_ve_democion_confirmada_durante_su_snapshot`: la ruta de alta no persiste una hija cuando el padre se demueve durante la ventana de snapshot; valida que el padre sigue demovido y que la hija no existe.
+- KEEP `test_importacion_ve_democion_confirmada_durante_su_snapshot`: el adapter real rechaza persistir una hija tras la democión concurrente; valida excepción de dominio y ausencia de hija.
+- KEEP `test_edicion_recarga_padre_promovido_con_hija_durante_su_snapshot`: la edición no puede demover un padre promovido en paralelo cuando también se confirma una hija; comprueba estado padre/hija y que no se aplica el nombre de edición.
+- Evaluación de redundancia: son cuatro órdenes distintos y entrypoints distintos: edición con hija concurrente, alta con democión concurrente, importación con democión concurrente y edición con promoción/hija concurrentes. No duplican los tests de helpers en `test_account_hierarchy_snapshot_reads.py`; verifican cableado de rutas/adaptador.
+- Cálculos: no aplica. No se alteró código productivo. No ejecuté mutación porque la fuerza de los casos ya reside en alternar el resultado frente al commit confirmado y verificar estados observables; no se introdujo cambio que necesite validación de mutación.
+- Limitación de validación: los casos requieren PostgreSQL/MySQL ausentes del entorno local. El workflow de bases de datos es la validación real autorizada para estos escenarios; se conservará esta limitación visible y el CI final deberá repetir ambos motores. Sin cambios en el archivo, no hubo linter específico ni commit de pruebas.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_account_hierarchy_entrypoint_snapshot.py` | 4 | pending |
 | `tests/test_account_hierarchy_snapshot_reads.py` | 2 | pending |
 | `tests/test_account_type_choices_contract.py` | 1 | pending |
 | `tests/test_accounting_action_permission.py` | 3 | pending |
