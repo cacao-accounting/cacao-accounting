@@ -610,7 +610,7 @@
 | `tests/test_config_key_legacy_schema_1697.py` | Configuración: esquema antiguo sin unicidad | 3 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | audited | Baseline 3 passed; retirados por probar una tabla histórica reconstruida manualmente, prohibida por la política Pre-Alpha de AGENTS.md. Contrato de unicidad en esquema actual sigue cubierto: grupo relacionado 11 passed. Código productivo sin cambios; commit `713def17`. |
 | `tests/test_config_key_uniqueness.py` | Configuración: unicidad e idempotencia de claves | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; grupo relacionado de unicidad/setup 11 passed. Conservados constraint real, actualización por clave y escritor de setup. Mutación que quitó unique fue detectada. Sin cambios de código; registro en commit `f8f13f5b`. |
 | `tests/test_config_test_flags.py` | Configuración: flags del entorno de pruebas | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; junto a parser booleano 15 passed. Ambos subprocessos aíslan import-time config y prueban activación/desactivación de DEBUG/auto-reload. Mutación de typo DEGUG detectada. Sin cambios de archivo/producto; registro en commit `d1e0a7a1`. |
-| `tests/test_config_value_get_or_create_1697.py` | 3 | pending |
+| `tests/test_config_value_get_or_create_1697.py` | Configuración/email: creación atómica de sal SMTP | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed. Conservados valor existente, relectura del ganador y carrera real con dos threads/sesiones. Mutación sin ON CONFLICT produjo IntegrityError y fue detectada. Código sin cambios; commit docs. |
 | `tests/test_contabilidad_facade_compat.py` | 2 | pending |
 | `tests/test_contable_default_dates_1390.py` | 8 | pending |
 | `tests/test_container_entrypoint_contract.py` | 5 | pending |
@@ -3264,3 +3264,15 @@
 - Capacidad de detección: se cambió temporalmente la clave `DEBUG` a `DEGUG`; el subprocess devolvió `None` para DEBUG y el test falló. `config.py` fue restaurado y `git diff --exit-code -- cacao_accounting/config.py` pasó.
 - Cálculos financieros: no aplica. Determinismo: ambiente por subprocess, sin estado global compartido; xdist pasó. No se modificó el archivo ni producto/workflow; linter no requerido para cambio inexistente.
 - Commit: `d1e0a7a1` (`docs: registra auditoría de flags de config`).
+
+
+### Revisión individual: `tests/test_config_value_get_or_create_1697.py`
+
+- Módulo: configuración/correo; inicialización durable de la sal usada para cifrar contraseñas SMTP.
+- Dependencias/componentes: DB SQLite en archivo temporal con pool de cuatro conexiones, `get_or_create_config_value`, lector/escritor de configuración y `encrypt_smtp_pass`/`decrypt_smtp_pass`; se simula solo la fuente aleatoria en el caso que introduce explícitamente un ganador competidor.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_config_value_get_or_create_1697.py -q` — 3 passed en 9.84 s. Final con código restaurado: 3 passed en 9.88 s.
+- Clasificación: KEEP los tres escenarios: valor persistido prevalece sobre candidato, sesión perdedora relee la sal ganadora sin duplicar clave, dos inicializaciones simultáneas comparten la misma sal y el cifrado puede descifrarse. Inicial/final 3.
+- Contratos/cálculos: creación condicional idempotente y valor estable de 16 bytes; el cifrado usa dicha sal y recupera el texto original. No hay cálculos financieros. El barrier coordina de forma determinística dos sesiones/tareas concurrentes; SQLite representa el backend Desktop.
+- Capacidad de detección: se quitó temporalmente `ON CONFLICT DO NOTHING` del camino SQLite. El caso de valor existente falló con `IntegrityError` al intentar insertar candidato nuevo. `config_values.py` se restauró inmediatamente y `git diff --exit-code -- cacao_accounting/config_values.py` pasó.
+- Determinismo/calidad: archivo DB temporal único por test, sesiones retiradas por thread y fixture cierra engine; xdist final pasó. Sin cambios de tests/producto/workflow; linter no requerido al no haber cambios de código.
+- Commit: registro pendiente.
