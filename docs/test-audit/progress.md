@@ -35,6 +35,7 @@
 | `tests/test_accounting_period_disabled_close.py` | R2R: habilitación y cierre mensual | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed; archivo + contratos de edición/año fiscal: 12 passed; conserva el filtro cloud con skip explícito en Desktop. Protege exclusión/rechazo/persistencia de corridas y reapertura sin alterar `enabled`. |
 | `tests/test_accounting_period_fiscal_year_contract.py` | R2R: período y año fiscal de posteo | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; sin cambios requeridos. Cubre referencia nula, año extranjero, año insuficiente y período válido; el posteo inválido permanece draft y sin GL. |
 | `tests/test_accounting_period_overlap.py` | R2R: rangos de períodos contables | 7 | 5 | 2 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed; final 7 passed; con año fiscal/edición relacionada 14 passed; black/ruff/flake8 OK. Formularios completos y mensaje específico en los rechazos por rango invertido; commit `55765456`. |
+| `tests/test_accounting_unit_detail_404.py` | R2R: detalle de unidad de negocio | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con el contrato común de catálogos 13 passed; black/ruff/flake8 OK. Conserva el 404 de identificador inválido y detalle positivo; elimina assertions de body redundantes; commit `448df7c4`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -337,11 +338,21 @@
 - Aislamiento/calidad: no hay cálculos monetarios. El fixture es propio, los nombres nuevos no se comparten y se ejecutó con cuatro workers. Black (127), ruff, flake8 y diff-check pasan. Sin cambios productivos.
 - Commit: `55765456` (`test: assert inverted period range errors`).
 
+### Revisión individual: `tests/test_accounting_unit_detail_404.py`
+
+- Módulo: R2R/catálogo, ficha HTTP de unidad de negocio.
+- Dependencias: cliente Flask autenticado, SQLite por worker y unidad sembrada con código UUID; cleanup elimina exclusivamente esa unidad. El caso negativo usa un identificador textual que no puede coincidir con un ULID persistido.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_unit_detail_404.py` — 2 passed en 8.54 s. Resultado posterior con `tests/test_accounting_catalog_missing_404.py`: 13 passed en 9.75 s.
+- KEEP (2 contratos): identificador inválido para unidad devuelve 404; unidad existente devuelve detalle 200 con su código y nombre persistidos. El caso inválido complementa el 404 genérico de catálogo, que ya usa ULID válido pero ausente; cubren entradas distintas.
+- REFACTOR (1 prueba): reducidas tres assertions del negativo a status HTTP 404. “No es Internal Server Error” se deriva del status esperado; exigir que el identificador no aparezca en HTML no es contrato documentado y ataba la prueba al cuerpo de una plantilla.
+- Datos/cálculos: no aplica. La prueba no verifica estructuras ORM ni nombres de plantilla.
+- Aislamiento/calidad: el GET no produce efectos; el UUID evita colisiones; cuatro workers pasaron junto al conjunto compartido de 404. Black (127), ruff, flake8 y diff-check pasan. Sin cambios productivos.
+- Commit: `448df7c4` (`test: trim unit missing detail assertions`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_accounting_unit_detail_404.py` | 2 | pending |
 | `tests/test_accounting_write_actions_required.py` | 46 | pending |
 | `tests/test_admin_badge_keyword_contract.py` | 3 | pending |
 | `tests/test_admin_checkbox_state.py` | 4 | pending |
