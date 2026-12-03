@@ -365,7 +365,16 @@ def test_fiscal_year_close_waits_for_independent_approval_and_posts_once(cloud_a
         assert journal.status == "submitted"
         assert fiscal_year.financial_closed is True
         assert fiscal_year.closing_voucher_id == journal.id
-        assert database.session.execute(database.select(GLEntry.id).where(GLEntry.voucher_id == journal.id)).scalars().all()
+        closing_entries = (
+            database.session.execute(database.select(GLEntry).where(GLEntry.voucher_id == journal.id)).scalars().all()
+        )
+        assert len(closing_entries) == 2
+        book = database.session.execute(database.select(Book).where(Book.entity == case["company"])).scalar_one()
+        assert {(entry.company, entry.ledger_id) for entry in closing_entries} == {(case["company"], book.id)}
+        assert {entry.account_code: (entry.debit, entry.credit) for entry in closing_entries} == {
+            f"INC-{case['company']}": (Decimal("100.0000"), Decimal("0.0000")),
+            f"RET-{case['company']}": (Decimal("0.0000"), Decimal("100.0000")),
+        }
 
 
 def test_pending_manual_journal_posts_only_after_independent_approval(request):
@@ -397,8 +406,10 @@ def test_pending_manual_journal_posts_only_after_independent_approval(request):
         assert journal.status == "submitted"
         assert approval_request.status == "Approved"
         assert len(entries) == 2
-        assert sum((entry.debit for entry in entries), Decimal("0")) == Decimal("100.0000")
-        assert sum((entry.credit for entry in entries), Decimal("0")) == Decimal("100.0000")
+        assert {entry.account_code: (entry.debit, entry.credit) for entry in entries} == {
+            f"RET-{case['company']}": (Decimal("100.0000"), Decimal("0.0000")),
+            f"INC-{case['company']}": (Decimal("0.0000"), Decimal("100.0000")),
+        }
 
 
 def test_rejected_pending_manual_journal_returns_to_editable_draft(request):
