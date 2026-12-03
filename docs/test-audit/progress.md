@@ -551,7 +551,7 @@
 | `tests/test_book_detail_missing.py` | 2 | 2 | 0 | 0 | 0 | 0 | 2 | 4 | audited | Baseline 2 passed; 2 regresiones nuevas reprodujeron exposición Cloud antes del fix; final y relacionados 11 passed; suite global tras fix: 5.627 passed, 61 skipped; Black/Ruff/Flake8/mypy/pydocstyle/complexipy OK; commits `46c658a1` (test), `f8dee9ed` (fix). |
 | `tests/test_book_edit_mapping_guard_1775.py` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; mutación al omitir reglas activas hizo fallar la edición (302 en vez de rechazo con mensaje); Black/Ruff/Flake8/mypy/pydocstyle OK; sin cambios ni commit. Refs: 1775. |
 | `tests/test_bootstrap_incomplete_contract.py` | 5 | 3 | 2 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed; final con contrato de esquema 16 passed; mutación de usuario-completitud falla 4 casos; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `aadf1d16`. Refs: 1848. |
-| `tests/test_breadcrumb_accessible_name.py` | 1 | pending |
+| `tests/test_breadcrumb_accessible_name.py` | UI/accesibilidad: nombre del landmark breadcrumb bancario | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; final 1 passed; parser HTML verifica el nombre accesible en la navegación que contiene la lista breadcrumb sin depender del formato de atributos; mutación a `breadcrumb` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado en `.venv`; sin cambios al producto. Refs: 2027. |
 | `tests/test_budget_action_permissions.py` | 13 | pending |
 | `tests/test_budget_control_i18n.py` | 1 | pending |
 | `tests/test_budget_fiscal_year_doctype.py` | 4 | pending |

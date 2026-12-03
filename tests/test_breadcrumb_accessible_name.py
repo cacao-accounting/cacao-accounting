@@ -10,13 +10,38 @@
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
+
+
+class _BreadcrumbParser(HTMLParser):
+    """Collect accessible names and breadcrumb lists from navigation landmarks."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.breadcrumb_navigation_names: list[str | None] = []
+        self._navigation_name: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "nav":
+            self._navigation_name = attributes.get("aria-label")
+        elif tag == "ol" and self._navigation_name is not None:
+            classes = (attributes.get("class") or "").split()
+            if "breadcrumb" in classes:
+                self.breadcrumb_navigation_names.append(self._navigation_name)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "nav":
+            self._navigation_name = None
+
 
 def test_banco_lista_nombra_la_ruta_de_navegacion(authenticated_client):
-    """El listado de bancos no usa aria-label="breadcrumb" y sí la etiqueta traducida."""
+    """El landmark accesible nombra la ruta y contiene su lista de navegación."""
     respuesta = authenticated_client().get("/cash_management/bank/list")
 
     assert respuesta.status_code == 200
-    html = respuesta.get_data(as_text=True)
-    assert 'aria-label="breadcrumb"' not in html, "La etiqueta genérica en inglés no debe usarse como nombre accesible."
-    assert '<nav aria-label="Ruta de navegación">' in html, "El nav del breadcrumb debe anunciar su nombre accesible."
-    assert '<ol class="breadcrumb' in html, "El listado sigue siendo un breadcrumb visual."
+    parser = _BreadcrumbParser()
+    parser.feed(respuesta.get_data(as_text=True))
+
+    assert "breadcrumb" not in parser.breadcrumb_navigation_names, "El breadcrumb no debe usar un nombre genérico en inglés."
+    assert "Ruta de navegación" in parser.breadcrumb_navigation_names
