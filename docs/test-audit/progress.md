@@ -596,7 +596,7 @@
 | `tests/test_catalog_loading_transaction.py` | Administración/contabilidad: transacción de alta y catálogo de cuentas | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed tras restaurar mutación. REFACTOR caso del loader: exige cuentas Caja 1101 y Bancos 1102 antes del rollback y ausencia después. Se mantienen alta CSV y reversión completa ante fallo de mapeo (39 relacionados passed). Mutación que añadió commit al loader fue detectada. Sin cambios a producto; Pylint no instalado. |
 | `tests/test_catalog_onboarding_without_entities.py` | Contabilidad: onboarding de catálogos sin entidades | 3 | 2 | 0 | 0 | 1 | 0 | 0 | 2 | audited | 3 passed antes; 2 después; grupo con validación de formulario y aislamiento de catálogo: 29 passed. Eliminada prueba que inspeccionaba templates con regex; dos rutas reales verifican onboarding y ausencia de CTA inalcanzable. Mutación con función truthy hizo reaparecer CTA y fue detectada. Sin cambios productivos; commit `PENDING`. |
 | `tests/test_check_template_account_scope_1342.py` | CTM/impresión: plantilla de cheque limitada a cuenta bancaria | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed. El servicio real rechaza plantilla de cuenta distinta y permite la cuenta propia y la plantilla genérica de compañía. Mutación que retiró la guarda permitió selección cruzada y fue detectada. Sin cambios al archivo ni al producto; Pylint no instalado; registrado en commit docs. |
-| `tests/test_cli_redis_status.py` | 3 | pending |
+| `tests/test_cli_redis_status.py` | CLI: reporte de configuración y conectividad Redis | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; suite CLI relacionada 9 passed. Refactorizados de helper privado a salida del comando público `cacaoctl status`, manteniendo mocks solo para Redis y DB externas. Estados No configurado/Conectado/No disponible y no contacto si no está configurado. Mutación de configuración detectada. Sin cambios productivos; commit `PENDING`. |
 | `tests/test_cli_seed_idempotent.py` | 6 | pending |
 | `tests/test_close_recurring_status_i18n_1814.py` | 24 | pending |
 | `tests/test_cloud_admin_company_scope.py` | 3 | pending |
@@ -3093,3 +3093,16 @@
 - Capacidad de detección: se retiró temporalmente la guarda de coincidencia de `bank_account_id`; la plantilla cruzada se resolvió y el caso falló porque no se lanzó `PrintTemplateNotFoundError`. Servicio restaurado, diff productivo vacío.
 - Determinismo/calidad: base de SQLite por worker restaurada por test, códigos de plantilla con UUID; cuentas por caso aislado. Archivo sin cambios y sin cambio de cobertura; sin cambio a producto, fixtures compartidas o workflows.
 - Commit: no hay commit de pruebas; estado registrado en el commit de progreso asociado.
+
+
+### Revisión individual: `tests/test_cli_redis_status.py`
+
+- Módulo: CLI del sistema, reporte de disponibilidad del caché Redis.
+- Dependencias/componentes: comando público `cacaoctl status` invocado con `CliRunner`; Flask app del fixture; Redis es dependencia externa sustituida con clientes controlados y la conexión DB se fija como disponible.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_cli_redis_status.py -q` — 3 passed en 9.94 s. Resultado final tras restaurar mutación: 3 passed en 10.03 s. Todos los `tests/test_cli_*.py`: 9 passed en 16.68 s.
+- Clasificación: REFACTOR los tres casos para ejercitar el comando público y su salida, en lugar de llamar directamente `_redis_status`. Se conserva control de “No configurado”, “Conectado” y “No disponible”; el caso no configurado falla si el comando intenta contactar Redis.
+- Contratos: el comando distingue caché local/no configurada de Redis conectado y Redis caído; el sistema no debe asumir conectividad cuando no usa Redis.
+- Cálculos: no aplica.
+- Capacidad de detección: se desactivó temporalmente el manejo de cache type no Redis. El comando reportó “Configurado sin URL” en lugar de “No configurado” y el caso CLI falló. Código restaurado, diff productivo vacío.
+- Determinismo/calidad: no accede a Redis ni a DB reales; mocks limitados a infraestructura externa; configuración global restaurada por `monkeypatch`. Archivo sin cambios de dependencia; Black/Ruff/Flake8 pasan. Sin cambios de producto, workflow o cobertura.
+- Commit: `PENDING`.
