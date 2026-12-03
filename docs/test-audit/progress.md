@@ -463,7 +463,7 @@
 | `tests/test_arap_exchange_rate_guard.py` | 2 | audited |
 | `tests/test_arap_gl_orphan_rows_1837.py` | 3 | audited |
 | `tests/test_arap_historical_fx_1545.py` | 7 | audited | 7→7 REFACTOR; refuerza importes exactos de FX realizado, idempotencia y estado tras rechazos; recálculo AR/AP; checks OK; commit `85367856` (`Refs: 1545`). |
-| `tests/test_arap_ledger_contract.py` | 2 | pending |
+| `tests/test_arap_ledger_contract.py` | 2 | audited | 2→1; elimina prueba estructural de aliases privados; mantiene persistencia/recarga de importe firmado y moneda; checks OK; commit `bbd3609b` (`Refs: 1684`). |
 | `tests/test_arap_open_item_identity.py` | 13 | pending |
 | `tests/test_arap_open_items_document_no.py` | 3 | pending |
 | `tests/test_arap_reconciliation_enabled_validation.py` | 6 | pending |
@@ -1916,3 +1916,12 @@
 - Recálculo independiente: factura de 100 USD a 36 NIO/USD = 3,600 NIO; pago a 37 = 3,700 NIO; ganancia realizada AR = 100 NIO. Aplicación de 40 USD: 1,440 y 1,480 NIO, diferencia 40, remanentes 60 USD/2,160 y 2,220 NIO (diferencia pendiente 60). En espejo AP, liquidar pasivo de 3,600 con 3,700 produce pérdida 100. Signos GL: AR débito control/crédito ganancia; AP crédito control/débito pérdida. Todos balancean y reconcilian. Los casos de tasa/cuenta faltante deben conservar ítems y no crear asignaciones ni GL tras rollback.
 - Mutation testing: anular solo la valoración cacheada no fue detectado porque existe fallback al snapshot de apertura; la observación confirma que ambas fuentes cumplen el mismo contrato. Al anular ambas fuentes, los casos total/parcial fallaron (3,800 en lugar de 3,600 en asignación de factura). Código productivo restaurado y diff vacío.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto/workflows/cobertura. Commit de prueba `85367856` (`test: strengthen historical ARAP FX`; `Refs: 1545`).
+
+### Revisión individual: `tests/test_arap_ledger_contract.py`
+
+- Módulo: evidencia persistida del subledger AR/AP.
+- Dependencias: fixture `entorno_contable` para compañía/tercero, SQLite y ORM real; no usa mocks.
+- Resultado previo: 2 passed en 8.63 s. Resultado posterior: 1 passed en 7.92 s; junto con identidad de open items y aperturas sintéticas: 28 passed en 14.63 s bajo xdist.
+- Clasificación: REMOVE `test_arap_ledger_no_expone_sinonimos`; solo inspeccionaba las propiedades del mapper para afirmar ausencia de aliases internos. El issue #1684 acredita que se retiraron aliases sin consumidores; su ausencia no es un contrato funcional que deba bloquear refactorizaciones. REFACTOR el caso restante para conservar únicamente el requisito de que `document_amount=125.5000` y `currency=NIO` sobrevivan a commit y recarga; se quitó `hasattr` de alias. Cantidad 2→1.
+- Contrato/datos: la evidencia histórica AR/AP se expresa en importe firmado en moneda documental; el caso guarda 125.5000 NIO y vuelve a cargar exactamente ambos valores. Casos reales de posteo, asignación y conciliación también protegen el ledger en las suites vecinas; no hay cálculo fiscal ni conversión en este test.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios a código productivo/workflows/política de coverage. Commit `bbd3609b` (`test: remove structural ARAP alias check`; `Refs: 1684`).
