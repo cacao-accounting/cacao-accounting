@@ -82,11 +82,10 @@ def _orden_compra(app, company: str) -> str:
 def _cliente(app):
     with app.app_context():
         admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
-        admin_id = str(admin.id)
+        assert admin.active
     cliente = app.test_client()
-    with cliente.session_transaction() as sesion:
-        sesion["_user_id"] = admin_id
-        sesion["_fresh"] = True
+    respuesta = cliente.post("/login", data={"usuario": "admin", "acceso": "AdminPass!123"})
+    assert respuesta.status_code == 302
     return cliente
 
 
@@ -161,9 +160,11 @@ def test_un_error_de_solicitud_no_cancela_directamente(entorno_contable_aislado,
         follow_redirects=True,
     )
 
+    assert respuesta.status_code == 200
     assert "política de aprobación incompleta" in respuesta.get_data(as_text=True)
     with app.app_context():
         assert database.session.get(StockEntry, entry_id).docstatus == 1
+    assert _solicitudes(app, entry_id) == 0
 
 
 def test_motor_deshabilitado_conserva_la_cancelacion_directa(entorno_contable_aislado):
@@ -181,3 +182,4 @@ def test_motor_deshabilitado_conserva_la_cancelacion_directa(entorno_contable_ai
     assert respuesta.status_code == 200
     with app.app_context():
         assert database.session.get(PurchaseOrder, order_id).docstatus == 2
+    assert _solicitudes(app, order_id) == 0
