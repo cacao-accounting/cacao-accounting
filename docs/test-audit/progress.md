@@ -425,7 +425,7 @@
 | `tests/test_admin_label_tables_render.py` | 4 | audited | 4 KEEP; baseline/post 4 passed; relacionados 37 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_password_revokes_credentials.py` | 1 | audited | 1 REFACTOR; baseline/post 1 passed; related revocation/API tests 10 passed; Black/Ruff/Flake8 OK; test commit `38803442`.
 | `tests/test_admin_price_forms_csrf.py` | 22 | audited | 22 KEEP; baseline/post 22 passed; relacionados 70 passed; Black/Ruff/Flake8 OK; no changes.
-| `tests/test_admin_reference_validation_2324.py` | 7 | pending |
+| `tests/test_admin_reference_validation_2324.py` | 7 | audited | 7 KEEP; baseline/post 7 passed; relacionados 61 passed, 1 skipped; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_role_form_i18n.py` | 4 | pending |
 | `tests/test_admin_role_list_active_only.py` | 3 | pending |
 | `tests/test_admin_role_permission_concurrency.py` | 1 | pending |
@@ -1421,3 +1421,15 @@
 - Assertions: los rechazos verifican error específico y persistencia inalterada; actualizaciones verifican precio y criterios guardados; la segunda edición con `expected_price=10` no reemplaza `18.75`. La comprobación de fixture protege aislamiento de la infraestructura, no se presenta como contrato del producto. La prueba de versión acepta dos mensajes de rechazo para valores ausentes/no finitos, pero en todos los casos verifica respuesta fallida y snapshot idéntico.
 - Linters: Black check, Ruff y Flake8 pasaron. No ejecuté mutación; las rutas feliz y fallidas comprueban token/valores persistidos y las mutaciones críticas (omitir guard CSRF, aceptar valor inválido o saltar control de versión) contradicen assertions explícitas.
 - Commit: ninguno; no se encontraron cambios justificables a las pruebas.
+
+
+### Revisión individual: `tests/test_admin_reference_validation_2324.py`
+
+- Módulo: administración; referencias de impuestos, plantillas, dimensiones y compañías activas.
+- Dependencias: cliente admin, módulo admin temporal, filas transitorias en SQLite con nombres/códigos UUID y configuración de idioma restaurada en `finally`. El autouse restaura datos por worker tras cada test.
+- Resultado previo/posterior: 7 passed. Selección relacionada con validación de tipos fiscales, dimensiones inactivas/duplicadas y plantillas fiscales: 61 passed, 1 skip legítimo del entorno.
+- Clasificación: KEEP de los siete tests. Protegen cuenta tributaria inexistente; compañía/currency de plantilla; tax ausente/inactivo en línea de plantilla; tipo/company de dimensión; company deshabilitada para plantilla y dimensión; y mensaje de company inválida en inglés. Casos de la misma ruta mantienen entradas inválidas distintas y fallos esperados diferentes.
+- Assertions: se comprueba mensaje de dominio y ausencia de persistencia de la fila inválida; las líneas de plantilla comprueban colección vacía; la localización cambia el usuario a inglés y se restaura aun si falla. No se verifican detalles internos o números de llamadas.
+- Cálculos: sin cálculos fiscales. El `rate=10` solo construye un Tax inactivo para comprobar una referencia rechazada; no afirma tasa ni contabilización.
+- Linters: Black check, Ruff y Flake8 pasaron. No ejecuté mutación; las validaciones seleccionadas se prueban directamente y las assertions verifican ausencia persistida.
+- Commit: ninguno; sin cambios.
