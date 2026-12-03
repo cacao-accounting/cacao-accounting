@@ -451,7 +451,7 @@
 | `tests/test_approval_matrix_render_state.py` | 1 | audited |
 | `tests/test_approval_notes_prerequisites_1375.py` | 4 | audited |
 | `tests/test_approval_reject_disabled.py` | 1 | audited |
-| `tests/test_approval_reject_lock.py` | 2 | pending |
+| `tests/test_approval_reject_lock.py` | 2 | audited |
 | `tests/test_approval_request_identity.py` | 5 | pending |
 | `tests/test_approval_rule_precedence_2399.py` | 7 | pending |
 | `tests/test_approval_workflow_preflight.py` | 16 | pending |
@@ -1756,3 +1756,18 @@
 - Checks: test + acción inválida, 2 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: ninguno; sin cambios productivos o workflows.
 - Commit: `187ccb69` (`test: preserve pending rejection with engine off`; Refs: 2008).
+
+| `tests/test_approval_reject_lock.py` | 2 | audited | 2→2; replace SimpleNamespace/fake rules/finalizer mocks with persisted draft invoices, real admin/config and actual rejection/late-approval flows; assert no GL/publication. Baseline 2 passed; final + disabled rejection and empty-note approval 7 passed; terminal-state mutation detected; checks OK; commit `40f2a252`; #2076.
+
+### Revisión individual: `tests/test_approval_reject_lock.py`
+
+- Módulo: Approval Engine; terminalidad de rechazo, rechazo duplicado y prevención de aprobación tardía.
+- Dependencias: app SQLite del worker, factura de venta borrador y solicitud persistidas, party/admin reales, motor Cloud habilitado.
+- Resultado previo: 2 passed. Final: 2 passed; junto con rechazo con motor deshabilitado y prerrequisitos de nota, 7 passed bajo xdist.
+- Clasificación: KEEP los dos estados distintos. REFACTOR para quitar `SimpleNamespace` y mocks de `is_enabled`, `can_approve`, reglas, locks y finalizador. Ahora se ejecuta rechazo real, un segundo rechazo no añade acción, y la aprobación posterior a rechazo eleva ValueError conservando una única solicitud Rejected, una acción reject, factura borrador y cero GLEntry.
+- Contratos: rechazo no puede repetirse ni una decisión posterior puede reabrir/publicar la factura.
+- Mutación: omitir temporalmente el control que identifica una solicitud previamente Rejected hizo que la aprobación tardía no lanzara ValueError; el test falló. Restauré `approval_engine.py`, diff productivo vacío.
+- Alcance de concurrencia: este archivo prueba transiciones secuenciales SQLite, no dos workers bloqueándose a la vez. La concurrencia real PostgreSQL vive en `test_approval_approve_reject_concurrency.py`; su límite de ejecución local está registrado en esa revisión y el workflow CI la ejecuta en backend PostgreSQL.
+- Checks: archivo + rechazo deshabilitado + requisitos de nota, 7 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: ninguno; sin cambios productivos o workflows.
+- Commit: `40f2a252` (`test: verify rejected approval stays terminal`; Refs: 2076).
