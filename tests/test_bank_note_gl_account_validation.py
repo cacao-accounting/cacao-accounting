@@ -29,6 +29,7 @@ from cacao_accounting.database import (
 )
 
 MENSAJE_CUENTA_NO_OPERATIVA = "La cuenta GL del pago debe estar activa, habilitada y ser una cuenta hoja."
+MENSAJE_CUENTA_CONTABLE_NO_OPERATIVA = "La cuenta contable debe estar activa, habilitada y ser una cuenta hoja."
 BANDERAS_INVALIDAS = {
     "inactiva": {"active": False, "enabled": True, "group": False},
     "deshabilitada": {"active": True, "enabled": False, "group": False},
@@ -207,7 +208,7 @@ def test_submit_rechaza_default_expense_no_operativo(entorno_contable, authentic
         )
 
         assert response.status_code == 200
-        assert "activa, habilitada" in response.get_data(as_text=True)
+        assert MENSAJE_CUENTA_CONTABLE_NO_OPERATIVA in response.get_data(as_text=True)
         with app.app_context():
             assert database.session.get(PaymentEntry, pago_id).docstatus == 0
             assert database.session.query(GLEntry).count() == gl_antes
