@@ -437,7 +437,7 @@
 | `tests/test_advance_allocation_direction.py` | 10 | audited | 8→10; ocho contratos movidos a flujo público y dos brechas añadidas (company y tercero exacto). Baseline 8 passed; final 10 passed; relacionados 14 passed; checks completos OK; mutación de guard de tercero detectada. Commit `319cc592`; comentario #1495.
 | `tests/test_advance_settlement_currency_1569.py` | 3 | audited | 2→3; 1 fallback KEEP, mocked forwarding REPLACE, 2 ADD (persisted GL per active book; missing-rate atomic rejection). Baseline 2 passed; final 3 passed; related 15 passed; mutation detected; checks OK; commit `0bf55040`; issues #1569/#2406.
 | `tests/test_analytics_reversal_scope.py` | 3 | audited | 3→3 KEEP; helper lost unused fixture arg. Baseline 3 passed; final + reversed-range related 7 passed; independent KPI math checked; exclusion mutation detected; checks OK; commit `adcf255a`; #1582.
-| `tests/test_analytics_reversed_range.py` | 4 | pending |
+| `tests/test_analytics_reversed_range.py` | 4 | audited | 4→4 REFACTOR (explicit parameter ids); baseline/final 4 passed, related 7 passed; all four detected validation mutation; checks OK; commit `ef0e6177`; #1969.
 | `tests/test_api_credential_issue_2285.py` | 8 | pending |
 | `tests/test_approval_approve_reject_concurrency.py` | 1 | pending |
 | `tests/test_approval_cancel_fail_closed_1728.py` | 4 | pending |
@@ -1570,3 +1570,15 @@
 - Mutación: forzar la condición `is_reversal=False` hizo fallar dos escenarios (income real 0 en vez de −100); restauré inmediatamente `cancellation_scope.py`, comprobé diff productivo vacío y 7 pruebas relacionadas exitosas.
 - Defectos productivos: no detectados. Linters Black, Ruff y Flake8 del test pasaron; no se modificaron producto ni workflows.
 - Commit: `adcf255a` (`test: simplify analytics reversal fixtures`; Refs: 1582). Comentario de auditoría publicado sin cambios de estado ni etiquetas.
+
+
+### Revisión individual: `tests/test_analytics_reversed_range.py`
+
+- Módulo: R2R/analytics; validación de rangos de fechas expuesta por cuatro servicios públicos.
+- Dependencias: fixture Flask con app context; los servicios de consulta son read-only y el caso no requiere datos de negocio.
+- Resultado previo: 4 passed. Final: 4 passed; junto con `test_analytics_reversal_scope.py`, 7 passed mediante xdist.
+- Clasificación: KEEP los cuatro contratos parametrizados; REFACTOR con IDs `metric_value`, `kpi_snapshot`, `trend` y `concentration` para que el diagnóstico no dependa del índice anónimo de lambda. No se eliminaron casos.
+- Contrato/assertions: cada servicio rechaza el rango `2026-12-31` a `2026-01-01` con ValueError cuyo mensaje indica fecha inicial. El resultado no debe ser una lista vacía ni un KPI sin datos.
+- Mutación: hacer que `_validate_period` acepte silenciosamente el rango invertido hizo fallar los cuatro casos con `DID NOT RAISE`; se restauró `analytics.py`, diff productivo vacío, y se revalidó el archivo 4/4.
+- Cálculos/defectos: no aplica; no se detectaron defectos productivos. Black, Ruff, Flake8 y `git diff --check` pasaron; sin cambios productivos ni workflows.
+- Commit: `ef0e6177` (`test: name analytics range validation cases`; Refs: 1969). Comentario agregado al issue sin cambiar estado ni etiquetas.
