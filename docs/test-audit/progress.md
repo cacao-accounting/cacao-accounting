@@ -39,6 +39,7 @@
 | `tests/test_accounting_write_actions_required.py` | RBAC: permisos de escritura en rutas contables | 46 | 23 | 23 | 0 | 0 | 0 | 0 | 46 | audited | Baseline 46 passed; final con permisos de acción 49 passed; black/ruff/flake8 OK. Mantiene 23 denegaciones y exige que las respuestas autorizadas no sean 5xx; commit `19ca785c`. |
 | `tests/test_admin_badge_keyword_contract.py` | Admin: badge de permisos en configuración | 3 | 2 | 0 | 0 | 1 | 0 | 0 | 2 | audited | Baseline 3 passed; final 2 passed; black/ruff/flake8 OK. Retirada inspección de texto fuente; el render de Cloud y Desktop falla ante keyword incompatible; mutación detectada; commit `fe8f2b72`. |
 | `tests/test_admin_checkbox_state.py` | Admin: estado de impuestos y plantillas fiscales | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final relacionado 18 passed; black/ruff/flake8 OK. Cleanup ahora corre en teardown garantizado; una mutación que activaba el impuesto omitido fue detectada; commit `6af9af1a`. |
+| `tests/test_admin_company_access_recovery_2321.py` | RBAC Cloud: recuperación de acceso por compañía | 7 | 2 | 3 | 0 | 2 | 0 | 1 | 6 | audited | Baseline 6 passed, 1 skipped; final 5 passed, 1 skipped; relacionados 16 passed, 1 skipped; black/ruff/flake8 OK. Se verifica no-admin autenticado, mensajes HTTP es/en, cleanup y carreras reales; commit `2e6ed2b0` (`Refs: 2321`). |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -388,11 +389,24 @@
 - Calidad: black (127), ruff, flake8 y diff-check pasan. No hay cambios productivos.
 - Commit: `6af9af1a` (`test: guarantee checkbox fixture cleanup`).
 
+### Revisión individual: `tests/test_admin_company_access_recovery_2321.py`
+
+- Módulo: RBAC Cloud, impedir perder la última vía autorizada de recuperación de una compañía.
+- Dependencias: rutas HTTP autenticadas, usuarios/roles/grants reales y tablas SQLite por worker; `cloud_admin_access_app` restaura tanto modo como módulos. `company_access_cleanup` borra los grants de la compañía, asignaciones de roles, usuarios y entidades creados por cada caso. UUID separa entidades y actores.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_admin_company_access_recovery_2321.py` — 6 passed, 1 skipped en 10.39 s. Resultado final: 5 passed, 1 skipped en 11.33 s; con `tests/test_user_company_access_admin.py` y `tests/test_admin_user_errors_i18n.py`: 16 passed, 1 skipped en 12.06 s. El skip local exige MySQL/PostgreSQL y `CHECK_DATABASE=true`; `databases.yml` ejecuta ambos motores con ese entorno.
+- KEEP (2): un admin con grant puede retirar y reasignar acceso a un admin recuperable (verifica cada estado persistido); dos revocaciones simultáneas conservan exactamente un admin con acceso. El test externo fuerza snapshots bajo transacción y permanece para Tier 1.
+- REFACTOR (3): (a) el no-admin prueba credenciales con el campo real `acceso`, verifica sesión y exige 403 exacto; la versión anterior mandaba `clave` y aceptaba un redirect, así que podía pasar sin autenticarse; (b) la recuperación del último admin exige el mensaje completo localizado y la asignación persiste, en lugar de cualquier mención a “administrador”; (c) la carrera SQLite conserva barrera de arranque y operaciones reales, pero elimina otra barrera con timeout de 0.2 s y monkeypatch del helper de política, no necesaria para observar el resultado serializado.
+- REMOVE (2): `test_revalidacion_tras_el_lock_usa_lecturas_actuales` inspeccionaba orden de llamadas privadas y SQL `FOR UPDATE`, duplicando el contrato de la carrera `REPEATABLE READ` real en el motor CI; `test_mensaje_de_revocacion_tiene_traduccion_inglesa` buscaba strings directamente en `.po`.
+- ADD (1): escenario HTTP inglés parametrizado sobre la misma denegación real del último admin; sustituye la inspección estática del catálogo y verifica la traducción renderizada.
+- Atomicidad/concurrencia: la revocación permitida y no permitida observa DB persistida; la carrera de dos conexiones SQLite comprueba exactamente un rechazo y una revocación. El caso `REPEATABLE READ` usa dos apps/hilos, `Barrier` para fijar snapshots y limpieza `finally`; queda omitido aquí por backend ausente. No se debilitó el escenario MySQL/PostgreSQL ni se cambió configuración de CI.
+- Cálculos: no aplica. No hay importes ni reglas contables aritméticas.
+- Calidad/scope: black (127), ruff, flake8 y diff-check pasan; sin diff productivo ni alteración de workflow. Se identificó y corrigió una prueba que no había autenticado realmente al actor, no un defecto del producto.
+- Commit: `2e6ed2b0` (`test: audit admin recovery contracts`, `Refs: 2321`). El issue #2321 ya estaba cerrado/fixed; no se cambiaron sus etiquetas ni estado.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_admin_company_access_recovery_2321.py` | 7 | pending |
 | `tests/test_admin_csrf_forms.py` | 6 | pending |
 | `tests/test_admin_deactivation_revokes_session.py` | 1 | pending |
 | `tests/test_admin_email_settings_validation.py` | 6 | pending |
