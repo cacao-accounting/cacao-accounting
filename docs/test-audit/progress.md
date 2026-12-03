@@ -460,7 +460,7 @@
 | `tests/test_arap_allocation_idempotency.py` | 5 | audited |
 | `tests/test_arap_allocation_persisted_fingerprint.py` | 10 | audited |
 | `tests/test_arap_credit_balance_and_subledger.py` | 9 | audited |
-| `tests/test_arap_exchange_rate_guard.py` | 2 | pending |
+| `tests/test_arap_exchange_rate_guard.py` | 2 | audited |
 | `tests/test_arap_gl_orphan_rows_1837.py` | 3 | pending |
 | `tests/test_arap_historical_fx_1545.py` | 7 | pending |
 | `tests/test_arap_ledger_contract.py` | 2 | pending |
@@ -1880,3 +1880,16 @@
 - Mutación: retirar la orientación `document_sign` del cálculo canónico de pago hizo fallar los escenarios parciales de AR y AP: reportaron paid −35 en vez de −5 para saldo restante −15. El servicio fue restaurado; diff productivo vacío. No se repitió mutación de doble descuento porque el escenario canónico parcial equivalente continúa en el archivo relacionado ejecutado.
 - Aislamiento/calidad: datos por fixture, corte fijo, sin dependencia de orden; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios en producto, workflow, coverage, ni exclusiones.
 - Issues relacionados: #1113 (doble descuento) y #1116 (signo del pago en devoluciones); #1547 conserva el caso más completo que reemplaza las tres redundancias. Entrega registrada en los issues #1113 y #1116 tras el commit `ad8fc1eb` (`test: audit ARAP credit report contracts`).
+
+| `tests/test_arap_exchange_rate_guard.py` | 2 | audited | 2→2; conservar conversiones directa/inversa/fallback/identidad y rechazo cuando falta una tasa usable; agregar cotizaciones anterior/futura al mismo escenario para proteger corte histórico; checks OK; commit `7fad8eac` (`test: guard historical ARAP exchange rates`; Refs: 961).
+
+### Revisión individual: `tests/test_arap_exchange_rate_guard.py`
+
+- Módulo: multimoneda del ledger AR/AP, resolución de tasa por fecha y bloqueo de conversiones entre divisas sin tasa válida.
+- Dependencias: app Flask, SQLite temporal y catálogo `Currency`, moneda funcional de compañía NIO y `ExchangeRate` persistidas. El helper de resolución devuelve valores financieros o error de posting; no se sustituye con mocks.
+- Resultado previo/final: baseline `.venv/bin/pytest -n auto tests/test_arap_exchange_rate_guard.py` — 2 passed (8.92 s); final — 2 passed (8.35 s). Relacionado con aperturas sintéticas por libro: 16 passed en conjunto (15.26 s).
+- Clasificación: KEEP el caso de tasa directa, inversa, fallback funcional y moneda idéntica; sus expectativas representan conversión económica. KEEP el rechazo de conversión sin tasa disponible. REFACTOR fixture con alias para evitar falso positivo de pylint por nombre de fixture. ADD evidencia temporal dentro del escenario existente, sin aumentar tests: tasa USD/NIO anterior 35, vigente 36 y futura 99; GBP/EUR solo tiene una cotización futura y debe bloquearse al corte.
+- Cálculo independiente al 2-ago-2026: 1 USD × 36 NIO/USD = 36 NIO; tasa EUR→NIO 40 implica NIO→EUR = 1/40 = 0.025 EUR por NIO; el fallback documentado de 5 se usa solo para convertir hacia la moneda funcional NIO; una misma moneda produce tasa 1 sin conversión. El valor 35 es anterior y 99 futuro, así que no pueden prevalecer sobre la tasa 36 vigente al corte. GBP→EUR no tiene tasa directa ni inversa utilizable y su fallback 0 no autoriza valoración 1:1.
+- Mutación: quitar temporalmente el filtro `ExchangeRate.date <= posting_date` seleccionó USD/NIO 99 en vez de 36 y permitió GBP/EUR usando la cotización futura; fallaron ambas pruebas. Código productivo restaurado y diff vacío.
+- Aislamiento/calidad: fecha fija; catálogo y motor SQLite por fixture, no hay orden ni estado compartido. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambio de producto, workflow, coverage o exclusiones.
+- Issue histórico #961 (fallback unitario AR/AP) actualizado con la validación de corte temporal. Commit de prueba: `7fad8eac` (`test: guard historical ARAP exchange rates`; Refs: 961). El commit de progreso se registrará después.
