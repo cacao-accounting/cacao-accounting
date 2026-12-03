@@ -525,7 +525,7 @@
 | `tests/test_bank_selector_clear_sync.py` | CTM/UI: limpieza de selectores bancarios y campos derivados | 7 | 6 | 0 | 0 | 1 | 0 | 0 | 6 | audited | Baseline 7 passed; final 6 passed (9.18 s); relacionados 11 passed; mutación desconectando `onClear` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `35aafc57`. |
 | `tests/test_bank_statement_adapter_fingerprint.py` | Importaciones/CTM: huella y persistencia idempotente de extractos | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; relacionados 14 passed, 1 omitido; mutaciones de requisito de huella y discriminadores detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `75c913b0`. |
 | `tests/test_bank_statement_ambiguous_dates_1471.py` (eliminado) | Importaciones/CTM: rechazo de fechas ambiguas de extractos | 4 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | audited | Baseline 4 passed; reemplazo/contratos relacionados 28 passed; mutación que elimina rechazo de ambigüedad detectada en #1506; duplicidad funcional; commit `2a7cdcea`. |
-| `tests/test_bank_statement_ambiguous_dates_1506.py` | 7 | pending |
+| `tests/test_bank_statement_ambiguous_dates_1506.py` | Importaciones: ambigüedad DD/MM-MM/DD y error de fila | 7 | 6 | 1 | 0 | 0 | 0 | 0 | 7 | audited | Baseline/final 7 passed; relacionados 40 passed; mutaciones de parser ambiguo y error de adaptador detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `3344d422`. |
 | `tests/test_bank_statement_amount_normalization.py` | 17 | pending |
 | `tests/test_bank_statement_batch_dedup_1507.py` | 2 | pending |
 | `tests/test_bank_statement_error_i18n.py` | 12 | pending |
@@ -2620,3 +2620,15 @@
 - Capacidad de detección: se mutó temporalmente `_parse_slash_date` para que aceptara la primera interpretación en vez de rechazar dos fechas distintas; las dos variantes del contrato #1506 fallaron al no lanzar ValueError. Fuente restaurada y `git diff --exit-code -- cacao_accounting` pasó. No se añade cobertura equivalente a la retirada.
 - Determinismo y calidad: todos los casos usan valores fijos y no escriben datos. Archivo eliminado por redundancia; sin cambios a producto, fixtures compartidas, workflows o coverage.
 - Commit de prueba: `2a7cdcea` (`test: remove duplicate bank date cases`).
+
+
+### Revisión individual: `tests/test_bank_statement_ambiguous_dates_1506.py`
+
+- Módulo: Importaciones/CTM, interpretación de fecha del extracto, fechas ambiguas y error del adaptador.
+- Dependencias: función compartida `parse_import_date`; `BankStatementAdapter.validate_row` bajo app/fixture seed; la cuenta deliberadamente inexistente permite comprobar que el validador sigue reportando errores independientes junto al de fecha.
+- Resultado previo: 7 passed (8.28 s). Resultado final individual: 7 passed (8.32 s). Suite relacionada con normalización general e internacionalización de errores de extracto: 40 passed (11.94 s).
+- Clasificación: KEEP los cinco casos paramétricos de parser (ambas interpretaciones de fechas ambiguas y tres formatos inequívocos); KEEP la validación positiva de fecha inequívoca. REFACTOR el caso de error de adaptador: sustituye una negación imprecisa sobre “cuenta inválida” por la assertion positiva del error de cuenta no encontrada, además de conservar la fecha original en el mensaje.
+- Cálculos: las cadenas `03/04/2026` y `04/03/2026` admiten dos fechas distintas al leer DD/MM o MM/DD, por lo que se rechazan. `13/04/2026`, `04/13/2026` y `2026-04-13` representan inequívocamente 13 de abril de 2026. No hay importes ni conversiones.
+- Capacidad de detección: aceptar la primera interpretación de dos fechas ambiguas falló ambas parametrizaciones. Omitir el error de fecha en `validate_row` falló la prueba que protege el mensaje original. Mutaciones restauradas; `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: valores constantes, sin escritura ni estado compartido. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
+- Commit de prueba: `3344d422` (`test: strengthen bank date error contract`).
