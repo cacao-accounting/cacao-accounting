@@ -529,7 +529,7 @@
 | `tests/test_bank_statement_amount_normalization.py` | Importaciones/CTM: normalización y rechazo de importes bancarios ambiguos | 17 | 0 | 16 | 0 | 1 | 0 | 0 | 16 | audited | Baseline 17 passed; final 16 passed; relacionados 45 passed; mutaciones de importe europeo y agrupación irregular detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `6998b3f4`. |
 | `tests/test_bank_statement_batch_dedup_1507.py` | Importaciones/CTM: duplicado con referencia y escala Decimal equivalente | 2 | 0 | 1 | 0 | 1 | 0 | 0 | 1 | audited | Baseline 2 passed; final 1 passed; relacionados 9 passed, 1 omitido; mutación de aceptación de duplicados detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `c080101a`. |
 | `tests/test_bank_statement_error_i18n.py` | Importaciones/CTM: traducción de errores visibles de extracto | 12 | 11 | 1 | 0 | 0 | 0 | 0 | 12 | audited | Baseline 12 passed; final 12 passed; relacionados 52 passed; mutación de traducción del detalle detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `eda124c3`. |
-| `tests/test_bank_statement_import_concurrency.py` | 1 | pending |
+| `tests/test_bank_statement_import_concurrency.py` | Importaciones/CTM: duplicado concurrente de movimiento bancario | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final local 1 omitido por SQLite; relacionado 7 passed, 2 omitidos; sincronización confirma segundo worker iniciado y verifica rechazo/una fila; CI base run `46979502548` pasó engines SQLite/MySQL/PostgreSQL; mutación local no disponible; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `aaa93a07`. |
 | `tests/test_bank_statement_import_legacy_redirect.py` | 3 | pending |
 | `tests/test_bank_statement_inactive_account_1538.py` | 2 | pending |
 | `tests/test_bank_statement_negative_amounts_1505.py` | 4 | pending |
@@ -2668,3 +2668,15 @@
 - Capacidad de detección: quitar temporalmente la localización del detalle numérico hizo fallar la parametrización inglesa de `test_detalle_de_precision_traduce_el_nombre_del_campo`; el caso español quedó pasando, confirmando que el fallo fue idioma. Fuente restaurada y `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: códigos de compañías únicos, fechas y valores fijos, locale controlado, teardown elimina session/engine. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures comunes, workflows o coverage.
 - Commit de prueba: `eda124c3` (`test: assert translated bank precision details`).
+
+
+### Revisión individual: `tests/test_bank_statement_import_concurrency.py`
+
+- Módulo: Importaciones/CTM, dos escrituras concurrentes con misma identidad bancaria producen una sola fila persistida y un conflicto de negocio.
+- Dependencias: prueba marcada `database`; backend PostgreSQL/MySQL, configuración cloud/URI y `CHECK_DATABASE=true`; dos threads y eventos; cuenta bancaria exclusiva por UUID. Primera conexión mantiene una fila insertada sin commit mientras la segunda ejecuta `BankStatementAdapter.persist_document`; ambas sesiones se eliminan y la fixture borra sus datos.
+- Resultado previo: 1 omitido localmente (6.91 s), porque SQLite no tiene el locking read requerido. Tras cambio: 1 omitido por la misma limitación. Grupo con identidades bancarias en SQLite: 7 passed, 2 omitidos (11.43 s). En CI inicial el workflow de motores #46979502548 pasó SQLite, MySQL y PostgreSQL; en sus pasos `CHECK_DATABASE=true` activa este caso para MySQL/PostgreSQL.
+- Clasificación: REFACTOR el único caso: agregó `second_started` y el hilo principal espera esa señal antes de liberar la primera transacción. Quitó la assertion de que la tarea debía demorar al menos 0,5 s, una medición temporal sensible al planificador y no requerida por el contrato. Conserva rechazo del duplicado y conteo persistido ==1.
+- Cálculos: dos entradas con referencia `CONC-2172`, cuenta/fecha e importe 10 son la misma identidad; no se espera sumar ni duplicar el movimiento. Una fila exacta permanece.
+- Capacidad de detección: no se ejecutó mutation test local porque la prueba es omitida con SQLite y el entorno no dispone de PostgreSQL/MySQL. El contrato se verifica en workflow externo al baseline y forma parte de la validación final pendiente en GitHub. La unicidad concurrente también comparte casos relacionados de persistencia que pasaron localmente.
+- Determinismo y calidad: eventos sincronizan el insert inicial y confirman que el segundo worker entró al contexto antes del commit retenido; timeouts de 10 s son límites de bloqueo. La señal ocurre justo antes de la llamada al adaptador y no inspecciona SQL ni afirma que la consulta ya llegó al servidor. UUID y limpieza hacen el caso compatible con xdist. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures comunes, workflows o coverage.
+- Commit de prueba: `aaa93a07` (`test: stabilize concurrent bank import case`).
