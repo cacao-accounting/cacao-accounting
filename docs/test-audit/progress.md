@@ -435,7 +435,7 @@
 | `tests/test_admin_user_errors_i18n.py` | 8 | audited | 8→8; baseline/final 8 passed, relacionados 31 passed. `test: strengthen user error locale contract` `6b17c438`; Black/Ruff/Flake8 OK; nota en #1740.
 | `tests/test_admin_user_roles_integrity.py` | 5 | audited | 5→5; baseline/final 5 passed, relacionados 12 passed; reforzada supervivencia del vínculo tras duplicado rechazado. Commit `b5ca458e`; checks completos OK; comentarios #1682/#2006.
 | `tests/test_advance_allocation_direction.py` | 10 | audited | 8→10; ocho contratos movidos a flujo público y dos brechas añadidas (company y tercero exacto). Baseline 8 passed; final 10 passed; relacionados 14 passed; checks completos OK; mutación de guard de tercero detectada. Commit `319cc592`; comentario #1495.
-| `tests/test_advance_settlement_currency_1569.py` | 2 | pending |
+| `tests/test_advance_settlement_currency_1569.py` | 3 | audited | 2→3; 1 fallback KEEP, mocked forwarding REPLACE, 2 ADD (persisted GL per active book; missing-rate atomic rejection). Baseline 2 passed; final 3 passed; related 15 passed; mutation detected; checks OK; commit `0bf55040`; issues #1569/#2406.
 | `tests/test_analytics_reversal_scope.py` | 3 | pending |
 | `tests/test_analytics_reversed_range.py` | 4 | pending |
 | `tests/test_api_credential_issue_2285.py` | 8 | pending |
@@ -1544,3 +1544,16 @@
 - Mutación: omitir temporalmente la condición de tercero exacto hizo fallar el test por recibir `ValueError` tardío de AP/AR en lugar del `DocumentFlowError` esperado; se restauró `payment.py` inmediatamente, se verificó diff productivo vacío y el archivo volvió a pasar 10/10. Esto confirma discriminación del guard contractual; la segunda barrera AP/AR también rechaza la discrepancia tardía.
 - Linters: Black/Ruff/Flake8 del archivo y Flake8/Ruff/pydocstyle/mypy (262 archivos)/Black (262 archivos) completos pasaron; `git diff --check` OK. Sin cambios de producto o workflow.
 - Commit: `319cc592` (`test: audit public advance allocation contracts`; Refs: 1495). Comentario añadido al issue sin modificar estado/etiquetas.
+
+
+### Revisión individual: `tests/test_advance_settlement_currency_1569.py`
+
+- Módulo: O2C, aplicación de anticipo multimoneda y contabilización del neteo en multi-ledger.
+- Dependencias: app SQLite aislada, factura USD y anticipo NIO con documentos fuente publicados y GL balanceado por libro activo; autorización real de actor en el flujo público; tasa de asignación explícita para el caso exitoso.
+- Resultado previo: 2 passed. Final: 3 passed; junto con asignación direccional y flujo Cloud: 15 passed con xdist de cuatro workers.
+- Clasificación: conservar el cálculo fallback sin GL (10 USD × 36 = 360 NIO); reemplazar la prueba que solo verificaba forwarding a un helper privado por el recorrido público con GL persistido; agregar rechazo sin tasa y ausencia de toda nueva evidencia. Final 3 pruebas.
+- Contratos: USD 100 × 36.5 = NIO 3,650 para la factura; el anticipo NIO 3,650 se netea debitando anticipos y acreditando AR por 3,650 en cada libro activo. Se comprueba igualdad contable por libro, dos líneas por libro y cantidad mínima de dos libros. El rechazo por tasa faltante conserva exactamente PaymentReference, DocumentRelation, AR/AP y GL anteriores.
+- Mutación: sustituir temporalmente el importe NIO de pago por el importe USD asignado hizo fallar el flujo porque producía una diferencia cambiaria sin cuenta configurada; se restauró `payment.py`, se confirmó diff productivo vacío y las tres pruebas volvieron a pasar.
+- Defecto de producto: no se detectó en este archivo; no hubo modificaciones productivas.
+- Linters: Black, Ruff, Flake8 del test; Flake8, Ruff, pydocstyle, mypy y Black completos del producto pasaron; `git diff --check` OK.
+- Commit: `0bf55040` (`test: audit FX advance settlement postings`; Refs: 1569, 2406). Se comentarán los issues; #2406 tenía el seguimiento transferido a certificación y no se alteró su estado ni etiquetas.
