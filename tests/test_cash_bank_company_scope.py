@@ -260,9 +260,18 @@ def test_bank_transaction_list_requires_cash_permission(bank_company_scope_scena
 
 
 def test_bank_transaction_list_accepts_authorized_company_filter(bank_company_scope_scenario):
-    """An authorized explicit company narrows the listing without widening it."""
+    """An explicit filter narrows results when the user can see both companies."""
     app, ids = bank_company_scope_scenario
+    with app.app_context():
+        database.session.add(UserCompanyAccess(user_id=ids["reader_id"], company_code=ids["company_beta"]))
+        database.session.commit()
     client = _authenticated_client(app, ids["reader_id"])
+
+    all_companies = client.get(TRANSACTION_LIST_PATH)
+    assert all_companies.status_code == 200
+    all_body = all_companies.get_data(as_text=True)
+    assert ids["alpha_description"] in all_body
+    assert ids["beta_description"] in all_body
 
     response = client.get(f"{TRANSACTION_LIST_PATH}?company={ids['company_alpha']}")
 
@@ -326,3 +335,8 @@ def test_bank_reconciliation_requires_edit_permission_and_company(bank_company_s
         ).status_code
         == 403
     )
+    with app.app_context():
+        alpha_transaction = database.session.get(BankTransaction, ids["alpha_transaction"])
+        beta_transaction = database.session.get(BankTransaction, ids["beta_transaction"])
+        assert alpha_transaction is not None and alpha_transaction.is_reconciled is False
+        assert beta_transaction is not None and beta_transaction.is_reconciled is True
