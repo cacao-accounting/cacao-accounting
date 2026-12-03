@@ -540,7 +540,7 @@
 | `tests/test_bank_transaction_identity_uniqueness.py` | CTM/Importaciones: unicidad y traducción de conflictos de movimientos | 8 | 6 | 2 | 0 | 0 | 0 | 0 | 8 | audited | Baseline 7 passed, 1 omitido; final relacionado 16 passed, 2 omitidos; mutaciones de unicidad y clasificación de errores detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `3c9c7b42`. |
 | `tests/test_bank_transaction_no_reference_identity.py` (eliminado) | Importaciones/CTM: identidad de movimientos sin referencia | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | audited | Baseline 4 passed; consolidado en los contratos de huella e identidad única; mutación de procedencia detectada por la prueba superviviente; relacionados 21 passed, 1 omitido; commit `1300eb3f`. |
 | `tests/test_bank_transaction_positive_side.py` | CTM: seleccionar el retiro positivo en conciliación | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 13 passed; mutaciones de selección de retiro y valor de formulario detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `ff861fd8`. |
-| `tests/test_base_en_catalog_translation.py` | 2 | pending |
+| `tests/test_base_en_catalog_translation.py` | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; junto con clasificación de reportes 23 passed; mutación española detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `41822973`. |
 | `tests/test_batch_item_ownership_1754.py` | 2 | pending |
 | `tests/test_book_detail_missing.py` | 2 | pending |
 | `tests/test_book_edit_mapping_guard_1775.py` | 1 | pending |
@@ -2802,3 +2802,14 @@
 - Capacidad de detección: cambiar `_bank_amount` para devolver el depósito hizo fallar la asignación (0 contra 125). Cambiar el valor del formulario para usar `transaction.deposit` hizo fallar la lectura del control por quedar en cero. Ambas mutaciones se restauraron y `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: IDs UUID, estado restaurado por prueba y sin dependencia de orden; no hay `sleep`. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, workflows o coverage.
 - Commit: `ff861fd8` (`test: verify positive withdrawal matching`).
+
+
+### Revisión individual: `tests/test_base_en_catalog_translation.py`
+
+- Módulo: datos base de R2R e internacionalización; nombres del catálogo contable inglés importados directamente a `Accounts.name`.
+- Dependencias/componentes: CSV `base_en.csv` y `base_es.csv`; lector local del test. El contrato de presentación se corroboró con `cargar_catalogos` y `setup.service`: el nombre se persiste como dato de cuenta y no pasa por gettext. Issue #1964 y commits `cd32e570`/`19cb3bfc` documentan la equivalencia de estructura y la traducción del catálogo.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_base_en_catalog_translation.py -q` — 2 passed en 8.16 s. Resultado posterior: mismo comando — 2 passed en 7.23 s. Relacionados (`tests/test_r2r_income_statement_cost_classification.py`): 23 passed en 9.43 s.
+- Clasificación: KEEP `test_base_en_no_reutiliza_nombres_en_espanol`: compara contra el nombre español, permite solo los términos idénticos aprobados y detecta palabras y acentos españoles. REFACTOR `test_base_en_conserva_la_estructura_de_base_es`: conserva igualdad de códigos y de jerarquía/rubro/tipo/clasificación en cada cuenta; elimina únicamente `len(ingles) == 217`, cifra de implementación sin contrato que duplicaba la comparación y bloqueaba cambios simultáneos válidos en ambos catálogos. No hay cálculos financieros.
+- Capacidad de detección: se cambió temporalmente `Bad Debt Provision` a `Estimación`; la prueba de nombres falló mostrando la cuenta `11.02.001.004`. El catálogo se restauró de inmediato y `git diff --exit-code -- cacao_accounting/contabilidad/ctas/catalogos/base_en.csv` confirmó restauración.
+- Aislamiento/calidad: solo se leen recursos versionados, sin estado compartido ni dependencia de orden; la ejecución xdist pasó. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan. No se modificó código productivo, fixtures, workflows ni política de coverage. El detector es una lista explícita de marcadores españoles, no un clasificador general de idioma; la comparación exacta con el catálogo español y el escaneo de acentos complementan esa limitación.
+- Commit: `41822973` (`test: flexibiliza estructura del catálogo inglés`).
