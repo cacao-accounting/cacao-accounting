@@ -592,7 +592,7 @@
 | `tests/test_cash_transfer_form.py` | CTM: formularios de transferencia y notas bancarias | 9 | 5 | 4 | 0 | 0 | 0 | 0 | 9 | audited | 9 passed antes/después; grupo de transferencias/notas y conciliación relacionada: 33 passed. Los rechazos ahora comparan pagos, referencias, relaciones documentales y asientos GL. Mutación quitando rollback dejó un PaymentEntry huérfano y el test falló; rollback restaurado. Cálculo de referencia: 100 NIO a tasa 1 mantiene 100 NIO. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit OK; Pylint no instalado. Sin cambios productivos. Commit `01997442`. |
 | `tests/test_cash_transfer_list_currency.py` | CTM: lista de transferencias en monedas y precisión respectivas | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | 2 passed antes/después; cinco archivos relacionados: 18 passed. Se extraen celdas visibles y se verifica la fila propia, evitando búsquedas amplias sobre todo el HTML. Cálculos independientes: 100 USD × 36.5 = 3,650 NIO; USD 100.5000 se muestra 100.50, moneda destino escala 0 con 12,345. Mutación que usó moneda origen para la pierna destino detectada. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit OK; Pylint no instalado. Sin cambios productivos. Commit `430f1c8c`. |
 | `tests/test_cash_validation_cluster.py` | CTM: periodicidades de pronóstico semanal/mensual | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 10 | audited | Baseline 10 passed; final tras restaurar mutación 10 passed. 3 formatos inválidos rechazados, 2 válidos cubren el año en 53 semanas/12 meses contiguos, endpoint rechaza sin crear y acepta ambos modos. Mutación que rechazó `weekly` y `monthly` falló en ambos casos válidos. Cálculo independiente de límites FY2026. Sin cambios al archivo ni producto; Pylint no instalado. Registro en commit docs. |
-| `tests/test_catalog_inactive_creation.py` | 6 | pending |
+| `tests/test_catalog_inactive_creation.py` | Administración: estado activo de catálogos al crear | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | audited | Baseline 6 passed; final tras restaurar mutación 6 passed. Cada uno de Tax, TaxTemplate y PriceList se verifica con checkbox ausente y presente; el estado guardado es respectivamente False/True. Mutación de valor predeterminado en Taxes fue detectada. Sin cambios al archivo o producto; no se creó commit de prueba. |
 | `tests/test_catalog_loading_transaction.py` | 3 | pending |
 | `tests/test_catalog_onboarding_without_entities.py` | 3 | pending |
 | `tests/test_check_template_account_scope_1342.py` | 2 | pending |
@@ -3041,3 +3041,16 @@
 - Capacidad de detección: inversión temporal del predicado para rechazar weekly/monthly hizo fallar los dos casos válidos por `ValueError`; servicio restaurado y archivo vuelve a pasar.
 - Determinismo/calidad: fechas de FY fijas, versión con UUID, fixture autouse repone la DB. No depende de orden ni del número de workers. Archivo sin cambios y sin reducción de cobertura; sin cambios productivos, fixtures globales, workflows ni exclusiones.
 - Commit: sin commit de pruebas porque no hizo falta modificar el archivo; queda registrado en el commit de progreso asociado.
+
+
+### Revisión individual: `tests/test_catalog_inactive_creation.py`
+
+- Módulo: administración de catálogos: impuestos, plantillas fiscales y listas de precios.
+- Dependencias/componentes: endpoints de creación reales, módulos y usuario admin del fixture, filas SQLAlchemy persistidas; fixture habilita el módulo admin para estos flujos.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_catalog_inactive_creation.py -q` — 6 passed en 9.16 s. Final tras restaurar mutación: 6 passed en 12.46 s.
+- Clasificación: KEEP los seis escenarios. Cada modelo tiene caso separado de checkbox marcado/desmarcado; el estado se valida en la fila guardada tras el redirect.
+- Contratos: sin `is_active` el registro creado queda inactivo; checkbox `on` persiste activo en Tax, TaxTemplate y PriceList.
+- Cálculos: no aplica; los valores de tasa/moneda son datos mínimos válidos, no cálculos sometidos a prueba.
+- Capacidad de detección: se fijó temporalmente `Tax.is_active=True` al crear. El caso sin checkbox recibió True y falló su assertion; el código productivo fue restaurado y el archivo volvió a pasar.
+- Determinismo/calidad: UUID para nombres, el fixture autouse restaura el estado de base por prueba y cleanup se limita al prefijo QA3. Archivo sin cambios ni reducción de coverage; sin modificaciones a producto o workflows. Pylint no está instalado en el entorno.
+- Commit: sin commit de pruebas, pues no se requirió modificar el archivo; registro en commit de progreso.
