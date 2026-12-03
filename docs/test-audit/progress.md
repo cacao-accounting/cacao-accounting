@@ -431,7 +431,7 @@
 | `tests/test_admin_role_permission_concurrency.py` | 1 | audited | 1 KEEP; baseline/post 1 passed; repeat xdist n=2 1 passed; related 8 passed; lint OK; no changes.
 | `tests/test_admin_tax_enums_translation.py` | 4 | audited | 4 REFACTOR; baseline/post 4 passed; relacionados 21 passed; Black/Ruff/Flake8 OK; commit `0d42299e`.
 | `tests/test_admin_tax_rule_form.py` | 40 | audited | 42→40; defecto real de cuenta fiscal multiempresa corregido. `test: audit fiscal rule posting contracts` `f22c6e51`; fix de producto `f5e49e4e`. Suite completa posterior: 5,658 passed, 61 skipped. Linters y 116 pruebas fiscales relacionadas pasan; ver `production-code-changes.md`.
-| `tests/test_admin_tax_type_validation.py` | 10 | pending |
+| `tests/test_admin_tax_type_validation.py` | 9 | audited | 10→9; baseline 10 passed, final 9 passed, relacionados 21 passed. `test: audit tax type validation contracts` `ed7693ef`; Black/Ruff/Flake8/pydocstyle/mypy OK; comentarios en #1685 y #2387.
 | `tests/test_admin_user_errors_i18n.py` | 8 | pending |
 | `tests/test_admin_user_roles_integrity.py` | 5 | pending |
 | `tests/test_advance_allocation_direction.py` | 8 | pending |
@@ -1494,3 +1494,15 @@
 - Corrección excepcional mínima de producto: `posting_service._create_gl_entry` ahora comprueba que la cuenta del asiento pertenece a la compañía del contexto, antes de crear la fila. Detalle reproducible en `production-code-changes.md`.
 - Linters y checks: Black, Ruff, Flake8, pydocstyle y mypy completos; complexipy del archivo productivo dentro del máximo 20; `git diff --check` pasó. Sin workflows modificados. Mutación real previa a la corrección: el test de regresión falla contra el código anterior.
 - Commits: `f5e49e4e` (`fix: validate company scope for GL accounts`; Refs: 2018) y `f22c6e51` (`test: audit fiscal rule posting contracts`; Refs: 2018). Registro de auditoría pendiente de commit.
+
+
+### Revisión individual: `tests/test_admin_tax_type_validation.py`
+
+- Módulo: configuración fiscal; tipos de impuesto permitidos, entrada HTTP de tasas y aplicación por plantilla.
+- Dependencias: app SQLite por worker, cliente admin autenticado, fixture que habilita/restaura módulo admin; nombres únicos. Filas temporales se eliminan en `finally` o rollback.
+- Resultado previo: 10 passed. Final: 9 passed; selección de cálculo fiscal, posting e integración de plantillas: 21 passed.
+- Clasificación por casos: KEEP 3 (persistencia de `percentage`/`fixed` y rechazo del modelo); REFACTOR 4 (rechazo HTTP de tipo manipulado ya no repite el POST; las tres tasas inválidas prueban recuperación de sesión y limpieza aun al fallar); REPLACE 3 casos del adaptador privado por 2 recorridos públicos de plantilla (impuesto fijo y tipo heredado corrupto). Un POST repetido y no una prueba completa fue eliminado.
+- Assertions y cálculos: tasa inválida produce feedback HTTP, no deja Tax y permite una alta válida. Tipos válidos persisten su valor exacto. Regla independiente para el fijo: importe fijo 25.00 añadido a subtotal neto 100.00 = 125.00. Una tax_type legado no soportado hace fallar `calculate_document_total_with_taxes` en lugar de convertirse silenciosamente a porcentaje.
+- Mutación/defecto de producto: no se detectó defecto de producto. El caso corrupto fuerza de forma controlada un dato inválido mediante `UPDATE` para validar la frontera pública; rollback asegura aislamiento. No se hicieron cambios al código productivo.
+- Linters: Black, Ruff, Flake8 del archivo y los cinco checks CI completos del producto (Flake8, Ruff, pydocstyle, mypy en 262 archivos y Black en 262 archivos) pasaron; `git diff --check` pasó. Sin cambios a workflows.
+- Commit: `ed7693ef` (`test: audit tax type validation contracts`; Refs: 1685, 2387). Comentarios de auditoría publicados en ambos issues; sin cambios de estado ni etiquetas.
