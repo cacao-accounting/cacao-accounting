@@ -467,7 +467,7 @@
 | `tests/test_arap_open_item_identity.py` | 13 | audited | 13→12; conserva identidad elegida, fallback ledger por línea y rechazos sin mutar hermanos; elimina helper test redundante; mutation de filtro detectada; checks OK; commit `d36283d4` (`Refs: 1147`). |
 | `tests/test_arap_open_items_document_no.py` | 3 | audited | 3→5: REPLACE helper privado por borrador real de diario (acepta ID/número y rechaza inexistente sin fila); conserva DTO y número nulo; mutación detectada; checks OK; commit `64ed911f` (`Refs: 1146`). |
 | `tests/test_arap_reconciliation_enabled_validation.py` | 6 | audited | 6→6 REFACTOR a app por test: rechazos no persisten política parcial y `false` se verifica en respuesta y DB; mutation de coerción detectada; checks OK; commit `481edbdf` (`Refs: 2070`). |
-| `tests/test_arap_synthetic_opening_books.py` | 14 | pending |
+| `tests/test_arap_synthetic_opening_books.py` | 14 | audited | 14→14; conserva GL/tasa del libro/tasa del documento y espejos AR/AP; fortalece ausencia de filas tras tres rechazos; cálculo independiente y mutation detectados; checks OK; commit `054f655a` (`Refs: 2118`). |
 | `tests/test_article_account_company_filter.py` | 2 | pending |
 | `tests/test_attachment_service.py` | 34 | pending |
 | `tests/test_attachment_storage_cleanup.py` | 5 | pending |
@@ -1955,3 +1955,13 @@
 - Validación de efectos: la política inválida aparece temporalmente en la sesión de test antes de cerrar la unidad de trabajo, pero desaparece al eliminar la sesión y consultar de nuevo; no hay evidencia de escritura comprometida, por lo que no se modificó el producto. Cada caso corre en app propia y evita persistencia compartida.
 - Mutation testing: sustituir `isinstance(enabled, bool)` por igualdad con `(True, False)` permitió que JSON `1` pasara con HTTP 200; el caso parametrizado lo detectó (esperaba 400). Código productivo restaurado; diff productivo vacío.
 - Sin cálculos monetarios. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto, workflow o coverage. Commit `481edbdf` (`test: isolate ARAP policy validation`; `Refs: 2070`).
+
+### Revisión individual: `tests/test_arap_synthetic_opening_books.py`
+
+- Módulo: aperturas sintéticas del subledger AR/AP y valuación en libros NIO/USD.
+- Dependencias: aplicación SQLite creada y destruida por prueba, documentos AR/AP, GL, libros y tasas reales; no usa mocks. Los resolvers internos disparan escritura real de ledger/open-item books y las assertions inspeccionan esos resultados persistidos.
+- Resultado previo: 14 passed en 11.96 s. Resultado final: 14 passed en 13.97 s; junto con FX histórico y guardas de tasa: 23 passed en 17.40 s. Ejecución aislada xdist por caso, sin contaminación de worker.
+- Clasificación: KEEP los 14 escenarios: apertura AR invoice y pago con GL por libro; NIO sin GL y tasa vigente hacia USD; rechazo sin tasa; USD sin GL con tasa histórica del documento/pago; sus rechazos por falta de tasa; los mismos orígenes/rechazos para AP invoice y pago. REFACTOR tres rechazos para comprobar ausencia de filas de ledger y valuaciones después de rollback; no se cambió la cantidad de casos. La fixture genera 22 nombres locales por mantener un escenario aislado completo AR/AP y multilibro; se documentó el disable acotado de Pylint para esa sola función.
+- Recálculo independiente: las líneas GL de apertura aportan 100 NIO y 28 USD para factura AR y AP; pagos con GL producen −80 NIO y −20 USD. Para 200 NIO con tasa NIO→USD 0.0357, USD book=200×0.0357=7.14. Para documentos/pagos USD por 200 a 35 NIO/USD, NIO book=200×35=7,000 y USD book=200; los pagos se firman negativos (−7,000/−200). En AP la factura conserva el signo positivo del saldo por pagar y el pago es negativo. Sin tasa válida hacia un libro se bloquea la apertura; tras rollback no debe quedar evidencia de AR/AP ni por libro. No hay redondeo ambiguo más allá de 4 decimales en la valoración persistida.
+- Mutation testing: omití temporalmente la creación de valoraciones por libro en aperturas sintéticas; `test_la_apertura_sintetica_valora_todos_los_libros` falló porque faltó el libro esperado. Restauré el código inmediatamente y comprobé que el diff productivo está vacío.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto/workflow/cobertura. Commit `054f655a` (`test: assert synthetic ARAP rollback state`; `Refs: 2118`).
