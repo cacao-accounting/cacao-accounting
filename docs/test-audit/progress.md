@@ -30,6 +30,7 @@
 | `tests/test_accounting_catalog_missing_404.py` | API/UI: 404 de catálogos inexistentes | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 11 | audited | 11 passed en selección y validación conjunta; parametriza 8 GET de detalle/edición y 3 POST de borrado; black/ruff/flake8 OK; sin cambios. |
 | `tests/test_accounting_company_guard.py` | RBAC: aislamiento de cierres, recurrentes y revaluación | 7 | 5 | 1 | 0 | 1 | 0 | 0 | 6 | audited | Baseline 7 passed; final 6 passed; black/ruff/flake8 OK; mutación que exigía `autorizar` detectada; commit `143f5386`. |
 | `tests/test_accounting_engine_dedicated.py` | R2R: settlement, snapshots y posteo del motor | 13 | 9 | 4 | 0 | 0 | 0 | 0 | 13 | audited | Baseline 13 passed; final 13 passed; black/ruff/flake8 OK. Expectativas FX ahora declaran la tasa de origen; fingerprint independiente y GL valida cuenta/debe/haber por libro; commit `63d04edf`. |
+| `tests/test_accounting_master_form_validation.py` | R2R: formularios de unidades y proyectos | 16 | 12 | 0 | 0 | 4 | 0 | 0 | 12 | audited | Baseline 16 passed; archivo + `test_unit_project_company_immutable.py`: 14 passed; black/ruff/flake8 OK. Removidos cuatro casos parametrizados que probaban directamente un helper privado; altas/ediciones reales ya verifican errores específicos y ausencia/preservación de persistencia. Sin cálculos monetarios. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -278,12 +279,21 @@
 - Linters: black (127), ruff, flake8 y diff-check pasan.
 - Commit: `63d04edf` (`test: audit accounting engine result contracts`).
 
+### Revisión individual: `tests/test_accounting_master_form_validation.py`
+
+- Módulo: R2R/catálogos contables; formularios de alta y edición de unidades de negocio y proyectos.
+- Dependencias: rutas Flask autenticadas, SQLite de pruebas y registros con códigos UUID; `accounting_catalog_cleanup` elimina filas propias y `padres_otra_compania` prepara padres extranjeros para aislamiento de jerarquías.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_master_form_validation.py` — 16 passed en 9.90 s. Resultado posterior: archivo individual, 12 passed en 9.32 s; junto con `tests/test_unit_project_company_immutable.py`, 14 passed en 10.88 s.
+- KEEP (12): POST de unidad con campos requeridos ausentes no crea fila; alta válida persiste nombre y compañía; altas/ediciones rechazan padres inexistentes y ajenos con error de dominio y sin perder el padre válido; proyectos rechazan padre inválido y presupuesto no numérico; presupuesto válido persiste `123.45` como `Decimal` en NIO. La parametrización de edición de proyecto conserva dos situaciones distintas: referencia inexistente y padre de otra compañía.
+- REMOVE (4): los dos casos parametrizados de `check_hierarchy_cycle` llamaban directamente al helper para unidad/proyecto y padre inexistente/ajeno. Las mismas cuatro combinaciones están cubiertas en operaciones HTTP reales de alta/edición, comprobando mensajes específicos, ausencia de nuevas filas o conservación de la relación existente; el helper privado no define el contrato observable.
+- Recalculo independiente: no hay fórmula contable/fiscal. El único importe es presupuesto de `123.45`, un valor introducido literalmente y recuperado como Decimal; su moneda de compañía predeterminada es NIO. Se compara igualdad exacta, sin tolerancia ni cálculo circular.
+- Aislamiento y validación: UUID para códigos de catálogo, fixture de limpieza acotada; cuatro workers ejecutaron los 12 casos y los 14 casos relacionados sin contaminación. Black (127), ruff, flake8 y `git diff --check` pasan. Sin cambios productivos.
+- Commit: `338810d9` (`test: simplify master form validation contracts`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_account_type_choices_contract.py` | 1 | pending |
-| `tests/test_accounting_master_form_validation.py` | 16 | pending |
 | `tests/test_accounting_period_closed_edit.py` | 3 | pending |
 | `tests/test_accounting_period_disabled_close.py` | 5 | pending |
 | `tests/test_accounting_period_fiscal_year_contract.py` | 4 | pending |
