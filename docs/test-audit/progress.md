@@ -611,7 +611,7 @@
 | `tests/test_config_key_uniqueness.py` | Configuración: unicidad e idempotencia de claves | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; grupo relacionado de unicidad/setup 11 passed. Conservados constraint real, actualización por clave y escritor de setup. Mutación que quitó unique fue detectada. Sin cambios de código; registro en commit `f8f13f5b`. |
 | `tests/test_config_test_flags.py` | Configuración: flags del entorno de pruebas | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; junto a parser booleano 15 passed. Ambos subprocessos aíslan import-time config y prueban activación/desactivación de DEBUG/auto-reload. Mutación de typo DEGUG detectada. Sin cambios de archivo/producto; registro en commit `d1e0a7a1`. |
 | `tests/test_config_value_get_or_create_1697.py` | Configuración/email: creación atómica de sal SMTP | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed. Conservados valor existente, relectura del ganador y carrera real con dos threads/sesiones. Mutación sin ON CONFLICT produjo IntegrityError y fue detectada. Código sin cambios; commit `32f128a5`. |
-| `tests/test_contabilidad_facade_compat.py` | R2R: facade pública de compatibilidad Python | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed. Conserva import nombrado y wildcard de símbolo público histórico. Mutación que quitó `log_submit` de `__all__` detectada. Sin cambios de producto/test; registro en commit docs. |
+| `tests/test_contabilidad_facade_compat.py` | R2R: facade pública de compatibilidad Python | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed. Conserva import nombrado y wildcard de símbolo público histórico. Mutación que quitó `log_submit` de `__all__` detectada. Sin cambios de producto/test; registro en commit `4ae82f6a`. |
 | `tests/test_contable_default_dates_1390.py` | 8 | pending |
 | `tests/test_container_entrypoint_contract.py` | 5 | pending |
 | `tests/test_cost_center_default_invariant_2323.py` | 9 | pending |
@@ -3287,4 +3287,4 @@
 - Cálculos contables: no aplica.
 - Capacidad de detección: se quitó temporalmente `log_submit` de `__all__`; el wildcard falló con `KeyError: 'log_submit'`. `contabilidad/__init__.py` restaurado y `git diff --exit-code -- cacao_accounting/contabilidad/__init__.py` pasó.
 - Determinismo/calidad: no hay estado externo; `pytest -n auto` final pasó. Archivo sin cambios, por lo que no se requirieron linters nuevos. Sin cambios de producto o workflow.
-- Commit: registro pendiente.
+- Commit: `4ae82f6a` (`docs: registra auditoría de facade contable`).
