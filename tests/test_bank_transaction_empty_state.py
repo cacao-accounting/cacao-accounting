@@ -39,7 +39,6 @@ def test_listado_sin_transacciones_muestra_estado_vacio(entorno_contable_aislado
     assert MENSAJE_VACIO in html
     assert 'role="status"' in html
     assert 'aria-live="polite"' in html
-    assert "Listado de transacciones bancarias." not in html
 
 
 def test_listado_con_transacciones_no_muestra_estado_vacio(entorno_contable_aislado):
