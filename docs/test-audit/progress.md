@@ -458,7 +458,7 @@
 | `tests/test_ar_ap_application_concurrency.py` | 13 | audited |
 | `tests/test_arap_aging_signed_credits_1585.py` | 18 | audited |
 | `tests/test_arap_allocation_idempotency.py` | 5 | audited |
-| `tests/test_arap_allocation_persisted_fingerprint.py` | 10 | pending |
+| `tests/test_arap_allocation_persisted_fingerprint.py` | 10 | audited |
 | `tests/test_arap_credit_balance_and_subledger.py` | 9 | pending |
 | `tests/test_arap_exchange_rate_guard.py` | 2 | pending |
 | `tests/test_arap_gl_orphan_rows_1837.py` | 3 | pending |
@@ -1854,3 +1854,16 @@
 - Mutaciones: eliminar el guard de clave repetida hizo fallar su prueba (no se lanzó el error de dominio). Omitir validación de contenido hizo fallar las pruebas de huella faltante e importe distinto; el replay idéntico siguió siendo un replay. Omitir `replayed_lines.append` hizo fallar el test de replay (el adaptador ya no recibiría la línea necesaria para devolver el resultado idempotente). Código productivo restaurado tras cada experimento y diff productivo vacío.
 - Aislamiento/calidad: fixture por prueba, una app/contexto aislados y sin datos compartidos; la planificación solo lee el resolver y el rechazo conserva su saldo. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin producto, workflow, coverage o exclusiones modificadas.
 - Referencias históricas: #1144 documenta rechazo de claves repetidas en lote; #1836 documenta comparación de contenido persistido. Commit de prueba separado: `fffb2410` (`test: verify allocation idempotency results`; Refs: 1144, 1836). El commit de progreso se registrará después.
+
+| `tests/test_arap_allocation_persisted_fingerprint.py` | 10 | audited | 10→10; comparar carga de nueva sesión con la huella realmente persistida, renombrar aislamiento de compañía a pago y eliminar assertion redundante; lint OK; commit `bcfa8fc6` (`test: verify persisted allocation fingerprints`; Refs: 1836).
+
+### Revisión individual: `tests/test_arap_allocation_persisted_fingerprint.py`
+
+- Módulo: persistencia y relectura de idempotencia de asignaciones AR/AP; la misma suite se ejecuta en configuración de modo desktop y cloud, usando SQLite en ambos casos.
+- Dependencias: app aislada por caso, `create_all`, empresa/moneda/proveedor/pago y `PaymentReference` reales, commit y consulta de huella tras la persistencia. Luego se retira la sesión scoped antes de recargar y planear. No valida PostgreSQL ni asume cobertura del backend Cloud real.
+- Resultado previo/final: `.venv/bin/pytest -n auto tests/test_arap_allocation_persisted_fingerprint.py` — 10 passed al inicio y 10 passed final (22.82 s). En conjunto con planificador/idempotencia en memoria: 15 passed (24.34 s).
+- Clasificación individual: KEEP `test_la_huella_se_carga_en_otra_sesion` y REFACTOR su expectativa para comparar el loader con la huella leída del registro persistido, sin recalcular lo esperado llamando al mismo helper; KEEP replay idéntico sin nueva línea; KEEP conflicto por reutilizar importe diferente; KEEP fila sin huella falla cerrado (renombrada para no insinuar compatibilidad con un esquema histórico); KEEP aislamiento por identificador de pago (renombrada porque no configuraba ni probaba otra compañía). Quité una segunda assertion que se deducía de comprobar el mapping vacío. Los cinco escenarios permanecen en dos configuraciones, 10→10.
+- Cálculos/contratos: referencia persistida y reintento idéntico conservan documento `INV`, divisa NIO, importe documental/fuente 80 y tasa 1; efectivo fuente 100 deja 20 disponible y no crea un segundo movimiento de planificación. Con la misma clave y monto solicitado 100 frente al monto persistido 80 se requiere conflicto, no replay vacío ni aceptación del contenido distinto. Una clave sin huella no demuestra identidad y se rechaza. Otro `payment_id` no debe leer la referencia de este pago.
+- Mutaciones: quitar el filtro `PaymentReference.payment_id == payment_id` hizo fallar los dos parámetros del test de aislamiento. Forzar temporalmente la huella a una constante hizo fallar ambos parámetros del conflicto por importe (80 persistido frente a 100 solicitado). Producto restaurado después de cada experimento y diff productivo vacío.
+- Aislamiento/calidad: bases in-memory y app por fixture parametrizado; UUID por datos, sin recursos compartidos ni orden requerido. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambio en producto, workflow, coverage o exclusiones.
+- Issue histórico #1836 actualizado con los resultados de esta ruta persistida. Commit de prueba: `bcfa8fc6` (`test: verify persisted allocation fingerprints`; Refs: 1836). El commit de progreso se registrará después.
