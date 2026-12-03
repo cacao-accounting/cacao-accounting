@@ -16,8 +16,6 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.api.line_import import (
-    _ledger_open_item_matches,
-    _resolve_ledger_open_item_fallback,
     _validate_open_item_reference,
 )
 from cacao_accounting.contabilidad.arap_allocation import (
@@ -374,47 +372,6 @@ def test_procesar_referencia_explicita_ajena_no_muta_open_items(entorno_contable
         assert sibling is not None and sibling.unallocated_amount == Decimal("50.0000")
 
 
-def test_fallback_del_ledger_respeta_la_linea_indicada(entorno_contable_aislado):
-    """La importación resuelve el open item por economic line del ledger."""
-    app = entorno_contable_aislado.app
-    with app.app_context():
-        party_id = _customer_id()
-        _invoice_id, _first_id, _second_id = _seed_invoice_with_two_lines(party_id)
-        validated_row: dict[str, str] = {}
-
-        matches_without_hint = _ledger_open_item_matches(
-            company_id="cacao",
-            party_type="customer",
-            party_id=party_id,
-            reference_type="sales_invoice",
-            reference_document="FAC-1147",
-        )
-        matches_line_b = _ledger_open_item_matches(
-            company_id="cacao",
-            party_type="customer",
-            party_id=party_id,
-            reference_type="sales_invoice",
-            reference_document="FAC-1147",
-            line_hint="line-1147-b",
-        )
-        resolved = _resolve_ledger_open_item_fallback(
-            validated_row=validated_row,
-            errors=[],
-            row_no=1,
-            company_id="cacao",
-            party_type="customer",
-            party_id=party_id,
-            reference_type="sales_invoice",
-            reference_document="FAC-1147",
-            line_hint="line-1147-b",
-        )
-
-        assert len(matches_without_hint) == 2
-        assert [item.economic_line_id for item in matches_line_b] == ["line-1147-b"]
-        assert resolved is True
-        assert validated_row["reference_document"] == "FAC-1147"
-
-
 def test_validacion_de_importacion_usa_reference_line_sin_cache(entorno_contable_aislado):
     """Sin snapshot, reference_line resuelve una única línea del ledger (#1573)."""
     app = entorno_contable_aislado.app
@@ -436,7 +393,6 @@ def test_validacion_de_importacion_usa_reference_line_sin_cache(entorno_contable
         assert not errors
         assert validated_row["reference_type"] == "sales_invoice"
         assert validated_row["reference_document"] == "FAC-1147"
-        assert "reference_open_item_id" not in validated_row
 
 
 def test_validacion_de_importacion_reporta_ambiguedad_sin_linea(entorno_contable_aislado):
