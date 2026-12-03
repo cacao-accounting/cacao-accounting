@@ -109,11 +109,18 @@ def test_schema_rejects_duplicate_user_role_pairs(roles_integrity_scenario):
 
     with app.app_context():
         database.session.add(RolesUser(user_id=ids["target"], role_id=role_id, active=True))
-        database.session.flush()
+        database.session.commit()
         database.session.add(RolesUser(user_id=ids["target"], role_id=role_id, active=False))
         with pytest.raises(IntegrityError):
             database.session.flush()
         database.session.rollback()
+        persisted = (
+            database.session.execute(database.select(RolesUser).filter_by(user_id=ids["target"], role_id=role_id))
+            .scalars()
+            .all()
+        )
+        assert len(persisted) == 1
+        assert persisted[0].active is True
 
 
 def test_replace_roles_revokes_in_place_without_deleting(roles_integrity_scenario):
