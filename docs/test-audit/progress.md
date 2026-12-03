@@ -530,7 +530,7 @@
 | `tests/test_bank_statement_batch_dedup_1507.py` | Importaciones/CTM: duplicado con referencia y escala Decimal equivalente | 2 | 0 | 1 | 0 | 1 | 0 | 0 | 1 | audited | Baseline 2 passed; final 1 passed; relacionados 9 passed, 1 omitido; mutación de aceptación de duplicados detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `c080101a`. |
 | `tests/test_bank_statement_error_i18n.py` | Importaciones/CTM: traducción de errores visibles de extracto | 12 | 11 | 1 | 0 | 0 | 0 | 0 | 12 | audited | Baseline 12 passed; final 12 passed; relacionados 52 passed; mutación de traducción del detalle detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `eda124c3`. |
 | `tests/test_bank_statement_import_concurrency.py` | Importaciones/CTM: duplicado concurrente de movimiento bancario | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final local 1 omitido por SQLite; relacionado 7 passed, 2 omitidos; sincronización confirma segundo worker iniciado y verifica rechazo/una fila; CI base run `46979502548` pasó engines SQLite/MySQL/PostgreSQL; mutación local no disponible; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `aaa93a07`. |
-| `tests/test_bank_statement_import_legacy_redirect.py` | 3 | pending |
+| `tests/test_bank_statement_import_legacy_redirect.py` | CTM/Importaciones: tablero y asistente compartido de importación | 3 | 0 | 1 | 0 | 2 | 0 | 0 | 1 | audited | Baseline 3 passed; final/grupo 16 passed; mutaciones de enlace y opción del asistente detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `638feebc`. |
 | `tests/test_bank_statement_inactive_account_1538.py` | 2 | pending |
 | `tests/test_bank_statement_negative_amounts_1505.py` | 4 | pending |
 | `tests/test_bank_statement_no_ref_dedup_1510.py` | 1 | pending |
@@ -2680,3 +2680,15 @@
 - Capacidad de detección: no se ejecutó mutation test local porque la prueba es omitida con SQLite y el entorno no dispone de PostgreSQL/MySQL. El contrato se verifica en workflow externo al baseline y forma parte de la validación final pendiente en GitHub. La unicidad concurrente también comparte casos relacionados de persistencia que pasaron localmente.
 - Determinismo y calidad: eventos sincronizan el insert inicial y confirman que el segundo worker entró al contexto antes del commit retenido; timeouts de 10 s son límites de bloqueo. La señal ocurre justo antes de la llamada al adaptador y no inspecciona SQL ni afirma que la consulta ya llegó al servidor. UUID y limpieza hacen el caso compatible con xdist. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures comunes, workflows o coverage.
 - Commit de prueba: `aaa93a07` (`test: stabilize concurrent bank import case`).
+
+
+### Revisión individual: `tests/test_bank_statement_import_legacy_redirect.py`
+
+- Módulo: CTM/Importaciones, entrada desde el dashboard de bancos al asistente común que permite seleccionar extractos bancarios.
+- Dependencias: `authenticated_client("admin")`, GET reales a `/cash_management/bancos` y `/imports/new`, respuesta HTML y opción de tipo de registro; sin mocks ni cálculos.
+- Resultado previo: 3 passed (8.20 s). Resultado final: grupo con CSRF y validación de tipo no soportado del asistente: 16 passed (11.54 s).
+- Clasificación: REFACTOR el caso de dashboard: comprueba un `href="/imports/new"` renderizado y que la pantalla compartida ofrezca `<option value="bank_statement">`. REMOVE la prueba que exigía que la ruta antigua retornara 404 y la que inspeccionaba ausencia de una plantilla en el filesystem; esas son decisiones de implementación/remoción de estructuras internas y no añaden un contrato funcional de importación.
+- Cálculos: no aplica.
+- Capacidad de detección: cambiar el enlace del dashboard a inicio falló la comprobación del destino; quitar `bank_statement` del selector falló el recorrido al asistente. Mutaciones restauradas y `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: respuestas fixtureadas por la app aislada habitual, contenido de registro estable, sin escritura de datos. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
+- Commit de prueba: `638feebc` (`test: verify shared bank import assistant`).
