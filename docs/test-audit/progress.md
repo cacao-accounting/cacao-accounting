@@ -535,7 +535,7 @@
 | `tests/test_bank_statement_negative_amounts_1505.py` | Importaciones/CTM: rechazo atómico de montos bancarios negativos | 4 | 2 | 1 | 0 | 0 | 1 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; archivos relacionados 53 passed, 1 omitido; mutación de la validación negativa detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `e006e891`. |
 | `tests/test_bank_statement_no_ref_dedup_1510.py` (eliminado) | Importaciones/CTM: permitir movimientos iguales sin referencia | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | audited | Baseline 1 passed; equivalente más fuerte en `test_bank_transaction_no_reference_identity.py`; relacionados tras eliminación 9 passed; mutación que quitó la huella detectada por el contrato superviviente; commit `c9f6704f`. |
 | `tests/test_bank_statement_precision_validation.py` | Importaciones/CTM: escala y rango monetario portable | 9 | 6 | 3 | 0 | 0 | 0 | 0 | 9 | audited | Baseline 9 passed; final 9 passed; relacionados 49 passed; mutaciones de límite inclusivo y máximo excedido detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `f775f3b8`. |
-| `tests/test_bank_transaction_cancellation_state.py` | 4 | pending |
+| `tests/test_bank_transaction_cancellation_state.py` | CTM/R2R: cancelar pagos y recalcular conciliación bancaria | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; cancelación relacionada 5 passed; mutación de partidas no canceladas detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `231be1e5`. |
 | `tests/test_bank_transaction_empty_state.py` | 2 | pending |
 | `tests/test_bank_transaction_identity_uniqueness.py` | 8 | pending |
 | `tests/test_bank_transaction_no_reference_identity.py` | 4 | pending |
@@ -2741,3 +2741,15 @@
 - Capacidad de detección: cambiar el límite inclusivo `>` por `>=` hizo fallar los dos casos que deben aceptar el máximo exacto. Eliminar la guarda hizo fallar los dos casos superiores por ausencia del error de validación. Ambas mutaciones se restauraron y `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: bases aisladas en pruebas unitarias y sufijos únicos en prueba configurada; no depende de orden ni comparte archivos SQLite. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
 - Commit: `f775f3b8` (`test: sharpen bank amount range assertions`).
+
+
+### Revisión individual: `tests/test_bank_transaction_cancellation_state.py`
+
+- Módulo: CTM/R2R, cancelar un pago y recalcular la conciliación de una transacción bancaria con varias asignaciones.
+- Dependencias: `entorno_contable_aislado`, datos de compañía/ledger preparados por la fixture, `submit_document` y `cancel_document` públicos, `approved_execution`/`audit_actor`; persistencia SQLite real. No se reemplaza la lógica de contabilización ni cancelación con mocks.
+- Resultado previo: 4 passed (12.18 s). Resultado posterior individual: 4 passed (11.08 s). Con `test_payment_withholding_cancellation_1807.py`: 5 passed (16.95 s).
+- Clasificación: REFACTOR los cuatro casos: en vez de invocar directamente `_apply_payment_cancellation_hooks`, crean y contabilizan pagos y cancelan por `cancel_document`; ahora confirman `docstatus == 2` junto con el estado bancario observable. La fila contable de partida era financieramente incorrecta: representaba un pago a proveedores como depósito; se corrigió el escenario a retiro de 100 y dirección `withdrawal`, consistente con dos pagos de 40 y 60. El caso heredado ahora cancela las partidas solo para la transacción del escenario, no todas las filas de la base.
+- Cálculo independiente: dos pagos salientes de 40 y 60 suman 100; corresponden a un retiro bancario de 100. Cada asignación individual restante (40 o 60) es menor que el movimiento total, por tanto el estado conciliado debe quedar falso; con ambas canceladas la referencia debe quedar nula. No hay conversión de moneda (NIO en el pago y cuenta) ni diferencias/rounding.
+- Capacidad de detección: una mutación temporal que dejó las partidas reconciliadas en vez de marcarlas canceladas hizo fallar ambos casos parametrizados: tras la cancelación, `is_reconciled` continuaba verdadero aunque solo una de las dos asignaciones debía seguir activa. Mutación restaurada y `git diff --exit-code -- cacao_accounting` confirmado.
+- Determinismo y calidad: base aislada y fixture desechable por caso/worker; sin sleeps, estado global o dependencia de orden. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
+- Commit: `231be1e5` (`test: exercise public payment cancellation`).
