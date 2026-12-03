@@ -465,7 +465,7 @@
 | `tests/test_arap_historical_fx_1545.py` | 7 | audited | 7→7 REFACTOR; refuerza importes exactos de FX realizado, idempotencia y estado tras rechazos; recálculo AR/AP; checks OK; commit `85367856` (`Refs: 1545`). |
 | `tests/test_arap_ledger_contract.py` | 2 | audited | 2→1; elimina prueba estructural de aliases privados; mantiene persistencia/recarga de importe firmado y moneda; checks OK; commit `bbd3609b` (`Refs: 1684`). |
 | `tests/test_arap_open_item_identity.py` | 13 | audited | 13→12; conserva identidad elegida, fallback ledger por línea y rechazos sin mutar hermanos; elimina helper test redundante; mutation de filtro detectada; checks OK; commit `d36283d4` (`Refs: 1147`). |
-| `tests/test_arap_open_items_document_no.py` | 3 | pending |
+| `tests/test_arap_open_items_document_no.py` | 3 | audited | 3→5: REPLACE helper privado por borrador real de diario (acepta ID/número y rechaza inexistente sin fila); conserva DTO y número nulo; mutación detectada; checks OK; commit `64ed911f` (`Refs: 1146`). |
 | `tests/test_arap_reconciliation_enabled_validation.py` | 6 | pending |
 | `tests/test_arap_synthetic_opening_books.py` | 14 | pending |
 | `tests/test_article_account_company_filter.py` | 2 | pending |
@@ -1935,3 +1935,13 @@
 - Contrato/cálculos: dos líneas de 50 NIO del mismo documento; aplicar 30 a la segunda deja 50 y 20. La línea explícita debe coincidir con identidad, compañía, cuenta y tipo; si falta o se altera, se rechaza y ninguna línea hermana cambia. Sin snapshot, `reference_line=line-1147-b` resuelve por economic line; sin línea, las dos partidas siguen ambiguas y la validación lo reporta. No hay cálculo fiscal ni conversión monetaria.
 - Mutation testing: hice que `_ledger_item_matches_line` aceptara cualquier línea; el caso sin snapshot falló porque la validación reportó ambigüedad, lo que demuestra que el selector importa en el resultado. Restauré inmediatamente productivo y `git diff --exit-code -- cacao_accounting` confirmó diff vacío.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios productivos, workflow o exclusiones. Commit `d36283d4` (`test: simplify ARAP open item identity`; `Refs: 1147`).
+
+### Revisión individual: `tests/test_arap_open_items_document_no.py`
+
+- Módulo: reconstrucción AR/AP desde ledger y resolución de referencia en borrador de diario.
+- Dependencias: fixture de SQLite aislada, ledger real, reconstrucción `list_open_items` y flujo público `create_journal_draft`; sin mocks.
+- Resultado previo: 3 passed en 8.53 s. Resultado posterior: 5 passed en 11.79 s; con identidad de open item y contrato de ledger: 18 passed en 13.71 s, xdist.
+- Clasificación: KEEP `test_list_open_items_conserva_el_numero_documental` verifica número visible y saldo; REPLACE la consulta privada `_find_ar_ap_reference_targets` por `test_borrador_de_diario_acepta_referencia_resuelta_desde_el_ledger`, que usa el flujo público y conserva los dos formatos de referencia (ID y número) como parámetros, confirma persistencia del borrador con estado draft; ADD `test_borrador_rechaza_referencia_ausente_sin_persistir`, que exige error de dominio y ausencia de borrador; KEEP `test_list_open_items_tolera_documento_sin_numero`, no se inventa un número documental. El conteo pasa de 3 a 5 por dos variantes positivas más la negativa, sin perder escenarios.
+- Cálculo independiente: ledger de apertura en NIO por 100 conserva saldo 100 al reconstruirse; no hay conversión ni impuesto. El diario exitoso debita caja 100 NIO y acredita cuentas por cobrar 100 NIO: débitos=créditos; la referencia apunta al documento de apertura abierto. La referencia ausente no crea el comprobante.
+- Mutation testing: sustituir en la reconstrucción `document_no=row.document_no` por `None` hizo fallar la expectativa del DTO y el borrador por número visible; el caso por ID continuó pasando. Restauré inmediatamente el código y confirmé diff productivo vacío.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto/workflow/cobertura. Commit `64ed911f` (`test: verify ARAP document reference flow`; `Refs: 1146`).
