@@ -3205,4 +3205,4 @@
 - Contrato/cálculos: el despliegue debe usar PostgreSQL 16 real, tener tablas de esquema y revisión Alembic baseline `20260809_0001`, responder a login y conservar volúmenes tras `down`. La implementación actual solo comprueba texto `tables=` y `alembic=` sin asegurar conteo positivo ni revisión exacta; posible mejora pendiente de validar cuando Compose esté disponible.
 - Cálculos financieros: no aplica. Código productivo y test restaurado sin diffs.
 - Continuación: repetir `RUN_DEPLOY_TESTS=1 ...` en host con Docker Compose o Podman Compose. No se instalaron dependencias ni se modificaron workflows.
-- Commit: pendiente (registro de bloqueo).
+- Commit: `88231f41` (`docs: registra bloqueo del test Compose`).
