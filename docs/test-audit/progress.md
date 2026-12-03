@@ -40,6 +40,7 @@
 | `tests/test_admin_badge_keyword_contract.py` | Admin: badge de permisos en configuración | 3 | 2 | 0 | 0 | 1 | 0 | 0 | 2 | audited | Baseline 3 passed; final 2 passed; black/ruff/flake8 OK. Retirada inspección de texto fuente; el render de Cloud y Desktop falla ante keyword incompatible; mutación detectada; commit `fe8f2b72`. |
 | `tests/test_admin_checkbox_state.py` | Admin: estado de impuestos y plantillas fiscales | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final relacionado 18 passed; black/ruff/flake8 OK. Cleanup ahora corre en teardown garantizado; una mutación que activaba el impuesto omitido fue detectada; commit `6af9af1a`. |
 | `tests/test_admin_company_access_recovery_2321.py` | RBAC Cloud: recuperación de acceso por compañía | 7 | 2 | 3 | 0 | 2 | 0 | 1 | 6 | audited | Baseline 6 passed, 1 skipped; final 5 passed, 1 skipped; relacionados 16 passed, 1 skipped; black/ruff/flake8 OK. Se verifica no-admin autenticado, mensajes HTTP es/en, cleanup y carreras reales; commit `2e6ed2b0` (`Refs: 2321`). |
+| `tests/test_admin_csrf_forms.py` | Admin: protección CSRF en configuración | 6 | 0 | 3 | 0 | 3 | 0 | 0 | 3 | audited | Baseline 6 passed; final junto con CSRF de listas/precios 25 passed; black/ruff/flake8 OK. Consolidó GET de token con POST, comprobó cero efectos sin token y estado persistido con token; commit `ec2cfebe` (`Refs: 1950`). |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -403,11 +404,22 @@
 - Calidad/scope: black (127), ruff, flake8 y diff-check pasan; sin diff productivo ni alteración de workflow. Se identificó y corrigió una prueba que no había autenticado realmente al actor, no un defecto del producto.
 - Commit: `2e6ed2b0` (`test: audit admin recovery contracts`, `Refs: 2321`). El issue #2321 ya estaba cerrado/fixed; no se cambiaron sus etiquetas ni estado.
 
+### Revisión individual: `tests/test_admin_csrf_forms.py`
+
+- Módulo: Admin, validación de documento externo y edición/alta de plantillas fiscales bajo CSRF global.
+- Dependencias: cada test crea una app SQLite en memoria con CSRF activo, usuario admin y catálogos mínimos; app/engine se disponen al cerrar fixture. `_token` obtiene un token de la ruta y campo reales para el POST autenticado.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_admin_csrf_forms.py` — 6 passed en 12.16 s. Resultado final con `tests/test_admin_price_forms_csrf.py`: 25 passed en 15.13 s.
+- REMOVE (3): tres GET que únicamente confirmaban que el token existía duplicaban el GET/extracción requerido por cada POST válido correspondiente. Se elimina la cantidad, no los contratos por ruta.
+- REFACTOR (3): los casos de cada formulario ahora confirman que POST sin token devuelve 400 y no persiste la plantilla/línea ni cambia la configuración externa; con token, redirect y valores de compañía/tipo, tax_id/secuencia/base/comportamiento y settings quedan persistidos exactamente.
+- Recalculo/negocio: no aplica cálculo fiscal. `rate=15` solo forma parte del tax preexistente, no se calcula porcentaje ni total.
+- Aislamiento/seguridad: cada caso usa DB efímera con CSRF real y token firmado de Flask-WTF. Se evita que el control negativo solo pruebe status; compara los efectos antes y después. No se cambió producto ni configuración.
+- Calidad: black (127), ruff, flake8 y diff-check pasan. Issue #1950 (`fixed`) ya estaba cerrado; no se tocaron etiquetas/estado.
+- Commit: `ec2cfebe` (`test: consolidate admin CSRF contracts`, `Refs: 1950`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_admin_csrf_forms.py` | 6 | pending |
 | `tests/test_admin_deactivation_revokes_session.py` | 1 | pending |
 | `tests/test_admin_email_settings_validation.py` | 6 | pending |
 | `tests/test_admin_label_tables_render.py` | 4 | pending |
