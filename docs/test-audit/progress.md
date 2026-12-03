@@ -423,7 +423,7 @@
 | `tests/test_admin_deactivation_revokes_session.py` | 1 | audited | Ruta administrativa real; final 1 passed, relacionados 13 passed; lint OK; test commit `c2f8f5f7`.
 | `tests/test_admin_email_settings_validation.py` | 6 | audited | 6 KEEP; baseline/post 6 passed; relacionados 17 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_label_tables_render.py` | 4 | audited | 4 KEEP; baseline/post 4 passed; relacionados 37 passed; Black/Ruff/Flake8 OK; no changes.
-| `tests/test_admin_password_revokes_credentials.py` | 1 | pending |
+| `tests/test_admin_password_revokes_credentials.py` | 1 | audited | 1 REFACTOR; baseline/post 1 passed; related revocation/API tests 10 passed; Black/Ruff/Flake8 OK; test commit `38803442`.
 | `tests/test_admin_price_forms_csrf.py` | 22 | pending |
 | `tests/test_admin_reference_validation_2324.py` | 7 | pending |
 | `tests/test_admin_role_form_i18n.py` | 4 | pending |
@@ -1397,3 +1397,15 @@
 - Assertion audit: celdas/filas asocian el texto a los objetos de entrada y rechazan literales técnicos (`True`/`False`, `percentage`/`absolute`). La estructura HTML se inspecciona solo para asociar el valor a la fila y columna visible del componente; no hay prueba repetida de backend. Las señales de `Desactivar` siguen el estado activo.
 - Linters: Black check, Ruff y Flake8 pasaron. No ejecuté mutación manual; aserciones de ausencia de texto crudo y estado fallarían ante sustitución deliberada de labels.
 - Commit: ninguno; no se encontró cambio que mejorara la protección del contrato.
+
+
+### Revisión individual: `tests/test_admin_password_revokes_credentials.py`
+
+- Módulo: autenticación y administración de usuarios; cambio de contraseña con revocación de credenciales.
+- Dependencias: app SQLite, usuario objetivo UUID, administrador autenticado y módulo admin; fixture restaura el módulo y el test elimina al usuario aun ante fallo.
+- Resultado previo: 1 passed. Resultado posterior: 1 passed; junto con `test_admin_deactivation_revokes_session.py` y `test_api_credential_issue_2285.py`: 10 passed.
+- Clasificación: REFACTOR (un caso conservado). Se amplió el resultado observable para comprobar que la clave previa funciona antes, la clave nueva funciona después y la anterior deja de autenticar, junto con token nulo, `auth_version=1` y redirect a la lista.
+- Contrato: el cambio administrativo invalida credenciales previas, guarda la nueva contraseña y conserva el acceso legítimo con la nueva. No hay cálculos monetarios.
+- Resultado independiente: la autenticación llama a la lógica de negocio con pares usuario/clave esperados; no se comparan hashes ni se usan detalles criptográficos como expectativa.
+- Linters: Black, Ruff y Flake8 pasaron.
+- Commit: `38803442` (`test: verify admin password credential revocation`; Refs: 1355). No se modificó código productivo.
