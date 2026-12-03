@@ -15,6 +15,7 @@
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
 | `tests/test_3way_delivery_requirement.py` | O2C: orden, entrega y factura | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | #1813; baseline y post: 9 passed; sin cambios requeridos. |
 | `tests/test_account_movement_export_complete.py` | R2R: detalle y exportación de movimientos | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; relacionados 14 passed; black/ruff/flake8 OK; commit `0be41cae`. |
+| `tests/imports/test_bank_statement_reference_grouping.py` | S2P/CTM: importación de extracto bancario | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Consolidada en importación CSV real de `test_bank_transaction_identity_uniqueness.py`; 7 passed, 1 skipped; commit pendiente. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -52,11 +53,23 @@
 - Linters: black, ruff y flake8 sobre el archivo pasan; `git diff --check` pasa.
 - Commit: `0be41cae` (`test: audit account movement report exports`).
 
+### Revisión individual: `tests/imports/test_bank_statement_reference_grouping.py` (eliminado)
+
+- Módulo: importación de extractos bancarios; servicio de importación y `BankStatementAdapter`.
+- Dependencias: ninguna fixture; crea dos filas en memoria con misma cuenta/fecha/referencia y depósitos `10` y `5`.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/imports/test_bank_statement_reference_grouping.py -q` — 1 passed en 8.52 s.
+- Contrato: la referencia bancaria es informativa; movimientos distintos con referencia común se conservan como transacciones separadas y mantienen su referencia. Cálculo independiente: los importes `10.00` y `5.00` producen dos movimientos por separado (total 15.00), no una fila agrupada.
+- MERGE: el caso se consolida con `test_csv_import_keeps_distinct_movements_with_the_same_reference` en `tests/test_bank_transaction_identity_uniqueness.py`. La prueba integrada usa CSV, ejecuta `ImportService.validate/execute` y verifica estado del lote, contadores, dos filas persistidas, referencias e importes `Decimal("10.00")`/`Decimal("5.00")`. El caso enfocado pasó (1 passed); el archivo relacionado completo pasó (7 passed, 1 skipped en 10.39 s).
+- Justificación: la prueba eliminada invocaba `_group_by_reference` directamente y duplicaba el mismo contrato sin verificar procesamiento, persistencia ni resultado de importación. El caso integrado detecta además fallos en esas garantías.
+- Aislamiento: el caso relacionado usa app SQLite aislada y CSV en `tmp_path`; ejecución paralela compatible.
+- Mutación: no ejecutada; el caso integrado falla si se agrupan filas con importes distintos, se pierde la referencia o se altera cualquier importe.
+- Linters: solo se eliminó el archivo; no quedan imports/helpers nuevos.
+- Commit: pendiente.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/imports/test_bank_statement_reference_grouping.py` | 1 | pending |
 | `tests/imports/test_import_structure.py` | 18 | pending |
 | `tests/imports/test_reader_resource_limits.py` | 46 | pending |
 | `tests/imports/test_readers_contract.py` | 5 | pending |
