@@ -630,7 +630,7 @@
 | `tests/test_dashboard_payables_credit_note_1377.py` | S2P/AP: neteo de nota de crédito en dashboard | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final: 1 passed bajo xdist. KEEP factura pendiente NIO 100 menos nota de crédito pendiente NIO 20 = KPI AP NIO 80, con tasa 1 y sin impuestos/pagos; cifra esperada independiente. Mutación que excluyó devoluciones/notas de crédito del agregado dio 100 y falló. Producto restaurado; sin cambios del archivo, linters no requeridos. Commit `a33302d8` (registro). |
 | `tests/test_dashboard_pending_vouchers_permission.py` | Cloud/RBAC/CTM: KPI de borradores sujeto a permiso de Caja | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con permiso dashboard relacionado 4 passed. REFACTOR conteo autorizado de `>=2` a igualdad con cantidad independiente previa + 2 inserciones; helper ahora devuelve `None`, pues los IDs no se usaban. KEEP omisión del KPI para usuario con consulta contable pero sin consulta de Caja. Mutación que forzó `include_pending_vouchers=True` hizo visible el KPI de 1 al usuario y falló. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `6d0f259f`. |
 | `tests/test_database_canonical_surface.py` | Esquema: superficie canónica sin columnas ni aliases retirados | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed bajo xdist; grupo funcional AR/AP + reversión + controles internos 23 passed. KEEP: los issues cerrados #1683/#1684 documentan expresamente que no deben volver columnas de estado muerto ni aliases de compatibilidad/synonyms pre-Alpha. Aunque estructural, protege una decisión arquitectónica aprobada y evita reintroducir superficie sin consumidores. Sin cambios de test/producto. Linters globales revelan fallos preexistentes en otros archivos aún pendientes: Black 4 archivos y Ruff 2 archivos/7 diagnósticos; Flake8/mypy/pydocstyle pasan; Pylint no instalado. Sin commit de código. |
-| `tests/test_database_engine_smoke.py` | 1 | pending |
+| `tests/test_database_engine_smoke.py` | Persistencia: motor SQLAlchemy configurado | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; posterior 1 passed. REFACTOR código aleatorio de moneda a 64 bits y lectura tras `database.session.remove()`, verificando visibilidad desde sesión nueva. Mutación sustituye commit por flush; al cerrar sesión, la fila no persiste y la prueba falla. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Localmente configurado SQLite; matriz CI controla MySQL/PostgreSQL por separado. Commit `0540a2c7`. |
 | `tests/test_database_uri_logging.py` | 2 | pending |
 | `tests/test_database_url_parts.py` | 3 | pending |
 | `tests/test_db_version_postgres_uri.py` | 3 | pending |
@@ -3382,3 +3382,15 @@
 - Cálculos: no aplica. No se modifica producto ni prueba y no corresponde una mutación funcional para un contrato de presencia/ausencia explícito.
 - Linters globales `.venv`: Flake8, mypy y pydocstyle pasan; Black señala 4 archivos ajenos aún pendientes y Ruff señala 7 diagnósticos en `test_sales_invoice_duplicate_fiscal_inventory.py` y `test_schema_contract_i18n.py`; Pylint no está instalado. Este archivo no es origen de esos hallazgos.
 - Commit: ninguno, no se requirieron cambios al archivo; el resultado se registra en el commit documental de esta auditoría.
+
+### Revisión individual: `tests/test_database_engine_smoke.py`
+
+- Módulo: capa de persistencia; smoke de un motor habilitado por la matriz de bases de datos.
+- Dependencias/componentes: configuración del motor, aplicación Flask aislada, modelo `Currency`, base de datos SQLite temporal local; la suite de CI marca y ejecuta la misma prueba contra los motores disponibles.
+- Resultado previo: 1 passed en 8.09 s. Resultado final: 1 passed en 7.08 s bajo xdist.
+- REFACTOR: amplió el sufijo aleatorio de 16 a 64 bits para eliminar colisiones prácticas y reemplazó `expire_all()` por `database.session.remove()` antes de reconsultar, haciendo que la comprobación lea desde una sesión/conexión nueva y valide el commit visible fuera de la sesión escritora. La limpieza final elimina la moneda del motor configurado.
+- Cálculos: no aplica; verifica campos de referencia exactos (`name`, `decimals=2`) tras persistencia.
+- Capacidad de detección: mutación temporal sustituyendo `commit()` por `flush()` hizo que la nueva sesión no encontrara la fila (`NoResultFound`); la prueba detectó la pérdida de durabilidad. Código productivo no cambió.
+- Determinismo/alcance: SQLite usa un fichero único de `tmp_path`; código aleatorio de 64 bits; prueba marcada `database` y `CHECK_DATABASE` habilita motores externos. Esta sesión local comprobó SQLite; no sustituye la matriz PostgreSQL/MySQL que debe confirmarse en CI.
+- Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no está instalado en `.venv`.
+- Commit: `0540a2c7` (`test: verifica persistencia en sesión nueva`).
