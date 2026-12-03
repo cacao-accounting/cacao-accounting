@@ -18,6 +18,7 @@
 | `tests/imports/test_bank_statement_reference_grouping.py` | S2P/CTM: importación de extracto bancario | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Consolidada en importación CSV real de `test_bank_transaction_identity_uniqueness.py`; 7 passed, 1 skipped; commit `62c0ffeb`. |
 | `tests/imports/test_import_structure.py` | Importaciones: estructura, validación y atomicidad | 18 | 15 | 1 | 2 | 0 | 0 | 0 | 16 | audited | 18 passed antes; 16 después; black/ruff/flake8 OK; mutación de rollback detectada; commit `cfbf0cc8`. |
 | `tests/imports/test_reader_resource_limits.py` | Importaciones: límites CSV/XLS/XLSX/ODS | 46 | 37 | 8 | 1 | 0 | 0 | 0 | 45 | audited | 46 passed antes; 45 después; black/ruff/flake8 OK; mutación de límite detectada; commit `03fcc508`. |
+| `tests/imports/test_readers_contract.py` | Importaciones: contrato común de lectores | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | 5 passed en 7.80 s; sin cambios. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -93,11 +94,22 @@
 - Aislamiento/xdist: archivos temporales por test, límites restaurados por `monkeypatch`, lectura repetida con workers. Linters: black, ruff, flake8, diff-check OK.
 - Commit: `03fcc508` (`test: verify import reader resource boundaries`).
 
+### Revisión individual: `tests/imports/test_readers_contract.py`
+
+- Módulo: contrato común de lectura CSV, XLS BIFF2, XLSX y ODS; normalización de `TabularBook`.
+- Dependencias/fixtures: archivos reales escritos bajo `tmp_path`; parametrización por formato, sin estado compartido ni mocks.
+- Resultado previo y final: `.venv/bin/python -m pytest -n auto tests/imports/test_readers_contract.py -q` — 5 passed en 7.80 s; no hubo cambios, por lo que la línea base también valida el estado final.
+- KEEP `test_readers_return_the_same_canonical_tabular_book`: cuatro casos (CSV, XLS, XLSX y ODS) verifican nombres canónicos, BOM, valores tipados y normalización común. Valores esperados proceden de los mismos datos de origen escritos independientemente por cada formato: cantidad `2`, importe textual `12.5`, booleano `true`, fecha `2026-05-15`.
+- KEEP `test_tabular_book_preserves_text_and_normalizes_empty_and_nonfinite_values`: conserva espacios de texto, normaliza `None` a vacío y `inf` a su token canónico.
+- Cálculos: ninguno; `12.5` es un valor de importación, no resultado de una operación financiera.
+- Evaluación: contrato cross-format observable con archivos reales; detecta pérdida/cambio de datos en uno de los readers. No es prueba de existencia/importación de clases.
+- Aislamiento/xdist: un archivo temporal por caso; todos los formatos pasan con `pytest -n auto`.
+- Linters/commit: sin cambios en pruebas, sin linter específico ni commit de código; el registro de progreso se mantiene en Git.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/imports/test_readers_contract.py` | 5 | pending |
 | `tests/imports/test_xls_reader_datemode.py` | 12 | pending |
 | `tests/imports/test_xlsx_reader_date_serials.py` | 7 | pending |
 | `tests/test_account_group_demotion_guard.py` | 4 | pending |
