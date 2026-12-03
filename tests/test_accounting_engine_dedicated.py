@@ -27,7 +27,7 @@ from cacao_accounting.accounting_engine.common.context import (
     TaxRuleContext,
 )
 from cacao_accounting.accounting_engine.gl_posting_builder import post_proforma_to_gl
-from cacao_accounting.accounting_engine.snapshots.serializer import EngineJSONEncoder, SnapshotSerializer
+from cacao_accounting.accounting_engine.snapshots.serializer import SnapshotSerializer
 from cacao_accounting.accounting_engine.settlement.engine import SettlementEngine, SettlementOptions
 from cacao_accounting.contabilidad.posting import PostingError
 from cacao_accounting.database import Accounts, Book, GLEntry, Party, SalesInvoice, User, database
@@ -146,6 +146,7 @@ def test_settlement_moneda_extranjera_calculo_diferencia_realizada_y_pendiente(
             transaction_direction=direccion,
             document_currency="USD",
             company_currency="NIO",
+            document_exchange_rate=Decimal("1.00"),
             settlement_exchange_rate=Decimal("1.10"),
         ),
     )
@@ -182,10 +183,18 @@ def test_settlement_pago_en_moneda_distinta_no_inventa_diferencia(direccion):
 
 
 def _fingerprint_derivado(snapshot: dict) -> str:
-    """Recalcula la huella canónica del snapshot sin su propia huella."""
-    canonico = json.loads(json.dumps(snapshot, cls=EngineJSONEncoder, sort_keys=True))
+    """Recalcula independientemente la huella JSON canónica sin la propia huella."""
+
+    def serializar_valor(value):
+        if isinstance(value, Decimal):
+            return str(value)
+        if isinstance(value, (date, datetime)):
+            return value.isoformat()
+        raise TypeError(f"Tipo no soportado en el snapshot de prueba: {type(value).__name__}")
+
+    canonico = json.loads(json.dumps(snapshot, default=serializar_valor, sort_keys=True))
     canonico["metadata"].pop("fingerprint")
-    return sha256(json.dumps(canonico, cls=EngineJSONEncoder, sort_keys=True).encode()).hexdigest()
+    return sha256(json.dumps(canonico, default=serializar_valor, sort_keys=True).encode()).hexdigest()
 
 
 def test_snapshot_registra_version_resultados_y_huella_del_contenido(monkeypatch):
@@ -253,8 +262,8 @@ def _crear_factura() -> tuple[str, str, str]:
     return str(factura.id), str(cliente.id), str(administrador.id)
 
 
-def test_post_proforma_to_gl_persiste_por_libro_sin_reescribir_evidencia(entorno_contable_aislado):
-    """La proforma del motor se convierte en GL balanceado en cada libro activo."""
+def test_post_proforma_to_gl_registra_lineas_correctas_en_todos_los_libros(entorno_contable_aislado):
+    """La proforma conserva cuenta y naturaleza del movimiento en cada libro activo."""
     env = entorno_contable_aislado
     with env.app.app_context():
         factura_id, cliente_id, administrador_id = _crear_factura()
@@ -308,7 +317,7 @@ def test_post_proforma_to_gl_persiste_por_libro_sin_reescribir_evidencia(entorno
             entradas = post_proforma_to_gl(document=factura, context=contexto, proforma=proforma)
             database.session.commit()
 
-        assert len(entradas) == 4
+        assert len(entradas) == 2 * len(libros)
         filas = (
             database.session.execute(
                 select(GLEntry).where(GLEntry.voucher_type == "sales_invoice", GLEntry.voucher_id == factura_id)
@@ -316,12 +325,17 @@ def test_post_proforma_to_gl_persiste_por_libro_sin_reescribir_evidencia(entorno
             .scalars()
             .all()
         )
-        assert len(filas) == 4
+        assert len(filas) == 2 * len(libros)
         assert {fila.ledger_id for fila in filas} == set(libros)
         for ledger_id in {fila.ledger_id for fila in filas}:
             libro = [fila for fila in filas if fila.ledger_id == ledger_id]
-            assert sum(fila.debit for fila in libro) == Decimal("100")
-            assert sum(fila.credit for fila in libro) == Decimal("100")
+            lineas_reales = sorted((fila.account_id, Decimal(fila.debit), Decimal(fila.credit)) for fila in libro)
+            assert lineas_reales == sorted(
+                [
+                    (cxc.id, Decimal("100"), Decimal("0")),
+                    (ventas.id, Decimal("0"), Decimal("100")),
+                ]
+            )
         assert all(fila.is_cancelled is False for fila in filas)
 
 
