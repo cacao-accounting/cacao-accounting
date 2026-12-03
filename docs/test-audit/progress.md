@@ -504,7 +504,7 @@
 | `tests/test_bank_auto_reference_contains.py` | 9 | audited | 9→9: KEEP los 6 casos de ausencia/no coincidencia, casing válido y comodín literal; REFACTOR reglas global/sin filtro para afirmar resultado, asignación e item persistido; REFACTOR caso manual/automático para comparar candidato, estado exacto e importe; REFACTOR comodín para confirmar que no reconcilia ni escribe partidas. Baseline 9 passed/11.06 s; final 9 passed/13.00 s; relacionados 13 passed; mutaciones de casing, `%` y filtro manual detectadas; checks OK; `a127c2f4`.
 | `tests/test_bank_balance_currency_1560.py` | 2 | audited | 2→2 KEEP sin cambios: ambas APIs conservan el saldo USD de cuenta separado del total KPI NIO. Baseline 2 passed/9.11 s; final 2 passed/8.73 s; dashboard/query relacionados 18 passed; mutar ambas lecturas para usar el débito base (360 como USD) fue detectado en cada prueba; checks OK; sin commit de test.
 | `tests/test_bank_balance_summary_currency.py` | 1 | audited | 1→1 KEEP: compara el saldo final del resumen USD con importes de cuenta USD, incluida una revaluación que no mueve USD. Baseline 1 passed/7.74 s; final 1 passed/8.19 s; relacionados 7 passed; mutación que fuerza conversión de los importes base produjo 99.6164 USD y fue detectada; checks OK; sin commit de test.
-| `tests/test_bank_difference_reconciliation_transition.py` | 1 | pending |
+| `tests/test_bank_difference_reconciliation_transition.py` | 1 | audited | 1→1 REFACTOR; elimina el conteo de llamada a helper y conserva el contrato de autorización de transición bajo `INTERNAL_CONTROLS_ENFORCE`, comprobando estado persistido. Baseline 1 passed/8.42 s; final 1 passed/8.49 s; mutación que elimina el contexto autorizado detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; commit `d8e2248a`. |
 | `tests/test_bank_import_actor_1067.py` | 5 | pending |
 | `tests/test_bank_internal_transfer_batch_reconcile_1303.py` | 2 | pending |
 | `tests/test_bank_list_empty_state.py` | 1 | pending |
@@ -2371,3 +2371,15 @@
 - Capacidad de detección: desactivé temporalmente la rama que usa los importes GL en moneda de cuenta y obligué a procesar solo débitos/créditos base con conversión; el test falló al recibir 99.61643736 USD en lugar de 100. Restauré `reportes/services.py` byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, `git diff --check` y los 7 tests relacionados pasan; Pylint no está instalado en `.venv`. Sin cambios de test, producto, fixtures compartidas, workflows o coverage.
 - Sin commit de prueba: el contrato estaba correctamente protegido.
+
+
+### Revisión individual: `tests/test_bank_difference_reconciliation_transition.py`
+
+- Módulo: CTM, transición autorizada de `BankTransaction.is_reconciled` al ajustar una diferencia bancaria con controles internos activos.
+- Dependencias: fixture SQLite contable aislada; persiste banco, cuenta, transacción y conciliación. Los colaboradores de diario, línea GL y partida se aíslan porque esta prueba se limita al permiso de transición; el estado de la transacción se verifica después de commit y recarga.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_bank_difference_reconciliation_transition.py -q` — 1 passed en 8.42 s. Resultado final: 1 passed en 8.49 s.
+- Clasificación: REFACTOR el único caso. Retira el conteo de invocación a `_append_bank_difference_item`, que no demostraba la persistencia ni un resultado funcional. Conserva `INTERNAL_CONTROLS_ENFORCE=True`, la llamada al servicio de transición y la comprobación del estado reconciliado antes y después de persistir.
+- Cálculos: no aplica al contrato de autorización; el importe de diferencia se mantiene en 2 para recorrer el servicio. La contabilización y asignación de la diferencia no son el objeto de esta prueba.
+- Capacidad de detección: eliminé temporalmente el establecimiento del contexto autorizado en `bank_reconciliation_transition`; el `flush` falló con el error de dominio esperado y la prueba detectó la mutación. Código restaurado byte por byte; `git diff --exit-code -- cacao_accounting` pasó.
+- Aislamiento y calidad: identificadores UUID y fixture aislada; el archivo pasa bajo xdist. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado en `.venv`.
+- Sin cambios productivos, de fixtures compartidas, workflows o coverage. Commit de prueba: `d8e2248a` (`test: verify bank difference transition guard`).
