@@ -29,6 +29,7 @@
 | `tests/test_accounting_catalog_company_scope.py` | RBAC: aislamiento de catálogos por compañía | 16 | 14 | 1 | 0 | 1 | 0 | 0 | 15 | audited | Baseline 16 passed; final 26 passed junto con la suite compartida de 404; black/ruff/flake8 OK. Eliminada prueba de 404 duplicada y assertion equivalente; commit `001906fc`. |
 | `tests/test_accounting_catalog_missing_404.py` | API/UI: 404 de catálogos inexistentes | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 11 | audited | 11 passed en selección y validación conjunta; parametriza 8 GET de detalle/edición y 3 POST de borrado; black/ruff/flake8 OK; sin cambios. |
 | `tests/test_accounting_company_guard.py` | RBAC: aislamiento de cierres, recurrentes y revaluación | 7 | 5 | 1 | 0 | 1 | 0 | 0 | 6 | audited | Baseline 7 passed; final 6 passed; black/ruff/flake8 OK; mutación que exigía `autorizar` detectada; commit `143f5386`. |
+| `tests/test_accounting_engine_dedicated.py` | R2R: settlement, snapshots y posteo del motor | 13 | 9 | 4 | 0 | 0 | 0 | 0 | 13 | audited | Baseline 13 passed; final 13 passed; black/ruff/flake8 OK. Expectativas FX ahora declaran la tasa de origen; fingerprint independiente y GL valida cuenta/debe/haber por libro; commit `63d04edf`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -256,12 +257,32 @@
 - Linters: black (127), ruff, flake8 y diff-check pasan. Sin cambios productivos ni de workflow.
 - Commit: `143f5386` (`test: audit accounting company guard contracts`).
 
+### Revisión individual: `tests/test_accounting_engine_dedicated.py`
+
+- Módulo: R2R/accounting engine, settlement, snapshots JSON/hash y escritura de proformas a GL multi-libro. Issue dedicado contrastado: #1840.
+- Dependencias/fixtures: casos de motor puro usan `Decimal`; snapshot fija `datetime.now`; posteo usa `entorno_contable_aislado` con SQLite/Party/Invoice/Accounts/Books reales; solo el caso de error de recálculo alterno sustituye `BusinessEventOrchestrator.handle_event` para inyectar un resultado de fallo.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_engine_dedicated.py` — 13 passed en 10.12 s. Resultado posterior: mismo comando — 13 passed en 9.54 s.
+- KEEP `test_settlement_rechaza_un_monto_no_positivo`: importe cero retorna error de dominio y efectivo cero.
+- KEEP `test_settlement_parcial_combina_retencion_descuento_y_efectivo`: con total/saldo 1,000 y liquidación 400, 10% produce retención 40; efectivo 340 + descuento elegible 20 + retención 40 = 400; saldo 600. Revisa conceptos/line IDs de la traza.
+- KEEP `test_settlement_rechaza_retencion_mayor_que_la_liquidacion`: 150% de 400 = 600, que excede la liquidación y debe rechazarse; efectivo cero.
+- REFACTOR `test_settlement_moneda_extranjera_calculo_diferencia_realizada_y_pendiente` (sales/purchase): ahora declara explícitamente el tipo de cambio histórico USD/NIO 1.00 y tasa de settlement 1.10. Recalculo: 400×(1.10−1.00)=40 realizado; saldo de USD 600 revaluado 600×(1.10−1.00)=60 no realizado; las ventas reportan positivos y compras signo inverso.
+- KEEP `test_settlement_pago_en_moneda_distinta_no_inventa_diferencia` (sales/purchase): NIO 3,600 / 36 NIO por USD = USD 100; el efectivo declarado extingue todo el saldo y la diferencia es cero.
+- REFACTOR `test_snapshot_registra_version_resultados_y_huella_del_contenido`: deriva SHA sobre JSON canónico con su propia huella retirada, pero convierte `Decimal` y fechas mediante una función de prueba independiente, no `EngineJSONEncoder`; cambia impuesto de 15 a 20 y exige huellas distintas.
+- KEEP `test_snapshotcodifica_decimales_fechas_y_datos_y_hace_roundtrip`: fecha ISO 2026-05-15, moneda USD e importe decimal como texto exacto sobreviven al round-trip.
+- REFACTOR `test_post_proforma_to_gl_registra_lineas_correctas_en_todos_los_libros`: espera por libro AR 1105 debe 100 y ventas 4101 haber 100; el conteo deriva dos movimientos por cada libro activo. También verifica origen, misma colección de libros e `is_cancelled=False`; balance por sí solo no bastaría para detectar cuentas/sentidos invertidos.
+- KEEP `test_post_proforma_to_gl_rechaza_asiento_descuadrado_sin_escribir_gl`: diferencia 100 vs 99 produce `PostingError` y cero filas GL.
+- KEEP `test_post_proforma_to_gl_aborta_si_recalculo_secundario_reporta_error` (fiscal/settlement): el error del recálculo alterno aborta la operación antes de insertar cualquier fila GL.
+- No hay resultados erróneos detectados ni cambios al producto. Para el settlement, cada expectativa se explica con multiplicación/suma de importes; para GL se recalcula por documento y libro. Sin método de costeo ni cálculo fiscal compuesto en alcance de estos casos.
+- Aislamiento/xdist: DB aislada por test; códigos de factura UUID, reloj fijado con monkeypatch restaurado, y resultados variables en casos parametrizados. No se depende del número fijo de libros: cada libro se verifica por separado.
+- Mutation testing: no ejecutado; los cambios hacen explícita la expectativa independiente y robustecen la comprobación funcional, pero no alteran el alcance de los motores ni sus controles.
+- Linters: black (127), ruff, flake8 y diff-check pasan.
+- Commit: `63d04edf` (`test: audit accounting engine result contracts`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
 | `tests/test_account_type_choices_contract.py` | 1 | pending |
-| `tests/test_accounting_engine_dedicated.py` | 13 | pending |
 | `tests/test_accounting_master_form_validation.py` | 16 | pending |
 | `tests/test_accounting_period_closed_edit.py` | 3 | pending |
 | `tests/test_accounting_period_disabled_close.py` | 5 | pending |
