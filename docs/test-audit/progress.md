@@ -522,7 +522,7 @@
 | `tests/test_bank_reconciliation_internal_transfer_multicurrency.py` | CTM/multimoneda: conciliación de ambas piernas USD→EUR | 3 | 1 | 2 | 0 | 0 | 0 | 0 | 3 | audited | 3 passed antes y después; relacionados 23 passed; mutaciones de moneda EUR destino y monto USD origen detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `67782b94`. |
 | `tests/test_bank_reconciliation_interperiod_reversal_1502.py` | CTM/R2R: elegibilidad de reversas en conciliación bancaria | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; relacionados 23 passed; mutación que permite candidatas anuladas detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `c1a864ec`. |
 | `tests/test_bank_reconciliation_report_type_1252.py` | R2R/CTM: reporte de conciliaciones por tipo | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; reporte multiempresa relacionado 2 passed; mutación sin filtro `recon_type` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; sin cambios, sin commit. |
-| `tests/test_bank_selector_clear_sync.py` | 7 | pending |
+| `tests/test_bank_selector_clear_sync.py` | CTM/UI: limpieza de selectores bancarios y campos derivados | 7 | 6 | 0 | 0 | 1 | 0 | 0 | 6 | audited | Baseline 7 passed; final 6 passed (9.18 s); relacionados 11 passed; mutación desconectando `onClear` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `35aafc57`. |
 | `tests/test_bank_statement_adapter_fingerprint.py` | 4 | pending |
 | `tests/test_bank_statement_ambiguous_dates_1471.py` | 4 | pending |
 | `tests/test_bank_statement_ambiguous_dates_1506.py` | 7 | pending |
@@ -2584,3 +2584,15 @@
 - Recalculo independiente: el conjunto contiene allocations bancarios 100 NIO y AR 40 NIO; el subtotal del reporte bancario es 100 NIO. Si se mezclaran AR/AP, la fila AR sería visible y un total general sería 140, ambos incumplen el contrato bancario.
 - Capacidad de detección: retirar temporalmente el filtro de `Reconciliation.recon_type == "bank"` hizo aparecer la fila AR junto a la bancaria y falló la assertion de tipos. Código productivo restaurado y `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: DB efímera por ejecución, fecha/moneda/importes deterministas, sin mocks. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin modificaciones al archivo, producto, fixtures comunes, workflows o coverage; por ello no se creó commit vacío.
+
+
+### Revisión individual: `tests/test_bank_selector_clear_sync.py`
+
+- Módulo: CTM/UI, sincronización observable del Smart Select bancario con moneda, cuenta, tipo de cambio y campos derivados de caja chica, notas y transferencias.
+- Dependencias: rutas Flask autenticadas y HTML realmente renderizado para gasto/vale de caja chica, nota bancaria y transferencia. `HTMLParser` inspecciona configuraciones `x-data` completas y se decodifican entidades HTML como en el navegador. No mocks; DB por worker aislada.
+- Resultado previo: 7 passed (9.60 s). Resultado final individual: 6 passed (9.18 s). Relacionados con item tracking y limpieza de templates recurrentes: 11 passed (10.06 s).
+- Clasificación: REMOVE la única prueba que leía `transaction_form_macros.html` y verificaba que el parámetro `on_clear` y su interpolación existieran textualmente; es una inspección estructural. Sus efectos contractuales permanecen cubiertos al renderizar formularios y comprobar callback, selector y campos sincronizados. KEEP los seis casos de rutas para caja chica/nota/transferencia, incluido parseo de atributos completos y filtrado por compañía; protegen el HTML de integración que recibe Alpine.
+- Cálculos: no aplica. Se comprueban restauraciones UI explícitas (`step=0.01`, monedas vacías/restauradas y tasa reiniciada a 1), no aritmética financiera.
+- Capacidad de detección: hacer que la macro emitiera siempre `onClear: null` causó fallas en gasto, vale y transferencia. Mutación restaurada y `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: handlers estáticos y fechas/datos seed; no comparten estado mutable entre pruebas. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Riesgo residual: el servidor de pruebas valida el markup/callback renderizado, pero no ejecuta eventos en un navegador real. Sin cambios a producto, fixtures compartidas, workflows o coverage.
+- Commit de prueba: `35aafc57` (`test: simplify bank selector clear contracts`).
