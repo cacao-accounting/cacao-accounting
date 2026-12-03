@@ -16,6 +16,7 @@
 | `tests/test_3way_delivery_requirement.py` | O2C: orden, entrega y factura | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | #1813; baseline y post: 9 passed; sin cambios requeridos. |
 | `tests/test_account_movement_export_complete.py` | R2R: detalle y exportación de movimientos | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; relacionados 14 passed; black/ruff/flake8 OK; commit `0be41cae`. |
 | `tests/imports/test_bank_statement_reference_grouping.py` | S2P/CTM: importación de extracto bancario | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Consolidada en importación CSV real de `test_bank_transaction_identity_uniqueness.py`; 7 passed, 1 skipped; commit `62c0ffeb`. |
+| `tests/imports/test_import_structure.py` | Importaciones: estructura, validación y atomicidad | 18 | 15 | 1 | 2 | 0 | 0 | 0 | 16 | audited | 18 passed antes; 16 después; black/ruff/flake8 OK; mutación de rollback detectada; commit pendiente. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -66,11 +67,23 @@
 - Linters: solo se eliminó el archivo; no quedan imports/helpers nuevos.
 - Commit: `62c0ffeb` (`test: consolidate bank statement grouping coverage`).
 
+### Revisión individual: `tests/imports/test_import_structure.py`
+
+- Módulo: importaciones de clientes, proveedores, plan contable y comprobantes; readers CSV/ODS; reclamación concurrente de lotes.
+- Dependencias/fixtures: archivos temporales ODS/CSV en `tmp_path`; DB de pruebas del worker; una prueba crea SQLite dedicado y dos threads sincronizados por `Barrier`.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/imports/test_import_structure.py -q` — 18 passed en 9.85 s. Resultado final: mismo comando — 16 passed en 9.13 s; no cambia `conftest.py` ni productivo.
+- Clasificación individual: MERGE `test_ods_reader_preserves_data_under_blank_header` hacia la validación integral ODS; REFACTOR `test_ods_validation_rejects_data_under_blank_header_and_can_recover` para incluir también una celda fuera del esquema y conservar los errores históricos; KEEP `test_ods_without_header_row_fails_required_column_validation`; KEEP `test_normalization_pads_short_rows_and_keeps_named_cells`; KEEP `test_validation_rejects_populated_cells_after_header_without_importing`; KEEP `test_validation_reader_failure_releases_batch_for_retry`; KEEP `test_execution_rechecks_file_structure_before_persisting`; KEEP `test_execution_reader_failure_releases_active_marker`; KEEP `test_unexpected_adapter_failure_rolls_back_pending_rows`; KEEP `test_execution_revalidates_business_rules_for_changed_content`; KEEP `test_master_import_rejects_grouping_reference_column` (tres escenarios parametrizados); KEEP `test_english_journal_template_keeps_document_and_reference_headers_distinct`; KEEP `test_journal_legacy_header_aliases_remain_available`; KEEP `test_journal_batch_with_invalid_date_fails_validation_before_import`; MERGE `test_structural_error_detection_reports_unnamed_and_overflow_cells` hacia la validación ODS; KEEP `test_batch_claim_is_atomic_for_concurrent_callers`.
+- Contratos: headers ODS vacíos/sin fila, filas cortas y desbordadas; validación/preview y recuperación de errores; contenido alterado entre validate/execute; cero persistencia parcial ante fallo de adapter; aliases estables del diario; master imports rechazan `document_ref`; lote solo puede ser reclamado por un worker.
+- Cálculos: el diario inválido contiene débitos y créditos de `10`, iguales entre sí; no se contabiliza porque ambas fechas son inválidas. No hay cálculo financiero objeto de estos casos.
+- Mutación selectiva: se omitió temporalmente el `rollback` de `_handle_execution_error`; `test_unexpected_adapter_failure_rolls_back_pending_rows` falló porque encontró la fila pendiente en DB. Código restaurado inmediatamente; `git diff --quiet` confirma que el archivo productivo no tiene cambios.
+- Paralelismo: carrera usa dos threads, barrera, base SQLite exclusiva en `tmp_path`; el archivo completo pasó con xdist.
+- Linters: black, ruff y flake8 sobre el archivo pasan; `git diff --check` pasa.
+- Commit: pendiente.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/imports/test_import_structure.py` | 18 | pending |
 | `tests/imports/test_reader_resource_limits.py` | 46 | pending |
 | `tests/imports/test_readers_contract.py` | 5 | pending |
 | `tests/imports/test_xls_reader_datemode.py` | 12 | pending |
