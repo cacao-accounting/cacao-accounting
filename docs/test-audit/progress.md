@@ -438,7 +438,7 @@
 | `tests/test_advance_settlement_currency_1569.py` | 3 | audited | 2→3; 1 fallback KEEP, mocked forwarding REPLACE, 2 ADD (persisted GL per active book; missing-rate atomic rejection). Baseline 2 passed; final 3 passed; related 15 passed; mutation detected; checks OK; commit `0bf55040`; issues #1569/#2406.
 | `tests/test_analytics_reversal_scope.py` | 3 | audited | 3→3 KEEP; helper lost unused fixture arg. Baseline 3 passed; final + reversed-range related 7 passed; independent KPI math checked; exclusion mutation detected; checks OK; commit `adcf255a`; #1582.
 | `tests/test_analytics_reversed_range.py` | 4 | audited | 4→4 REFACTOR (explicit parameter ids); baseline/final 4 passed, related 7 passed; all four detected validation mutation; checks OK; commit `ef0e6177`; #1969.
-| `tests/test_api_credential_issue_2285.py` | 8 | pending |
+| `tests/test_api_credential_issue_2285.py` | 8 | audited | 8→8 REFACTOR; baseline/final 8 passed, related 19 passed; rejection mutation detected; checks OK; commit `b5a46895`; #2285.
 | `tests/test_approval_approve_reject_concurrency.py` | 1 | pending |
 | `tests/test_approval_cancel_fail_closed_1728.py` | 4 | pending |
 | `tests/test_approval_cancel_posted_dispatch.py` | 3 | pending |
@@ -1582,3 +1582,15 @@
 - Mutación: hacer que `_validate_period` acepte silenciosamente el rango invertido hizo fallar los cuatro casos con `DID NOT RAISE`; se restauró `analytics.py`, diff productivo vacío, y se revalidó el archivo 4/4.
 - Cálculos/defectos: no aplica; no se detectaron defectos productivos. Black, Ruff, Flake8 y `git diff --check` pasaron; sin cambios productivos ni workflows.
 - Commit: `ef0e6177` (`test: name analytics range validation cases`; Refs: 1969). Comentario agregado al issue sin cambiar estado ni etiquetas.
+
+
+### Revisión individual: `tests/test_api_credential_issue_2285.py`
+
+- Módulo: API/auth Cloud; entrega, autenticación, rotación, revocación, alcance de compañías y disponibilidad según modo.
+- Dependencias: Flask app Cloud y SQLite en memoria por test; login/password reales; cliente API nuevo para no reutilizar sesión web; usuarios activos/inactivos con concesiones explícitas; no mocks de autenticación.
+- Resultado previo: 8 passed. Final: 8 passed; con validación JWT, revocación de contraseña/sesiones y endpoint de administración: 19 passed con xdist.
+- Clasificación: KEEP ocho escenarios; REFACTOR autenticación helper para usar POST real a `/login` en lugar de escribir claves internas de Flask-Login, extracción del token desde el campo de entrega, status exacto HTTP en el helper API; fortalecidas las vistas `no-store` y los efectos de acción desconocida. Sin eliminación ni alta de tests.
+- Contratos/assertions: credencial entregada solo en respuesta de emisión y no repetida en GET; hash SHA-256 persistido; Authorization real permite el endpoint; rotar/revocar/desactivar usuario devuelve 401 para credenciales inválidas; login web conserva credencial API, y revocación API conserva sesión/token web; `no-store`; usuario sin concesiones es 403; las compañías visibles no se amplían; interfaz no expuesta en Desktop; acción desconocida 400 no altera huella/hash/versión ni JWT web.
+- Mutación: cambiar temporalmente respuesta estándar de rechazo de token de 401 a 500 hizo fallar cuatro asserts de rotación, revocación y usuario inactivo; se restauró `api/__init__.py`, se confirmó diff productivo vacío y archivo/relacionados 19 passed.
+- Cálculos/defectos: no aplica; no se identificaron defectos productivos. Black, Ruff, Flake8 del test y `git diff --check` pasaron; sin workflows ni producto modificados.
+- Commit: `b5a46895` (`test: assert API credential response contracts`; Refs: 2285). Comentario publicado; sin cambio de estado ni etiquetas.
