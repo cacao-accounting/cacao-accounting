@@ -631,7 +631,7 @@
 | `tests/test_dashboard_pending_vouchers_permission.py` | Cloud/RBAC/CTM: KPI de borradores sujeto a permiso de Caja | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con permiso dashboard relacionado 4 passed. REFACTOR conteo autorizado de `>=2` a igualdad con cantidad independiente previa + 2 inserciones; helper ahora devuelve `None`, pues los IDs no se usaban. KEEP omisión del KPI para usuario con consulta contable pero sin consulta de Caja. Mutación que forzó `include_pending_vouchers=True` hizo visible el KPI de 1 al usuario y falló. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `6d0f259f`. |
 | `tests/test_database_canonical_surface.py` | Esquema: superficie canónica sin columnas ni aliases retirados | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed bajo xdist; grupo funcional AR/AP + reversión + controles internos 23 passed. KEEP: los issues cerrados #1683/#1684 documentan expresamente que no deben volver columnas de estado muerto ni aliases de compatibilidad/synonyms pre-Alpha. Aunque estructural, protege una decisión arquitectónica aprobada y evita reintroducir superficie sin consumidores. Sin cambios de test/producto. Linters globales revelan fallos preexistentes en otros archivos aún pendientes: Black 4 archivos y Ruff 2 archivos/7 diagnósticos; Flake8/mypy/pydocstyle pasan; Pylint no instalado. Sin commit de código. |
 | `tests/test_database_engine_smoke.py` | Persistencia: motor SQLAlchemy configurado | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; posterior 1 passed. REFACTOR código aleatorio de moneda a 64 bits y lectura tras `database.session.remove()`, verificando visibilidad desde sesión nueva. Mutación sustituye commit por flush; al cerrar sesión, la fila no persiste y la prueba falla. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Localmente configurado SQLite; matriz CI controla MySQL/PostgreSQL por separado. Commit `0540a2c7`. |
-| `tests/test_database_uri_logging.py` | 2 | pending |
+| `tests/test_database_uri_logging.py` | Configuración/seguridad: diagnóstico de motor no expone URI | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final: 2 passed bajo xdist; configuración local SQLite. KEEP test unitario con URI sintética y prueba database que ejecuta versión real del motor configurado. No se registran usuario, contraseña, SSL ni token; ambas conservan dialecto/versión. Mutación que registró URI falló por revelar secretos. Sin cambios de tests/producto. |
 | `tests/test_database_url_parts.py` | 3 | pending |
 | `tests/test_db_version_postgres_uri.py` | 3 | pending |
 | `tests/test_dead_code_contract.py` | 89 | pending |
@@ -3382,6 +3382,18 @@
 - Cálculos: no aplica. No se modifica producto ni prueba y no corresponde una mutación funcional para un contrato de presencia/ausencia explícito.
 - Linters globales `.venv`: Flake8, mypy y pydocstyle pasan; Black señala 4 archivos ajenos aún pendientes y Ruff señala 7 diagnósticos en `test_sales_invoice_duplicate_fiscal_inventory.py` y `test_schema_contract_i18n.py`; Pylint no está instalado. Este archivo no es origen de esos hallazgos.
 - Commit: ninguno, no se requirieron cambios al archivo; el resultado se registra en el commit documental de esta auditoría.
+
+### Revisión individual: `tests/test_database_uri_logging.py`
+
+- Módulo: configuración/seguridad de diagnóstico de base de datos.
+- Dependencias/componentes: test unitario de `_log_database_version` con URI sintética y versión controlada; prueba marcada `database` crea una app con el motor configurado y ejecuta la consulta real de versión.
+- Resultado previo: 2 passed en 11.01 s. Resultado final tras restaurar mutación: 2 passed en 11.32 s; motor local SQLite.
+- KEEP ambos contratos: el diagnóstico conserva etiqueta/dato de versión y no registra usuario, password, password SSL ni token; la consulta real del motor configurado también registra versión sin exponer la URI completa. El mock del primer caso solo aisla la respuesta del motor para verificar la frontera de logging.
+- Cálculos: no aplica.
+- Capacidad de detección: mutación temporal agregó la URI a `log.info`; el caso unitario falló al encontrar `ci-user`, y mostró también password, SSL y token. Se restauró fuente y el diff productivo quedó vacío.
+- Determinismo: URI ficticia y salida capturada en memoria para el caso unitario; sink se elimina en `finally`; el segundo escenario deja sesión y engine cerrados.
+- Clasificación: KEEP 2, no hay detalles privados superfluos ni expectativas débiles que requieran cambio. Sin cambios en archivo o producto; no se requirió linter por ausencia de modificación de código.
+- Commit: ninguno, no se requirieron cambios al archivo; el resultado queda registrado en el commit documental de esta auditoría.
 
 ### Revisión individual: `tests/test_database_engine_smoke.py`
 
