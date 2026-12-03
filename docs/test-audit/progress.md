@@ -473,7 +473,7 @@
 | `tests/test_attachment_storage_cleanup.py` | 5 | audited | 5→5 KEEP; cinco fallos/recuperaciones distintos de storage; mutation de eventos resueltos detectada; pytest y lint disponible OK; sin cambios de prueba ni producto. |
 | `tests/test_audit_action_labels_contract.py` | 2 | audited | 2→0 REMOVE: ambas assertions duplican el render traducido de cada acción en los dos locales que ya hace `test_audit_timeline_collapse.py`; mutation del label detectada por la prueba de timeline; checks relacionados OK; commit `ababb302` (`Refs: 1968`). |
 | `tests/test_audit_chain_fail_closed.py` | 4 | audited | 4→4 KEEP; cubre ciclo con puntero viejo/ausente por escrituras ORM/Core y verifica rollback; mutación de raíz ausente detectada; relacionadas 8 passed; lint disponible OK, sin cambios. |
-| `tests/test_audit_chain_hash_versions.py` | 4 | pending |
+| `tests/test_audit_chain_hash_versions.py` | 4 | audited | 4→4 REFACTOR; agrega vectores SHA-256 canónicos independientes para v1/v2 y corrige referencia de issue errónea; mutación de omitir identidad v2 detectada; relacionadas 8 passed; lint disponible OK. |
 | `tests/test_audit_query_date_validation.py` | 13 | pending |
 | `tests/test_audit_timeline_collapse.py` | 3 | pending |
 | `tests/test_auth_email_validation_dependency.py` | 12 | pending |
@@ -2015,3 +2015,14 @@
 - Capacidad de detección: muté temporalmente el control de raíz de `_legacy_chain_head` para no rechazar un conjunto sin raíz. En el escenario ORM con puntero ausente la mutación provocó `IndexError`, que no satisface la excepción de dominio `RuntimeError` esperada; el caso falló. Restauré el producto y `git diff --exit-code -- cacao_accounting` quedó limpio.
 - Cálculos: no hay importes contables; el contrato es integridad de evidencia append-only. La corrupción se limita deliberadamente a enlaces y se hace luego de sellar filas válidas, por lo que no simula una cadena válida.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, ejecución relacionada y `git diff --check` pasan. Pylint no está disponible en el entorno; no se añadió dependencia. No se requirieron cambios al archivo y no hay commit de prueba.
+
+### Revisión individual: `tests/test_audit_chain_hash_versions.py`
+
+- Módulo: formato versionado del SHA-256 canónico de filas AuditTrail, con compatibilidad para registros heredados v1 y registros actuales v2.
+- Dependencias: función `compute_payload_hash` aislada con objeto simple y mapeo; no usa BD ni mocks. La fixture contiene valores fijos para todos los campos del payload y fecha determinista.
+- Resultado previo: 4 passed en 8.59 s. Resultado posterior: 4 passed en 8.98 s; junto con los rechazos de escritura ante cadena rota, 8 passed en 11.17 s.
+- Clasificación: REFACTOR `test_hash_v1_ignora_identidad_y_v2_la_incluye` y mantener los cuatro casos como protección diferenciada: identidad excluida/incluida según versión, versión resuelta desde la fila o compatibilidad heredada sin columna, detección de cambio de contenido y equivalencia entre mapping/atributos. Agregué asserts con vectores dorados independientes porque las comparaciones originales usaban exclusivamente salidas del mismo algoritmo y no fijaban el hash contractual. Se corrigió la cabecera `#2079`, cuyo issue enlazado trata otro asunto.
+- Cálculo independiente: para los campos fijos de `_fila(id="AUD-A")`, timestamp canónico `2026-05-12T15:30:00`, JSON ordenado por claves, UTF-8, `ensure_ascii=False` y SHA-256, v1=`0ddffa33fb55283579351833d62cb3485e541f122069494c705ccf41777bd9d5`; v2, al incluir `id`, =`5b48d7cface98784d4f088f4c9334fbf49e73e08e27e23f07ff5744179b6ed3f`. Las expectativas son literales, no se obtienen del código bajo prueba.
+- Capacidad de detección: mutar `_hash_fields` para usar V1_FIELDS en ambas versiones hace fallar el vector v2; fuente productiva restaurada y diff productivo vacío.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pruebas y `git diff --check` pasan. Pylint no está disponible en el entorno; no se añadió dependencia. Sin modificación productiva, workflow ni cobertura.
+- Commit de prueba `abe514d7` (`test: pin audit chain hash vectors`); no hay issue aplicable (la referencia original apuntaba a un issue distinto).
