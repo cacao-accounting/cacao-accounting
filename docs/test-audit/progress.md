@@ -474,7 +474,7 @@
 | `tests/test_audit_action_labels_contract.py` | 2 | audited | 2→0 REMOVE: ambas assertions duplican el render traducido de cada acción en los dos locales que ya hace `test_audit_timeline_collapse.py`; mutation del label detectada por la prueba de timeline; checks relacionados OK; commit `ababb302` (`Refs: 1968`). |
 | `tests/test_audit_chain_fail_closed.py` | 4 | audited | 4→4 KEEP; cubre ciclo con puntero viejo/ausente por escrituras ORM/Core y verifica rollback; mutación de raíz ausente detectada; relacionadas 8 passed; lint disponible OK, sin cambios. |
 | `tests/test_audit_chain_hash_versions.py` | 4 | audited | 4→4 REFACTOR; agrega vectores SHA-256 canónicos independientes para v1/v2 y corrige referencia de issue errónea; mutación de omitir identidad v2 detectada; relacionadas 8 passed; lint disponible OK. |
-| `tests/test_audit_query_date_validation.py` | 13 | pending |
+| `tests/test_audit_query_date_validation.py` | 13 | audited | 13→13 REFACTOR; spy verifica cuatro fechas parseadas en compare-periods solapado; conserva rechazos ISO/rangos en handlers audit y query tools; mutation ValueError detectada; relacionadas 17 passed; checks OK; commit `fdde037a` (`Refs: 1969`). |
 | `tests/test_audit_timeline_collapse.py` | 3 | pending |
 | `tests/test_auth_email_validation_dependency.py` | 12 | pending |
 | `tests/test_auth_secret_storage.py` | 5 | pending |
@@ -2026,3 +2026,14 @@
 - Capacidad de detección: mutar `_hash_fields` para usar V1_FIELDS en ambas versiones hace fallar el vector v2; fuente productiva restaurada y diff productivo vacío.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pruebas y `git diff --check` pasan. Pylint no está disponible en el entorno; no se añadió dependencia. Sin modificación productiva, workflow ni cobertura.
 - Commit de prueba `abe514d7` (`test: pin audit chain hash vectors`); no hay issue aplicable (la referencia original apuntaba a un issue distinto).
+
+### Revisión individual: `tests/test_audit_query_date_validation.py`
+
+- Módulo: validación defensiva de filtros de fecha de los query tools de auditoría, analytics, bancos, pagos, AR/AP y tesorería.
+- Dependencias: handlers registrados llamados directamente bajo app context; se reemplaza únicamente el gate de permisos para aislar la validación de entrada. El resto del handler corre de verdad. El caso de `compare_periods` espía la dependencia de cálculo (ajena al contrato de validación) para verificar parámetros parseados.
+- Resultado previo: 13 passed en 9.12 s. Resultado posterior: 13 passed en 9.50 s; junto con `tests/test_analytics_reversed_range.py`, 17 passed en 9.28 s.
+- Clasificación: KEEP fecha calendario imposible (`2026-02-31`) como `INVALID_PARAMETER` en el resumen de auditoría y en seis familias de handlers; KEEP rango invertido en resumen y cuatro herramientas analytics; KEEP compare-periods válido con intervalos parcialmente solapados y las cuatro fechas originales en `provenance.filters`. REFACTOR este último caso para capturar y comprobar que se entregan exactamente `2026-01-01`–`2026-03-31` y `2026-03-01`–`2026-04-30` como objetos `date`; la superposición de marzo se permite por el contrato aprobado. Se conserva respuesta completa del cálculo stub para aislar el wrapper.
+- Capacidad de detección: la prueba del resumen rechaza un mutation que deja escapar `date.fromisoformat()` como `ValueError` en vez de `QueryToolError(INVALID_PARAMETER)`. Mutación restaurada inmediatamente y diff productivo limpio.
+- Aritmética/fechas: los rangos pasan por validación individual; el primero abarca enero-marzo y el segundo marzo-abril, con solapamiento deliberado de todo marzo. No se verifica un importe calculado ni se presentan valores del mock como resultado de analytics real.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, suites relacionadas y `git diff --check` pasan. Pylint no está disponible en el entorno; no se añadió dependencia. Sin cambios al producto, workflows ni cobertura. Issue #1969 estaba `fixed`; no cambié su estado ni etiquetas.
+- Commit de prueba `fdde037a` (`test: assert parsed query date ranges`; `Refs: 1969`).
