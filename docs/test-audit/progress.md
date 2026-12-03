@@ -452,7 +452,7 @@
 | `tests/test_approval_notes_prerequisites_1375.py` | 4 | audited |
 | `tests/test_approval_reject_disabled.py` | 1 | audited |
 | `tests/test_approval_reject_lock.py` | 2 | audited |
-| `tests/test_approval_request_identity.py` | 5 | pending |
+| `tests/test_approval_request_identity.py` | 5 | audited |
 | `tests/test_approval_rule_precedence_2399.py` | 7 | pending |
 | `tests/test_approval_workflow_preflight.py` | 16 | pending |
 | `tests/test_ar_ap_application_concurrency.py` | 13 | pending |
@@ -1771,3 +1771,18 @@
 - Checks: archivo + rechazo deshabilitado + requisitos de nota, 7 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: ninguno; sin cambios productivos o workflows.
 - Commit: `40f2a252` (`test: verify rejected approval stays terminal`; Refs: 2076).
+
+| `tests/test_approval_request_identity.py` | 5 | audited | 5→5; HTTP cases authenticate by login; assertions distinguish action types; cross-document request test now attempts a real reject at sufficient approval level and verifies no state/action effects; name RBAC role accurately. Baseline/final 4 passed, 1 PostgreSQL case skipped locally; related terminal-state tests 6 passed, 1 skipped; identity mutation detected; checks OK; commit `e79509ca`; #2281.
+
+### Revisión individual: `tests/test_approval_request_identity.py`
+
+- Módulo: identidad de solicitud/doc y decisión en bandeja; rechazo de cruces entre documentos; carrera entre aprobación y rechazo.
+- Dependencias: cuatro casos funcionales usan una app Cloud SQLite en memoria por fixture, dos solicitudes de documento compartido, login y persistencia reales. El quinto requiere PostgreSQL real, dos conexiones y sincronización por eventos; instrumenta el SELECT FOR UPDATE real y observa espera en `pg_stat_activity`.
+- Resultado previo: 4 passed, 1 skipped (PostgreSQL/CHECK_DATABASE). Final: 4 passed, 1 skipped; con pruebas de terminalidad, 6 passed, 1 skipped. El workflow PostgreSQL habilita CHECK_DATABASE y ejecuta suite `-m database --full`.
+- Clasificación: KEEP los cinco contratos. REFACTOR autenticación de sesión privada a `/login`, assertions de conteo de acciones a tipo exacto (`approve`), rol nombrado para compras, y cruce de documento: ahora intenta un rechazo válido por nivel suficiente sobre otra solicitud/doc, conserva ambas solicitudes y cero acciones.
+- Contratos: post de una aprobación terminal no consume una nueva solicitud; una solicitud rechazada no hereda éxito histórico; la solicitud pendiente seleccionada sí aprueba/cancela el documento; request ID ajeno a documento no puede cambiar estado; bajo PostgreSQL, decisiones simultáneas se serializan y dejan una sola acción terminal.
+- Mutación: quitar temporalmente la condición de identidad `ApprovalRequest.document_id == document.id` permitió el rechazo de la solicitud ajena y evitó el ValueError; la prueba falló. Código restaurado, diff productivo vacío.
+- Alcance/límite: el caso de lock real se omite localmente por SQLite; no se sustituye por simulación y se ejecuta únicamente en job PostgreSQL con `CHECK_DATABASE=true`.
+- Checks: archivo y terminalidad de rechazo, 6 passed/1 skipped con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: ninguno; sin cambios productivos o workflows.
+- Commit: `e79509ca` (`test: verify approval request identity`; Refs: 2281).
