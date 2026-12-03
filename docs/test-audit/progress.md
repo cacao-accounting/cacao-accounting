@@ -436,7 +436,7 @@
 | `tests/test_admin_user_roles_integrity.py` | 5 | audited | 5→5; baseline/final 5 passed, relacionados 12 passed; reforzada supervivencia del vínculo tras duplicado rechazado. Commit `b5ca458e`; checks completos OK; comentarios #1682/#2006.
 | `tests/test_advance_allocation_direction.py` | 10 | audited | 8→10; ocho contratos movidos a flujo público y dos brechas añadidas (company y tercero exacto). Baseline 8 passed; final 10 passed; relacionados 14 passed; checks completos OK; mutación de guard de tercero detectada. Commit `319cc592`; comentario #1495.
 | `tests/test_advance_settlement_currency_1569.py` | 3 | audited | 2→3; 1 fallback KEEP, mocked forwarding REPLACE, 2 ADD (persisted GL per active book; missing-rate atomic rejection). Baseline 2 passed; final 3 passed; related 15 passed; mutation detected; checks OK; commit `0bf55040`; issues #1569/#2406.
-| `tests/test_analytics_reversal_scope.py` | 3 | pending |
+| `tests/test_analytics_reversal_scope.py` | 3 | audited | 3→3 KEEP; helper lost unused fixture arg. Baseline 3 passed; final + reversed-range related 7 passed; independent KPI math checked; exclusion mutation detected; checks OK; commit `adcf255a`; #1582.
 | `tests/test_analytics_reversed_range.py` | 4 | pending |
 | `tests/test_api_credential_issue_2285.py` | 8 | pending |
 | `tests/test_approval_approve_reject_concurrency.py` | 1 | pending |
@@ -1557,3 +1557,16 @@
 - Defecto de producto: no se detectó en este archivo; no hubo modificaciones productivas.
 - Linters: Black, Ruff, Flake8 del test; Flake8, Ruff, pydocstyle, mypy y Black completos del producto pasaron; `git diff --check` OK.
 - Commit: `0bf55040` (`test: audit FX advance settlement postings`; Refs: 1569, 2406). Se comentarán los issues; #2406 tenía el seguimiento transferido a certificación y no se alteró su estado ni etiquetas.
+
+
+### Revisión individual: `tests/test_analytics_reversal_scope.py`
+
+- Módulo: R2R/analytics, alcance de anulaciones y reversiones GL por fecha y período.
+- Dependencias: app SQLite aislada por caso, un libro principal, cuentas de ingreso/costo/gasto y líneas GL persistidas en dos períodos contables.
+- Resultado previo: 3 passed. Final: 3 passed; junto con `test_analytics_reversed_range.py`, 7 passed mediante xdist.
+- Clasificación: KEEP los tres escenarios funcionales; REFACTOR del helper para quitar un argumento de fixture que no se usaba. Sin pruebas eliminadas.
+- Contratos: reversa interperíodo efectiva en el periodo de posting; pareja de anulación intraperíodo de efecto cero; KPI y dashboard reflejan reversas activas de ingreso/costo/gasto. El set confirma métricas por fecha, clasificación y vista.
+- Cálculos independientes: crédito original de ingreso 100 → reversa débito 100, ingreso −100; reversa de costo de 30 y gasto de 40 → gross margin −100 − (−30) = −70; net income −100 − (−30) − (−40) = −30. El dashboard agrupa costo+gasto: −30 + −40 = −70; utilidad −100 − (−70) = −30.
+- Mutación: forzar la condición `is_reversal=False` hizo fallar dos escenarios (income real 0 en vez de −100); restauré inmediatamente `cancellation_scope.py`, comprobé diff productivo vacío y 7 pruebas relacionadas exitosas.
+- Defectos productivos: no detectados. Linters Black, Ruff y Flake8 del test pasaron; no se modificaron producto ni workflows.
+- Commit: `adcf255a` (`test: simplify analytics reversal fixtures`; Refs: 1582). Comentario de auditoría publicado sin cambios de estado ni etiquetas.
