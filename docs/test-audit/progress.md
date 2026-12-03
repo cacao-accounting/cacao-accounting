@@ -478,7 +478,7 @@
 | `tests/test_audit_timeline_collapse.py` | 3 | audited | 3→2 MERGE: integra en el test de estado la ausencia de onclick que duplicaba el caso estructural; mantiene label-show/hide, aria y callbacks; mutation de asignación detectada; checks OK; commit `5680c433` (`Refs: 2154`). |
 | `tests/test_auth_email_validation_dependency.py` | 12 | audited | 12→12 REFACTOR; conserva invalid/valid/opcional en 3 formularios + requerido/invalid recuperación; endpoint ahora exige formulario 200 y error visible; mutation Email detectada; relacionadas 15 passed; checks OK; `2546e6ce` (`Refs: 1948`). |
 | `tests/test_auth_secret_storage.py` | 5 | audited | 5→5 REFACTOR: elimina checks de prefijo/longitud del digest; conserva ausencia del secreto raw, validación one-use y no-log; fallo de clave inestable ahora comprueba no persistencia; mutation raw reset detectada; relacionadas 10 pass/1 skip; checks OK; `2d7ce817` (`Refs: 1695`). |
-| `tests/test_balance_confirmation_add_email_controls_1111.py` | 1 | pending |
+| `tests/test_balance_confirmation_add_email_controls_1111.py` | 1 | audited | 1→1 REPLACE: sustituye inspección `toLowerCase()` por POST real de destinatario, captura llamada delegada al servicio real y comprueba normalización + snapshot persistido; mutation de normalización detectada; relacionadas 13 passed; checks OK; `751b069d` (`Refs: 1111`). |
 | `tests/test_balance_confirmation_append_only.py` | 16 | pending |
 | `tests/test_balance_confirmation_applied_notes_1547.py` | 7 | pending |
 | `tests/test_balance_confirmation_attempts.py` | 28 | pending |
@@ -2071,3 +2071,14 @@
 - Seguridad/contabilidad: no hay cálculo contable. La suite demuestra que los secretos raw no se almacenan/loguean y que validación/consumo funcionan; no demuestra resistencia criptográfica por análisis de entropía ni manejo de rotación en despliegue.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pruebas relacionadas y `git diff --check` pasan. Pylint no está disponible; no se agregó dependencia. Sin cambio productivo, workflow ni cobertura.
 - Commit de prueba `2d7ce817` (`test: assert auth secret behavior contracts`; `Refs: 1695`).
+
+### Revisión individual: `tests/test_balance_confirmation_add_email_controls_1111.py`
+
+- Módulo: nuevo destinatario de correo en una solicitud de confirmación de saldos; asociado a #1111.
+- Dependencias: app Flask/SQLite aisladas, formulario autenticado con permisos reales y POST público al endpoint; no requiere JavaScript, correo saliente ni proveedor externo. La prueba envía `emails` como llega al POST y usa un spy delegante sobre `create_balance_confirmation` para observar el límite del handler sin sustituir la creación/persistencia real.
+- Resultado previo: 1 passed en 8.26 s. Resultado posterior: 1 passed; junto con control de contacto/party scope, 13 passed en 12.00 s.
+- Clasificación: REPLACE `test_formulario_usa_tolowercase_en_ambos_controles`, que hacía GET y buscaba literalmente `toLowerCase()`/ausencia de `.lower()` en el HTML, sin ejecutar el botón ni Enter. El nuevo caso publica `  NueVO@Example.Test  `, exige redirección de éxito, verifica que el handler entrega `nuevo@example.test` al servicio y recarga el snapshot persistido para confirmar empresa, tercero y destinatario. La expectativa del email es un literal de dominio, no una llamada a otro cálculo.
+- Capacidad de detección: retirar temporalmente `.lower()` del handler dejó `NueVO@Example.Test` en la llamada al servicio y la regresión falló. Aunque el servicio downstream vuelve a normalizar el snapshot, el spy en el límite evita ese fallback de ocultar el defecto del handler. Código productivo restaurado y diff limpio.
+- Contrato y límite residual: queda protegido el envío del email manual a través del POST y su persistencia normalizada. Este test Python no simula pulsar Enter o Agregar en el navegador; la vieja assertion de markup tampoco lo hacía. No se introduce dependencia browser/Node en la suite Python. No hay cálculo contable.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, suites relacionadas y `git diff --check` pasan. Pylint no disponible en el entorno; no se añadió dependencia. Sin cambio productivo/workflow/cobertura.
+- Commit de prueba `751b069d` (`test: verify balance confirmation recipients`; `Refs: 1111`).
