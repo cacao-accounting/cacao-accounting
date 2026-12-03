@@ -477,7 +477,7 @@
 | `tests/test_audit_query_date_validation.py` | 13 | audited | 13→13 REFACTOR; spy verifica cuatro fechas parseadas en compare-periods solapado; conserva rechazos ISO/rangos en handlers audit y query tools; mutation ValueError detectada; relacionadas 17 passed; checks OK; commit `fdde037a` (`Refs: 1969`). |
 | `tests/test_audit_timeline_collapse.py` | 3 | audited | 3→2 MERGE: integra en el test de estado la ausencia de onclick que duplicaba el caso estructural; mantiene label-show/hide, aria y callbacks; mutation de asignación detectada; checks OK; commit `5680c433` (`Refs: 2154`). |
 | `tests/test_auth_email_validation_dependency.py` | 12 | audited | 12→12 REFACTOR; conserva invalid/valid/opcional en 3 formularios + requerido/invalid recuperación; endpoint ahora exige formulario 200 y error visible; mutation Email detectada; relacionadas 15 passed; checks OK; `2546e6ce` (`Refs: 1948`). |
-| `tests/test_auth_secret_storage.py` | 5 | pending |
+| `tests/test_auth_secret_storage.py` | 5 | audited | 5→5 REFACTOR: elimina checks de prefijo/longitud del digest; conserva ausencia del secreto raw, validación one-use y no-log; fallo de clave inestable ahora comprueba no persistencia; mutation raw reset detectada; relacionadas 10 pass/1 skip; checks OK; `2d7ce817` (`Refs: 1695`). |
 | `tests/test_balance_confirmation_add_email_controls_1111.py` | 1 | pending |
 | `tests/test_balance_confirmation_append_only.py` | 16 | pending |
 | `tests/test_balance_confirmation_applied_notes_1547.py` | 7 | pending |
@@ -2060,3 +2060,14 @@
 - Contabilidad: no hay cálculos monetarios. Los casos protegen política del formulario, no existencia ni entrega de correos reales; el test de endpoint evita tratar un 500 o redirección como validación correcta.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pruebas relacionadas y `git diff --check` pasan. Pylint no está disponible; no se agregó dependencia. Sin cambios de producto, workflows o coverage.
 - Commit de prueba `2546e6ce` (`test: assert recovery email validation`; `Refs: 1948`).
+
+### Revisión individual: `tests/test_auth_secret_storage.py`
+
+- Módulo: no persistir tokens de reset, OTP ni credenciales de dispositivo en claro; validación de un solo uso y fail-closed sin clave estable. Relacionado con #1695.
+- Dependencias: fixture con app y SQLite en memoria por caso, usuario aislado mediante sufijo UUID; operaciones reales de emisión/validación y lectura de filas, sin mocks. Logs se capturan con caplog.
+- Resultado previo: 5 passed en 10.84 s. Resultado posterior: 5 passed en 10.12 s; junto con suites de concurrencia, revocación de sesiones y entrega de reset: 10 passed, 1 skipped en 12.27 s; el skip documentado de `test_password_reset_token_concurrency.py:80` requiere PostgreSQL para reproducir competencia de emisión.
+- Clasificación: KEEP emisión/validación one-use del reset con ausencia del valor raw en fila y logs; KEEP OTP correcto una sola vez y sin secretos en tabla/log; KEEP OTP incorrecto incrementa intentos y no bloquea el código correcto inmediatamente; KEEP cookie de dispositivo solo verifica con el token emitido y rechaza uno diferente; REFACTOR fallo sin `AUTH_TOKEN_KEY_STABLE` para comprobar también que no se insertó OTP. Eliminé assertions de prefijo `$` y longitudes exactas del digest (representación/almacenamiento privado, no contrato de seguridad).
+- Capacidad de detección: reemplazar temporalmente el digest de token reset por el valor raw hizo fallar `registro.token != token`; restauré inmediatamente y `git diff --exit-code -- cacao_accounting` quedó limpio.
+- Seguridad/contabilidad: no hay cálculo contable. La suite demuestra que los secretos raw no se almacenan/loguean y que validación/consumo funcionan; no demuestra resistencia criptográfica por análisis de entropía ni manejo de rotación en despliegue.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pruebas relacionadas y `git diff --check` pasan. Pylint no está disponible; no se agregó dependencia. Sin cambio productivo, workflow ni cobertura.
+- Commit de prueba `2d7ce817` (`test: assert auth secret behavior contracts`; `Refs: 1695`).
