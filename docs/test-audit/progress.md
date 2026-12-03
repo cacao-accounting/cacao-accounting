@@ -591,7 +591,7 @@
 | `tests/test_cash_reports_visibility.py` | CTM/RBAC: visibilidad de enlaces de reportes bancarios | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | 2 passed antes/después; junto con permisos de navegación relacionados: 6 passed. Casos positivos verifican HTTP 200 y ambos reportes con permiso `reportes`; caso negativo verifica HTTP 200 y que no aparece ninguno. Mutación temporal de la condición mostró enlaces sin permiso y el test falló. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit OK; Pylint no instalado. Sin cambios productivos. Commit `b4ec2283`. |
 | `tests/test_cash_transfer_form.py` | CTM: formularios de transferencia y notas bancarias | 9 | 5 | 4 | 0 | 0 | 0 | 0 | 9 | audited | 9 passed antes/después; grupo de transferencias/notas y conciliación relacionada: 33 passed. Los rechazos ahora comparan pagos, referencias, relaciones documentales y asientos GL. Mutación quitando rollback dejó un PaymentEntry huérfano y el test falló; rollback restaurado. Cálculo de referencia: 100 NIO a tasa 1 mantiene 100 NIO. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit OK; Pylint no instalado. Sin cambios productivos. Commit `01997442`. |
 | `tests/test_cash_transfer_list_currency.py` | CTM: lista de transferencias en monedas y precisión respectivas | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | 2 passed antes/después; cinco archivos relacionados: 18 passed. Se extraen celdas visibles y se verifica la fila propia, evitando búsquedas amplias sobre todo el HTML. Cálculos independientes: 100 USD × 36.5 = 3,650 NIO; USD 100.5000 se muestra 100.50, moneda destino escala 0 con 12,345. Mutación que usó moneda origen para la pierna destino detectada. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit OK; Pylint no instalado. Sin cambios productivos. Commit `430f1c8c`. |
-| `tests/test_cash_validation_cluster.py` | 10 | pending |
+| `tests/test_cash_validation_cluster.py` | CTM: periodicidades de pronóstico semanal/mensual | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 10 | audited | Baseline 10 passed; final tras restaurar mutación 10 passed. 3 formatos inválidos rechazados, 2 válidos cubren el año en 53 semanas/12 meses contiguos, endpoint rechaza sin crear y acepta ambos modos. Mutación que rechazó `weekly` y `monthly` falló en ambos casos válidos. Cálculo independiente de límites FY2026. Sin cambios al archivo ni producto; Pylint no instalado. Registro en commit docs. |
 | `tests/test_catalog_inactive_creation.py` | 6 | pending |
 | `tests/test_catalog_loading_transaction.py` | 3 | pending |
 | `tests/test_catalog_onboarding_without_entities.py` | 3 | pending |
@@ -3029,3 +3029,15 @@
 - Capacidad de detección: se cambió temporalmente la moneda de destino por la de origen. La fila mostró `3,650.00 USD` en lugar de NIO y el test falló. Plantilla restaurada; diff productivo vacío.
 - Determinismo/calidad: sufijos UUID únicos, filas seleccionadas por su documento y cleanup limitado a las filas propias; fixture autouse restaura DB por caso. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit pasan; Pylint no está instalado. Sin cambios a producto, fixtures globales, workflows o cobertura.
 - Commit: `430f1c8c` (`test: acota importes por fila de transferencia`).
+
+
+### Revisión individual: `tests/test_cash_validation_cluster.py`
+
+- Módulo: CTM, selección de periodicidad de pronóstico semanal o mensual.
+- Dependencias/componentes: `FiscalYear` del fixture, servicio `generate_periods` y ruta real de creación del pronóstico; SQLite de worker restaurada por prueba.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_cash_validation_cluster.py -q` — 10 passed en 12.31 s. Resultado final tras restaurar la mutación: 10 passed en 11.49 s.
+- Clasificación: KEEP los diez casos parametrizados. Los tres valores no soportados prueban rechazo de dominio; weekly y monthly prueban períodos completos y sin huecos; pruebas de ruta validan que solicitudes inválidas no persisten y que ambas opciones soportadas crean un borrador.
+- Contratos/cálculos: FY2026 es 01-ene–31-dic (365 días). Semanas consecutivas de hasta siete días requieren ceil(365/7)=53 períodos; mensual requiere 12 períodos; el primero termina el 7-ene o 31-ene respectivamente, con continuidad diaria hasta 31-dic. `annual`, `daily` y valor desconocido deben rechazarse.
+- Capacidad de detección: inversión temporal del predicado para rechazar weekly/monthly hizo fallar los dos casos válidos por `ValueError`; servicio restaurado y archivo vuelve a pasar.
+- Determinismo/calidad: fechas de FY fijas, versión con UUID, fixture autouse repone la DB. No depende de orden ni del número de workers. Archivo sin cambios y sin reducción de cobertura; sin cambios productivos, fixtures globales, workflows ni exclusiones.
+- Commit: sin commit de pruebas porque no hizo falta modificar el archivo; queda registrado en el commit de progreso asociado.
