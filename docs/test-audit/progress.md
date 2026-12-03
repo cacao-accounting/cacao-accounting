@@ -503,7 +503,7 @@
 | `tests/test_bank_auto_reconcile_pending_approval_1503.py` | 1 | audited | 1→1 REFACTOR: valida el payload único enviado a revisión (compañía, fecha, fuente, destino e importe 100), mantiene transacción sin conciliar y cero registros aplicados; score simulado corregido a 85. Baseline 1 passed/8.16 s; final 1 passed/8.20 s; grupo de cuatro archivos 14 passed; mutación que reporta aprobación pendiente como aplicada detectada; checks OK; `a7ec0727`.
 | `tests/test_bank_auto_reference_contains.py` | 9 | audited | 9→9: KEEP los 6 casos de ausencia/no coincidencia, casing válido y comodín literal; REFACTOR reglas global/sin filtro para afirmar resultado, asignación e item persistido; REFACTOR caso manual/automático para comparar candidato, estado exacto e importe; REFACTOR comodín para confirmar que no reconcilia ni escribe partidas. Baseline 9 passed/11.06 s; final 9 passed/13.00 s; relacionados 13 passed; mutaciones de casing, `%` y filtro manual detectadas; checks OK; `a127c2f4`.
 | `tests/test_bank_balance_currency_1560.py` | 2 | audited | 2→2 KEEP sin cambios: ambas APIs conservan el saldo USD de cuenta separado del total KPI NIO. Baseline 2 passed/9.11 s; final 2 passed/8.73 s; dashboard/query relacionados 18 passed; mutar ambas lecturas para usar el débito base (360 como USD) fue detectado en cada prueba; checks OK; sin commit de test.
-| `tests/test_bank_balance_summary_currency.py` | 1 | pending |
+| `tests/test_bank_balance_summary_currency.py` | 1 | audited | 1→1 KEEP: compara el saldo final del resumen USD con importes de cuenta USD, incluida una revaluación que no mueve USD. Baseline 1 passed/7.74 s; final 1 passed/8.19 s; relacionados 7 passed; mutación que fuerza conversión de los importes base produjo 99.6164 USD y fue detectada; checks OK; sin commit de test.
 | `tests/test_bank_difference_reconciliation_transition.py` | 1 | pending |
 | `tests/test_bank_import_actor_1067.py` | 5 | pending |
 | `tests/test_bank_internal_transfer_batch_reconcile_1303.py` | 2 | pending |
@@ -2359,3 +2359,15 @@
 - Capacidad de detección: reemplacé temporalmente en cada lectura la expresión de importe de cuenta por débito menos crédito en moneda base. Dashboard y handler devolvieron 360 bajo etiqueta USD y cada prueba falló esperando 10. Restauré ambos archivos productivos byte por byte; `git diff --exit-code -- cacao_accounting` pasó.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, `git diff --check` y los relacionados pasan; Pylint no está instalado en `.venv`. Sin cambios a pruebas, producto, fixtures, workflows o coverage.
 - Sin commit de prueba: el archivo estaba correctamente diseñado y se conservó.
+
+
+### Revisión individual: `tests/test_bank_balance_summary_currency.py`
+
+- Módulo: R2R/CTM, saldo final del reporte bancario en moneda de la cuenta; #1560.
+- Dependencias: fixture contable aislada, libro primario, una cuenta bancaria USD y dos GLEntry persistidas; consulta real a `get_bank_balance_summary`.
+- Resultado previo: 1 passed en 7.74 s. Resultado final, tras mutación restaurada: 1 passed en 8.19 s. Validación relacionada del saldo dashboard y saldo inicial de movimientos bancarios: 7 passed.
+- Clasificación: KEEP sin cambios. El test no asume que el saldo bancario USD sea el saldo base NIO: comprueba la fila USD y su total de reporte mediante las cantidades ya persistidas en moneda de cuenta. La línea de revaluación con 0 USD no altera el nominal bancario.
+- Recalculo independiente: depósitos/ajustes en moneda de cuenta suman 100 USD + 0 USD = 100 USD. En moneda base, las líneas son 3,600 NIO + 36 NIO; esa suma no se presenta como si fueran USD. Con el tipo disponible de 36.50 NIO/USD, forzar la conversión de los 3,636 NIO produciría aproximadamente 99.6164 USD, que no representa el saldo nominal de la cuenta y es el resultado que la mutación provocó. El escenario valida presentación del saldo en moneda de cuenta, no la contabilización del asiento de revaluación.
+- Capacidad de detección: desactivé temporalmente la rama que usa los importes GL en moneda de cuenta y obligué a procesar solo débitos/créditos base con conversión; el test falló al recibir 99.61643736 USD en lugar de 100. Restauré `reportes/services.py` byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, `git diff --check` y los 7 tests relacionados pasan; Pylint no está instalado en `.venv`. Sin cambios de test, producto, fixtures compartidas, workflows o coverage.
+- Sin commit de prueba: el contrato estaba correctamente protegido.
