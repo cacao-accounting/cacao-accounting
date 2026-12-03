@@ -447,7 +447,7 @@
 | `tests/test_approval_engine_doctypes.py` | 2 | audited |
 | `tests/test_approval_invalid_action_review.py` | 1 | audited |
 | `tests/test_approval_matrix_any_rule_1701.py` | 2 | audited |
-| `tests/test_approval_matrix_reference_validation.py` | 9 | pending |
+| `tests/test_approval_matrix_reference_validation.py` | 9 | audited |
 | `tests/test_approval_matrix_render_state.py` | 1 | pending |
 | `tests/test_approval_notes_prerequisites_1375.py` | 4 | pending |
 | `tests/test_approval_reject_disabled.py` | 1 | pending |
@@ -1699,3 +1699,17 @@
 - Checks: 2 passed en validación previa y posterior con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: ninguno; sin cambios productivos o workflows.
 - Commit: `e7034c37` (`test: verify approval matrix rule outcomes`; Refs: 1701).
+
+| `tests/test_approval_matrix_reference_validation.py` | 9 | audited | 9→9; remove unused fixture user; parse rendered option values semantically instead of looping over internal doctype constant; strengthen persisted valid-rule fields. Baseline 9 passed; final + ANY matrix tests 11 passed; unsupported-type mutation detected; checks OK; commit `b93ba47a`; #1995.
+
+### Revisión individual: `tests/test_approval_matrix_reference_validation.py`
+
+- Módulo: configuración de matriz de aprobación; referencias de compañía/receptor/tipo, persistencia y opciones de formulario.
+- Dependencias: app SQLite; rol único por prueba y módulo admin habilitado temporalmente con restauración al teardown; POST por cliente autenticado.
+- Resultado previo: 9 passed. Final: 9 passed; junto con pruebas de regla ANY/rol, 11 passed bajo xdist.
+- Clasificación: KEEP las cinco entradas inválidas parametrizadas, creación válida, rechazo de tipo registrado sin dispatcher, selección de tipos y tratamiento de regla histórica. REFACTOR fixture para quitar usuario sin uso; UI test parsea valores de opciones como HTML y protege opciones conocidas soportadas más exclusión de tipo futuro no enviable, sin afirmar que el catálogo privado es contrato completo. ADD assertions al persistir la regla válida (receptor, nivel, límites y estado exactos).
+- Contratos: referencias inválidas no crean filas y devuelven error controlado; regla válida persiste configuración exacta; tipo registrado pero no enviable no se guarda ni ofrece como opción; una regla histórica deshabilitada no puede reactivarse, pero sí permanecer deshabilitada.
+- Mutación: quitar temporalmente la validación de tipo enviable permitió insertar `bank_transaction`; el caso falló en el número de reglas persistidas. `admin/services.py` restaurado, diff productivo vacío.
+- Checks: archivo y ANY/precedencia, 11 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: ninguno; sin cambios productivos o workflows.
+- Commit: `b93ba47a` (`test: audit approval matrix reference forms`; Refs: 1995).
