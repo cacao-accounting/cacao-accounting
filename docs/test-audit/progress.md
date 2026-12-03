@@ -428,7 +428,7 @@
 | `tests/test_admin_reference_validation_2324.py` | 7 | audited | 7 KEEP; baseline/post 7 passed; relacionados 61 passed, 1 skipped; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_role_form_i18n.py` | 4 | audited | 4 KEEP; baseline/post 4 passed; relacionados 16 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_role_list_active_only.py` | 3 | audited | 1 KEEP, 1 REFACTOR, 1 MERGE; final 2; baseline 3 passed, final 2 passed; relacionados 12 passed; lint OK; commit `4ea4e3fb`.
-| `tests/test_admin_role_permission_concurrency.py` | 1 | pending |
+| `tests/test_admin_role_permission_concurrency.py` | 1 | audited | 1 KEEP; baseline/post 1 passed; repeat xdist n=2 1 passed; related 8 passed; lint OK; no changes.
 | `tests/test_admin_tax_enums_translation.py` | 4 | pending |
 | `tests/test_admin_tax_rule_form.py` | 42 | pending |
 | `tests/test_admin_tax_type_validation.py` | 10 | pending |
@@ -1457,3 +1457,15 @@
 - Cálculos: no aplica. No se depende del orden de ejecución ni de filas residuales.
 - Linters: Black, Ruff y Flake8 pasaron. No ejecuté mutación; invertir disponibilidad o selección de los roles hace fallar sus assertions de checkbox.
 - Commit: `4ea4e3fb` (`test: consolidate revoked role form contract`; Refs: 2064). Sin cambios de producto.
+
+
+### Revisión individual: `tests/test_admin_role_permission_concurrency.py`
+
+- Módulo: RBAC y concurrencia al reemplazar una matriz de permisos de rol.
+- Dependencias: app SQLite dedicada en `tmp_path` o backend externo opt-in, módulo admin preexistente en motores remotos, usuario/rol/módulo únicos y barrera determinística de dos POST simultáneos; cleanup de filas y motor. Timeout explícito evita cuelgues.
+- Resultado previo/posterior: 1 passed. Repetición aislada `pytest -n 2`: 1 passed; con pruebas relacionadas de integridad de asignaciones/listado: 8 passed.
+- Clasificación: KEEP. Assertion exacta de dos respuestas aceptadas y una sola fila final para rol/módulo que contiene una de las dos matrices completas enviadas. Detecta la unión corrupta y filas parciales, sin fijar cuál solicitud gana una carrera legítima.
+- Cálculos: no aplica. La ejecución concurrente usa dos workers internos sincronizados dentro del test; pytest-xdist también se conserva.
+- Revisé skip del backend externo: exige `CHECK_DATABASE=true`, y no modifica el módulo admin si la base remota no está preconfigurada.
+- Linters: Black check, Ruff y Flake8 pasaron. La repetición con distinto número de workers es validación de determinismo, no mutación manual.
+- Commit: ninguno; no se requieren cambios. Issue #2000 ya tiene commits de cobertura y estado separado; esta auditoría no cambia etiquetas.
