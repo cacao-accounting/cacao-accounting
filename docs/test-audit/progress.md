@@ -420,7 +420,7 @@
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_admin_deactivation_revokes_session.py` | 1 | pending |
+| `tests/test_admin_deactivation_revokes_session.py` | 1 | audited | Ruta administrativa real; final 1 passed, relacionados 13 passed; lint OK; test commit `c2f8f5f7`.
 | `tests/test_admin_email_settings_validation.py` | 6 | pending |
 | `tests/test_admin_label_tables_render.py` | 4 | pending |
 | `tests/test_admin_password_revokes_credentials.py` | 1 | pending |
@@ -1361,3 +1361,15 @@
 - Continuar con el primer archivo pendiente del inventario; antes de tocar cada archivo ejecutar su línea base con `pytest -n auto <archivo>` y revisar todos sus casos.
 - No iniciar refactor global de fixtures. `tests/conftest.py` se audita de forma dedicada y cualquier cambio allí requiere correr la suite completa inmediatamente.
 - La suite contiene 5.740 casos recogidos, de los cuales 63 están omitidos por skip en la línea base; revisar la legitimidad de skips al auditar sus archivos.
+
+
+### Revisión individual: `tests/test_admin_deactivation_revokes_session.py`
+
+- Módulo: RBAC/autenticación; revocación de sesiones tras desactivar una cuenta.
+- Dependencias: app SQLite compartida por worker, usuario de referencia admin y usuario de prueba UUID; módulo Cloud `admin` y `accounting` habilitados temporalmente. Limpieza explícita del usuario creado.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_admin_deactivation_revokes_session.py` — 1 passed. Resultado final: mismo archivo 1 passed; junto con `test_admin_password_revokes_credentials.py`, `test_admin_role_list_active_only.py` y `test_admin_user_errors_i18n.py`: 13 passed.
+- Clasificación: REPLACE de la verificación directa de `cargar_sesion` por operación observable: sesión autorizada, desactivación mediante POST administrativo, persistencia de `active=False` y `auth_version=1`, y redirección de la sesión anterior a login. El estado `_login_user` se limpia entre clientes porque el fixture autouse conserva un app context durante la prueba.
+- Recalculo: no hay cálculo monetario; la versión esperada es 0 inicial + 1 por revocación.
+- Contrato protegido: una sesión emitida no permite seguir usando `/app` luego de desactivar a su titular. La aserción de versión detecta además omisiones de revocación de credenciales.
+- Linters: Black, Ruff y Flake8 pasaron. No se modificó código productivo.
+- Commit: `c2f8f5f7` (`test: audit session revocation contract`; Refs: 1732).
