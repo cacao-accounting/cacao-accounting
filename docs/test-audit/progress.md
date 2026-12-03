@@ -453,7 +453,7 @@
 | `tests/test_approval_reject_disabled.py` | 1 | audited |
 | `tests/test_approval_reject_lock.py` | 2 | audited |
 | `tests/test_approval_request_identity.py` | 5 | audited |
-| `tests/test_approval_rule_precedence_2399.py` | 7 | pending |
+| `tests/test_approval_rule_precedence_2399.py` | 7 | audited |
 | `tests/test_approval_workflow_preflight.py` | 16 | pending |
 | `tests/test_ar_ap_application_concurrency.py` | 13 | pending |
 | `tests/test_arap_aging_signed_credits_1585.py` | 18 | pending |
@@ -1786,3 +1786,17 @@
 - Checks: archivo y terminalidad de rechazo, 6 passed/1 skipped con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: ninguno; sin cambios productivos o workflows.
 - Commit: `e79509ca` (`test: verify approval request identity`; Refs: 2281).
+
+| `tests/test_approval_rule_precedence_2399.py` | 7 | audited | 7→7; remove private rule-list/applicability assertions in favor of `can_approve`; create highest-level request via public request_approval; retain exact rejection evidence. Baseline/final 7 passed; precedence mutation detected; checks OK; commit `d0b0c521`; #2399.
+
+### Revisión individual: `tests/test_approval_rule_precedence_2399.py`
+
+- Módulo: RBAC de Approval Matrix; precedencia de usuario/rol/ANY, cobertura monetaria y nivel requerido.
+- Dependencias: SQLite aislada, usuario ordinary con permiso de ventas y acceso a compañía; matrices y solicitudes persistidas. Una solicitud se crea mediante `ApprovalEngine.request_approval` para verificar nivel asignado.
+- Resultado previo: 7 passed. Final: 7 passed; junto con matriz ANY, 9 passed bajo xdist.
+- Clasificación: KEEP los siete escenarios. REFACTOR cinco casos que inspeccionaban `_get_user_rules` y `_find_applicable_rule` para comprobar `can_approve`; en el escenario de rangos superpuestos, la solicitud y su nivel se derivan por el camino público. El rechazo conserva aserciones específicas sobre acción, importe, nivel y límite aplicable.
+- Verificación independiente: NIO 150 supera el límite específico 100 pero cabe en global 1000; una regla personal fuera de rango también prevalece sobre rol/global y debe denegar. Para importe 2000, regla personal nivel1 cubre hasta 5000 y global nivel3 hasta10000, por lo que el nivel requerido correcto es max(1,3)=3; el aprobador con solo regla personal nivel1 no puede completar la aprobación. Para el rechazo NIO 10, el rango personal con límite 99.99 es el seleccionado y persistido.
+- Mutación: mezclar temporalmente reglas globales con una regla de rol específica permitió autorizar NIO 150 fuera del límite 100; `can_approve` devolvió True y el test falló. Restauré `approval_engine.py`, diff productivo vacío.
+- Checks: archivo + ANY matrix, 9 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: ninguno; sin cambios productivos o workflows.
+- Commit: `d0b0c521` (`test: verify approval rule precedence outcomes`; Refs: 2399).
