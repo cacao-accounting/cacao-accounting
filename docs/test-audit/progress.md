@@ -531,7 +531,7 @@
 | `tests/test_bank_statement_error_i18n.py` | Importaciones/CTM: traducción de errores visibles de extracto | 12 | 11 | 1 | 0 | 0 | 0 | 0 | 12 | audited | Baseline 12 passed; final 12 passed; relacionados 52 passed; mutación de traducción del detalle detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `eda124c3`. |
 | `tests/test_bank_statement_import_concurrency.py` | Importaciones/CTM: duplicado concurrente de movimiento bancario | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final local 1 omitido por SQLite; relacionado 7 passed, 2 omitidos; sincronización confirma segundo worker iniciado y verifica rechazo/una fila; CI base run `46979502548` pasó engines SQLite/MySQL/PostgreSQL; mutación local no disponible; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `aaa93a07`. |
 | `tests/test_bank_statement_import_legacy_redirect.py` | CTM/Importaciones: tablero y asistente compartido de importación | 3 | 0 | 1 | 0 | 2 | 0 | 0 | 1 | audited | Baseline 3 passed; final/grupo 16 passed; mutaciones de enlace y opción del asistente detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `638feebc`. |
-| `tests/test_bank_statement_inactive_account_1538.py` | 2 | pending |
+| `tests/test_bank_statement_inactive_account_1538.py` | Importaciones/CTM: rechazo y revalidación de cuenta bancaria inactiva | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 19 passed; mutaciones de validación/persistencia detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `22af87e5`. |
 | `tests/test_bank_statement_negative_amounts_1505.py` | 4 | pending |
 | `tests/test_bank_statement_no_ref_dedup_1510.py` | 1 | pending |
 | `tests/test_bank_statement_precision_validation.py` | 9 | pending |
@@ -2692,3 +2692,15 @@
 - Capacidad de detección: cambiar el enlace del dashboard a inicio falló la comprobación del destino; quitar `bank_statement` del selector falló el recorrido al asistente. Mutaciones restauradas y `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: respuestas fixtureadas por la app aislada habitual, contenido de registro estable, sin escritura de datos. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
 - Commit de prueba: `638feebc` (`test: verify shared bank import assistant`).
+
+
+### Revisión individual: `tests/test_bank_statement_inactive_account_1538.py`
+
+- Módulo: Importaciones/CTM, rechazo de cuentas inactivas tanto en validación del lote como al persistir si el estado cambió tras validar.
+- Dependencias: `entorno_contable_aislado`, banco/cuenta únicos UUID bajo compañía cacao con moneda NIO y `is_active=False`; `validate_document`, `build_document`, `persist_document`; lectura de transacciones por cuenta.
+- Resultado previo: 2 passed (7.90 s). Resultado final individual: 2 passed (8.19 s). Relacionados con errores localizados, monto negativo y asistente de importación: 19 passed (11.62 s).
+- Clasificación: KEEP el test de validación de cuenta inactiva. REFACTOR el test de persistencia para comprobar cero transacciones asociadas a la cuenta rechazada, no que toda la DB aislada carezca de cualquier movimiento bancario.
+- Cálculos: no aplica; la fila usa un depósito válido de 10 NIO y fecha fija 2026-05-15 para aislar la condición de cuenta.
+- Capacidad de detección: omitir el rechazo `is_active` en `validate_document` hizo fallar el error de dominio esperado; omitir la revalidación en `persist_document` permitió el insert y falló la expectativa ValueError. Mutaciones restauradas y `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: cuenta con UUID, app/base aislada de xdist, importe/fecha fijos, estado rechazado comprobado con filtro account ID. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures comunes, workflows o coverage.
+- Commit de prueba: `22af87e5` (`test: scope inactive bank assertion`).
