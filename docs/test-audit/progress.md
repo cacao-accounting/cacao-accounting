@@ -603,7 +603,7 @@
 | `tests/test_collaboration_task_company_revocation.py` | RBAC/colaboración: tareas y acceso vigente | 8 | 5 | 2 | 0 | 1 | 0 | 0 | 7 | audited | Baseline 8 passed; final 7 passed; archivo relacionado de destinatarios incluido: 11 passed. Eliminada prueba que solo prohibía llamar un helper interno y duplicaba el conteo funcional; corregidos docstring y asserts HTTP en dos casos. Mutación del scope devolvió tarea revocada y fue detectada. Sin cambios de producto; commit `4aafd523`. |
 | `tests/test_collaboration_task_recipients_scope.py` | RBAC/colaboración: destinatarios por compañía y módulo | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; grupo con revocación de tareas: 11 passed. Se agregó candidato Beta con el mismo módulo y se separaron rechazos por compañía/módulo; esto volvió no vacua la cobertura. Mutación de filtro expuso Beta y falló. Sin cambios productivos; commit `f27cf446`. |
 | `tests/test_commercial_lists_currency.py` | O2C/S2P: moneda transaccional en listados | 11 | 0 | 11 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed; final 11 passed. Las 11 variantes comprueban moneda/importe dentro de la fila de su documento concreto. Mutación de la orden a NIO detectada. Cálculo verificado: 100 en USD/EUR, 2 decimales, sin conversión. Sin cambios de producto; commit `dccfd8d6`. |
-| `tests/test_company_party_preferences_cleanup.py` | 5 | pending |
+| `tests/test_company_party_preferences_cleanup.py` | Compras/ventas: preferencias por tercero y moneda | 5 | 3 | 0 | 0 | 2 | 0 | 0 | 3 | audited | Baseline 5 passed; final 3 passed; relacionados 96 passed. Eliminadas dos comprobaciones estructurales sobre atributos ORM y existencia de helper. Se conservan rechazo de preferencia retirada, persistencia de configuración comercial y prelación de moneda. Mutación que ignoró la moneda fuente detectada. Sin cambios de producto; commit pendiente. |
 | `tests/test_compose_postgres_stack.py` | 1 | pending |
 | `tests/test_concurrency_seed_contract.py` | 3 | pending |
 | `tests/test_config_env_bool.py` | 14 | pending |
@@ -3182,3 +3182,15 @@
 - Capacidad de detección: la plantilla de órdenes se alteró temporalmente para presentar NIO; el caso `/buying/purchase-order/list` falló en la fila `PO-usd` aunque el HTML aún contuviera otros importes. Plantilla restaurada inmediatamente y `git diff --exit-code` confirmó que no quedan cambios de template/producto.
 - Determinismo/calidad: fixture de app/base aislada; fechas fijas; xdist final pasó. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan. Pylint no disponible (`No module named pylint`). Sin cambios a producto o workflow.
 - Commit: `dccfd8d6` (`test: vincula moneda al documento listado`).
+
+
+### Revisión individual: `tests/test_company_party_preferences_cleanup.py`
+
+- Módulo: compras/ventas y Document Flow; configuración comercial de relación tercero-compañía y resolución de moneda transaccional.
+- Dependencias/componentes: app SQLite por test; servicio real de configuración de tercero y `currency_resolver`; `SimpleNamespace` solo representa el documento fuente mínimo para resolver moneda.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_company_party_preferences_cleanup.py -q` — 5 passed en 9.14 s. Final: 3 passed en 14.41 s. Módulos relacionados de moneda, precios de tercero, validación de configuración y cuentas de control: 96 passed en 19.77 s.
+- Clasificación individual: REMOVE `test_removed_preferences_are_not_part_of_the_model` (assertea existencia/ausencia de atributos ORM sin flujo observable) y `test_currency_resolver_has_no_dead_party_currency_reader` (solo comprueba que un helper ya no existe). KEEP rechazo de parámetro obsoleto, round-trip de relación y configuración comercial mediante upsert/lector y resolución source/user/company. Inicial 5, final 3. Cobertura estructural retirada; permanece el contrato observable de moneda y los valores comerciales activos.
+- Contratos/cálculo independiente: configuración vigente persiste y se lee por la compañía; moneda fuente USD prevalece y no admite conflicto EUR; sin fuente se acepta moneda seleccionada EUR; sin selección se usa moneda funcional NIO. Todas tienen base NIO explícita. No hay conversión ni importe en estas pruebas, por lo que no aplica cálculo monetario/tasa.
+- Capacidad de detección: se alteró temporalmente el resolver para permitir que la selección del usuario reemplazara fuentes. El caso falló porque no lanzó `DocumentFlowError` para fuente USD/selección EUR. Resolver restaurado inmediatamente y `git diff --exit-code -- cacao_accounting/document_flow/currency_resolver.py` pasó.
+- Determinismo/calidad: SQLite aislado y sin servicios externos; xdist final pasó. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan; Pylint no está instalado. Sin cambios productivos o de workflow.
+- Commit: pendiente.
