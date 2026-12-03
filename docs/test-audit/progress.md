@@ -475,7 +475,7 @@
 | `tests/test_audit_chain_fail_closed.py` | 4 | audited | 4→4 KEEP; cubre ciclo con puntero viejo/ausente por escrituras ORM/Core y verifica rollback; mutación de raíz ausente detectada; relacionadas 8 passed; lint disponible OK, sin cambios. |
 | `tests/test_audit_chain_hash_versions.py` | 4 | audited | 4→4 REFACTOR; agrega vectores SHA-256 canónicos independientes para v1/v2 y corrige referencia de issue errónea; mutación de omitir identidad v2 detectada; relacionadas 8 passed; lint disponible OK. |
 | `tests/test_audit_query_date_validation.py` | 13 | audited | 13→13 REFACTOR; spy verifica cuatro fechas parseadas en compare-periods solapado; conserva rechazos ISO/rangos en handlers audit y query tools; mutation ValueError detectada; relacionadas 17 passed; checks OK; commit `fdde037a` (`Refs: 1969`). |
-| `tests/test_audit_timeline_collapse.py` | 3 | pending |
+| `tests/test_audit_timeline_collapse.py` | 3 | audited | 3→2 MERGE: integra en el test de estado la ausencia de onclick que duplicaba el caso estructural; mantiene label-show/hide, aria y callbacks; mutation de asignación detectada; checks OK; commit `5680c433` (`Refs: 2154`). |
 | `tests/test_auth_email_validation_dependency.py` | 12 | pending |
 | `tests/test_auth_secret_storage.py` | 5 | pending |
 | `tests/test_balance_confirmation_add_email_controls_1111.py` | 1 | pending |
@@ -2037,3 +2037,15 @@
 - Aritmética/fechas: los rangos pasan por validación individual; el primero abarca enero-marzo y el segundo marzo-abril, con solapamiento deliberado de todo marzo. No se verifica un importe calculado ni se presentan valores del mock como resultado de analytics real.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, suites relacionadas y `git diff --check` pasan. Pylint no está disponible en el entorno; no se añadió dependencia. Sin cambios al producto, workflows ni cobertura. Issue #1969 estaba `fixed`; no cambié su estado ni etiquetas.
 - Commit de prueba `fdde037a` (`test: assert parsed query date ranges`; `Refs: 1969`).
+
+### Revisión individual: `tests/test_audit_timeline_collapse.py`
+
+- Módulo: control de «eventos anteriores» en la línea de tiempo de auditoría y etiquetas para las acciones auditables.
+- Dependencias: render del macro Jinja con Flask request context y filas simples; no hay DB ni estado compartido. No se ejecuta navegador en el job de pytest.
+- Resultado previo: 3 passed en 8.85 s. Resultado posterior: 2 passed en 8.26 s; el tercer caso continúa verificando todas las 39 acciones permitidas en ambos locales.
+- Clasificación: MERGE `test_colapso_de_eventos_anteriores_actualiza_etiqueta_tras_el_toggle` (assertions solo de ausencia de `onclick` y presencia de listeners/atributos) con `test_la_etiqueta_resultante_sigue_el_estado_del_panel`, que ya valida etiquetas para ambos estados, `aria-expanded`, atributos y asociación de eventos con textos. Se agregó a este último la garantía de que el control no depende de `onclick` inline. KEEP la comprobación de render localizado para las 39 acciones, que ejecuta el template en español e inglés y exige etiquetas no fallback visibles en HTML.
+- Capacidad de detección: al quitar temporalmente la asignación de texto tras `shown.bs.collapse`, el caso de estado falló porque ya no encontró el callback esperado. Restauré el template y `git diff --exit-code -- cacao_accounting` confirmó cero cambios productivos.
+- Contrato y límite: issue #2154 define que el texto refleje el estado posterior a abrir/cerrar. El caso protege los textos y su asociación al evento en el JavaScript renderizado, pero no ejecuta realmente Bootstrap ni navegador; hoy es una verificación de salida de template, acoplada al script inline. El job Python no instala Node/DOM/navegador y el repo no ofrece un harness de browser para este template. Riesgo residual documentado; no se introdujo una dependencia cruzada del entorno para resolverlo.
+- Cálculos: no aplica. Sin cambios a workflows, fixtures compartidas o cobertura.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pytest y `git diff --check` pasan. Pylint no está instalado en el entorno; no se agregó dependencia.
+- Commit de prueba `5680c433` (`test: merge audit timeline toggle checks`; `Refs: 2154`).
