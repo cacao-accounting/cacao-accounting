@@ -459,7 +459,7 @@
 | `tests/test_arap_aging_signed_credits_1585.py` | 18 | audited |
 | `tests/test_arap_allocation_idempotency.py` | 5 | audited |
 | `tests/test_arap_allocation_persisted_fingerprint.py` | 10 | audited |
-| `tests/test_arap_credit_balance_and_subledger.py` | 9 | pending |
+| `tests/test_arap_credit_balance_and_subledger.py` | 9 | audited |
 | `tests/test_arap_exchange_rate_guard.py` | 2 | pending |
 | `tests/test_arap_gl_orphan_rows_1837.py` | 3 | pending |
 | `tests/test_arap_historical_fx_1545.py` | 7 | pending |
@@ -1867,3 +1867,16 @@
 - Mutaciones: quitar el filtro `PaymentReference.payment_id == payment_id` hizo fallar los dos parámetros del test de aislamiento. Forzar temporalmente la huella a una constante hizo fallar ambos parámetros del conflicto por importe (80 persistido frente a 100 solicitado). Producto restaurado después de cada experimento y diff productivo vacío.
 - Aislamiento/calidad: bases in-memory y app por fixture parametrizado; UUID por datos, sin recursos compartidos ni orden requerido. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambio en producto, workflow, coverage o exclusiones.
 - Issue histórico #1836 actualizado con los resultados de esta ruta persistida. Commit de prueba: `bcfa8fc6` (`test: verify persisted allocation fingerprints`; Refs: 1836). El commit de progreso se registrará después.
+
+| `tests/test_arap_credit_balance_and_subledger.py` | 9 | audited | 9→6; mover aserciones de helpers privados a resultados de balance confirmation/subledger; eliminar 3 duplicados ya protegidos con escenarios más informativos en `test_balance_confirmation_applied_notes_1547.py`; 6 final pasan; checks OK; commit `ad8fc1eb` (`test: audit ARAP credit report contracts`; Refs: 1113, 1116).
+
+### Revisión individual: `tests/test_arap_credit_balance_and_subledger.py`
+
+- Módulos: confirmación de saldos AR por nota de crédito y subledger AR/AP de devoluciones. Los contratos quedan verificados en `get_open_documents_at_cutoff` y `get_ar_ap_subledger`, ambos con documentos y filas del ledger persistidos.
+- Dependencias: fixture de compañía/tercero SQLite, nota o devolución publicada, movimientos AR/AP de apertura y aplicación, corte fijo 1-jun-2026. No hay mocks ni consultas al backend remoto.
+- Resultado previo/final: baseline `.venv/bin/pytest -n auto tests/test_arap_credit_balance_and_subledger.py` — 9 passed (12.38 s); final — 6 passed (10.80 s). El archivo relacionado `test_balance_confirmation_applied_notes_1547.py` también se ejecutó tras los cambios: conjunto 13 passed (18.24 s).
+- Clasificación: REFACTOR seis escenarios conservados para usar resultados de servicios públicos en vez de `_invoice_open_items` y `_subledger_document_amounts`; la salida del subledger ahora se comprueba con signos de presentación. KEEP la nota no canónica ni aplicada (saldo abierto −500), KEEP la nota canónica totalmente aplicada (−500+500=0, no abierta), KEEP devolución AR sin aplicación, KEEP devolución AR aplicada parcialmente, KEEP espejo AP sin aplicación y KEEP espejo AP parcialmente aplicado. REMOVE tres duplicados: parcial canónico −500+200=−300, parcial legacy 500−200=−300 y cierre legacy 500−500=0 ya quedan cubiertos por escenarios más informativos de `test_balance_confirmation_applied_notes_1547.py`; ese archivo conserva sus verificaciones de factura neta además de nota y vínculo. Archivo reducido 9→6, sin eliminar los únicos protectores de un contrato.
+- Cálculos independientes: NIO, tasa/base 1. Una nota sin ledger ni aplicación mantiene −500; nota canónica totalmente aplicada combina apertura −500 y aplicación +500 para saldo 0. Una devolución original 20 sin consumo conserva saldo firmado −20 y paid 0; al aplicar 5, resta 15 y la presentación contable es paid −5 y outstanding −15. Las mismas magnitudes se verifican por separado en AR y AP.
+- Mutación: retirar la orientación `document_sign` del cálculo canónico de pago hizo fallar los escenarios parciales de AR y AP: reportaron paid −35 en vez de −5 para saldo restante −15. El servicio fue restaurado; diff productivo vacío. No se repitió mutación de doble descuento porque el escenario canónico parcial equivalente continúa en el archivo relacionado ejecutado.
+- Aislamiento/calidad: datos por fixture, corte fijo, sin dependencia de orden; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios en producto, workflow, coverage, ni exclusiones.
+- Issues relacionados: #1113 (doble descuento) y #1116 (signo del pago en devoluciones); #1547 conserva el caso más completo que reemplaza las tres redundancias. Entrega registrada en los issues #1113 y #1116 tras el commit `ad8fc1eb` (`test: audit ARAP credit report contracts`).
