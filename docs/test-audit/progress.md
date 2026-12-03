@@ -517,7 +517,7 @@
 | `tests/test_bank_numbering_conflict_feedback.py` | 12 | audited | 12→12 KEEP: ejercita la ruta 409 y su JSON, el template seguro de recuperación, 8 respuestas adversas (409/400/500/HTML/JSON malformado/mensaje hostil/red), éxito y recarga explícita; preserva edición, CSRF y datos locales. Baseline 12 passed/12 JWT warnings/16.23 s; final 12 passed/12 warnings/18.55 s; grupo de numbering 35 passed/21 warnings; mutación que elimina estado 409 detectada en 4 escenarios; Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; sin cambios de prueba/producto. |
 | `tests/test_bank_numbering_csrf.py` | CTM/RBAC: configuración de numeración bancaria, CSRF y unicidad | 11 | 5 | 6 | 0 | 0 | 0 | 0 | 11 | audited | 11 passed antes y después; 24 relacionados passed; atomicidad detectó mutación de commit parcial (4 fallos), CSRF detectó omisión del header; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `a8989dd2`. |
 | `tests/test_bank_numbering_inactive_references.py` | CTM: chequera predeterminada en alta de cuenta bancaria | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | 3 passed antes y después; grupo de referencias y formularios bancarios 51 passed; mutaciones de vigencia y compañía detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `6982de51`. |
-| `tests/test_bank_payment_naming_series_1808.py` | 9 | pending |
+| `tests/test_bank_payment_naming_series_1808.py` | CTM: series de numeración por tipo de pago y selectores UI | 9 | 4 | 5 | 0 | 0 | 0 | 0 | 9 | audited | 9 passed antes y después; cinco tipos prueban el identificador final frente a una serie alternativa; grupo de formularios/numeración 51 passed; mutación que acepta el default legado produjo cinco fallos; checks OK; commit `369031b7`. |
 | `tests/test_bank_reconciliation_company.py` | 5 | pending |
 | `tests/test_bank_reconciliation_internal_transfer_multicurrency.py` | 3 | pending |
 | `tests/test_bank_reconciliation_interperiod_reversal_1502.py` | 1 | pending |
@@ -2525,3 +2525,15 @@
 - Capacidad de detección: retirar temporalmente la validación de `is_active` hizo que el POST creara la cuenta y devolviera 302, fallando el caso de inactivación. Retirar la validación de compañía produjo el mismo fallo en el caso de aislamiento. Las dos mutaciones se restauraron; `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: datos con sufijo UUID; cambios mutados quedan dentro de la base restaurada del caso. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios en producto, factories/fixtures compartidas, workflows ni coverage.
 - Commit de prueba: `6982de51` (`test: verify bank checkbook defaults end to end`).
+
+
+### Revisión individual: `tests/test_bank_payment_naming_series_1808.py`
+
+- Módulo: CTM, numeración bancaria diferenciada para pagos, cobros, transferencias y notas; asociación de configuración por cuenta/tipo y filtros de secuencia en los formularios.
+- Dependencias: app/base SQLite aislada por test; `BankAccount`, series, secuencias y mapas reales; resolución bancaria seguida de `assign_document_identifier`; GET autenticados de formularios. No hay mocks ni datos compartidos.
+- Resultado previo: 9 passed en 13.90 s. Resultado final individual: 9 passed en 13.62 s. Grupo con configuración CSRF, referencias y formularios de cuentas bancarias: 51 passed en 28.54 s.
+- Clasificación: REFACTOR los cinco parámetros (pay, receive, internal_transfer, debit_note, credit_note) para verificar el documento numerado completo ante un default legado incompatible, ante una configuración que también apunta al legado y ante una configuración específica válida. Se agrega una serie competidora compatible, una secuencia fallback explícita y la selección se contrasta contra el ID persistido y el identificador exacto `BANK_<TYPE>-00001`; la salida no depende de una única serie elegible por defecto. KEEP los tres filtros de los formularios de notas/transferencia y el selector pago/cobro dinámico: comprueban el filtro `entity_type` que comunica la UI con el contrato de búsqueda de series.
+- Cálculos: no hay importes ni cálculos financieros; el número esperado es prefijo configurado más consecutivo inicial 1 con padding 5 (`00001`).
+- Capacidad de detección: retiré temporalmente la guarda que descarta defaults `payment_entry` para un tipo bancario; los cinco flujos fallaron al intentar asignar una serie de tipo de documento incompatible. Restauré `services.py`; `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: datos con sufijo UUID; secuencias separadas para la serie explícita y el fallback; fixture de app/base aislada y paralelismo xdist. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. Sin cambios al producto, fixtures compartidas, workflows o coverage.
+- Commit de prueba: `369031b7` (`test: verify bank payment series selection`).
