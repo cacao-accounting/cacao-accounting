@@ -34,6 +34,7 @@
 | `tests/test_accounting_period_closed_edit.py` | R2R: edición y reapertura de períodos | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; con contratos de cierre y año fiscal relacionados: 12 passed; sin cambios requeridos. Verifica rechazo y conservación persistida, controles observables de UI y edición tras reapertura. |
 | `tests/test_accounting_period_disabled_close.py` | R2R: habilitación y cierre mensual | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed; archivo + contratos de edición/año fiscal: 12 passed; conserva el filtro cloud con skip explícito en Desktop. Protege exclusión/rechazo/persistencia de corridas y reapertura sin alterar `enabled`. |
 | `tests/test_accounting_period_fiscal_year_contract.py` | R2R: período y año fiscal de posteo | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; sin cambios requeridos. Cubre referencia nula, año extranjero, año insuficiente y período válido; el posteo inválido permanece draft y sin GL. |
+| `tests/test_accounting_period_overlap.py` | R2R: rangos de períodos contables | 7 | 5 | 2 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed; final 7 passed; con año fiscal/edición relacionada 14 passed; black/ruff/flake8 OK. Formularios completos y mensaje específico en los rechazos por rango invertido; commit `55765456`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -325,11 +326,21 @@
 - Aislamiento/xdist: UUID por compañía y corrida; app SQLite efímera por caso de servicio; cuatro workers pasan. Sin cambios de archivo o producto; no se requieren linters ni commit de pruebas.
 - Commit: ninguno; no se requirieron modificaciones.
 
+### Revisión individual: `tests/test_accounting_period_overlap.py`
+
+- Módulo: R2R, validación de fechas de períodos contables por compañía.
+- Dependencias: rutas Flask autenticadas y SQLite por worker; fixture crea dos compañías/años con grants de admin explícitos, y borra períodos, años, grants y entidades. Los ids/nombres de caso usan UUID para evitar colisiones en xdist.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_period_overlap.py` — 7 passed en 10.46 s. Resultado final: 7 passed en 11.76 s; relacionado con casos de año fiscal y edición de período: 14 passed en 13.38 s.
+- KEEP (5): alta rechaza solapamiento; rango adyacente se permite; edición rechaza solapamiento sin reescribir fechas; edición de rango libre actualiza ambas fechas; fechas coincidentes son válidas entre compañías diferentes.
+- REFACTOR (2): los casos de alta/edición con rango invertido omitían `id` obligatorio y solo observaban status 200 y ausencia/preservación de filas, permitiendo falso positivo por validación de formulario distinta. Ahora envían todos los campos mediante `_formulario`, usan nombres UUID y exigen el mensaje específico “La fecha final no puede ser anterior a la fecha de inicio.”; mantienen la verificación persistida de rechazo.
+- Recalculo independiente: los rangos de fecha son inclusivos. Marzo 1–31 seguido por abril 1–30 es adyacente sin día compartido; un rango que cubre 15 de marzo–15 de abril sí se cruza con marzo 1–31; fechas iguales entre Beta y Gamma no se solapan bajo el contrato por compañía. El período invertido (31-dic a 1-ene) se rechaza antes de persistir.
+- Aislamiento/calidad: no hay cálculos monetarios. El fixture es propio, los nombres nuevos no se comparten y se ejecutó con cuatro workers. Black (127), ruff, flake8 y diff-check pasan. Sin cambios productivos.
+- Commit: `55765456` (`test: assert inverted period range errors`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_accounting_period_overlap.py` | 7 | pending |
 | `tests/test_accounting_unit_detail_404.py` | 2 | pending |
 | `tests/test_accounting_write_actions_required.py` | 46 | pending |
 | `tests/test_admin_badge_keyword_contract.py` | 3 | pending |
