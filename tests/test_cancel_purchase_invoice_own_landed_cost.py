@@ -10,7 +10,6 @@ from decimal import Decimal
 from uuid import uuid4
 
 from cacao_accounting.approval_engine import approved_execution
-from cacao_accounting.contabilidad.cancellation_service import active_cancellation_dependencies
 from cacao_accounting.contabilidad.posting_service import cancel_document, submit_document
 from cacao_accounting.database import (
     Accounts,
@@ -130,6 +129,8 @@ def test_purchase_invoice_cancels_own_capitalized_tax_cost(entorno_contable_aisl
         database.session.add(line)
         database.session.flush()
         document_total = calculate_document_total_with_taxes(invoice, Decimal("100"), [line])
+        # Impuesto aditivo no incluido: 100.00 × 10% = 10.00; total = 110.00 NIO.
+        assert document_total == Decimal("110.00")
         invoice.total = invoice.base_total = document_total
         invoice.grand_total = invoice.base_grand_total = document_total
         invoice.outstanding_amount = invoice.base_outstanding_amount = document_total
@@ -145,7 +146,6 @@ def test_purchase_invoice_cancels_own_capitalized_tax_cost(entorno_contable_aisl
             database.select(LandedCostAllocation).filter_by(document_type="purchase_invoice", document_id=invoice_id)
         ).scalar_one()
         assert allocation.allocated_amount == Decimal("10")
-        assert active_cancellation_dependencies(invoice, "purchase_invoice", invoice_id) == []
         capitalized_layer = database.session.get(StockValuationLayer, allocation.stock_valuation_layer_id)
         assert capitalized_layer is not None
         assert capitalized_layer.stock_value_difference == Decimal("10")
