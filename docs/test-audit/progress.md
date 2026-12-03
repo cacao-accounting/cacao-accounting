@@ -16,7 +16,7 @@
 | `tests/test_3way_delivery_requirement.py` | O2C: orden, entrega y factura | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | #1813; baseline y post: 9 passed; sin cambios requeridos. |
 | `tests/test_account_movement_export_complete.py` | R2R: detalle y exportación de movimientos | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; relacionados 14 passed; black/ruff/flake8 OK; commit `0be41cae`. |
 | `tests/imports/test_bank_statement_reference_grouping.py` | S2P/CTM: importación de extracto bancario | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Consolidada en importación CSV real de `test_bank_transaction_identity_uniqueness.py`; 7 passed, 1 skipped; commit `62c0ffeb`. |
-| `tests/imports/test_import_structure.py` | Importaciones: estructura, validación y atomicidad | 18 | 15 | 1 | 2 | 0 | 0 | 0 | 16 | audited | 18 passed antes; 16 después; black/ruff/flake8 OK; mutación de rollback detectada; commit pendiente. |
+| `tests/imports/test_import_structure.py` | Importaciones: estructura, validación y atomicidad | 18 | 15 | 1 | 2 | 0 | 0 | 0 | 16 | audited | 18 passed antes; 16 después; black/ruff/flake8 OK; mutación de rollback detectada; commit `cfbf0cc8`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -78,7 +78,7 @@
 - Mutación selectiva: se omitió temporalmente el `rollback` de `_handle_execution_error`; `test_unexpected_adapter_failure_rolls_back_pending_rows` falló porque encontró la fila pendiente en DB. Código restaurado inmediatamente; `git diff --quiet` confirma que el archivo productivo no tiene cambios.
 - Paralelismo: carrera usa dos threads, barrera, base SQLite exclusiva en `tmp_path`; el archivo completo pasó con xdist.
 - Linters: black, ruff y flake8 sobre el archivo pasan; `git diff --check` pasa.
-- Commit: pendiente.
+- Commit: `cfbf0cc8` (`test: consolidate import structure validation cases`).
 
 ## Inventario pendiente
 
