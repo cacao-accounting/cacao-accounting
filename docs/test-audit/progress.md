@@ -19,7 +19,7 @@
 | `tests/imports/test_import_structure.py` | Importaciones: estructura, validación y atomicidad | 18 | 15 | 1 | 2 | 0 | 0 | 0 | 16 | audited | 18 passed antes; 16 después; black/ruff/flake8 OK; mutación de rollback detectada; commit `cfbf0cc8`. |
 | `tests/imports/test_reader_resource_limits.py` | Importaciones: límites CSV/XLS/XLSX/ODS | 46 | 37 | 8 | 1 | 0 | 0 | 0 | 45 | audited | 46 passed antes; 45 después; black/ruff/flake8 OK; mutación de límite detectada; commit `03fcc508`. |
 | `tests/imports/test_readers_contract.py` | Importaciones: contrato común de lectores | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | 5 passed en 7.80 s; sin cambios. |
-| `tests/imports/test_xls_reader_datemode.py` | Importaciones: seriales de fecha XLS | 12 | 4 | 8 | 0 | 0 | 0 | 0 | 12 | audited | 12 passed antes/después; fechas esperadas independientes; mutación de epoch detectada; commit pendiente. |
+| `tests/imports/test_xls_reader_datemode.py` | Importaciones: seriales de fecha XLS | 12 | 4 | 8 | 0 | 0 | 0 | 0 | 12 | audited | 12 passed antes/después; fechas esperadas independientes; mutación de epoch detectada; commit `26c453af`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -117,7 +117,7 @@
 - Recalculo independiente: para 2026-05-15, desde 1899-12-30 = 46.157 días (datemode 1900); desde 1904-01-01 = 44.695 días (datemode 1904); diferencia = 1.462 días. `FECHA_ESPERADA` sigue fijada a `datetime(2026, 5, 15)`, independiente del código bajo prueba.
 - Mutation check: sustitución temporal de `workbook.datemode` por `0`; el caso de 1904 falló con 2022-05-14 frente al esperado 2026-05-15 (1.462 días de diferencia); el caso 1900 pasó. Código restaurado y diff productivo vacío.
 - Paralelismo/calidad: xdist con los 12 casos pasa; black, ruff, flake8 y diff-check pasan.
-- Commit: pendiente.
+- Commit: `26c453af` (`test: derive XLS date serials independently`).
 
 ## Inventario pendiente
 
