@@ -36,6 +36,7 @@
 | `tests/test_accounting_period_fiscal_year_contract.py` | R2R: período y año fiscal de posteo | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; sin cambios requeridos. Cubre referencia nula, año extranjero, año insuficiente y período válido; el posteo inválido permanece draft y sin GL. |
 | `tests/test_accounting_period_overlap.py` | R2R: rangos de períodos contables | 7 | 5 | 2 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed; final 7 passed; con año fiscal/edición relacionada 14 passed; black/ruff/flake8 OK. Formularios completos y mensaje específico en los rechazos por rango invertido; commit `55765456`. |
 | `tests/test_accounting_unit_detail_404.py` | R2R: detalle de unidad de negocio | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con el contrato común de catálogos 13 passed; black/ruff/flake8 OK. Conserva el 404 de identificador inválido y detalle positivo; elimina assertions de body redundantes; commit `448df7c4`. |
+| `tests/test_accounting_write_actions_required.py` | RBAC: permisos de escritura en rutas contables | 46 | 23 | 23 | 0 | 0 | 0 | 0 | 46 | audited | Baseline 46 passed; final con permisos de acción 49 passed; black/ruff/flake8 OK. Mantiene 23 denegaciones y exige que las respuestas autorizadas no sean 5xx; commit `19ca785c`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -349,11 +350,22 @@
 - Aislamiento/calidad: el GET no produce efectos; el UUID evita colisiones; cuatro workers pasaron junto al conjunto compartido de 404. Black (127), ruff, flake8 y diff-check pasan. Sin cambios productivos.
 - Commit: `448df7c4` (`test: trim unit missing detail assertions`).
 
+### Revisión individual: `tests/test_accounting_write_actions_required.py`
+
+- Módulo: RBAC de rutas de configuración y operaciones administrativas de Contabilidad.
+- Dependencias: fixture por caso crea una app Cloud SQLite efímera, moneda y módulo accounting, dos usuarios con roles reales (access/view frente a todas las acciones) y autentica Flask clients mediante sesión. UUID separa usuarios/roles; DB y engine se limpian por prueba.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_write_actions_required.py` — 46 passed en 17.01 s. Resultado posterior con `tests/test_accounting_action_permission.py`: 49 passed en 17.20 s.
+- KEEP (23): cada una de 23 rutas de escritura/listado restringido devuelve 403 al rol que solo tiene acceso/consulta. Los endpoints comprenden POST y GET de alta, edición, aprobación, cierre, importación, anulación y configuración, con paths que faltan intencionalmente para probar autorización antes del procesamiento del recurso.
+- REFACTOR (23): el control positivo comprobaba solamente `status_code != 403`, por lo que una ruta autorizada que fallara con 500 también pasaría. Se añade el límite `status_code < 500`, manteniendo 200/302 válidos porque varios paths usan registros ausentes o reglas que redirigen. En una corrida diagnóstica temporal sin xdist, las 23 rutas terminaron en 200 o 302; instrumentación retirada antes de los cambios/commit.
+- Contrato y efectos: el negativo certifica denegación del guard de acción antes de alcanzar la operación; para el control positivo se valida que la ruta no termine en error interno. No se usan mocks de permisos. Las acciones con datos inexistentes no se presentan como validaciones de persistencia; la creación de moneda con roles reales y ausencia de fila está cubierta por `test_accounting_action_permission.py`.
+- Cálculos: no aplica. No hay importes ni reglas contables numéricas.
+- Aislamiento/calidad: app y SQLite efímeras por caso, UUID por usuario/rol; xdist con cuatro workers pasó. Black (127), ruff, flake8 y diff-check pasan. Sin cambios productivos.
+- Commit: `19ca785c` (`test: reject 500s in permission route checks`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_accounting_write_actions_required.py` | 46 | pending |
 | `tests/test_admin_badge_keyword_contract.py` | 3 | pending |
 | `tests/test_admin_checkbox_state.py` | 4 | pending |
 | `tests/test_admin_company_access_recovery_2321.py` | 7 | pending |
