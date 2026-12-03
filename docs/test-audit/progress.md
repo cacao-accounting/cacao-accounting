@@ -493,7 +493,7 @@
 | `tests/test_balance_confirmation_terminal_not_expired.py` | 4 | audited | 4→4 REFACTOR: establece confirmed/disputed mediante POST público con snapshot válido; comprueba respuesta, respondiente e invitación intactos tras abrir el enlace vencido; la expiración activa cierra también la invitación. Baseline 4 passed; final 4 passed; relacionadas 16 passed, 2 skips PostgreSQL; mutation de expiración terminal detectada; checks OK; `baab2d74`. |
 | `tests/test_bank_account_company_ownership.py` | 13 | audited | 13→13 REFACTOR: pago destino e importación pasan por servicios/validador de fila; journal draft y posting de comprobante persistido ejercitan límites funcionales y verifican ausencia de borrador/GL. Baseline 13 passed; final 13 passed; relacionadas 37 passed; cuatro mutaciones de propiedad detectadas; checks OK; `06f2ebef`. |
 | `tests/test_bank_account_currency_validation.py` | 2 | audited | 2→2 REFACTOR: prueba el formulario real; control determinístico desactiva la moneda después de cargar choices y exige rechazo sin cuenta persistida, mientras la moneda activa se guarda. Baseline 2 passed; final 2 passed; mutation de revalidación detectada; checks OK; `e18200b2`. |
-| `tests/test_bank_account_duplicate_http.py` | 1 | pending |
+| `tests/test_bank_account_duplicate_http.py` | 1 | audited | 1→1 KEEP, sin cambios: primera alta redirige; el duplicado devuelve error controlado y deja exactamente una fila de esa compañía/número. Baseline 1 passed; final 1 passed; mutation sin restricción única detectada; checks OK; sin commit de prueba. |
 | `tests/test_bank_account_form_validation.py` | 13 | pending |
 | `tests/test_bank_account_list_company_pagination.py` | 1 | pending |
 | `tests/test_bank_account_reference_validation.py` | 17 | pending |
@@ -2239,3 +2239,15 @@
 - Capacidad de detección: omití temporalmente `Currency.active` en la validación del servicio. El POST creó la cuenta y la prueba de carrera falló. Restauré productivo, repetí ambos casos y confirmé que no queda diff en `cacao_accounting`.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado en `.venv`. Sin cambios a workflow, factories compartidas, coverage ni producto.
 - Commit de prueba: `e18200b2` (`test: validate bank account currency at submit`). Sin defecto de producto identificado.
+
+
+### Revisión individual: `tests/test_bank_account_duplicate_http.py`
+
+- Módulo: CTM, unicidad de cuenta bancaria por compañía y manejo HTTP de colisiones; #1980.
+- Dependencias: app SQLite aislada por worker, usuario administrador autenticado, banco activo, moneda y formulario real con CSRF obtenido por GET. La fixture elimina únicamente la cuenta bancaria maestra temporal y el banco creados por el caso; no elimina evidencia contable.
+- Resultado previo: 1 passed en 10.14 s. Resultado final: 1 passed en 9.15 s.
+- Clasificación individual: KEEP `test_cuenta_duplicada_no_produce_500`; crea la cuenta por primera vez, repite exactamente la misma operación HTTP y verifica redirect inicial, rechazo controlado y cardinalidad exacta de una cuenta con el par company/number solicitado. El caso protege tanto la garantía de unicidad como la respuesta controlada al usuario. Sin duplicación identificada ni cambio necesario.
+- Cálculos: no aplica; no hay importes ni conversión de monedas.
+- Capacidad de detección: eliminé temporalmente de los metadatos del modelo la restricción única `(company, account_no)`. La solicitud repetida produjo persistencia duplicada y el test falló. Restauré el código, repetí el caso y `git diff --exit-code -- cacao_accounting` confirmó que no quedó mutación.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado en `.venv`. Sin cambios a workflow, producto, fixtures compartidas o coverage.
+- Sin commit de prueba: no se requirieron cambios.
