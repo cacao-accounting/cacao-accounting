@@ -3066,4 +3066,4 @@
 - Cálculos: no aplica.
 - Capacidad de detección: commit temporal añadido al final de `cargar_catalogos` hizo que `session.in_transaction()` fuera False; el caso falló. Fuente restaurada; diff de producto vacío.
 - Determinismo/calidad: CSV reside en `tmp_path`; cada app usa SQLite aislada; fallos monkeypatch específicos y restaurados. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit pasan; Pylint no está instalado. Sin cambios a producto o workflows.
-- Commit: `PENDING`.
+- Commit: `e0ffaf1f` (`test: valida transacción del catálogo`).
