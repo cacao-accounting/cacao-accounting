@@ -443,7 +443,7 @@
 | `tests/test_approval_cancel_fail_closed_1728.py` | 4 | audited | 4→4 REFACTOR; baseline 4 passed, final + related 11 passed; no-rule mutation detected; checks OK; commit `84d690ef`; #1728.
 | `tests/test_approval_cancel_posted_dispatch.py` | 1 | audited | 3→1; remove 2 structural/mock checks; replace sales debit note dispatch spy with real approval + GL/AR evidence. Baseline 3 passed; final 1 passed; related 6 passed; dispatch mutation detected; checks OK; commit `67fa4cfe`; #1642.
 | `tests/test_approval_cancel_purchase_notes_1642.py` | 2 | audited |
-| `tests/test_approval_count_scope.py` | 10 | pending |
+| `tests/test_approval_count_scope.py` | 9 | audited |
 | `tests/test_approval_engine_doctypes.py` | 3 | pending |
 | `tests/test_approval_invalid_action_review.py` | 2 | pending |
 | `tests/test_approval_matrix_any_rule_1701.py` | 2 | pending |
@@ -1643,3 +1643,17 @@
 - Checks: archivo y tres grupos relacionados, 5 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: no se identificaron defectos ni se modificó producto o workflow.
 - Commit: `b55dfb8f` (`test: audit approved purchase note cancellations`; Refs: 1642).
+
+| `tests/test_approval_count_scope.py` | 9 | audited | 10→9; remove SQL table/query-count test tied to ORM query shape; authenticate HTTP cases through login; fix pagination dates. Baseline 10 passed; final + related 13 passed; authorization mutation detected; checks OK; commit `381477bb`; #2059.
+
+### Revisión individual: `tests/test_approval_count_scope.py`
+
+- Módulo: alcance Cloud de insignia y bandeja de aprobaciones, revocación de acceso, cambios de regla y paginación.
+- Dependencias: SQLite en memoria por fixture; dos compañías, usuarios/roles, reglas y solicitudes reales. Los casos HTTP ahora pasan por `/login`; `_contar` usa el servicio en request context para el contrato de insignia.
+- Resultado previo: 10 passed. Final: 9 passed; con `test_approval_invalid_action_review.py` y `test_document_status_multiple_approvals.py`, 13 passed con xdist.
+- Clasificación: KEEP los nueve comportamientos de acceso, persistencia de toggle y páginas visibles. REFACTOR autenticación de cliente, que ya no escribe `_user_id`/`_fresh` privados de Flask-Login; fechas de orden ahora parten de `datetime(2099, 1, 1)` fijo. REMOVE una prueba que contaba SELECT por nombres de tablas; ese detalle acoplaba el test a la forma SQL/ORM y solapaba la verificación funcional 20+5 filas con navegación siguiente/anterior. La eliminación no retira un contrato de negocio.
+- Contratos/assertions: insignia y bandeja solo exponen las compañías y módulos autorizados; reglas de importe fuera de rango excluidas; administrador Cloud limitado a concesiones aun después de revocar acceso; POST directo no crea acción ni cambia estado; toggle conserva regla y cambia estado persistido; paginación muestra 20 y 5 documentos distintos.
+- Mutación: quitar temporalmente la evaluación final de `ApprovalEngine.can_approve` hizo que `test_aprobador_solo_cuenta_su_compania` contara 3 en vez de 2; el caso del administrador restringido también corrió y pasó. Restauré el servicio y no hay diff productivo. Una mutación separada que amplió solo los candidatos de compañía sobrevivió: ese prefiltrado es optimización defensiva, y la autorización final sigue protegiendo el resultado funcional.
+- Checks: archivo más dos grupos relacionados, 13 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron. La primera corrida pos-edición detectó un import `timedelta` faltante y luego lint encontró import redundante; ambos se corrigieron antes de la corrida final.
+- Defectos/producto: ninguno; sin cambios productivos o de workflow.
+- Commit: `381477bb` (`test: audit pending approval scope`; Refs: 2059).
