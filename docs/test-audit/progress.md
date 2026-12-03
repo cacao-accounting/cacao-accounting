@@ -486,7 +486,7 @@
 | `tests/test_balance_confirmation_contact_scope.py` | 7 | audited | 7→7 REFACTOR: fija fecha de corte; rechazos de edición/alta verifican que no cambien contacto ni vínculo y no creen huérfanos; mutation quitando filtro de compañía filtró correo Beta y fue detectada; relacionadas 14 passed; checks OK; `56ea9327` (`Refs: 1777, 1998, 2128`). |
 | `tests/test_balance_confirmation_delivery_concurrency.py` | 4 | audited | 4→2: REMOVE dos SQLite casos que duplicaban manualmente el UPDATE de respuesta; REPLACE dos casos PostgreSQL para ejecutar POST público `/respond` frente a expiración real, con barreras/eventos y assertions de estado/invitación; local final 2 skipped por SQLite; 44 relacionadas passed, 2 skipped; checks OK; `6a989492` (`Refs: 1702`). PostgreSQL CI requerido para ejecutar los dos casos. |
 | `tests/test_balance_confirmation_delivery_failures.py` | 12 | audited | 12→12 REPLACE: el check directo del helper de claim ahora simula una respuesta terminal en el endpoint resend y exige que no haya correo ni rotación de invitaciones; mutation de ignorar claim detectada; relacionadas 44 passed, 2 skipped; checks OK; `f73d5c03` (`Refs: 1702`). |
-| `tests/test_balance_confirmation_document_no.py` | 2 | pending |
+| `tests/test_balance_confirmation_document_no.py` | 2 | audited | 2→1 MERGE/REPLACE: elimina llamada al helper privado e incorpora colisión controlada de IDs con prefijo ULID común en dos creaciones reales; verifica `CONF-{ID}` completo y no colisión; mutation de truncado de ID detectada; relacionadas 10 passed; checks OK; `49d0d02d` (`Refs: 1703`). |
 | `tests/test_balance_confirmation_empty_snapshot.py` | 2 | pending |
 | `tests/test_balance_confirmation_party_history_1112.py` | 1 | pending |
 | `tests/test_balance_confirmation_party_scope.py` | 5 | pending |
@@ -2158,3 +2158,14 @@
 - Cálculos independientes: el snapshot de lectura contiene una única factura NIO 125.00 y total NIO 125.00; suma independiente: 125.00. No hay motor fiscal, prorrateo ni asientos probados en este archivo.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y pruebas relacionadas pasan. Pylint no está instalado; no añadí dependencia. Sin cambio de workflows, producto o cobertura.
 - Commit de prueba `f73d5c03` (`test: verify delivery claim through resend route`; `Refs: 1702`). No se detectó defecto de producto.
+
+### Revisión individual: `tests/test_balance_confirmation_document_no.py`
+
+- Módulo: identificador visible de confirmación y colisión de números consecutivos; #1703.
+- Dependencias: servicio real `create_balance_confirmation`, compañía/tercero persistidos en SQLite in-memory y generador ULID determinista para provocar dos IDs con el mismo prefijo y distintos últimos caracteres.
+- Resultado previo: 2 passed en 9.29 s. Resultado final: 1 passed en 8.72 s; con snapshot vacío y notas aplicadas, 10 passed en 15.83 s.
+- Clasificación: REMOVE/MERGE el primer test que llamaba `_balance_confirmation_document_no` directamente y solo probaba un helper privado; su escenario de IDs que comparten prefijo se integra en el caso de creación real. El caso de servicio conserva los dos documentos y comprueba que cada `document_no` expone el ID completo y ambos números son distintos.
+- Capacidad de detección: truncar temporalmente el ID en `_balance_confirmation_document_no` hizo fallar la assertion pública del número (`CONF-{id}` completo). Restauré el producto, repetí la suite relacionada y `git diff --exit-code -- cacao_accounting` confirmó cero cambios productivos.
+- Cálculos: no aplica; no verifica importes.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y pruebas relacionadas pasan. Pylint no está instalado. Sin cambios productivos, workflows o coverage.
+- Commit de prueba `49d0d02d` (`test: cover confirmation number collisions`; `Refs: 1703`).
