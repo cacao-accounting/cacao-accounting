@@ -526,7 +526,7 @@
 | `tests/test_bank_statement_adapter_fingerprint.py` | Importaciones/CTM: huella y persistencia idempotente de extractos | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; relacionados 14 passed, 1 omitido; mutaciones de requisito de huella y discriminadores detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `75c913b0`. |
 | `tests/test_bank_statement_ambiguous_dates_1471.py` (eliminado) | Importaciones/CTM: rechazo de fechas ambiguas de extractos | 4 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | audited | Baseline 4 passed; reemplazo/contratos relacionados 28 passed; mutación que elimina rechazo de ambigüedad detectada en #1506; duplicidad funcional; commit `2a7cdcea`. |
 | `tests/test_bank_statement_ambiguous_dates_1506.py` | Importaciones: ambigüedad DD/MM-MM/DD y error de fila | 7 | 6 | 1 | 0 | 0 | 0 | 0 | 7 | audited | Baseline/final 7 passed; relacionados 40 passed; mutaciones de parser ambiguo y error de adaptador detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `3344d422`. |
-| `tests/test_bank_statement_amount_normalization.py` | 17 | pending |
+| `tests/test_bank_statement_amount_normalization.py` | Importaciones/CTM: normalización y rechazo de importes bancarios ambiguos | 17 | 0 | 16 | 0 | 1 | 0 | 0 | 16 | audited | Baseline 17 passed; final 16 passed; relacionados 45 passed; mutaciones de importe europeo y agrupación irregular detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `6998b3f4`. |
 | `tests/test_bank_statement_batch_dedup_1507.py` | 2 | pending |
 | `tests/test_bank_statement_error_i18n.py` | 12 | pending |
 | `tests/test_bank_statement_import_concurrency.py` | 1 | pending |
@@ -2632,3 +2632,15 @@
 - Capacidad de detección: aceptar la primera interpretación de dos fechas ambiguas falló ambas parametrizaciones. Omitir el error de fecha en `validate_row` falló la prueba que protege el mensaje original. Mutaciones restauradas; `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: valores constantes, sin escritura ni estado compartido. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
 - Commit de prueba: `3344d422` (`test: strengthen bank date error contract`).
+
+
+### Revisión individual: `tests/test_bank_statement_amount_normalization.py`
+
+- Módulo: Importaciones/CTM, lectura de importes de extracto en convención europea/estadounidense, ambigüedad de agrupación, celdas vacías y celdas XLSX numéricas.
+- Dependencias: `BankStatementAdapter.build_document` mediante helper pequeño de test; `XLSXReader` sobre un XLSX temporal creado por la prueba; `Decimal` esperado literal. No DB ni mocks para conversión.
+- Resultado previo: 17 passed (7.98 s). Resultado final: 16 passed (8.84 s). Relacionados con negativos, traducción de errores, precisión cross-backend y huella: 45 passed (23.72 s).
+- Clasificación: REFACTOR los 16 casos retenidos para atravesar `build_document` en vez de llamar el helper privado `_optional_amount`; incluye cinco convenciones inequívocas, cinco ambiguas, cuatro valores vacíos, cero y Excel numérico frente a texto equivalente. REMOVE el caso parametrizado que esperaba que el helper privado devolviera un negativo como importe válido: el contrato real del adaptador prohíbe depósitos/retiros negativos y los rechazos se ejercitan en tests públicos dedicados.
+- Recalculo independiente: `1.000,00`=1000.00; `1,234.56`=1234.56; ambas variantes agrupadas de `1,234,567.89`=1,234,567.89; `1234.56`=1234.56. Agrupación inválida o separador de mil ambiguo se rechaza para evitar errores x1000. Celdas None/vacías/espacios y `0,00` son lado ausente. Una celda nativa XLSX 1.234 es valor numérico exacto; el texto `1.234` es ambiguo por posible convención de miles.
+- Capacidad de detección: al quitar el punto decimal al normalizar separadores, los cuatro formatos agrupados fallaron por importes alterados. Al omitir la validación de agrupación, `12,34.56` y otras cadenas irregulares dejaron de lanzar el error esperado. Las fuentes se restauraron byte por byte; `git diff --exit-code -- cacao_accounting` pasó. Una primera selección mutation-test usó ID de parámetro incorrecto y no recogió tests; fue descartada y repetida correctamente por función parametrizada completa.
+- Determinismo y calidad: XLSX usa `tmp_path`, valores y fecha fijos; no recursos compartidos. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures comunes, workflows o coverage.
+- Commit de prueba: `6998b3f4` (`test: exercise bank amount import contract`).
