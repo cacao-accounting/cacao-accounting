@@ -421,7 +421,7 @@
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
 | `tests/test_admin_deactivation_revokes_session.py` | 1 | audited | Ruta administrativa real; final 1 passed, relacionados 13 passed; lint OK; test commit `c2f8f5f7`.
-| `tests/test_admin_email_settings_validation.py` | 6 | pending |
+| `tests/test_admin_email_settings_validation.py` | 6 | audited | 6 KEEP; baseline/post 6 passed; relacionados 17 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_label_tables_render.py` | 4 | pending |
 | `tests/test_admin_password_revokes_credentials.py` | 1 | pending |
 | `tests/test_admin_price_forms_csrf.py` | 22 | pending |
@@ -1373,3 +1373,15 @@
 - Contrato protegido: una sesión emitida no permite seguir usando `/app` luego de desactivar a su titular. La aserción de versión detecta además omisiones de revocación de credenciales.
 - Linters: Black, Ruff y Flake8 pasaron. No se modificó código productivo.
 - Commit: `c2f8f5f7` (`test: audit session revocation contract`; Refs: 1732).
+
+
+### Revisión individual: `tests/test_admin_email_settings_validation.py`
+
+- Módulo: administración cloud y configuración SMTP.
+- Dependencias: fixture de app y usuario admin autenticado; claves SMTP persistidas en SQLite y restauradas por fixture; marcado skip explícito si el entorno está en modo Desktop.
+- Resultado previo/posterior: 6 passed; con `test_admin_csrf_forms.py` y `test_admin_user_errors_i18n.py`: 17 passed.
+- Clasificación: KEEP para los cinco rechazos de remitente vacío/mal formado, puerto no entero/fuera de rango y servidor vacío; KEEP para persistencia exitosa de servidor, puerto y remitente. Las cinco entradas invalidas parametrizan invariantes iguales y preservan cada error de dominio distinto.
+- Evaluación independiente: el puerto aceptable se limita a enteros del rango inclusivo 1..65535; el caso `70000` prueba el límite superior excluyente y `nope` el rechazo sintáctico. El caso positivo usa puerto 587 y un remitente válido. No hay cálculos monetarios.
+- Assertions comprueban error específico, ausencia de flash de éxito y snapshot persistido intacto en fallos; el caso válido verifica flash y valores guardados. No detecté expectativa falsa ni cambios requeridos.
+- Linters: Black check, Ruff y Flake8 pasaron. No se ejecutó mutación; los checks anteriores detectarían omitir cada validación individual por la pérdida del mensaje y/o escritura de valores.
+- Commit: ninguno; sin cambios de test.
