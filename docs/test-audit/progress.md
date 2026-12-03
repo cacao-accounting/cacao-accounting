@@ -441,7 +441,7 @@
 | `tests/test_api_credential_issue_2285.py` | 8 | audited | 8→8 REFACTOR; baseline/final 8 passed, related 19 passed; rejection mutation detected; checks OK; commit `b5a46895`; #2285.
 | `tests/test_approval_approve_reject_concurrency.py` | 1 | audited | 1 KEEP; local execution skipped (requires PostgreSQL + CHECK_DATABASE); workflow PostgreSQL job executes `-m database --full`; test Black/Ruff/Flake8 OK; no changes.
 | `tests/test_approval_cancel_fail_closed_1728.py` | 4 | audited | 4→4 REFACTOR; baseline 4 passed, final + related 11 passed; no-rule mutation detected; checks OK; commit `84d690ef`; #1728.
-| `tests/test_approval_cancel_posted_dispatch.py` | 3 | pending |
+| `tests/test_approval_cancel_posted_dispatch.py` | 1 | audited | 3→1; remove 2 structural/mock checks; replace sales debit note dispatch spy with real approval + GL/AR evidence. Baseline 3 passed; final 1 passed; related 6 passed; dispatch mutation detected; checks OK; commit `67fa4cfe`; #1642.
 | `tests/test_approval_cancel_purchase_notes_1642.py` | 4 | pending |
 | `tests/test_approval_count_scope.py` | 10 | pending |
 | `tests/test_approval_engine_doctypes.py` | 3 | pending |
@@ -1616,3 +1616,15 @@
 - Mutación: cambiar temporalmente `request_cancellation_or_fail` para retornar `None` ante ausencia de regla hizo fallar los dos escenarios sin regla, al detectar ausencia del error que bloquea el falso estado pendiente. Restauré `approval_engine.py`, diff productivo vacío, y corrí 11 pruebas relacionadas exitosamente.
 - Defectos/producto: no hubo defectos detectados ni cambios productivos o de workflows. Black, Ruff y Flake8 del test pasaron.
 - Commit: `84d690ef` (`test: audit approval cancellation fail-closed`; Refs: 1728). Comentario añadido sin cambiar estado ni etiquetas.
+
+
+### Revisión individual: `tests/test_approval_cancel_posted_dispatch.py`
+
+- Módulo: aprobación de anulación de documentos posteados; despacho hacia cancelación contable real.
+- Dependencias: SQLite aislada por caso, nota de débito con Party/Item/UOM y ApprovalMatrix reales; la nota se envía mediante `ApprovalEngine.handle_submission`, la petición de cancelación se persiste y se aprueba mediante `ApprovalEngine.approve`. GL y subledger reales; sin mock de la ruta de contabilización.
+- Resultado previo: 3 passed. Final: 1 passed; junto con cancelación de notas de compra y landed cost: 6 passed bajo xdist.
+- Clasificación: `import_landed_cost` de la prueba parametrizada privada se REMOVE por redundante con `test_landed_cost_cancel_approval_2386.py`, que cubre petición/aprobación y GL/SVL/relaciones end-to-end. `sales_debit_note` de esa parametrización se REPLACE por el caso público de abajo. Se REMOVE la prueba que solo inspeccionaba `_POSTED_CANCEL_DOCTYPES`. Resultado 3→1, con mejor protección observable.
+- Contrato: la aprobación real de la cancelación termina `docstatus=2`, solicitud de `cancel_sales_debit_note` Approved y una acción approve. La publicación fuente produce NIO 100 de débito AR y crédito ingreso por libro activo; la cancelación conserva originales cancelados y crea reversos no cancelados con misma cuenta/libro e importes exactos intercambiados. AR/AP conserva evidencia +100 y −100 enlazada con `reversal_of`; suma documental cero.
+- Mutación: retirar temporalmente `sales_debit_note` del dispatch de cancelación dejó el documento en `docstatus=1` y falló la nueva prueba en la aserción del estado. Restauré `approval_engine.py`, diff productivo vacío, y reejecuté 6 pruebas relacionadas exitosamente.
+- Hallazgos: los mocks anteriores demostraban llamada interna pero no efecto; el caso de landed cost sí tiene cobertura real en #2386. No hubo defectos de producto ni cambios a workflows. Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Commit: `67fa4cfe` (`test: verify approved sales note cancellation`; Refs: 1642). Comentario en #1642 publicado sin cambios de estado ni etiquetas.
