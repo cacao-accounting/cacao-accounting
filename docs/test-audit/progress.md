@@ -33,6 +33,7 @@
 | `tests/test_accounting_master_form_validation.py` | R2R: formularios de unidades y proyectos | 16 | 12 | 0 | 0 | 4 | 0 | 0 | 12 | audited | Baseline 16 passed; archivo + `test_unit_project_company_immutable.py`: 14 passed; black/ruff/flake8 OK. Removidos cuatro casos parametrizados que probaban directamente un helper privado; altas/ediciones reales ya verifican errores específicos y ausencia/preservación de persistencia. Sin cálculos monetarios. |
 | `tests/test_accounting_period_closed_edit.py` | R2R: edición y reapertura de períodos | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; con contratos de cierre y año fiscal relacionados: 12 passed; sin cambios requeridos. Verifica rechazo y conservación persistida, controles observables de UI y edición tras reapertura. |
 | `tests/test_accounting_period_disabled_close.py` | R2R: habilitación y cierre mensual | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed; archivo + contratos de edición/año fiscal: 12 passed; conserva el filtro cloud con skip explícito en Desktop. Protege exclusión/rechazo/persistencia de corridas y reapertura sin alterar `enabled`. |
+| `tests/test_accounting_period_fiscal_year_contract.py` | R2R: período y año fiscal de posteo | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; sin cambios requeridos. Cubre referencia nula, año extranjero, año insuficiente y período válido; el posteo inválido permanece draft y sin GL. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -302,6 +303,17 @@
 - Aislamiento: filas y códigos UUID por prueba; cuatro workers completaron conjunto relacionado sin estado residual. Sin cambios al archivo/producto, así que no se ejecutaron linters ni hubo commit de pruebas.
 - Commit: ninguno; no se requirieron modificaciones.
 
+### Revisión individual: `tests/test_accounting_period_fiscal_year_contract.py`
+
+- Módulo: R2R, resolución del período de posteo y asociación con el año fiscal de la compañía.
+- Dependencias: fixture `entorno_contable_aislado` (app/DB independientes), servicios públicos de resolución y diario; persistencia real de período, año y compañía. El administrador se resuelve desde la DB, no se simula.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_period_fiscal_year_contract.py` — 4 passed en 9.88 s. Sin cambios; esa misma corrida es la validación final.
+- KEEP (4): sin año fiscal, con año de otra compañía y con año que termina antes del período, la resolución falla con configuración inválida; en el primer caso, un diario balanceado 100/100 no se publica y permanece `draft` sin filas GL. Un año de la compañía que cubre el período sí resuelve a la fila correcta. Los datos de períodos disjuntos evitan colisiones y aíslan cada rama.
+- Recalculo contable: el diario negativo tiene débito 100 y crédito 100 en NIO, por lo que satisface partida doble; el resultado esperado es cero movimientos GL debido al bloqueo de configuración antes de publicar, no una diferencia de balance. No se esperan cálculos fiscales ni de conversión.
+- Contrato y acoplamiento: las fallas se observan mediante excepción de configuración en el resolvedor expuesto y validación de publicación del servicio de diarios; se comprueba estado persistido y ausencia de evidencia GL. Sin mock del cálculo o persistencia.
+- Aislamiento/xdist: base aislada por escenario; cuatro workers pasan. Sin cambios al archivo/producto, por lo que no se ejecutaron linters ni hubo commit de pruebas.
+- Commit: ninguno; no se requirieron modificaciones.
+
 ### Revisión individual: `tests/test_accounting_period_disabled_close.py`
 
 - Módulo: R2R, selector, creación y reapertura de cierres mensuales.
@@ -317,7 +329,6 @@
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_accounting_period_fiscal_year_contract.py` | 4 | pending |
 | `tests/test_accounting_period_overlap.py` | 7 | pending |
 | `tests/test_accounting_unit_detail_404.py` | 2 | pending |
 | `tests/test_accounting_write_actions_required.py` | 46 | pending |
