@@ -528,7 +528,7 @@
 | `tests/test_bank_statement_ambiguous_dates_1506.py` | Importaciones: ambigüedad DD/MM-MM/DD y error de fila | 7 | 6 | 1 | 0 | 0 | 0 | 0 | 7 | audited | Baseline/final 7 passed; relacionados 40 passed; mutaciones de parser ambiguo y error de adaptador detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `3344d422`. |
 | `tests/test_bank_statement_amount_normalization.py` | Importaciones/CTM: normalización y rechazo de importes bancarios ambiguos | 17 | 0 | 16 | 0 | 1 | 0 | 0 | 16 | audited | Baseline 17 passed; final 16 passed; relacionados 45 passed; mutaciones de importe europeo y agrupación irregular detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `6998b3f4`. |
 | `tests/test_bank_statement_batch_dedup_1507.py` | Importaciones/CTM: duplicado con referencia y escala Decimal equivalente | 2 | 0 | 1 | 0 | 1 | 0 | 0 | 1 | audited | Baseline 2 passed; final 1 passed; relacionados 9 passed, 1 omitido; mutación de aceptación de duplicados detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `c080101a`. |
-| `tests/test_bank_statement_error_i18n.py` | 12 | pending |
+| `tests/test_bank_statement_error_i18n.py` | Importaciones/CTM: traducción de errores visibles de extracto | 12 | 11 | 1 | 0 | 0 | 0 | 0 | 12 | audited | Baseline 12 passed; final 12 passed; relacionados 52 passed; mutación de traducción del detalle detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `eda124c3`. |
 | `tests/test_bank_statement_import_concurrency.py` | 1 | pending |
 | `tests/test_bank_statement_import_legacy_redirect.py` | 3 | pending |
 | `tests/test_bank_statement_inactive_account_1538.py` | 2 | pending |
@@ -2656,3 +2656,15 @@
 - Capacidad de detección: desactivar el rechazo del adaptador y dar a cada fila una identidad DB distinta hizo que `persist_document` aceptara ambas; falló la expectativa `ValueError`. Mutaciones restauradas y `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: cuenta fija del fixture de app con base restaurada por test, fecha/importe constantes. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
 - Commit de prueba: `c080101a` (`test: verify bank batch duplicate rejection`).
+
+
+### Revisión individual: `tests/test_bank_statement_error_i18n.py`
+
+- Módulo: Importaciones/CTM, mensajes localizados del adaptador bancario para precisión, importes negativos/vacíos, compañía y período.
+- Dependencias: fixture `extracto_2267` crea con UUID dos compañías, moneda de cuatro decimales y una cuenta activa de la compañía opuesta; `validate_row`/`validate_document` reales; `force_locale` es y en; incluye `NumericCellValue` generado con Decimal. SQLite `StaticPool` efímera por test y disposal al teardown.
+- Resultado previo: 12 passed (10.84 s). Resultado final individual: 12 passed (10.62 s). Grupo de validación con normalización, negativos, precisión, huellas y fechas: 52 passed (15.07 s).
+- Clasificación: KEEP los 11 casos restantes de error traducido: texto/valor/detalle de monto inválido, negativos, el mismo límite con celdas textuales y numéricas, filas vacías, alcance de compañía y fecha del período. REFACTOR el primer error de precisión: reemplazó `12.345` (tres decimales; la razón real era separador ambiguo) por `12.34567` y ahora exige tres fragmentos de la misma respuesta en ambos idiomas, incluido detalle de máximo 4 decimales.
+- Cálculos: la moneda de escenario soporta cuatro decimales; 12.34567 y 1.00001 exceden el límite por una fracción decimal (5>4) y se rechazan; -5 se rechaza por signo; ausencia de ambos lados debe informar error, sin crear una transacción. No son operaciones de impuesto/FX ni se espera conversión.
+- Capacidad de detección: quitar temporalmente la localización del detalle numérico hizo fallar la parametrización inglesa de `test_detalle_de_precision_traduce_el_nombre_del_campo`; el caso español quedó pasando, confirmando que el fallo fue idioma. Fuente restaurada y `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: códigos de compañías únicos, fechas y valores fijos, locale controlado, teardown elimina session/engine. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures comunes, workflows o coverage.
+- Commit de prueba: `eda124c3` (`test: assert translated bank precision details`).
