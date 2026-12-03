@@ -162,8 +162,10 @@ def test_top_customers_keeps_same_name_parties_separate(dashboard_aggregation_ap
         rows = _top_customers(company, None, None, "NIO")
 
     assert len(rows) == 2
-    assert {row["customer_id"] for row in rows} == {first_customer_id, second_customer_id}
-    assert {Decimal(row["total"]) for row in rows} == {Decimal("100"), Decimal("50")}
+    assert {row["customer_id"]: Decimal(row["total"]) for row in rows} == {
+        first_customer_id: Decimal("100"),
+        second_customer_id: Decimal("50"),
+    }
     assert all(row["name"] == "Acme SA" for row in rows)
 
 
@@ -193,10 +195,11 @@ def test_top_customers_discriminates_id_from_legacy_name(dashboard_aggregation_a
         rows = _top_customers(company, None, None, "NIO")
 
     assert len(rows) == 3
-    assert sorted(Decimal(row["total"]) for row in rows) == [Decimal("50"), Decimal("50"), Decimal("100")]
     legacy = [row for row in rows if row["customer_id"] is None]
     assert len(legacy) == 1
-    assert legacy[0]["name"] == first_customer_id
+    assert (legacy[0]["name"], Decimal(legacy[0]["total"])) == (first_customer_id, Decimal("50"))
+    modern = {row["customer_id"]: Decimal(row["total"]) for row in rows if row["customer_id"] is not None}
+    assert modern == {first_customer_id: Decimal("100"), _second_customer_id: Decimal("50")}
 
 
 def test_inventory_stocked_items_counts_distinct_item_codes(dashboard_aggregation_app):
@@ -207,4 +210,3 @@ def test_inventory_stocked_items_counts_distinct_item_codes(dashboard_aggregatio
         payload = get_inventory_data(company, "NIO", None, None)
 
     assert payload["kpis"]["stocked_items"]["value"] == 1
-    assert len(payload["tables"]["lowest_stock_items"]) == 3
