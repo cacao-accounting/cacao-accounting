@@ -502,7 +502,7 @@
 | `tests/test_bank_auto_reconcile_lock_concurrency.py` | 1 | audited | 1→1 REFACTOR: sincroniza explícitamente el inicio del worker y exige que la búsqueda no arranque antes de liberar el lock; el doble de conciliación acepta `actor_id` y candidato asignable es 100. Baseline 1 passed/8.45 s; final 1 passed/9.29 s; relacionados 13 passed; mutación de omisión del lock detectada por la assertion de carrera; checks OK; `f0c0f526`.
 | `tests/test_bank_auto_reconcile_pending_approval_1503.py` | 1 | audited | 1→1 REFACTOR: valida el payload único enviado a revisión (compañía, fecha, fuente, destino e importe 100), mantiene transacción sin conciliar y cero registros aplicados; score simulado corregido a 85. Baseline 1 passed/8.16 s; final 1 passed/8.20 s; grupo de cuatro archivos 14 passed; mutación que reporta aprobación pendiente como aplicada detectada; checks OK; `a7ec0727`.
 | `tests/test_bank_auto_reference_contains.py` | 9 | audited | 9→9: KEEP los 6 casos de ausencia/no coincidencia, casing válido y comodín literal; REFACTOR reglas global/sin filtro para afirmar resultado, asignación e item persistido; REFACTOR caso manual/automático para comparar candidato, estado exacto e importe; REFACTOR comodín para confirmar que no reconcilia ni escribe partidas. Baseline 9 passed/11.06 s; final 9 passed/13.00 s; relacionados 13 passed; mutaciones de casing, `%` y filtro manual detectadas; checks OK; `a127c2f4`.
-| `tests/test_bank_balance_currency_1560.py` | 2 | pending |
+| `tests/test_bank_balance_currency_1560.py` | 2 | audited | 2→2 KEEP sin cambios: ambas APIs conservan el saldo USD de cuenta separado del total KPI NIO. Baseline 2 passed/9.11 s; final 2 passed/8.73 s; dashboard/query relacionados 18 passed; mutar ambas lecturas para usar el débito base (360 como USD) fue detectado en cada prueba; checks OK; sin commit de test.
 | `tests/test_bank_balance_summary_currency.py` | 1 | pending |
 | `tests/test_bank_difference_reconciliation_transition.py` | 1 | pending |
 | `tests/test_bank_import_actor_1067.py` | 5 | pending |
@@ -2347,3 +2347,15 @@
 - Capacidad de detección: tres mutaciones temporales fueron detectadas: comparar casing literalmente, tratar `%` como wildcard y omitir la condición de referencia en matching manual. Los casos de moneda/alcance global y los rechazos verifican sus efectos persistidos. Restauré `statement_service.py` byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado en `.venv`. Los archivos relacionados pasan. Sin cambio de producto, fixtures compartidas, workflows o coverage.
 - Commit de prueba: `a127c2f4` (`test: verify bank reference filter behavior`).
+
+
+### Revisión individual: `tests/test_bank_balance_currency_1560.py`
+
+- Módulo: CTM/R2R, presentación del saldo de cuenta bancaria en su propia moneda y del KPI en moneda base; #1560.
+- Dependencias: fixture contable aislada, libro primario, cuenta GL bancaria existente, BankAccount USD y una GLEntry con importes explícitos en USD y NIO; consulta el dashboard `get_banks_data` y el handler `banking.get_accounts`. No hay estado compartido entre los dos casos.
+- Resultado previo: 2 passed en 9.11 s. Resultado final, tras restaurar las mutaciones: 2 passed en 8.73 s. Validación relacionada del dashboard y alcance de consultas bancarias: 18 passed.
+- Clasificación: KEEP ambas pruebas sin modificaciones. La primera protege simultáneamente el saldo por cuenta en USD y el KPI consolidado en NIO; la segunda protege la moneda e importe de la respuesta del handler. Las assertions verifican importes y etiquetas de moneda observables, no detalles del ORM ni estructura interna de columnas.
+- Recalculo independiente: el GL registra débito por 360 NIO en moneda base y débito equivalente por 10 USD en moneda de cuenta; la relación de los valores es `360 / 10 = 36 NIO/USD`. Por ello, la fila de la cuenta debe informar 10 USD, mientras el total del libro/KPI permanece 360 NIO. El handler también devuelve 10 USD. El código reportado lee el importe en moneda de cuenta ya persistido; no realiza conversión en estas consultas.
+- Capacidad de detección: reemplacé temporalmente en cada lectura la expresión de importe de cuenta por débito menos crédito en moneda base. Dashboard y handler devolvieron 360 bajo etiqueta USD y cada prueba falló esperando 10. Restauré ambos archivos productivos byte por byte; `git diff --exit-code -- cacao_accounting` pasó.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, `git diff --check` y los relacionados pasan; Pylint no está instalado en `.venv`. Sin cambios a pruebas, producto, fixtures, workflows o coverage.
+- Sin commit de prueba: el archivo estaba correctamente diseñado y se conservó.
