@@ -3359,4 +3359,4 @@
 - Capacidad de detección: mutación temporal `include_returns=False` excluyó la nota y produjo NIO 100; el test falló contra NIO 80. Código productivo restaurado y diff limpio.
 - Determinismo: importes exactos `Decimal`, fecha fija 2026-05-15 (anterior a la fecha actual 2026-12-03), identificadores con UUID; fixture del worker restaura la base al terminar; xdist pasó.
 - Clasificación: KEEP 1, sin redundancias evidentes ni cambios necesarios. No se modificó test ni producto; linters no requeridos.
-- Commit: `26bd379e` (`docs: registra auditoría de órdenes abiertas`).
+- Commit: `a33302d8` (`docs: registra auditoría de notas de crédito`).
