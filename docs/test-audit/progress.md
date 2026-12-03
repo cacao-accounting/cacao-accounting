@@ -487,7 +487,7 @@
 | `tests/test_balance_confirmation_delivery_concurrency.py` | 4 | audited | 4→2: REMOVE dos SQLite casos que duplicaban manualmente el UPDATE de respuesta; REPLACE dos casos PostgreSQL para ejecutar POST público `/respond` frente a expiración real, con barreras/eventos y assertions de estado/invitación; local final 2 skipped por SQLite; 44 relacionadas passed, 2 skipped; checks OK; `6a989492` (`Refs: 1702`). PostgreSQL CI requerido para ejecutar los dos casos. |
 | `tests/test_balance_confirmation_delivery_failures.py` | 12 | audited | 12→12 REPLACE: el check directo del helper de claim ahora simula una respuesta terminal en el endpoint resend y exige que no haya correo ni rotación de invitaciones; mutation de ignorar claim detectada; relacionadas 44 passed, 2 skipped; checks OK; `f73d5c03` (`Refs: 1702`). |
 | `tests/test_balance_confirmation_document_no.py` | 2 | audited | 2→1 MERGE/REPLACE: elimina llamada al helper privado e incorpora colisión controlada de IDs con prefijo ULID común en dos creaciones reales; verifica `CONF-{ID}` completo y no colisión; mutation de truncado de ID detectada; relacionadas 10 passed; checks OK; `49d0d02d` (`Refs: 1703`). |
-| `tests/test_balance_confirmation_empty_snapshot.py` | 2 | pending |
+| `tests/test_balance_confirmation_empty_snapshot.py` | 2 | audited | 2→2 REPLACE: helper privado y source inspection sustituidos por rutas de detalle reales para snapshot ausente y shape items/totals no confiable; mutation sin normalización causó UndefinedError y fue detectada; relacionadas 14 passed; checks OK; `5bd544c5` (`Refs: 2109`). |
 | `tests/test_balance_confirmation_party_history_1112.py` | 1 | pending |
 | `tests/test_balance_confirmation_party_scope.py` | 5 | pending |
 | `tests/test_balance_confirmation_terminal_not_expired.py` | 4 | pending |
@@ -2169,3 +2169,14 @@
 - Cálculos: no aplica; no verifica importes.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y pruebas relacionadas pasan. Pylint no está instalado. Sin cambios productivos, workflows o coverage.
 - Commit de prueba `49d0d02d` (`test: cover confirmation number collisions`; `Refs: 1703`).
+
+### Revisión individual: `tests/test_balance_confirmation_empty_snapshot.py`
+
+- Módulo: lectura del snapshot desde el detalle interno de confirmación; #2109.
+- Dependencias: app Flask/SQLite de archivo por `tmp_path`, usuario administrador Cloud con acceso explícito a compañía, login y GET real al detalle. Un caso presenta snapshot ausente; el otro persiste JSON con hash válido pero `items` y `totals` con tipos no soportados.
+- Resultado previo: 2 passed en 9.95 s. Resultado final: 2 passed en 9.36 s; junto con los cuatro casos de detalle del archivo de delivery failures, 14 passed en 17.24 s.
+- Clasificación: REPLACE `test_snapshot_ausente_devuelve_dict_vacio`, que invocaba helper privado, por GET que exige 200 y mensaje visible de integridad fallida; REPLACE `test_ruta_normaliza_items_y_totals_antes_de_renderizar`, que inspeccionaba `inspect.getsource`, por GET a un snapshot de hash válido con forma inesperada que debe reportarse como vacío con integridad verificada. El fixture ahora crea los datos necesarios para autenticación y acceso real en Cloud.
+- Capacidad de detección: desactivé temporalmente las normalizaciones de `items`/`totals`; el GET falló al renderizar (Jinja `UndefinedError`, string usado como partida). Restauré el producto y la suite relacionada pasó; `git diff --exit-code -- cacao_accounting` confirmó que no quedaron cambios.
+- Cálculos: sin importes monetarios; no aplica.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y pruebas relacionadas pasan. Pylint no está instalado. No se tocaron workflows, cobertura ni producto.
+- Commit de prueba `5bd544c5` (`test: verify empty snapshot detail rendering`; `Refs: 2109`).
