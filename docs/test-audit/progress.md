@@ -482,7 +482,7 @@
 | `tests/test_balance_confirmation_append_only.py` | 16 | audited | 16→16 KEEP; DB y servicio protegen snapshot/respuesta en ORM/Core/raw y modos desktop/cloud; mutation de rewrite de snapshot detectada; relacionadas 56 passed; checks OK, sin cambios (`Refs: 759`). |
 | `tests/test_balance_confirmation_applied_notes_1547.py` | 7 | audited | 7→7 REFACTOR: usa API pública de cutoff en vez de helper privado; agrega saldo factura 800 en fallback legacy; recálculos independientes; mutation de relación omitida detectada; relacionadas 17 passed; checks OK (`Refs: 1547`). Cobertura de débito pendiente de criterio. |
 | `tests/test_balance_confirmation_attempts.py` | 28 | audited | 28→28 REFACTOR: endpoints assert exact redirects, five-attempt rejection leaves invitation pending/unverified, long names exact 100-char prefixes, terminal concurrent responses require exactly one 200 + one 302; removed redundant direct private-claim assertion from expiry case; mutation cap 5→4 detected; related set 56 passed, 2 skipped; checks OK; `cb988251` (`Refs: 2186, 1839`). |
-| `tests/test_balance_confirmation_attempts_postgresql.py` | 2 | pending |
+| `tests/test_balance_confirmation_attempts_postgresql.py` | 2 | audited | 2→2 KEEP; separate PostgreSQL schema isolation and MySQL scoped unique rows each assert exactly 5/10 concurrent claims plus public rejection after exhaustion; local baseline 2 skipped (SQLite, external DBs unavailable); database CI config explicitly runs PostgreSQL/MySQL markers; Black/Ruff/Flake8/mypy/pydocstyle OK; no test changes. |
 | `tests/test_balance_confirmation_contact_scope.py` | 7 | pending |
 | `tests/test_balance_confirmation_delivery_concurrency.py` | 4 | pending |
 | `tests/test_balance_confirmation_delivery_failures.py` | 12 | pending |
@@ -2115,3 +2115,13 @@
 - Cálculos: no verifica importes, cantidades ni reglas fiscales; no aplica.
 - Calidad/limitaciones: Black, Ruff, Flake8, mypy, pydocstyle y el conjunto relacionado pasan. Pylint no está instalado en `.venv`; no añadí dependencia. Los controles PostgreSQL se informan por separado y pueden saltarse si el backend no está configurado. Sin cambios de workflow, cobertura ni producto.
 - Commit de prueba `cb988251` (`test: tighten balance confirmation race contracts`; `Refs: 2186, 1839`). No se detectó defecto de producto.
+
+### Revisión individual: `tests/test_balance_confirmation_attempts_postgresql.py`
+
+- Módulo: garantía de reclamo concurrente del límite OTP en PostgreSQL y MySQL; relacionado con #2186.
+- Dependencias: PostgreSQL crea schema aislado UUID con `search_path` dedicado y lo elimina al final; MySQL usa filas con sufijo UUID y limpia solo sus propios datos. Ambos lanzan diez conexiones/threads con `Barrier`, reclaman cinco cupos y luego verifican que el endpoint rechaza el código correcto tras agotarlos.
+- Resultado previo/final local: 2 skipped en 8.06 s, porque el entorno está configurado con SQLite y no tiene servicios PostgreSQL/MySQL; el skip es explícito por backend y `CHECK_DATABASE`. No modifiqué el archivo. `.github/workflows/databases.yml` configura `CHECK_DATABASE=true` y ejecuta `pytest -m database` por separado contra MySQL y PostgreSQL, por lo que esos contratos se ejercitan en los jobs de backend.
+- Clasificación: KEEP el caso PostgreSQL de schema aislado, reclamo 5/10 y rechazo funcional final; KEEP el caso MySQL de reclamo 5/10, contador persistido y rechazo final. Son garantías específicas de motores Tier 1/2 y no se sustituyen con SQLite.
+- Aritmética/contabilidad: no hay cálculos financieros; el invariant es cardinalidad de cupos: máximo 5 grants entre 10 intentos y contador final 5.
+- Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. No hay cambios de prueba, producto, workflows ni coverage. El estado local es skip, no pass; la ejecución final debe apoyarse en el CI PostgreSQL/MySQL.
+- Sin commit de prueba por archivo sin cambios. Registro de progreso en commit pendiente.
