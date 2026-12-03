@@ -489,7 +489,7 @@
 | `tests/test_balance_confirmation_document_no.py` | 2 | audited | 2→1 MERGE/REPLACE: elimina llamada al helper privado e incorpora colisión controlada de IDs con prefijo ULID común en dos creaciones reales; verifica `CONF-{ID}` completo y no colisión; mutation de truncado de ID detectada; relacionadas 10 passed; checks OK; `49d0d02d` (`Refs: 1703`). |
 | `tests/test_balance_confirmation_empty_snapshot.py` | 2 | audited | 2→2 REPLACE: helper privado y source inspection sustituidos por rutas de detalle reales para snapshot ausente y shape items/totals no confiable; mutation sin normalización causó UndefinedError y fue detectada; relacionadas 14 passed; checks OK; `5bd544c5` (`Refs: 2109`). |
 | `tests/test_balance_confirmation_party_history_1112.py` | 1 | audited | 1→1 REFACTOR: el mismo tercero real (cliente/proveedor) tiene historiales separados; verifica ausencia del documento cruzado y href al detalle correcto; mutation quitando filtro party_type expuso el registro ajeno y falló; relacionadas 13 passed; checks OK; `c230840f` (`Refs: 1112`). |
-| `tests/test_balance_confirmation_party_scope.py` | 5 | pending |
+| `tests/test_balance_confirmation_party_scope.py` | 5 | audited | 5→5; REFACTOR: cutoff fijo y comprobación de que el POST sin permiso de creación no persiste confirmaciones; los otros cuatro escenarios mantienen denegación RBAC, separación consulta/creación, aislamiento de PII extranjera/no asociada y acceso autorizado. Baseline 5 passed; final 5 passed; grupo relacionado 13 passed; mutación de permisos detectada; checks OK; `25b265c0`. |
 | `tests/test_balance_confirmation_terminal_not_expired.py` | 4 | pending |
 | `tests/test_bank_account_company_ownership.py` | 13 | pending |
 | `tests/test_bank_account_currency_validation.py` | 2 | pending |
@@ -2191,3 +2191,15 @@
 - Cálculos: no aplica; solo muestra evidencia de documentos.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y pruebas relacionadas pasan. Pylint no disponible. Sin cambios de workflow, producto o coverage.
 - Commit de prueba `c230840f` (`test: isolate customer and supplier histories`; `Refs: 1112`).
+
+
+### Revisión individual: `tests/test_balance_confirmation_party_scope.py`
+
+- Módulo: RBAC y alcance de compañía para el formulario de confirmación; #1998, relacionado con la privacidad de contactos #1777.
+- Dependencias: fixture SQLite aislada, usuario autenticado con permiso de solicitud pero sin permiso de creación, entidades Alpha/Beta, tercero activo propio, tercero enlazado a Beta y tercero sin vínculo activo en Alpha. La ruta GET/POST y los vínculos persistidos son reales.
+- Resultado previo: 5 passed en 10.35 s. Resultado final: 5 passed en 10.75 s; con party history y contact scope: 13 passed en 12.48 s.
+- Clasificación individual: KEEP `test_confirmation_form_requires_rbac_before_party_lookup` (403 sin revelar correo); REFACTOR `test_confirmation_form_separa_consulta_y_creacion` (GET de consulta permitido, POST sin permiso de crear denegado, fecha fija y cero `BalanceConfirmation` persistidas); KEEP el caso parametrizado de tercero de otra compañía o sin vínculo activo (403 y ausencia del correo/datos de contacto); KEEP el GET de tercero activo autorizado (formulario muestra el nombre y correo permitido). Total de cinco casos parametrizados/individuales, sin redundancia funcional observada.
+- Contrato contrastado con la ruta y plantilla: GET consulta los contactos tras validar acceso de compañía y vínculo activo; POST requiere permiso de creación; solo se exponen los contactos vinculados explícitamente al tercero y a la compañía autorizada. No se evalúan montos, asientos ni cálculos financieros.
+- Capacidad de detección: muté temporalmente ambos controles de creación para tratar `crear` como `consultar`; el POST devolvió 302 en vez del 403 esperado y la prueba falló. Restauré el código productivo, repetí la suite relacionada y confirmé que no hay diff productivo.
+- Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado en `.venv`. No se modificaron fixtures compartidas, workflows, coverage ni código productivo.
+- Commit de prueba: `25b265c0` (`test: guard confirmation create permissions`). No se detectó defecto de producto.
