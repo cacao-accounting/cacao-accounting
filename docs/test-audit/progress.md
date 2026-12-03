@@ -507,7 +507,7 @@
 | `tests/test_bank_difference_reconciliation_transition.py` | 1 | audited | 1→1 REFACTOR; elimina el conteo de llamada a helper y conserva el contrato de autorización de transición bajo `INTERNAL_CONTROLS_ENFORCE`, comprobando estado persistido. Baseline 1 passed/8.42 s; final 1 passed/8.49 s; mutación que elimina el contexto autorizado detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; commit `d8e2248a`. |
 | `tests/test_bank_import_actor_1067.py` | 4 | audited | 5→4: MERGE los dos tamaños del test del adaptador, pues el adaptador no ejecuta el umbral del worker; conserva 100/101 en el test de propagación sync/async. REFACTOR el rechazo revocado para exigir mensaje de autorización exacto y cero partidas de conciliación de la transacción. Baseline 5 passed/11.01 s; final 4 passed/11.40 s; relacionados 24 passed, 1 skipped; mutaciones de actor omitido en adaptador y worker detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; commit `3f5d2761`. |
 | `tests/test_bank_internal_transfer_batch_reconcile_1303.py` | 3 | audited | 2→3: REFACTOR la conciliación bilateral en un lote para comprobar cuenta/leg, importe, moneda, dirección y vínculo al mismo pago; REFACTOR el rechazo por sobreasignación para comprobar error de dominio, rollback de la conciliación y transacciones abiertas; ADD conciliaciones consecutivas que verifican que el saldo previo de una pierna no consume el de la otra. Baseline 2 passed/9.01 s; final 3 passed/9.78 s; relacionados 7 passed; mutación que omite el filtro de asignaciones previas por cuenta detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; commit `69407375`. |
-| `tests/test_bank_list_empty_state.py` | 1 | pending |
+| `tests/test_bank_list_empty_state.py` | 1 | audited | 1→1 REFACTOR: retira fixture `app` no usada y comprueba HTTP 200 junto al mensaje de no coincidencias y ausencia de “Página 1 de 0”. Baseline 1 passed/8.30 s; final 1 passed/8.72 s; mutación que muestra paginación con total cero detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; commit `27bbbe92`. |
 | `tests/test_bank_matching_real_candidates.py` | 11 | pending |
 | `tests/test_bank_matching_rule_account_scope.py` | 6 | pending |
 | `tests/test_bank_matching_rule_days_tolerance_1832.py` | 4 | pending |
@@ -2407,3 +2407,15 @@
 - Capacidad de detección: omití temporalmente el `bank_account_id` del cálculo de asignaciones previas al destino; el segundo request falló al encontrar saldo de destino agotado, y el test detectó la mezcla de piernas. Restauré `reconciliation_service.py` byte por byte; `git diff --exit-code -- cacao_accounting` pasó.
 - Aislamiento y calidad: UUID para cuentas y claves de movimiento; transacciones independientes por fixture; xdist pasa. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. No se modificó producto, fixture compartida, workflow o coverage.
 - Commit de prueba: `69407375` (`test: verify transfer reconciliation legs`).
+
+
+### Revisión individual: `tests/test_bank_list_empty_state.py`
+
+- Módulo: CTM/UI, lista de bancos filtrada sin coincidencias.
+- Dependencias: cliente HTTP autenticado; consulta real a `/cash_management/bank/list?search=no-existe`, servicio de paginación y template reales. Se retiró la fixture `app` redundante porque `authenticated_client` ya depende de ella.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_bank_list_empty_state.py -q` — 1 passed en 8.30 s. Resultado final: 1 passed en 8.72 s.
+- Clasificación: REFACTOR el único caso: exige HTTP 200 y conserva las assertions sobre el mensaje localizado de lista vacía y la ausencia de “Página 1 de 0”.
+- Cálculos: no aplica.
+- Capacidad de detección: cambié temporalmente la condición de template que oculta el número de página cuando el total es cero; la prueba detectó “Página 1 de 0”. Restauré `macros.html` byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
+- Paralelismo y calidad: request aislado con identidad de usuario fixture; xdist pasa. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. No hubo cambios de producto, fixtures compartidas, workflows o coverage.
+- Commit de prueba: `27bbbe92` (`test: verify empty bank list contract`).
