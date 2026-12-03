@@ -444,7 +444,7 @@
 | `tests/test_approval_cancel_posted_dispatch.py` | 1 | audited | 3→1; remove 2 structural/mock checks; replace sales debit note dispatch spy with real approval + GL/AR evidence. Baseline 3 passed; final 1 passed; related 6 passed; dispatch mutation detected; checks OK; commit `67fa4cfe`; #1642.
 | `tests/test_approval_cancel_purchase_notes_1642.py` | 2 | audited |
 | `tests/test_approval_count_scope.py` | 9 | audited |
-| `tests/test_approval_engine_doctypes.py` | 3 | pending |
+| `tests/test_approval_engine_doctypes.py` | 2 | audited |
 | `tests/test_approval_invalid_action_review.py` | 2 | pending |
 | `tests/test_approval_matrix_any_rule_1701.py` | 2 | pending |
 | `tests/test_approval_matrix_reference_validation.py` | 9 | pending |
@@ -1657,3 +1657,17 @@
 - Checks: archivo más dos grupos relacionados, 13 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron. La primera corrida pos-edición detectó un import `timedelta` faltante y luego lint encontró import redundante; ambos se corrigieron antes de la corrida final.
 - Defectos/producto: ninguno; sin cambios productivos o de workflow.
 - Commit: `381477bb` (`test: audit pending approval scope`; Refs: 2059).
+
+| `tests/test_approval_engine_doctypes.py` | 2 | audited | 3→2; remove duplicate successful debit-note dispatch (covered more fully in approved cancellation flow) and redundant private `_execute_submit` assertion; strengthen persisted bank transaction check after rejected request. Baseline 3 passed; final + related 3 passed; unsupported-type mutation detected; checks OK; commit `6a9b967b`; #1022.
+
+### Revisión individual: `tests/test_approval_engine_doctypes.py`
+
+- Módulo: rechazo seguro de tipos documentales sin flujo de aprobación.
+- Dependencias: fixture SQLite contable; movimientos bancarios, reglas, solicitudes y acciones persistidos. Los dos casos de tipo no soportado ejercitan `request_approval` y `approve` públicos.
+- Resultado previo: 3 passed. Final: 2 passed; junto con `test_approval_cancel_posted_dispatch.py`, 3 passed bajo xdist.
+- Clasificación: REMOVE prueba de nota de débito de venta aprobada y posteada, duplicada por flujo real de aprobación y cancelación, que además verifica importes GL exactos por libro. REMOVE llamada directa redundante a `_execute_submit`; el fallo de `approve` público protege despacho y estado/acciones. REFACTOR comprobación de movimiento bancario, recargando tras `expire_all` y comprobando retiro NIO 5 intacto.
+- Contratos/assertions: un tipo no soportado no genera solicitud; un movimiento ya persistido no cambia; la aprobación directa de solicitud heredada falla y conserva `Pending Approval` sin crear acción.
+- Mutación: agregar temporalmente `bank_transaction` a los tipos habilitados para envío hizo fallar la prueba de rechazo antes de persistir (el dispatcher no dispone de modelo de documento para ese tipo). Código productivo restaurado, diff vacío.
+- Checks: archivo y flujo relacionado, 3 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: ninguno; sin cambios productivos o de workflow.
+- Commit: `6a9b967b` (`test: simplify unsupported approval type checks`; Refs: 1022).
