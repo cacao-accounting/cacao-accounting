@@ -80,7 +80,9 @@ def test_recuperacion_rechaza_correo_invalido_sin_excepcion(app):
 
 
 def test_ruta_recuperacion_no_devuelve_500_con_correo_invalido(client):
-    """La ruta pública procesa el correo inválido sin error interno."""
+    """La ruta pública vuelve a mostrar el formulario con error de campo."""
     response = client.post("/auth/forgot-password", data={"email": "sin-arroba"})
 
-    assert response.status_code < 500
+    assert response.status_code == 200
+    assert b'name="email"' in response.data
+    assert b'class="text-danger small"' in response.data
