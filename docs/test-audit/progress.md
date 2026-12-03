@@ -445,7 +445,7 @@
 | `tests/test_approval_cancel_purchase_notes_1642.py` | 2 | audited |
 | `tests/test_approval_count_scope.py` | 9 | audited |
 | `tests/test_approval_engine_doctypes.py` | 2 | audited |
-| `tests/test_approval_invalid_action_review.py` | 2 | pending |
+| `tests/test_approval_invalid_action_review.py` | 1 | audited |
 | `tests/test_approval_matrix_any_rule_1701.py` | 2 | pending |
 | `tests/test_approval_matrix_reference_validation.py` | 9 | pending |
 | `tests/test_approval_matrix_render_state.py` | 1 | pending |
@@ -1671,3 +1671,17 @@
 - Checks: archivo y flujo relacionado, 3 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: ninguno; sin cambios productivos o de workflow.
 - Commit: `6a9b967b` (`test: simplify unsupported approval type checks`; Refs: 1022).
+
+| `tests/test_approval_invalid_action_review.py` | 1 | audited | 2→1; remove helper-level invalid-action test and turn endpoint case into an authorized config-change review with real login; assert no status, action or audit mutation. Baseline 2 passed; final + related 10 passed; invalid-action mutation detected; checks OK; commit `7aca64e7`; #2063/#1017.
+
+### Revisión individual: `tests/test_approval_invalid_action_review.py`
+
+- Módulo: cuatro-ojos/revisión independiente y validación de acción en bandeja Cloud.
+- Dependencias: fixture SQLite Cloud con usuario admin real, proposal `config_change` persistida y policy snapshot válida para revisión independiente; login HTTP.
+- Resultado previo: 2 passed. Final: 1 passed; con alcance de aprobaciones, 10 passed bajo xdist.
+- Clasificación: REMOVE la llamada unitaria al helper privado que simulaba `bank_reconciliation` sin documento/policy válido y duplicaba el rechazo. REFACTOR el endpoint test para usar una propuesta revisable `config_change`, un usuario autenticado por `/login`, y comprobar estado `Pending Approval`, cero `ApprovalAction` y cero `AuditTrail`.
+- Contrato: un payload de acción desconocida sobre propuesta revisable no debe caer en la rama default de rechazo ni generar evidencia de revisión.
+- Mutación: permitir que una acción desconocida llegara a `reject_review` cambió el estado a `Rejected`; la nueva prueba falló en el estado persistido. Restauré `admin/services.py`; diff productivo vacío.
+- Checks: archivo y `test_approval_count_scope.py`, 10 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: ningún defecto; sin cambios productivos o workflows.
+- Commit: `7aca64e7` (`test: verify invalid review action stays pending`; Refs: 2063, 1017).
