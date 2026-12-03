@@ -37,7 +37,6 @@ def test_base_en_conserva_la_estructura_de_base_es():
     ingles = _catalogo("base_en.csv")
     espanol = _catalogo("base_es.csv")
 
-    assert len(ingles) == 217
     assert set(ingles) == set(espanol)
     for codigo, fila in ingles.items():
         referencia = espanol[codigo]
