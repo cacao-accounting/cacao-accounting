@@ -588,7 +588,7 @@
 | `tests/test_cash_forecast_link_permission.py` | CTM/RBAC/UI: enlaces y rutas de pronóstico requieren consulta | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed; junto con visibilidad de acciones de caja: 13 passed. Un parser HTML extrae rutas semánticas en vez de comparar fragmentos `href`/`span`; comprueba las tres rutas (listado, comparación, entradas) denegadas con permiso de reportes pero sin consulta (403) y habilitadas con consultar (200 + contenido de cada página). Mutación que omitió autorización en comparación dio 200 y fue detectada. Sin cálculos. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado; sin cambios productivos. Refs: 2025. |
 | `tests/test_cash_forecast_non_finite_amount.py` | CTM: rechazo y exclusión de importes no finitos en proyecciones manuales | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 4 | audited | Baseline/final 4 passed; grupo combinado de pronósticos, coerción decimal e importación no finita: 78 passed. Rechazos HTTP de Infinity ahora comprueban mensaje y estado persistido intacto. El detalle se prueba contra DB sin tasa real: se quitan cotizaciones directa e inversa sembradas, sin mock del resolver. Se conservan el control de Infinity legacy junto a 25 finitos y el manejo de USD50 sin tasa con NIO20 válido. Mutación que quitó `is_finite` persistió Infinity y falló ausencia de entrada. Cálculos exactos 25, 0/20 y preservación 125.50 NIO. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado; sin cambios productivos. Refs: 1500. |
 | `tests/test_cash_payment_source_company_scope.py` | CTM/RBAC: aislamiento de documentos fuente de pagos | 21 | 20 | 1 | 0 | 0 | 0 | 0 | 21 | audited | 21 passed antes/después; referencias de pago relacionadas 26 passed. No acceso ni filtración de fuentes Beta/no asignadas; POST rechazado sin PaymentEntry, PaymentReference, DocumentRelation ni GLEntry parcial. Mutación de la guarda multiempresa dio 200 y fue detectada. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit OK; Pylint no instalado. Sin cambios productivos. Commit `f974877a`. |
-| `tests/test_cash_reports_visibility.py` | 2 | pending |
+| `tests/test_cash_reports_visibility.py` | CTM/RBAC: visibilidad de enlaces de reportes bancarios | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | 2 passed antes/después; junto con permisos de navegación relacionados: 6 passed. Casos positivos verifican HTTP 200 y ambos reportes con permiso `reportes`; caso negativo verifica HTTP 200 y que no aparece ninguno. Mutación temporal de la condición mostró enlaces sin permiso y el test falló. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit OK; Pylint no instalado. Sin cambios productivos. Commit `PENDING`. |
 | `tests/test_cash_transfer_form.py` | 9 | pending |
 | `tests/test_cash_transfer_list_currency.py` | 2 | pending |
 | `tests/test_cash_validation_cluster.py` | 10 | pending |
@@ -2990,3 +2990,16 @@
 - Capacidad de detección: se retiró temporalmente la guarda `exige_acceso_compania` de la ruta. El GET de fuente Beta respondió 200 en lugar de 403 y el caso falló en la assertion de status. Guarda restaurada; `git diff -- cacao_accounting` vacío.
 - Determinismo/calidad: DB en memoria dedicada a cada escenario, fechas fijas y sin estado compartido. Pruebas del archivo y relacionadas en xdist pasan. Black (check), Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan; Pylint no está instalado en `.venv`. Sin cambios a producto, fixtures globales, workflows o política de coverage.
 - Commit: `f974877a` (`test: protege ledger en pagos multiempresa`).
+
+
+### Revisión individual: `tests/test_cash_reports_visibility.py`
+
+- Módulo: CTM/RBAC, navegación de reportes bancarios por permiso `reportes`.
+- Dependencias/componentes: SQLite de worker restaurada por prueba, rol con `access=False` y `view=True`, rutas y plantilla reales del módulo de caja.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_cash_reports_visibility.py -q` — 2 passed en 11.42 s. Resultado final tras restaurar la mutación: 2 passed en 9.44 s. Grupo con `test_cash_forecast_link_permission.py` y `test_cash_action_visibility.py`: 6 passed en 14.84 s.
+- Clasificación: REFACTOR ambos casos. El caso positivo ahora afirma HTTP 200 y presencia de los dos reportes; el negativo afirma HTTP 200 y ausencia de ambos enlaces. Se conserva la distinción entre `reportes` y acceso general.
+- Contrato: usuario con permiso de reportes ve resumen y detalle; usuario sin ese permiso no recibe ninguno de los enlaces, aunque la página de caja sí está disponible.
+- Cálculos: no aplica.
+- Capacidad de detección: se reemplazó temporalmente la condición de plantilla por una condición siempre verdadera. El caso sin permiso falló al encontrar el resumen; plantilla restaurada y diff productivo vacío.
+- Determinismo/calidad: usuarios y roles reciben sufijos UUID; el fixture autouse restaura la base por prueba; fechas y datos no dependen del orden. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit pasan; Pylint no está instalado. Sin cambios a producto, fixtures globales, workflows o cobertura.
+- Commit: `PENDING`.
