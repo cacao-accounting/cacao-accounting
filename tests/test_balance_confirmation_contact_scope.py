@@ -38,6 +38,7 @@ from cacao_accounting.database import (
 from cacao_accounting.party_management import create_party_contact, update_party_contact
 
 RUTA = "/accounting/balance-confirmations/new"
+CORTE = date(2026, 5, 15)
 
 
 @pytest.fixture
@@ -181,7 +182,7 @@ def test_lector_consulta_correos_pero_no_crea(escenario_contactos):
 
     creation = client.post(
         _url(ids, "alpha"),
-        data={"company_id": "alpha", "cutoff_date": date.today().isoformat(), "emails": ids["alpha_email"]},
+        data={"company_id": "alpha", "cutoff_date": CORTE.isoformat(), "emails": ids["alpha_email"]},
     )
     assert creation.status_code == 403
     with application.app_context():
@@ -225,7 +226,7 @@ def test_fallo_interno_de_creacion_revierte_y_no_expone_detalle(escenario_contac
     client = _login(application, ids["user"])
     response = client.post(
         _url(ids, "alpha"),
-        data={"company_id": "alpha", "cutoff_date": date.today().isoformat(), "emails": ids["alpha_email"]},
+        data={"company_id": "alpha", "cutoff_date": CORTE.isoformat(), "emails": ids["alpha_email"]},
         follow_redirects=True,
     )
     assert response.status_code == 200
@@ -255,14 +256,21 @@ def test_contacto_compartido_entre_companias_no_se_edita(escenario_contactos):
 
         with pytest.raises(ValueError, match="compartido"):
             update_party_contact(ids["party"], alpha_link, {"first_name": "Cambio", "email": "x@example.com"}, "alpha")
+        database.session.refresh(shared)
+        assert (shared.first_name, shared.email) == ("Compartido", "shared@example.com")
+        assert database.session.execute(
+            database.select(PartyContact.id).filter_by(party_id=ids["party"], company="beta", contact_id=shared.id)
+        ).scalar_one()
 
 
 def test_alta_de_contacto_exige_compania_vinculada_al_tercero(escenario_contactos):
     """No se crea un contacto para una compañía sin vínculo con el tercero."""
     application, ids = escenario_contactos
     with application.app_context():
+        count_before = database.session.query(Contact).count()
         with pytest.raises(ValueError, match="habilitado"):
             create_party_contact(ids["party"], {"first_name": "X", "email": "x@example.com"}, "gamma")
+        assert database.session.query(Contact).count() == count_before
 
         contacto = create_party_contact(ids["party"], {"first_name": "Y", "email": "y@example.com"}, "alpha")
         link = database.session.execute(
