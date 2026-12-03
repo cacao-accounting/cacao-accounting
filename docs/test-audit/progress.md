@@ -446,7 +446,7 @@
 | `tests/test_approval_count_scope.py` | 9 | audited |
 | `tests/test_approval_engine_doctypes.py` | 2 | audited |
 | `tests/test_approval_invalid_action_review.py` | 1 | audited |
-| `tests/test_approval_matrix_any_rule_1701.py` | 2 | pending |
+| `tests/test_approval_matrix_any_rule_1701.py` | 2 | audited |
 | `tests/test_approval_matrix_reference_validation.py` | 9 | pending |
 | `tests/test_approval_matrix_render_state.py` | 1 | pending |
 | `tests/test_approval_notes_prerequisites_1375.py` | 4 | pending |
@@ -1685,3 +1685,17 @@
 - Checks: archivo y `test_approval_count_scope.py`, 10 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: ningún defecto; sin cambios productivos o workflows.
 - Commit: `7aca64e7` (`test: verify invalid review action stays pending`; Refs: 2063, 1017).
+
+| `tests/test_approval_matrix_any_rule_1701.py` | 2 | audited | 2→2; replace private rule-list assertions with public `can_approve` behavior, modeled ordinary user permissions, and required-level precedence scenario. Baseline/final 2 passed; ANY fallback mutation detected; checks OK; commit `e7034c37`; #1701.
+
+### Revisión individual: `tests/test_approval_matrix_any_rule_1701.py`
+
+- Módulo: RBAC de aprobaciones y precedencia entre regla global «Cualquiera» y regla de rol.
+- Dependencias: SQLite aislada; usuario ordinary con rol sales `approve`, nivel explícito 1 y acceso a cacao; factura, matriz y, para precedencia, solicitud pendiente reales.
+- Resultado previo: 2 passed. Final: 2 passed con xdist.
+- Clasificación: REFACTOR ambas pruebas que inspeccionaban `_get_user_rules`/`_find_applicable_rule` directamente hacia `ApprovalEngine.can_approve`. La prueba ANY confirma aprobación posible sin regla de usuario/rol. La prueba de precedencia usa regla de rol nivel 1, ANY nivel 3 y solicitud nivel requerido 2; debe rechazar al usuario porque la regla global no puede suplir la regla de rol elegida.
+- Contratos: una regla global habilitada permite a un aprobador ordinario autorizado aprobar; una regla de rol específica tiene precedencia y no se mezcla con «Cualquiera» para satisfacer el nivel requerido.
+- Mutación: quitar temporalmente el fallback a reglas ANY hizo fallar el caso de elegibilidad pública. Código de `approval_engine.py` restaurado, diff productivo vacío.
+- Checks: 2 passed en validación previa y posterior con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: ninguno; sin cambios productivos o workflows.
+- Commit: `e7034c37` (`test: verify approval matrix rule outcomes`; Refs: 1701).
