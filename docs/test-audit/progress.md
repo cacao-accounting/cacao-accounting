@@ -536,7 +536,7 @@
 | `tests/test_bank_statement_no_ref_dedup_1510.py` (eliminado) | Importaciones/CTM: permitir movimientos iguales sin referencia | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | audited | Baseline 1 passed; equivalente más fuerte en `test_bank_transaction_no_reference_identity.py`; relacionados tras eliminación 9 passed; mutación que quitó la huella detectada por el contrato superviviente; commit `c9f6704f`. |
 | `tests/test_bank_statement_precision_validation.py` | Importaciones/CTM: escala y rango monetario portable | 9 | 6 | 3 | 0 | 0 | 0 | 0 | 9 | audited | Baseline 9 passed; final 9 passed; relacionados 49 passed; mutaciones de límite inclusivo y máximo excedido detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `f775f3b8`. |
 | `tests/test_bank_transaction_cancellation_state.py` | CTM/R2R: cancelar pagos y recalcular conciliación bancaria | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; cancelación relacionada 5 passed; mutación de partidas no canceladas detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `231be1e5`. |
-| `tests/test_bank_transaction_empty_state.py` | 2 | pending |
+| `tests/test_bank_transaction_empty_state.py` | CTM/UI: estado vacío accesible del listado bancario | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; mutación de `role="status"` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `7f68c657`. |
 | `tests/test_bank_transaction_identity_uniqueness.py` | 8 | pending |
 | `tests/test_bank_transaction_no_reference_identity.py` | 4 | pending |
 | `tests/test_bank_transaction_positive_side.py` | 2 | pending |
@@ -2753,3 +2753,15 @@
 - Capacidad de detección: una mutación temporal que dejó las partidas reconciliadas en vez de marcarlas canceladas hizo fallar ambos casos parametrizados: tras la cancelación, `is_reconciled` continuaba verdadero aunque solo una de las dos asignaciones debía seguir activa. Mutación restaurada y `git diff --exit-code -- cacao_accounting` confirmado.
 - Determinismo y calidad: base aislada y fixture desechable por caso/worker; sin sleeps, estado global o dependencia de orden. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
 - Commit: `231be1e5` (`test: exercise public payment cancellation`).
+
+
+### Revisión individual: `tests/test_bank_transaction_empty_state.py`
+
+- Módulo: CTM/UI, listado de transacciones bancarias con/sin resultados y anuncio accesible del estado vacío.
+- Dependencias: `entorno_contable_aislado`, usuario admin de esa app, GET real a `/cash_management/bank-transaction/list`; la prueba positiva persiste un movimiento bancario de 100 antes de cargar la pantalla. Sin mocks ni fixtures mutables compartidas.
+- Resultado previo: 2 passed (9.64 s). Resultado posterior: 2 passed (9.76 s).
+- Clasificación: KEEP la prueba que anuncia el estado vacío con mensaje, `role="status"` y `aria-live="polite"`; KEEP la prueba de movimiento que exige descripción visible y ausencia del mensaje vacío. REFACTOR la primera quitando la assertion del caption oculto de la tabla: es estructura HTML que no forma parte del contrato del estado vacío.
+- Cálculos: no aplica; el importe 100 solo suministra un movimiento visible para el estado con resultados.
+- Capacidad de detección: una mutación que sustituyó `role="status"` por `role="group"` hizo fallar el test vacío en la assertion del contrato accesible. Template restaurado y `git diff --exit-code -- cacao_accounting` confirmado.
+- Determinismo y calidad: cada caso usa app/SQLite aislados; el test positivo usa sufijo UUID y no depende de registros de otra prueba. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
+- Commit: `7f68c657` (`test: focus empty bank list contract`).
