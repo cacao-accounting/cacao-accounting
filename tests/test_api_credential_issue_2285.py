@@ -32,7 +32,10 @@ API_TEST_PATH = "/api/test"
 LOCAL_COMPANY = "cacao"
 FOREIGN_COMPANY = "otra"
 
-JWT_PATTERN = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+CREDENTIAL_FIELD_PATTERN = re.compile(
+    r"<textarea\b[^>]*>\s*(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\s*</textarea>",
+    re.DOTALL,
+)
 
 
 @pytest.fixture
@@ -123,31 +126,30 @@ def credential_app() -> Flask:
 
 
 def _login(app: Flask, user_id: str) -> FlaskClient:
-    """Devuelve un cliente con sesión web iniciada como el usuario indicado."""
+    """Authenticate through the browser login before testing credential actions."""
     client = app.test_client()
     with app.app_context():
         user = database.session.get(User, user_id)
         assert user is not None
-        auth_version = user.auth_version
-    with client.session_transaction() as session:
-        session["_user_id"] = user_id
-        session["_auth_version"] = auth_version
-        session["_fresh"] = True
+        username = user.user
+    response = client.post("/login", data={"usuario": username, "acceso": PASSWORD})
+    assert response.status_code == 302
     return client
 
 
 def _extract_credential(response) -> str:
-    """Extrae el JWT mostrado por la respuesta HTML de emisión."""
-    match = JWT_PATTERN.search(response.get_data(as_text=True))
-    assert match is not None, "la respuesta no mostró la credencial"
-    return match.group(0)
+    """Extract the credential delivered in the response's read-only field."""
+    assert response.status_code == 200
+    match = CREDENTIAL_FIELD_PATTERN.search(response.get_data(as_text=True))
+    assert match is not None, "la respuesta no mostró la credencial en el campo de emisión"
+    return match.group(1)
 
 
-def _is_authorized(app: Flask, token: str) -> bool:
-    """Comprueba el JWT con un cliente HTTP independiente del navegador."""
+def _api_status(app: Flask, token: str) -> int:
+    """Return the API response status for a credential using a fresh client."""
     with app.test_client() as api_client:
         response = api_client.get(API_TEST_PATH, headers={"Authorization": f"Bearer {token}"})
-    return response.status_code == 200
+    return response.status_code
 
 
 def _credential_hash(app: Flask, user_id: str) -> str | None:
@@ -165,7 +167,8 @@ def test_emision_muestra_el_secreto_una_vez_y_permite_usarlo(credential_app):
 
     initial_page = client.get(CREDENTIAL_PATH)
     assert initial_page.status_code == 200
-    assert JWT_PATTERN.search(initial_page.get_data(as_text=True)) is None
+    assert initial_page.headers["Cache-Control"] == "no-store, max-age=0"
+    assert CREDENTIAL_FIELD_PATTERN.search(initial_page.get_data(as_text=True)) is None
 
     response = client.post(CREDENTIAL_PATH, data={"accion": "emitir"})
     assert response.status_code == 200
@@ -174,12 +177,13 @@ def test_emision_muestra_el_secreto_una_vez_y_permite_usarlo(credential_app):
     assert "Location" not in response.headers
     assert token not in "".join(f"{key}:{value}" for key, value in response.headers.items())
 
-    assert _is_authorized(app, token)
+    assert _api_status(app, token) == 200
     assert _credential_hash(app, "api_owner") == sha256(token.encode("utf-8")).hexdigest()
 
     # Un GET posterior no repite el secreto: solo la emisión lo muestra.
     follow_up = client.get(CREDENTIAL_PATH)
     assert follow_up.status_code == 200
+    assert follow_up.headers["Cache-Control"] == "no-store, max-age=0"
     assert token not in follow_up.get_data(as_text=True)
 
 
@@ -200,13 +204,13 @@ def test_login_de_navegador_no_invalida_la_credencial(credential_app):
         assert user.api_token_hash is not None
         assert user.api_credential_hash == sha256(token.encode("utf-8")).hexdigest()
 
-    assert _is_authorized(app, token)
+    assert _api_status(app, token) == 200
 
     # Rotar sigue invalidando únicamente la credencial de integración anterior.
     rotated = _extract_credential(browser.post(CREDENTIAL_PATH, data={"accion": "rotar"}))
     assert rotated != token
-    assert not _is_authorized(app, token)
-    assert _is_authorized(app, rotated)
+    assert _api_status(app, token) == 401
+    assert _api_status(app, rotated) == 200
 
 
 def test_rotacion_invalida_la_credencial_anterior(credential_app):
@@ -218,8 +222,8 @@ def test_rotacion_invalida_la_credencial_anterior(credential_app):
     second = _extract_credential(client.post(CREDENTIAL_PATH, data={"accion": "rotar"}))
 
     assert first != second
-    assert not _is_authorized(app, first)
-    assert _is_authorized(app, second)
+    assert _api_status(app, first) == 401
+    assert _api_status(app, second) == 200
     assert _credential_hash(app, "api_owner") == sha256(second.encode("utf-8")).hexdigest()
 
 
@@ -240,10 +244,10 @@ def test_revocacion_invalida_la_credencial_y_conserva_la_sesion(credential_app):
     response = client.post(CREDENTIAL_PATH, data={"accion": "revocar"})
     assert response.status_code == 200
     assert token not in response.get_data(as_text=True)
-    assert not _is_authorized(app, token)
+    assert _api_status(app, token) == 401
     assert _credential_hash(app, "api_owner") is None
     # El JWT del navegador pertenece a otra huella y sigue vigente.
-    assert _is_authorized(app, browser_token)
+    assert _api_status(app, browser_token) == 200
 
     with app.app_context():
         user = database.session.get(User, "api_owner")
@@ -259,7 +263,7 @@ def test_usuario_inactivo_no_emite_ni_usa_credencial(credential_app):
     app = credential_app
     client = _login(app, "api_owner")
     token = _extract_credential(client.post(CREDENTIAL_PATH, data={"accion": "emitir"}))
-    assert _is_authorized(app, token)
+    assert _api_status(app, token) == 200
 
     with app.app_context():
         user = database.session.get(User, "api_owner")
@@ -267,7 +271,7 @@ def test_usuario_inactivo_no_emite_ni_usa_credencial(credential_app):
         user.active = False
         database.session.commit()
 
-    assert not _is_authorized(app, token)
+    assert _api_status(app, token) == 401
     blocked = client.post(CREDENTIAL_PATH, data={"accion": "emitir"})
     assert blocked.status_code == 302
     assert _credential_hash(app, "api_owner") == sha256(token.encode("utf-8")).hexdigest()
@@ -297,9 +301,9 @@ def test_desktop_no_expone_la_interfaz_cloud(credential_app):
     """En modo escritorio la acción no existe y el perfil no la enlaza."""
     app = credential_app
     previous_mode = app.config.get("MODO_ESCRITORIO")
+    client = _login(app, "api_owner")
     app.config["MODO_ESCRITORIO"] = True
     try:
-        client = _login(app, "api_owner")
         assert client.get(CREDENTIAL_PATH).status_code == 404
         profile = client.get(PROFILE_PATH)
         assert profile.status_code == 200
@@ -312,8 +316,20 @@ def test_accion_desconocida_no_emite_credencial(credential_app):
     """Una acción fuera del contrato se rechaza sin emitir ni revocar nada."""
     app = credential_app
     client = _login(app, "api_owner")
+    with app.app_context():
+        user = database.session.get(User, "api_owner")
+        assert user is not None
+        browser_token = user.token
+        browser_hash = user.api_token_hash
+        auth_version = user.auth_version
+        assert user.api_credential_hash is None
 
     response = client.post(CREDENTIAL_PATH, data={"accion": "otra"})
 
     assert response.status_code == 400
     assert _credential_hash(app, "api_owner") is None
+    assert _api_status(app, browser_token) == 200
+    with app.app_context():
+        user = database.session.get(User, "api_owner")
+        assert user is not None
+        assert (user.api_token_hash, user.auth_version) == (browser_hash, auth_version)
