@@ -527,7 +527,7 @@
 | `tests/test_bank_statement_ambiguous_dates_1471.py` (eliminado) | Importaciones/CTM: rechazo de fechas ambiguas de extractos | 4 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | audited | Baseline 4 passed; reemplazo/contratos relacionados 28 passed; mutación que elimina rechazo de ambigüedad detectada en #1506; duplicidad funcional; commit `2a7cdcea`. |
 | `tests/test_bank_statement_ambiguous_dates_1506.py` | Importaciones: ambigüedad DD/MM-MM/DD y error de fila | 7 | 6 | 1 | 0 | 0 | 0 | 0 | 7 | audited | Baseline/final 7 passed; relacionados 40 passed; mutaciones de parser ambiguo y error de adaptador detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `3344d422`. |
 | `tests/test_bank_statement_amount_normalization.py` | Importaciones/CTM: normalización y rechazo de importes bancarios ambiguos | 17 | 0 | 16 | 0 | 1 | 0 | 0 | 16 | audited | Baseline 17 passed; final 16 passed; relacionados 45 passed; mutaciones de importe europeo y agrupación irregular detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `6998b3f4`. |
-| `tests/test_bank_statement_batch_dedup_1507.py` | 2 | pending |
+| `tests/test_bank_statement_batch_dedup_1507.py` | Importaciones/CTM: duplicado con referencia y escala Decimal equivalente | 2 | 0 | 1 | 0 | 1 | 0 | 0 | 1 | audited | Baseline 2 passed; final 1 passed; relacionados 9 passed, 1 omitido; mutación de aceptación de duplicados detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `c080101a`. |
 | `tests/test_bank_statement_error_i18n.py` | 12 | pending |
 | `tests/test_bank_statement_import_concurrency.py` | 1 | pending |
 | `tests/test_bank_statement_import_legacy_redirect.py` | 3 | pending |
@@ -2644,3 +2644,15 @@
 - Capacidad de detección: al quitar el punto decimal al normalizar separadores, los cuatro formatos agrupados fallaron por importes alterados. Al omitir la validación de agrupación, `12,34.56` y otras cadenas irregulares dejaron de lanzar el error esperado. Las fuentes se restauraron byte por byte; `git diff --exit-code -- cacao_accounting` pasó. Una primera selección mutation-test usó ID de parámetro incorrecto y no recogió tests; fue descartada y repetida correctamente por función parametrizada completa.
 - Determinismo y calidad: XLSX usa `tmp_path`, valores y fecha fijos; no recursos compartidos. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures comunes, workflows o coverage.
 - Commit de prueba: `6998b3f4` (`test: exercise bank amount import contract`).
+
+
+### Revisión individual: `tests/test_bank_statement_batch_dedup_1507.py`
+
+- Módulo: Importaciones/CTM, rechazo de dos movimientos con la misma identidad de referencia dentro del mismo extracto.
+- Dependencias: `app` aislada del test, moneda/entidad/banco/cuenta persistidos; `BankStatementAdapter.build_document` y `persist_document`; sin mocks.
+- Resultado previo: 2 passed (7.59 s). Resultado final: 1 passed (8.72 s). Grupo con importación CSV de identidades con/sin referencia: 9 passed, 1 omitido (13.12 s).
+- Clasificación: REMOVE el caso que llamaba directamente el método privado `_reference_identity` y comparaba el resultado interno. REFACTOR el caso de duplicado para crear filas por `build_document` en vez de armar dicts internos; conserva el contrato de rechazo ante la misma cuenta/fecha/referencia/importe aunque Decimal llega como `50.0` y `50.00`.
+- Recalculo independiente: 50.0 y 50.00 son el mismo importe monetario; ambos se normalizan a la escala persistida 50.0000. El segundo movimiento de idéntica identidad debe ser rechazado. No se compara ni altera otra moneda.
+- Capacidad de detección: desactivar el rechazo del adaptador y dar a cada fila una identidad DB distinta hizo que `persist_document` aceptara ambas; falló la expectativa `ValueError`. Mutaciones restauradas y `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: cuenta fija del fixture de app con base restaurada por test, fecha/importe constantes. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
+- Commit de prueba: `c080101a` (`test: verify bank batch duplicate rejection`).
