@@ -157,7 +157,9 @@ def test_dashboard_exposes_accounting_section_with_view_permission(dashboard_per
     payload = response.get_json()
     assert payload["sections"]["accounting"]["visible"] is True
     assert payload["sections"]["accounting"]["badge"] != "Oculto por permisos"
-    assert payload["sections"]["banks"]["visible"] is False
-    assert payload["sections"]["purchases"]["visible"] is False
-    assert payload["sections"]["inventory"]["visible"] is False
-    assert payload["sections"]["sales"]["visible"] is False
+    for module in ("banks", "purchases", "inventory", "sales"):
+        section = payload["sections"][module]
+        assert section["visible"] is False
+        assert section["kpis"] == {}
+        assert section["charts"] == {}
+        assert section["tables"] == {}
