@@ -454,8 +454,8 @@
 | `tests/test_approval_reject_lock.py` | 2 | audited |
 | `tests/test_approval_request_identity.py` | 5 | audited |
 | `tests/test_approval_rule_precedence_2399.py` | 7 | audited |
-| `tests/test_approval_workflow_preflight.py` | 16 | pending |
-| `tests/test_ar_ap_application_concurrency.py` | 13 | pending |
+| `tests/test_approval_workflow_preflight.py` | 16 | audited |
+| `tests/test_ar_ap_application_concurrency.py` | 13 | audited |
 | `tests/test_arap_aging_signed_credits_1585.py` | 18 | pending |
 | `tests/test_arap_allocation_idempotency.py` | 5 | pending |
 | `tests/test_arap_allocation_persisted_fingerprint.py` | 10 | pending |
@@ -1814,3 +1814,17 @@
 - Atomicidad y determinismo: se comprueba ausencia de GL/documentos/solicitudes tras rechazo, regla ausente, fallo de escritura y reversa tardía; SQLite usa un archivo UUID temporal por test y xdist mantiene el aislamiento. Las carreras son intencionales, sincronizadas y exclusivas del backend compatible.
 - Checks: archivo final 13 passed/3 skips bajo xdist; junto con `test_fiscal_year_closing_classification_case.py`, 14 passed/3 skips. Black, Ruff, Flake8, pydocstyle y diff-check pasan. Sin cambio productivo ni workflow. Sin eliminaciones, consolidaciones o cambio en cantidad de pruebas; el refuerzo reduce falsos positivos de “GL existe/balancea” sin probar la cuenta contable.
 - Commit: `b2b2e757` (`test: verify fiscal close postings`; Refs: 1170).
+
+| `tests/test_ar_ap_application_concurrency.py` | 13 | audited | 13→13; no tests removed or changed. Retained functional AR/AP allocation, reversal, append-only and deterministic concurrency contracts. Baseline/final 13 passed; reversal-sign mutation detected; checks OK; no test commit.
+
+### Revisión individual: `tests/test_ar_ap_application_concurrency.py`
+
+- Módulo: AR/AP por documento; reconciliación con GL, pagos/aplicaciones, créditos manuales, cancelación, reversiones de período posterior, caches derivados y carreras concurrentes.
+- Dependencias: archivo SQLite único bajo `tmp_path` en ejecución local/xdist; escenario de empresa, tercero, moneda, libro, período y cuentas por test. Usa dos conexiones reales con `ThreadPoolExecutor` y eventos/barreras para forzar carreras. Los monkeypatch temporales rodean puntos de lock/writer reales para sincronizar, no reemplazan la operación de negocio. Incluye pruebas de ledger y API reales.
+- Resultado previo y posterior: `.venv/bin/pytest -n auto tests/test_ar_ap_application_concurrency.py` — 13 passed (4 workers), en 17.39 s al inicio y 14.52 s después de la revisión; no hubo skips en SQLite.
+- Clasificación individual: KEEP `test_posted_customer_balance_reconciles_and_appears_in_journal_selector` (API de reconciliación y selector); KEEP `test_payment_applications_cannot_consume_shared_balance_twice` (customer y supplier); KEEP `test_concurrent_manual_credits_never_overapply_one_receivable` (dos referencias en orden inverso y excedentes abiertos); KEEP `test_manual_reversal_restores_closed_or_partial_arap_reference` (customer/supplier × parcial/total); KEEP `test_cancellation_waits_for_manual_allocation_and_reverses_its_movement`; KEEP `test_cancel_manual_allocation_closes_its_own_open_item`; KEEP `test_payment_cancellation_waits_for_application_and_reverses_both_ledgers`; KEEP `test_cancelled_payment_without_open_item_cannot_be_applied` (instancia ORM obsoleta); KEEP `test_cancel_partially_paid_invoice_closes_its_open_item_cache`.
+- Cálculos independientes: apertura AP/AR 100; pago compartido 100 ante dos facturas de 60: una aplicación de 60 deja saldo de pago −40 y facturas 0/60; balance neto receivable resultante 20. Créditos manuales de 70 × 2 por cada una de dos facturas de 100 aplican máximo 100 por factura y mantienen 40 sin asignar por cada journal (exceso total 80; neto AR −80). Reversión parcial/total restaura saldo objetivo 100; al cancelar aplicación el original permanece inalterado, se agrega contrapartida exacta en ambos libros y el saldo derivado se reabre. Igualdad entre moneda documento/libro y tasa 1 en estos casos; la prueba no pretende validar conversión multimoneda.
+- Contratos y assertions: KEEP snapshots de movimiento/book para proteger append-only, relaciones `reversal_of`, inversión de débitos/créditos y de signo; sus claves vinculan la fila original al reversal en lugar de comparar datos consigo mismos. Los conteos de movimientos se usan junto con relaciones, importes y saldos observables para detectar evidencia parcial/duplicada. El selector y API verifican significado, party, saldo y reconciliación, no solo status HTTP.
+- Mutation check: cambié temporalmente el signo de `document_amount` en `_reverse_arap_movement` de negativo a positivo. `test_cancel_manual_allocation_closes_its_own_open_item` falló: saldo de documento −40 en lugar del saldo restaurado esperado 100. Restauré el servicio; `git diff --exit-code -- cacao_accounting/contabilidad/arap_ledger_service.py` confirmó cero cambios productivos.
+- Aislamiento/calidad: base temporal por test, identificadores UUID y waits finitos; eventos ordenan las carreras en lugar de sleeps. Sin dependencias de orden entre pruebas. Black, Ruff, Flake8, pydocstyle y `git diff --check` pasan. No hubo ajustes de lógica productiva, test, workflow o coverage.
+- Issues vinculados a los contratos auditados: #1140 para no sobreaplicar pagos compartidos y #1657 para reversas/caches derivados. Sin commit de pruebas porque el archivo ya verificaba estos contratos después de la revisión; su registro queda en este commit de progreso.
