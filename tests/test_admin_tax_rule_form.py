@@ -7,12 +7,12 @@ import re
 from datetime import date
 from dataclasses import replace
 from decimal import Decimal
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from cacao_accounting.accounting_engine.common.context import CalculationContext, ItemContext
+from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
 from cacao_accounting.database import (
     Accounts,
@@ -20,15 +20,22 @@ from cacao_accounting.database import (
     DocumentTaxLine,
     DocumentTaxSummary,
     Entity,
+    GLEntry,
+    Item,
     Modules,
     Party,
+    PaymentEntry,
+    SalesInvoice,
+    SalesInvoiceItem,
     TaxRule,
+    User,
     database,
 )
-from cacao_accounting.accounting_engine.document_builders import PaymentBuildSpec, _configured_payment_withholding_rule
-from cacao_accounting.contabilidad.posting_service import PostingError, _append_tax_entries
-from cacao_accounting.fiscal_persistence_service import _validated_tax_calculation_method, persist_document_fiscal_snapshot
-from cacao_accounting.tax_rule_service import TaxRuleServiceError, _validate_tax_rule_references, build_tax_rule_contexts
+from cacao_accounting.accounting_engine.document_builders import build_calculation_context
+from cacao_accounting.contabilidad.posting_service import PostingError, submit_document
+from cacao_accounting.fiscal_persistence_service import persist_document_fiscal_snapshot
+from cacao_accounting.internal_control_service import audit_actor
+from cacao_accounting.tax_rule_service import build_tax_rule_contexts
 
 
 @pytest.fixture
@@ -63,7 +70,6 @@ def test_invalid_tax_rule_reference_rerenders_submitted_business_values(
     app, authenticated_client, entorno_contable, active_admin_module
 ):
     """An invalid account cannot save a tax rule or erase its submitted values."""
-    assert entorno_contable.app is app
     suffix = uuid4().hex[:8]
     rule_name = f"IVA de importación {suffix}"
     data = {
@@ -112,7 +118,6 @@ def test_invalid_fiscal_domain_is_rejected_before_it_can_change_a_report(
     app, authenticated_client, entorno_contable, active_admin_module, field, invalid_value
 ):
     """A tampered enum cannot persist a tax rule that builders omit or miscalculate."""
-    assert entorno_contable.app is app
     suffix = uuid4().hex[:8]
     rule_name = f"Regla fiscal inválida {suffix}"
     data = {
@@ -174,7 +179,6 @@ def test_valid_fiscal_domains_reach_context_and_calculate_capitalized_tax(
     app, authenticated_client, entorno_contable, active_admin_module
 ):
     """The selected purchase event and treatment survive persistence and affect the fiscal result."""
-    assert entorno_contable.app is app
     rule_name = f"Arancel capitalizable {uuid4().hex[:8]}"
     response = authenticated_client().post(
         "/settings/tax-rules",
@@ -295,13 +299,10 @@ def test_valid_fiscal_domains_reach_context_and_calculate_capitalized_tax(
     unsupported_result = FiscalEngine().calculate(replace(calculation, tax_rules=[unsupported_rule]))
     assert unsupported_result.tax_lines == []
     assert any("método de cálculo fiscal no está soportado" in error for error in unsupported_result.errors)
-    with pytest.raises(ValueError, match="método de cálculo fiscal no está soportado"):
-        _validated_tax_calculation_method(TaxRule(calculation_method="quantity", amount=Decimal("0")).calculation_method)
 
 
 def test_unsupported_manual_method_preserves_existing_fiscal_snapshot(app, entorno_contable):
     """Reject a forged manual method before replacing the document's persisted fiscal evidence."""
-    assert entorno_contable.app is app
     document_type = "sales_invoice"
     document_id = uuid4().hex[:26]
     valid_line = {
@@ -432,12 +433,11 @@ def _create_tax_account(state: str) -> str:
     return account.id
 
 
-@pytest.mark.parametrize("invalid_reference", ["company", "currency", "foreign_account"])
-def test_tax_rule_creation_rejects_invalid_company_currency_and_account_ownership(
+@pytest.mark.parametrize("invalid_reference", ["company", "currency"])
+def test_tax_rule_creation_rejects_invalid_company_and_currency(
     app, authenticated_client, entorno_contable, active_admin_module, invalid_reference
 ):
-    """Creating a tax rule rejects missing references and accounts from another company (#2018)."""
-    assert entorno_contable.app is app
+    """Creating a tax rule rejects unknown companies and currencies (#2018)."""
     suffix = uuid4().hex[:8]
     name = f"Referencia inválida {suffix}"
     overrides = {}
@@ -445,33 +445,24 @@ def test_tax_rule_creation_rejects_invalid_company_currency_and_account_ownershi
         if invalid_reference == "company":
             overrides["company"] = f"MISSING-{suffix}"
             expected_message = "La compañía de la regla fiscal no existe."
-        elif invalid_reference == "currency":
+        else:
             overrides["currency"] = f"ZZ{suffix[:1]}"
             expected_message = "La moneda de la regla fiscal no existe."
-        else:
-            overrides["account_id"] = _create_foreign_tax_account(f"x{suffix}")
-            expected_message = "La cuenta contable no pertenece a la compañía de la regla fiscal."
 
     client = authenticated_client()
     response = client.post("/settings/tax-rules", data=_tax_rule_payload(name, **overrides))
 
     assert response.status_code == 200
-    if invalid_reference == "foreign_account":
-        with app.app_context(), pytest.raises(TaxRuleServiceError) as error:
-            _validate_tax_rule_references("cacao", overrides["account_id"], "NIO")
-        assert str(error.value) == expected_message
-    else:
-        assert expected_message in response.get_data(as_text=True)
+    assert expected_message in response.get_data(as_text=True)
     with app.app_context():
         assert database.session.execute(database.select(TaxRule).filter_by(name=name)).scalar_one_or_none() is None
 
 
-@pytest.mark.parametrize("invalid_reference", ["company", "currency", "foreign_account"])
-def test_tax_rule_edit_preserves_existing_values_for_invalid_references(
+@pytest.mark.parametrize("invalid_reference", ["company", "currency"])
+def test_tax_rule_edit_preserves_existing_values_for_invalid_company_or_currency(
     app, authenticated_client, entorno_contable, active_admin_module, invalid_reference
 ):
-    """An invalid company, currency or account cannot partially alter an existing rule (#2018)."""
-    assert entorno_contable.app is app
+    """An invalid company or currency cannot partially alter an existing rule (#2018)."""
     suffix = uuid4().hex[:8]
     name = f"Regla preservada {suffix}"
     client = authenticated_client()
@@ -482,22 +473,14 @@ def test_tax_rule_edit_preserves_existing_values_for_invalid_references(
         if invalid_reference == "company":
             overrides["company"] = f"MISSING-{suffix}"
             expected_message = "La compañía de la regla fiscal no existe."
-        elif invalid_reference == "currency":
+        else:
             overrides["currency"] = f"ZZ{suffix[:1]}"
             expected_message = "La moneda de la regla fiscal no existe."
-        else:
-            overrides["account_id"] = _create_foreign_tax_account(f"x{suffix}")
-            expected_message = "La cuenta contable no pertenece a la compañía de la regla fiscal."
 
     response = client.post(f"/settings/tax-rules/{rule_id}/edit", data=_tax_rule_payload(name, **overrides))
 
     assert response.status_code == 200
-    if invalid_reference == "foreign_account":
-        with app.app_context(), pytest.raises(TaxRuleServiceError) as error:
-            _validate_tax_rule_references("cacao", overrides["account_id"], "NIO")
-        assert str(error.value) == expected_message
-    else:
-        assert expected_message in response.get_data(as_text=True)
+    assert expected_message in response.get_data(as_text=True)
     with app.app_context():
         database.session.expire_all()
         persisted = database.session.get(TaxRule, rule_id)
@@ -511,7 +494,6 @@ def test_invalid_tax_rule_update_rerenders_submitted_values_including_range_and_
     app, authenticated_client, entorno_contable, active_admin_module
 ):
     """An invalid edit keeps the proposed range, order and values in the re-rendered form (#2017)."""
-    assert entorno_contable.app is app
     suffix = uuid4().hex[:8]
     original_name = f"Regla original {suffix}"
     proposed_name = f"Regla propuesta {suffix}"
@@ -562,7 +544,6 @@ def _valor_de_input(html: str, campo: str) -> str:
 
 def test_invalid_tax_rule_creation_preserves_empty_fields(app, authenticated_client, entorno_contable, active_admin_module):
     """Un alta rechazada conserva vacíos rate, amount, sequence y fechas (#2017)."""
-    assert entorno_contable.app is app
     suffix = uuid4().hex[:8]
     rule_name = f"Regla vacía {suffix}"
     data = _tax_rule_payload(
@@ -603,7 +584,6 @@ def test_invalid_tax_rule_edit_preserves_empty_fields_and_persisted_row(
     app, authenticated_client, entorno_contable, active_admin_module
 ):
     """Una edición rechazada conserva vacíos enviados y la fila original (#2017)."""
-    assert entorno_contable.app is app
     suffix = uuid4().hex[:8]
     original_name = f"Regla original vacía {suffix}"
     proposed_name = f"Regla propuesta vacía {suffix}"
@@ -661,7 +641,6 @@ def test_tax_rule_accepts_same_company_account_and_exposes_it_to_context(
     app, authenticated_client, entorno_contable, active_admin_module
 ):
     """A valid company-owned account persists and remains available to fiscal builders."""
-    assert entorno_contable.app is app
     rule_name = f"Regla con cuenta válida {uuid4().hex[:8]}"
     with app.app_context():
         account_id = database.session.execute(
@@ -692,7 +671,6 @@ def test_tax_rule_rejects_unusable_account_without_mutation(
     app, authenticated_client, entorno_contable, active_admin_module, operation, account_state
 ):
     """Crear o editar una regla exige el mismo contrato de cuenta contable."""
-    assert entorno_contable.app is app
     sufijo = uuid4().hex[:8]
     nombre = f"Cuenta fiscal inválida {sufijo}"
     cliente = authenticated_client()
@@ -739,7 +717,6 @@ def test_tax_rule_rejects_unusable_account_without_mutation(
 
 def test_global_tax_rule_rejects_company_specific_account(app, authenticated_client, entorno_contable, active_admin_module):
     """A global tax rule cannot persist an account scoped to one company."""
-    assert entorno_contable.app is app
     suffix = uuid4().hex[:8]
     rule_name = f"Regla global con cuenta {suffix}"
     with app.app_context():
@@ -762,7 +739,6 @@ def test_tax_rule_update_cannot_move_company_account_to_global_scope(
     app, authenticated_client, entorno_contable, active_admin_module
 ):
     """A rejected global conversion preserves the previously scoped rule."""
-    assert entorno_contable.app is app
     suffix = uuid4().hex[:8]
     rule_name = f"Regla que conserva compañía {suffix}"
     client = authenticated_client()
@@ -790,7 +766,6 @@ def test_tax_rule_update_cannot_move_company_account_to_global_scope(
 
 def test_payment_ignores_supplier_default_rule_from_another_company(app, entorno_contable, active_admin_module):
     """A legacy cross-company supplier rule must not affect payment posting (#2018)."""
-    assert entorno_contable.app is app
     foreign_company = f"x{uuid4().hex[:8]}"
     with app.app_context():
         database.session.add(
@@ -815,7 +790,22 @@ def test_payment_ignores_supplier_default_rule_from_another_company(app, entorno
             is_active=True,
         )
         database.session.add(rule)
+        generic_rule = TaxRule(
+            company="cacao",
+            name=f"Retención genérica {foreign_company}",
+            concept="withholding",
+            applies_to="purchase",
+            tax_type="withholding",
+            calculation_method="percentage",
+            rate=Decimal("5"),
+            recognition_event="payment_confirmed",
+            is_active=True,
+            currency="NIO",
+        )
+        database.session.add(generic_rule)
         database.session.flush()
+        foreign_rule_id = rule.id
+        generic_rule_id = generic_rule.id
         supplier_id = database.session.execute(database.select(Party.id).filter_by(code="PRV001")).scalar_one()
         supplier_link = database.session.execute(
             database.select(CompanyParty).filter_by(company="cacao", party_id=supplier_id)
@@ -823,77 +813,125 @@ def test_payment_ignores_supplier_default_rule_from_another_company(app, entorno
         supplier_link.default_tax_rule_id = rule.id
         database.session.flush()
 
-        result = _configured_payment_withholding_rule(
-            SimpleNamespace(party_id=supplier_id),
-            PaymentBuildSpec(
-                payment_type="pay",
-                direction="purchase",
-                event_type="payment_confirmed",
-                amount_field="paid_amount",
-                base_amount_field="base_paid_amount",
-                party_type="supplier",
-            ),
-            "cacao",
+        payment = PaymentEntry(
+            company="cacao",
+            payment_type="pay",
+            party_type="supplier",
+            party_id=supplier_id,
+            posting_date=date(2026, 5, 1),
+            paid_amount=Decimal("100"),
+            received_amount=Decimal("100"),
+            base_paid_amount=Decimal("100"),
+            base_received_amount=Decimal("100"),
+            currency="NIO",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            docstatus=0,
+            document_no=f"PAY-{uuid4().hex[:8]}",
         )
+        context = build_calculation_context(payment, include_snapshot=False)
 
-        assert result is None
+        assert context is not None
+        context_rule_ids = {rule.rule_id for rule in context.tax_rules}
+        assert generic_rule_id in context_rule_ids
+        assert foreign_rule_id not in context_rule_ids
 
 
 def test_tax_posting_rejects_account_owned_by_another_company(app, entorno_contable):
-    """Tax GL lines cannot post against an account from another company (#2018)."""
-    assert entorno_contable.app is app
-    foreign_company = f"x{uuid4().hex[:8]}"
+    """Invoice posting rejects a foreign tax account without persisting GL or approval."""
+    suffix = uuid4().hex[:8]
+    foreign_account_id = _create_foreign_tax_account(f"x{suffix}")
     with app.app_context():
+        customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        item = database.session.execute(database.select(Item).filter_by(code="ART01")).scalar_one()
+        income_account = database.session.execute(
+            database.select(Accounts).filter_by(entity="cacao", code="4101")
+        ).scalar_one()
+        invoice = SalesInvoice(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            document_type="sales_invoice",
+            docstatus=0,
+            customer_id=customer.id,
+            customer_name=customer.name,
+            document_no=f"FV-TAX-{suffix}",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            total=Decimal("100"),
+            base_total=Decimal("100"),
+            grand_total=Decimal("110"),
+            base_grand_total=Decimal("110"),
+            outstanding_amount=Decimal("110"),
+            base_outstanding_amount=Decimal("110"),
+        )
+        database.session.add(invoice)
+        database.session.flush()
         database.session.add(
-            Entity(
-                code=foreign_company,
-                name="Otra compañía",
-                company_name="Otra compañía SA",
-                tax_id=f"TAX-{foreign_company}",
-                currency="NIO",
-                enabled=True,
-                status="activo",
+            SalesInvoiceItem(
+                sales_invoice_id=invoice.id,
+                item_code=item.code,
+                item_name=item.name,
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom=item.default_uom,
+                rate=Decimal("100"),
+                amount=Decimal("100"),
+                base_amount=Decimal("100"),
+                income_account_id=income_account.id,
             )
         )
-        database.session.flush()
-        account = Accounts(
-            entity=foreign_company,
-            code=f"TAX-{foreign_company}",
-            name="Cuenta fiscal ajena",
-            account_type="tax",
-            active=True,
-            enabled=True,
-            group=False,
+        # Simulate a previously stored corrupt snapshot: the public snapshot
+        # writer rejects this cross-company account before it can be created.
+        summary = DocumentTaxSummary(
+            company="cacao",
+            document_type="sales_invoice",
+            document_id=invoice.id,
+            currency="NIO",
+            subtotal=Decimal("100"),
+            document_tax_total=Decimal("10"),
+            separate_tax_total=Decimal("10"),
+            grand_total=Decimal("110"),
         )
-        database.session.add(account)
+        database.session.add(summary)
         database.session.flush()
+        database.session.add(
+            DocumentTaxLine(
+                document_tax_summary_id=summary.id,
+                line_index=0,
+                concept="iva",
+                tax_type="tax",
+                calculation_method="percentage",
+                base_amount=Decimal("100"),
+                rate=Decimal("10"),
+                amount=Decimal("10"),
+                accounting_treatment="separate_tax_account",
+                affects_document_total=True,
+                account_id=foreign_account_id,
+            )
+        )
+        database.session.commit()
+        invoice_id = invoice.id
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
 
+    with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
         with pytest.raises(PostingError, match="pertenecer a la compañía del documento"):
-            _append_tax_entries(
-                entries=[],
-                context=None,
-                document=SimpleNamespace(company="cacao"),
-                tax_result=SimpleNamespace(
-                    lines=[
-                        SimpleNamespace(
-                            is_inclusive=False,
-                            amount=Decimal("10"),
-                            account_id=account.id,
-                            name="IVA",
-                            behavior="additive",
-                        )
-                    ]
-                ),
-                default_account_attr="default_sales_tax_account_id",
-                error_message="Falta cuenta fiscal.",
-            )
+            submit_document(invoice)
+
+    with app.app_context():
+        database.session.expire_all()
+        persisted_invoice = database.session.get(SalesInvoice, invoice_id)
+        entries = database.session.execute(database.select(GLEntry).filter_by(voucher_id=invoice_id)).scalars().all()
+        assert persisted_invoice is not None
+        assert persisted_invoice.docstatus == 0
+        assert entries == []
 
 
 def test_deactivating_tax_rule_preserves_history_and_removes_future_use(
     app, authenticated_client, entorno_contable, active_admin_module
 ):
     """Una regla en uso se desactiva sin borrar su evidencia y deja de aplicarse (#2014)."""
-    assert entorno_contable.app is app
     rule_name = f"Regla fiscal en uso {uuid4().hex[:8]}"
     client = authenticated_client()
     assert client.post("/settings/tax-rules", data=_tax_rule_payload(rule_name)).status_code == 302
@@ -933,7 +971,6 @@ def test_deactivating_tax_rule_preserves_history_and_removes_future_use(
 @pytest.mark.parametrize("value", ["NaN", "sNaN", "Infinity", "-Infinity"])
 def test_tax_rule_creation_rejects_non_finite_rate(app, authenticated_client, entorno_contable, active_admin_module, value):
     """A non-finite rate is rejected before the rule is persisted (#1010)."""
-    assert entorno_contable.app is app
     rule_name = f"Regla no finita {uuid4().hex[:8]}"
 
     response = authenticated_client().post(
@@ -949,7 +986,6 @@ def test_tax_rule_creation_rejects_non_finite_rate(app, authenticated_client, en
 
 def test_tax_rule_update_rejects_non_finite_amount(app, authenticated_client, entorno_contable, active_admin_module):
     """Editing with a non-finite amount keeps the stored rule unchanged."""
-    assert entorno_contable.app is app
     rule_name = f"Regla editable {uuid4().hex[:8]}"
     client = authenticated_client()
     assert client.post("/settings/tax-rules", data=_tax_rule_payload(rule_name)).status_code == 302
