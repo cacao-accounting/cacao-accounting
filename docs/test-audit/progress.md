@@ -1629,7 +1629,7 @@
 - Hallazgos: los mocks anteriores demostraban llamada interna pero no efecto; el caso de landed cost sí tiene cobertura real en #2386. No hubo defectos de producto ni cambios a workflows. Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Commit: `67fa4cfe` (`test: verify approved sales note cancellation`; Refs: 1642). Comentario en #1642 publicado sin cambios de estado ni etiquetas.
 
-| `tests/test_approval_cancel_purchase_notes_1642.py` | 2 | audited | 4→2; remove 2 structural checks, replace 2 private executor calls with approved credit/debit note cancellation flows. Baseline 4 passed; final + related 5 passed; exact GL/AP and relation/allocation evidence; dispatch mutation detected; checks OK; commit pending; #1642.
+| `tests/test_approval_cancel_purchase_notes_1642.py` | 2 | audited | 4→2; remove 2 structural checks, replace 2 private executor calls with approved credit/debit note cancellation flows. Baseline 4 passed; final + related 5 passed; exact GL/AP and relation/allocation evidence; dispatch mutation detected; checks OK; commit `b55dfb8f`; #1642.
 
 ### Revisión individual: `tests/test_approval_cancel_purchase_notes_1642.py`
 
@@ -1642,4 +1642,4 @@
 - Mutación: retirar temporalmente `purchase_credit_note` del dispatch dejó el documento en `docstatus=1` y la prueba falló. Mutación restaurada; no queda diff productivo.
 - Checks: archivo y tres grupos relacionados, 5 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: no se identificaron defectos ni se modificó producto o workflow.
-- Commit: pendiente (`test: audit approved purchase note cancellations`; Refs: 1642).
+- Commit: `b55dfb8f` (`test: audit approved purchase note cancellations`; Refs: 1642).
