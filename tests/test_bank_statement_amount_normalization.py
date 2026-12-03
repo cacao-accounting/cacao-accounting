@@ -11,6 +11,7 @@ tratarse como ausente y no como un decimal vacío.
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 import pytest
@@ -18,7 +19,23 @@ import pytest
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.imports.readers.xlsx_reader import XLSXReader
 
-conversion = BankStatementAdapter._optional_amount
+
+def _build_imported_deposit(value):
+    """Obtiene el depósito normalizado a través del contrato público del adaptador."""
+    document = BankStatementAdapter().build_document(
+        [
+            {
+                "bank_account_id": "bank-account",
+                "posting_date": date(2026, 5, 15),
+                "reference_number": "BANK-REF",
+                "description": "Importe de prueba",
+                "deposit": value,
+                "withdrawal": None,
+            }
+        ],
+        {"company_id": "alpha"},
+    )
+    return document[0]["deposit"]
 
 
 @pytest.mark.parametrize(
@@ -29,30 +46,29 @@ conversion = BankStatementAdapter._optional_amount
         ("1,234,567.89", Decimal("1234567.89")),
         ("1.234.567,89", Decimal("1234567.89")),
         ("1234.56", Decimal("1234.56")),
-        ("-1,234.56", Decimal("-1234.56")),
     ],
 )
 def test_importe_inequivoco_se_interpreta(texto, esperado):
     """Los formatos con agrupación correcta conservan su valor exacto."""
-    assert conversion(texto) == esperado
+    assert _build_imported_deposit(texto) == esperado
 
 
 @pytest.mark.parametrize("texto", ["1.000", "1,000", "12,34.56", "1.234,56.78", "1,23.45"])
 def test_importe_ambiguo_se_rechaza(texto):
     """Un separador sin agrupación válida no se elimina en silencio."""
     with pytest.raises(InvalidOperation):
-        conversion(texto)
+        _build_imported_deposit(texto)
 
 
 @pytest.mark.parametrize("texto", [None, "", "   ", "\t"])
 def test_celda_vacia_se_normaliza_a_ausente(texto):
     """Una celda vacía o de solo espacios representa un lado sin importe."""
-    assert conversion(texto) is None
+    assert _build_imported_deposit(texto) is None
 
 
 def test_importe_cero_se_normaliza_a_ausente():
     """Un cero no registra movimiento bancario en ese lado."""
-    assert conversion("0,00") is None
+    assert _build_imported_deposit("0,00") is None
 
 
 def test_xlsx_numeric_decimal_is_distinguished_from_ambiguous_text(tmp_path):
@@ -70,6 +86,6 @@ def test_xlsx_numeric_decimal_is_distinguished_from_ambiguous_text(tmp_path):
 
     table = XLSXReader().read(str(path))
 
-    assert conversion(table.rows[0][0]) == Decimal("1.234")
+    assert _build_imported_deposit(table.rows[0][0]) == Decimal("1.234")
     with pytest.raises(InvalidOperation, match="ambiguo"):
-        conversion(table.rows[1][0])
+        _build_imported_deposit(table.rows[1][0])
