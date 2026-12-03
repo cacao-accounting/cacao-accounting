@@ -20,6 +20,7 @@
 | `tests/imports/test_reader_resource_limits.py` | Importaciones: límites CSV/XLS/XLSX/ODS | 46 | 37 | 8 | 1 | 0 | 0 | 0 | 45 | audited | 46 passed antes; 45 después; black/ruff/flake8 OK; mutación de límite detectada; commit `03fcc508`. |
 | `tests/imports/test_readers_contract.py` | Importaciones: contrato común de lectores | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | 5 passed en 7.80 s; sin cambios. |
 | `tests/imports/test_xls_reader_datemode.py` | Importaciones: seriales de fecha XLS | 12 | 4 | 8 | 0 | 0 | 0 | 0 | 12 | audited | 12 passed antes/después; fechas esperadas independientes; mutación de epoch detectada; commit `26c453af`. |
+| `tests/imports/test_xlsx_reader_date_serials.py` | Importaciones: seriales de fecha XLSX | 7 | 3 | 4 | 0 | 0 | 0 | 0 | 7 | audited | 7 passed antes/después; seriales independientes; mutación de epoch detectada; commit pendiente. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -119,11 +120,22 @@
 - Paralelismo/calidad: xdist con los 12 casos pasa; black, ruff, flake8 y diff-check pasan.
 - Commit: `26c453af` (`test: derive XLS date serials independently`).
 
+### Revisión individual: `tests/imports/test_xlsx_reader_date_serials.py`
+
+- Módulo: lector XLSX; conversión de seriales numéricos cuando el encabezado representa una fecha.
+- Dependencias/fixtures: `tmp_path`; archivos XLSX reales creados con `openpyxl`; los seriales de entrada son literales calculados independientemente.
+- Resultado previo: 7 passed en 9.65 s. Resultado final: `.venv/bin/python -m pytest -n auto tests/imports/test_xlsx_reader_date_serials.py -q` — 7 passed en 8.21 s.
+- REFACTOR (4 casos): `test_xlsx_numeric_date_serial_uses_workbook_epoch` combina dos epochs y dos nombres de columna. Elimina `to_excel()` del cálculo de entrada/expected y usa seriales calculados con diferencia de fechas estándar.
+- KEEP (3 casos): `test_xlsx_invalid_date_serial_remains_invalid` mantiene seriales 0, -1 y 999999999 no parseables como fechas válidas.
+- Recalculo independiente: 2026-05-15 menos 1899-12-30 = 46.157 días en sistema 1900; menos 1904-01-01 = 44.695 días en sistema 1904; diferencia = 1.462 días. El valor esperado sigue siendo la fecha fija `date(2026, 5, 15)`. La columna no-fecha conserva el serial como texto.
+- Mutation check: al forzar temporalmente el epoch Windows/1900 para todos los libros, los dos escenarios 1904 fallaron con `2022-05-14` en vez de `2026-05-15`; los escenarios 1900 pasaron. Fuente productiva restaurada y sin diff.
+- Aislamiento/xdist y calidad: cada archivo usa `tmp_path`; 7 casos pasan paralelamente; black, ruff, flake8 y diff-check pasan.
+- Commit: pendiente.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/imports/test_xlsx_reader_date_serials.py` | 7 | pending |
 | `tests/test_account_group_demotion_guard.py` | 4 | pending |
 | `tests/test_account_hierarchy_entrypoint_snapshot.py` | 4 | pending |
 | `tests/test_account_hierarchy_snapshot_reads.py` | 2 | pending |
