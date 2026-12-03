@@ -471,7 +471,7 @@
 | `tests/test_article_account_company_filter.py` | 2 | audited | 2→0 REMOVE: ambas inspeccionaban texto/regex del template. El widget dinámico pasa en `npm test` (224) y 17 casos de edición protegen aislamiento de cuentas por compañía; commit `2876eb86` (`Refs: 1887`). |
 | `tests/test_attachment_service.py` | 34 | audited | 34→33; REMOVE llamada-count test de helpers internos; conserva flujos de carga, integridad, autorización, auditoría y rollback; mutación de integridad detectada; relacionado 38 passed; lint disponible OK; commit `fd18e354`. |
 | `tests/test_attachment_storage_cleanup.py` | 5 | audited | 5→5 KEEP; cinco fallos/recuperaciones distintos de storage; mutation de eventos resueltos detectada; pytest y lint disponible OK; sin cambios de prueba ni producto. |
-| `tests/test_audit_action_labels_contract.py` | 2 | pending |
+| `tests/test_audit_action_labels_contract.py` | 2 | audited | 2→0 REMOVE: ambas assertions duplican el render traducido de cada acción en los dos locales que ya hace `test_audit_timeline_collapse.py`; mutation del label detectada por la prueba de timeline; checks relacionados OK; commit `ababb302` (`Refs: 1968`). |
 | `tests/test_audit_chain_fail_closed.py` | 4 | pending |
 | `tests/test_audit_chain_hash_versions.py` | 4 | pending |
 | `tests/test_audit_query_date_validation.py` | 13 | pending |
@@ -1995,3 +1995,13 @@
 - Capacidad de detección: mutación temporal para que `_cleanup_event_already_resolved` siempre devolviera falso. La prueba del lote con eventos históricos falló porque el límite procesó un identificador antiguo en vez del evento pendiente reciente. Mutación restaurada inmediatamente y `git diff --exit-code -- cacao_accounting` confirmó producto limpio.
 - Determinismo: cada caso construye su propia aplicación, BD aislada y carpeta `tmp_path`; no comparte estado entre workers ni depende del orden. No hay cálculos monetarios.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, `git diff --check` y pruebas pasan. Pylint no está disponible en `.venv` ni en PATH; no se agregó dependencia. Sin cambios a producto, fixtures compartidas, workflows ni cobertura. Sin commit de prueba porque no hubo modificación.
+
+### Revisión individual: `tests/test_audit_action_labels_contract.py` (eliminado)
+
+- Módulo: presentación traducida de acciones de auditoría, relacionado con #1968.
+- Dependencias/contrato: las dos pruebas originales invocaban `audit_action_label` para todas las acciones permitidas y comprobaban que no quedara el identificador crudo, y además buscaban cada etiqueta como texto literal en `messages.po`. No renderizaban el historial ni cargaban las traducciones compiladas.
+- Resultado previo: 2 passed en 7.29 s. Resultado posterior del archivo relacionado `tests/test_audit_timeline_collapse.py`: 3 passed en 7.46 s; también pasó previo a la eliminación con 3 casos en 7.89 s.
+- Clasificación: REMOVE ambos casos como redundantes y en parte estructurales. `test_timeline_traduce_todas_las_acciones_en_ambos_idiomas` prepara un evento para cada acción permitida, renderiza el macro de timeline con locales es/en y comprueba que la etiqueta de cada evento se traduce y aparece en el HTML, además de excluir el fallback para las acciones del servicio. Esto detecta fallos de traducción/render que la búsqueda literal en PO no detecta.
+- Capacidad de detección: reemplacé temporalmente el mapa por el fallback «acción registrada»; la prueba de render falló para `cleanup_failed`. Código restaurado y diff productivo vacío. No hay cálculos financieros.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan para el archivo relacionado; Pylint no está disponible en el entorno. Sin cambios de producto, workflows ni política de coverage.
+- Commit de prueba `ababb302` (`test: remove duplicate audit label checks`; `Refs: 1968`).
