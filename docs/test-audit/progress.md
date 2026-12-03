@@ -550,7 +550,7 @@
 | `tests/test_batch_item_ownership_1754.py` | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 11 passed; mutación de propiedad detectada en validador y writer con origen válido; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `46062456`. |
 | `tests/test_book_detail_missing.py` | 2 | 2 | 0 | 0 | 0 | 0 | 2 | 4 | audited | Baseline 2 passed; 2 regresiones nuevas reprodujeron exposición Cloud antes del fix; final y relacionados 11 passed; suite global tras fix: 5.627 passed, 61 skipped; Black/Ruff/Flake8/mypy/pydocstyle/complexipy OK; commits `46c658a1` (test), `f8dee9ed` (fix). |
 | `tests/test_book_edit_mapping_guard_1775.py` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; mutación al omitir reglas activas hizo fallar la edición (302 en vez de rechazo con mensaje); Black/Ruff/Flake8/mypy/pydocstyle OK; sin cambios ni commit. Refs: 1775. |
-| `tests/test_bootstrap_incomplete_contract.py` | 5 | pending |
+| `tests/test_bootstrap_incomplete_contract.py` | 5 | 3 | 2 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed; final con contrato de esquema 16 passed; mutación de usuario-completitud falla 4 casos; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `aadf1d16`. Refs: 1848. |
 | `tests/test_breadcrumb_accessible_name.py` | 1 | pending |
 | `tests/test_budget_action_permissions.py` | 13 | pending |
 | `tests/test_budget_control_i18n.py` | 1 | pending |
@@ -2856,3 +2856,16 @@
 - Capacidad de detección: sustituí temporalmente la consulta de `LedgerMappingRule` por un resultado vacío; el POST permitió la edición y respondió 302, por lo que falló la assertion esperada de rechazo (200). La consulta productiva se restauró y `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo/calidad: fixture restaura la SQLite del worker; el usuario tiene acceso a ambas compañías para que la denegación no sea un falso positivo de ACL. No hay mocks, carreras ni dependencias de orden. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado.
 - Cambios/commit: ninguno; la prueba ya protege la corrección aceptada del issue #1775.
+
+
+### Revisión individual: `tests/test_bootstrap_incomplete_contract.py`
+
+- Módulo: instalación/DB, detección de bootstrap incompleto, cierre de CLI/entrypoint e idempotencia del seed completo.
+- Dependencias/componentes: `create_app` con SQLite en archivo independiente por `tmp_path`; `datos_base_completos`, `estado_esquema_base_datos`, `inicia_base_de_datos`, `cacaoctl db init` y entrypoint real; solo el resultado del inicializador se sustituye en el caso de frontera del entrypoint.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_bootstrap_incomplete_contract.py -q` — 5 passed en 29.16 s. Resultado final junto con pruebas relacionadas de estado de esquema y clave legacy: 16 passed en 43.43 s.
+- Clasificación: KEEP `test_base_parcial_se_detecta_como_bootstrap_incompleto` (estado y presencia de usuario); REFACTOR `test_inicia_base_de_datos_no_muta_una_base_parcial` y `test_db_init_rechaza_base_parcial_sin_agregar_monedas` para compartir `_assert_seed_parcial_sin_mutaciones`, que verifica moneda y usuario iniciales y que no se agregan módulos, roles ni configuración; KEEP `test_entrypoint_no_arranca_con_bootstrap_parcial` (no propaga falso éxito al arranque cuando el inicializador falla); KEEP `test_bootstrap_completo_sigue_valido_y_sin_duplicados` (seed completo y segundo init no duplica usuario/monedas). Sin cambios en cantidad.
+- Contrato contrastado: issue #1848 y `docs/cloud/internal-controls.es.md`: un usuario parcial no convierte el seed en completo; helper, CLI y entrypoint fallan cerrados, y un setup completo permanece idempotente. No se asume reparación, migración o llenado de datos históricos.
+- Cálculos: no aplican; las monedas son filas de seed, no valores de una transacción financiera. No hay cálculo contable/fiscal.
+- Capacidad de detección: reemplacé temporalmente el criterio de completitud por “hay cualquier User”. Cuatro casos fallaron: `datos_base_completos()` dio true, `inicia_base_de_datos` y `db init` aceptaron el parcial, y el entrypoint permitió arrancar. El control positivo de seed completo pasó. Fuente restaurada y `git diff --exit-code -- cacao_accounting` pasó.
+- Aislamiento/calidad: cada app/DB usa ruta de `tmp_path`; no hay archivo compartido entre workers ni estado global de seed. El grupo relacionado pasó con `pytest -n auto`. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios productivos, fixtures compartidas, workflow o coverage.
+- Commit: `aadf1d16` (`test: comprueba que bootstrap parcial no muta`).
