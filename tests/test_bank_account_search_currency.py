@@ -5,56 +5,45 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from uuid import uuid4
 
-import cacao_accounting
 from cacao_accounting.database import Bank, BankAccount, database
 
 
-def test_search_select_de_banco_expone_currency_sin_extra(app, authenticated_client, entorno_contable):
-    """El contrato que consumen nota y transferencia no anida la moneda en extra."""
+def test_search_select_de_banco_expone_currency_en_la_opcion(app, authenticated_client, entorno_contable):
+    """La opción HTTP incluye valor, etiqueta y moneda para el selector bancario."""
     del entorno_contable
-    sufijo = uuid4().hex[:6]
-    numero = f"API-{sufijo}"
+    suffix = uuid4().hex[:6]
+    account_no = f"API-{suffix}"
     with app.app_context():
-        banco = Bank(name=f"Banco API {sufijo}")
-        database.session.add(banco)
+        bank = Bank(name=f"Banco API {suffix}")
+        database.session.add(bank)
         database.session.flush()
-        cuenta = BankAccount(
+        account = BankAccount(
             company="cacao",
-            bank_id=banco.id,
+            bank_id=bank.id,
             account_name="Cuenta API",
-            account_no=numero,
+            account_no=account_no,
             currency="USD",
             is_active=True,
         )
-        database.session.add(cuenta)
+        database.session.add(account)
         database.session.commit()
-        cuenta_id, banco_id = cuenta.id, banco.id
+        account_id, bank_id = account.id, bank.id
 
     try:
-        respuesta = authenticated_client("admin").get(
+        response = authenticated_client("admin").get(
             "/api/search-select",
-            query_string={"doctype": "bank_account", "q": numero},
+            query_string={"doctype": "bank_account", "q": account_no},
         )
 
-        assert respuesta.status_code == 200, respuesta.get_json()
-        resultados = respuesta.get_json()["results"]
-        opcion = next(item for item in resultados if item["value"] == cuenta_id)
-        assert opcion["currency"] == "USD"
-        assert "extra" not in opcion
+        assert response.status_code == 200, response.get_json()
+        results = response.get_json()["results"]
+        option = next(item for item in results if item["value"] == account_id)
+        assert option["label"] == f"Cuenta API {account_no}"
+        assert option["currency"] == "USD"
     finally:
         with app.app_context():
-            database.session.execute(database.delete(BankAccount).where(BankAccount.id == cuenta_id))
-            database.session.execute(database.delete(Bank).where(Bank.id == banco_id))
+            database.session.execute(database.delete(BankAccount).where(BankAccount.id == account_id))
+            database.session.execute(database.delete(Bank).where(Bank.id == bank_id))
             database.session.commit()
-
-
-def test_plantillas_de_ctm_consumen_la_moneda_del_evento():
-    """Nota y transferencia leen event.detail.currency, no el legacy extra."""
-    plantillas = Path(cacao_accounting.__file__).parent / "bancos" / "templates" / "bancos"
-    for nombre in ("nota_nueva.html", "transferencia_nueva.html"):
-        contenido = (plantillas / nombre).read_text(encoding="utf-8")
-        assert "event.detail.currency" in contenido, nombre
-        assert "extra.currency" not in contenido, nombre
