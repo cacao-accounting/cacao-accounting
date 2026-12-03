@@ -3079,4 +3079,4 @@
 - Cálculos: no aplica.
 - Capacidad de detección: se sustituyó temporalmente `entidades_creadas()` por `entidades_creadas` en la plantilla de unidades. La función truthy hizo aparecer “Nueva Unidad” y el caso real de ruta falló. Plantilla restaurada.
 - Determinismo/calidad: el estado Jinja se restaura en `finally` y se limpia el cache; bases de worker aisladas. Black/Ruff/Flake8 pasan; se ejecutará el lint completo antes del commit. Sin cambios productivos ni a workflows; coverage de lógica crítica permanece protegida por pruebas HTTP.
-- Commit: `PENDING`.
+- Commit: `6ad45bf1` (`test: elimina inspección estática de templates`).
