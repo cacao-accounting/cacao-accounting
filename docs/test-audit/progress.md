@@ -17,7 +17,7 @@
 | `tests/test_account_movement_export_complete.py` | R2R: detalle y exportación de movimientos | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; relacionados 14 passed; black/ruff/flake8 OK; commit `0be41cae`. |
 | `tests/imports/test_bank_statement_reference_grouping.py` | S2P/CTM: importación de extracto bancario | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Consolidada en importación CSV real de `test_bank_transaction_identity_uniqueness.py`; 7 passed, 1 skipped; commit `62c0ffeb`. |
 | `tests/imports/test_import_structure.py` | Importaciones: estructura, validación y atomicidad | 18 | 15 | 1 | 2 | 0 | 0 | 0 | 16 | audited | 18 passed antes; 16 después; black/ruff/flake8 OK; mutación de rollback detectada; commit `cfbf0cc8`. |
-| `tests/imports/test_reader_resource_limits.py` | Importaciones: límites CSV/XLS/XLSX/ODS | 46 | 37 | 8 | 1 | 0 | 0 | 0 | 45 | audited | 46 passed antes; 45 después; black/ruff/flake8 OK; mutación de límite detectada; commit pendiente. |
+| `tests/imports/test_reader_resource_limits.py` | Importaciones: límites CSV/XLS/XLSX/ODS | 46 | 37 | 8 | 1 | 0 | 0 | 0 | 45 | audited | 46 passed antes; 45 después; black/ruff/flake8 OK; mutación de límite detectada; commit `03fcc508`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -91,7 +91,7 @@
 - Justificación: los casos protegen archivos malformados, expansión ZIP/ODS, dimensionalidad, límites por hoja/lote, cierre de recursos y clasificación de errores recuperables. La única consolidación retiró un test que solo llamaba un preflight moderno sin comprobar resultado funcional; la lectura válida XLS con ruta pública incorpora esa firma moderna y verifica filas/release.
 - Mutation check: se quitó temporalmente el límite `MAX_IMPORT_ROWS`; `test_csv_reader_stops_when_data_rows_exceed_limit` falló porque no lanzó `ImportReadLimitError`. Código restaurado y `git diff --quiet` confirma sin cambios productivos.
 - Aislamiento/xdist: archivos temporales por test, límites restaurados por `monkeypatch`, lectura repetida con workers. Linters: black, ruff, flake8, diff-check OK.
-- Commit: pendiente.
+- Commit: `03fcc508` (`test: verify import reader resource boundaries`).
 
 ## Inventario pendiente
 
