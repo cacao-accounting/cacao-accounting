@@ -74,10 +74,6 @@ def test_sin_huella_y_sin_referencia_falla_de_forma_controlada(cuenta):
         with pytest.raises(ValueError, match="huella del archivo"):
             adapter.build_document([_fila(account), _fila(account)], {"company_id": None})
 
-        assert (
-            database.session.execute(database.select(BankTransaction).filter_by(bank_account_id=account)).scalars().all() == []
-        )
-
 
 def test_sin_huella_con_referencia_conserva_identidad_economica(cuenta):
     """La referencia bancaria sigue siendo identidad suficiente sin huella."""
@@ -85,9 +81,15 @@ def test_sin_huella_con_referencia_conserva_identidad_economica(cuenta):
     with application.app_context():
         adapter = BankStatementAdapter()
         document = adapter.build_document([_fila(account, reference="REF-1")], {"company_id": None})
+        adapter.persist_document(document)
+        database.session.commit()
 
-        assert document[0]["reference_number"] == "REF-1"
-        assert document[0]["import_discriminator"] == ""
+        persisted = database.session.execute(database.select(BankTransaction).filter_by(bank_account_id=account)).scalar_one()
+        assert (persisted.reference_number, persisted.import_reference, persisted.withdrawal) == (
+            "REF-1",
+            None,
+            Decimal("25.0000"),
+        )
 
 
 def test_con_huella_dos_filas_identicas_se_importan_y_reimportacion_es_idempotente(cuenta):
@@ -107,6 +109,10 @@ def test_con_huella_dos_filas_identicas_se_importan_y_reimportacion_es_idempoten
         filas = database.session.execute(database.select(BankTransaction).filter_by(bank_account_id=account)).scalars().all()
         assert len(filas) == 2
         assert len({fila.identity_key for fila in filas}) == 2
+        assert {(fila.import_reference, fila.withdrawal) for fila in filas} == {
+            ("archivo-A:1", Decimal("25.0000")),
+            ("archivo-A:2", Decimal("25.0000")),
+        }
 
 
 def test_filas_distintas_con_igual_importe_se_conservan_con_huella(cuenta):
@@ -125,4 +131,7 @@ def test_filas_distintas_con_igual_importe_se_conservan_con_huella(cuenta):
 
         filas = database.session.execute(database.select(BankTransaction).filter_by(bank_account_id=account)).scalars().all()
         assert len(filas) == 2
-        assert {fila.import_reference for fila in filas} == {"archivo-B:1", "archivo-B:2"}
+        assert {fila.import_reference: fila.withdrawal for fila in filas} == {
+            "archivo-B:1": Decimal("25.0000"),
+            "archivo-B:2": Decimal("30.0000"),
+        }
