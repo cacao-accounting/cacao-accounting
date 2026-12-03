@@ -628,7 +628,7 @@
 | `tests/test_dashboard_consult_permission.py` | Cloud/RBAC/dashboard: acceso y visibilidad de secciones | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed, final 2 passed; grupo con permiso de vouchers 4 passed. KEEP rechazo HTTP 403 a usuario con acceso de módulo pero sin consultar. REFACTOR aserciones del usuario lector para exigir que las secciones sin permiso tengan visibilidad falsa y KPIs/charts/tablas vacíos. Mutación temporal eliminando el gate de sección falló al mostrar Bancos sin autorización; fuente restaurada. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `15ee4b9b`. |
 | `tests/test_dashboard_open_purchase_orders.py` | S2P/dashboard: órdenes abiertas según flujo y líneas | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline y final: 5 passed bajo xdist. KEEP los cinco contratos: completa por relaciones de recepción+factura, completa por acumulados de línea, recepción sin factura, recepción parcial y orden mixta con servicio pendiente. Recalculo cantidades/importe de líneas (10×10=100, 5×10=50; mixto 5×10=50 por línea) y los KPIs cuentan documentos aún abiertos, no importes. Mutación que contó un documento `completed` como abierto hizo que el KPI pasara de 1 a 2. Producto restaurado, sin cambios en el archivo; linters no requeridos. Commit `26bd379e` (registro). |
 | `tests/test_dashboard_payables_credit_note_1377.py` | S2P/AP: neteo de nota de crédito en dashboard | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final: 1 passed bajo xdist. KEEP factura pendiente NIO 100 menos nota de crédito pendiente NIO 20 = KPI AP NIO 80, con tasa 1 y sin impuestos/pagos; cifra esperada independiente. Mutación que excluyó devoluciones/notas de crédito del agregado dio 100 y falló. Producto restaurado; sin cambios del archivo, linters no requeridos. Commit `a33302d8` (registro). |
-| `tests/test_dashboard_pending_vouchers_permission.py` | 2 | pending |
+| `tests/test_dashboard_pending_vouchers_permission.py` | Cloud/RBAC/CTM: KPI de borradores sujeto a permiso de Caja | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con permiso dashboard relacionado 4 passed. REFACTOR conteo autorizado de `>=2` a igualdad con cantidad independiente previa + 2 inserciones; helper ahora devuelve `None`, pues los IDs no se usaban. KEEP omisión del KPI para usuario con consulta contable pero sin consulta de Caja. Mutación que forzó `include_pending_vouchers=True` hizo visible el KPI de 1 al usuario y falló. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `6d0f259f`. |
 | `tests/test_database_canonical_surface.py` | 2 | pending |
 | `tests/test_database_engine_smoke.py` | 1 | pending |
 | `tests/test_database_uri_logging.py` | 2 | pending |
@@ -3360,3 +3360,15 @@
 - Determinismo: importes exactos `Decimal`, fecha fija 2026-05-15 (anterior a la fecha actual 2026-12-03), identificadores con UUID; fixture del worker restaura la base al terminar; xdist pasó.
 - Clasificación: KEEP 1, sin redundancias evidentes ni cambios necesarios. No se modificó test ni producto; linters no requeridos.
 - Commit: `a33302d8` (`docs: registra auditoría de notas de crédito`).
+
+### Revisión individual: `tests/test_dashboard_pending_vouchers_permission.py`
+
+- Módulo: Cloud/RBAC/CTM; el conteo de borradores de pago dentro de Contabilidad requiere permiso de consulta de Caja.
+- Dependencias/componentes: fixture SQLite por worker, PaymentEntry en borrador, Roles/permiso contable, sesión HTTP autenticada y endpoint `/api/dashboard/data`.
+- Resultado previo: 2 passed en 8.51 s. Resultado final con el archivo relacionado `test_dashboard_consult_permission.py`: 4 passed en 9.15 s.
+- REFACTOR: el escenario autorizado obtiene un conteo base independiente de PaymentEntry de la compañía antes de crear sus dos comprobantes y afirma exactamente `previos + 2`, evitando el umbral permisivo `>=2`. El helper deja de devolver una lista de IDs que ningún caller utilizaba. KEEP el caso de usuario con permiso de Contabilidad y sin Caja: la sección contable permanece visible y omite `pending_vouchers`.
+- Cálculos: el KPI cuenta filas de `PaymentEntry` en borrador de la compañía; el delta conocido del escenario es exactamente dos. No aplica cálculo monetario.
+- Capacidad de detección: mutación temporal que forzó `include_pending_vouchers=True` presentó el KPI al usuario sin permiso (valor 1); el test falló. Producto restaurado, diff limpio.
+- Determinismo: sufijos UUID evitan colisión de números y usuarios; la fixture worker restaura su snapshot entre pruebas; xdist pasó en el test y grupo de permisos.
+- Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no está instalado en `.venv`. Sin modificación de producto.
+- Commit: `6d0f259f` (`test: fija exactitud del KPI de pagos pendientes`).
