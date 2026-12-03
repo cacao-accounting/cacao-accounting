@@ -457,7 +457,7 @@
 | `tests/test_approval_workflow_preflight.py` | 16 | audited |
 | `tests/test_ar_ap_application_concurrency.py` | 13 | audited |
 | `tests/test_arap_aging_signed_credits_1585.py` | 18 | audited |
-| `tests/test_arap_allocation_idempotency.py` | 5 | pending |
+| `tests/test_arap_allocation_idempotency.py` | 5 | audited |
 | `tests/test_arap_allocation_persisted_fingerprint.py` | 10 | pending |
 | `tests/test_arap_credit_balance_and_subledger.py` | 9 | pending |
 | `tests/test_arap_exchange_rate_guard.py` | 2 | pending |
@@ -1841,3 +1841,16 @@
 - Mutaciones: eliminar las dos llamadas de persistencia de relación en `approval_engine.py` hizo fallar ambos parámetros: no existía el vínculo activo. Cambiar el signo de créditos en `_document_sign` hizo fallar ambos parámetros del saldo negativo (esperado −50, producido +250). Restauré el servicio en ambos experimentos y confirmé diff productivo vacío.
 - Calidad/aislamiento: fechas del escenario fijas; el caso de aprobación usa corte 2099 para incluir la relación registrada con timestamp de base de datos. El reporte HTTP se inspecciona con `HTMLParser`, sin depender de espacios ni de estructura de celdas. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 (Pylint instalado en venv temporal externo al repo) y `git diff --check` pasan. Sin cambios a producto, workflows, coverage o exclusiones.
 - Issue #1585 actualizado con el alcance y resultados de la auditoría. Commit de prueba separado: `0d782eff` (`test: strengthen signed aging contracts`; Refs: 1585). El commit de progreso se registrará después.
+
+| `tests/test_arap_allocation_idempotency.py` | 5 | audited | 5→5; conservar los cinco contratos; reforzar la salida `replayed_lines` usada por el consumidor de pagos y la no mutación del open item al rechazar duplicado; lint OK; commit `fffb2410` (`test: verify allocation idempotency results`; Refs: 1144, 1836).
+
+### Revisión individual: `tests/test_arap_allocation_idempotency.py`
+
+- Módulo: asignaciones AR/AP; rechazo de claves duplicadas dentro de un plan, asignaciones con claves distintas y replay idempotente cuya huella debe coincidir con el contenido.
+- Dependencias: `AllocationPlanner`/`OpenItemResolver` en un open item de NIO 100 y contexto Flask para errores traducidos. Sin DB poblada ni mocks; el archivo complementario `test_arap_allocation_persisted_fingerprint.py` cubre por separado la lectura desde `PaymentReference`, sesión nueva, Desktop/Cloud y aislamiento por pago.
+- Resultado previo/final: `.venv/bin/pytest -n auto tests/test_arap_allocation_idempotency.py` — 5 passed al inicio y 5 passed tras cambios (9.19 s). En conjunto con persistencia de huella: 15 passed (13.34 s).
+- Clasificación individual: KEEP `test_duplicate_idempotency_keys_are_rejected` (misma clave en dos líneas rechazada); KEEP `test_distinct_keys_plan_the_full_amount` (50+50 con claves diferentes consume 100 y deja cero); REFACTOR `test_repeated_key_already_applied_is_an_idempotent_replay` para confirmar además que el plan devuelve una línea en `replayed_lines` con clave e importe exactos, campo utilizado por el adaptador de pago; KEEP `test_existing_key_without_content_is_rejected` (fallo cerrado); KEEP `test_existing_key_with_different_amount_is_a_conflict` (conflicto controlado). La prueba de clave duplicada también confirma que el resolver conserva saldo 100 tras rechazo. Cantidad sin cambios, 5→5.
+- Cálculo independiente: dos asignaciones válidas de 50 consumen 100 de efectivo y no superan open item 100; dos líneas de 50 con la misma clave deben rechazarse antes de declarar un consumo que el ejecutor no podría persistir. Un replay confirmado no añade líneas nuevas ni consume efectivo de nuevo; una clave con contenido ausente o importe previo 80 frente a solicitud 100 no puede considerarse replay.
+- Mutaciones: eliminar el guard de clave repetida hizo fallar su prueba (no se lanzó el error de dominio). Omitir validación de contenido hizo fallar las pruebas de huella faltante e importe distinto; el replay idéntico siguió siendo un replay. Omitir `replayed_lines.append` hizo fallar el test de replay (el adaptador ya no recibiría la línea necesaria para devolver el resultado idempotente). Código productivo restaurado tras cada experimento y diff productivo vacío.
+- Aislamiento/calidad: fixture por prueba, una app/contexto aislados y sin datos compartidos; la planificación solo lee el resolver y el rechazo conserva su saldo. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin producto, workflow, coverage o exclusiones modificadas.
+- Referencias históricas: #1144 documenta rechazo de claves repetidas en lote; #1836 documenta comparación de contenido persistido. Commit de prueba separado: `fffb2410` (`test: verify allocation idempotency results`; Refs: 1144, 1836). El commit de progreso se registrará después.
