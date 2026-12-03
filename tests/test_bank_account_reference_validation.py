@@ -26,6 +26,7 @@ from cacao_accounting.database import (
     Currency,
     Entity,
     ExternalCounter,
+    GLEntry,
     Modules,
     NamingSeries,
     PaymentEntry,
@@ -287,47 +288,50 @@ def test_guarda_numeracion_rechaza_serie_inactiva():
             database.engine.dispose()
 
 
-def test_la_guardia_detecta_desactivacion_concurrente():
-    """Si la referencia se desactiva entre el GET y el POST, el servidor la rechaza."""
-    from cacao_accounting.bancos.services import (
-        IdentifierConfigurationError,
-        _validate_bank_account_references,
-    )
-
+def test_al_desactivarse_el_banco_tras_validar_el_formulario_no_se_crea_la_cuenta(monkeypatch):
+    """El POST revalida la vigencia del banco antes de persistir."""
     application, ids = _crear_app()
     try:
-        with application.app_context():
-            banco = database.session.get(Bank, ids["bank_active"])
-            banco.is_active = False
-            database.session.commit()
+        from cacao_accounting.bancos.forms import FormularioCuentaBancaria
 
-            with pytest.raises(IdentifierConfigurationError, match="banco activo"):
-                _validate_bank_account_references(
-                    company="cacao",
-                    bank_id=ids["bank_active"],
-                    currency="NIO",
-                    gl_account_id=ids["gl_active"],
-                )
+        validate_on_submit = FormularioCuentaBancaria.validate_on_submit
+
+        def validate_then_deactivate(form):
+            valid = validate_on_submit(form)
+            if valid:
+                bank = database.session.get(Bank, ids["bank_active"])
+                assert bank is not None
+                bank.is_active = False
+                database.session.commit()
+            return valid
+
+        monkeypatch.setattr(FormularioCuentaBancaria, "validate_on_submit", validate_then_deactivate)
+        client = _cliente(application)
+        response = client.post("/cash_management/bank-account/new", data=_formulario(ids))
+
+        assert response.status_code == 200
+        assert "Seleccione un banco activo." in response.get_data(as_text=True)
+        with application.app_context():
+            assert database.session.execute(database.select(BankAccount)).scalars().all() == []
     finally:
         with application.app_context():
             database.session.remove()
             database.engine.dispose()
 
 
-@pytest.mark.parametrize("currency", ["USD", None])
+@pytest.mark.parametrize("currency", ["USD", ""])
 def test_rechaza_moneda_distinta_o_ausente_de_la_cuenta_gl(currency):
-    """La moneda bancaria debe coincidir con la moneda configurada en GL."""
-    from cacao_accounting.bancos.services import IdentifierConfigurationError, _validate_bank_account_references
-
+    """El POST rechaza la moneda bancaria si no coincide con la cuenta GL."""
     application, ids = _crear_app()
     try:
-        with application.app_context(), pytest.raises(IdentifierConfigurationError, match="debe coincidir"):
-            _validate_bank_account_references(
-                company="cacao",
-                bank_id=ids["bank_active"],
-                currency=currency,
-                gl_account_id=ids["gl_active"],
-            )
+        client = _cliente(application)
+        datos = _formulario(ids, currency=currency, gl_account_id=ids["gl_active"])
+        response = client.post("/cash_management/bank-account/new", data=datos)
+
+        assert response.status_code == 200
+        assert "debe coincidir con la moneda de su cuenta contable GL" in response.get_data(as_text=True)
+        with application.app_context():
+            assert database.session.execute(database.select(BankAccount)).scalars().all() == []
     finally:
         with application.app_context():
             database.session.remove()
@@ -490,41 +494,9 @@ def test_guarda_numeracion_rechaza_contador_no_chequera():
             database.engine.dispose()
 
 
-@pytest.mark.parametrize(("clave_cuenta", "aceptada"), [("gl_active", True), ("gl_inactive", False), ("gl_group", False)])
-def test_la_cuenta_gl_del_pago_debe_ser_hoja_vigente(clave_cuenta, aceptada):
-    """#2180: la validación de pagos rechaza cuentas inactivas o agrupadoras."""
-    from cacao_accounting.bancos.services import _validate_payment_gl_accounts
-
-    application, ids = _crear_app()
-    try:
-        with application.app_context():
-            if aceptada:
-                _validate_payment_gl_accounts(
-                    company="cacao",
-                    payment_type="debit_note",
-                    bank_account_id=None,
-                    target_bank_account_id=None,
-                    paid_from_account_id=None,
-                    paid_to_account_id=ids[clave_cuenta],
-                )
-            else:
-                with pytest.raises(ValueError, match="activa, habilitada y ser una cuenta hoja"):
-                    _validate_payment_gl_accounts(
-                        company="cacao",
-                        payment_type="debit_note",
-                        bank_account_id=None,
-                        target_bank_account_id=None,
-                        paid_from_account_id=None,
-                        paid_to_account_id=ids[clave_cuenta],
-                    )
-    finally:
-        with application.app_context():
-            database.session.remove()
-            database.engine.dispose()
-
-
-def test_submit_revalida_la_cuenta_gl_del_pago():
-    """#2180: contabilizar un borrador rechaza una cuenta ya desactivada."""
+@pytest.mark.parametrize("clave_cuenta", ["gl_inactive", "gl_group"])
+def test_submit_rechaza_una_cuenta_gl_no_contabilizable(clave_cuenta):
+    """#2180: el flujo de contabilización conserva el borrador y no genera GL."""
     application, ids = _crear_app()
     try:
         with application.app_context():
@@ -532,7 +504,7 @@ def test_submit_revalida_la_cuenta_gl_del_pago():
                 company="cacao",
                 payment_type="debit_note",
                 paid_from_account_id=ids["gl_active"],
-                paid_to_account_id=ids["gl_inactive"],
+                paid_to_account_id=ids[clave_cuenta],
                 docstatus=0,
             )
             database.session.add(pago)
@@ -543,9 +515,13 @@ def test_submit_revalida_la_cuenta_gl_del_pago():
         respuesta = client.post(f"/cash_management/payment/{payment_id}/submit")
 
         assert respuesta.status_code == 302
+        with client.session_transaction() as session:
+            flashes = session.get("_flashes", [])
+            assert any("debe estar activa, habilitada y ser una cuenta hoja" in message for _category, message in flashes)
         with application.app_context():
             pago = database.session.get(PaymentEntry, payment_id)
             assert pago is not None and pago.docstatus == 0
+            assert database.session.execute(database.select(GLEntry).filter_by(voucher_id=payment_id)).scalars().all() == []
     finally:
         with application.app_context():
             database.session.remove()
