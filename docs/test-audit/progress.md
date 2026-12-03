@@ -484,7 +484,7 @@
 | `tests/test_balance_confirmation_attempts.py` | 28 | audited | 28→28 REFACTOR: endpoints assert exact redirects, five-attempt rejection leaves invitation pending/unverified, long names exact 100-char prefixes, terminal concurrent responses require exactly one 200 + one 302; removed redundant direct private-claim assertion from expiry case; mutation cap 5→4 detected; related set 56 passed, 2 skipped; checks OK; `cb988251` (`Refs: 2186, 1839`). |
 | `tests/test_balance_confirmation_attempts_postgresql.py` | 2 | audited | 2→2 KEEP; separate PostgreSQL schema isolation and MySQL scoped unique rows each assert exactly 5/10 concurrent claims plus public rejection after exhaustion; local baseline 2 skipped (SQLite, external DBs unavailable); database CI config explicitly runs PostgreSQL/MySQL markers; Black/Ruff/Flake8/mypy/pydocstyle OK; no test changes. |
 | `tests/test_balance_confirmation_contact_scope.py` | 7 | audited | 7→7 REFACTOR: fija fecha de corte; rechazos de edición/alta verifican que no cambien contacto ni vínculo y no creen huérfanos; mutation quitando filtro de compañía filtró correo Beta y fue detectada; relacionadas 14 passed; checks OK; `56ea9327` (`Refs: 1777, 1998, 2128`). |
-| `tests/test_balance_confirmation_delivery_concurrency.py` | 4 | pending |
+| `tests/test_balance_confirmation_delivery_concurrency.py` | 4 | audited | 4→2: REMOVE dos SQLite casos que duplicaban manualmente el UPDATE de respuesta; REPLACE dos casos PostgreSQL para ejecutar POST público `/respond` frente a expiración real, con barreras/eventos y assertions de estado/invitación; local final 2 skipped por SQLite; 44 relacionadas passed, 2 skipped; checks OK; `6a989492` (`Refs: 1702`). PostgreSQL CI requerido para ejecutar los dos casos. |
 | `tests/test_balance_confirmation_delivery_failures.py` | 12 | pending |
 | `tests/test_balance_confirmation_document_no.py` | 2 | pending |
 | `tests/test_balance_confirmation_empty_snapshot.py` | 2 | pending |
@@ -2136,3 +2136,14 @@
 - Datos: no hay cálculos financieros. El cutoff solo valida estabilidad de entrada y no altera resultado contable.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pruebas relacionadas y `git diff --check` pasan. Pylint no instalado; no agregué dependencia. Sin cambios a workflows, producto o coverage.
 - Commit de prueba `56ea9327` (`test: assert balance contact isolation outcomes`; `Refs: 1777, 1998, 2128`).
+
+### Revisión individual: `tests/test_balance_confirmation_delivery_concurrency.py`
+
+- Módulo: carrera entre expiración y respuesta pública; relacionado con #1702.
+- Dependencias: los casos de backend usan PostgreSQL Tier 1, schema efímero por UUID y dos threads coordinados mediante `Event`. Los documentos ahora tienen un snapshot válido; el test client envía la respuesta a `/confirm-balance/<token>/respond` con sesión verificada. `_mark_expired` es la transición de expiración del producto; el reloj controlado se restringe al thread que ejecuta esa transición.
+- Resultado previo: 2 passed y 2 skipped en 10.19 s (los dos casos PostgreSQL se omitieron bajo SQLite). Resultado final/relacionado: 44 passed, 2 skipped en 24.77 s; los dos skips pertenecen a este archivo y requieren PostgreSQL.
+- Clasificación: REMOVE los dos tests SQLite que simulaban la respuesta con un `UPDATE` SQL escrito dentro del test (duplicaban el predicado productivo y podían pasar ante un defecto en la ruta pública); REPLACE los dos casos de carrera PostgreSQL para que compitan el endpoint real de respuesta y la expiración real. En un orden, la respuesta pública ya validada gana el lock y expiración no sobrescribe confirmed; en el otro, la expiración escribe bajo lock y el POST público obtiene redirect, conservando expired, invitation expired y ausencia de response_type/responded_at. La suite queda de 4 a 2 casos, manteniendo las dos ordenaciones y usando el backend real que da esa garantía.
+- Cálculos: no hay importes financieros; el contrato es la exclusión mutua entre estados terminales.
+- Capacidad de detección: no ejecuté una mutación porque el cuerpo de ambos tests requiere PostgreSQL y ese servicio no está disponible localmente. El archivo conserva explícitos los skips. La workflow `databases.yml` ejecuta `-m database` con PostgreSQL y `CHECK_DATABASE=true`; esos dos casos requieren pasar allí antes de dar por cerrado el comportamiento en CI.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y grupo relacionado pasan; Pylint no está instalado. Sin cambios productivos, workflow ni coverage.
+- Commit de prueba `6a989492` (`test: exercise public response expiry races`; `Refs: 1702`). El resultado local del archivo es skip, no pass; la validación final del branch deberá confirmar su job PostgreSQL.
