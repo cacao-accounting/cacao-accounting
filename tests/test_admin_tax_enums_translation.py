@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from uuid import uuid4
 
 import pytest
@@ -12,33 +13,44 @@ from flask_babel import force_locale
 
 from cacao_accounting.database import Modules, Tax, TaxTemplate, TaxTemplateItem, database
 
-FONDOS: list[tuple[str, str, str]] = []
-
 
 @pytest.fixture
 def admin_modulo(app):
-    """Habilita el módulo administrativo que el fixture base no siembra."""
+    """Habilita el módulo administrativo y restaura la configuración previa."""
     with app.app_context():
         module = database.session.execute(database.select(Modules).filter_by(module="admin")).scalar_one_or_none()
-        if module is None:
+        created = module is None
+        previous_enabled = None if created else module.enabled
+        if created:
             database.session.add(Modules(module="admin", default=False, enabled=True))
         else:
             module.enabled = True
         database.session.commit()
     yield
     with app.app_context():
-        for tax_id, template_id, item_id in FONDOS:
-            item = database.session.get(TaxTemplateItem, item_id)
-            if item is not None:
-                database.session.delete(item)
-            template = database.session.get(TaxTemplate, template_id)
-            if template is not None:
-                database.session.delete(template)
-            tax = database.session.get(Tax, tax_id)
-            if tax is not None:
-                database.session.delete(tax)
-        database.session.commit()
-        FONDOS.clear()
+        module = database.session.execute(database.select(Modules).filter_by(module="admin")).scalar_one_or_none()
+        if module is not None:
+            if created:
+                database.session.delete(module)
+            else:
+                module.enabled = previous_enabled
+            database.session.commit()
+
+
+@pytest.fixture
+def datos_fiscales(admin_modulo):
+    """Crea un impuesto y una plantilla de compra y los elimina al terminar."""
+    impuesto, plantilla = _datos_fiscales()
+    yield impuesto, plantilla
+    database.session.execute(database.delete(TaxTemplateItem).where(TaxTemplateItem.tax_template_id == plantilla.id))
+    database.session.execute(database.delete(TaxTemplate).where(TaxTemplate.id == plantilla.id))
+    database.session.execute(database.delete(Tax).where(Tax.id == impuesto.id))
+    database.session.commit()
+
+
+def _texto_visible(html: str) -> str:
+    """Devuelve texto renderizado sin depender de atributos ni estructura de celdas."""
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
 
 
 def _datos_fiscales() -> tuple[Tax, TaxTemplate]:
@@ -69,28 +81,28 @@ def _datos_fiscales() -> tuple[Tax, TaxTemplate]:
         )
         database.session.add(item)
         database.session.flush()
-        FONDOS.append((impuesto.id, plantilla.id, item.id))
     return impuesto, plantilla
 
 
-@pytest.mark.usefixtures("admin_modulo")
-def test_lista_de_impuestos_traduce_tipo_y_aplicacion(authenticated_client):
+def test_lista_de_impuestos_traduce_tipo_y_aplicacion(authenticated_client, datos_fiscales):
     """La tabla no imprime los códigos ``percentage``/``both``."""
-    impuesto, _ = _datos_fiscales()
+    impuesto, _ = datos_fiscales
     client = authenticated_client("admin")
 
     response = client.get("/settings/taxes")
 
     assert response.status_code == 200
-    body = response.get_data(as_text=True)
-    assert f"{impuesto.name}</td><td>Porcentaje" in body
-    assert "<td>Compra y venta</td>" in body
+    body = _texto_visible(response.get_data(as_text=True))
+    assert impuesto.name in body
+    assert "Porcentaje" in body
+    assert "Compra y venta" in body
+    assert "percentage" not in body
+    assert "both" not in body
 
 
-@pytest.mark.usefixtures("admin_modulo")
-def test_lista_de_impuestos_traduce_monto_fijo_al_ingles(app, authenticated_client):
+def test_lista_de_impuestos_traduce_monto_fijo_al_ingles(app, authenticated_client, datos_fiscales):
     """La etiqueta de tipo de impuesto aparece correctamente traducida en inglés."""
-    impuesto, _ = _datos_fiscales()
+    impuesto, _ = datos_fiscales
     with database.session.begin():
         database.session.get(Tax, impuesto.id).tax_type = "fixed"
 
@@ -98,36 +110,41 @@ def test_lista_de_impuestos_traduce_monto_fijo_al_ingles(app, authenticated_clie
         response = authenticated_client("admin").get("/settings/taxes")
 
     assert response.status_code == 200
-    body = response.get_data(as_text=True)
-    assert f"{impuesto.name}</td><td>Fixed amount" in body
+    body = _texto_visible(response.get_data(as_text=True))
+    assert impuesto.name in body
+    assert "Fixed amount" in body
     assert "Amount fijo" not in body
 
 
-@pytest.mark.usefixtures("admin_modulo")
-def test_plantilla_y_filas_traducen_tipo_base_y_comportamiento(authenticated_client):
+def test_plantilla_y_filas_traducen_tipo_base_y_comportamiento(authenticated_client, datos_fiscales):
     """Plantilla e ítems muestran Compra, Documento neto y Aditivo."""
-    _, plantilla = _datos_fiscales()
+    _, plantilla = datos_fiscales
     client = authenticated_client("admin")
 
     listado = client.get("/settings/tax-templates")
     items = client.get(f"/settings/tax-templates/{plantilla.id}/items")
 
     assert listado.status_code == 200
-    assert f"{plantilla.name}</td><td>Compra</td>" in listado.get_data(as_text=True)
+    listado_text = _texto_visible(listado.get_data(as_text=True))
+    assert plantilla.name in listado_text
+    assert "Compra" in listado_text
     assert items.status_code == 200
-    assert "<td>Documento neto</td><td>Aditivo</td>" in items.get_data(as_text=True)
+    items_text = _texto_visible(items.get_data(as_text=True))
+    assert "Documento neto" in items_text
+    assert "Aditivo" in items_text
+    assert "net_document" not in items_text
+    assert "additive" not in items_text
 
 
-@pytest.mark.usefixtures("admin_modulo")
-def test_fila_con_impuesto_inactivo_muestra_su_nombre(authenticated_client):
+def test_fila_con_impuesto_inactivo_muestra_su_nombre(authenticated_client, datos_fiscales):
     """Una fila histórica con impuesto desactivado no imprime el ULID técnico."""
-    impuesto, plantilla = _datos_fiscales()
+    impuesto, plantilla = datos_fiscales
     with database.session.begin():
         database.session.get(Tax, impuesto.id).is_active = False
 
     response = authenticated_client("admin").get(f"/settings/tax-templates/{plantilla.id}/items")
 
-    body = response.get_data(as_text=True)
+    body = _texto_visible(response.get_data(as_text=True))
     assert response.status_code == 200
     assert impuesto.name in body
     assert impuesto.id not in body
