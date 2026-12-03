@@ -7,9 +7,49 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from html.parser import HTMLParser
 from uuid import uuid4
 
 from cacao_accounting.database import Bank, BankAccount, Currency, PaymentEntry, database
+
+
+class _TransferTableParser(HTMLParser):
+    """Collect visible table cells so assertions stay scoped to one transfer."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Start collecting a rendered row or cell."""
+        del attrs
+        if tag == "tr":
+            self._row = []
+        elif tag == "td" and self._row is not None:
+            self._cell = []
+
+    def handle_data(self, data: str) -> None:
+        """Collect text visible inside the current table cell."""
+        if self._cell is not None:
+            self._cell.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        """Finish the active cell or row."""
+        if tag == "td" and self._row is not None and self._cell is not None:
+            self._row.append("".join(self._cell).strip())
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
+
+
+def _fila_transferencia(html: str, document_no: str) -> list[str] | None:
+    """Return visible cells for the row matching a transfer document number."""
+    parser = _TransferTableParser()
+    parser.feed(html)
+    return next((row for row in parser.rows if row and row[0] == document_no), None)
 
 
 def _sembrar_transferencia(app, sufijo: str, *, moneda_destino: str, pagado: Decimal, recibido: Decimal):
@@ -67,9 +107,10 @@ def test_lista_muestra_piernas_origen_y_destino_con_su_moneda(app, entorno_conta
         response = authenticated_client("admin").get("/cash_management/transfer/list")
 
         assert response.status_code == 200
-        cuerpo = response.get_data(as_text=True)
-        assert "100.00 USD → 3,650.00 NIO" in cuerpo
-        assert "3750" not in cuerpo
+        fila = _fila_transferencia(response.get_data(as_text=True), f"TR-{sufijo}")
+        assert fila is not None
+        assert fila[-1] == "100.00 USD → 3,650.00 NIO"
+        assert all("3750" not in celda for celda in fila)
     finally:
         _limpiar(app, ids)
 
@@ -94,10 +135,11 @@ def test_lista_normaliza_la_escala_de_cada_moneda(app, entorno_contable, authent
         respuesta = authenticated_client("admin").get("/cash_management/transfer/list")
 
         assert respuesta.status_code == 200
-        cuerpo = respuesta.get_data(as_text=True)
-        assert f"100.50 USD → 12,345 {moneda_cero}" in cuerpo
-        assert "100.5000" not in cuerpo
-        assert "12345.0000" not in cuerpo
+        fila = _fila_transferencia(respuesta.get_data(as_text=True), f"TR-{sufijo}")
+        assert fila is not None
+        assert fila[-1] == f"100.50 USD → 12,345 {moneda_cero}"
+        assert "100.5000" not in fila[-1]
+        assert "12345.0000" not in fila[-1]
     finally:
         _limpiar(app, ids)
         with app.app_context():
