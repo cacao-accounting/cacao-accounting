@@ -439,7 +439,7 @@
 | `tests/test_analytics_reversal_scope.py` | 3 | audited | 3→3 KEEP; helper lost unused fixture arg. Baseline 3 passed; final + reversed-range related 7 passed; independent KPI math checked; exclusion mutation detected; checks OK; commit `adcf255a`; #1582.
 | `tests/test_analytics_reversed_range.py` | 4 | audited | 4→4 REFACTOR (explicit parameter ids); baseline/final 4 passed, related 7 passed; all four detected validation mutation; checks OK; commit `ef0e6177`; #1969.
 | `tests/test_api_credential_issue_2285.py` | 8 | audited | 8→8 REFACTOR; baseline/final 8 passed, related 19 passed; rejection mutation detected; checks OK; commit `b5a46895`; #2285.
-| `tests/test_approval_approve_reject_concurrency.py` | 1 | pending |
+| `tests/test_approval_approve_reject_concurrency.py` | 1 | audited | 1 KEEP; local execution skipped (requires PostgreSQL + CHECK_DATABASE); workflow PostgreSQL job executes `-m database --full`; test Black/Ruff/Flake8 OK; no changes.
 | `tests/test_approval_cancel_fail_closed_1728.py` | 4 | pending |
 | `tests/test_approval_cancel_posted_dispatch.py` | 3 | pending |
 | `tests/test_approval_cancel_purchase_notes_1642.py` | 4 | pending |
@@ -1594,3 +1594,13 @@
 - Mutación: cambiar temporalmente respuesta estándar de rechazo de token de 401 a 500 hizo fallar cuatro asserts de rotación, revocación y usuario inactivo; se restauró `api/__init__.py`, se confirmó diff productivo vacío y archivo/relacionados 19 passed.
 - Cálculos/defectos: no aplica; no se identificaron defectos productivos. Black, Ruff, Flake8 del test y `git diff --check` pasaron; sin workflows ni producto modificados.
 - Commit: `b5a46895` (`test: assert API credential response contracts`; Refs: 2285). Comentario publicado; sin cambio de estado ni etiquetas.
+
+
+### Revisión individual: `tests/test_approval_approve_reject_concurrency.py`
+
+- Módulo: aprobaciones; serialización de rechazo y aprobación concurrentes para una solicitud.
+- Dependencias: PostgreSQL real, `CHECK_DATABASE=true`, `pg_stat_activity`, dos conexiones transaccionales y dos threads sincronizados por Events/Lock; xdist corre el caso en worker separado. Reglas y finalización de documento se sustituyen para aislar la serialización; lectura `FOR UPDATE`, estados, acciones y persistencia son reales.
+- Resultado previo y posterior: skipped en este entorno porque configuración local es SQLite, `CHECK_DATABASE` no está habilitado y no existe `pg_isready`. No hubo cambios en el archivo. La workflow `.github/workflows/databases.yml` configura PostgreSQL 16, activa `CHECK_DATABASE=true` y ejecuta `pytest -m database --full`; el caso debe ejecutarse allí al validar el branch publicado.
+- Clasificación: KEEP el único caso de concurrencia. La barrera prueba que rechazo ya obtuvo el lock antes de que aprobación intente tomarlo; `pg_stat_activity` confirma espera real por lock; tras confirmar rechazo, el segundo actor ve solicitud no pendiente. El estado final exige una solicitud `Rejected` y exactamente una acción `reject`.
+- Atomicidad/aislamiento: las operaciones usan sesiones/thread contexts independientes y commits reales. El cleanup libera eventos, elimina acciones/solicitud/usuario/grants/entidad/moneda y dispone el engine.
+- Lint: Black, Ruff y Flake8 del archivo pasaron. Sin cambios de test, producto o workflows; no se creó commit vacío. Comentario en #2076 detalla la limitación local y ejecución esperada en CI, sin cambiar estado ni etiquetas.
