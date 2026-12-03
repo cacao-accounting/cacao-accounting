@@ -539,7 +539,7 @@
 | `tests/test_bank_transaction_empty_state.py` | CTM/UI: estado vacío accesible del listado bancario | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; mutación de `role="status"` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `7f68c657`. |
 | `tests/test_bank_transaction_identity_uniqueness.py` | CTM/Importaciones: unicidad y traducción de conflictos de movimientos | 8 | 6 | 2 | 0 | 0 | 0 | 0 | 8 | audited | Baseline 7 passed, 1 omitido; final relacionado 16 passed, 2 omitidos; mutaciones de unicidad y clasificación de errores detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `3c9c7b42`. |
 | `tests/test_bank_transaction_no_reference_identity.py` (eliminado) | Importaciones/CTM: identidad de movimientos sin referencia | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | audited | Baseline 4 passed; consolidado en los contratos de huella e identidad única; mutación de procedencia detectada por la prueba superviviente; relacionados 21 passed, 1 omitido; commit `1300eb3f`. |
-| `tests/test_bank_transaction_positive_side.py` | 2 | pending |
+| `tests/test_bank_transaction_positive_side.py` | CTM: seleccionar el retiro positivo en conciliación | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 13 passed; mutaciones de selección de retiro y valor de formulario detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `ff861fd8`. |
 | `tests/test_base_en_catalog_translation.py` | 2 | pending |
 | `tests/test_batch_item_ownership_1754.py` | 2 | pending |
 | `tests/test_book_detail_missing.py` | 2 | pending |
@@ -2789,3 +2789,16 @@
 - Capacidad de detección: al omitir temporalmente la procedencia de `_bank_transaction_identity`, la prueba superviviente del fingerprint almacenó una sola fila en vez de dos y falló `len(filas) == 2`. Mutación restaurada y diff de producción vacío.
 - Determinismo y calidad: los comparadores conservados usan SQLite/app aislados y UUID; el grupo xdist relacionado pasó. Sin cambios a producto, fixtures, workflows o coverage.
 - Commit de consolidación/eliminación: `1300eb3f` (`test: consolidate bank import identity cases`).
+
+
+### Revisión individual: `tests/test_bank_transaction_positive_side.py`
+
+- Módulo: CTM, resolución de retiros positivos al listar y auto-conciliar movimientos bancarios.
+- Dependencias: aplicación SQLite compartida por worker con restauración de snapshot por prueba, cliente autenticado, `statement_service`, regla matching y `BankTransaction`; el caso de auto-conciliación sustituye solo la búsqueda de candidato y la escritura final para inspeccionar la asignación solicitada.
+- Resultado previo: 2 passed (8.28 s). Resultado posterior: 2 passed (7.64 s). Relacionados (`test_bank_matching_real_candidates.py`, `test_bank_reconciliation_interperiod_reversal_1502.py`): 13 passed (12.94 s).
+- Clasificación: REFACTOR el caso de UI para extraer el valor del control `amount_<id>` sin exigir una clase CSS ni un orden particular de atributos; la fila también muestra el retiro. KEEP el caso unitario de auto-conciliación: candidatos y persistencia quedan aislados, pero el monto enviado y el resultado calculado se comprueban.
+- Cálculo independiente: el movimiento tiene depósito 0 y retiro 125 NIO, así que el monto conciliable es `max(0, 125) = 125`; un único candidato exacto por 125 recibe `min(125, 125) = 125` y la conciliación completa queda verdadera. No hay conversión de moneda.
+- Fixtures: se eliminó `_sin_transacciones_previas`, que borraba globalmente las transacciones del app compartido; la fixture autouse de `conftest.py` ya restaura la BD SQLite a su snapshot antes de cada prueba. Esto evita limpieza amplia e innecesaria.
+- Capacidad de detección: cambiar `_bank_amount` para devolver el depósito hizo fallar la asignación (0 contra 125). Cambiar el valor del formulario para usar `transaction.deposit` hizo fallar la lectura del control por quedar en cero. Ambas mutaciones se restauraron y `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: IDs UUID, estado restaurado por prueba y sin dependencia de orden; no hay `sleep`. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, workflows o coverage.
+- Commit: `ff861fd8` (`test: verify positive withdrawal matching`).
