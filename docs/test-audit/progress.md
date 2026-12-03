@@ -597,7 +597,7 @@
 | `tests/test_catalog_onboarding_without_entities.py` | Contabilidad: onboarding de catálogos sin entidades | 3 | 2 | 0 | 0 | 1 | 0 | 0 | 2 | audited | 3 passed antes; 2 después; grupo con validación de formulario y aislamiento de catálogo: 29 passed. Eliminada prueba que inspeccionaba templates con regex; dos rutas reales verifican onboarding y ausencia de CTA inalcanzable. Mutación con función truthy hizo reaparecer CTA y fue detectada. Sin cambios productivos; commit `PENDING`. |
 | `tests/test_check_template_account_scope_1342.py` | CTM/impresión: plantilla de cheque limitada a cuenta bancaria | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed. El servicio real rechaza plantilla de cuenta distinta y permite la cuenta propia y la plantilla genérica de compañía. Mutación que retiró la guarda permitió selección cruzada y fue detectada. Sin cambios al archivo ni al producto; Pylint no instalado; registrado en commit docs. |
 | `tests/test_cli_redis_status.py` | CLI: reporte de configuración y conectividad Redis | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; suite CLI relacionada 9 passed. Refactorizados de helper privado a salida del comando público `cacaoctl status`, manteniendo mocks solo para Redis y DB externas. Estados No configurado/Conectado/No disponible y no contacto si no está configurado. Mutación de configuración detectada. Sin cambios productivos; commit `PENDING`. |
-| `tests/test_cli_seed_idempotent.py` | 6 | pending |
+| `tests/test_cli_seed_idempotent.py` | CLI/setup: idempotencia y estado completo de seed demo | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | audited | Baseline/final 6 passed; suite CLI conjunta 9 passed antes de la mutación. Contratos de seed aplicado, entidad preexistente ambigua, error, --force, señal única y orden de etapas conservados. Mutación que omitió guarda de seed completo invocó dev_data y fue detectada. Sin cambios de archivo/producto; registrado en commit docs. |
 | `tests/test_close_recurring_status_i18n_1814.py` | 24 | pending |
 | `tests/test_cloud_admin_company_scope.py` | 3 | pending |
 | `tests/test_collaboration_task_company_revocation.py` | 8 | pending |
@@ -3106,3 +3106,16 @@
 - Capacidad de detección: se desactivó temporalmente el manejo de cache type no Redis. El comando reportó “Configurado sin URL” en lugar de “No configurado” y el caso CLI falló. Código restaurado, diff productivo vacío.
 - Determinismo/calidad: no accede a Redis ni a DB reales; mocks limitados a infraestructura externa; configuración global restaurada por `monkeypatch`. Archivo sin cambios de dependencia; Black/Ruff/Flake8 pasan. Sin cambios de producto, workflow o cobertura.
 - Commit: `155ce109` (`test: valida estado Redis desde CLI`).
+
+
+### Revisión individual: `tests/test_cli_seed_idempotent.py`
+
+- Módulo: CLI/setup, carga idempotente del seed demo y su señal de finalización.
+- Dependencias/componentes: `cacaoctl db seed` real vía `CliRunner`, app SQLite worker, `CacaoConfig`/`Entity`; se simulan únicamente las etapas costosas de datos demo o el error controlado en las pruebas que no deben ejecutarlas.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_cli_seed_idempotent.py -q` — 6 passed en 15.26 s. Suite CLI conjunta `tests/test_cli_*.py`: 9 passed en 16.68 s. Final tras restaurar mutación: 6 passed en 15.61 s.
+- Clasificación: KEEP los seis casos: estado ya completo no recarga; CACAO sin señal se rechaza sin reintento ambiguo; una excepción no marca completado; `--force` autoriza ejecución; marcar completo es idempotente; y `dev_data` marca solo después de ambas etapas.
+- Contratos: el seed solo declara éxito con señal persistida; no duplica datos ya completados ni reanuda silenciosamente una base ambigua; fuera de testing requiere `--force`.
+- Cálculos: no aplica.
+- Capacidad de detección: se omitió temporalmente la guarda `_demo_seed_presente`. `dev_data` se ejecutó y disparó el sentinel; `db seed` terminó con código 1 en vez de éxito idempotente. Código restaurado, diff productivo vacío.
+- Determinismo/calidad: `semilla_limpia` restablece entidad/señal, tests de CLI controlan los datos de entrada y los fallos con monkeypatch; sin dependencia externa. Archivo sin cambios, no se reduce cobertura ni se cambia workflows.
+- Commit: sin commit de pruebas, queda en el commit de progreso asociado.
