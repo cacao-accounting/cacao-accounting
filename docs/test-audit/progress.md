@@ -442,7 +442,7 @@
 | `tests/test_approval_approve_reject_concurrency.py` | 1 | audited | 1 KEEP; local execution skipped (requires PostgreSQL + CHECK_DATABASE); workflow PostgreSQL job executes `-m database --full`; test Black/Ruff/Flake8 OK; no changes.
 | `tests/test_approval_cancel_fail_closed_1728.py` | 4 | audited | 4→4 REFACTOR; baseline 4 passed, final + related 11 passed; no-rule mutation detected; checks OK; commit `84d690ef`; #1728.
 | `tests/test_approval_cancel_posted_dispatch.py` | 1 | audited | 3→1; remove 2 structural/mock checks; replace sales debit note dispatch spy with real approval + GL/AR evidence. Baseline 3 passed; final 1 passed; related 6 passed; dispatch mutation detected; checks OK; commit `67fa4cfe`; #1642.
-| `tests/test_approval_cancel_purchase_notes_1642.py` | 4 | pending |
+| `tests/test_approval_cancel_purchase_notes_1642.py` | 2 | audited |
 | `tests/test_approval_count_scope.py` | 10 | pending |
 | `tests/test_approval_engine_doctypes.py` | 3 | pending |
 | `tests/test_approval_invalid_action_review.py` | 2 | pending |
@@ -1628,3 +1628,18 @@
 - Mutación: retirar temporalmente `sales_debit_note` del dispatch de cancelación dejó el documento en `docstatus=1` y falló la nueva prueba en la aserción del estado. Restauré `approval_engine.py`, diff productivo vacío, y reejecuté 6 pruebas relacionadas exitosamente.
 - Hallazgos: los mocks anteriores demostraban llamada interna pero no efecto; el caso de landed cost sí tiene cobertura real en #2386. No hubo defectos de producto ni cambios a workflows. Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Commit: `67fa4cfe` (`test: verify approved sales note cancellation`; Refs: 1642). Comentario en #1642 publicado sin cambios de estado ni etiquetas.
+
+| `tests/test_approval_cancel_purchase_notes_1642.py` | 2 | audited | 4→2; remove 2 structural checks, replace 2 private executor calls with approved credit/debit note cancellation flows. Baseline 4 passed; final + related 5 passed; exact GL/AP and relation/allocation evidence; dispatch mutation detected; checks OK; commit pending; #1642.
+
+### Revisión individual: `tests/test_approval_cancel_purchase_notes_1642.py`
+
+- Módulo: aprobación de anulación de notas de crédito y débito de compra.
+- Dependencias: SQLite aislada por caso; factura proveedor, nota, aprobación, GL, subledger AP y relaciones persistidas mediante servicios reales. Se habilita explícitamente la configuración de factura directa del proveedor para el escenario.
+- Resultado previo: 4 passed. Final: 2 passed; con dispatch de ventas, landed cost y cancelación de nota de crédito: 5 passed bajo xdist.
+- Clasificación: REMOVE las dos assertions de membresía de constantes; REPLACE los dos llamados directos a `_execute_cancel` con cancelación aprobada por los servicios públicos para ambos tipos documentales. Cuatro pruebas iniciales se convierten en dos escenarios funcionales completos.
+- Cálculo independiente: para nota de crédito NIO 100 (retorno), gasto crédito 100 y AP débito 100; el documento AP aporta −100. Su anulación intercambia debe/haber y agrega +100. Para nota de débito NIO 100, gasto débito 100 y AP crédito 100; el documento aporta +100 y su reverso −100. En ambos casos el subledger neto queda en cero; por cada libro activo hay evidencia original y reverso con mismo libro/cuenta y cifras intercambiadas.
+- Contratos/assertions: solicitud de cancelación aprobada, estado terminal cancelado, acción de aprobación, GL original bajo lápida y reverso append-only enlazado, saldos AP opuestos enlazados, relación de factura revertida y asignaciones de nota de crédito canceladas.
+- Mutación: retirar temporalmente `purchase_credit_note` del dispatch dejó el documento en `docstatus=1` y la prueba falló. Mutación restaurada; no queda diff productivo.
+- Checks: archivo y tres grupos relacionados, 5 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: no se identificaron defectos ni se modificó producto o workflow.
+- Commit: pendiente (`test: audit approved purchase note cancellations`; Refs: 1642).
