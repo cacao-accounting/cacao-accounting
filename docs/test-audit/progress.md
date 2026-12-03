@@ -426,7 +426,7 @@
 | `tests/test_admin_password_revokes_credentials.py` | 1 | audited | 1 REFACTOR; baseline/post 1 passed; related revocation/API tests 10 passed; Black/Ruff/Flake8 OK; test commit `38803442`.
 | `tests/test_admin_price_forms_csrf.py` | 22 | audited | 22 KEEP; baseline/post 22 passed; relacionados 70 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_reference_validation_2324.py` | 7 | audited | 7 KEEP; baseline/post 7 passed; relacionados 61 passed, 1 skipped; Black/Ruff/Flake8 OK; no changes.
-| `tests/test_admin_role_form_i18n.py` | 4 | pending |
+| `tests/test_admin_role_form_i18n.py` | 4 | audited | 4 KEEP; baseline/post 4 passed; relacionados 16 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_role_list_active_only.py` | 3 | pending |
 | `tests/test_admin_role_permission_concurrency.py` | 1 | pending |
 | `tests/test_admin_tax_enums_translation.py` | 4 | pending |
@@ -1433,3 +1433,15 @@
 - Cálculos: sin cálculos fiscales. El `rate=10` solo construye un Tax inactivo para comprobar una referencia rechazada; no afirma tasa ni contabilización.
 - Linters: Black check, Ruff y Flake8 pasaron. No ejecuté mutación; las validaciones seleccionadas se prueban directamente y las assertions verifican ausencia persistida.
 - Commit: ninguno; sin cambios.
+
+
+### Revisión individual: `tests/test_admin_role_form_i18n.py`
+
+- Módulo: RBAC/admin, traducciones de formularios de roles.
+- Dependencias: fixture de admin inglés con módulos y usuario únicos; cleanup de roles por nota, usuario y estado del módulo; sesión autenticada directa.
+- Resultado previo/posterior: 4 passed. Selección relacionada con listado de roles, enums fiscales y etiquetas de formularios de usuarios: 16 passed.
+- Clasificación: KEEP de los cuatro escenarios: botón traducido en alta, botón traducido en edición, nombre duplicado rechazado en alta y nombre duplicado rechazado en edición conservando el nombre anterior. Son estados observables distintos, no redundantes.
+- Assertions: UI real vía endpoints HTTP; mensajes ingleses exactos y ausencia del español para evitar falso positivo por fallback; duplicados no insertan otra fila y edición inválida no cambia la fila.
+- Cálculos: no aplica.
+- Linters: Black check, Ruff y Flake8 pasaron; sin cambios productivos. No ejecuté mutación; fallar traducciones o permitir duplicados contradice directamente las verificaciones.
+- Commit: ninguno; sin cambios necesarios.
