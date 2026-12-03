@@ -31,6 +31,7 @@
 | `tests/test_accounting_company_guard.py` | RBAC: aislamiento de cierres, recurrentes y revaluación | 7 | 5 | 1 | 0 | 1 | 0 | 0 | 6 | audited | Baseline 7 passed; final 6 passed; black/ruff/flake8 OK; mutación que exigía `autorizar` detectada; commit `143f5386`. |
 | `tests/test_accounting_engine_dedicated.py` | R2R: settlement, snapshots y posteo del motor | 13 | 9 | 4 | 0 | 0 | 0 | 0 | 13 | audited | Baseline 13 passed; final 13 passed; black/ruff/flake8 OK. Expectativas FX ahora declaran la tasa de origen; fingerprint independiente y GL valida cuenta/debe/haber por libro; commit `63d04edf`. |
 | `tests/test_accounting_master_form_validation.py` | R2R: formularios de unidades y proyectos | 16 | 12 | 0 | 0 | 4 | 0 | 0 | 12 | audited | Baseline 16 passed; archivo + `test_unit_project_company_immutable.py`: 14 passed; black/ruff/flake8 OK. Removidos cuatro casos parametrizados que probaban directamente un helper privado; altas/ediciones reales ya verifican errores específicos y ausencia/preservación de persistencia. Sin cálculos monetarios. |
+| `tests/test_accounting_period_closed_edit.py` | R2R: edición y reapertura de períodos | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; con contratos de cierre y año fiscal relacionados: 12 passed; sin cambios requeridos. Verifica rechazo y conservación persistida, controles observables de UI y edición tras reapertura. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -290,11 +291,20 @@
 - Aislamiento y validación: UUID para códigos de catálogo, fixture de limpieza acotada; cuatro workers ejecutaron los 12 casos y los 14 casos relacionados sin contaminación. Black (127), ruff, flake8 y `git diff --check` pasan. Sin cambios productivos.
 - Commit: `338810d9` (`test: simplify master form validation contracts`).
 
+### Revisión individual: `tests/test_accounting_period_closed_edit.py`
+
+- Módulo: R2R, definición de período contable cerrado y reapertura.
+- Dependencias: rutas Flask autenticadas, `app`, fixture de compañía/año/período con UUID y grant explícito de compañía al administrador. Limpieza retira acceso, período, año fiscal y entidad en orden relacional.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_period_closed_edit.py` — 3 passed en 8.59 s. Validación relacionada final: este archivo junto con `tests/test_accounting_period_disabled_close.py` y `tests/test_accounting_period_fiscal_year_contract.py` — 12 passed en 13.55 s.
+- KEEP (3): el POST sobre período cerrado devuelve el error de dominio y conserva nombre, fechas, cierre y habilitación; el GET impide editar fechas/año y ofrece reapertura; después de reabrir, el POST actualiza definición y conserva estado abierto. El caso UI observa el contrato de uso (campos deshabilitados y acción de reapertura), no el árbol privado de una plantilla.
+- Cálculos: no aplica. No hay importes ni reglas fiscales/contables aritméticas en estos escenarios.
+- Aislamiento: filas y códigos UUID por prueba; cuatro workers completaron conjunto relacionado sin estado residual. Sin cambios al archivo/producto, así que no se ejecutaron linters ni hubo commit de pruebas.
+- Commit: ninguno; no se requirieron modificaciones.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_accounting_period_closed_edit.py` | 3 | pending |
 | `tests/test_accounting_period_disabled_close.py` | 5 | pending |
 | `tests/test_accounting_period_fiscal_year_contract.py` | 4 | pending |
 | `tests/test_accounting_period_overlap.py` | 7 | pending |
