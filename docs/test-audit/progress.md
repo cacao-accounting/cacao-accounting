@@ -541,7 +541,7 @@
 | `tests/test_bank_transaction_no_reference_identity.py` (eliminado) | Importaciones/CTM: identidad de movimientos sin referencia | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | audited | Baseline 4 passed; consolidado en los contratos de huella e identidad única; mutación de procedencia detectada por la prueba superviviente; relacionados 21 passed, 1 omitido; commit `1300eb3f`. |
 | `tests/test_bank_transaction_positive_side.py` | CTM: seleccionar el retiro positivo en conciliación | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 13 passed; mutaciones de selección de retiro y valor de formulario detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `ff861fd8`. |
 | `tests/test_base_en_catalog_translation.py` | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; junto con clasificación de reportes 23 passed; mutación española detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `41822973`. |
-| `tests/test_batch_item_ownership_1754.py` | 2 | pending |
+| `tests/test_batch_item_ownership_1754.py` | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 11 passed; mutación de propiedad detectada en validador y writer con origen válido; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `46062456`. |
 | `tests/test_book_detail_missing.py` | 2 | pending |
 | `tests/test_book_edit_mapping_guard_1775.py` | 1 | pending |
 | `tests/test_bootstrap_incomplete_contract.py` | 5 | pending |
@@ -2813,3 +2813,15 @@
 - Capacidad de detección: se cambió temporalmente `Bad Debt Provision` a `Estimación`; la prueba de nombres falló mostrando la cuenta `11.02.001.004`. El catálogo se restauró de inmediato y `git diff --exit-code -- cacao_accounting/contabilidad/ctas/catalogos/base_en.csv` confirmó restauración.
 - Aislamiento/calidad: solo se leen recursos versionados, sin estado compartido ni dependencia de orden; la ejecución xdist pasó. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan. No se modificó código productivo, fixtures, workflows ni política de coverage. El detector es una lista explícita de marcadores españoles, no un clasificador general de idioma; la comparación exacta con el catálogo español y el escaneo de acentos complementan esa limitación.
 - Commit: `41822973` (`test: flexibiliza estructura del catálogo inglés`).
+
+
+### Revisión individual: `tests/test_batch_item_ownership_1754.py`
+
+- Módulo: I2F/S2P, integridad de la dimensión lote en validación y devolución de compra.
+- Dependencias/componentes: SQLite aislada, dos artículos, dos lotes; `validate_batch_serial` y writer de Stock Ledger/valuación en la rama de devolución. El segundo caso usa el writer privado porque #1754 se originó en esa rama que obtiene costo histórico antes de las validaciones generales de salida.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_batch_item_ownership_1754.py -q` — 2 passed en 7.27 s. Resultado final del archivo: mismo comando — 2 passed en 7.28 s. Relacionados (`test_purchase_return_exhausted_layer_1133.py`, `test_purchase_receipt_return_posting.py`): 11 passed en 18.80 s.
+- Clasificación: KEEP el rechazo/aceptación del validador para un artículo sin control obligatorio de lote. REFACTOR el caso del writer: se agregó una recepción origen aprobada, una capa histórica válida de 1 unidad a 10 NIO y un saldo inicial de 1 unidad/10 NIO. El lote asociado a la línea pertenece al artículo B aunque la línea es del artículo A. Verifica el error de dominio, ausencia de SLE/SVL de devolución y que el saldo persistido de A no cambie.
+- Cálculo independiente del escenario: costo de origen = 1 unidad × 10 NIO/unidad = 10 NIO; basta una capa disponible de cantidad 1 para una devolución de 1. La prueba solo espera rechazo por lote ajeno y no pretende certificar el cálculo del costo; el origen válido elimina el error alternativo que antes podía ocultar la mutación.
+- Capacidad de detección: retiré temporalmente la condición `batch.item_code != item.code` manteniendo la verificación de existencia/actividad. Ambas pruebas fallaron: el validador no rechazó el lote y el writer no lanzó el error esperado con una recepción origen/capa/saldo válidos. Mutación restaurada; `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo/calidad: IDs aleatorios únicos, datos aislados por fixture y xdist; no hay dependencias de orden. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. No hubo cambios productivos, de fixtures comunes, workflows o coverage.
+- Commit: `46062456` (`test: valida lote ajeno en devolución de compra`).
