@@ -605,7 +605,7 @@
 | `tests/test_commercial_lists_currency.py` | O2C/S2P: moneda transaccional en listados | 11 | 0 | 11 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed; final 11 passed. Las 11 variantes comprueban moneda/importe dentro de la fila de su documento concreto. Mutación de la orden a NIO detectada. Cálculo verificado: 100 en USD/EUR, 2 decimales, sin conversión. Sin cambios de producto; commit `dccfd8d6`. |
 | `tests/test_company_party_preferences_cleanup.py` | Compras/ventas: preferencias por tercero y moneda | 5 | 3 | 0 | 0 | 2 | 0 | 0 | 3 | audited | Baseline 5 passed; final 3 passed; relacionados 96 passed. Eliminadas dos comprobaciones estructurales sobre atributos ORM y existencia de helper. Se conservan rechazo de preferencia retirada, persistencia de configuración comercial y prelación de moneda. Mutación que ignoró la moneda fuente detectada. Sin cambios de producto; commit `8bdb5518`. |
 | `tests/test_compose_postgres_stack.py` | Deploy: stack PostgreSQL real | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | blocked | Baseline y ejecución opt-in: 1 skipped. Docker Compose/Podman Compose ausentes; `podman compose version` confirma que no hay proveedor. Test de despliegue no unitario requiere host de contenedores; assertions de cantidad de tablas/revisión quedan por validar en ese entorno. Sin cambios al archivo. |
-| `tests/test_concurrency_seed_contract.py` | 3 | pending |
+| `tests/test_concurrency_seed_contract.py` | Pruebas de concurrencia: contrato de semilla | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed. Valida seed histórico, cuentas/enlaces y aislamiento de dos compañías en SQLite. Mutación del default de gasto a ingreso detectada. No se cambió el archivo/producto; commit de registro. |
 | `tests/test_config_env_bool.py` | 14 | pending |
 | `tests/test_config_key_legacy_schema_1697.py` | 3 | pending |
 | `tests/test_config_key_uniqueness.py` | 3 | pending |
@@ -3206,3 +3206,15 @@
 - Cálculos financieros: no aplica. Código productivo y test restaurado sin diffs.
 - Continuación: repetir `RUN_DEPLOY_TESTS=1 ...` en host con Docker Compose o Podman Compose. No se instalaron dependencias ni se modificaron workflows.
 - Commit: `88231f41` (`docs: registra bloqueo del test Compose`).
+
+
+### Revisión individual: `tests/test_concurrency_seed_contract.py`
+
+- Módulo: infraestructura de QA de concurrencia/contabilidad; semilla común consumida por varios módulos de concurrencia y lock PostgreSQL.
+- Dependencias/componentes: importa `_seed` de `test_purchase_receipt_return_cancel_postgresql.py`; app SQLite aislada con `StaticPool`; verifica entidades, libro/periodo, catálogo de cuentas, defaults, UOM, artículo y bodega persistidos. No ejecuta locks/concurrencia PostgreSQL.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_concurrency_seed_contract.py -q` — 3 passed en 8.64 s. Final después de mutación restaurada: 3 passed en 9.90 s.
+- Clasificación: KEEP los tres contratos de fixture. El primero conserva datos fijos que el conjunto de escenarios de lock consume; el segundo valida clases contables y vínculos del plan para poder postear; el tercero crea dos compañías con sufijos distintos en una misma base y verifica independencia de libros/cuentas. Ninguno se limita a inspeccionar existencia de helpers; se observan datos persistidos. Inicial/final 3.
+- Cálculos/contabilidad: no hay importes calculados. Se valida clasificación contable de cuentas (cash, bank, receivable, payable, stock, bridge, tax, income, expense), defaults y cuenta de inventario por bodega; cada referencia debe apuntar a cuenta de naturaleza esperada. La prueba no sustituye la validación de asientos de los flujos consumidores.
+- Capacidad de detección: se cambió temporalmente `default_expense` a la cuenta de ingreso. `test_siembra_provee_el_plan_contable_completo_para_postear` falló en la asociación del gasto. Se restauró inmediatamente `test_purchase_receipt_return_cancel_postgresql.py`; `git diff --exit-code` confirmó restauración.
+- Determinismo/limitaciones: base SQLite en memoria, `StaticPool`, app context limpiado y engine cerrado; xdist pasó. Esta prueba de fixture no certifica semántica de locks en PostgreSQL; corresponde a sus consumidores con marcador `database`. Archivo sin cambios, por lo que no requiere linter. Sin cambios de producto/workflow.
+- Commit: registro pendiente.
