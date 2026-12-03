@@ -23,6 +23,7 @@
 | `tests/imports/test_xlsx_reader_date_serials.py` | Importaciones: seriales de fecha XLSX | 7 | 3 | 4 | 0 | 0 | 0 | 0 | 7 | audited | 7 passed antes/después; seriales independientes; mutación de epoch detectada; commit `3dab7593`. |
 | `tests/test_account_group_demotion_guard.py` | R2R: jerarquía del catálogo contable | 4 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Final 3 passed; relacionados 4 passed, 6 omitidos por requerir backend externo; black/ruff/flake8 OK. Eliminado helper privado redundante y sustituido conteo de locks por comportamiento observable; commit `b5859f5f`. |
 | `tests/test_account_hierarchy_entrypoint_snapshot.py` | R2R: concurrencia de jerarquía contable | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Los 4 casos se omiten localmente con SQLite. La corrida inicial de GitHub Actions incluyó la suite `-m database` y pasó en MySQL (280 passed) y PostgreSQL (305 passed); archivo sin cambios. |
+| `tests/test_account_hierarchy_snapshot_reads.py` (eliminado) | R2R: concurrencia de jerarquía contable | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | audited | Ambos casos llamaban helpers privados; sus invariantes quedan verificadas por rutas y adapter reales en `test_account_hierarchy_entrypoint_snapshot.py`. Casos supervivientes relacionados: 4 passed, 4 omitidos localmente. Commit `d4e128ca`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -159,11 +160,22 @@
 - Cálculos: no aplica. No se alteró código productivo. No ejecuté mutación porque la fuerza de los casos ya reside en alternar el resultado frente al commit confirmado y verificar estados observables; no se introdujo cambio que necesite validación de mutación.
 - Limitación de validación: los casos requieren PostgreSQL/MySQL ausentes del entorno local. El workflow de bases de datos es la validación real autorizada para estos escenarios; se conservará esta limitación visible y el CI final deberá repetir ambos motores. Sin cambios en el archivo, no hubo linter específico ni commit de pruebas.
 
+### Revisión individual: `tests/test_account_hierarchy_snapshot_reads.py` (eliminado)
+
+- Módulo: R2R, lecturas de jerarquía bajo aislamiento snapshot (`REPEATABLE READ`).
+- Dependencias: SQLite lo omite intencionalmente; usa PostgreSQL/MySQL, dos threads con `Event`, y funciones privadas `_account_descendant_codes(..., for_update=True)` / `_validate_account_parent(..., for_update=True)`.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_account_hierarchy_snapshot_reads.py` — 2 skipped en 7.25 s por backend SQLite. CI de referencia `46979502548` ejecutó el selector `-m database` en SQLite, MySQL y PostgreSQL con éxito; MySQL tuvo 280 passed y PostgreSQL 305 passed.
+- REMOVE `test_hija_confirmada_durante_el_lock_se_ve_con_for_update`: verificaba el retorno del helper privado tras insertar una hija en otro thread. La garantía funcional equivalente permanece probada por `test_edicion_ve_hija_confirmada_durante_su_snapshot`, que ejecuta edición HTTP y verifica que no se demueve el grupo ni se altera su nombre, preservando la hija.
+- REMOVE `test_democion_confirmada_durante_el_lock_se_ve_con_for_update`: invocaba el helper privado de validación de padre y esperaba `ValueError`. La garantía queda protegida por `test_alta_ve_democion_confirmada_durante_su_snapshot` (ruta real) y `test_importacion_ve_democion_confirmada_durante_su_snapshot` (adapter real), con ausencia de persistencia de la hija y estado confirmado del padre.
+- Justificación: ambos tests codificaban la técnica `FOR UPDATE` y duplicaban resultados de negocio que los casos de entrypoint cubren con los componentes y backend reales. No se consolidaron solo por compartir funciones: cada caso superviviente examina un punto de entrada y un estado final observable que los tests eliminados no cubrían por sí solos.
+- Validación posterior: `.venv/bin/pytest -n auto tests/test_account_group_demotion_guard.py tests/test_account_hierarchy_entrypoint_snapshot.py tests/test_import_account_hierarchy_concurrency.py` — 4 passed, 4 skipped en 9.88 s. Los omitidos son los cuatro casos externos de entrypoint; el flujo import concurrente ejecutó en SQLite y pasó. No se cambió productivo ni configuración, y no hizo falta linter tras una eliminación pura.
+- Mutation testing: no ejecutado; al retirar duplicados internos no se debilitó el contrato de regresión, y la validación de rutas correspondiente se ejecuta en los tres motores del workflow.
+- Commit: `d4e128ca` (`test: remove duplicate hierarchy snapshot checks`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_account_hierarchy_snapshot_reads.py` | 2 | pending |
 | `tests/test_account_type_choices_contract.py` | 1 | pending |
 | `tests/test_accounting_action_permission.py` | 3 | pending |
 | `tests/test_accounting_catalog_company_scope.py` | 16 | pending |
