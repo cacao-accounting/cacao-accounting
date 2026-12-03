@@ -599,7 +599,7 @@
 | `tests/test_cli_redis_status.py` | CLI: reporte de configuración y conectividad Redis | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; suite CLI relacionada 9 passed. Refactorizados de helper privado a salida del comando público `cacaoctl status`, manteniendo mocks solo para Redis y DB externas. Estados No configurado/Conectado/No disponible y no contacto si no está configurado. Mutación de configuración detectada. Sin cambios productivos; commit `155ce109`. |
 | `tests/test_cli_seed_idempotent.py` | CLI/setup: idempotencia y estado completo de seed demo | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | audited | Baseline/final 6 passed; suite CLI conjunta 9 passed antes de la mutación. Contratos de seed aplicado, entidad preexistente ambigua, error, --force, señal única y orden de etapas conservados. Mutación que omitió guarda de seed completo invocó dev_data y fue detectada. Sin cambios de archivo/producto; registrado en commit docs. |
 | `tests/test_close_recurring_status_i18n_1814.py` | Contabilidad: etiquetas localizadas de cierre y recurrentes | 24 | 2 | 21 | 0 | 1 | 0 | 0 | 23 | audited | Baseline 24 passed; final 23 passed; relacionadas de cierre/recurrentes 29 passed. 21 lecturas estáticas de messages.po reemplazadas por gettext activo con force_locale; eliminada muestra gettext de tres etiquetas duplicada. Mutación del MO produjo traducción incorrecta y falló el caso. Sin cambios al catálogo permanente; commit `4e1d0c4f`. |
-| `tests/test_cloud_admin_company_scope.py` | 3 | pending |
+| `tests/test_cloud_admin_company_scope.py` | RBAC: alcance Cloud de compras | 3 | 1 | 2 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; relacionados 61 passed. Las dos listas ahora requieren HTTP 200 antes de verificar inclusión/exclusión. Mutación del filtro Cloud dejó visibles ambas órdenes y falló el caso sin asignaciones. Sin cambios de producto; commit pendiente. |
 | `tests/test_collaboration_task_company_revocation.py` | 8 | pending |
 | `tests/test_collaboration_task_recipients_scope.py` | 4 | pending |
 | `tests/test_commercial_lists_currency.py` | 11 | pending |
@@ -3132,3 +3132,16 @@
 - Capacidad de detección: se compiló temporalmente `En progreso` como “Incorrect translation” en un MO aislado y se sustituyó el MO mientras se ejecutaba la prueba. El caso falló con “Incorrect translation” vs “In progress”; el MO original se restauró byte por byte y `git diff --exit-code` confirmó que el catálogo permanente no cambió.
 - Determinismo/calidad: locale forzado, SQLite app propia y fixture cierra el engine; sin acceso externo. Black/Ruff/Flake8 pasan; se ejecutará lint completo antes del commit. Sin cambios a producto o workflow.
 - Commit: `4e1d0c4f` (`test: verifica etiquetas i18n con gettext`).
+
+
+### Revisión individual: `tests/test_cloud_admin_company_scope.py`
+
+- Módulo: RBAC/Compras Cloud; alcance de órdenes de compra y proveedores por `UserCompanyAccess`.
+- Dependencias/componentes: app Flask y SQLite en memoria por fixture; dos compañías con proveedor/orden propios; cliente de sesión Flask; servicios y rutas reales. IDs con UUID para evitar colisiones en ejecución paralela.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_cloud_admin_company_scope.py -q` — 3 passed en 10.77 s. Resultado final con código restaurado: 3 passed en 11.01 s. Archivos relacionados de lectura de terceros, gestión de terceros y alcance temporal S2P: 61 passed.
+- Clasificación: REFACTOR las dos pruebas de listados para afirmar HTTP 200 antes de interpretar ausencia/presencia de datos; así una respuesta técnica errónea no puede confundirse con una lista correctamente vacía. KEEP el rechazo de `?company=beta` y aceptación de Alpha, verificando ambas listas. Inicial 3, final 3.
+- Contratos: admin Cloud sin asignaciones no ve ninguna compañía; con concesión explícita a Alpha solo aparecen orden/proveedor Alpha; query param de compañía no autorizada devuelve 403. `AGENTS.md` establece aislamiento por asignación explícita en modo Cloud; Desktop conserva otro comportamiento.
+- Cálculos: no aplica.
+- Capacidad de detección: se sustituyó temporalmente `explicit_company_grants()` por compañías visibles Alpha/Beta, simulando omisión del filtro Cloud. El caso sin asignaciones falló porque la respuesta incluyó `OC-A-<suffix>`. `services.py` restaurado inmediatamente y `git diff --exit-code -- cacao_accounting/compras/services.py` pasó.
+- Determinismo/calidad: SQLite aislado, identificadores UUID, sin estado compartido; `pytest -n auto` pasa. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan. Pylint no disponible (`No module named pylint`). Sin cambios a código productivo, fixtures globales ni workflows.
+- Commit: pendiente.
