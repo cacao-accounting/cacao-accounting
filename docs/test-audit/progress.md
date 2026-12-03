@@ -595,7 +595,7 @@
 | `tests/test_catalog_inactive_creation.py` | Administración: estado activo de catálogos al crear | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | audited | Baseline 6 passed; final tras restaurar mutación 6 passed. Cada uno de Tax, TaxTemplate y PriceList se verifica con checkbox ausente y presente; el estado guardado es respectivamente False/True. Mutación de valor predeterminado en Taxes fue detectada. Sin cambios al archivo o producto; no se creó commit de prueba. |
 | `tests/test_catalog_loading_transaction.py` | Administración/contabilidad: transacción de alta y catálogo de cuentas | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed tras restaurar mutación. REFACTOR caso del loader: exige cuentas Caja 1101 y Bancos 1102 antes del rollback y ausencia después. Se mantienen alta CSV y reversión completa ante fallo de mapeo (39 relacionados passed). Mutación que añadió commit al loader fue detectada. Sin cambios a producto; Pylint no instalado. |
 | `tests/test_catalog_onboarding_without_entities.py` | Contabilidad: onboarding de catálogos sin entidades | 3 | 2 | 0 | 0 | 1 | 0 | 0 | 2 | audited | 3 passed antes; 2 después; grupo con validación de formulario y aislamiento de catálogo: 29 passed. Eliminada prueba que inspeccionaba templates con regex; dos rutas reales verifican onboarding y ausencia de CTA inalcanzable. Mutación con función truthy hizo reaparecer CTA y fue detectada. Sin cambios productivos; commit `PENDING`. |
-| `tests/test_check_template_account_scope_1342.py` | 2 | pending |
+| `tests/test_check_template_account_scope_1342.py` | CTM/impresión: plantilla de cheque limitada a cuenta bancaria | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed. El servicio real rechaza plantilla de cuenta distinta y permite la cuenta propia y la plantilla genérica de compañía. Mutación que retiró la guarda permitió selección cruzada y fue detectada. Sin cambios al archivo ni al producto; Pylint no instalado; registrado en commit docs. |
 | `tests/test_cli_redis_status.py` | 3 | pending |
 | `tests/test_cli_seed_idempotent.py` | 6 | pending |
 | `tests/test_close_recurring_status_i18n_1814.py` | 24 | pending |
@@ -3080,3 +3080,16 @@
 - Capacidad de detección: se sustituyó temporalmente `entidades_creadas()` por `entidades_creadas` en la plantilla de unidades. La función truthy hizo aparecer “Nueva Unidad” y el caso real de ruta falló. Plantilla restaurada.
 - Determinismo/calidad: el estado Jinja se restaura en `finally` y se limpia el cache; bases de worker aisladas. Black/Ruff/Flake8 pasan; se ejecutará el lint completo antes del commit. Sin cambios productivos ni a workflows; coverage de lógica crítica permanece protegida por pruebas HTTP.
 - Commit: `6ad45bf1` (`test: elimina inspección estática de templates`).
+
+
+### Revisión individual: `tests/test_check_template_account_scope_1342.py`
+
+- Módulo: CTM/impresión, selección de plantilla de cheque por cuenta bancaria.
+- Dependencias/componentes: `PrintService.resolve_template` real, plantillas y cuentas bancarias persistidas en SQLite; sin mocks.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_check_template_account_scope_1342.py -q` — 2 passed en 8.39 s. Final tras restaurar mutación: 2 passed en 9.14 s.
+- Clasificación: KEEP ambos contratos: rechazar plantilla específica ligada a una cuenta distinta; aceptar la propia y una plantilla genérica de compañía.
+- Contratos: una plantilla de cheque de una cuenta no puede imprimirse/seleccionarse para otra; plantilla genérica sigue disponible para cuentas de la compañía.
+- Cálculos: no aplica.
+- Capacidad de detección: se retiró temporalmente la guarda de coincidencia de `bank_account_id`; la plantilla cruzada se resolvió y el caso falló porque no se lanzó `PrintTemplateNotFoundError`. Servicio restaurado, diff productivo vacío.
+- Determinismo/calidad: base de SQLite por worker restaurada por test, códigos de plantilla con UUID; cuentas por caso aislado. Archivo sin cambios y sin cambio de cobertura; sin cambio a producto, fixtures compartidas o workflows.
+- Commit: no hay commit de pruebas; estado registrado en el commit de progreso asociado.
