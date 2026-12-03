@@ -18,7 +18,7 @@ import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.bancos import statement_service
-from cacao_accounting.bancos.reconciliation_service import BankCandidate
+from cacao_accounting.bancos.reconciliation_service import BankCandidate, BankReconciliationRequest
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     ApprovalRequest,
@@ -104,7 +104,7 @@ def _candidato() -> BankCandidate:
         amount=Decimal("100"),
         posting_date=date(2026, 10, 15),
         reference_no="PE-PENDIENTE",
-        score=100,
+        score=85,
         status="exact",
     )
 
@@ -122,9 +122,11 @@ def test_resultado_pendiente_identifica_solicitud_y_no_marca_conciliado(pending_
     )
     eventos: list[tuple[str, str]] = []
     actores: list[str | None] = []
+    solicitudes: list[BankReconciliationRequest] = []
     monkeypatch.setattr(statement_service, "find_bank_reconciliation_candidates", lambda *_a, **_k: [_candidato()])
 
-    def reconcile_with_actor(_request, *, actor_id=None):
+    def reconcile_with_actor(request, *, actor_id=None):
+        solicitudes.append(request)
         actores.append(actor_id)
         return approval
 
@@ -147,9 +149,21 @@ def test_resultado_pendiente_identifica_solicitud_y_no_marca_conciliado(pending_
     assert result.reconciliation_id is None
     assert result.rule_id == rule_id
     assert result.candidate_reference_id == "pe-pendiente"
+    assert result.allocated_amount == Decimal("100")
     assert transaction is not None and transaction.is_reconciled is False
     assert reconciliations == 0
     assert items == 0
+    assert len(solicitudes) == 1
+    request = solicitudes[0]
+    assert request.company == "cacao"
+    assert request.reconciliation_date == date(2026, 10, 15)
+    assert len(request.matches) == 1
+    match = request.matches[0]
+    assert match.bank_transaction_id == transaction_id
+    assert match.target_type == "payment_entry"
+    assert match.target_id == "pe-pendiente"
+    assert match.allocated_amount == Decimal("100")
+    assert len(eventos) == 1
     assert eventos[0][0] == "pending_approval"
     assert actores == ["actor-1503"]
     assert "pendiente de aprobación" in eventos[0][1]
