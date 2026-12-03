@@ -25,6 +25,7 @@
 | `tests/test_account_hierarchy_entrypoint_snapshot.py` | R2R: concurrencia de jerarquía contable | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Los 4 casos se omiten localmente con SQLite. La corrida inicial de GitHub Actions incluyó la suite `-m database` y pasó en MySQL (280 passed) y PostgreSQL (305 passed); archivo sin cambios. |
 | `tests/test_account_hierarchy_snapshot_reads.py` (eliminado) | R2R: concurrencia de jerarquía contable | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | audited | Ambos casos llamaban helpers privados; sus invariantes quedan verificadas por rutas y adapter reales en `test_account_hierarchy_entrypoint_snapshot.py`. Casos supervivientes relacionados: 4 passed, 4 omitidos localmente. Commit `d4e128ca`. |
 | `tests/test_account_type_choices_contract.py` | R2R: edición de tipo de cuenta | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | 1 pasó antes/después; relacionado con guardas de edición: 3 passed; black/ruff/flake8 OK; retirada temporal de la opción detectada por el test; commit `283ee9f8`. |
+| `tests/test_accounting_action_permission.py` | RBAC: permiso de alta de monedas | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | 3 passed antes/después; black/ruff/flake8 OK; mutación que quitó `crear` detectada; sin cambios al archivo. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -184,12 +185,24 @@
 - Paralelismo y calidad: UUID y cleanup evitan colisiones/residuos; `pytest -n auto`, black (127), ruff y flake8 pasan.
 - Commit: `283ee9f8` (`test: audit account type edit contract`).
 
+### Revisión individual: `tests/test_accounting_action_permission.py`
+
+- Módulo: RBAC de configuración contable, creación de moneda por POST.
+- Dependencias/fixtures: una aplicación en SQLite `:memory:` por fixture y xdist worker; usuarios, compañía, roles y permisos reales, tres `RolesAccess`; cliente de Flask autenticado. Al acabar elimina la sesión y dispone el engine.
+- Resultado previo y posterior: `.venv/bin/pytest -n auto tests/test_accounting_action_permission.py` — 3 passed en 9.31 s antes; 3 passed en 9.49 s después. No se modificó el archivo.
+- KEEP `test_currency_creation_requires_create_permission`: rol con `access=True`, sin `view` ni `create`; HTTP 403 y ausencia de fila `Currency`.
+- KEEP `test_currency_creation_rejects_read_only_role`: rol con acceso y `view=True`, pero sin `create`; distingue que el permiso de consulta no autoriza alta, también sin persistencia.
+- KEEP `test_currency_creation_works_with_create_permission`: rol autorizado `access/view/create` crea moneda; HTTP 302 y fila persistida. Protege el camino legítimo y evita un control que bloqueara todos los roles.
+- Contrato/cálculos: autorización efectiva a nivel acción, rechazo antes de efectos persistidos y aceptación positiva. No hay cálculo monetario ni mock del control de permisos.
+- Mutation check: reemplacé temporalmente el decorador `verifica_acceso("accounting", "crear")` por `verifica_acceso("accounting")`; el primer caso falló al recibir 302 (y la operación se habría guardado) en vez de 403. Restauré el código y confirmé que no hay diff productivo; los 3 casos volvieron a pasar.
+- Aislamiento/calidad: DB por aplicación efímera, códigos y usuarios con sufijo UUID; no comparte estado entre pruebas. Black (127), ruff, flake8 y diff-check pasan.
+- Evaluación: aunque los dos negativos prueban la misma ruta, las diferencias de roles detectan regresiones distintas (crear por mero acceso y crear por permiso de solo lectura); conservar separados ayuda al diagnóstico. No hubo commit de pruebas porque el archivo no requirió cambios; esta evaluación queda registrada en Git.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
 | `tests/test_account_type_choices_contract.py` | 1 | pending |
-| `tests/test_accounting_action_permission.py` | 3 | pending |
 | `tests/test_accounting_catalog_company_scope.py` | 16 | pending |
 | `tests/test_accounting_catalog_missing_404.py` | 11 | pending |
 | `tests/test_accounting_company_guard.py` | 7 | pending |
