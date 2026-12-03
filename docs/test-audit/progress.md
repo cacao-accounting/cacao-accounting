@@ -604,7 +604,7 @@
 | `tests/test_collaboration_task_recipients_scope.py` | RBAC/colaboración: destinatarios por compañía y módulo | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; grupo con revocación de tareas: 11 passed. Se agregó candidato Beta con el mismo módulo y se separaron rechazos por compañía/módulo; esto volvió no vacua la cobertura. Mutación de filtro expuso Beta y falló. Sin cambios productivos; commit `f27cf446`. |
 | `tests/test_commercial_lists_currency.py` | O2C/S2P: moneda transaccional en listados | 11 | 0 | 11 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed; final 11 passed. Las 11 variantes comprueban moneda/importe dentro de la fila de su documento concreto. Mutación de la orden a NIO detectada. Cálculo verificado: 100 en USD/EUR, 2 decimales, sin conversión. Sin cambios de producto; commit `dccfd8d6`. |
 | `tests/test_company_party_preferences_cleanup.py` | Compras/ventas: preferencias por tercero y moneda | 5 | 3 | 0 | 0 | 2 | 0 | 0 | 3 | audited | Baseline 5 passed; final 3 passed; relacionados 96 passed. Eliminadas dos comprobaciones estructurales sobre atributos ORM y existencia de helper. Se conservan rechazo de preferencia retirada, persistencia de configuración comercial y prelación de moneda. Mutación que ignoró la moneda fuente detectada. Sin cambios de producto; commit `8bdb5518`. |
-| `tests/test_compose_postgres_stack.py` | 1 | pending |
+| `tests/test_compose_postgres_stack.py` | Deploy: stack PostgreSQL real | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | blocked | Baseline y ejecución opt-in: 1 skipped. Docker Compose/Podman Compose ausentes; `podman compose version` confirma que no hay proveedor. Test de despliegue no unitario requiere host de contenedores; assertions de cantidad de tablas/revisión quedan por validar en ese entorno. Sin cambios al archivo. |
 | `tests/test_concurrency_seed_contract.py` | 3 | pending |
 | `tests/test_config_env_bool.py` | 14 | pending |
 | `tests/test_config_key_legacy_schema_1697.py` | 3 | pending |
@@ -3194,3 +3194,15 @@
 - Capacidad de detección: se alteró temporalmente el resolver para permitir que la selección del usuario reemplazara fuentes. El caso falló porque no lanzó `DocumentFlowError` para fuente USD/selección EUR. Resolver restaurado inmediatamente y `git diff --exit-code -- cacao_accounting/document_flow/currency_resolver.py` pasó.
 - Determinismo/calidad: SQLite aislado y sin servicios externos; xdist final pasó. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan; Pylint no está instalado. Sin cambios productivos o de workflow.
 - Commit: `8bdb5518` (`test: elimina assertions estructurales de terceros`).
+
+
+### Revisión individual: `tests/test_compose_postgres_stack.py` (bloqueado por entorno)
+
+- Módulo: verificación de despliegue PostgreSQL/Compose (no es una prueba unitaria; marcador `deploy`). Valida que el servicio suba, sirva `/login`, conecte a PostgreSQL 16 y preserve volúmenes al apagar su proyecto aislado.
+- Dependencias/componentes: Docker Compose o Podman Compose, daemon de contenedores, build de imagen, PostgreSQL y Redis. Genera project/credenciales/volúmenes aislados y `down` no borra volúmenes. No usa mocks.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_compose_postgres_stack.py -q` — 1 skipped en 7.84 s por la guarda `RUN_DEPLOY_TESTS`. Resultado opt-in: `RUN_DEPLOY_TESTS=1 .venv/bin/python -m pytest -n auto -m deploy tests/test_compose_postgres_stack.py -q` — 1 skipped en 6.96 s porque no se encontró proveedor Compose; `podman compose version` confirma proveedor ausente y Docker no está instalado.
+- Clasificación provisional: KEEP el propósito de integración real; no se hicieron cambios. La revisión está `blocked`, no `audited`, porque no se ejecutó su cuerpo ni se pueden validar modificaciones locales en este entorno. El workflow Python normal no activa `RUN_DEPLOY_TESTS` ni selecciona `-m deploy`.
+- Contrato/cálculos: el despliegue debe usar PostgreSQL 16 real, tener tablas de esquema y revisión Alembic baseline `20260809_0001`, responder a login y conservar volúmenes tras `down`. La implementación actual solo comprueba texto `tables=` y `alembic=` sin asegurar conteo positivo ni revisión exacta; posible mejora pendiente de validar cuando Compose esté disponible.
+- Cálculos financieros: no aplica. Código productivo y test restaurado sin diffs.
+- Continuación: repetir `RUN_DEPLOY_TESTS=1 ...` en host con Docker Compose o Podman Compose. No se instalaron dependencias ni se modificaron workflows.
+- Commit: pendiente (registro de bloqueo).
