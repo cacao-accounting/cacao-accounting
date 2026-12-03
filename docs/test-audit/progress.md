@@ -608,7 +608,7 @@
 | `tests/test_concurrency_seed_contract.py` | Pruebas de concurrencia: contrato de semilla | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed. Valida seed histórico, cuentas/enlaces y aislamiento de dos compañías en SQLite. Mutación del default de gasto a ingreso detectada. No se cambió el archivo/producto; commit `e8c8fcec`. |
 | `tests/test_config_env_bool.py` | Configuración: parseo de booleanos de entorno | 14 | 13 | 0 | 0 | 1 | 0 | 0 | 13 | audited | Baseline 14 passed; final 13 passed; conjunto de flags/configuración 21 passed. Conservados valores verdaderos/falsos y default; eliminada lectura estática de flag SQLAlchemy. Mutación que aceptó `no` como true detectada. Sin cambios de producto; commit `140bb06d`. |
 | `tests/test_config_key_legacy_schema_1697.py` | Configuración: esquema antiguo sin unicidad | 3 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | audited | Baseline 3 passed; retirados por probar una tabla histórica reconstruida manualmente, prohibida por la política Pre-Alpha de AGENTS.md. Contrato de unicidad en esquema actual sigue cubierto: grupo relacionado 11 passed. Código productivo sin cambios; commit `713def17`. |
-| `tests/test_config_key_uniqueness.py` | Configuración: unicidad e idempotencia de claves | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; grupo relacionado de unicidad/setup 11 passed. Conservados constraint real, actualización por clave y escritor de setup. Mutación que quitó unique fue detectada. Sin cambios de código; registro en commit docs. |
+| `tests/test_config_key_uniqueness.py` | Configuración: unicidad e idempotencia de claves | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; grupo relacionado de unicidad/setup 11 passed. Conservados constraint real, actualización por clave y escritor de setup. Mutación que quitó unique fue detectada. Sin cambios de código; registro en commit `f8f13f5b`. |
 | `tests/test_config_test_flags.py` | 2 | pending |
 | `tests/test_config_value_get_or_create_1697.py` | 3 | pending |
 | `tests/test_contabilidad_facade_compat.py` | 2 | pending |
@@ -3252,4 +3252,4 @@
 - Cálculos: no aplica.
 - Capacidad de detección: se retiró temporalmente `UniqueConstraint` de `CacaoConfig`; el caso de duplicados falló porque no se generó `IntegrityError`. Modelo restaurado y `git diff --exit-code -- cacao_accounting/database/__init__.py` pasó.
 - Determinismo/calidad: clave aleatoria por caso y base aislada, xdist final pasó. No hubo cambios de test/producto ni workflow; checks relacionados previos pasaron.
-- Commit: registro pendiente.
+- Commit: `f8f13f5b` (`docs: registra auditoría de claves config`).
