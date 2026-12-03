@@ -533,7 +533,7 @@
 | `tests/test_bank_statement_import_legacy_redirect.py` | CTM/Importaciones: tablero y asistente compartido de importación | 3 | 0 | 1 | 0 | 2 | 0 | 0 | 1 | audited | Baseline 3 passed; final/grupo 16 passed; mutaciones de enlace y opción del asistente detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `638feebc`. |
 | `tests/test_bank_statement_inactive_account_1538.py` | Importaciones/CTM: rechazo y revalidación de cuenta bancaria inactiva | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 19 passed; mutaciones de validación/persistencia detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `22af87e5`. |
 | `tests/test_bank_statement_negative_amounts_1505.py` | Importaciones/CTM: rechazo atómico de montos bancarios negativos | 4 | 2 | 1 | 0 | 0 | 1 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; archivos relacionados 53 passed, 1 omitido; mutación de la validación negativa detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `e006e891`. |
-| `tests/test_bank_statement_no_ref_dedup_1510.py` | 1 | pending |
+| `tests/test_bank_statement_no_ref_dedup_1510.py` (eliminado) | Importaciones/CTM: permitir movimientos iguales sin referencia | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | audited | Baseline 1 passed; equivalente más fuerte en `test_bank_transaction_no_reference_identity.py`; relacionados tras eliminación 9 passed; mutación que quitó la huella detectada por el contrato superviviente; commit `c9f6704f`. |
 | `tests/test_bank_statement_precision_validation.py` | 9 | pending |
 | `tests/test_bank_transaction_cancellation_state.py` | 4 | pending |
 | `tests/test_bank_transaction_empty_state.py` | 2 | pending |
@@ -2717,3 +2717,15 @@
 - Capacidad de detección: una mutación controlada que eliminó la guarda `amt < 0` hizo fallar el caso integrado porque ya no se encontró el error de dominio esperado; la mutación se restauró y `git diff --exit-code -- cacao_accounting` confirmó que no quedó cambio productivo.
 - Determinismo y calidad: el lote, cuenta, período y compañía se crean dentro de una BD exclusiva de cada app fixture; el archivo es temporal único. El test confirma estado de lote, error de dominio y ausencia de transacciones de la cuenta. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
 - Commit de prueba: `e006e891` (`test: verify negative bank import atomicity`).
+
+
+### Revisión individual: `tests/test_bank_statement_no_ref_dedup_1510.py` (eliminado)
+
+- Módulo: Importaciones/CTM, permitir cargos legítimos repetidos que no tienen referencia bancaria.
+- Dependencias: fixture común `app`, entidades/cuenta de banco en SQLite y `BankStatementAdapter.persist_document`; sin mocks ni cálculos.
+- Resultado previo: 1 passed (7.59 s). Tras retirar el duplicado, contratos relacionados (`test_bank_transaction_no_reference_identity.py`, `test_bank_statement_batch_dedup_1507.py`, `test_bank_statement_adapter_fingerprint.py`): 9 passed (11.51 s).
+- Clasificación: REMOVE el único caso. Sus dos filas tienen la misma cuenta, fecha, dirección e importe, pero solo comprueba que el conteo sea 2. El caso `test_dos_cargos_identicos_sin_referencia_se_importan` en `test_bank_transaction_no_reference_identity.py` usa el mismo contrato de dos cargos sin referencia, importe/fecha iguales y descripciones iguales; además verifica `reference_number == ""` y dos `identity_key` distintas. Ese archivo también cubre reimportación idempotente por huella/fila y que referencias sí deduplican, por lo que mantiene una protección estrictamente más amplia.
+- Cálculos: no aplica; solo compara identidad y persistencia de dos movimientos de igual importe.
+- Capacidad de detección: la mutación temporal que eliminó `import_reference` de la identidad hizo persistir solo una fila y falló la aserción `len(filas) == 2` del caso superviviente. Código productivo restaurado y `git diff --exit-code -- cacao_accounting` confirmado.
+- Determinismo y calidad: el caso eliminado usaba fixtures aisladas con xdist y el superviviente también genera IDs únicos y valida la identidad observable. No quedan assertions o fixtures que deban trasladarse. El grupo superviviente pasa; `git diff --check` se valida antes del commit. Sin cambios a producto, fixtures comunes, workflows o coverage.
+- Commit de eliminación: `c9f6704f` (`test: remove duplicate bank identity case`).
