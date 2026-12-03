@@ -449,7 +449,7 @@
 | `tests/test_approval_matrix_any_rule_1701.py` | 2 | audited |
 | `tests/test_approval_matrix_reference_validation.py` | 9 | audited |
 | `tests/test_approval_matrix_render_state.py` | 1 | audited |
-| `tests/test_approval_notes_prerequisites_1375.py` | 4 | pending |
+| `tests/test_approval_notes_prerequisites_1375.py` | 4 | audited |
 | `tests/test_approval_reject_disabled.py` | 1 | pending |
 | `tests/test_approval_reject_lock.py` | 2 | pending |
 | `tests/test_approval_request_identity.py` | 5 | pending |
@@ -1727,3 +1727,18 @@
 - Checks: test + validación de referencias, 10 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: ninguno; sin cambios productivos o workflows.
 - Commit: `86c89b36` (`test: verify approval matrix action labels`; Refs: 2002, 2004).
+
+| `tests/test_approval_notes_prerequisites_1375.py` | 4 | audited | 4→4; replace direct private validator calls with final public approval for four note doctypes; assert rollback leaves request pending, document draft, no actions and no GL. Baseline 4 passed; final + purchase cancellation 6 passed; missing-lines mutation detected; checks OK; commit `82684bdd`; #1375.
+
+### Revisión individual: `tests/test_approval_notes_prerequisites_1375.py`
+
+- Módulo: S2P/O2C; validación final de notas de crédito y débito ante aprobación.
+- Dependencias: fixture de compañía y parties, notas de venta/compra sin líneas, solicitud pendiente y usuario admin; ejecución por `ApprovalEngine.approve` en Cloud.
+- Resultado previo: 4 passed. Final: 4 passed; junto con cancelación de notas de compra, 6 passed bajo xdist.
+- Clasificación: KEEP los cuatro escenarios distintos (nota crédito/débito por flujo ventas/compras). REFACTOR llamada al validador privado hacia el punto de entrada de aprobación. La expectativa del error se limita a ausencia de líneas de detalle. Se verifica rollback de forma observable: solicitud sigue pendiente, documento `docstatus=0`, sin acciones y sin GLEntry.
+- Contrato: ninguna nota sin detalle puede aprobarse/postearse aunque llegue al paso de aprobación; el rechazo no deja efectos contables parciales.
+- Mutación: retirar temporalmente el guard de líneas hizo fallar los cuatro casos por no producir el error de requisito esperado (la publicación posterior llegó a otra validación). Restauré `document_flow/validation.py`; diff productivo vacío.
+- Checks: archivo y cancelación de notas de compra, 6 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Cálculos: no se evaluaron importes; todos los escenarios son entradas sin líneas y no generan GL.
+- Hallazgos/producto: ninguno; sin cambios productivos o workflows.
+- Commit: `82684bdd` (`test: audit note approval prerequisites`; Refs: 1375).
