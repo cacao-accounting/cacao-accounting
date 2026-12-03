@@ -524,7 +524,7 @@
 | `tests/test_bank_reconciliation_report_type_1252.py` | R2R/CTM: reporte de conciliaciones por tipo | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; reporte multiempresa relacionado 2 passed; mutación sin filtro `recon_type` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; sin cambios, sin commit. |
 | `tests/test_bank_selector_clear_sync.py` | CTM/UI: limpieza de selectores bancarios y campos derivados | 7 | 6 | 0 | 0 | 1 | 0 | 0 | 6 | audited | Baseline 7 passed; final 6 passed (9.18 s); relacionados 11 passed; mutación desconectando `onClear` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `35aafc57`. |
 | `tests/test_bank_statement_adapter_fingerprint.py` | Importaciones/CTM: huella y persistencia idempotente de extractos | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; relacionados 14 passed, 1 omitido; mutaciones de requisito de huella y discriminadores detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `75c913b0`. |
-| `tests/test_bank_statement_ambiguous_dates_1471.py` | 4 | pending |
+| `tests/test_bank_statement_ambiguous_dates_1471.py` (eliminado) | Importaciones/CTM: rechazo de fechas ambiguas de extractos | 4 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | audited | Baseline 4 passed; reemplazo/contratos relacionados 28 passed; mutación que elimina rechazo de ambigüedad detectada en #1506; duplicidad funcional; commit `2a7cdcea`. |
 | `tests/test_bank_statement_ambiguous_dates_1506.py` | 7 | pending |
 | `tests/test_bank_statement_amount_normalization.py` | 17 | pending |
 | `tests/test_bank_statement_batch_dedup_1507.py` | 2 | pending |
@@ -2608,3 +2608,15 @@
 - Capacidad de detección: eliminar la exigencia de huella/referencia hizo que el caso sin identidad dejara de lanzar el error esperado. Forzar discriminador vacío hizo fallar la identidad de dos filas idénticas y la asociación importe/fila para montos diferentes. Mutaciones restauradas y `git diff --exit-code -- cacao_accounting` pasó. Hubo una primera ejecución de mutation test sin rutas de selección, que no recogió casos y fue descartada; las evidencias citadas son de la repetición corregida que ejecutó los IDs explícitos.
 - Determinismo y calidad: cuentas con sufijo UUID, una app/base aislada por worker, secuencias independientes en cada escenario. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
 - Commit de prueba: `75c913b0` (`test: verify bank import fingerprints persist`).
+
+
+### Revisión individual: `tests/test_bank_statement_ambiguous_dates_1471.py` (eliminado)
+
+- Módulo: Importaciones/CTM, rechazo de fecha bancaria ambigua y compatibilidad con formatos inequívocos.
+- Dependencias: `app`, `entorno_contable` de seed, `BankStatementAdapter.validate_row` y `parse_import_date`; los fixtures usan una cuenta deliberadamente inexistente para separar el error de fecha del error de cuenta.
+- Resultado previo: 4 passed (8.17 s). Tras retirar los casos repetidos, pruebas relacionadas `test_bank_statement_ambiguous_dates_1506.py` y `test_import_date_normalization.py`: 28 passed (9.23 s).
+- Clasificación: REMOVE los cuatro casos parametrizados/individuales: el rechazo de fecha DD/MM-MM/DD ambigua, aceptación de DD/MM inequívoca, aceptación de MM/DD inequívoca e ISO ya se ejercitan en el contrato #1506 y la normalización común. El valor adicional `04-05-2026` no es un formato documentado del parser (contrato explícito: ISO y slash no ambiguo) y es una variante de entrada inválida cubierta por el rechazo general de cadenas inválidas. El adaptador conserva error de fecha específico y valores inequívocos mediante la suite relacionada.
+- Cálculos: no aplica.
+- Capacidad de detección: se mutó temporalmente `_parse_slash_date` para que aceptara la primera interpretación en vez de rechazar dos fechas distintas; las dos variantes del contrato #1506 fallaron al no lanzar ValueError. Fuente restaurada y `git diff --exit-code -- cacao_accounting` pasó. No se añade cobertura equivalente a la retirada.
+- Determinismo y calidad: todos los casos usan valores fijos y no escriben datos. Archivo eliminado por redundancia; sin cambios a producto, fixtures compartidas, workflows o coverage.
+- Commit de prueba: `2a7cdcea` (`test: remove duplicate bank date cases`).
