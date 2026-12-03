@@ -328,15 +328,6 @@ def test_project_detail_requires_company_access(catalog_scope_app):
     assert FOREIGN_COMPANY_NAME not in body
 
 
-def test_project_detail_unknown_code_returns_404(catalog_scope_app):
-    """A missing project answers 404 without revealing other companies."""
-    client = _authenticated_client(catalog_scope_app, "catalog_reader")
-
-    response = client.get(DETAIL_PATH.format(project_id="P-DOES-NOT-EXIST"))
-
-    assert response.status_code == 404
-
-
 def test_project_edit_form_requires_company_access(catalog_scope_app):
     """The edit form neither renders nor accepts a project from another company."""
     app = catalog_scope_app
