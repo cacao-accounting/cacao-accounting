@@ -15,7 +15,7 @@
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
 | `tests/test_3way_delivery_requirement.py` | O2C: orden, entrega y factura | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | #1813; baseline y post: 9 passed; sin cambios requeridos. |
 | `tests/test_account_movement_export_complete.py` | R2R: detalle y exportación de movimientos | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; relacionados 14 passed; black/ruff/flake8 OK; commit `0be41cae`. |
-| `tests/imports/test_bank_statement_reference_grouping.py` | S2P/CTM: importación de extracto bancario | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Consolidada en importación CSV real de `test_bank_transaction_identity_uniqueness.py`; 7 passed, 1 skipped; commit pendiente. |
+| `tests/imports/test_bank_statement_reference_grouping.py` | S2P/CTM: importación de extracto bancario | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Consolidada en importación CSV real de `test_bank_transaction_identity_uniqueness.py`; 7 passed, 1 skipped; commit `62c0ffeb`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -64,7 +64,7 @@
 - Aislamiento: el caso relacionado usa app SQLite aislada y CSV en `tmp_path`; ejecución paralela compatible.
 - Mutación: no ejecutada; el caso integrado falla si se agrupan filas con importes distintos, se pierde la referencia o se altera cualquier importe.
 - Linters: solo se eliminó el archivo; no quedan imports/helpers nuevos.
-- Commit: pendiente.
+- Commit: `62c0ffeb` (`test: consolidate bank statement grouping coverage`).
 
 ## Inventario pendiente
 
