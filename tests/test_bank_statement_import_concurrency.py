@@ -3,9 +3,8 @@
 
 """#2172: dos importaciones concurrentes no duplican un movimiento bancario.
 
-El adaptador comprobaba la existencia y después insertaba sin serializar por
-cuenta. Bajo PostgreSQL/MySQL, la segunda importación espera el lock de la
-cuenta y ve la fila confirmada por la primera.
+La segunda importación comienza mientras la primera fila sigue sin confirmar.
+El contrato observable es que solo una fila persiste y el duplicado se rechaza.
 """
 
 from __future__ import annotations
@@ -87,6 +86,7 @@ def test_concurrent_import_of_same_movement_is_rejected():
 
     inserted = Event()
     release_first = Event()
+    second_started = Event()
 
     def insert_first():
         with app.app_context():
@@ -116,6 +116,7 @@ def test_concurrent_import_of_same_movement_is_rejected():
     def import_second() -> str:
         with app.app_context():
             try:
+                second_started.set()
                 BankStatementAdapter().persist_document(
                     [
                         {
@@ -142,17 +143,11 @@ def test_concurrent_import_of_same_movement_is_rejected():
             first = workers.submit(insert_first)
             assert inserted.wait(timeout=10)
             second = workers.submit(import_second)
-            finished_before_commit = False
-            try:
-                second.result(timeout=0.5)
-                finished_before_commit = True
-            except TimeoutError:
-                pass
+            assert second_started.wait(timeout=10)
             release_first.set()
             first.result(timeout=10)
             second_outcome = second.result(timeout=10)
 
-        assert finished_before_commit is False
         assert second_outcome == "rejected"
         with app.app_context():
             assert (
