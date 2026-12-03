@@ -593,7 +593,7 @@
 | `tests/test_cash_transfer_list_currency.py` | CTM: lista de transferencias en monedas y precisión respectivas | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | 2 passed antes/después; cinco archivos relacionados: 18 passed. Se extraen celdas visibles y se verifica la fila propia, evitando búsquedas amplias sobre todo el HTML. Cálculos independientes: 100 USD × 36.5 = 3,650 NIO; USD 100.5000 se muestra 100.50, moneda destino escala 0 con 12,345. Mutación que usó moneda origen para la pierna destino detectada. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit OK; Pylint no instalado. Sin cambios productivos. Commit `430f1c8c`. |
 | `tests/test_cash_validation_cluster.py` | CTM: periodicidades de pronóstico semanal/mensual | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 10 | audited | Baseline 10 passed; final tras restaurar mutación 10 passed. 3 formatos inválidos rechazados, 2 válidos cubren el año en 53 semanas/12 meses contiguos, endpoint rechaza sin crear y acepta ambos modos. Mutación que rechazó `weekly` y `monthly` falló en ambos casos válidos. Cálculo independiente de límites FY2026. Sin cambios al archivo ni producto; Pylint no instalado. Registro en commit docs. |
 | `tests/test_catalog_inactive_creation.py` | Administración: estado activo de catálogos al crear | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | audited | Baseline 6 passed; final tras restaurar mutación 6 passed. Cada uno de Tax, TaxTemplate y PriceList se verifica con checkbox ausente y presente; el estado guardado es respectivamente False/True. Mutación de valor predeterminado en Taxes fue detectada. Sin cambios al archivo o producto; no se creó commit de prueba. |
-| `tests/test_catalog_loading_transaction.py` | 3 | pending |
+| `tests/test_catalog_loading_transaction.py` | Administración/contabilidad: transacción de alta y catálogo de cuentas | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed tras restaurar mutación. REFACTOR caso del loader: exige cuentas Caja 1101 y Bancos 1102 antes del rollback y ausencia después. Se mantienen alta CSV y reversión completa ante fallo de mapeo (39 relacionados passed). Mutación que añadió commit al loader fue detectada. Sin cambios a producto; Pylint no instalado. |
 | `tests/test_catalog_onboarding_without_entities.py` | 3 | pending |
 | `tests/test_check_template_account_scope_1342.py` | 2 | pending |
 | `tests/test_cli_redis_status.py` | 3 | pending |
@@ -3054,3 +3054,16 @@
 - Capacidad de detección: se fijó temporalmente `Tax.is_active=True` al crear. El caso sin checkbox recibió True y falló su assertion; el código productivo fue restaurado y el archivo volvió a pasar.
 - Determinismo/calidad: UUID para nombres, el fixture autouse restaura el estado de base por prueba y cleanup se limita al prefijo QA3. Archivo sin cambios ni reducción de coverage; sin modificaciones a producto o workflows. Pylint no está instalado en el entorno.
 - Commit: sin commit de pruebas, pues no se requirió modificar el archivo; registro en commit de progreso.
+
+
+### Revisión individual: `tests/test_catalog_loading_transaction.py`
+
+- Módulo: configuración inicial y contabilidad, carga de catálogo y creación atómica de compañía.
+- Dependencias/componentes: SQLite in-memory aislada por app, CSV temporal, `cargar_catalogos`, `finalize_setup`, `Accounts`, `Entity` y `Book`; el fallo de mapeo se inyecta tras comprobar cuentas ya cargadas.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_catalog_loading_transaction.py -q` — 3 passed en 11.66 s. Resultado final tras restaurar mutación: 3 passed en 10.36 s. Grupo de catálogo y setup relacionado: 39 passed en 20.01 s.
+- Clasificación: REFACTOR el caso `cargar_catalogos`: antes solo consultaba ausencia después de rollback, lo que no demostraba que el loader hubiera cargado nada. Ahora exige exactamente `(1101, Caja)` y `(1102, Bancos)` antes del rollback y que ya no haya cuentas para la entidad después. KEEP alta CSV seleccionado y rollback de Entity/Book/Accounts ante fallo posterior.
+- Contratos: `cargar_catalogos` agrega cuentas a la transacción del caller y no confirma por cuenta propia; `finalize_setup` usa el catálogo seleccionado y revierte todas las filas de la compañía si una fase posterior falla.
+- Cálculos: no aplica.
+- Capacidad de detección: commit temporal añadido al final de `cargar_catalogos` hizo que `session.in_transaction()` fuera False; el caso falló. Fuente restaurada; diff de producto vacío.
+- Determinismo/calidad: CSV reside en `tmp_path`; cada app usa SQLite aislada; fallos monkeypatch específicos y restaurados. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit pasan; Pylint no está instalado. Sin cambios a producto o workflows.
+- Commit: `PENDING`.

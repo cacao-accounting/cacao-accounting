@@ -59,8 +59,13 @@ def test_cargar_catalogos_deja_la_transaccion_al_caller(tmp_path):
         cargar_catalogos(SimpleNamespace(file=str(catalogo)), "cacao")
         session = database.session()
         assert session.in_transaction()
+        cuentas_cargadas = database.session.execute(
+            database.select(Accounts.code, Accounts.name).filter_by(entity="cacao").order_by(Accounts.code)
+        ).all()
+        assert cuentas_cargadas == [("1101", "Caja"), ("1102", "Bancos")]
+
         session.rollback()
-        assert database.session.execute(database.select(Accounts)).scalars().all() == []
+        assert database.session.execute(database.select(Accounts).filter_by(entity="cacao")).scalars().all() == []
 
         database.session.remove()
         database.engine.dispose()
