@@ -422,7 +422,7 @@
 |---|---:|---|
 | `tests/test_admin_deactivation_revokes_session.py` | 1 | audited | Ruta administrativa real; final 1 passed, relacionados 13 passed; lint OK; test commit `c2f8f5f7`.
 | `tests/test_admin_email_settings_validation.py` | 6 | audited | 6 KEEP; baseline/post 6 passed; relacionados 17 passed; Black/Ruff/Flake8 OK; no changes.
-| `tests/test_admin_label_tables_render.py` | 4 | pending |
+| `tests/test_admin_label_tables_render.py` | 4 | audited | 4 KEEP; baseline/post 4 passed; relacionados 37 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_password_revokes_credentials.py` | 1 | pending |
 | `tests/test_admin_price_forms_csrf.py` | 22 | pending |
 | `tests/test_admin_reference_validation_2324.py` | 7 | pending |
@@ -1385,3 +1385,15 @@
 - Assertions comprueban error específico, ausencia de flash de éxito y snapshot persistido intacto en fallos; el caso válido verifica flash y valores guardados. No detecté expectativa falsa ni cambios requeridos.
 - Linters: Black check, Ruff y Flake8 pasaron. No se ejecutó mutación; los checks anteriores detectarían omitir cada validación individual por la pérdida del mensaje y/o escritura de valores.
 - Commit: ninguno; sin cambios de test.
+
+
+### Revisión individual: `tests/test_admin_label_tables_render.py`
+
+- Módulo: contratos de presentación administrativa para catálogo multilibro, listas de precios y conciliaciones de compras/ventas.
+- Dependencias: render real de cuatro plantillas con objetos ORM transitorios; no persiste ni muta datos compartidos.
+- Resultado previo/posterior: 4 passed; con `test_matching_config_enum_validation.py` y `test_accounting_unit_detail_404.py`: 37 passed.
+- Clasificación: KEEP en los cuatro casos. Protegen estado localizado/acción disponible según estado, indicadores Sí/No de lista compra/venta/default, y traducción de tipos/tolerancias de compra y venta. Las verificaciones no cubren el mismo comportamiento.
+- Evaluación independiente: valores monetarios de tolerancia son escalares mostrados tal cual (5 y 7); no se calculan importes ni se especifica que sean porcentajes sobre bases monetarias. Evita inferir fórmula financiera aquí.
+- Assertion audit: celdas/filas asocian el texto a los objetos de entrada y rechazan literales técnicos (`True`/`False`, `percentage`/`absolute`). La estructura HTML se inspecciona solo para asociar el valor a la fila y columna visible del componente; no hay prueba repetida de backend. Las señales de `Desactivar` siguen el estado activo.
+- Linters: Black check, Ruff y Flake8 pasaron. No ejecuté mutación manual; aserciones de ausencia de texto crudo y estado fallarían ante sustitución deliberada de labels.
+- Commit: ninguno; no se encontró cambio que mejorara la protección del contrato.
