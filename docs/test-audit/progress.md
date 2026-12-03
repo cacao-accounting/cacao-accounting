@@ -483,7 +483,7 @@
 | `tests/test_balance_confirmation_applied_notes_1547.py` | 7 | audited | 7→7 REFACTOR: usa API pública de cutoff en vez de helper privado; agrega saldo factura 800 en fallback legacy; recálculos independientes; mutation de relación omitida detectada; relacionadas 17 passed; checks OK (`Refs: 1547`). Cobertura de débito pendiente de criterio. |
 | `tests/test_balance_confirmation_attempts.py` | 28 | audited | 28→28 REFACTOR: endpoints assert exact redirects, five-attempt rejection leaves invitation pending/unverified, long names exact 100-char prefixes, terminal concurrent responses require exactly one 200 + one 302; removed redundant direct private-claim assertion from expiry case; mutation cap 5→4 detected; related set 56 passed, 2 skipped; checks OK; `cb988251` (`Refs: 2186, 1839`). |
 | `tests/test_balance_confirmation_attempts_postgresql.py` | 2 | audited | 2→2 KEEP; separate PostgreSQL schema isolation and MySQL scoped unique rows each assert exactly 5/10 concurrent claims plus public rejection after exhaustion; local baseline 2 skipped (SQLite, external DBs unavailable); database CI config explicitly runs PostgreSQL/MySQL markers; Black/Ruff/Flake8/mypy/pydocstyle OK; no test changes. |
-| `tests/test_balance_confirmation_contact_scope.py` | 7 | pending |
+| `tests/test_balance_confirmation_contact_scope.py` | 7 | audited | 7→7 REFACTOR: fija fecha de corte; rechazos de edición/alta verifican que no cambien contacto ni vínculo y no creen huérfanos; mutation quitando filtro de compañía filtró correo Beta y fue detectada; relacionadas 14 passed; checks OK; `56ea9327` (`Refs: 1777, 1998, 2128`). |
 | `tests/test_balance_confirmation_delivery_concurrency.py` | 4 | pending |
 | `tests/test_balance_confirmation_delivery_failures.py` | 12 | pending |
 | `tests/test_balance_confirmation_document_no.py` | 2 | pending |
@@ -2125,3 +2125,14 @@
 - Aritmética/contabilidad: no hay cálculos financieros; el invariant es cardinalidad de cupos: máximo 5 grants entre 10 intentos y contador final 5.
 - Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. No hay cambios de prueba, producto, workflows ni coverage. El estado local es skip, no pass; la ejecución final debe apoyarse en el CI PostgreSQL/MySQL.
 - Sin commit de prueba por archivo sin cambios. Registro de progreso en commit pendiente.
+
+### Revisión individual: `tests/test_balance_confirmation_contact_scope.py`
+
+- Módulo: sugerencia y mantenimiento de destinatarios de confirmación con `Party` compartido entre compañías; #1777, con controles de permiso #1998 y manejo de error #2128.
+- Dependencias: Flask/SQLite in-memory por escenario, usuarios y roles autenticados, vínculos `CompanyParty`/`PartyContact` reales y servicios reales de alta/edición. No usa mocks salvo el servicio de creación sustituido en el caso que fuerza el rollback tras escritura parcial.
+- Resultado previo: 7 passed en 11.82 s. Resultado final: 7 passed en 10.45 s; junto con creación de destinatario, scope de terceros y party history: 14 passed en 13.68 s.
+- Clasificación individual: KEEP email sugerido solo para Alpha y no primary_email ni Beta; KEEP ausencia de sugerencias sin company; KEEP rol de lectura que consulta pero no crea (403 y cero confirmaciones); KEEP company Beta ajena bloqueada en GET/POST; KEEP fallo de creación que no expone detalle ni deja escritura parcial; REFACTOR contacto compartido para comprobar también que sus campos y vínculo Beta permanecen intactos tras rechazo de edición; REFACTOR alta para comprobar que el rechazo de compañía no vinculada no crea un Contact huérfano; fecha dinámica `date.today()` sustituida por cutoff fijo `2026-05-15` en los POST.
+- Capacidad de detección: quité temporalmente el filtro `PartyContact.company == company`; `test_company_autorizada_solo_sugiere_sus_contactos` falló porque el correo Beta quedó expuesto en Alpha. Restauré el producto, ejecuté el archivo completo (7 passed) y `git diff --exit-code -- cacao_accounting` confirmó que no quedó cambio productivo.
+- Datos: no hay cálculos financieros. El cutoff solo valida estabilidad de entrada y no altera resultado contable.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pruebas relacionadas y `git diff --check` pasan. Pylint no instalado; no agregué dependencia. Sin cambios a workflows, producto o coverage.
+- Commit de prueba `56ea9327` (`test: assert balance contact isolation outcomes`; `Refs: 1777, 1998, 2128`).
