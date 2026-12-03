@@ -24,6 +24,7 @@
 | `tests/test_account_group_demotion_guard.py` | R2R: jerarquía del catálogo contable | 4 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Final 3 passed; relacionados 4 passed, 6 omitidos por requerir backend externo; black/ruff/flake8 OK. Eliminado helper privado redundante y sustituido conteo de locks por comportamiento observable; commit `b5859f5f`. |
 | `tests/test_account_hierarchy_entrypoint_snapshot.py` | R2R: concurrencia de jerarquía contable | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Los 4 casos se omiten localmente con SQLite. La corrida inicial de GitHub Actions incluyó la suite `-m database` y pasó en MySQL (280 passed) y PostgreSQL (305 passed); archivo sin cambios. |
 | `tests/test_account_hierarchy_snapshot_reads.py` (eliminado) | R2R: concurrencia de jerarquía contable | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | audited | Ambos casos llamaban helpers privados; sus invariantes quedan verificadas por rutas y adapter reales en `test_account_hierarchy_entrypoint_snapshot.py`. Casos supervivientes relacionados: 4 passed, 4 omitidos localmente. Commit `d4e128ca`. |
+| `tests/test_account_type_choices_contract.py` | R2R: edición de tipo de cuenta | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | 1 pasó antes/después; relacionado con guardas de edición: 3 passed; black/ruff/flake8 OK; retirada temporal de la opción detectada por el test; commit `283ee9f8`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -171,6 +172,17 @@
 - Validación posterior: `.venv/bin/pytest -n auto tests/test_account_group_demotion_guard.py tests/test_account_hierarchy_entrypoint_snapshot.py tests/test_import_account_hierarchy_concurrency.py` — 4 passed, 4 skipped en 9.88 s. Los omitidos son los cuatro casos externos de entrypoint; el flujo import concurrente ejecutó en SQLite y pasó. No se cambió productivo ni configuración, y no hizo falta linter tras una eliminación pura.
 - Mutation testing: no ejecutado; al retirar duplicados internos no se debilitó el contrato de regresión, y la validación de rutas correspondiente se ejecuta en los tres motores del workflow.
 - Commit: `d4e128ca` (`test: remove duplicate hierarchy snapshot checks`).
+
+### Revisión individual: `tests/test_account_type_choices_contract.py`
+
+- Módulo: R2R, selector de tipo de cuenta del catálogo contable.
+- Dependencias/fixtures: `app`, cliente autenticado y fila `Accounts` con código UUID; teardown borra la cuenta creada. La ruta Flask, formulario WTForms y SQLite de pruebas son reales.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_account_type_choices_contract.py` — 1 passed en 7.26 s. Resultado posterior: mismo archivo, 1 passed en 7.39 s; junto al archivo relacionado de democión de grupos: 4 passed en 10.11 s.
+- REFACTOR `test_variance_de_liquidacion_de_compra_se_conserva_al_editar`: reemplaza el probe aislado de campo/choices por POST autenticado a edición real. Exige redirección y comprueba en persistencia que se cambió el nombre y se conserva `purchase_settlement_variance`; el mensaje/issue #1914 explica la regresión de WTForms que esta prueba ahora reproduce mejor.
+- Contrato: los tipos ya soportados por el catálogo deben seguir siendo seleccionables en edición; no se trata de la existencia de una constante interna. No hay cálculo monetario.
+- Mutation check: retiré temporalmente la opción `purchase_settlement_variance` del selector del código productivo; el test falló con HTTP 200 en vez del redirect esperado. Restauré inmediatamente la línea y confirmé `git diff --quiet -- cacao_accounting`; el test volvió a pasar.
+- Paralelismo y calidad: UUID y cleanup evitan colisiones/residuos; `pytest -n auto`, black (127), ruff y flake8 pasan.
+- Commit: `283ee9f8` (`test: audit account type edit contract`).
 
 ## Inventario pendiente
 
