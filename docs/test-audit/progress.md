@@ -520,7 +520,7 @@
 | `tests/test_bank_payment_naming_series_1808.py` | CTM: series de numeración por tipo de pago y selectores UI | 9 | 4 | 5 | 0 | 0 | 0 | 0 | 9 | audited | 9 passed antes y después; cinco tipos prueban el identificador final frente a una serie alternativa; grupo de formularios/numeración 51 passed; mutación que acepta el default legado produjo cinco fallos; checks OK; commit `369031b7`. |
 | `tests/test_bank_reconciliation_company.py` | CTM/RBAC: conciliación bancaria y alcance por compañía | 5 | 4 | 1 | 0 | 0 | 0 | 2 | 7 | audited | Baseline 5 passed; final 7 passed; relacionados 27 passed; mutaciones de filtro GET y guarda POST detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `2704b980`. |
 | `tests/test_bank_reconciliation_internal_transfer_multicurrency.py` | CTM/multimoneda: conciliación de ambas piernas USD→EUR | 3 | 1 | 2 | 0 | 0 | 0 | 0 | 3 | audited | 3 passed antes y después; relacionados 23 passed; mutaciones de moneda EUR destino y monto USD origen detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `67782b94`. |
-| `tests/test_bank_reconciliation_interperiod_reversal_1502.py` | 1 | pending |
+| `tests/test_bank_reconciliation_interperiod_reversal_1502.py` | CTM/R2R: elegibilidad de reversas en conciliación bancaria | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; relacionados 23 passed; mutación que permite candidatas anuladas detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `c1a864ec`. |
 | `tests/test_bank_reconciliation_report_type_1252.py` | 1 | pending |
 | `tests/test_bank_selector_clear_sync.py` | 7 | pending |
 | `tests/test_bank_statement_adapter_fingerprint.py` | 4 | pending |
@@ -2561,3 +2561,15 @@
 - Capacidad de detección: mutar la moneda de la pierna destino a la moneda de encabezado USD hizo que la conciliación manual EUR fallara por incompatibilidad. Cambiar la lectura de la pierna origen de `paid_amount` a `received_amount` produjo un candidato de 91.50 en vez de 100 USD y falló. Restauré `reconciliation_service.py` byte por byte; `git diff --exit-code -- cacao_accounting` pasó.
 - Aislamiento y calidad: cada escenario crea app/base aislada, usa fecha fija y valores exactos Decimal; sin archivos ni puertos compartidos. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios en producto, fixtures compartidas, workflows o coverage.
 - Commit de prueba: `67782b94` (`test: verify transfer reconciliation currency legs`).
+
+
+### Revisión individual: `tests/test_bank_reconciliation_interperiod_reversal_1502.py`
+
+- Módulo: CTM/R2R, candidatas de conciliación para contrapartidas de reversión interperíodo y anulaciones del mismo período.
+- Dependencias: fixture `entorno_contable_aislado`; período, banco, cuenta, movimiento y asientos GL reales en SQLite aislada; búsqueda pública `find_bank_reconciliation_candidates`. IDs únicos y fechas fijas; xdist usa el aislamiento existente.
+- Resultado previo: 1 passed (9.04 s). Resultado final individual: 1 passed (10.15 s); grupo relacionado con reversión GL, tipo de reporte, aislamiento de compañía y matching real: 23 passed (16.78 s).
+- Clasificación: REFACTOR el único caso: eliminó llamadas directas al helper privado de elegibilidad y ahora verifica la salida observable del buscador de candidatas. Mantiene el contraste de reversa interperíodo incluida, asiento original excluido por dirección y anulación del mismo período excluida.
+- Recalculo independiente: movimiento de retiro y reversa acreditada son ambos 100 NIO en fecha 2026-10-20; deben empatar en importe/dirección/fecha exactos. La reversa interperíodo afecta el período vigente y puede conciliarse. La reversa del mismo período también coincide en fecha, importe y dirección, pero representa la contrapartida técnica de efecto cero de la anulación y debe excluirse. El original debitado no representa el retiro. El candidato observado es 100.0000 NIO, fecha 2026-10-20, estado `exact`.
+- Capacidad de detección: al inicio, la reversa same-period estaba fuera de la tolerancia de fecha, así que una mutación que permitía todas las anulaciones sobrevivió. Se acercó el par same-period a 2026-10-19/20 dentro del mismo período contable, preservando que la candidata compite por la misma fecha/importe/dirección. Repetir la mutación hizo fallar la prueba porque incluyó la línea same-period. Mutación restaurada; `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo y calidad: sin mocks. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o política de coverage.
+- Commit de prueba: `c1a864ec` (`test: verify interperiod reversal candidates`).
