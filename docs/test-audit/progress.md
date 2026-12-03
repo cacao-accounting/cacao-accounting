@@ -3105,4 +3105,4 @@
 - Cálculos: no aplica.
 - Capacidad de detección: se desactivó temporalmente el manejo de cache type no Redis. El comando reportó “Configurado sin URL” en lugar de “No configurado” y el caso CLI falló. Código restaurado, diff productivo vacío.
 - Determinismo/calidad: no accede a Redis ni a DB reales; mocks limitados a infraestructura externa; configuración global restaurada por `monkeypatch`. Archivo sin cambios de dependencia; Black/Ruff/Flake8 pasan. Sin cambios de producto, workflow o cobertura.
-- Commit: `PENDING`.
+- Commit: `155ce109` (`test: valida estado Redis desde CLI`).
