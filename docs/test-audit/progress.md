@@ -32,6 +32,7 @@
 | `tests/test_accounting_engine_dedicated.py` | R2R: settlement, snapshots y posteo del motor | 13 | 9 | 4 | 0 | 0 | 0 | 0 | 13 | audited | Baseline 13 passed; final 13 passed; black/ruff/flake8 OK. Expectativas FX ahora declaran la tasa de origen; fingerprint independiente y GL valida cuenta/debe/haber por libro; commit `63d04edf`. |
 | `tests/test_accounting_master_form_validation.py` | R2R: formularios de unidades y proyectos | 16 | 12 | 0 | 0 | 4 | 0 | 0 | 12 | audited | Baseline 16 passed; archivo + `test_unit_project_company_immutable.py`: 14 passed; black/ruff/flake8 OK. Removidos cuatro casos parametrizados que probaban directamente un helper privado; altas/ediciones reales ya verifican errores específicos y ausencia/preservación de persistencia. Sin cálculos monetarios. |
 | `tests/test_accounting_period_closed_edit.py` | R2R: edición y reapertura de períodos | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; con contratos de cierre y año fiscal relacionados: 12 passed; sin cambios requeridos. Verifica rechazo y conservación persistida, controles observables de UI y edición tras reapertura. |
+| `tests/test_accounting_period_disabled_close.py` | R2R: habilitación y cierre mensual | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed; archivo + contratos de edición/año fiscal: 12 passed; conserva el filtro cloud con skip explícito en Desktop. Protege exclusión/rechazo/persistencia de corridas y reapertura sin alterar `enabled`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -301,11 +302,21 @@
 - Aislamiento: filas y códigos UUID por prueba; cuatro workers completaron conjunto relacionado sin estado residual. Sin cambios al archivo/producto, así que no se ejecutaron linters ni hubo commit de pruebas.
 - Commit: ninguno; no se requirieron modificaciones.
 
+### Revisión individual: `tests/test_accounting_period_disabled_close.py`
+
+- Módulo: R2R, selector, creación y reapertura de cierres mensuales.
+- Dependencias: la fixture `periodos_cierre` crea una compañía con un período habilitado y otro deshabilitado, y concede acceso explícito al usuario admin; elimina checks, corridas, períodos, año, acceso y entidad en orden. La prueba de reapertura crea aplicaciones Desktop SQLite efímeras por parámetro, persiste una corrida cerrada y dispone sesión/engine al terminar.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_period_disabled_close.py` — 5 passed en 9.72 s. Resultado conjunto posterior con los archivos relacionados de edición cerrada y año fiscal: 12 passed en 13.55 s.
+- KEEP (5): el asistente cloud lista el período habilitado y omite el deshabilitado (skip explícito cuando Desktop no admite compañía extra); el POST de cierre del deshabilitado comunica rechazo y no genera `PeriodCloseRun`; control positivo crea una corrida abierta para el habilitado; reapertura parametrizada para enabled=False/True cambia el cierre a abierto y conserva tanto el booleano como el estado coherente.
+- Contrato de reapertura: se invoca el servicio público `reopen_accounting_period`, cubriendo su resultado persistido y no una función privada. No se simulan transacciones ni se depende de la hora de cierre: el timestamp se escribe pero no forma parte del resultado esperado.
+- Cálculos: no hay cálculos contables o financieros. No se identificaron expectativas aritméticas.
+- Aislamiento/xdist: UUID por compañía y corrida; app SQLite efímera por caso de servicio; cuatro workers pasan. Sin cambios de archivo o producto; no se requieren linters ni commit de pruebas.
+- Commit: ninguno; no se requirieron modificaciones.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_accounting_period_disabled_close.py` | 5 | pending |
 | `tests/test_accounting_period_fiscal_year_contract.py` | 4 | pending |
 | `tests/test_accounting_period_overlap.py` | 7 | pending |
 | `tests/test_accounting_unit_detail_404.py` | 2 | pending |
