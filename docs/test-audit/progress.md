@@ -28,6 +28,7 @@
 | `tests/test_accounting_action_permission.py` | RBAC: permiso de alta de monedas | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | 3 passed antes/después; black/ruff/flake8 OK; mutación que quitó `crear` detectada; sin cambios al archivo. |
 | `tests/test_accounting_catalog_company_scope.py` | RBAC: aislamiento de catálogos por compañía | 16 | 14 | 1 | 0 | 1 | 0 | 0 | 15 | audited | Baseline 16 passed; final 26 passed junto con la suite compartida de 404; black/ruff/flake8 OK. Eliminada prueba de 404 duplicada y assertion equivalente; commit `001906fc`. |
 | `tests/test_accounting_catalog_missing_404.py` | API/UI: 404 de catálogos inexistentes | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 11 | audited | 11 passed en selección y validación conjunta; parametriza 8 GET de detalle/edición y 3 POST de borrado; black/ruff/flake8 OK; sin cambios. |
+| `tests/test_accounting_company_guard.py` | RBAC: aislamiento de cierres, recurrentes y revaluación | 7 | 5 | 1 | 0 | 1 | 0 | 0 | 6 | audited | Baseline 7 passed; final 6 passed; black/ruff/flake8 OK; mutación que exigía `autorizar` detectada; commit `143f5386`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -239,12 +240,27 @@
 - Mutation check: no ejecutado; los assertions verifican directamente el status observable y no hubo cambios al código del endpoint.
 - Linters: black (127), ruff, flake8 y diff-check pasan. No se modificaron pruebas/productivo y no hay commit de código.
 
+### Revisión individual: `tests/test_accounting_company_guard.py`
+
+- Módulo: RBAC/R2R, aislamiento de cierres, plantillas recurrentes y revaluaciones cambiarias por compañía.
+- Dependencias: aplicaciones SQLite `:memory:`, usuarios y roles con grants de compañía, recursos Alpha/Beta y endpoints Flask; los escenarios autorizados y no autorizados separan grants de compañía de permisos de acción.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_company_guard.py` — 7 passed en 12.96 s (5 warnings de longitud de clave JWT configurada en test). Resultado posterior: 6 passed en 11.60 s con las mismas 5 advertencias.
+- REMOVE `test_el_guard_de_compania_vive_en_el_blueprint_registrado`: inspeccionaba `app.blueprints[..].before_request_funcs`, un detalle de registro; los casos HTTP validan el efecto observable del guard.
+- KEEP `test_recursos_contables_de_otra_compania_no_se_exponen` (3 escenarios): detalle GET de cierre, plantilla recurrente y revaluación extranjeros responden 403 sin exponer `Beta SA`.
+- KEEP `test_post_de_cierre_de_otra_compania_no_escribe_checks`: el actor con permiso de acceso/consulta y grant Alpha no puede aplicar recurrentes al cierre Beta; confirma 403, run abierto y ausencia de `PeriodCloseCheck`.
+- KEEP `test_revalorizacion_de_compania_autorizada_sigue_disponible`: un recurso de Alpha se consulta con grant Alpha y responde correctamente.
+- REFACTOR `test_post_de_accion_propia_se_ejecuta_sin_permiso_autorizar`: eliminó `test_request_context` y la llamada manual al hook. Ahora ejecuta POST real de capitalización con rol explícito `access/view/edit=True`, `approve=False`, grant Alpha y libro principal; verifica redirect, `run_status=in_progress` y un check de capitalización `passed`.
+- Contrato/cálculos: sin cálculos financieros. Para la operación cross-company, el cierre no cambia y no queda evidencia parcial; para la acción autorizada se completa el flujo sin exigir aprobación no relacionada.
+- Mutation check: cambié temporalmente la acción del guard del cierre de `consultar` a `autorizar`. El POST permitido por `editar` devolvió 403 y el test falló; restauré el código productivo y confirmé la suite de 6 casos pasando.
+- Aislamiento/xdist: bases efímeras por test; el POST integra libro, período, run y check; el test dispone sesión/engine en `finally`. No comparte estado.
+- Linters: black (127), ruff, flake8 y diff-check pasan. Sin cambios productivos ni de workflow.
+- Commit: `143f5386` (`test: audit accounting company guard contracts`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
 | `tests/test_account_type_choices_contract.py` | 1 | pending |
-| `tests/test_accounting_company_guard.py` | 7 | pending |
 | `tests/test_accounting_engine_dedicated.py` | 13 | pending |
 | `tests/test_accounting_master_form_validation.py` | 16 | pending |
 | `tests/test_accounting_period_closed_edit.py` | 3 | pending |
