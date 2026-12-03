@@ -523,7 +523,7 @@
 | `tests/test_bank_reconciliation_interperiod_reversal_1502.py` | CTM/R2R: elegibilidad de reversas en conciliación bancaria | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; relacionados 23 passed; mutación que permite candidatas anuladas detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `c1a864ec`. |
 | `tests/test_bank_reconciliation_report_type_1252.py` | R2R/CTM: reporte de conciliaciones por tipo | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; reporte multiempresa relacionado 2 passed; mutación sin filtro `recon_type` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; sin cambios, sin commit. |
 | `tests/test_bank_selector_clear_sync.py` | CTM/UI: limpieza de selectores bancarios y campos derivados | 7 | 6 | 0 | 0 | 1 | 0 | 0 | 6 | audited | Baseline 7 passed; final 6 passed (9.18 s); relacionados 11 passed; mutación desconectando `onClear` detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `35aafc57`. |
-| `tests/test_bank_statement_adapter_fingerprint.py` | 4 | pending |
+| `tests/test_bank_statement_adapter_fingerprint.py` | Importaciones/CTM: huella y persistencia idempotente de extractos | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; relacionados 14 passed, 1 omitido; mutaciones de requisito de huella y discriminadores detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `75c913b0`. |
 | `tests/test_bank_statement_ambiguous_dates_1471.py` | 4 | pending |
 | `tests/test_bank_statement_ambiguous_dates_1506.py` | 7 | pending |
 | `tests/test_bank_statement_amount_normalization.py` | 17 | pending |
@@ -2596,3 +2596,15 @@
 - Capacidad de detección: hacer que la macro emitiera siempre `onClear: null` causó fallas en gasto, vale y transferencia. Mutación restaurada y `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo y calidad: handlers estáticos y fechas/datos seed; no comparten estado mutable entre pruebas. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Riesgo residual: el servidor de pruebas valida el markup/callback renderizado, pero no ejecuta eventos en un navegador real. Sin cambios a producto, fixtures compartidas, workflows o coverage.
 - Commit de prueba: `35aafc57` (`test: simplify bank selector clear contracts`).
+
+
+### Revisión individual: `tests/test_bank_statement_adapter_fingerprint.py`
+
+- Módulo: Importaciones/CTM, identidad estable por archivo/fila para extractos sin referencia, y persistencia repetible.
+- Dependencias: `entorno_contable_aislado`, cuenta/compañía/moneda reales con identificador UUID; `BankStatementAdapter.build_document` y `persist_document`, lecturas de `BankTransaction` persistido. Fecha 2026-05-15 fija; sin mocks.
+- Resultado previo: 4 passed (9.07 s). Resultado final individual: 4 passed (9.26 s). Relacionados con deduplicación por referencia, identidad cross-batch y duplicados sin referencia: 14 passed, 1 omitido (12.00 s).
+- Clasificación: REFACTOR los cuatro casos conservados para verificar efectos y evidencia persistida: se quitó la assertion sin valor de “tabla vacía” que seguía a `build_document` antes de cualquier persistencia; el caso con referencia ahora persiste y verifica referencia/importe y ausencia de identidad por huella; el reimport repetido verifica dos identidades de fila y dos retiros de 25.0000; movimientos de 25/30 con mismo día verifican el mapa persistido de discriminator a importe. No se alteraron expectativas funcionales.
+- Recalculo independiente: dos retiros idénticos de 25 en el mismo extracto representan dos movimientos legítimos, total del conjunto 50; la reimportación del mismo archivo no debe duplicarlos. Filas de 25 y 30 permanecen separadas con total 55. El caso de referencia única conserva un retiro de 25. No se espera conversión monetaria ni redondeo; importes exactos de moneda configurada con escala 2, persistidos como 25.0000/30.0000 en `Numeric(20,4)`.
+- Capacidad de detección: eliminar la exigencia de huella/referencia hizo que el caso sin identidad dejara de lanzar el error esperado. Forzar discriminador vacío hizo fallar la identidad de dos filas idénticas y la asociación importe/fila para montos diferentes. Mutaciones restauradas y `git diff --exit-code -- cacao_accounting` pasó. Hubo una primera ejecución de mutation test sin rutas de selección, que no recogió casos y fue descartada; las evidencias citadas son de la repetición corregida que ejecutó los IDs explícitos.
+- Determinismo y calidad: cuentas con sufijo UUID, una app/base aislada por worker, secuencias independientes en cada escenario. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios a producto, fixtures compartidas, workflows o coverage.
+- Commit de prueba: `75c913b0` (`test: verify bank import fingerprints persist`).
