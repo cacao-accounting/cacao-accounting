@@ -466,7 +466,7 @@
 | `tests/test_arap_ledger_contract.py` | 2 | audited | 2→1; elimina prueba estructural de aliases privados; mantiene persistencia/recarga de importe firmado y moneda; checks OK; commit `bbd3609b` (`Refs: 1684`). |
 | `tests/test_arap_open_item_identity.py` | 13 | audited | 13→12; conserva identidad elegida, fallback ledger por línea y rechazos sin mutar hermanos; elimina helper test redundante; mutation de filtro detectada; checks OK; commit `d36283d4` (`Refs: 1147`). |
 | `tests/test_arap_open_items_document_no.py` | 3 | audited | 3→5: REPLACE helper privado por borrador real de diario (acepta ID/número y rechaza inexistente sin fila); conserva DTO y número nulo; mutación detectada; checks OK; commit `64ed911f` (`Refs: 1146`). |
-| `tests/test_arap_reconciliation_enabled_validation.py` | 6 | pending |
+| `tests/test_arap_reconciliation_enabled_validation.py` | 6 | audited | 6→6 REFACTOR a app por test: rechazos no persisten política parcial y `false` se verifica en respuesta y DB; mutation de coerción detectada; checks OK; commit `481edbdf` (`Refs: 2070`). |
 | `tests/test_arap_synthetic_opening_books.py` | 14 | pending |
 | `tests/test_article_account_company_filter.py` | 2 | pending |
 | `tests/test_attachment_service.py` | 34 | pending |
@@ -1945,3 +1945,13 @@
 - Cálculo independiente: ledger de apertura en NIO por 100 conserva saldo 100 al reconstruirse; no hay conversión ni impuesto. El diario exitoso debita caja 100 NIO y acredita cuentas por cobrar 100 NIO: débitos=créditos; la referencia apunta al documento de apertura abierto. La referencia ausente no crea el comprobante.
 - Mutation testing: sustituir en la reconstrucción `document_no=row.document_no` por `None` hizo fallar la expectativa del DTO y el borrador por número visible; el caso por ID continuó pasando. Restauré inmediatamente el código y confirmé diff productivo vacío.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto/workflow/cobertura. Commit `64ed911f` (`test: verify ARAP document reference flow`; `Refs: 1146`).
+
+### Revisión individual: `tests/test_arap_reconciliation_enabled_validation.py`
+
+- Módulo: contrato API para configuración de política de conciliación AR/AP↔GL.
+- Dependencias: endpoint Flask real, autenticación admin, SQLite y consulta de la política; ahora cada caso usa `entorno_contable_aislado`, sin contaminar el estado por worker.
+- Resultado previo: 6 passed en 8.02 s. Resultado final: 6 passed en 11.15 s; archivo junto con conciliación de filas huérfanas: 9 passed en 11.14 s. La primera iteración con la nueva fixture falló por leer `admin_user.id` de un objeto detached; se corrigió consultando el ID dentro de app context. No fue fallo de producto.
+- Clasificación: REFACTOR cinco valores inválidos (`"false"`, `"true"`, `1`, `0`, `None`) para comprobar 400, mensaje de dominio y ausencia de política desde sesión nueva; el valor JSON `false` se conserva y se comprueba tanto en respuesta como persistido en la fila. Los seis escenarios funcionales permanecen.
+- Validación de efectos: la política inválida aparece temporalmente en la sesión de test antes de cerrar la unidad de trabajo, pero desaparece al eliminar la sesión y consultar de nuevo; no hay evidencia de escritura comprometida, por lo que no se modificó el producto. Cada caso corre en app propia y evita persistencia compartida.
+- Mutation testing: sustituir `isinstance(enabled, bool)` por igualdad con `(True, False)` permitió que JSON `1` pasara con HTTP 200; el caso parametrizado lo detectó (esperaba 400). Código productivo restaurado; diff productivo vacío.
+- Sin cálculos monetarios. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto, workflow o coverage. Commit `481edbdf` (`test: isolate ARAP policy validation`; `Refs: 2070`).
