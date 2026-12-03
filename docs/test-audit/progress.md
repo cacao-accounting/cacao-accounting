@@ -37,6 +37,7 @@
 | `tests/test_accounting_period_overlap.py` | R2R: rangos de períodos contables | 7 | 5 | 2 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed; final 7 passed; con año fiscal/edición relacionada 14 passed; black/ruff/flake8 OK. Formularios completos y mensaje específico en los rechazos por rango invertido; commit `55765456`. |
 | `tests/test_accounting_unit_detail_404.py` | R2R: detalle de unidad de negocio | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con el contrato común de catálogos 13 passed; black/ruff/flake8 OK. Conserva el 404 de identificador inválido y detalle positivo; elimina assertions de body redundantes; commit `448df7c4`. |
 | `tests/test_accounting_write_actions_required.py` | RBAC: permisos de escritura en rutas contables | 46 | 23 | 23 | 0 | 0 | 0 | 0 | 46 | audited | Baseline 46 passed; final con permisos de acción 49 passed; black/ruff/flake8 OK. Mantiene 23 denegaciones y exige que las respuestas autorizadas no sean 5xx; commit `19ca785c`. |
+| `tests/test_admin_badge_keyword_contract.py` | Admin: badge de permisos en configuración | 3 | 2 | 0 | 0 | 1 | 0 | 0 | 2 | audited | Baseline 3 passed; final 2 passed; black/ruff/flake8 OK. Retirada inspección de texto fuente; el render de Cloud y Desktop falla ante keyword incompatible; mutación detectada; commit `fe8f2b72`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -362,11 +363,22 @@
 - Aislamiento/calidad: app y SQLite efímeras por caso, UUID por usuario/rol; xdist con cuatro workers pasó. Black (127), ruff, flake8 y diff-check pasan. Sin cambios productivos.
 - Commit: `19ca785c` (`test: reject 500s in permission route checks`).
 
+### Revisión individual: `tests/test_admin_badge_keyword_contract.py`
+
+- Módulo: administración, render del índice de Configuración y badge de permisos.
+- Dependencias: Cloud usa el app SQLite por worker y el usuario admin autenticado; fixture habilita módulo admin y restaura su valor anterior. Desktop usa app SQLite efímera, UUID para compañía/usuario y módulos requeridos; cleanup dispone sesión y engine.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_admin_badge_keyword_contract.py` — 3 passed en 8.60 s. Resultado final tras refactor/formato: 2 passed en 9.36 s.
+- REMOVE (1): `test_plantilla_admin_usa_required` leía el archivo de plantilla y buscaba cadenas; el render HTTP real en ambas modalidades ya protege el keyword mediante respuesta 200 y badge visible.
+- KEEP (2): `/settings` en Cloud y Desktop completa el render y contiene el badge con estado `ok`. Son contratos de pantalla ejecutados por Jinja, no verificaciones estáticas del texto de implementación.
+- Mutation check: cambié temporalmente el keyword `required` a `required_permission` en la plantilla. El test Cloud falló en el render por `TypeError: module_badge() got an unexpected keyword argument 'required_permission'`; restauré el template enseguida y `git diff --quiet -- cacao_accounting` confirmó ausencia de cambios productivos. Después las dos pruebas pasaron con cuatro workers.
+- Datos/cálculos: no aplica. El resultado esperado es render HTTP exitoso en Cloud/Desktop y badge funcional.
+- Calidad: black (127), ruff, flake8 y diff-check pasan. La suite fue reformateada según black; sin dependencias entre estados globales ni cambios productivos.
+- Commit: `fe8f2b72` (`test: drop static badge keyword check`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_admin_badge_keyword_contract.py` | 3 | pending |
 | `tests/test_admin_checkbox_state.py` | 4 | pending |
 | `tests/test_admin_company_access_recovery_2321.py` | 7 | pending |
 | `tests/test_admin_csrf_forms.py` | 6 | pending |
