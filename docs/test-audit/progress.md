@@ -424,7 +424,7 @@
 | `tests/test_admin_email_settings_validation.py` | 6 | audited | 6 KEEP; baseline/post 6 passed; relacionados 17 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_label_tables_render.py` | 4 | audited | 4 KEEP; baseline/post 4 passed; relacionados 37 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_password_revokes_credentials.py` | 1 | audited | 1 REFACTOR; baseline/post 1 passed; related revocation/API tests 10 passed; Black/Ruff/Flake8 OK; test commit `38803442`.
-| `tests/test_admin_price_forms_csrf.py` | 22 | pending |
+| `tests/test_admin_price_forms_csrf.py` | 22 | audited | 22 KEEP; baseline/post 22 passed; relacionados 70 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_reference_validation_2324.py` | 7 | pending |
 | `tests/test_admin_role_form_i18n.py` | 4 | pending |
 | `tests/test_admin_role_list_active_only.py` | 3 | pending |
@@ -1409,3 +1409,15 @@
 - Resultado independiente: la autenticación llama a la lógica de negocio con pares usuario/clave esperados; no se comparan hashes ni se usan detalles criptográficos como expectativa.
 - Linters: Black, Ruff y Flake8 pasaron.
 - Commit: `38803442` (`test: verify admin password credential revocation`; Refs: 1355). No se modificó código productivo.
+
+
+### Revisión individual: `tests/test_admin_price_forms_csrf.py`
+
+- Módulo: administración de listas de precios y tarifas; CSRF, validación y edición concurrente.
+- Dependencias: fixture crea artículo/lista/tarifa SQLite únicos por prueba, habilita CSRF real, guarda/restaura módulo admin y elimina filas; cliente admin con sesión Flask. La prueba de fallo de setup fuerza error al construir cliente para asegurar que el teardown del fixture revierte configuración y filas.
+- Resultado previo/posterior: 22 passed. Selección relacionada (CSRF de admin, tarifas, duplicados, límites, precedencia UOM y catálogos de precio): 70 passed.
+- Clasificación individual: KEEP para el teardown tras fallo de setup; token propio y rechazo sin token en alta de listas; tokens de formularios de alta/edición de tarifa; seis errores de alta (precio y cantidad no numéricos/no finitos, fechas inválidas) sin alta parcial; dos errores de edición sin mutación; criterios omitidos preservados; campos ocultos obsoletos ignorados; conflicto de versión de precio no sobrescribe cambio previo; alta completa conserva cantidad/vigencias; seis entradas inválidas de versión fallan cerrado sin mutar.
+- Cálculos independientes: precios 10.00, 12.50, 18.75, 20.00 y 30.00 se verifican como valores Decimal exactos; `min_qty` 0/2/5/7 y fechas se comprueban como datos de contrato, sin convertirlos en cálculos de inventario o valoración. No se atribuye fórmula de costo/precio.
+- Assertions: los rechazos verifican error específico y persistencia inalterada; actualizaciones verifican precio y criterios guardados; la segunda edición con `expected_price=10` no reemplaza `18.75`. La comprobación de fixture protege aislamiento de la infraestructura, no se presenta como contrato del producto. La prueba de versión acepta dos mensajes de rechazo para valores ausentes/no finitos, pero en todos los casos verifica respuesta fallida y snapshot idéntico.
+- Linters: Black check, Ruff y Flake8 pasaron. No ejecuté mutación; las rutas feliz y fallidas comprueban token/valores persistidos y las mutaciones críticas (omitir guard CSRF, aceptar valor inválido o saltar control de versión) contradicen assertions explícitas.
+- Commit: ninguno; no se encontraron cambios justificables a las pruebas.
