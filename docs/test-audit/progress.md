@@ -427,7 +427,7 @@
 | `tests/test_admin_price_forms_csrf.py` | 22 | audited | 22 KEEP; baseline/post 22 passed; relacionados 70 passed; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_reference_validation_2324.py` | 7 | audited | 7 KEEP; baseline/post 7 passed; relacionados 61 passed, 1 skipped; Black/Ruff/Flake8 OK; no changes.
 | `tests/test_admin_role_form_i18n.py` | 4 | audited | 4 KEEP; baseline/post 4 passed; relacionados 16 passed; Black/Ruff/Flake8 OK; no changes.
-| `tests/test_admin_role_list_active_only.py` | 3 | pending |
+| `tests/test_admin_role_list_active_only.py` | 3 | audited | 1 KEEP, 1 REFACTOR, 1 MERGE; final 2; baseline 3 passed, final 2 passed; relacionados 12 passed; lint OK; commit `4ea4e3fb`.
 | `tests/test_admin_role_permission_concurrency.py` | 1 | pending |
 | `tests/test_admin_tax_enums_translation.py` | 4 | pending |
 | `tests/test_admin_tax_rule_form.py` | 42 | pending |
@@ -1445,3 +1445,15 @@
 - Cálculos: no aplica.
 - Linters: Black check, Ruff y Flake8 pasaron; sin cambios productivos. No ejecuté mutación; fallar traducciones o permitir duplicados contradice directamente las verificaciones.
 - Commit: ninguno; sin cambios necesarios.
+
+
+### Revisión individual: `tests/test_admin_role_list_active_only.py`
+
+- Módulo: RBAC/admin, roles asignables activos y revocados.
+- Dependencias: usuario único, un rol activo, uno revocado, módulo admin temporal y cliente admin; fixture elimina asignaciones, usuario y roles aun después de cada caso.
+- Resultado previo: 3 passed. Resultado posterior: 2 passed; con formularios i18n, integridad y concurrencia de roles: 12 passed.
+- Clasificación: KEEP para que la tabla de usuarios muestre solamente el rol activo; REFACTOR del formulario para localizar ambos checkboxes y comprobar activo marcado y revocado disponible/desmarcado; MERGE del antiguo caso separado de disponibilidad revocada hacia esa misma prueba de formulario.
+- Justificación: los dos casos del formulario comprobaban conjuntamente el estado de una asignación revocada en una misma respuesta y contrato. La assertion anterior solo requería cualquier opción sin marcar y no demostraba que fuera precisamente la opción revocada. La nueva prueba identifica ambos IDs y verifica el estado exacto.
+- Cálculos: no aplica. No se depende del orden de ejecución ni de filas residuales.
+- Linters: Black, Ruff y Flake8 pasaron. No ejecuté mutación; invertir disponibilidad o selección de los roles hace fallar sus assertions de checkbox.
+- Commit: `4ea4e3fb` (`test: consolidate revoked role form contract`; Refs: 2064). Sin cambios de producto.
