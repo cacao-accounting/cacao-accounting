@@ -433,7 +433,7 @@
 | `tests/test_admin_tax_rule_form.py` | 40 | audited | 42→40; defecto real de cuenta fiscal multiempresa corregido. `test: audit fiscal rule posting contracts` `f22c6e51`; fix de producto `f5e49e4e`. Suite completa posterior: 5,658 passed, 61 skipped. Linters y 116 pruebas fiscales relacionadas pasan; ver `production-code-changes.md`.
 | `tests/test_admin_tax_type_validation.py` | 9 | audited | 10→9; baseline 10 passed, final 9 passed, relacionados 21 passed. `test: audit tax type validation contracts` `ed7693ef`; Black/Ruff/Flake8/pydocstyle/mypy OK; comentarios en #1685 y #2387.
 | `tests/test_admin_user_errors_i18n.py` | 8 | audited | 8→8; baseline/final 8 passed, relacionados 31 passed. `test: strengthen user error locale contract` `6b17c438`; Black/Ruff/Flake8 OK; nota en #1740.
-| `tests/test_admin_user_roles_integrity.py` | 5 | pending |
+| `tests/test_admin_user_roles_integrity.py` | 5 | audited | 5→5; baseline/final 5 passed, relacionados 12 passed; reforzada supervivencia del vínculo tras duplicado rechazado. Commit `b5ca458e`; checks completos OK; comentarios #1682/#2006.
 | `tests/test_advance_allocation_direction.py` | 8 | pending |
 | `tests/test_advance_settlement_currency_1569.py` | 2 | pending |
 | `tests/test_analytics_reversal_scope.py` | 3 | pending |
@@ -1519,3 +1519,15 @@
 - Riesgo residual: las seis traducciones distintas de contraseña se verifican en catálogo y uso con gettext; este archivo no envía los POST específicos de portal/duplicados/retiro de roles en locale inglés. Las rutas y sus contratos funcionales están cubiertos en archivos relacionados; el gap de integración en inglés ya estaba documentado en #1740 y no se consideró bloqueante para esta auditoría.
 - Linters: Black (127), Ruff, Flake8 y `git diff --check` pasaron. Sin cambios de producto o workflows.
 - Commit: `6b17c438` (`test: strengthen user error locale contract`; Refs: 1740). Comentario de auditoría añadido al issue sin cambiar estado ni etiquetas.
+
+
+### Revisión individual: `tests/test_admin_user_roles_integrity.py`
+
+- Módulo: RBAC; unicidad, persistencia de asignaciones revocadas, reactivación, reemplazo HTTP y concurrencia.
+- Dependencias: fixture crea app Cloud con archivo SQLite único en `tmp_path`; crea administrador, objetivo y tres roles reales; el cliente de Flask autentica al admin; cada worker/thread usa sesión propia y el engine se dispone al cerrar fixture.
+- Resultado previo: 5 passed. Final: 5 passed; selección relacionada de lista, concurrencia de permisos y formulario de roles: 12 passed con xdist.
+- Clasificación: KEEP los cinco contratos. REFACTOR de la prueba de unicidad para confirmar primero la asignación activa, luego rechazar el duplicado inactivo y comprobar tras rollback que permanece exactamente una fila activa. Las pruebas de reemplazo cubren revocar manteniendo la fila, reactivar en sitio, transiciones por endpoint y carrera con estado final correspondiente a una solicitud completa.
+- Assertions/cálculos: las dos matrices rivales no tienen ganador preseleccionado; el estado final debe ser exactamente una de las dos matrices, sin unión parcial, y las filas del par de vínculos persisten. No hay cálculos monetarios.
+- Paralelismo: carrera interna con `Barrier` y dos threads sobre SQLite de archivo con timeout, cleanup de sesión por thread; xdist externo n=4 pasó.
+- Linters: Black/Ruff/Flake8 del test; Flake8, Ruff, pydocstyle, mypy y Black completos del producto pasaron; `git diff --check` OK. Sin cambio productivo ni workflow.
+- Commit: `b5ca458e` (`test: assert role duplicate rollback integrity`; Refs: 1682, 2006). Comentarios agregados en ambos issues, sin cambio de estado o etiquetas.
