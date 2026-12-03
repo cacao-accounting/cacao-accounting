@@ -479,7 +479,7 @@
 | `tests/test_auth_email_validation_dependency.py` | 12 | audited | 12→12 REFACTOR; conserva invalid/valid/opcional en 3 formularios + requerido/invalid recuperación; endpoint ahora exige formulario 200 y error visible; mutation Email detectada; relacionadas 15 passed; checks OK; `2546e6ce` (`Refs: 1948`). |
 | `tests/test_auth_secret_storage.py` | 5 | audited | 5→5 REFACTOR: elimina checks de prefijo/longitud del digest; conserva ausencia del secreto raw, validación one-use y no-log; fallo de clave inestable ahora comprueba no persistencia; mutation raw reset detectada; relacionadas 10 pass/1 skip; checks OK; `2d7ce817` (`Refs: 1695`). |
 | `tests/test_balance_confirmation_add_email_controls_1111.py` | 1 | audited | 1→1 REPLACE: sustituye inspección `toLowerCase()` por POST real de destinatario, captura llamada delegada al servicio real y comprueba normalización + snapshot persistido; mutation de normalización detectada; relacionadas 13 passed; checks OK; `751b069d` (`Refs: 1111`). |
-| `tests/test_balance_confirmation_append_only.py` | 16 | pending |
+| `tests/test_balance_confirmation_append_only.py` | 16 | audited | 16→16 KEEP; DB y servicio protegen snapshot/respuesta en ORM/Core/raw y modos desktop/cloud; mutation de rewrite de snapshot detectada; relacionadas 56 passed; checks OK, sin cambios (`Refs: 759`). |
 | `tests/test_balance_confirmation_applied_notes_1547.py` | 7 | pending |
 | `tests/test_balance_confirmation_attempts.py` | 28 | pending |
 | `tests/test_balance_confirmation_attempts_postgresql.py` | 2 | pending |
@@ -2082,3 +2082,13 @@
 - Contrato y límite residual: queda protegido el envío del email manual a través del POST y su persistencia normalizada. Este test Python no simula pulsar Enter o Agregar en el navegador; la vieja assertion de markup tampoco lo hacía. No se introduce dependencia browser/Node en la suite Python. No hay cálculo contable.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, suites relacionadas y `git diff --check` pasan. Pylint no disponible en el entorno; no se añadió dependencia. Sin cambio productivo/workflow/cobertura.
 - Commit de prueba `751b069d` (`test: verify balance confirmation recipients`; `Refs: 1111`).
+
+### Revisión individual: `tests/test_balance_confirmation_append_only.py`
+
+- Módulo: evidencia append-only de confirmación de saldo: snapshot emitido, primera respuesta externa y transiciones terminales autorizadas. Refs: #759.
+- Dependencias: SQLite in-memory por aplicación, filas de invitación/token con hash, snapshots fijos; cada fixture parametriza modo Desktop/Cloud. En Cloud se comprueba respuesta por rutas públicas; en Desktop el flujo usa el scope autorizado balance_confirmation_response_transition. Los ataques se prueban por ORM, SQLAlchemy Core y SQL textual para cubrir límites distintos.
+- Resultado previo: 16 passed en 10.59 s. Resultado posterior: 16 en este archivo; junto con test_balance_confirmation_attempts.py y test_balance_confirmation_delivery_failures.py, 56 passed en 22.91 s (8 warnings ya presentes de claves JWT de test por debajo del tamaño recomendado).
+- Clasificación: KEEP las seis combinaciones de edición/eliminación del snapshot y las seis de reescritura de respuesta (3 canales × 2 modos); KEEP los dos casos de estado terminal sin evidencia de respuesta completa y los dos updates Core sin scope autorizado. Las variantes mantienen diferencias de ruta de escritura y modo; no son duplicadas.
+- Contratos y datos: después de una respuesta válida, snapshot y campos de respuesta conservan sus valores exactos; la fila continúa presente. Una actualización no puede fijar confirmed sin response_type/responded_at ni escribir la primera respuesta por Core fuera de scope. No hay importes de negocio que recalcular: el snapshot de fixture está vacío de movimientos y el total NIO es 0, usado solo para estado.
+- Capacidad de detección: mutation temporal en el guard ORM que dejó reescribir snapshot_json hizo fallar el caso desktop/ORM con DID NOT RAISE. Producto restaurado y diff productivo vacío.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, suites relacionadas y git diff --check pasan. Pylint no está disponible; no se instaló dependencia. No se modificaron pruebas, producto, workflows ni cobertura; por ello no hay commit de prueba.
