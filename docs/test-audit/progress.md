@@ -632,7 +632,7 @@
 | `tests/test_database_canonical_surface.py` | Esquema: superficie canónica sin columnas ni aliases retirados | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed bajo xdist; grupo funcional AR/AP + reversión + controles internos 23 passed. KEEP: los issues cerrados #1683/#1684 documentan expresamente que no deben volver columnas de estado muerto ni aliases de compatibilidad/synonyms pre-Alpha. Aunque estructural, protege una decisión arquitectónica aprobada y evita reintroducir superficie sin consumidores. Sin cambios de test/producto. Linters globales revelan fallos preexistentes en otros archivos aún pendientes: Black 4 archivos y Ruff 2 archivos/7 diagnósticos; Flake8/mypy/pydocstyle pasan; Pylint no instalado. Sin commit de código. |
 | `tests/test_database_engine_smoke.py` | Persistencia: motor SQLAlchemy configurado | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; posterior 1 passed. REFACTOR código aleatorio de moneda a 64 bits y lectura tras `database.session.remove()`, verificando visibilidad desde sesión nueva. Mutación sustituye commit por flush; al cerrar sesión, la fila no persiste y la prueba falla. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Localmente configurado SQLite; matriz CI controla MySQL/PostgreSQL por separado. Commit `0540a2c7`. |
 | `tests/test_database_uri_logging.py` | Configuración/seguridad: diagnóstico de motor no expone URI | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final: 2 passed bajo xdist; configuración local SQLite. KEEP test unitario con URI sintética y prueba database que ejecuta versión real del motor configurado. No se registran usuario, contraseña, SSL ni token; ambas conservan dialecto/versión. Mutación que registró URI falló por revelar secretos. Sin cambios de tests/producto. |
-| `tests/test_database_url_parts.py` | 3 | pending |
+| `tests/test_database_url_parts.py` | Configuración/deploy: composición segura de URL PostgreSQL | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final tras refactor y restaurar mutación: 3 passed. KEEP contrato de caracteres reservados codificados y parseables. REFACTOR comprobación Compose para inspeccionar YAML parseado, no cadenas en source. REPLACE prueba directa del helper privado por importación aislada de la configuración pública, con CACAO_DB_* y asserts del URL resultante. Mutación que interpoló password cruda falló al parsear puerto; código restaurado. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `41971849`. |
 | `tests/test_db_version_postgres_uri.py` | 3 | pending |
 | `tests/test_dead_code_contract.py` | 89 | pending |
 | `tests/test_dead_gettext_fallbacks_1119.py` | 7 | pending |
@@ -3394,6 +3394,18 @@
 - Determinismo: URI ficticia y salida capturada en memoria para el caso unitario; sink se elimina en `finally`; el segundo escenario deja sesión y engine cerrados.
 - Clasificación: KEEP 2, no hay detalles privados superfluos ni expectativas débiles que requieran cambio. Sin cambios en archivo o producto; no se requirió linter por ausencia de modificación de código.
 - Commit: ninguno, no se requirieron cambios al archivo; el resultado queda registrado en el commit documental de esta auditoría.
+
+### Revisión individual: `tests/test_database_url_parts.py`
+
+- Módulo: configuración/deploy; composición de URL PostgreSQL desde variables independientes que contienen contraseñas con caracteres reservados.
+- Dependencias/componentes: `database_url_from_parts`, parser SQLAlchemy para validar componentes, lectura y parseo YAML de Compose, subproceso aislado que importa la configuración pública con CACAO_DB_*.
+- Resultado previo: 3 passed en 7.52 s. Resultado final tras restaurar mutación: 3 passed en 11.31 s.
+- KEEP prueba de round-trip de password. REFACTOR prueba Compose: elimina búsquedas de substrings crudos y lee `services.app.environment` como YAML, afirma ausencia de `CACAO_DATABASE_URL` interpolada y valores de componentes user/password/name. REPLACE llamada directa al privado `_database_url_from_environment` por importación aislada de `configuracion` en subprocess; valida username/password/database observables y evita estado global importado. Issue #1851 aprobó el contrato de despliegue.
+- Cálculo/encoding independiente: contraseña `p@ss:/word con % y espacios` debe reaparecer intacta al parsear la URI; la configuración integra `clave@segura:2026/01` como password y `cacaodb` como nombre, sin calcular valores por el builder bajo prueba.
+- Capacidad de detección: mutación temporal que dejó password sin codificar hizo que SQLAlchemy interpretara `@` y `:` como delimitadores y fallara con `ValueError` de puerto; test detectó el defecto. Código productivo restaurado y `git diff --exit-code -- cacao_accounting` pasó.
+- Determinismo: subproceso recibe ambiente controlado sin URLs explícitas; parser YAML tolera cambios de formato equivalentes; xdist tras restauración pasó.
+- Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no está instalado en `.venv`; sin modificación del producto.
+- Commit: `41971849` (`test: refuerza contrato de URL de DB`).
 
 ### Revisión individual: `tests/test_database_engine_smoke.py`
 
