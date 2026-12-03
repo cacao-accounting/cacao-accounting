@@ -14,7 +14,7 @@
 | Archivo | Módulo | Inicial | KEEP | REFACTOR | MERGE | REMOVE | REPLACE | ADD | Final | Estado | Evidencia/nota |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
 | `tests/test_3way_delivery_requirement.py` | O2C: orden, entrega y factura | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | #1813; baseline y post: 9 passed; sin cambios requeridos. |
-| `tests/test_account_movement_export_complete.py` | R2R: detalle y exportación de movimientos | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; relacionados 14 passed; black/ruff/flake8 OK. |
+| `tests/test_account_movement_export_complete.py` | R2R: detalle y exportación de movimientos | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; relacionados 14 passed; black/ruff/flake8 OK; commit `0be41cae`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -50,7 +50,7 @@
 - Aislamiento: datos de entrada identificados con UUID; PDF filtra un marcador único, no depende de resultados de otras pruebas. La corrida xdist del archivo pasa.
 - Mutation check: no ejecutado; la exportación truncada a `page_size=1` haría fallar `len(rows) == 102`; omitir una identidad hace fallar la salida agrupada.
 - Linters: black, ruff y flake8 sobre el archivo pasan; `git diff --check` pasa.
-- Commit: pendiente; esta nota se actualizará con el SHA después de registrarlo.
+- Commit: `0be41cae` (`test: audit account movement report exports`).
 
 ## Inventario pendiente
 
@@ -1020,6 +1020,6 @@
 
 ## Notas de continuidad
 
-- Continuar en el orden alfabético del inventario; antes de tocar cada archivo ejecutar su línea base con `pytest -n auto <archivo>` y revisar todos sus casos.
+- Continuar con el primer archivo pendiente del inventario; antes de tocar cada archivo ejecutar su línea base con `pytest -n auto <archivo>` y revisar todos sus casos.
 - No iniciar refactor global de fixtures. `tests/conftest.py` se audita de forma dedicada y cualquier cambio allí requiere correr la suite completa inmediatamente.
 - La suite contiene 5.740 casos recogidos, de los cuales 63 están omitidos por skip en la línea base; revisar la legitimidad de skips al auditar sus archivos.
