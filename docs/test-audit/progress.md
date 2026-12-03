@@ -476,7 +476,7 @@
 | `tests/test_audit_chain_hash_versions.py` | 4 | audited | 4→4 REFACTOR; agrega vectores SHA-256 canónicos independientes para v1/v2 y corrige referencia de issue errónea; mutación de omitir identidad v2 detectada; relacionadas 8 passed; lint disponible OK. |
 | `tests/test_audit_query_date_validation.py` | 13 | audited | 13→13 REFACTOR; spy verifica cuatro fechas parseadas en compare-periods solapado; conserva rechazos ISO/rangos en handlers audit y query tools; mutation ValueError detectada; relacionadas 17 passed; checks OK; commit `fdde037a` (`Refs: 1969`). |
 | `tests/test_audit_timeline_collapse.py` | 3 | audited | 3→2 MERGE: integra en el test de estado la ausencia de onclick que duplicaba el caso estructural; mantiene label-show/hide, aria y callbacks; mutation de asignación detectada; checks OK; commit `5680c433` (`Refs: 2154`). |
-| `tests/test_auth_email_validation_dependency.py` | 12 | pending |
+| `tests/test_auth_email_validation_dependency.py` | 12 | audited | 12→12 REFACTOR; conserva invalid/valid/opcional en 3 formularios + requerido/invalid recuperación; endpoint ahora exige formulario 200 y error visible; mutation Email detectada; relacionadas 15 passed; checks OK; `2546e6ce` (`Refs: 1948`). |
 | `tests/test_auth_secret_storage.py` | 5 | pending |
 | `tests/test_balance_confirmation_add_email_controls_1111.py` | 1 | pending |
 | `tests/test_balance_confirmation_append_only.py` | 16 | pending |
@@ -2049,3 +2049,14 @@
 - Cálculos: no aplica. Sin cambios a workflows, fixtures compartidas o cobertura.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pytest y `git diff --check` pasan. Pylint no está instalado en el entorno; no se agregó dependencia.
 - Commit de prueba `5680c433` (`test: merge audit timeline toggle checks`; `Refs: 2154`).
+
+### Revisión individual: `tests/test_auth_email_validation_dependency.py`
+
+- Módulo: validación de correo en formularios de perfil/creación/edición de usuario y recuperación de contraseña; relacionado con la dependencia email-validator en #1948.
+- Dependencias: Flask-WTF/WTForms y `email-validator` declarados por el proyecto, usando forms reales bajo request context. La ruta pública de recuperación se llama por el cliente Flask; no se mockea el validador.
+- Resultado previo: 12 passed en 9.41 s. Resultado posterior: 12 passed en 10.42 s; junto con la suite de fallo de entrega de recovery, 15 passed en 12.63 s.
+- Clasificación: KEEP las tres variantes por formulario para correo sintácticamente inválido, válido y opcional vacío en ProfileForm/UserCreateForm/UserEditForm; KEEP correo vacío requerido y correo inválido en ForgotPasswordForm; REFACTOR `test_ruta_recuperacion_no_devuelve_500_con_correo_invalido`, reemplazando `status_code < 500` por `200`, permanencia del campo email y presencia del bloque visible de error. Así se diferencia rechazo de formato de redirección/aceptación técnica.
+- Capacidad de detección: muté temporalmente ForgotPasswordForm para omitir `Email()`; el caso de correo inválido falló porque el formulario pasó validación. Restauré el código y `git diff --exit-code -- cacao_accounting` confirmó cero cambios productivos.
+- Contabilidad: no hay cálculos monetarios. Los casos protegen política del formulario, no existencia ni entrega de correos reales; el test de endpoint evita tratar un 500 o redirección como validación correcta.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, pruebas relacionadas y `git diff --check` pasan. Pylint no está disponible; no se agregó dependencia. Sin cambios de producto, workflows o coverage.
+- Commit de prueba `2546e6ce` (`test: assert recovery email validation`; `Refs: 1948`).
