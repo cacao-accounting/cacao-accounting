@@ -601,7 +601,7 @@
 | `tests/test_close_recurring_status_i18n_1814.py` | Contabilidad: etiquetas localizadas de cierre y recurrentes | 24 | 2 | 21 | 0 | 1 | 0 | 0 | 23 | audited | Baseline 24 passed; final 23 passed; relacionadas de cierre/recurrentes 29 passed. 21 lecturas estáticas de messages.po reemplazadas por gettext activo con force_locale; eliminada muestra gettext de tres etiquetas duplicada. Mutación del MO produjo traducción incorrecta y falló el caso. Sin cambios al catálogo permanente; commit `4e1d0c4f`. |
 | `tests/test_cloud_admin_company_scope.py` | RBAC: alcance Cloud de compras | 3 | 1 | 2 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed; relacionados 61 passed. Las dos listas ahora requieren HTTP 200 antes de verificar inclusión/exclusión. Mutación del filtro Cloud dejó visibles ambas órdenes y falló el caso sin asignaciones. Sin cambios de producto; commit `c04a41b8`. |
 | `tests/test_collaboration_task_company_revocation.py` | RBAC/colaboración: tareas y acceso vigente | 8 | 5 | 2 | 0 | 1 | 0 | 0 | 7 | audited | Baseline 8 passed; final 7 passed; archivo relacionado de destinatarios incluido: 11 passed. Eliminada prueba que solo prohibía llamar un helper interno y duplicaba el conteo funcional; corregidos docstring y asserts HTTP en dos casos. Mutación del scope devolvió tarea revocada y fue detectada. Sin cambios de producto; commit `4aafd523`. |
-| `tests/test_collaboration_task_recipients_scope.py` | 4 | pending |
+| `tests/test_collaboration_task_recipients_scope.py` | RBAC/colaboración: destinatarios por compañía y módulo | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed; grupo con revocación de tareas: 11 passed. Se agregó candidato Beta con el mismo módulo y se separaron rechazos por compañía/módulo; esto volvió no vacua la cobertura. Mutación de filtro expuso Beta y falló. Sin cambios productivos; commit pendiente. |
 | `tests/test_commercial_lists_currency.py` | 11 | pending |
 | `tests/test_company_party_preferences_cleanup.py` | 5 | pending |
 | `tests/test_compose_postgres_stack.py` | 1 | pending |
@@ -3158,3 +3158,15 @@
 - Capacidad de detección: se sustituyó temporalmente el alcance autorizado por todas las compañías del fixture. Tras revocar Alpha, la prueba mostró `Tarea Alfa <suffix>` y falló. Servicio original restaurado; `git diff --exit-code -- cacao_accounting/collaboration_service.py` pasó.
 - Determinismo/calidad: datos por SQLite aislado, IDs UUID; xdist final pasó. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan. Pylint no disponible (`No module named pylint`). Sin cambios productivos, globales o de workflows.
 - Commit: `4aafd523` (`test: depura contratos de tareas colaborativas`).
+
+
+### Revisión individual: `tests/test_collaboration_task_recipients_scope.py`
+
+- Módulo: colaboración Cloud/RBAC; selector de asignados y validación de destinatarios al crear una tarea documental.
+- Dependencias/componentes: ruta real de detalle `/sales/delivery-note/<id>`, wrapper público `collaboration_active_users` y POST API; Flask/SQLite aislado, roles de Ventas e Inventario, acceso a Alpha/Beta.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_collaboration_task_recipients_scope.py -q` — 4 passed en 10.73 s. Final: 4 passed en 10.15 s. Con el archivo de revocación relacionado: 11 passed en 12.35 s.
+- Clasificación: REFACTOR los cuatro escenarios/infraestructura: el fixture original carecía de un usuario de Beta con permiso de Inventario, de modo que mutar el filtro de compañía no producía falsos positivos porque ningún destinatario era elegible para ese módulo. Se agregó `beta_inventory`; selector y wrapper ahora ejercitan un candidato real fuera de alcance. La creación deniega por separado a `beta_inventory` (compañía no concedida, módulo permitido) y `alpha_no_module` (compañía permitida, módulo no permitido), confirma que no hay tareas persistidas y luego permite a `alpha_inventory`. Inicial/final: 4/4.
+- Contratos/cálculos: el destinatario del selector debe tener simultáneamente acceso explícito a la compañía y permiso para el módulo propietario; API revalida ambas condiciones y no persiste tarea denegada. Cálculos: no aplica.
+- Capacidad de detección: una primera mutación del filtro de compañía sobrevivió antes de corregir el fixture; se registró como brecha, no como evidencia positiva. Con candidato Beta elegible añadido, la misma mutación hizo aparecer `beta_inventory` en el selector y el caso falló. Servicio productivo restaurado y `git diff --exit-code -- cacao_accounting/collaboration_service.py` pasó.
+- Determinismo/calidad: UUID y base SQLite por fixture; xdist final pasó. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan. Pylint no disponible (`No module named pylint`). Sin cambios al producto ni workflows.
+- Commit: pendiente.
