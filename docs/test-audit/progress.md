@@ -469,7 +469,7 @@
 | `tests/test_arap_reconciliation_enabled_validation.py` | 6 | audited | 6→6 REFACTOR a app por test: rechazos no persisten política parcial y `false` se verifica en respuesta y DB; mutation de coerción detectada; checks OK; commit `481edbdf` (`Refs: 2070`). |
 | `tests/test_arap_synthetic_opening_books.py` | 14 | audited | 14→14; conserva GL/tasa del libro/tasa del documento y espejos AR/AP; fortalece ausencia de filas tras tres rechazos; cálculo independiente y mutation detectados; checks OK; commit `054f655a` (`Refs: 2118`). |
 | `tests/test_article_account_company_filter.py` | 2 | audited | 2→0 REMOVE: ambas inspeccionaban texto/regex del template. El widget dinámico pasa en `npm test` (224) y 17 casos de edición protegen aislamiento de cuentas por compañía; commit `2876eb86` (`Refs: 1887`). |
-| `tests/test_attachment_service.py` | 34 | pending |
+| `tests/test_attachment_service.py` | 34 | audited | 34→33; REMOVE llamada-count test de helpers internos; conserva flujos de carga, integridad, autorización, auditoría y rollback; mutación de integridad detectada; relacionado 38 passed; lint disponible OK; commit `fd18e354`. |
 | `tests/test_attachment_storage_cleanup.py` | 5 | pending |
 | `tests/test_audit_action_labels_contract.py` | 2 | pending |
 | `tests/test_audit_chain_fail_closed.py` | 4 | pending |
@@ -1974,3 +1974,14 @@
 - Clasificación: REMOVE ambos casos estructurales. El comportamiento reusable del widget (filtro de compañía dinámico, invalidación y limpieza del valor anterior) ya se ejerce en `cacao_accounting/static/test/smart-select.test.js`; el servidor mantiene además las garantías de compañía de las cuentas de artículo comprobadas por `test_item_edit_company_scope.py`. La aserción sobre selector de centro de costo no protegía el contrato de cuentas y repetía la misma inspección textual.
 - Contrato: cambios de compañía no deben conservar una cuenta de la compañía previa ni permitir asociar cuentas extranjeras. La prueba removida no verificaba un navegador, la petición efectiva ni persistencia. No hay cálculos financieros.
 - Determinismo/calidad: el archivo no creaba fixtures ni estado. `npm test` pasó completo; `npm ci` usó lockfile y scripts deshabilitados. Se reportaron warnings de dependencias deprecated/vulnerabilities del lockfile, sin cambios a dependencias. No hubo cambios de producto/workflow ni exclusiones. Commit `2876eb86` (`test: remove structural article account checks`; `Refs: 1887`).
+
+### Revisión individual: `tests/test_attachment_service.py`
+
+- Módulo: carga y ciclo de vida de adjuntos (validación de formato/tamaño, SHA-256, descarga auditada, autorización, compatibilidad con archivos históricos, eliminación y limpieza transaccional).
+- Dependencias: fixture de aplicación y SQLite aislados por prueba, carpeta temporal por app, filesystem real y sesión de usuario autenticada; los mocks puntuales solo simulan fallos de lectura/eliminación y no reemplazan la lógica de adjuntos.
+- Resultado previo: 34 passed en 16.16 s con `pytest -n auto`. Resultado posterior: 33 en este archivo; junto con `tests/test_attachment_storage_cleanup.py`, 38 passed en 22.29 s con cuatro workers.
+- Clasificación: REMOVE `test_flujo_de_carga_usa_validacion_y_persistencia_unicas`, que espiaba `validate_upload` y `store_attachment` para afirmar una cantidad de invocaciones internas, sin comprobar un resultado observable. Se conservan los contratos de aceptación/rechazo por contenido y tamaño, hash y descarga, rechazo por falta de permiso, trazabilidad de auditoría, compatibilidad histórica, reemplazo de imagen, borrado y ausencia de archivos/filas parciales ante errores.
+- Capacidad de detección: mutación temporal que hacía `_verify_file_integrity` un no-op fue detectada por `test_descarga_detecta_alteracion_del_archivo` y `test_imagen_alterada_no_se_sirve` (la respuesta dejó de ser 409). Código productivo restaurado; no hay diff productivo. No hay cálculos monetarios en esta suite.
+- Aislamiento: las pruebas usan app/SQLite y directorio temporal por caso; no comparten rutas ni dependen del orden. No se modificaron fixtures compartidas, configuración de pytest, cobertura ni workflows.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan. Pylint no está instalado/disponible en `.venv` ni en PATH en esta sesión; no se añadió una dependencia. Se incluyó supresión acotada para falsos positivos de `redefined-outer-name` (fixtures pytest) y `protected-access` (monkeypatch de límites privados al simular fallos); no se pudo validar Pylint localmente.
+- Commit de prueba `fd18e354` (`test: simplify attachment service contracts`); no se modificó código productivo.
