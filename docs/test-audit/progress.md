@@ -468,7 +468,7 @@
 | `tests/test_arap_open_items_document_no.py` | 3 | audited | 3→5: REPLACE helper privado por borrador real de diario (acepta ID/número y rechaza inexistente sin fila); conserva DTO y número nulo; mutación detectada; checks OK; commit `64ed911f` (`Refs: 1146`). |
 | `tests/test_arap_reconciliation_enabled_validation.py` | 6 | audited | 6→6 REFACTOR a app por test: rechazos no persisten política parcial y `false` se verifica en respuesta y DB; mutation de coerción detectada; checks OK; commit `481edbdf` (`Refs: 2070`). |
 | `tests/test_arap_synthetic_opening_books.py` | 14 | audited | 14→14; conserva GL/tasa del libro/tasa del documento y espejos AR/AP; fortalece ausencia de filas tras tres rechazos; cálculo independiente y mutation detectados; checks OK; commit `054f655a` (`Refs: 2118`). |
-| `tests/test_article_account_company_filter.py` | 2 | pending |
+| `tests/test_article_account_company_filter.py` | 2 | audited | 2→0 REMOVE: ambas inspeccionaban texto/regex del template. El widget dinámico pasa en `npm test` (224) y 17 casos de edición protegen aislamiento de cuentas por compañía; commit `2876eb86` (`Refs: 1887`). |
 | `tests/test_attachment_service.py` | 34 | pending |
 | `tests/test_attachment_storage_cleanup.py` | 5 | pending |
 | `tests/test_audit_action_labels_contract.py` | 2 | pending |
@@ -1965,3 +1965,12 @@
 - Recálculo independiente: las líneas GL de apertura aportan 100 NIO y 28 USD para factura AR y AP; pagos con GL producen −80 NIO y −20 USD. Para 200 NIO con tasa NIO→USD 0.0357, USD book=200×0.0357=7.14. Para documentos/pagos USD por 200 a 35 NIO/USD, NIO book=200×35=7,000 y USD book=200; los pagos se firman negativos (−7,000/−200). En AP la factura conserva el signo positivo del saldo por pagar y el pago es negativo. Sin tasa válida hacia un libro se bloquea la apertura; tras rollback no debe quedar evidencia de AR/AP ni por libro. No hay redondeo ambiguo más allá de 4 decimales en la valoración persistida.
 - Mutation testing: omití temporalmente la creación de valoraciones por libro en aperturas sintéticas; `test_la_apertura_sintetica_valora_todos_los_libros` falló porque faltó el libro esperado. Restauré el código inmediatamente y comprobé que el diff productivo está vacío.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto/workflow/cobertura. Commit `054f655a` (`test: assert synthetic ARAP rollback state`; `Refs: 2118`).
+
+### Revisión individual: `tests/test_article_account_company_filter.py` (eliminado)
+
+- Módulo: selector UI de cuentas por compañía para filas de artículo.
+- Dependencias: las dos pruebas solo leían el archivo Jinja como texto, extraían bloques con regex y contaban ocurrencias de una expresión JavaScript; no ejecutaban Flask, Alpine ni el widget.
+- Resultado previo: 2 passed en 8.67 s. Tras eliminar el archivo, las protecciones relacionadas pasan: `tests/test_item_edit_company_scope.py` 17 passed en 16.47 s y suite JavaScript `npm test` 224 passing (Mocha instalado mediante `npm ci --ignore-scripts`, igual al workflow).
+- Clasificación: REMOVE ambos casos estructurales. El comportamiento reusable del widget (filtro de compañía dinámico, invalidación y limpieza del valor anterior) ya se ejerce en `cacao_accounting/static/test/smart-select.test.js`; el servidor mantiene además las garantías de compañía de las cuentas de artículo comprobadas por `test_item_edit_company_scope.py`. La aserción sobre selector de centro de costo no protegía el contrato de cuentas y repetía la misma inspección textual.
+- Contrato: cambios de compañía no deben conservar una cuenta de la compañía previa ni permitir asociar cuentas extranjeras. La prueba removida no verificaba un navegador, la petición efectiva ni persistencia. No hay cálculos financieros.
+- Determinismo/calidad: el archivo no creaba fixtures ni estado. `npm test` pasó completo; `npm ci` usó lockfile y scripts deshabilitados. Se reportaron warnings de dependencias deprecated/vulnerabilities del lockfile, sin cambios a dependencias. No hubo cambios de producto/workflow ni exclusiones. Commit `2876eb86` (`test: remove structural article account checks`; `Refs: 1887`).
