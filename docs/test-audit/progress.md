@@ -492,7 +492,7 @@
 | `tests/test_balance_confirmation_party_scope.py` | 5 | audited | 5→5; REFACTOR: cutoff fijo y comprobación de que el POST sin permiso de creación no persiste confirmaciones; los otros cuatro escenarios mantienen denegación RBAC, separación consulta/creación, aislamiento de PII extranjera/no asociada y acceso autorizado. Baseline 5 passed; final 5 passed; grupo relacionado 13 passed; mutación de permisos detectada; checks OK; `25b265c0`. |
 | `tests/test_balance_confirmation_terminal_not_expired.py` | 4 | audited | 4→4 REFACTOR: establece confirmed/disputed mediante POST público con snapshot válido; comprueba respuesta, respondiente e invitación intactos tras abrir el enlace vencido; la expiración activa cierra también la invitación. Baseline 4 passed; final 4 passed; relacionadas 16 passed, 2 skips PostgreSQL; mutation de expiración terminal detectada; checks OK; `baab2d74`. |
 | `tests/test_bank_account_company_ownership.py` | 13 | audited | 13→13 REFACTOR: pago destino e importación pasan por servicios/validador de fila; journal draft y posting de comprobante persistido ejercitan límites funcionales y verifican ausencia de borrador/GL. Baseline 13 passed; final 13 passed; relacionadas 37 passed; cuatro mutaciones de propiedad detectadas; checks OK; `06f2ebef`. |
-| `tests/test_bank_account_currency_validation.py` | 2 | pending |
+| `tests/test_bank_account_currency_validation.py` | 2 | audited | 2→2 REFACTOR: prueba el formulario real; control determinístico desactiva la moneda después de cargar choices y exige rechazo sin cuenta persistida, mientras la moneda activa se guarda. Baseline 2 passed; final 2 passed; mutation de revalidación detectada; checks OK; `e18200b2`. |
 | `tests/test_bank_account_duplicate_http.py` | 1 | pending |
 | `tests/test_bank_account_form_validation.py` | 13 | pending |
 | `tests/test_bank_account_list_company_pagination.py` | 1 | pending |
@@ -2227,3 +2227,15 @@
 - Capacidad de detección: cuatro mutaciones temporales fueron detectadas y restauradas: omitir la validación de dimensiones en `create_journal_draft` (3 fallos), omitir la validación de proyecto en el importador (1 fallo), omitir el guard en el posting contable (3 fallos) y aceptar una cuenta bancaria extranjera en el servicio de pago (1 fallo; el caso de compañía ausente sigue rechazado). `git diff --exit-code -- cacao_accounting` y la prueba final confirmaron restauración.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, grupo relacionado y `git diff --check` pasan; Pylint no está instalado en `.venv`. Sin cambios en workflows, fixtures compartidas, coverage ni código productivo.
 - Commit de prueba: `06f2ebef` (`test: guard bank account company ownership`). No se detectó defecto de producto.
+
+
+### Revisión individual: `tests/test_bank_account_currency_validation.py`
+
+- Módulo: CTM, vigencia de moneda en el alta de una cuenta bancaria; #1979.
+- Dependencias: fixture de app/authentication con SQLite del worker, banco y monedas persistidos, POST real a `/cash_management/bank-account/new`. En el rechazo, una sustitución controlada del lector de opciones devuelve la moneda activa observada y luego la desactiva antes de que corra la validación del formulario/servicio; no se sustituye la guarda de negocio.
+- Resultado previo: 2 passed en 8.28 s. Resultado final: 2 passed en 10.58 s.
+- KEEP/REFACTOR: se conservan los dos escenarios. El caso inactivo ahora reproduce el cambio entre carga de opciones y POST, requiere el error específico de moneda y cero cuentas persistidas; el caso positivo ejecuta el mismo formulario con moneda activa y verifica que la cuenta quedó asociada a compañía, banco y moneda correctos. Se eliminó la dependencia de invocar directamente `_validate_bank_account_references`.
+- Cálculos: no hay conversión ni importe financiero; la regla es vigencia de una Currency seleccionada en el alta. No se presume que todas las cuentas deban usar NIO; los códigos son datos de escenario.
+- Capacidad de detección: omití temporalmente `Currency.active` en la validación del servicio. El POST creó la cuenta y la prueba de carrera falló. Restauré productivo, repetí ambos casos y confirmé que no queda diff en `cacao_accounting`.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado en `.venv`. Sin cambios a workflow, factories compartidas, coverage ni producto.
+- Commit de prueba: `e18200b2` (`test: validate bank account currency at submit`). Sin defecto de producto identificado.
