@@ -5,11 +5,15 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 from sqlalchemy.engine import make_url
+import yaml
 
-from cacao_accounting.config import _database_url_from_environment
 from cacao_accounting.database_url import database_url_from_parts
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -29,23 +33,45 @@ def test_caracteres_reservados_sobreviven_a_la_url():
 
 def test_compose_no_interpola_la_contrasena_en_la_uri():
     """Compose entrega componentes y la app compone la URL codificada."""
-    compose = (RAIZ / "docker-compose.yml").read_text(encoding="utf-8")
+    compose = yaml.safe_load((RAIZ / "docker-compose.yml").read_text(encoding="utf-8"))
+    environment = compose["services"]["app"]["environment"]
+    if isinstance(environment, list):
+        environment = dict(item.split("=", maxsplit=1) for item in environment)
 
-    assert "CACAO_DATABASE_URL=postgresql" not in compose
-    assert "CACAO_DB_PASSWORD=${DB_PASSWORD" in compose
+    assert "CACAO_DATABASE_URL" not in environment
+    assert environment["CACAO_DB_USER"] == "${DB_USER:-cacao}"
+    assert environment["CACAO_DB_PASSWORD"] == "${DB_PASSWORD:?DB_PASSWORD must be set}"
+    assert environment["CACAO_DB_NAME"] == "${DB_NAME:-cacaodb}"
 
 
-def test_la_configuracion_compone_la_url_desde_componentes(monkeypatch):
+def test_la_configuracion_compone_la_url_desde_componentes():
     """config.py acepta CACAO_DB_* como fuente cuando no hay URL explícita."""
-    monkeypatch.delenv("CACAO_DATABASE_URL", raising=False)
-    monkeypatch.delenv("CACAO_DB", raising=False)
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.setenv("CACAO_DB_USER", "cacao")
-    monkeypatch.setenv("CACAO_DB_PASSWORD", "clave@segura:2026/01")
-    monkeypatch.setenv("CACAO_DB_NAME", "cacaodb")
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"CACAO_DATABASE_URL", "CACAO_DB", "DATABASE_URL", "CACAO_DB_USER", "CACAO_DB_PASSWORD", "CACAO_DB_NAME"}
+    }
+    environment.update(
+        {
+            "CACAO_TEST": "1",
+            "CACAO_DB_USER": "cacao",
+            "CACAO_DB_PASSWORD": "clave@segura:2026/01",
+            "CACAO_DB_NAME": "cacaodb",
+        }
+    )
+    script = (
+        "import json; from sqlalchemy.engine import make_url; "
+        "from cacao_accounting.config import configuracion; "
+        "url = make_url(configuracion['SQLALCHEMY_DATABASE_URI']); "
+        "print(json.dumps([url.username, url.password, url.database]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=120,
+    )
 
-    parsed = make_url(_database_url_from_environment())
-
-    assert parsed.password == "clave@segura:2026/01"
-    assert parsed.username == "cacao"
-    assert parsed.database == "cacaodb"
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ["cacao", "clave@segura:2026/01", "cacaodb"]
