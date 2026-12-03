@@ -488,7 +488,7 @@
 | `tests/test_balance_confirmation_delivery_failures.py` | 12 | audited | 12→12 REPLACE: el check directo del helper de claim ahora simula una respuesta terminal en el endpoint resend y exige que no haya correo ni rotación de invitaciones; mutation de ignorar claim detectada; relacionadas 44 passed, 2 skipped; checks OK; `f73d5c03` (`Refs: 1702`). |
 | `tests/test_balance_confirmation_document_no.py` | 2 | audited | 2→1 MERGE/REPLACE: elimina llamada al helper privado e incorpora colisión controlada de IDs con prefijo ULID común en dos creaciones reales; verifica `CONF-{ID}` completo y no colisión; mutation de truncado de ID detectada; relacionadas 10 passed; checks OK; `49d0d02d` (`Refs: 1703`). |
 | `tests/test_balance_confirmation_empty_snapshot.py` | 2 | audited | 2→2 REPLACE: helper privado y source inspection sustituidos por rutas de detalle reales para snapshot ausente y shape items/totals no confiable; mutation sin normalización causó UndefinedError y fue detectada; relacionadas 14 passed; checks OK; `5bd544c5` (`Refs: 2109`). |
-| `tests/test_balance_confirmation_party_history_1112.py` | 1 | pending |
+| `tests/test_balance_confirmation_party_history_1112.py` | 1 | audited | 1→1 REFACTOR: el mismo tercero real (cliente/proveedor) tiene historiales separados; verifica ausencia del documento cruzado y href al detalle correcto; mutation quitando filtro party_type expuso el registro ajeno y falló; relacionadas 13 passed; checks OK; `c230840f` (`Refs: 1112`). |
 | `tests/test_balance_confirmation_party_scope.py` | 5 | pending |
 | `tests/test_balance_confirmation_terminal_not_expired.py` | 4 | pending |
 | `tests/test_bank_account_company_ownership.py` | 13 | pending |
@@ -2180,3 +2180,14 @@
 - Cálculos: sin importes monetarios; no aplica.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y pruebas relacionadas pasan. Pylint no está instalado. No se tocaron workflows, cobertura ni producto.
 - Commit de prueba `5bd544c5` (`test: verify empty snapshot detail rendering`; `Refs: 2109`).
+
+### Revisión individual: `tests/test_balance_confirmation_party_history_1112.py`
+
+- Módulo: historial de solicitudes de confirmación visible desde las fichas AR/AP de cliente y proveedor; #1112.
+- Dependencias: fixture contable integrada, autenticación real y GET a las rutas de ficha de cliente/proveedor. El escenario usa un tercero que está clasificado como ambos tipos y registros diferentes para cada flujo en la misma compañía.
+- Resultado previo: 1 passed en 11.58 s. Resultado final: 1 passed en 16.05 s; junto con party scope y contact scope: 13 passed en 14.57 s.
+- Clasificación: REFACTOR assertions del mismo caso para comprobar en cada ficha el documento propio, ausencia del documento del otro tipo y href al detalle de la confirmación correspondiente. El escenario doblemente clasificado evita que un filtro solo por `party_id` dé un falso positivo.
+- Capacidad de detección: eliminé temporalmente el filtro `BalanceConfirmation.party_type == party_type` del helper del template. El test falló al encontrar el documento proveedor en el historial del cliente. Restauré el producto, repetí el grupo relacionado y `git diff --exit-code -- cacao_accounting` confirmó cero cambios.
+- Cálculos: no aplica; solo muestra evidencia de documentos.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y pruebas relacionadas pasan. Pylint no disponible. Sin cambios de workflow, producto o coverage.
+- Commit de prueba `c230840f` (`test: isolate customer and supplier histories`; `Refs: 1112`).
