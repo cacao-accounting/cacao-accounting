@@ -19,6 +19,7 @@
 | `tests/imports/test_import_structure.py` | Importaciones: estructura, validación y atomicidad | 18 | 15 | 1 | 2 | 0 | 0 | 0 | 16 | audited | 18 passed antes; 16 después; black/ruff/flake8 OK; mutación de rollback detectada; commit `cfbf0cc8`. |
 | `tests/imports/test_reader_resource_limits.py` | Importaciones: límites CSV/XLS/XLSX/ODS | 46 | 37 | 8 | 1 | 0 | 0 | 0 | 45 | audited | 46 passed antes; 45 después; black/ruff/flake8 OK; mutación de límite detectada; commit `03fcc508`. |
 | `tests/imports/test_readers_contract.py` | Importaciones: contrato común de lectores | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | 5 passed en 7.80 s; sin cambios. |
+| `tests/imports/test_xls_reader_datemode.py` | Importaciones: seriales de fecha XLS | 12 | 4 | 8 | 0 | 0 | 0 | 0 | 12 | audited | 12 passed antes/después; fechas esperadas independientes; mutación de epoch detectada; commit pendiente. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -106,11 +107,22 @@
 - Aislamiento/xdist: un archivo temporal por caso; todos los formatos pasan con `pytest -n auto`.
 - Linters/commit: sin cambios en pruebas, sin linter específico ni commit de código; el registro de progreso se mantiene en Git.
 
+### Revisión individual: `tests/imports/test_xls_reader_datemode.py`
+
+- Módulo: lector XLS y conversión de fechas según `datemode` (sistemas 1900 y 1904).
+- Dependencias/fixtures: libros y hojas falsos con interfaz mínima de `xlrd`; `monkeypatch` a la apertura para probar la salida de `XLSReader.read`; sin archivos compartidos.
+- Resultado previo: 12 passed en 8.51 s. Resultado final: `.venv/bin/python -m pytest -n auto tests/imports/test_xls_reader_datemode.py -q` — 12 passed en 7.77 s.
+- REFACTOR (8 casos): `test_celda_de_fecha_usa_el_epoch_del_libro` (2 modos), `test_lector_aplica_datemode_al_leer_filas` (2 modos) y `test_lector_normaliza_serial_numerico_en_columna_fecha` (2 modos × 2 encabezados). Se sustituyó `xlrd.xldate_from_date_tuple` como generador de inputs por aritmética estándar independiente.
+- KEEP (4 casos): `test_celda_numerica_conserva_su_valor`; `test_serial_xls_invalido_se_conserva_para_rechazo` (0, -1, 999999999). Valores negativos/no convertibles siguen sin reinterpretarse como fechas válidas.
+- Recalculo independiente: para 2026-05-15, desde 1899-12-30 = 46.157 días (datemode 1900); desde 1904-01-01 = 44.695 días (datemode 1904); diferencia = 1.462 días. `FECHA_ESPERADA` sigue fijada a `datetime(2026, 5, 15)`, independiente del código bajo prueba.
+- Mutation check: sustitución temporal de `workbook.datemode` por `0`; el caso de 1904 falló con 2022-05-14 frente al esperado 2026-05-15 (1.462 días de diferencia); el caso 1900 pasó. Código restaurado y diff productivo vacío.
+- Paralelismo/calidad: xdist con los 12 casos pasa; black, ruff, flake8 y diff-check pasan.
+- Commit: pendiente.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/imports/test_xls_reader_datemode.py` | 12 | pending |
 | `tests/imports/test_xlsx_reader_date_serials.py` | 7 | pending |
 | `tests/test_account_group_demotion_guard.py` | 4 | pending |
 | `tests/test_account_hierarchy_entrypoint_snapshot.py` | 4 | pending |
