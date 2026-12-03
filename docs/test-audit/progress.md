@@ -472,7 +472,7 @@
 | `tests/test_attachment_service.py` | 34 | audited | 34→33; REMOVE llamada-count test de helpers internos; conserva flujos de carga, integridad, autorización, auditoría y rollback; mutación de integridad detectada; relacionado 38 passed; lint disponible OK; commit `fd18e354`. |
 | `tests/test_attachment_storage_cleanup.py` | 5 | audited | 5→5 KEEP; cinco fallos/recuperaciones distintos de storage; mutation de eventos resueltos detectada; pytest y lint disponible OK; sin cambios de prueba ni producto. |
 | `tests/test_audit_action_labels_contract.py` | 2 | audited | 2→0 REMOVE: ambas assertions duplican el render traducido de cada acción en los dos locales que ya hace `test_audit_timeline_collapse.py`; mutation del label detectada por la prueba de timeline; checks relacionados OK; commit `ababb302` (`Refs: 1968`). |
-| `tests/test_audit_chain_fail_closed.py` | 4 | pending |
+| `tests/test_audit_chain_fail_closed.py` | 4 | audited | 4→4 KEEP; cubre ciclo con puntero viejo/ausente por escrituras ORM/Core y verifica rollback; mutación de raíz ausente detectada; relacionadas 8 passed; lint disponible OK, sin cambios. |
 | `tests/test_audit_chain_hash_versions.py` | 4 | pending |
 | `tests/test_audit_query_date_validation.py` | 13 | pending |
 | `tests/test_audit_timeline_collapse.py` | 3 | pending |
@@ -2005,3 +2005,13 @@
 - Capacidad de detección: reemplacé temporalmente el mapa por el fallback «acción registrada»; la prueba de render falló para `cleanup_failed`. Código restaurado y diff productivo vacío. No hay cálculos financieros.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan para el archivo relacionado; Pylint no está disponible en el entorno. Sin cambios de producto, workflows ni política de coverage.
 - Commit de prueba `ababb302` (`test: remove duplicate audit label checks`; `Refs: 1968`).
+
+### Revisión individual: `tests/test_audit_chain_fail_closed.py`
+
+- Módulo: integridad append-only de AuditTrail; las nuevas escrituras deben fallar cerradas ante ciclo de cadena, tanto por ORM como por inserción Core.
+- Dependencias: cada parámetro construye una app con SQLite en memoria y genera IDs ULID únicos; los dos registros de evidencia se crean y sellan por ORM real, y solo después se corrompen `prev_hash` mediante SQL directo para simular daño histórico. No hay estado compartido entre workers.
+- Resultado previo: 4 passed en 8.89 s con xdist. Resultado posterior: 4 passed; junto con `tests/test_audit_chain_hash_versions.py`, 8 passed en 11.12 s.
+- Clasificación individual: KEEP los cuatro parámetros (ORM/Core × cabeza persistida/cabeza nula). Cada escenario crea un ciclo de dos filas, intenta un nuevo append, exige rechazo de cadena/cabeza, revierte la sesión y comprueba que sobreviven las dos filas originales, que no se insertó una tercera y que el puntero queda intacto. Cada combinación protege una ruta de escritura o recuperación de cabecera diferente.
+- Capacidad de detección: muté temporalmente el control de raíz de `_legacy_chain_head` para no rechazar un conjunto sin raíz. En el escenario ORM con puntero ausente la mutación provocó `IndexError`, que no satisface la excepción de dominio `RuntimeError` esperada; el caso falló. Restauré el producto y `git diff --exit-code -- cacao_accounting` quedó limpio.
+- Cálculos: no hay importes contables; el contrato es integridad de evidencia append-only. La corrupción se limita deliberadamente a enlaces y se hace luego de sellar filas válidas, por lo que no simula una cadena válida.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, ejecución relacionada y `git diff --check` pasan. Pylint no está disponible en el entorno; no se añadió dependencia. No se requirieron cambios al archivo y no hay commit de prueba.
