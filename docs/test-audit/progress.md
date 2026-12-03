@@ -607,7 +607,7 @@
 | `tests/test_compose_postgres_stack.py` | Deploy: stack PostgreSQL real | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | blocked | Baseline y ejecución opt-in: 1 skipped. Docker Compose/Podman Compose ausentes; `podman compose version` confirma que no hay proveedor. Test de despliegue no unitario requiere host de contenedores; assertions de cantidad de tablas/revisión quedan por validar en ese entorno. Sin cambios al archivo. |
 | `tests/test_concurrency_seed_contract.py` | Pruebas de concurrencia: contrato de semilla | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed. Valida seed histórico, cuentas/enlaces y aislamiento de dos compañías en SQLite. Mutación del default de gasto a ingreso detectada. No se cambió el archivo/producto; commit `e8c8fcec`. |
 | `tests/test_config_env_bool.py` | Configuración: parseo de booleanos de entorno | 14 | 13 | 0 | 0 | 1 | 0 | 0 | 13 | audited | Baseline 14 passed; final 13 passed; conjunto de flags/configuración 21 passed. Conservados valores verdaderos/falsos y default; eliminada lectura estática de flag SQLAlchemy. Mutación que aceptó `no` como true detectada. Sin cambios de producto; commit `140bb06d`. |
-| `tests/test_config_key_legacy_schema_1697.py` | 3 | pending |
+| `tests/test_config_key_legacy_schema_1697.py` | Configuración: esquema antiguo sin unicidad | 3 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | audited | Baseline 3 passed; retirados por probar una tabla histórica reconstruida manualmente, prohibida por la política Pre-Alpha de AGENTS.md. Contrato de unicidad en esquema actual sigue cubierto: grupo relacionado 11 passed. Código productivo sin cambios; commit pendiente. |
 | `tests/test_config_key_uniqueness.py` | 3 | pending |
 | `tests/test_config_test_flags.py` | 2 | pending |
 | `tests/test_config_value_get_or_create_1697.py` | 3 | pending |
@@ -3230,3 +3230,14 @@
 - Capacidad de detección: `_TRUE_VALUES` se alteró temporalmente para aceptar `no`; `test_valores_falsos[no]` falló al obtener `True`. `config.py` se restauró inmediatamente y `git diff --exit-code -- cacao_accounting/config.py` pasó.
 - Determinismo/calidad: `monkeypatch` aísla entorno por caso; `pytest -n auto` final pasa. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan. Pylint no instalado. Sin cambios a producto o workflow.
 - Commit: `140bb06d` (`test: elimina assertion estática de configuración`).
+
+
+### Revisión individual: `tests/test_config_key_legacy_schema_1697.py` (eliminado)
+
+- Módulo: configuración persistida; tres pruebas reescribían `cacao_config` para simular un esquema viejo sin restricción única.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_config_key_legacy_schema_1697.py -q` — 3 passed en 15.06 s. Tras retirar la suite legacy, pruebas del esquema vigente (`test_config_key_uniqueness.py`, `test_setup_config_guard.py`, `test_config_test_flags.py`) — 11 passed en 15.79 s. No existe ruta de test que ejecutar después de eliminar el archivo.
+- Clasificación: REMOVE los tres casos: (1) writer contra tabla reconstruida sin unique, (2) get-or-create contra mismo esquema y (3) arranque sobre tabla antigua. Cada caso depende explícitamente de una forma histórica de esquema. `AGENTS.md` establece `create_all()` desde modelos como única fuente y prohíbe pruebas de compatibilidad histórica hasta autorización expresa.
+- Contrato conservado: la unicidad y la escritura idempotente en el esquema actual creado desde modelos siguen verificadas por las pruebas relacionadas, incluida la defensa de la restricción y los escritores de configuración/setup. No se redujo cobertura de lógica crítica soportada.
+- Cálculos: no aplica. Hallazgos de producto: ninguno; no se alteró `config_values.py` ni el verificador de esquema.
+- Determinismo/alcance: archivo creaba SQLite aislado pero eliminaba/recreaba manualmente la tabla tras `create_all`, contrariando la política de base de datos vigente. Los workflows permanecen intactos. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasan; Pylint no está instalado.
+- Commit: pendiente.
