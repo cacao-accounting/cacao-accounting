@@ -19,7 +19,17 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting.contabilidad.posting_service import PostingError, _create_stock_ledger_for_document
-from cacao_accounting.database import Batch, Item, Party, PurchaseReceipt, PurchaseReceiptItem, database
+from cacao_accounting.database import (
+    Batch,
+    Item,
+    Party,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
+    StockBin,
+    StockLedgerEntry,
+    StockValuationLayer,
+    database,
+)
 from cacao_accounting.inventario.service import InventoryServiceError, validate_batch_serial
 
 MENSAJE_LOTE_AJENO = "no pertenece al item"
@@ -82,12 +92,51 @@ def test_la_devolucion_de_compra_rechaza_un_lote_de_otro_articulo(app, entorno_c
 
     with app.app_context():
         proveedor = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+        recepcion_origen = PurchaseReceipt(
+            company="cacao",
+            posting_date=date(2026, 5, 10),
+            docstatus=1,
+            document_no=f"PR-ORIGEN-1754-{uuid4().hex[:8]}",
+            supplier_id=proveedor.id,
+            supplier_name=proveedor.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add(recepcion_origen)
+        database.session.flush()
+        database.session.add(
+            StockValuationLayer(
+                company="cacao",
+                item_code=datos["item_a"],
+                warehouse="BOD01",
+                posting_date=recepcion_origen.posting_date,
+                qty=Decimal("1"),
+                rate=Decimal("10"),
+                stock_value_difference=Decimal("10"),
+                remaining_qty=Decimal("1"),
+                remaining_stock_value=Decimal("10"),
+                voucher_type="purchase_receipt",
+                voucher_id=recepcion_origen.id,
+                batch_id=datos["lote_a"],
+            )
+        )
+        saldo_inicial = StockBin(
+            company="cacao",
+            item_code=datos["item_a"],
+            warehouse="BOD01",
+            actual_qty=Decimal("1"),
+            reserved_qty=Decimal("0"),
+            valuation_rate=Decimal("10"),
+            stock_value=Decimal("10"),
+        )
+        database.session.add(saldo_inicial)
         receipt = PurchaseReceipt(
             company="cacao",
             posting_date=date(2026, 5, 20),
             docstatus=1,
             is_return=True,
-            reversal_of="PR-ORIGEN-1754",
+            reversal_of=recepcion_origen.id,
             supplier_id=proveedor.id,
             supplier_name=proveedor.name,
             transaction_currency="NIO",
@@ -113,4 +162,13 @@ def test_la_devolucion_de_compra_rechaza_un_lote_de_otro_articulo(app, entorno_c
         with pytest.raises(PostingError, match=MENSAJE_LOTE_AJENO):
             _create_stock_ledger_for_document(receipt, Decimal("-1"), Decimal("-10"), "BOD01", linea)
 
+        assert (
+            database.session.execute(database.select(StockLedgerEntry).filter_by(voucher_id=receipt.id)).scalars().all() == []
+        )
+        assert (
+            database.session.execute(database.select(StockValuationLayer).filter_by(voucher_id=receipt.id)).scalars().all()
+            == []
+        )
+        assert saldo_inicial.actual_qty == Decimal("1")
+        assert saldo_inicial.stock_value == Decimal("10")
         database.session.rollback()
