@@ -38,6 +38,7 @@
 | `tests/test_accounting_unit_detail_404.py` | R2R: detalle de unidad de negocio | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con el contrato común de catálogos 13 passed; black/ruff/flake8 OK. Conserva el 404 de identificador inválido y detalle positivo; elimina assertions de body redundantes; commit `448df7c4`. |
 | `tests/test_accounting_write_actions_required.py` | RBAC: permisos de escritura en rutas contables | 46 | 23 | 23 | 0 | 0 | 0 | 0 | 46 | audited | Baseline 46 passed; final con permisos de acción 49 passed; black/ruff/flake8 OK. Mantiene 23 denegaciones y exige que las respuestas autorizadas no sean 5xx; commit `19ca785c`. |
 | `tests/test_admin_badge_keyword_contract.py` | Admin: badge de permisos en configuración | 3 | 2 | 0 | 0 | 1 | 0 | 0 | 2 | audited | Baseline 3 passed; final 2 passed; black/ruff/flake8 OK. Retirada inspección de texto fuente; el render de Cloud y Desktop falla ante keyword incompatible; mutación detectada; commit `fe8f2b72`. |
+| `tests/test_admin_checkbox_state.py` | Admin: estado de impuestos y plantillas fiscales | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final relacionado 18 passed; black/ruff/flake8 OK. Cleanup ahora corre en teardown garantizado; una mutación que activaba el impuesto omitido fue detectada; commit `6af9af1a`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -375,11 +376,22 @@
 - Calidad: black (127), ruff, flake8 y diff-check pasan. La suite fue reformateada según black; sin dependencias entre estados globales ni cambios productivos.
 - Commit: `fe8f2b72` (`test: drop static badge keyword check`).
 
+### Revisión individual: `tests/test_admin_checkbox_state.py`
+
+- Módulo: Admin/engine fiscal, semántica de presencia de casillas al crear impuestos y plantillas.
+- Dependencias: app SQLite por worker, módulo admin temporal y cliente admin autenticado. Nombres UUID aíslan las filas. `admin_tax_cleanup` registra antes del POST los nombres propios y elimina Tax/TaxTemplate en teardown, incluso si falla una assertion; luego `admin_modulo` restaura su estado previo.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_admin_checkbox_state.py` — 4 passed en 9.89 s. Resultado final tras cleanup: 4 passed en 8.61 s; con `tests/test_admin_tax_enums_translation.py` y `tests/test_admin_tax_type_validation.py`: 18 passed en 11.91 s.
+- KEEP (4): para cada recurso (impuesto/plantilla), ausencia de `is_active` persiste `False` y presencia de checkbox `on` persiste `True`. Son efectos visibles en filas creadas por la ruta real; no se comprueba solo el status de redirect.
+- REFACTOR de fixture: el cleanup manual ocurría después de las assertions y no se ejecutaba ante fallos. Teardown ahora hace cleanup bajo contexto de app para cada nombre UUID registrado antes del POST, sin ampliar el scope mutable.
+- Cálculos: la tasa `10` solo valida datos del formulario, no se calcula impuesto ni se afirma un total; no hay expectativa financiera.
+- Mutation check: reemplacé temporalmente el lector del checkbox del alta de Tax por `is_active=True`. El caso `[None-False]` falló al observar `True`, mientras `[on-True]` pasó. Restauré el código productivo; diff de `cacao_accounting` vacío y los cuatro casos pasaron con xdist.
+- Calidad: black (127), ruff, flake8 y diff-check pasan. No hay cambios productivos.
+- Commit: `6af9af1a` (`test: guarantee checkbox fixture cleanup`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_admin_checkbox_state.py` | 4 | pending |
 | `tests/test_admin_company_access_recovery_2321.py` | 7 | pending |
 | `tests/test_admin_csrf_forms.py` | 6 | pending |
 | `tests/test_admin_deactivation_revokes_session.py` | 1 | pending |
