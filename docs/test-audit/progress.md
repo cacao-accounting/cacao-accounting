@@ -495,7 +495,7 @@
 | `tests/test_bank_account_currency_validation.py` | 2 | audited | 2→2 REFACTOR: prueba el formulario real; control determinístico desactiva la moneda después de cargar choices y exige rechazo sin cuenta persistida, mientras la moneda activa se guarda. Baseline 2 passed; final 2 passed; mutation de revalidación detectada; checks OK; `e18200b2`. |
 | `tests/test_bank_account_duplicate_http.py` | 1 | audited | 1→1 KEEP, sin cambios: primera alta redirige; el duplicado devuelve error controlado y deja exactamente una fila de esa compañía/número. Baseline 1 passed; final 1 passed; mutation sin restricción única detectada; checks OK; sin commit de prueba. |
 | `tests/test_bank_account_form_validation.py` | 13 | audited | 13→13 REFACTOR: elimina marcadores HTML exclusivos de TESTING, exige mensaje GL para cuenta de compañía ajena, y verifica valores exactos guardados en los controles positivos. Baseline 13 passed; final 13 passed; grupo de cuatro archivos bancarios 29 passed; mutación del máximo 150→151 detectada; checks OK; `27aebfd7`. |
-| `tests/test_bank_account_list_company_pagination.py` | 1 | pending |
+| `tests/test_bank_account_list_company_pagination.py` | 1 | audited | 1→1 REFACTOR: busca por término compartido entre Cacao/Alpha, sigue enlace de página 2 y comprueba query params company/search y todos los resultados Cacao sin filas Alpha ni resultado ajeno al término. Baseline 1 passed; final 1 passed; mutation de filtro explícito detectada; checks OK; `d015ae2d`. |
 | `tests/test_bank_account_reference_validation.py` | 17 | pending |
 | `tests/test_bank_account_search_currency.py` | 2 | pending |
 | `tests/test_bank_auto_reconcile_cross_rule_ambiguity.py` | 3 | pending |
@@ -2263,3 +2263,15 @@
 - Capacidad de detección: cambié temporalmente el máximo del nombre de cuenta de 150 a 151; el caso de 151 caracteres dejó de ser rechazado y la prueba falló. Restauré el producto, la corrida de los cuatro archivos pasó, y no quedó diff productivo.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, grupo relacionado y `git diff --check` pasan; Pylint no está instalado en `.venv`. Sin cambios a workflows o fixtures compartidas.
 - Commit de prueba: `27aebfd7` (`test: verify bank form boundaries`). Sin defectos de producto identificados.
+
+
+### Revisión individual: `tests/test_bank_account_list_company_pagination.py`
+
+- Módulo: CTM, búsqueda y paginación del listado de cuentas bancarias con compañía explícita; #2085.
+- Dependencias: app/usuario admin del fixture, 12 cuentas de Cacao y dos de Alpha con el mismo marcador de búsqueda, más una cuenta Cacao que no coincide con el término. Los resultados se solicitan por la ruta HTTP real.
+- Resultado previo: 1 passed en 8.41 s. Resultado final: 1 passed en 15.00 s.
+- Clasificación: REFACTOR el único caso. Ahora ejecuta la búsqueda, extrae el enlace real a página 2, comprueba que conserva `company=cacao` y `search=<término>`, sigue ese enlace y verifica que las 12 cuentas Cacao aparecen entre ambas páginas, sin cuenta Alpha ni el registro ajeno al término. La assertion del marcador `page=2` del HTML inicial fue reemplazada por navegación efectiva y resultados.
+- Contrato funcional: el filtro explícito limita las cuentas del listado a la compañía autorizada, y búsqueda/paginación conservan esos filtros en enlaces. No hay cálculos monetarios; las monedas son solo valores de fila.
+- Capacidad de detección: omití temporalmente el filtro `model.company == company` en la consulta de listado. Las cuentas Alpha con el mismo término aparecieron y el caso falló. Restauré productivo, repetí el archivo y `git diff --exit-code -- cacao_accounting` confirmó que no quedó cambio.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado en `.venv`. Sin cambios de workflow, producto, fixtures compartidas o coverage.
+- Commit de prueba: `d015ae2d` (`test: verify bank account list scope`). Sin defecto de producto identificado.
