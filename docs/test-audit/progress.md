@@ -585,7 +585,7 @@
 | `tests/test_cash_forecast_import_status.py` | CTM/importaciones: validación de estado del pronóstico y transición antes de persistir | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline/final 3 passed; grupo de importación de pronósticos y CTM: 16 passed. El escenario TOCTOU construye la fila mientras el pronóstico está Draft, cambia su estado a Approved antes de persistir y confirma el error de dominio y ausencia total de entradas; se conserva el rechazo por estado en validación y por fecha fuera del año fiscal. Mutación eliminando el guard de persistencia hizo fallar el escenario de transición. Sin cálculo de saldo; NIO150 solo es evidencia de la fila que se bloquea. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado; sin cambios productivos. Refs: 1049/2185. |
 | `tests/test_cash_forecast_incomplete_metadata.py` | CTM/multimoneda: metadatos y exclusión de proyecciones sin tasa de cambio | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline/final 3 passed; suite completa de pronóstico e importación CTM relacionada: 42 passed. Se conserva error legible para factura sin FX (importe/moneda/fecha), conversión completa con tasa y reporte detallado de entrada manual EUR incompleta. Fixture alinea base de factura: 100 USD × 36 NIO/USD = 3.600 NIO; si falta tasa, base ausente. Entrada manual 50 EUR sin tasa se excluye y reporta íntegramente. Mutación que invirtió multiplicación por división generó 2.777… en vez de 3.600 y falló. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado; sin cambios productivos. Refs: 1325. |
 | `tests/test_cash_forecast_interperiod_reversals.py` | CTM/R2R: impacto mensual de anulaciones y reversiones en caja | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline/final 1 passed; grupo de pronóstico, GL y conciliación de reversas: 47 passed. Se reemplazaron llamadas a helpers privados por filas mensuales del servicio público. Fixture corregida a partida doble: originales de ambos asientos cancelados, cada reversa ligada a la línea de su misma cuenta y reversa con voucher propio. Independiente: débito caja100 en mayo; reversa crédito100 en junio; pareja de cancelación y reversa en mayo por40 tiene efecto cero. Resultado mensual: mayo +100 y balance acumulado junio 0. Mutación que excluyó originales con reversa posterior hizo fallar el saldo de mayo. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado; sin cambios productivos. |
-| `tests/test_cash_forecast_link_permission.py` | 2 | pending |
+| `tests/test_cash_forecast_link_permission.py` | CTM/RBAC/UI: enlaces y rutas de pronóstico requieren consulta | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed; junto con visibilidad de acciones de caja: 13 passed. Un parser HTML extrae rutas semánticas en vez de comparar fragmentos `href`/`span`; comprueba las tres rutas (listado, comparación, entradas) denegadas con permiso de reportes pero sin consulta (403) y habilitadas con consultar (200 + contenido de cada página). Mutación que omitió autorización en comparación dio 200 y fue detectada. Sin cálculos. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado; sin cambios productivos. Refs: 2025. |
 | `tests/test_cash_forecast_non_finite_amount.py` | 4 | pending |
 | `tests/test_cash_payment_source_company_scope.py` | 21 | pending |
 | `tests/test_cash_reports_visibility.py` | 2 | pending |
@@ -2904,7 +2904,7 @@
 - Cálculo independiente: la proyección se registra en la misma moneda funcional de la compañía: 125 × factor de conversión identidad 1 = 125; entrada, salida y saldo proyectado esperado para junio son 125, 0 y 125, y no debe marcarse incompleta. La fecha 15-jun-2026 es posterior al `today_date` 15-may-2026, por lo que cae en zona proyectada.
 - Capacidad de detección: se forzó temporalmente que el resolver devolviera NIO; la matriz produjo `manual_inflow=0` (y el movimiento quedaba incompleto) en lugar de 125, haciendo fallar la assertion. Mutación restaurada y `git diff --exit-code -- cacao_accounting` confirmado.
 - Determinismo/calidad: cada caso tiene app/SQLite aislada, el código de moneda/compañía/pronóstico usa sufijos UUID; fechas congeladas explícitamente y no hay mocks. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios productivos, fixtures compartidas, workflows o coverage.
-- Commit: `a2b883b1` (`test: verifica moneda funcional del pronóstico`).
+- Commit: `89508779` (`test: verifica moneda funcional del pronóstico`).
 
 
 ### Revisión individual: `tests/test_cash_forecast_import_amount.py`
@@ -2928,7 +2928,7 @@
 - Cálculos: no hay cálculo de saldos ni conversión. `150` NIO y 10-may-2026 identifican la fila que se intenta persistir; el contrato auditado es la transición de estado. Año fiscal 2026 termina el 31-dic; 01-ene-2027 debe rechazarse.
 - Capacidad de detección: se retiró temporalmente el guard `status == Draft` de `persist_document`; la prueba de aprobación entre construcción y escritura falló porque no se lanzó el error esperado. Mutación restaurada; diff productivo vacío.
 - Determinismo/calidad: base y app propias por test, fechas explícitas, sin estado de otras pruebas; xdist usado. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios productivos, fixtures comunes, workflows o coverage.
-- Commit: `65402b85` (`test: simula aprobación antes de importar`).
+- Commit: `18ba225b` (`test: simula aprobación antes de importar`).
 
 
 ### Revisión individual: `tests/test_cash_forecast_incomplete_metadata.py`
@@ -2952,4 +2952,16 @@
 - Cálculos independientes: sin FX (moneda NIO y tasa 1). Mayo conserva +100 en caja; en junio la reversa aporta −100 y el balance acumulado vuelve a 0. La anulación/reversa del mismo período representa +40−40=0 y no afecta el flujo. Los vouchers de los asientos y reversas son distintos.
 - Capacidad de detección: al quitar temporalmente `reversa_posterior` de `effective_gl_scope`, el pronóstico dejó de incluir el original cancelado en mayo y falló el balance esperado de +100. Mutación restaurada y diff de producción vacío.
 - Determinismo/calidad: fechas, importes, libros y períodos explícitos; fixture de app SQLite aislada y xdist utilizado. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios productivos, fixtures globales, workflows o coverage.
-- Commit: `7f15366b` (`test: verifica reversas en matriz de caja`).
+- Commit: `12926e42` (`test: verifica reversas en matriz de caja`).
+
+
+### Revisión individual: `tests/test_cash_forecast_link_permission.py`
+
+- Módulo: CTM/RBAC/UI, visibilidad de enlaces y autorización para listar/comparar pronósticos y gestionar entradas.
+- Dependencias/componentes: app compartida del worker, escenario contable sembrado, roles/acciones de caja, sesión autenticada de prueba y rutas HTTP reales. El parser extrae los paths de enlaces sin asumir orden de atributos HTML.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_cash_forecast_link_permission.py -q` — 2 passed en 9.25 s. Resultado final: 2 passed en 10.39 s. Relacionados con visibilidad de caja: 13 passed en 14.02 s.
+- Clasificación: REFACTOR ambos casos. Mantiene la distinción entre solo `reportes` y permiso `consultar`. Sin consulta, no hay enlaces a forecast y listado/comparación/entradas responden 403. Con consulta, se muestran las tres rutas y cada una responde 200 con su contenido identificable. Se eliminó la assertion redundante de identidad entre fixtures; el escenario entrega directamente su app.
+- Cálculos: no aplica. No se consultan importes ni saldos; la autorización observada es el resultado.
+- Capacidad de detección: se retiró temporalmente `exige_acceso_compania(..., "consultar")` de la comparación; la ruta dio 200 al usuario sin permiso en lugar de 403 y el test falló. Fuente restaurada, diff productivo vacío.
+- Determinismo/calidad: los nombres de usuario/rol usan UUID; escenario DB del worker restaura estado por test; las rutas se iteran en orden estable. Black (formato aplicado y verificado), Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. Sin cambios productivos, fixtures globales, workflows o coverage.
+- Commit: `04f0ac1f` (`test: verifica permisos de enlaces de pronóstico`).
