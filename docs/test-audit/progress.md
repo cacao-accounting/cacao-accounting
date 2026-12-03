@@ -9,6 +9,12 @@
 - Inventario: 962 archivos `test_*.py`, `tests/conftest.py` (fixtures comunes); 5.740 casos recogidos.
 - Checkout inicial: untracked preexistente `cacao_accounting/migrations/script.py.mako`, preservado.
 
+## Validaciones globales intermedias
+
+- Tras el hallazgo fiscal #2018: `pytest -n auto` — 5.658 passed, 61 skipped, 5.719 casos, 20:22; CI GitHub final de esa corrección aún no se consultó.
+- Tras el hallazgo de acceso de libros Cloud: `.venv/bin/python -m pytest -n auto` — 5.627 passed, 61 skipped, 213 warnings, 18:36; 4 workers. El conteo menor refleja eliminaciones/consolidaciones de pruebas en la auditoría ya realizada; no se midió coverage.
+- La corrida final con workers alternativos y el CI remoto quedan pendientes al completar el inventario.
+
 ## Archivos auditados
 
 | Archivo | Módulo | Inicial | KEEP | REFACTOR | MERGE | REMOVE | REPLACE | ADD | Final | Estado | Evidencia/nota |
@@ -430,7 +436,7 @@
 | `tests/test_admin_role_list_active_only.py` | 3 | audited | 1 KEEP, 1 REFACTOR, 1 MERGE; final 2; baseline 3 passed, final 2 passed; relacionados 12 passed; lint OK; commit `4ea4e3fb`.
 | `tests/test_admin_role_permission_concurrency.py` | 1 | audited | 1 KEEP; baseline/post 1 passed; repeat xdist n=2 1 passed; related 8 passed; lint OK; no changes.
 | `tests/test_admin_tax_enums_translation.py` | 4 | audited | 4 REFACTOR; baseline/post 4 passed; relacionados 21 passed; Black/Ruff/Flake8 OK; commit `0d42299e`.
-| `tests/test_admin_tax_rule_form.py` | 40 | audited | 42→40; defecto real de cuenta fiscal multiempresa corregido. `test: audit fiscal rule posting contracts` `f22c6e51`; fix de producto `f5e49e4e`. Suite completa posterior: 5,658 passed, 61 skipped. Linters y 116 pruebas fiscales relacionadas pasan; ver `production-code-changes.md`.
+| `tests/test_admin_tax_rule_form.py` | 40 | audited | 42→40; defecto real de cuenta fiscal multiempresa corregido. `test: audit fiscal rule posting contracts` `f22c6e51`; fix efectivo en HEAD `64dc3213`. Suite completa posterior: 5,658 passed, 61 skipped. Linters y 116 pruebas fiscales relacionadas pasan; ver `production-code-changes.md`.
 | `tests/test_admin_tax_type_validation.py` | 9 | audited | 10→9; baseline 10 passed, final 9 passed, relacionados 21 passed. `test: audit tax type validation contracts` `ed7693ef`; Black/Ruff/Flake8/pydocstyle/mypy OK; comentarios en #1685 y #2387.
 | `tests/test_admin_user_errors_i18n.py` | 8 | audited | 8→8; baseline/final 8 passed, relacionados 31 passed. `test: strengthen user error locale contract` `6b17c438`; Black/Ruff/Flake8 OK; nota en #1740.
 | `tests/test_admin_user_roles_integrity.py` | 5 | audited | 5→5; baseline/final 5 passed, relacionados 12 passed; reforzada supervivencia del vínculo tras duplicado rechazado. Commit `b5ca458e`; checks completos OK; comentarios #1682/#2006.
@@ -542,7 +548,7 @@
 | `tests/test_bank_transaction_positive_side.py` | CTM: seleccionar el retiro positivo en conciliación | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 13 passed; mutaciones de selección de retiro y valor de formulario detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `ff861fd8`. |
 | `tests/test_base_en_catalog_translation.py` | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; junto con clasificación de reportes 23 passed; mutación española detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `41822973`. |
 | `tests/test_batch_item_ownership_1754.py` | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; relacionados 11 passed; mutación de propiedad detectada en validador y writer con origen válido; Black/Ruff/Flake8/mypy/pydocstyle OK; commit `46062456`. |
-| `tests/test_book_detail_missing.py` | 2 | pending |
+| `tests/test_book_detail_missing.py` | 2 | 2 | 0 | 0 | 0 | 0 | 2 | 4 | audited | Baseline 2 passed; 2 regresiones nuevas reprodujeron exposición Cloud antes del fix; final y relacionados 11 passed; suite global tras fix: 5.627 passed, 61 skipped; Black/Ruff/Flake8/mypy/pydocstyle/complexipy OK; commits `46c658a1` (test), `f8dee9ed` (fix). |
 | `tests/test_book_edit_mapping_guard_1775.py` | 1 | pending |
 | `tests/test_bootstrap_incomplete_contract.py` | 5 | pending |
 | `tests/test_breadcrumb_accessible_name.py` | 1 | pending |
@@ -1493,7 +1499,7 @@
 - Cálculo independiente del defecto: factura NIO 100.00 × 10% = impuesto 10.00; total 110.00. Antes del fix el posting aceptaba cuenta fiscal de compañía ajena y persistía seis líneas (tres por cada libro activo), balanceadas pero con violación de aislamiento. La prueba primero falló con `DID NOT RAISE PostingError`; tras la corrección verificó rechazo, `docstatus == 0` y cero GL.
 - Corrección excepcional mínima de producto: `posting_service._create_gl_entry` ahora comprueba que la cuenta del asiento pertenece a la compañía del contexto, antes de crear la fila. Detalle reproducible en `production-code-changes.md`.
 - Linters y checks: Black, Ruff, Flake8, pydocstyle y mypy completos; complexipy del archivo productivo dentro del máximo 20; `git diff --check` pasó. Sin workflows modificados. Mutación real previa a la corrección: el test de regresión falla contra el código anterior.
-- Commits: `f5e49e4e` (`fix: validate company scope for GL accounts`; Refs: 2018) y `f22c6e51` (`test: audit fiscal rule posting contracts`; Refs: 2018). Registro de auditoría pendiente de commit.
+- Commits: `64dc3213` (`fix: validate company scope for GL accounts`; Refs: 2018) y `f22c6e51` (`test: audit fiscal rule posting contracts`; Refs: 2018). Registro de producción: `production-code-changes.md`.
 
 
 ### Revisión individual: `tests/test_admin_tax_type_validation.py`
@@ -2825,3 +2831,16 @@
 - Capacidad de detección: retiré temporalmente la condición `batch.item_code != item.code` manteniendo la verificación de existencia/actividad. Ambas pruebas fallaron: el validador no rechazó el lote y el writer no lanzó el error esperado con una recepción origen/capa/saldo válidos. Mutación restaurada; `git diff --exit-code -- cacao_accounting` pasó.
 - Determinismo/calidad: IDs aleatorios únicos, datos aislados por fixture y xdist; no hay dependencias de orden. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. No hubo cambios productivos, de fixtures comunes, workflows o coverage.
 - Commit: `46062456` (`test: valida lote ajeno en devolución de compra`).
+
+
+### Revisión individual: `tests/test_book_detail_missing.py`
+
+- Módulo: R2R/RBAC Cloud, detalle y listado de libros contables.
+- Dependencias/componentes: rutas HTTP reales `/accounting/book/<code>` y `/accounting/book/list`, usuario autenticado, `Book`, `UserCompanyAccess`, `exige_acceso_compania` y `authorized_company_codes`. `SESSIONS.md` documenta que la compañía requiere grant explícito y que los usuarios sin grant no deben obtener recursos de compañías ajenas.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_book_detail_missing.py -q` — 2 passed en 7.64 s. Las dos regresiones añadidas se ejecutaron antes del cambio de producción: detalle de libro Alpha devolvió 200 en vez de 403 y el listado incluía el código, nombre y entidad Alpha. Resultado posterior del grupo (`test_book_detail_missing.py`, `test_accounting_company_guard.py`, `test_book_edit_mapping_guard_1775.py`): 11 passed en 16.35 s. La suite completa posterior al fix pasó 5.627, omitió 61, produjo 213 warnings y tardó 18:36 con 4 workers.
+- Clasificación: KEEP los 2 casos existentes (404 de identificador inexistente y 200 con contenido identificable para `DEFAULT_BOOK`). ADD `test_detalle_de_libro_de_otra_compania_se_deniega_en_cloud` y `test_listado_de_libros_oculta_companias_sin_acceso_en_cloud`: ambos usan Cloud explícito, conceden solo `cacao` y verifican que el libro Alpha no se revela; el control del listado conserva el libro autorizado.
+- Hallazgo de producto: el detalle solo exigía permiso de módulo y el listado consultaba libros sin filtro de compañía. Antes del fix se reprodujo con usuario admin asignado únicamente a `cacao`: el detalle devolvió 200 y mostró el recurso Alpha; el listado también reveló código, nombre y entidad. Se corrigió mediante `exige_acceso_compania` en el detalle y el filtro por `authorized_company_codes` en el listado. Es una corrección mínima a un incumplimiento explícito de aislamiento, separada del commit de tests. La evidencia ampliada está en `docs/test-audit/production-code-changes.md`.
+- Cálculos: no aplican. Determinismo: códigos y nombres generados por UUID; base SQLite restaurada por caso; xdist usado. Sin cambios en fixtures globales, workflows o coverage.
+- Validación de regresión: los dos tests nuevos fallaron en HEAD previo por exposición real; después del fix pasan y verifican HTTP 403/supresión de datos en detalle y ausencia en lista. La suite completa paralela posterior al fix pasó. No hubo una mutación artificial aparte de la reproducción del defecto.
+- Linters: Black, Ruff, Flake8, mypy, pydocstyle y `complexipy cacao_accounting/contabilidad/routes.py --max-complexity-allowed 20` pasan; Pylint no está instalado.
+- Commits: tests `46c658a1` (`test: cubre el alcance de libros por compañía`); corrección productiva `f8dee9ed` (`fix: restringe libros contables por compañía`).
