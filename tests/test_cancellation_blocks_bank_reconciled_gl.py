@@ -15,7 +15,6 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.bancos.reconciliation_service import bank_transaction_pending_amount
-from cacao_accounting.contabilidad.cancellation_service import active_cancellation_dependencies
 from cacao_accounting.contabilidad.journal_service import (
     JournalValidationError,
     cancel_submitted_journal,
@@ -26,6 +25,7 @@ from cacao_accounting.database import (
     Bank,
     BankAccount,
     BankTransaction,
+    ComprobanteContable,
     GLEntry,
     Reconciliation,
     ReconciliationItem,
@@ -60,10 +60,12 @@ def _journal() -> str:
 def _reconciliation(journal_id: str, *, status: str = "reconciled") -> str:
     """Crea el movimiento bancario y su partida contra la línea GL del diario."""
     gl_entry = (
-        database.session.execute(select(GLEntry).where(GLEntry.voucher_id == journal_id).order_by(GLEntry.id))
+        database.session.execute(select(GLEntry).where(GLEntry.voucher_id == journal_id, GLEntry.account_code == "1101"))
         .scalars()
         .first()
     )
+    assert gl_entry is not None
+    assert (gl_entry.debit, gl_entry.credit) == (Decimal("100"), Decimal("0"))
     bank = Bank(name="Banco 1316", is_active=True)
     database.session.add(bank)
     database.session.flush()
@@ -81,7 +83,7 @@ def _reconciliation(journal_id: str, *, status: str = "reconciled") -> str:
         bank_account_id=account.id,
         posting_date=FECHA,
         deposit=Decimal("100"),
-        is_reconciled=True,
+        is_reconciled=status != "cancelled",
     )
     database.session.add(transaction)
     database.session.flush()
@@ -110,34 +112,36 @@ def _reconciliation(journal_id: str, *, status: str = "reconciled") -> str:
     return str(item.id)
 
 
-def test_dependencia_detecta_conciliacion_contra_linea_gl(entorno_contable_aislado):
-    """La dependencia aparece para el diario aunque el destino sea la línea GL."""
-    from cacao_accounting.database import ComprobanteContable
-
-    app = entorno_contable_aislado.app
-    with app.app_context():
-        journal_id = _journal()
-        _reconciliation(journal_id)
-        journal = database.session.get(ComprobanteContable, journal_id)
-
-        dependencies = active_cancellation_dependencies(journal, "journal_entry", journal_id)
-
-        assert [(dependency.kind, dependency.detail) for dependency in dependencies] == [
-            ("conciliacion bancaria", "reconciliation_item")
-        ]
-
-
 def test_dependencia_ignora_partidas_canceladas(entorno_contable_aislado):
-    """Una partida cancelada no bloquea la anulación."""
-    from cacao_accounting.database import ComprobanteContable
-
+    """Una partida cancelada permite anular y deja evidencia GL balanceada."""
     app = entorno_contable_aislado.app
     with app.app_context():
         journal_id = _journal()
-        _reconciliation(journal_id, status="cancelled")
-        journal = database.session.get(ComprobanteContable, journal_id)
+        item_id = _reconciliation(journal_id, status="cancelled")
+        actor_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
 
-        assert not active_cancellation_dependencies(journal, "journal_entry", journal_id)
+        cancel_submitted_journal(journal_id, user_id=actor_id, reason="La conciliación ya fue cancelada")
+
+        journal = database.session.get(ComprobanteContable, journal_id)
+        assert journal is not None
+        assert journal.status == "cancelled"
+        item = database.session.get(ReconciliationItem, item_id)
+        assert item is not None
+        assert item.status == "cancelled"
+        transaction = database.session.get(BankTransaction, item.reference_id)
+        assert transaction is not None
+        assert transaction.is_reconciled is False
+        assert bank_transaction_pending_amount(transaction) == Decimal("100")
+
+        entries = database.session.execute(select(GLEntry).where(GLEntry.voucher_id == journal_id)).scalars().all()
+        originals = [entry for entry in entries if not entry.is_reversal]
+        reversals = [entry for entry in entries if entry.is_reversal]
+        assert len(originals) == len(reversals) == 2
+        assert all(entry.is_cancelled for entry in originals)
+        assert sorted((entry.account_code, entry.debit, entry.credit) for entry in reversals) == [
+            ("1101", Decimal("0"), Decimal("100")),
+            ("4101", Decimal("100"), Decimal("0")),
+        ]
 
 
 def test_anulacion_del_diario_se_bloquea_con_conciliacion_activa(entorno_contable_aislado):
@@ -148,8 +152,9 @@ def test_anulacion_del_diario_se_bloquea_con_conciliacion_activa(entorno_contabl
         item_id = _reconciliation(journal_id)
         actor_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
 
-        with pytest.raises(JournalValidationError, match="efectos activos"):
+        with pytest.raises(JournalValidationError, match="efectos activos") as exc_info:
             cancel_submitted_journal(journal_id, user_id=actor_id, reason="Prueba de bloqueo")
+        assert item_id in str(exc_info.value)
 
         item = database.session.get(ReconciliationItem, item_id)
         assert item is not None
