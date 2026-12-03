@@ -26,6 +26,7 @@
 | `tests/test_account_hierarchy_snapshot_reads.py` (eliminado) | R2R: concurrencia de jerarquía contable | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | audited | Ambos casos llamaban helpers privados; sus invariantes quedan verificadas por rutas y adapter reales en `test_account_hierarchy_entrypoint_snapshot.py`. Casos supervivientes relacionados: 4 passed, 4 omitidos localmente. Commit `d4e128ca`. |
 | `tests/test_account_type_choices_contract.py` | R2R: edición de tipo de cuenta | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | 1 pasó antes/después; relacionado con guardas de edición: 3 passed; black/ruff/flake8 OK; retirada temporal de la opción detectada por el test; commit `283ee9f8`. |
 | `tests/test_accounting_action_permission.py` | RBAC: permiso de alta de monedas | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | 3 passed antes/después; black/ruff/flake8 OK; mutación que quitó `crear` detectada; sin cambios al archivo. |
+| `tests/test_accounting_catalog_company_scope.py` | RBAC: aislamiento de catálogos por compañía | 16 | 14 | 1 | 0 | 1 | 0 | 0 | 15 | audited | Baseline 16 passed; final 26 passed junto con la suite compartida de 404; black/ruff/flake8 OK. Eliminada prueba de 404 duplicada y assertion equivalente; commit `001906fc`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -198,12 +199,38 @@
 - Aislamiento/calidad: DB por aplicación efímera, códigos y usuarios con sufijo UUID; no comparte estado entre pruebas. Black (127), ruff, flake8 y diff-check pasan.
 - Evaluación: aunque los dos negativos prueban la misma ruta, las diferencias de roles detectan regresiones distintas (crear por mero acceso y crear por permiso de solo lectura); conservar separados ayuda al diagnóstico. No hubo commit de pruebas porque el archivo no requirió cambios; esta evaluación queda registrada en Git.
 
+### Revisión individual: `tests/test_accounting_catalog_company_scope.py`
+
+- Módulo: RBAC/aislamiento multiempresa para proyectos, unidades de negocio, cuentas y centros de costo.
+- Dependencias/fixtures: app y SQLite `:memory:` independientes por test; compañías local (`cacao`) y extranjera (`alpha`), nombres/códigos señuelo distinguibles, usuarios con grants distintos y rol de borrado. Clientes Flask reales. Cost centers duplican `code` entre compañías para comprobar resolución por ULID. El fixture cierra sesión y engine tras cada caso.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_accounting_catalog_company_scope.py` — 16 passed en 22.11 s. Resultado final: archivo junto con `tests/test_accounting_catalog_missing_404.py` — 26 passed en 25.28 s.
+- KEEP `test_project_list_hides_foreign_company_data_and_selector_option`: identidad local visible, compañía y proyecto ajenos ocultos, link local correcto.
+- KEEP `test_project_list_uses_authorized_company_instead_of_foreign_default`: grant exclusivo a `alpha` no expone el default `cacao`.
+- KEEP `test_project_list_rejects_forced_foreign_company`: query string forzada recibe 403 sin contenido ajeno.
+- KEEP `test_project_list_accepts_own_company_and_requires_any_grant`: selección autorizada responde y un usuario sin grants recibe 403.
+- KEEP `test_project_detail_requires_company_access`: detalle propio funciona y el extranjero responde 403 sin revelar nombre/empresa.
+- KEEP `test_project_edit_form_requires_company_access`: formulario propio funciona; GET/POST extranjero se rechazan y el registro conserva sus valores/propietario.
+- KEEP `test_company_selector_is_empty_without_company_grants`: el selector de compañías no vuelve a listar todas las entidades ante un usuario sin grants.
+- KEEP `test_project_delete_requires_company_access`: operación ajena denegada e intacta, eliminación permitida local.
+- KEEP `test_unit_list_and_detail_require_company_access`: lista, filtro forzado y detalle muestran solo datos autorizados.
+- KEEP `test_unit_list_uses_authorized_company_instead_of_foreign_default`: lista de unidades sigue el grant alpha aunque cacao sea default.
+- KEEP `test_unit_edit_and_delete_require_company_access`: GET local permitido, foreign denegado, POST forjado no altera unidad ajena, intento de mover una local a compañía ajena conserva su owner, y delete respeta ownership.
+- REFACTOR `test_account_list_detail_and_edit_require_company_access`: conservé sus pruebas funcionales de lista, ocultamiento, filtro, grants, detalles y formularios; retiré solo la assertion 404 repetida, ya cubierta para el endpoint por `test_accounting_catalog_missing_404.py`.
+- KEEP `test_cost_center_list_detail_and_edit_require_company_access`: lista, filtro, ausencia de grants, detalle y formularios separan acceso propio/ajeno.
+- KEEP `test_cost_center_duplicate_code_resolves_inside_authorized_company`: el código repetido se resuelve por id de registro y no filtra la fila homónima ajena.
+- KEEP `test_cost_center_edit_and_delete_reject_foreign_company`: no permite cambio de compañía ni borrado extranjero; el registro local autorizado sí se elimina.
+- REMOVE `test_project_detail_unknown_code_returns_404`: mismo método/ruta y contrato de respuesta que el caso de proyecto de `test_accounting_catalog_missing_404.py`; consolidado allí para una batería común de IDs ausentes.
+- Revisión de resultados: los nombres y códigos distintos permiten distinguir fugas; cada operación negada que podía mutar verifica además que la fila mantiene nombre/compañía o continúa existiendo. No hay cálculos financieros.
+- Aislamiento: no comparte registros ni base entre tests/workers; datos fijos viven únicamente en el SQLite de la instancia, y variantes mutables son verificadas dentro de su caso.
+- Mutation testing: no ejecutado en este archivo; se mantuvieron múltiples pruebas HTTP independientes de las cuatro superficies de catálogo, y la mutation selectiva de permiso ejecutada en el archivo RBAC anterior valida la detección de bypass de acción, no sustituye la cobertura de compañía.
+- Calidad: black (127), ruff, flake8 y diff-check pasan. No cambia productivo, workflow ni exclusiones.
+- Commit: `001906fc` (`test: remove redundant catalog 404 assertion`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
 | `tests/test_account_type_choices_contract.py` | 1 | pending |
-| `tests/test_accounting_catalog_company_scope.py` | 16 | pending |
 | `tests/test_accounting_catalog_missing_404.py` | 11 | pending |
 | `tests/test_accounting_company_guard.py` | 7 | pending |
 | `tests/test_accounting_engine_dedicated.py` | 13 | pending |
