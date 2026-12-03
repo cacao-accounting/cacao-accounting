@@ -505,7 +505,7 @@
 | `tests/test_bank_balance_currency_1560.py` | 2 | audited | 2→2 KEEP sin cambios: ambas APIs conservan el saldo USD de cuenta separado del total KPI NIO. Baseline 2 passed/9.11 s; final 2 passed/8.73 s; dashboard/query relacionados 18 passed; mutar ambas lecturas para usar el débito base (360 como USD) fue detectado en cada prueba; checks OK; sin commit de test.
 | `tests/test_bank_balance_summary_currency.py` | 1 | audited | 1→1 KEEP: compara el saldo final del resumen USD con importes de cuenta USD, incluida una revaluación que no mueve USD. Baseline 1 passed/7.74 s; final 1 passed/8.19 s; relacionados 7 passed; mutación que fuerza conversión de los importes base produjo 99.6164 USD y fue detectada; checks OK; sin commit de test.
 | `tests/test_bank_difference_reconciliation_transition.py` | 1 | audited | 1→1 REFACTOR; elimina el conteo de llamada a helper y conserva el contrato de autorización de transición bajo `INTERNAL_CONTROLS_ENFORCE`, comprobando estado persistido. Baseline 1 passed/8.42 s; final 1 passed/8.49 s; mutación que elimina el contexto autorizado detectada; Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; commit `d8e2248a`. |
-| `tests/test_bank_import_actor_1067.py` | 5 | pending |
+| `tests/test_bank_import_actor_1067.py` | 4 | audited | 5→4: MERGE los dos tamaños del test del adaptador, pues el adaptador no ejecuta el umbral del worker; conserva 100/101 en el test de propagación sync/async. REFACTOR el rechazo revocado para exigir mensaje de autorización exacto y cero partidas de conciliación de la transacción. Baseline 5 passed/11.01 s; final 4 passed/11.40 s; relacionados 24 passed, 1 skipped; mutaciones de actor omitido en adaptador y worker detectadas; Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; commit `3f5d2761`. |
 | `tests/test_bank_internal_transfer_batch_reconcile_1303.py` | 2 | pending |
 | `tests/test_bank_list_empty_state.py` | 1 | pending |
 | `tests/test_bank_matching_real_candidates.py` | 11 | pending |
@@ -2383,3 +2383,15 @@
 - Capacidad de detección: eliminé temporalmente el establecimiento del contexto autorizado en `bank_reconciliation_transition`; el `flush` falló con el error de dominio esperado y la prueba detectó la mutación. Código restaurado byte por byte; `git diff --exit-code -- cacao_accounting` pasó.
 - Aislamiento y calidad: identificadores UUID y fixture aislada; el archivo pasa bajo xdist. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado en `.venv`.
 - Sin cambios productivos, de fixtures compartidas, workflows o coverage. Commit de prueba: `d8e2248a` (`test: verify bank difference transition guard`).
+
+
+### Revisión individual: `tests/test_bank_import_actor_1067.py`
+
+- Módulo: CTM/importación bancaria, conservación del actor que originó el lote y autorización de conciliación automática.
+- Dependencias: las pruebas de transferencia usan un reader controlado y capturan el contexto entregado al procesador; el caso de rechazo persiste cuenta, lote, regla y movimiento con SQLite aislado y ejecuta la conciliación automática real.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_bank_import_actor_1067.py -q` — 5 passed en 11.01 s. Resultado final: 4 passed en 11.40 s. Archivo relacionado con importación e identidad bancaria: 24 passed, 1 skipped en 13.60 s.
+- Clasificación: MERGE los dos tamaños del test `build_document`, reducidos a dos filas en un escenario; esa operación no pasa por el umbral de worker. KEEP los tamaños 100 y 101 del test `ImportService.execute`, que sí prueban las rutas síncrona y asíncrona y verifican que cada una transmite el actor y el lote al procesador. REFACTOR el rechazo por actor revocado: ahora exige el mensaje exacto de falta de autorización y ausencia de `ReconciliationItem` para el movimiento; elimina el conteo global de conciliaciones y el mensaje meramente no vacío.
+- Cálculos: el monto `1` de cada fila del adaptador es dato transportado, no cálculo. En el caso de rechazo, el depósito y candidato tienen 100 NIO; no se produce asignación porque la autorización del actor revocado falla antes de aplicar la conciliación. No hay conversión ni asiento.
+- Capacidad de detección: al quitar el actor del documento generado, la prueba del adaptador falló con `KeyError`; al sustituir por `None` el `created_by` del contexto del worker, fallaron los dos escenarios 100/101. Ambas mutaciones se restauraron byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
+- Aislamiento y calidad: identificador de usuario de la fixture; base aislada; el worker se inicia en un thread real y se une con timeout determinista. Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado. No se modificó producto, fixture compartida, workflow o coverage.
+- Commit de prueba: `3f5d2761` (`test: audit bank import actor contracts`).
