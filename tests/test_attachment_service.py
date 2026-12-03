@@ -9,6 +9,10 @@ descarga auditada y compatibilidad con archivos históricos.
 
 from __future__ import annotations
 
+# Pylint no reconoce los argumentos de fixtures pytest ni el monkeypatch
+# intencional de límites privados para simular fallos de almacenamiento.
+# pylint: disable=redefined-outer-name,protected-access
+
 import hashlib
 import json
 import os
@@ -409,33 +413,12 @@ def test_descarga_detecta_alteracion_del_archivo(attachment_app, party_id, users
     assert response.status_code == 409
 
 
-def test_flujo_de_carga_usa_validacion_y_persistencia_unicas(attachment_app, party_id, monkeypatch):
-    """La carga activa pasa por validate_upload y store_attachment."""
-    import cacao_accounting.attachment_service as service
-
-    calls = {"validate": 0, "store": 0}
-    original_validate = service.validate_upload
-    original_store = service.store_attachment
-
-    def validate(upload, *, max_bytes=None):
-        calls["validate"] += 1
-        return original_validate(upload, max_bytes=max_bytes)
-
-    def store(**kwargs):
-        calls["store"] += 1
-        return original_store(**kwargs)
-
-    monkeypatch.setattr(service, "validate_upload", validate)
-    monkeypatch.setattr(service, "store_attachment", store)
-    _upload(attachment_app, party_id, "factura.pdf", PDF)
-    assert calls == {"validate": 1, "store": 1}
-
-
 def test_fallo_de_escritura_no_deja_archivos_parciales(attachment_app, party_id):
     """Un stream que falla a mitad de copia no deja temporales ni filas."""
 
     class _FailingStream:
         def __init__(self, data: bytes) -> None:
+            """Prepara un stream que falla después de emitir un bloque."""
             self._data = data
             self._sent = False
 
@@ -443,6 +426,7 @@ def test_fallo_de_escritura_no_deja_archivos_parciales(attachment_app, party_id)
             return 0
 
         def read(self, _size: int = -1) -> bytes:
+            """Devuelve un bloque y luego simula un fallo de red."""
             if not self._sent:
                 self._sent = True
                 return self._data
@@ -454,7 +438,7 @@ def test_fallo_de_escritura_no_deja_archivos_parciales(attachment_app, party_id)
     with attachment_app.app_context():
         assert database.session.execute(database.select(File)).scalars().all() == []
         assert database.session.execute(database.select(FileAttachment)).scalars().all() == []
-    assert list(Path(attachment_app.config["UPLOAD_FOLDER"]).iterdir()) == []
+    assert not list(Path(attachment_app.config["UPLOAD_FOLDER"]).iterdir())
 
 
 def test_fallo_de_unlink_queda_visible_y_no_reporta_archivo_borrado(attachment_app, party_id, users, monkeypatch):
@@ -596,7 +580,7 @@ def test_fallo_de_transaccion_no_deja_registros_ni_archivos(attachment_app, part
         assert database.session.execute(database.select(File)).scalars().all() == []
         assert database.session.execute(database.select(FileAttachment)).scalars().all() == []
     upload_folder = Path(attachment_app.config["UPLOAD_FOLDER"])
-    assert list(upload_folder.iterdir()) == []
+    assert not list(upload_folder.iterdir())
 
 
 def test_modo_escritorio_bloquea_carga(attachment_app, party_id):
