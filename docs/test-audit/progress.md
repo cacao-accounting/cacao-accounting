@@ -448,7 +448,7 @@
 | `tests/test_approval_invalid_action_review.py` | 1 | audited |
 | `tests/test_approval_matrix_any_rule_1701.py` | 2 | audited |
 | `tests/test_approval_matrix_reference_validation.py` | 9 | audited |
-| `tests/test_approval_matrix_render_state.py` | 1 | pending |
+| `tests/test_approval_matrix_render_state.py` | 1 | audited |
 | `tests/test_approval_notes_prerequisites_1375.py` | 4 | pending |
 | `tests/test_approval_reject_disabled.py` | 1 | pending |
 | `tests/test_approval_reject_lock.py` | 2 | pending |
@@ -1713,3 +1713,17 @@
 - Checks: archivo y ANY/precedencia, 11 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
 - Hallazgos/producto: ninguno; sin cambios productivos o workflows.
 - Commit: `b93ba47a` (`test: audit approval matrix reference forms`; Refs: 1995).
+
+| `tests/test_approval_matrix_render_state.py` | 1 | audited | 1→1; select fixed supported doctype; parse rendered table rows and verify each active/inactive state maps to its accessible inverse action. Baseline 1 passed; final + reference validation 10 passed; swapped-label mutation detected; checks OK; commit `86c89b36`; #2002/#2004.
+
+### Revisión individual: `tests/test_approval_matrix_render_state.py`
+
+- Módulo: UI Cloud de reglas de aprobación, estado visible y accesibilidad de la acción inversa.
+- Dependencias: fixture SQLite, matriz activa/inactiva persistida y cliente admin autenticado; prueba observa formulario renderizado.
+- Resultado previo: 1 passed. Final: 1 passed; con validación de referencias de matriz, 10 passed bajo xdist.
+- Clasificación: KEEP caso. REFACTOR tipo de documento de `next(iter(DOCUMENT_TYPES))` a `purchase_order` conocido y análisis de HTML por fila para no acoplarse a strings/espacios de markup. Ahora vincula cada fila: Activa→Deshabilitar, Inactiva→Habilitar, tanto en `aria-label` como en `title`.
+- Contrato: etiquetas accesibles nombran la acción posible de cada regla, alineadas con su estado persistido/visible.
+- Mutación: invertí temporalmente la expresión Jinja de la acción y el test falló al asociar Activa con Habilitar. Template restaurado; diff de producto vacío.
+- Checks: test + validación de referencias, 10 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: ninguno; sin cambios productivos o workflows.
+- Commit: `86c89b36` (`test: verify approval matrix action labels`; Refs: 2002, 2004).
