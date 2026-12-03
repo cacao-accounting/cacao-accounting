@@ -461,7 +461,7 @@
 | `tests/test_arap_allocation_persisted_fingerprint.py` | 10 | audited |
 | `tests/test_arap_credit_balance_and_subledger.py` | 9 | audited |
 | `tests/test_arap_exchange_rate_guard.py` | 2 | audited |
-| `tests/test_arap_gl_orphan_rows_1837.py` | 3 | pending |
+| `tests/test_arap_gl_orphan_rows_1837.py` | 3 | audited |
 | `tests/test_arap_historical_fx_1545.py` | 7 | pending |
 | `tests/test_arap_ledger_contract.py` | 2 | pending |
 | `tests/test_arap_open_item_identity.py` | 13 | pending |
@@ -1893,3 +1893,16 @@
 - Mutación: quitar temporalmente el filtro `ExchangeRate.date <= posting_date` seleccionó USD/NIO 99 en vez de 36 y permitió GBP/EUR usando la cotización futura; fallaron ambas pruebas. Código productivo restaurado y diff vacío.
 - Aislamiento/calidad: fecha fija; catálogo y motor SQLite por fixture, no hay orden ni estado compartido. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambio de producto, workflow, coverage o exclusiones.
 - Issue histórico #961 (fallback unitario AR/AP) actualizado con la validación de corte temporal. Commit de prueba: `7fad8eac` (`test: guard historical ARAP exchange rates`; Refs: 961). El commit de progreso se registrará después.
+
+| `tests/test_arap_gl_orphan_rows_1837.py` | 3 | audited | 3→3; verificar reconciliación por dimensiones exactas de una línea huérfana, filtro de tercero y moneda funcional sin libro; eliminar assertion estructural de existencia de libro; checks OK; commit `05ecee8a` (`test: assert orphan ARAP reconciliation rows`; Refs: 1837).
+
+### Revisión individual: `tests/test_arap_gl_orphan_rows_1837.py`
+
+- Módulo: R2R, conciliación AR/AP contra GL; evidencia de cuenta de control sin tercero y/o libro, filtros de tercero/divisa y diagnóstico de diferencias.
+- Dependencias: fixtures aisladas de compañía, cuenta AP y tercero en SQLite; inserción GL real y `reconcile_arap_to_gl` público en modo log. No hay mocks. La fixture contable también provee la app y el catálogo; se quitó el parámetro redundante `app` y `del entorno_contable` para expresar esta relación explícitamente.
+- Resultado previo/final: `.venv/bin/pytest -n auto tests/test_arap_gl_orphan_rows_1837.py` — 3 passed (8.85 s baseline), 3 passed (10.34 s final).
+- Clasificación individual: KEEP `test_la_conciliacion_expone_gl_sin_tercero_ni_libro`; REFACTOR exige una sola dimensión AP sin tercero/libro y comprueba en la misma línea subledger 0, GL 50 y diferencia −50. KEEP el filtro por tercero y comprueba que la conciliación filtrada permanece balanceada y solo contiene el proveedor solicitado; elimina `assert libro.id`, que no verificaba el contrato y consultaba un libro irrelevante. KEEP el filtro NIO para GL sin libro y verifica toda la línea AP con moneda NIO, saldo/diferencia exactos. Cantidad 3→3.
+- Cálculo independiente: cuenta de control AP se presenta con signo crédito positivo; crédito GL 50 y subledger 0 dan diferencia 0−50=−50, fuera de tolerancia 0.01. Sin libro, `company_currency=NIO` debe conservar la fila en filtro NIO. La fila sin tercero no debe entrar a la conciliación filtrada por el ID de un proveedor.
+- Mutaciones: eliminar el filtro GL por `party_id` hizo fallar el escenario filtrado; sustituir `coalesce(Book.currency, GLEntry.company_currency)` por la moneda del libro hizo fallar el filtro NIO sin libro; cambiar `outerjoin(Book, ...)` a join interno hizo desaparecer la fila huérfana y falló el test principal. Producto restaurado tras cada mutación, sin diff productivo.
+- Aislamiento/calidad: fixture contable restaurada por test y por worker, identificadores voucher exclusivos; no comparte efectos entre pruebas. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto, workflow, coverage o exclusiones.
+- Issue histórico #1837 actualizado con los resultados y mutaciones. Commit de prueba: `05ecee8a` (`test: assert orphan ARAP reconciliation rows`; Refs: 1837). El commit de progreso se registrará después.
