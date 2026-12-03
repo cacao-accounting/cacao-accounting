@@ -10,6 +10,7 @@ neta. La configuración debe rechazarlos y no mostrarlos como mapeados.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -18,12 +19,12 @@ from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Accounts, Book, CashFlowAccountMapping, Currency, Entity, GLEntry, Modules, database
 from cacao_accounting.reportes.cash_flow import (
-    _cash_flow_movement_totals,
+    get_cash_flow_statement,
     get_cash_flow_config_overview,
     load_cash_flow_mappings,
     save_cash_flow_mappings,
-    suggest_section,
 )
+from cacao_accounting.reportes.services import FinancialReportFilters
 
 
 @pytest.fixture
@@ -117,8 +118,8 @@ def test_mapeo_rechaza_cuenta_de_resultado(escenario_pl):
         assert load_cash_flow_mappings("cacao") == {}
 
 
-def test_mapeo_de_resultado_no_se_persiste_ni_aparece_configurado(escenario_pl):
-    """La vista no presenta como mapeada una cuenta de resultado."""
+def test_cuentas_de_resultado_no_se_presentan_como_mapeables(escenario_pl):
+    """La vista no presenta como mapeables ingresos ni gastos."""
     application, ids = escenario_pl
     with application.app_context():
         overview = get_cash_flow_config_overview("cacao")
@@ -128,6 +129,7 @@ def test_mapeo_de_resultado_no_se_persiste_ni_aparece_configurado(escenario_pl):
         assert filas[ids["income"]]["section"] is None
         assert filas[ids["income"]]["suggestion"] is None
         assert filas[ids["expense"]]["mappable"] is False
+        assert filas[ids["expense"]]["suggestion"] is None
         assert filas[ids["cash"]]["mappable"] is True
         # La caja con movimiento aún sin mapear sigue siendo una cuenta pendiente.
         assert overview["pending_count"] == 1
@@ -145,23 +147,15 @@ def test_mapeo_previo_de_resultado_se_ignora_en_la_vista(escenario_pl):
         assert filas[ids["income"]]["mappable"] is False
 
 
-def test_sugerencia_no_propone_seccion_para_resultado(escenario_pl):
-    """La sugerencia visual tampoco ofrece una sección a cuentas P&L."""
-    application, ids = escenario_pl
-    with application.app_context():
-        ingreso = database.session.get(Accounts, ids["income"])
-        gasto = database.session.get(Accounts, ids["expense"])
-        assert suggest_section(ingreso) is None
-        assert suggest_section(gasto) is None
-
-
 def test_movimientos_de_resultado_siguen_en_utilidad_neta(escenario_pl):
-    """El cálculo del EFE mantiene ingresos y gastos dentro de la utilidad."""
+    """El EFE presenta utilidad 150−40=110, igual a la variación de efectivo."""
     application, ids = escenario_pl
     with application.app_context():
-        from types import SimpleNamespace
+        database.session.add(CashFlowAccountMapping(company="cacao", account_id=ids["cash"], flow_section="cash"))
+        database.session.commit()
+        report = get_cash_flow_statement(FinancialReportFilters(company="cacao", ledger=ids["book"]))
 
-        filtros = SimpleNamespace(company="cacao", ledger=ids["book"])
-        totales = _cash_flow_movement_totals(filtros, None, None, {})
-
-        assert totales.net_profit == 110
+        assert report.totals["net_profit"] == Decimal("110")
+        assert report.totals["cash_closing"] == Decimal("110")
+        assert report.totals["net_change_cash"] == Decimal("110")
+        assert report.totals["difference"] == Decimal("0")
