@@ -594,7 +594,7 @@
 | `tests/test_cash_validation_cluster.py` | CTM: periodicidades de pronóstico semanal/mensual | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 10 | audited | Baseline 10 passed; final tras restaurar mutación 10 passed. 3 formatos inválidos rechazados, 2 válidos cubren el año en 53 semanas/12 meses contiguos, endpoint rechaza sin crear y acepta ambos modos. Mutación que rechazó `weekly` y `monthly` falló en ambos casos válidos. Cálculo independiente de límites FY2026. Sin cambios al archivo ni producto; Pylint no instalado. Registro en commit docs. |
 | `tests/test_catalog_inactive_creation.py` | Administración: estado activo de catálogos al crear | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | audited | Baseline 6 passed; final tras restaurar mutación 6 passed. Cada uno de Tax, TaxTemplate y PriceList se verifica con checkbox ausente y presente; el estado guardado es respectivamente False/True. Mutación de valor predeterminado en Taxes fue detectada. Sin cambios al archivo o producto; no se creó commit de prueba. |
 | `tests/test_catalog_loading_transaction.py` | Administración/contabilidad: transacción de alta y catálogo de cuentas | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed tras restaurar mutación. REFACTOR caso del loader: exige cuentas Caja 1101 y Bancos 1102 antes del rollback y ausencia después. Se mantienen alta CSV y reversión completa ante fallo de mapeo (39 relacionados passed). Mutación que añadió commit al loader fue detectada. Sin cambios a producto; Pylint no instalado. |
-| `tests/test_catalog_onboarding_without_entities.py` | 3 | pending |
+| `tests/test_catalog_onboarding_without_entities.py` | Contabilidad: onboarding de catálogos sin entidades | 3 | 2 | 0 | 0 | 1 | 0 | 0 | 2 | audited | 3 passed antes; 2 después; grupo con validación de formulario y aislamiento de catálogo: 29 passed. Eliminada prueba que inspeccionaba templates con regex; dos rutas reales verifican onboarding y ausencia de CTA inalcanzable. Mutación con función truthy hizo reaparecer CTA y fue detectada. Sin cambios productivos; commit `PENDING`. |
 | `tests/test_check_template_account_scope_1342.py` | 2 | pending |
 | `tests/test_cli_redis_status.py` | 3 | pending |
 | `tests/test_cli_seed_idempotent.py` | 6 | pending |
@@ -3067,3 +3067,16 @@
 - Capacidad de detección: commit temporal añadido al final de `cargar_catalogos` hizo que `session.in_transaction()` fuera False; el caso falló. Fuente restaurada; diff de producto vacío.
 - Determinismo/calidad: CSV reside en `tmp_path`; cada app usa SQLite aislada; fallos monkeypatch específicos y restaurados. Black/Ruff/Flake8/mypy/pydocstyle/complexipy/Bandit pasan; Pylint no está instalado. Sin cambios a producto o workflows.
 - Commit: `e0ffaf1f` (`test: valida transacción del catálogo`).
+
+
+### Revisión individual: `tests/test_catalog_onboarding_without_entities.py`
+
+- Módulo: R2R/contabilidad, onboarding para catálogos de unidades y proyectos sin compañía configurada.
+- Dependencias/componentes: rutas HTTP reales, templates de unidad/proyecto, cliente admin; el test controla únicamente el estado del global de Jinja `entidades_creadas` para representar ausencia de entidades.
+- Resultado previo: `.venv/bin/python -m pytest -n auto tests/test_catalog_onboarding_without_entities.py -q` — 3 passed en 9.55 s. Resultado final después de eliminar la prueba estructural: 2 passed en 8.81 s. Suite relacionada con formularios y aislamiento de catálogos: 29 passed en 22.02 s.
+- Clasificación: KEEP los dos casos parametrizados de rutas reales; REMOVE la prueba que recorrió todos los `.html` con regex para buscar uso de una cadena/función sin paréntesis. La prueba estructural no renderizaba páginas ni verificaba efectos visibles.
+- Contratos: sin entidades se ofrece crear la primera entidad, se muestra el mensaje de onboarding y no se muestra el botón de crear unidad/proyecto que requiere una compañía.
+- Cálculos: no aplica.
+- Capacidad de detección: se sustituyó temporalmente `entidades_creadas()` por `entidades_creadas` en la plantilla de unidades. La función truthy hizo aparecer “Nueva Unidad” y el caso real de ruta falló. Plantilla restaurada.
+- Determinismo/calidad: el estado Jinja se restaura en `finally` y se limpia el cache; bases de worker aisladas. Black/Ruff/Flake8 pasan; se ejecutará el lint completo antes del commit. Sin cambios productivos ni a workflows; coverage de lógica crítica permanece protegida por pruebas HTTP.
+- Commit: `PENDING`.
