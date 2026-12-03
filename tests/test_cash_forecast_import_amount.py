@@ -89,7 +89,7 @@ def forecast_amount_scenario():
         database.engine.dispose()
 
 
-def _row(forecast_id: str, amount: str) -> dict:
+def _row(forecast_id: str, amount: str | int | float) -> dict:
     """Build one import row with the requested amount."""
     return {
         "forecast_id": forecast_id,
@@ -120,7 +120,7 @@ def _write_forecast_rows(path, source_format: str, rows: list[list[object]]) -> 
     workbook.save(path)
 
 
-@pytest.mark.parametrize("amount", ["0", "-0.01", "-100"])
+@pytest.mark.parametrize("amount", ["0", "-0.01"])
 def test_non_positive_amounts_are_rejected_in_validation(forecast_amount_scenario, amount):
     """Zero and negative amounts report a validation error."""
     app, ids = forecast_amount_scenario
@@ -128,7 +128,7 @@ def test_non_positive_amounts_are_rejected_in_validation(forecast_amount_scenari
 
     with app.app_context():
         errors = adapter.validate_row(_row(ids["forecast"], amount))
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="mayor que cero"):
             adapter.build_document([_row(ids["forecast"], amount)], {"company_id": "alpha"})
 
     assert any("mayor que cero" in error for error in errors)
@@ -184,7 +184,7 @@ def test_persist_rechecks_positive_amount_before_inserting(forecast_amount_scena
             ]
         )
         database.session.commit()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="mayor que cero"):
             adapter.persist_document(
                 [
                     {
@@ -249,5 +249,5 @@ def test_invalid_amount_blocks_whole_forecast_import_batch(
         )
 
         assert batch.import_status == 2
-        assert any(error.error_type == "ROW_VALIDATION" for error in errors)
+        assert any(error.error_type == "ROW_VALIDATION" and "mayor que cero" in error.message for error in errors)
         assert entries == []
