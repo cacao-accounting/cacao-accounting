@@ -450,7 +450,7 @@
 | `tests/test_approval_matrix_reference_validation.py` | 9 | audited |
 | `tests/test_approval_matrix_render_state.py` | 1 | audited |
 | `tests/test_approval_notes_prerequisites_1375.py` | 4 | audited |
-| `tests/test_approval_reject_disabled.py` | 1 | pending |
+| `tests/test_approval_reject_disabled.py` | 1 | audited |
 | `tests/test_approval_reject_lock.py` | 2 | pending |
 | `tests/test_approval_request_identity.py` | 5 | pending |
 | `tests/test_approval_rule_precedence_2399.py` | 7 | pending |
@@ -1742,3 +1742,17 @@
 - Cálculos: no se evaluaron importes; todos los escenarios son entradas sin líneas y no generan GL.
 - Hallazgos/producto: ninguno; sin cambios productivos o workflows.
 - Commit: `82684bdd` (`test: audit note approval prerequisites`; Refs: 1375).
+
+| `tests/test_approval_reject_disabled.py` | 1 | audited | 1→1; retain HTTP rejection of an existing request while engine disabled; remove explicit deletion/restoration of evidence rows and rely on worker DB snapshot isolation. Baseline 1 passed; final + invalid-action test 2 passed; disabled-reject mutation detected; checks OK; commit `187ccb69`; #2008.
+
+### Revisión individual: `tests/test_approval_reject_disabled.py`
+
+- Módulo: aprobación Cloud; rechazo de solicitud pendiente después de deshabilitar el motor.
+- Dependencias: app de prueba compartida del worker, base restaurada por fixture autouse; factura borrador, solicitud pendiente, config off y cliente admin autenticado.
+- Resultado previo: 1 passed. Final: 1 passed; junto con acción inválida, 2 passed bajo xdist.
+- Clasificación: KEEP el flujo HTTP y sus assertions. REFACTOR el helper a deshabilitar configuración sin capturar valor de retorno y quité teardown que borraba ApprovalAction/ApprovalRequest/factura; la fixture restaura la base SQLite del worker a su snapshot inicial.
+- Contrato: una solicitud pendiente puede rechazarse aun con motor apagado; estado Rejected y acción/comment permanecen; factura de origen queda en borrador con NIO 10 y sin GL.
+- Mutación: hacer `ApprovalEngine.reject` no-op cuando el motor está apagado dejó la solicitud Pending Approval y fue detectado. Backend restaurado, diff productivo vacío.
+- Checks: test + acción inválida, 2 passed con xdist; Black, Ruff, Flake8, pydocstyle y `git diff --check` pasaron.
+- Hallazgos/producto: ninguno; sin cambios productivos o workflows.
+- Commit: `187ccb69` (`test: preserve pending rejection with engine off`; Refs: 2008).
