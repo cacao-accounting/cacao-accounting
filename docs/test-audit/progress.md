@@ -434,7 +434,7 @@
 | `tests/test_admin_tax_type_validation.py` | 9 | audited | 10→9; baseline 10 passed, final 9 passed, relacionados 21 passed. `test: audit tax type validation contracts` `ed7693ef`; Black/Ruff/Flake8/pydocstyle/mypy OK; comentarios en #1685 y #2387.
 | `tests/test_admin_user_errors_i18n.py` | 8 | audited | 8→8; baseline/final 8 passed, relacionados 31 passed. `test: strengthen user error locale contract` `6b17c438`; Black/Ruff/Flake8 OK; nota en #1740.
 | `tests/test_admin_user_roles_integrity.py` | 5 | audited | 5→5; baseline/final 5 passed, relacionados 12 passed; reforzada supervivencia del vínculo tras duplicado rechazado. Commit `b5ca458e`; checks completos OK; comentarios #1682/#2006.
-| `tests/test_advance_allocation_direction.py` | 8 | pending |
+| `tests/test_advance_allocation_direction.py` | 10 | audited | 8→10; ocho contratos movidos a flujo público y dos brechas añadidas (company y tercero exacto). Baseline 8 passed; final 10 passed; relacionados 14 passed; checks completos OK; mutación de guard de tercero detectada. Commit `319cc592`; comentario #1495.
 | `tests/test_advance_settlement_currency_1569.py` | 2 | pending |
 | `tests/test_analytics_reversal_scope.py` | 3 | pending |
 | `tests/test_analytics_reversed_range.py` | 4 | pending |
@@ -1531,3 +1531,16 @@
 - Paralelismo: carrera interna con `Barrier` y dos threads sobre SQLite de archivo con timeout, cleanup de sesión por thread; xdist externo n=4 pasó.
 - Linters: Black/Ruff/Flake8 del test; Flake8, Ruff, pydocstyle, mypy y Black completos del producto pasaron; `git diff --check` OK. Sin cambio productivo ni workflow.
 - Commit: `b5ca458e` (`test: assert role duplicate rollback integrity`; Refs: 1682, 2006). Comentarios agregados en ambos issues, sin cambio de estado o etiquetas.
+
+
+### Revisión individual: `tests/test_advance_allocation_direction.py`
+
+- Módulo: O2C/S2P y Document Flow; aplicar anticipos a facturas AR/AP de dirección, tercero y compañía correspondientes.
+- Dependencias: app y SQLite `StaticPool` exclusivos por caso vía `entorno_contable_aislado`, Parties de referencia, facturas/pagos sintéticos con importes y monedas explícitos; para compañía cruzada se crea `alpha` con datos válidos. El segundo cliente de la prueba de identidad tiene código UUID.
+- Resultado previo: 8 passed. Final: 10 passed; con flujo Cloud completo y settlement en moneda: 14 passed. La suite conserva ejecución `pytest -n auto`.
+- Clasificación: REFACTOR los ocho escenarios del validador privado hacia `apply_advance_to_invoice`; verifican efectos observables. ADD dos rechazos críticos no encontrados en pruebas existentes: compañía distinta y otro cliente de la misma clase. No se eliminan escenarios.
+- Contratos/assertions: `pay` no se aplica a venta; `receive` no se aplica a compra; party type y party ID deben corresponder; compañía debe coincidir; la factura debe ser estándar; la relación activa reduce remanente y una fila huérfana no lo reduce; los pares válidos generan `PaymentReference` con tipo, tercero, importes, saldos anterior/posterior correctos y `DocumentRelation` activa. Rechazos verifican ausencia de referencia, relación, líneas AP/AR y GL; el caso con vínculo previo conserva su evidencia existente.
+- Cálculos independientes: factura y anticipo 100 NIO, asignación 25 NIO, tasa efectiva 1 por moneda idéntica; saldo 100 − 25 = 75. Referencia activa previa 80 deja 20 de anticipo, por lo que 25 se rechaza. La huérfana no participa en la suma de aplicaciones enlazadas; se apunta a una factura distinta para no colisionar con unicidad pago/factura.
+- Mutación: omitir temporalmente la condición de tercero exacto hizo fallar el test por recibir `ValueError` tardío de AP/AR en lugar del `DocumentFlowError` esperado; se restauró `payment.py` inmediatamente, se verificó diff productivo vacío y el archivo volvió a pasar 10/10. Esto confirma discriminación del guard contractual; la segunda barrera AP/AR también rechaza la discrepancia tardía.
+- Linters: Black/Ruff/Flake8 del archivo y Flake8/Ruff/pydocstyle/mypy (262 archivos)/Black (262 archivos) completos pasaron; `git diff --check` OK. Sin cambios de producto o workflow.
+- Commit: `319cc592` (`test: audit public advance allocation contracts`; Refs: 1495). Comentario añadido al issue sin modificar estado/etiquetas.
