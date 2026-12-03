@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from html.parser import HTMLParser
 
 import pytest
 
@@ -39,6 +40,33 @@ from cacao_accounting.database import (
 
 CONTRASENA = "listas-moneda-2026"
 FECHA = date(2026, 10, 20)
+
+
+class FilasTabla(HTMLParser):
+    """Collect rendered table rows so each amount is matched to its document."""
+
+    def __init__(self) -> None:
+        """Initialize an empty collection of rows."""
+        super().__init__()
+        self.rows: list[str] = []
+        self._current_row: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Start collecting visible text when a table row begins."""
+        del attrs
+        if tag == "tr":
+            self._current_row = []
+
+    def handle_data(self, data: str) -> None:
+        """Append text belonging to the current table row."""
+        if self._current_row is not None and data.strip():
+            self._current_row.append(data.strip())
+
+    def handle_endtag(self, tag: str) -> None:
+        """Save a completed table row."""
+        if tag == "tr" and self._current_row is not None:
+            self.rows.append(" ".join(self._current_row))
+            self._current_row = None
 
 
 @pytest.fixture
@@ -171,29 +199,32 @@ def _iniciar(client) -> None:
 
 
 @pytest.mark.parametrize(
-    "ruta",
+    ("ruta", "documentos"),
     [
-        "/buying/purchase-order/list",
-        "/buying/supplier-quotation/list",
-        "/buying/purchase-receipt/list",
-        "/buying/purchase-invoice/list",
-        "/buying/purchase-invoice/credit-note/list",
-        "/buying/import-landed-cost/list",
-        "/sales/quotation/list",
-        "/sales/sales-order/list",
-        "/sales/delivery-note/list",
-        "/sales/sales-invoice/list",
-        "/sales/sales-invoice/return/list",
+        ("/buying/purchase-order/list", (("PO-usd", "USD 100.00"), ("PO-eur", "EUR 100.00"))),
+        ("/buying/supplier-quotation/list", (("SQ-usd", "USD 100.00"), ("SQ-eur", "EUR 100.00"))),
+        ("/buying/purchase-receipt/list", (("PR-usd", "USD 100.00"), ("PR-eur", "EUR 100.00"))),
+        ("/buying/purchase-invoice/list", (("PI-usd", "USD 100.00"), ("PI-eur", "EUR 100.00"))),
+        ("/buying/purchase-invoice/credit-note/list", (("PCN-usd", "USD 100.00"), ("PCN-eur", "EUR 100.00"))),
+        ("/buying/import-landed-cost/list", (("ILC-usd", "USD 100.00"), ("ILC-eur", "EUR 100.00"))),
+        ("/sales/quotation/list", (("SQV-usd", "USD 100.00"), ("SQV-eur", "EUR 100.00"))),
+        ("/sales/sales-order/list", (("SO-usd", "USD 100.00"), ("SO-eur", "EUR 100.00"))),
+        ("/sales/delivery-note/list", (("DN-usd", "USD 100.00"), ("DN-eur", "EUR 100.00"))),
+        ("/sales/sales-invoice/list", (("INV-usd", "USD 100.00"), ("INV-eur", "EUR 100.00"))),
+        ("/sales/sales-invoice/return/list", (("SCN-usd", "USD 100.00"), ("SCN-eur", "EUR 100.00"))),
     ],
 )
-def test_listado_distingue_la_moneda_transaccional(listas_multimoneda, ruta):
-    """Cada total del listado identifica su moneda transaccional."""
+def test_listado_distingue_la_moneda_transaccional(listas_multimoneda, ruta, documentos):
+    """Each listed document shows its own transaction currency with its amount."""
     client = listas_multimoneda.test_client()
     _iniciar(client)
 
     response = client.get(ruta)
 
     assert response.status_code == 200
-    cuerpo = response.get_data(as_text=True)
-    assert "USD 100.00" in cuerpo
-    assert "EUR 100.00" in cuerpo
+    tabla = FilasTabla()
+    tabla.feed(response.get_data(as_text=True))
+    for numero, importe in documentos:
+        fila = next((contenido for contenido in tabla.rows if numero in contenido), None)
+        assert fila is not None
+        assert importe in fila
