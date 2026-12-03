@@ -462,7 +462,7 @@
 | `tests/test_arap_credit_balance_and_subledger.py` | 9 | audited |
 | `tests/test_arap_exchange_rate_guard.py` | 2 | audited |
 | `tests/test_arap_gl_orphan_rows_1837.py` | 3 | audited |
-| `tests/test_arap_historical_fx_1545.py` | 7 | pending |
+| `tests/test_arap_historical_fx_1545.py` | 7 | audited | 7→7 REFACTOR; refuerza importes exactos de FX realizado, idempotencia y estado tras rechazos; recálculo AR/AP; checks OK; commit `85367856` (`Refs: 1545`). |
 | `tests/test_arap_ledger_contract.py` | 2 | pending |
 | `tests/test_arap_open_item_identity.py` | 13 | pending |
 | `tests/test_arap_open_items_document_no.py` | 3 | pending |
@@ -1906,3 +1906,13 @@
 - Mutaciones: eliminar el filtro GL por `party_id` hizo fallar el escenario filtrado; sustituir `coalesce(Book.currency, GLEntry.company_currency)` por la moneda del libro hizo fallar el filtro NIO sin libro; cambiar `outerjoin(Book, ...)` a join interno hizo desaparecer la fila huérfana y falló el test principal. Producto restaurado tras cada mutación, sin diff productivo.
 - Aislamiento/calidad: fixture contable restaurada por test y por worker, identificadores voucher exclusivos; no comparte efectos entre pruebas. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto, workflow, coverage o exclusiones.
 - Issue histórico #1837 actualizado con los resultados y mutaciones. Commit de prueba: `05ecee8a` (`test: assert orphan ARAP reconciliation rows`; Refs: 1837). El commit de progreso se registrará después.
+
+### Revisión individual: `tests/test_arap_historical_fx_1545.py`
+
+- Módulo: valoración histórica y diferencia cambiaria realizada en AR/AP.
+- Dependencias: fixture contable aislada, SQLite, GL/ARAP y conciliación reales; sin mocks del cálculo. Helpers exclusivos de tests agrupan dimensiones y valoración de apertura.
+- Resultado previo: 7 passed en 12.08 s. Resultado posterior: 7 passed; junto con aperturas sintéticas por libro: 21 passed en 14.13 s, ambos con xdist.
+- Clasificación: los siete contratos se conservan (KEEP); se refuerzan assertions exactas de débitos/créditos, ambos lados de la asignación idempotente y los efectos nulos de rechazos. El antiguo caso que prometía probar cancelación inspeccionaba un helper privado y no ejecutaba cancelación; REFACTOR a verificar la asociación observable del FX con el voucher de pago.
+- Recálculo independiente: factura de 100 USD a 36 NIO/USD = 3,600 NIO; pago a 37 = 3,700 NIO; ganancia realizada AR = 100 NIO. Aplicación de 40 USD: 1,440 y 1,480 NIO, diferencia 40, remanentes 60 USD/2,160 y 2,220 NIO (diferencia pendiente 60). En espejo AP, liquidar pasivo de 3,600 con 3,700 produce pérdida 100. Signos GL: AR débito control/crédito ganancia; AP crédito control/débito pérdida. Todos balancean y reconcilian. Los casos de tasa/cuenta faltante deben conservar ítems y no crear asignaciones ni GL tras rollback.
+- Mutation testing: anular solo la valoración cacheada no fue detectado porque existe fallback al snapshot de apertura; la observación confirma que ambas fuentes cumplen el mismo contrato. Al anular ambas fuentes, los casos total/parcial fallaron (3,800 en lugar de 3,600 en asignación de factura). Código productivo restaurado y diff vacío.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto/workflows/cobertura. Commit de prueba `85367856` (`test: strengthen historical ARAP FX`; `Refs: 1545`).
