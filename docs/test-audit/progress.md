@@ -21,6 +21,7 @@
 | `tests/imports/test_readers_contract.py` | Importaciones: contrato común de lectores | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | 5 passed en 7.80 s; sin cambios. |
 | `tests/imports/test_xls_reader_datemode.py` | Importaciones: seriales de fecha XLS | 12 | 4 | 8 | 0 | 0 | 0 | 0 | 12 | audited | 12 passed antes/después; fechas esperadas independientes; mutación de epoch detectada; commit `26c453af`. |
 | `tests/imports/test_xlsx_reader_date_serials.py` | Importaciones: seriales de fecha XLSX | 7 | 3 | 4 | 0 | 0 | 0 | 0 | 7 | audited | 7 passed antes/después; seriales independientes; mutación de epoch detectada; commit `3dab7593`. |
+| `tests/test_account_group_demotion_guard.py` | R2R: jerarquía del catálogo contable | 4 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Final 3 passed; relacionados 4 passed, 6 omitidos por requerir backend externo; black/ruff/flake8 OK. Eliminado helper privado redundante y sustituido conteo de locks por comportamiento observable; commit `b5859f5f`. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -132,11 +133,22 @@
 - Aislamiento/xdist y calidad: cada archivo usa `tmp_path`; 7 casos pasan paralelamente; black, ruff, flake8 y diff-check pasan.
 - Commit: `3dab7593` (`test: derive XLSX date serials independently`).
 
+### Revisión individual: `tests/test_account_group_demotion_guard.py`
+
+- Módulo: R2R/catálogo contable; baja lógica del indicador de grupo cuando existen cuentas hijas.
+- Dependencias/fixtures: `app`, cliente autenticado y fixture SQLite `catalogo_qa`, con grupo con hija, grupo hoja y códigos únicos por prueba. La nueva alta usa un código exclusivo del fixture y su cleanup elimina primero la hija.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_account_group_demotion_guard.py` — 4 passed en 8.50 s. Resultado posterior: el archivo, junto con `test_account_hierarchy_entrypoint_snapshot.py`, `test_import_account_hierarchy_concurrency.py` y `test_account_hierarchy_snapshot_reads.py`, pasó con 4 passed y 6 skipped en 10.39 s; los 6 casos relacionados se omiten porque el entorno usa SQLite y estos escenarios requieren PostgreSQL/MySQL.
+- Clasificación: REMOVE `test_descendientes_sustentan_la_guardia`, que invocaba `_account_descendant_codes` privado; el contrato de descendientes ya se observa en las operaciones de edición reales. REFACTOR `test_no_se_desmarca_grupo_con_cuentas_hijas` captura el error de dominio mediante el puerto `flash_error` y exige el mensaje exacto; también confirma que grupo y nombre persisten sin cambios. KEEP `test_grupo_sin_hijas_puede_desmarcarse`, que exige redirect y persiste `group=False` y nombre nuevo. REPLACE `test_alta_y_edicion_toman_el_lock_de_jerarquia`, que contaba llamadas privadas sin probar concurrencia, por un flujo público de alta de hija seguido de democión rechazada, error de dominio exacto, grupo aún activo y relación padre-hija persistida.
+- Contratos/cálculos: no hay cálculos monetarios. Se protegen la imposibilidad de convertir en cuenta de detalle a un grupo que tiene hijas y el camino válido de democión de un grupo hoja. La respuesta HTTP 200 por sí sola no se trata como éxito; se verifican el error y el estado persistido.
+- Hallazgo de assertion: el error se registra mediante `flash_error` y no se incluye en el HTML renderizado. La expectativa anterior solo buscaba palabras genéricas en la página. Una captura exacta en el punto de salida del error evita atribuir a la página un contrato que no expone.
+- Concurrencia: revisados los casos de `test_account_hierarchy_entrypoint_snapshot.py`, `test_import_account_hierarchy_concurrency.py` y `test_account_hierarchy_snapshot_reads.py`; contienen sincronización entre transacciones y verifican carreras reales en PostgreSQL/MySQL. Los escenarios no se ejecutaron localmente debido al backend SQLite; permanecen como cobertura de backend dedicada y el archivo individual no cambia configuración ni serialización.
+- Linters: black (longitud 127), ruff y flake8 pasan.
+- Commit: `b5859f5f` (`test: audit account group demotion guards`).
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
-| `tests/test_account_group_demotion_guard.py` | 4 | pending |
 | `tests/test_account_hierarchy_entrypoint_snapshot.py` | 4 | pending |
 | `tests/test_account_hierarchy_snapshot_reads.py` | 2 | pending |
 | `tests/test_account_type_choices_contract.py` | 1 | pending |
