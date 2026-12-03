@@ -27,6 +27,7 @@
 | `tests/test_account_type_choices_contract.py` | R2R: edición de tipo de cuenta | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | 1 pasó antes/después; relacionado con guardas de edición: 3 passed; black/ruff/flake8 OK; retirada temporal de la opción detectada por el test; commit `283ee9f8`. |
 | `tests/test_accounting_action_permission.py` | RBAC: permiso de alta de monedas | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | audited | 3 passed antes/después; black/ruff/flake8 OK; mutación que quitó `crear` detectada; sin cambios al archivo. |
 | `tests/test_accounting_catalog_company_scope.py` | RBAC: aislamiento de catálogos por compañía | 16 | 14 | 1 | 0 | 1 | 0 | 0 | 15 | audited | Baseline 16 passed; final 26 passed junto con la suite compartida de 404; black/ruff/flake8 OK. Eliminada prueba de 404 duplicada y assertion equivalente; commit `001906fc`. |
+| `tests/test_accounting_catalog_missing_404.py` | API/UI: 404 de catálogos inexistentes | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 11 | audited | 11 passed en selección y validación conjunta; parametriza 8 GET de detalle/edición y 3 POST de borrado; black/ruff/flake8 OK; sin cambios. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
@@ -226,12 +227,23 @@
 - Calidad: black (127), ruff, flake8 y diff-check pasan. No cambia productivo, workflow ni exclusiones.
 - Commit: `001906fc` (`test: remove redundant catalog 404 assertion`).
 
+### Revisión individual: `tests/test_accounting_catalog_missing_404.py`
+
+- Módulo: contratos HTTP de consulta, edición y borrado de registros inexistentes en cuatro catálogos.
+- Dependencias: cliente autenticado común; 8 URLs GET (cuenta, unidad, centro de costo, proyecto; detalle y edición) y 3 URLs POST de borrado (unidad, centro de costo, proyecto), todos con un ULID sintácticamente válido pero ausente.
+- Resultado previo: el archivo pasó como parte de la validación conjunta con company-scope (11 de 26 casos); selección individual `.venv/bin/pytest -n auto tests/test_accounting_catalog_missing_404.py` — 11 passed en 9.94 s. Validación posterior conjunta final: 26 passed en 25.28 s, después de la eliminación/consolidación.
+- KEEP `test_missing_catalog_record_returns_404`: los 8 escenarios rechazan el registro inexistente con 404 y sin cabecera `Location`; cubre también detalle/edición de cuenta, que no se duplica en la suite de aislamiento multiempresa.
+- KEEP `test_missing_catalog_delete_returns_404`: los 3 borrados de unidad, centro y proyecto ausentes responden 404, no éxito o redirección.
+- Contrato: inexistencia no debe tratarse como éxito silencioso ni redirigir; no se inspeccionan tablas, código fuente o helpers. No hay datos numéricos.
+- Evaluación: los casos están correctamente parametrizados porque verifican la misma semántica HTTP a través de recursos y métodos distintos. El ID fijo inexistente es determinista y no requiere siembra ni cleanup; no crea dependencias entre workers.
+- Mutation check: no ejecutado; los assertions verifican directamente el status observable y no hubo cambios al código del endpoint.
+- Linters: black (127), ruff, flake8 y diff-check pasan. No se modificaron pruebas/productivo y no hay commit de código.
+
 ## Inventario pendiente
 
 | Archivo | Casos recogidos | Estado |
 |---|---:|---|
 | `tests/test_account_type_choices_contract.py` | 1 | pending |
-| `tests/test_accounting_catalog_missing_404.py` | 11 | pending |
 | `tests/test_accounting_company_guard.py` | 7 | pending |
 | `tests/test_accounting_engine_dedicated.py` | 13 | pending |
 | `tests/test_accounting_master_form_validation.py` | 16 | pending |
