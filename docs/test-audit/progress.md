@@ -494,7 +494,7 @@
 | `tests/test_bank_account_company_ownership.py` | 13 | audited | 13→13 REFACTOR: pago destino e importación pasan por servicios/validador de fila; journal draft y posting de comprobante persistido ejercitan límites funcionales y verifican ausencia de borrador/GL. Baseline 13 passed; final 13 passed; relacionadas 37 passed; cuatro mutaciones de propiedad detectadas; checks OK; `06f2ebef`. |
 | `tests/test_bank_account_currency_validation.py` | 2 | audited | 2→2 REFACTOR: prueba el formulario real; control determinístico desactiva la moneda después de cargar choices y exige rechazo sin cuenta persistida, mientras la moneda activa se guarda. Baseline 2 passed; final 2 passed; mutation de revalidación detectada; checks OK; `e18200b2`. |
 | `tests/test_bank_account_duplicate_http.py` | 1 | audited | 1→1 KEEP, sin cambios: primera alta redirige; el duplicado devuelve error controlado y deja exactamente una fila de esa compañía/número. Baseline 1 passed; final 1 passed; mutation sin restricción única detectada; checks OK; sin commit de prueba. |
-| `tests/test_bank_account_form_validation.py` | 13 | pending |
+| `tests/test_bank_account_form_validation.py` | 13 | audited | 13→13 REFACTOR: elimina marcadores HTML exclusivos de TESTING, exige mensaje GL para cuenta de compañía ajena, y verifica valores exactos guardados en los controles positivos. Baseline 13 passed; final 13 passed; grupo de cuatro archivos bancarios 29 passed; mutación del máximo 150→151 detectada; checks OK; `27aebfd7`. |
 | `tests/test_bank_account_list_company_pagination.py` | 1 | pending |
 | `tests/test_bank_account_reference_validation.py` | 17 | pending |
 | `tests/test_bank_account_search_currency.py` | 2 | pending |
@@ -2251,3 +2251,15 @@
 - Capacidad de detección: eliminé temporalmente de los metadatos del modelo la restricción única `(company, account_no)`. La solicitud repetida produjo persistencia duplicada y el test falló. Restauré el código, repetí el caso y `git diff --exit-code -- cacao_accounting` confirmó que no quedó mutación.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado en `.venv`. Sin cambios a workflow, producto, fixtures compartidas o coverage.
 - Sin commit de prueba: no se requirieron cambios.
+
+
+### Revisión individual: `tests/test_bank_account_form_validation.py`
+
+- Módulo: CTM, alta de cuentas bancarias y bancos; #2086, #2087, #2088, #2028, #2029.
+- Dependencias: app y login real de administrador, catálogo contable/bancos/monedas persistidos y POST a los formularios. Fixture contable aporta el escenario base; cada variación se identifica con UUID y los conteos de rechazo se comparan antes/después.
+- Resultado previo: 13 passed en 12.80 s. Resultado final: 13 passed en 12.81 s; con `test_bank_account_currency_validation.py`, `test_bank_account_duplicate_http.py` y `test_bank_account_company_ownership.py`: 29 passed en 13.97 s.
+- Clasificación individual: REFACTOR las denegaciones por GL inactivo y agrupador para verificar que no se persistan cuentas y eliminar el marcador HTML de prueba; REFACTOR la denegación de GL de otra compañía para requerir su mensaje de dominio y cero filas nuevas; REFACTOR los controles positivos GL/banco para verificar compañía, vínculo, moneda y referencia persistidos; KEEP el rechazo/aceptación de banco inactivo/activo (el selector no ofrece el inactivo); KEEP los tres casos de textos sobre longitud y el rechazo de SWIFT de 21, que comprueban error y ausencia de persistencia; REFACTOR los límites exactos 150/50/50 y SWIFT 20 para comparar valores íntegros guardados, no solo longitud; KEEP nombre de banco vacío con error de campo y cero filas. Se eliminaron assertions del marcador `data-test_info`, que solo certificaba una plantilla de testing.
+- Cálculos: no aplica; se auditan longitud de texto y referencias. No hay importes contables ni tasas.
+- Capacidad de detección: cambié temporalmente el máximo del nombre de cuenta de 150 a 151; el caso de 151 caracteres dejó de ser rechazado y la prueba falló. Restauré el producto, la corrida de los cuatro archivos pasó, y no quedó diff productivo.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, grupo relacionado y `git diff --check` pasan; Pylint no está instalado en `.venv`. Sin cambios a workflows o fixtures compartidas.
+- Commit de prueba: `27aebfd7` (`test: verify bank form boundaries`). Sin defectos de producto identificados.
