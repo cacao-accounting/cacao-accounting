@@ -497,7 +497,7 @@
 | `tests/test_bank_account_form_validation.py` | 13 | audited | 13→13 REFACTOR: elimina marcadores HTML exclusivos de TESTING, exige mensaje GL para cuenta de compañía ajena, y verifica valores exactos guardados en los controles positivos. Baseline 13 passed; final 13 passed; grupo de cuatro archivos bancarios 29 passed; mutación del máximo 150→151 detectada; checks OK; `27aebfd7`. |
 | `tests/test_bank_account_list_company_pagination.py` | 1 | audited | 1→1 REFACTOR: busca por término compartido entre Cacao/Alpha, sigue enlace de página 2 y comprueba query params company/search y todos los resultados Cacao sin filas Alpha ni resultado ajeno al término. Baseline 1 passed; final 1 passed; mutation de filtro explícito detectada; checks OK; `d015ae2d`. |
 | `tests/test_bank_account_reference_validation.py` | 15 | audited | 17→15: REFACTOR el rechazo por desactivación concurrente y dos discrepancias de moneda mediante el POST real; REFACTOR el submit para dos casos GL no contabilizables, con estado draft y cero GL. REMOVE los tres casos que llamaban directamente al validador privado de pago; la aceptación de GL hoja queda respaldada por flujos de pago existentes. 10 casos KEEP. Baseline 17 passed/16.28 s; final 15 passed/12.89 s; grupo de referencias/numeración/GL relacionado 19 passed. Tres mutaciones detectadas; checks OK; `5ecd587e`.
-| `tests/test_bank_account_search_currency.py` | 2 | pending |
+| `tests/test_bank_account_search_currency.py` | 1 | audited | 2→1: REFACTOR el caso HTTP `/api/search-select` para verificar `value`, etiqueta exacta y `currency` de la opción bancaria; REMOVE la prueba que solo buscaba cadenas en dos plantillas. Baseline 2 passed/7.59 s; final 1 passed/6.81 s; mutación que omite `currency` del JSON detectada; checks OK; `9cc81a37`.
 | `tests/test_bank_auto_reconcile_cross_rule_ambiguity.py` | 3 | pending |
 | `tests/test_bank_auto_reconcile_lock_concurrency.py` | 1 | pending |
 | `tests/test_bank_auto_reconcile_pending_approval_1503.py` | 1 | pending |
@@ -2287,3 +2287,15 @@
 - Capacidad de detección: tres mutaciones temporales se detectaron: omitir la vigencia del banco, omitir la igualdad de moneda, y aceptar cuentas GL inactivas/agrupadoras al contabilizar. Restauré `services.py` byte por byte después de cada mutación y `git diff --exit-code -- cacao_accounting` pasó.
 - Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan sobre el archivo; Pylint no está instalado en `.venv`. Suite de archivos relacionados pasa. `git diff --check` pasa. Sin defectos productivos, cambios a workflows, coverage o fixtures compartidas.
 - Commit de prueba: `5ecd587e` (`test: route bank reference checks`).
+
+
+### Revisión individual: `tests/test_bank_account_search_currency.py`
+
+- Módulo: CTM, contrato de respuesta del Smart Select para cuentas bancarias; #2040.
+- Dependencias: fixture de app y usuario autenticado, entidad bancaria temporal y una cuenta bancaria Cacao en USD; consume `/api/search-select` por HTTP y limpia las filas creadas al terminar.
+- Resultado previo: 2 passed en 7.59 s. Resultado final: 1 passed en 6.81 s.
+- Clasificación: REFACTOR `test_search_select_de_banco_expone_currency_en_la_opcion`: verifica que la búsqueda HTTP devuelve la cuenta identificada, la etiqueta de negocio exacta y la moneda transaccional en el objeto de opción que consumen los selectores. Se eliminó la comprobación de `extra` como detalle de payload no necesario. REMOVE `test_plantillas_de_ctm_consumen_la_moneda_del_evento`: únicamente leía archivos de plantilla y buscaba substrings (`event.detail.currency`/`extra.currency`), sin renderizar ni ejecutar el flujo de usuario; no existe en esta suite una integración de navegador para convertirla en una prueba funcional del evento. La reducción 2→1 elimina una comprobación estructural, no una regla contable crítica.
+- Contrato protegido: el resultado de búsqueda incluye la moneda de la cuenta bancaria junto con su valor y etiqueta. No hay cálculos monetarios; USD identifica la moneda de la cuenta, no se realiza conversión.
+- Capacidad de detección: omití temporalmente el campo `currency` del serializador del Smart Select; el test falló por ausencia del campo. Restauré el producto byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan; Pylint no está instalado en `.venv`. No se alteraron producto, workflows, fixtures compartidas ni política de coverage.
+- Commit de prueba: `9cc81a37` (`test: verify bank search currency contract`).
