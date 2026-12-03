@@ -500,7 +500,7 @@
 | `tests/test_bank_account_search_currency.py` | 1 | audited | 2→1: REFACTOR el caso HTTP `/api/search-select` para verificar `value`, etiqueta exacta y `currency` de la opción bancaria; REMOVE la prueba que solo buscaba cadenas en dos plantillas. Baseline 2 passed/7.59 s; final 1 passed/6.81 s; mutación que omite `currency` del JSON detectada; checks OK; `9cc81a37`.
 | `tests/test_bank_auto_reconcile_cross_rule_ambiguity.py` | 3 | audited | 3→3 REFACTOR: alinea scores simulados con la regla (+60 importe dentro de tolerancia, +25 fecha exacta, +15 referencia coincidente), modela candidato asignable de 100 aunque el saldo objetivo sea 105, y no fija qué regla gana un empate. Baseline 3 passed/8.29 s; final 3 passed/10.66 s; relacionados 11 passed; mutaciones de ambigüedad, score y deduplicación detectadas; checks OK; `c2b51935`.
 | `tests/test_bank_auto_reconcile_lock_concurrency.py` | 1 | audited | 1→1 REFACTOR: sincroniza explícitamente el inicio del worker y exige que la búsqueda no arranque antes de liberar el lock; el doble de conciliación acepta `actor_id` y candidato asignable es 100. Baseline 1 passed/8.45 s; final 1 passed/9.29 s; relacionados 13 passed; mutación de omisión del lock detectada por la assertion de carrera; checks OK; `f0c0f526`.
-| `tests/test_bank_auto_reconcile_pending_approval_1503.py` | 1 | pending |
+| `tests/test_bank_auto_reconcile_pending_approval_1503.py` | 1 | audited | 1→1 REFACTOR: valida el payload único enviado a revisión (compañía, fecha, fuente, destino e importe 100), mantiene transacción sin conciliar y cero registros aplicados; score simulado corregido a 85. Baseline 1 passed/8.16 s; final 1 passed/8.20 s; grupo de cuatro archivos 14 passed; mutación que reporta aprobación pendiente como aplicada detectada; checks OK; `a7ec0727`.
 | `tests/test_bank_auto_reference_contains.py` | 9 | pending |
 | `tests/test_bank_balance_currency_1560.py` | 2 | pending |
 | `tests/test_bank_balance_summary_currency.py` | 1 | pending |
@@ -2323,3 +2323,15 @@
 - Capacidad de detección: omití temporalmente la llamada al lock en `auto_reconcile_bank_transaction`. La prueba falló porque candidate search comenzó antes de liberar el lock (`search_started_before_release` verdadero), que demuestra la regresión concurrente. Una primera ejecución de mutación había fallado solo por la firma incompleta del doble; corregí la interfaz, restauré el producto byte por byte y repetí el experimento con la causa funcional esperada. `git diff --exit-code -- cacao_accounting` pasó.
 - Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado en `.venv`. Los 13 tests relacionados pasan y `git diff --check` pasa. Sin cambios de producto, workflows, fixtures compartidas o coverage.
 - Commit de prueba: `f0c0f526` (`test: make bank lock race observable`).
+
+
+### Revisión individual: `tests/test_bank_auto_reconcile_pending_approval_1503.py`
+
+- Módulo: CTM, resultado de conciliación automática bajo aprobación independiente; #1503.
+- Dependencias: fixture de aplicación aislada SQLite en memoria, transacción bancaria y regla persistidas, candidato suministrado por el colaborador de búsqueda, mock de `reconcile_bank_items` devolviendo un `ApprovalRequest`, y captura de auditoría. La prueba aísla el manejo del resultado pendiente en `statement_service`.
+- Resultado previo: 1 passed en 8.16 s. Resultado final: 1 passed en 8.20 s. Validación relacionada conjunta con ambigüedad cross-rule, concurrencia y reference matching: 14 passed.
+- Clasificación: REFACTOR el único caso sin cambiar su cantidad. Ahora captura y verifica que el servicio remite una solicitud de conciliación única para la compañía, fecha, transacción, destino y asignación esperados. También comprueba `allocated_amount`, el resultado pending, actor de auditoría, ausencia de conciliación/items y transacción aún abierta.
+- Recalculo independiente: el extracto registra 100 NIO; el candidato tiene saldo y asignación 100 NIO, por lo que el solicitado es `min(100, 100) = 100`. La regla tiene tolerancia de importe cero y la fecha coincide. La referencia del candidato no coincide con una referencia bancaria (la transacción no define una), así que el score consistente es 60 por importe + 25 por fecha + 0 por referencia = 85. No hay conversión.
+- Capacidad de detección: desactivé temporalmente la rama `isinstance(reconciliation, ApprovalRequest)`. El resultado se reportó como `reconciled=True` en lugar de pending y la prueba falló en ese contrato. Restauré `statement_service.py` byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
+- Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado en `.venv`. La corrida relacionada y `git diff --check` pasan. Sin cambio de producto, fixtures compartidas, workflows o coverage.
+- Commit de prueba: `a7ec0727` (`test: verify pending bank approval contract`).
