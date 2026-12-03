@@ -440,7 +440,7 @@
 | `tests/test_analytics_reversed_range.py` | 4 | audited | 4→4 REFACTOR (explicit parameter ids); baseline/final 4 passed, related 7 passed; all four detected validation mutation; checks OK; commit `ef0e6177`; #1969.
 | `tests/test_api_credential_issue_2285.py` | 8 | audited | 8→8 REFACTOR; baseline/final 8 passed, related 19 passed; rejection mutation detected; checks OK; commit `b5a46895`; #2285.
 | `tests/test_approval_approve_reject_concurrency.py` | 1 | audited | 1 KEEP; local execution skipped (requires PostgreSQL + CHECK_DATABASE); workflow PostgreSQL job executes `-m database --full`; test Black/Ruff/Flake8 OK; no changes.
-| `tests/test_approval_cancel_fail_closed_1728.py` | 4 | pending |
+| `tests/test_approval_cancel_fail_closed_1728.py` | 4 | audited | 4→4 REFACTOR; baseline 4 passed, final + related 11 passed; no-rule mutation detected; checks OK; commit `84d690ef`; #1728.
 | `tests/test_approval_cancel_posted_dispatch.py` | 3 | pending |
 | `tests/test_approval_cancel_purchase_notes_1642.py` | 4 | pending |
 | `tests/test_approval_count_scope.py` | 10 | pending |
@@ -1604,3 +1604,15 @@
 - Clasificación: KEEP el único caso de concurrencia. La barrera prueba que rechazo ya obtuvo el lock antes de que aprobación intente tomarlo; `pg_stat_activity` confirma espera real por lock; tras confirmar rechazo, el segundo actor ve solicitud no pendiente. El estado final exige una solicitud `Rejected` y exactamente una acción `reject`.
 - Atomicidad/aislamiento: las operaciones usan sesiones/thread contexts independientes y commits reales. El cleanup libera eventos, elimina acciones/solicitud/usuario/grants/entidad/moneda y dispone el engine.
 - Lint: Black, Ruff y Flake8 del archivo pasaron. Sin cambios de test, producto o workflows; no se creó commit vacío. Comentario en #2076 detalla la limitación local y ejecución esperada en CI, sin cambiar estado ni etiquetas.
+
+
+### Revisión individual: `tests/test_approval_cancel_fail_closed_1728.py`
+
+- Módulo: aprobación de anulaciones; fallo cerrado ante regla ausente o fallo al crear solicitud, con cancelación directa solo cuando el motor está deshabilitado.
+- Dependencias: app SQLite Cloud aislada por test; `StockEntry` y `PurchaseOrder` reales; cliente autenticado por login HTTP; una prueba sustituye únicamente `request_cancellation` para inyectar error de política.
+- Resultado previo: 4 passed. Final: 4 passed; con despacho de cancelación aprobado y notas de compra: 11 passed con xdist.
+- Clasificación: KEEP los cuatro escenarios. REFACTOR `_cliente` para usar `/login` real en lugar de escribir claves privadas de sesión; los tests de excepción y motor deshabilitado ahora afirman respuesta 200 y ausencia de solicitud persistida.
+- Contratos/assertions: regla inexistente no informa pendiente ni cancela stock entry/orden; estado permanece `docstatus=1` y sin solicitudes; excepción del motor tampoco cambia estado ni deja solicitud; motor deshabilitado sí cancela la orden (`docstatus=2`) sin solicitud. Los caminos exitoso y rechazado se distinguen por estado y evidencia persistida.
+- Mutación: cambiar temporalmente `request_cancellation_or_fail` para retornar `None` ante ausencia de regla hizo fallar los dos escenarios sin regla, al detectar ausencia del error que bloquea el falso estado pendiente. Restauré `approval_engine.py`, diff productivo vacío, y corrí 11 pruebas relacionadas exitosamente.
+- Defectos/producto: no hubo defectos detectados ni cambios productivos o de workflows. Black, Ruff y Flake8 del test pasaron.
+- Commit: `84d690ef` (`test: audit approval cancellation fail-closed`; Refs: 1728). Comentario añadido sin cambiar estado ni etiquetas.
