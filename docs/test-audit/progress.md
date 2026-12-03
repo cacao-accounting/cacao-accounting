@@ -470,7 +470,7 @@
 | `tests/test_arap_synthetic_opening_books.py` | 14 | audited | 14→14; conserva GL/tasa del libro/tasa del documento y espejos AR/AP; fortalece ausencia de filas tras tres rechazos; cálculo independiente y mutation detectados; checks OK; commit `054f655a` (`Refs: 2118`). |
 | `tests/test_article_account_company_filter.py` | 2 | audited | 2→0 REMOVE: ambas inspeccionaban texto/regex del template. El widget dinámico pasa en `npm test` (224) y 17 casos de edición protegen aislamiento de cuentas por compañía; commit `2876eb86` (`Refs: 1887`). |
 | `tests/test_attachment_service.py` | 34 | audited | 34→33; REMOVE llamada-count test de helpers internos; conserva flujos de carga, integridad, autorización, auditoría y rollback; mutación de integridad detectada; relacionado 38 passed; lint disponible OK; commit `fd18e354`. |
-| `tests/test_attachment_storage_cleanup.py` | 5 | pending |
+| `tests/test_attachment_storage_cleanup.py` | 5 | audited | 5→5 KEEP; cinco fallos/recuperaciones distintos de storage; mutation de eventos resueltos detectada; pytest y lint disponible OK; sin cambios de prueba ni producto. |
 | `tests/test_audit_action_labels_contract.py` | 2 | pending |
 | `tests/test_audit_chain_fail_closed.py` | 4 | pending |
 | `tests/test_audit_chain_hash_versions.py` | 4 | pending |
@@ -1985,3 +1985,13 @@
 - Aislamiento: las pruebas usan app/SQLite y directorio temporal por caso; no comparten rutas ni dependen del orden. No se modificaron fixtures compartidas, configuración de pytest, cobertura ni workflows.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y `git diff --check` pasan. Pylint no está instalado/disponible en `.venv` ni en PATH en esta sesión; no se añadió una dependencia. Se incluyó supresión acotada para falsos positivos de `redefined-outer-name` (fixtures pytest) y `protected-access` (monkeypatch de límites privados al simular fallos); no se pudo validar Pylint localmente.
 - Commit de prueba `fd18e354` (`test: simplify attachment service contracts`); no se modificó código productivo.
+
+### Revisión individual: `tests/test_attachment_storage_cleanup.py`
+
+- Módulo: compensación de fallos de escritura/commit y reconciliación de archivos huérfanos, asociado a #1967.
+- Dependencias: app Flask, SQLite real en memoria y carpeta de uploads bajo `tmp_path` por prueba; filesystem real. `monkeypatch` fuerza de manera localizada errores de commit y unlink para reproducir fallos externos; no sustituye el flujo que se valida.
+- Resultado previo: 5 passed en 9.75 s con xdist. Resultado posterior: 5 passed en 10.13 s; en conjunto con `tests/test_attachment_service.py`, 38 passed en 22.29 s.
+- Clasificación individual: KEEP `test_fallo_de_confirmacion_elimina_el_archivo` (compensación física tras fallo al confirmar); KEEP `test_reconciliacion_avanza_mas_alla_de_eventos_resueltos` (eventos históricos ya resueltos no bloquean otro pendiente bajo límite); KEEP `test_unlink_fallido_reporta_pendiente_y_reconciliacion_resuelve` (borrado lógico y evidencia recuperable sin exponer rutas en salida); KEEP `test_upload_parcial_con_unlink_fallido_audita_y_reconcilia` (temporal parcial fallido queda recuperable); KEEP `test_compensacion_con_unlink_fallido_audita_y_reconcilia` (fallo simultáneo de commit y limpieza conserva evidencia para reintento). No se identificaron casos redundantes ni pruebas de estructura sin resultado observable; no hubo cambios al archivo.
+- Capacidad de detección: mutación temporal para que `_cleanup_event_already_resolved` siempre devolviera falso. La prueba del lote con eventos históricos falló porque el límite procesó un identificador antiguo en vez del evento pendiente reciente. Mutación restaurada inmediatamente y `git diff --exit-code -- cacao_accounting` confirmó producto limpio.
+- Determinismo: cada caso construye su propia aplicación, BD aislada y carpeta `tmp_path`; no comparte estado entre workers ni depende del orden. No hay cálculos monetarios.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, `git diff --check` y pruebas pasan. Pylint no está disponible en `.venv` ni en PATH; no se agregó dependencia. Sin cambios a producto, fixtures compartidas, workflows ni cobertura. Sin commit de prueba porque no hubo modificación.
