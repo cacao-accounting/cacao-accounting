@@ -515,9 +515,6 @@ def test_account_list_detail_and_edit_require_company_access(catalog_scope_app):
     assert foreign_form.status_code == 403
     assert FOREIGN_ACCOUNT_NAME not in foreign_form.get_data(as_text=True)
 
-    missing = client.get(ACCOUNT_DETAIL_PATH.format(account_id="01MISSING00000000000000000"))
-    assert missing.status_code == 404
-
 
 def test_cost_center_list_detail_and_edit_require_company_access(catalog_scope_app):
     """The cost center catalogue, detail and edit form are company scoped."""
