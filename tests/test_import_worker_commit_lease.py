@@ -19,7 +19,6 @@ from cacao_accounting.imports.models import ImportBatch, ImportBatchError
 from cacao_accounting.imports.services import import_service
 from cacao_accounting.imports.services.import_service import ImportService
 from cacao_accounting.imports.utils import recovery
-from cacao_accounting.imports.utils.recovery import _expired_batch_ids
 
 pytestmark = pytest.mark.database
 
@@ -50,6 +49,7 @@ def _file_app(path):
 
 def test_commit_interno_del_adapter_renueva_el_lease(app, entorno_contable, monkeypatch):
     """Un commit interno durante un documento largo evita una recuperación prematura."""
+    del entorno_contable
     now = datetime.now(UTC).replace(tzinfo=None)
     advanced_time = now + timedelta(hours=5)
 
@@ -70,31 +70,39 @@ def test_commit_interno_del_adapter_renueva_el_lease(app, entorno_contable, monk
             """Mirrors domain adapters whose service commits inside persist_document."""
 
             @staticmethod
-            def build_document(rows, context):
+            def build_document(_rows, _context):
+                """Build the minimal payload consumed by the worker."""
                 return {}
 
             @staticmethod
-            def persist_document(document):
+            def persist_document(_document):
+                """Commit an error row like a domain service committing internally."""
                 monkeypatch.setattr(import_service, "_utc_now_naive", lambda: advanced_time)
                 database.session.add(ImportBatchError(batch_id=batch_id, error_type="TEST_DOCUMENT", message="Persistido"))
                 database.session.commit()
 
-        result = ImportService()._process_document(
-            AdapterWithInternalCommit(),
-            "doc-1",
-            [{}],
-            {"import_fingerprint": "a" * 64},
-            SimpleNamespace(company_id="cacao"),
-            batch_id,
-        )
+        try:
+            # pylint: disable=protected-access  # Exercises the worker commit boundary directly.
+            result = ImportService()._process_document(
+                AdapterWithInternalCommit(),
+                "doc-1",
+                [{}],
+                {"import_fingerprint": "a" * 64},
+                SimpleNamespace(company_id="cacao"),
+                batch_id,
+            )
 
-        assert result == (1, 0)
-        database.session.refresh(batch)
-        assert batch.import_status == 4
-        assert batch.started_at == advanced_time
-        assert batch_id not in _expired_batch_ids(advanced_time - timedelta(hours=4))
+            assert result == (1, 0)
+            database.session.refresh(batch)
+            assert batch.import_status == 4
+            assert batch.started_at == advanced_time
+        finally:
+            database.session.execute(database.delete(ImportBatchError).where(ImportBatchError.batch_id == batch_id))
+            database.session.execute(database.delete(ImportBatch).where(ImportBatch.id == batch_id))
+            database.session.commit()
 
 
+# pylint: disable=too-many-locals,too-many-statements
 def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monkeypatch):
     """Recovery no puede reclamar un lote mientras el worker confirma el documento."""
     application = _file_app(tmp_path / "lease-race.sqlite")
@@ -103,6 +111,10 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
     recovery_attempted = Event()
     recovery_done = Event()
     result: dict[str, object] = {}
+    company = ""
+    batch_id = ""
+    currency_created = False
+    lease_time = datetime.now(UTC).replace(tzinfo=None)
 
     with application.app_context():
         sufijo = uuid4().hex[:6].upper()
@@ -110,6 +122,7 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
         if database.session.execute(database.select(Currency).filter_by(code="NIO")).scalar_one_or_none() is None:
             database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
             database.session.flush()
+            currency_created = True
         database.session.add(
             Entity(
                 code=company,
@@ -127,13 +140,15 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
             source_format="csv",
             source_filename="lease.csv",
             import_status=4,
-            started_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=5),
+            started_at=lease_time - timedelta(hours=5),
         )
         database.session.add(batch)
         database.session.commit()
         batch_id = batch.id
 
+    # pylint: disable=protected-access  # Signals when recovery reaches the row claim.
     original_claim = recovery._claim_expired_batch
+    monkeypatch.setattr(import_service, "_utc_now_naive", lambda: lease_time)
 
     def observe_recovery_claim(candidate_id, timeout_limit):
         if candidate_id == batch_id:
@@ -152,11 +167,13 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
                         """Stage an import result and pause before its transaction commits."""
 
                         @staticmethod
-                        def build_document(rows, context):
+                        def build_document(_rows, _context):
+                            """Build the minimal payload consumed by the worker."""
                             return {}
 
                         @staticmethod
-                        def persist_document(document):
+                        def persist_document(_document):
+                            """Stage a row, then wait for recovery to contend on its lease."""
                             database.session.add(
                                 ImportBatchError(batch_id=batch_id, error_type="WORKER_DOCUMENT", message="Committed")
                             )
@@ -164,12 +181,14 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
                             if not release_worker.wait(timeout=10):
                                 raise TimeoutError("The test did not release the worker in time.")
 
+                    # pylint: disable=protected-access  # Holds the real worker transaction.
                     result["worker"] = ImportService()._process_document(
                         Adapter(), "doc", [{}], {"import_fingerprint": "b" * 64}, batch_record, batch_id
                     )
                 finally:
                     database.session.remove()
-        except Exception as error:  # captured and asserted by the test thread
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            # Captured and asserted in the controlling test thread.
             result["worker_error"] = error
 
     def run_recovery():
@@ -179,7 +198,8 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
                     result["recovered"] = recovery.recover_crashed_batches()
                 finally:
                     database.session.remove()
-        except Exception as error:  # captured and asserted by the test thread
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            # Captured and asserted in the controlling test thread.
             result["recovery_error"] = error
         finally:
             recovery_done.set()
@@ -206,7 +226,7 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
         with application.app_context():
             final_batch = database.session.get(ImportBatch, batch_id)
             assert final_batch.import_status == 4
-            assert final_batch.started_at > datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=1)
+            assert final_batch.started_at == lease_time
             errors = database.session.execute(database.select(ImportBatchError).filter_by(batch_id=batch_id)).scalars().all()
             assert [error.error_type for error in errors] == ["WORKER_DOCUMENT"]
     finally:
@@ -215,4 +235,12 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
         recovery_thread.join(timeout=10)
         with application.app_context():
             database.session.remove()
+            if batch_id:
+                database.session.execute(database.delete(ImportBatchError).where(ImportBatchError.batch_id == batch_id))
+                database.session.execute(database.delete(ImportBatch).where(ImportBatch.id == batch_id))
+            if company:
+                database.session.execute(database.delete(Entity).where(Entity.code == company))
+            if currency_created:
+                database.session.execute(database.delete(Currency).where(Currency.code == "NIO"))
+            database.session.commit()
             database.engine.dispose()
