@@ -5123,7 +5123,7 @@
 - Cálculo independiente: el fallback de cabecera 36 convierte 100 USD a 3.600 NIO, que se compensa con crédito de 3.600 NIO. Para EUR sin tasa, el cálculo no puede determinar un equivalente; el caso usa nominales iguales (100/100), de modo que sustituir silenciosamente tasa ausente por 1 aceptaría incorrectamente el comprobante.
 - Mutation: sustituir temporalmente el error de tasa ausente por tasa 1 permitió que el asiento EUR 100 / NIO 100 se validara; la prueba falló esperando el error concreto. Restauré `posting_service.py`; `git diff --exit-code` confirmó que no queda modificación productiva.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios al producto.
-- Conteo: KEEP 0, REFACTOR 3, REMOVE 2; 5→3. Sin altas ni consolidaciones. Commit asociado pendiente.
+- Conteo: KEEP 0, REFACTOR 3, REMOVE 2; 5→3. Sin altas ni consolidaciones. Commit: `edbff670`.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
