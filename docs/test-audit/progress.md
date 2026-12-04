@@ -813,7 +813,7 @@
 | `tests/test_internal_control_sql_detection.py` | 13 | audited |
 | `tests/test_inventory_batch_company_scope.py` | 2 | audited |
 | `tests/test_inventory_batch_creation_race.py` | 1 | audited |
-| `tests/test_inventory_batch_posted_date_1413.py` | 2 | pending |
+| `tests/test_inventory_batch_posted_date_1413.py` | 2 | audited |
 | `tests/test_inventory_delivery_permissions.py` | 5 | pending |
 | `tests/test_inventory_item_category_list.py` | 1 | pending |
 | `tests/test_inventory_master_duplicate_codes.py` | 6 | pending |
@@ -5502,3 +5502,15 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado; omitir el manejo IntegrityError debería propagar error al executor y fallar el test.
 - Conteo: KEEP 0, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 1→1.
 - Commit: `0f270038` (`test: verifica conflicto de carrera de lote`).
+
+### Revisión individual: `tests/test_inventory_batch_posted_date_1413.py`
+
+- Módulo: Inventario/stock; el saldo de lote disponible para una salida debe calcularse al corte de `posting_date` (#1413).
+- Dependencias: app y DB compartidas del worker con fixture `entorno_contable`; Item/Batch/StockLedgerEntry creados con UUID y validador `validate_batch_serial`.
+- Línea base: 2 passed en 7.85 s. Final junto con alcance y carrera de lotes: 5 passed en 11.88 s.
+- REFACTOR (2): mensaje del rechazo retroactivo ahora es exacto; ambas pruebas eliminan sus datos de ledger, lote e ítem en `finally`, evitando residuos persistentes.
+- Cálculo independiente: entrada de 10 unidades el 10-Nov y salida solicitada de 1 el 1-Nov → saldo a corte cero y rechazo. Entrada de 10 el mismo 1-Nov → saldo a corte 10 e ingreso de 1 aceptado (límite inclusivo). No se verifica importe monetario.
+- Paralelismo: entidades con UUID y cleanup dirigido a filas creadas; las tres pruebas relacionadas de lotes pasaron con xdist. Sin cambios productivos.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
+- Conteo: KEEP 0, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
+- Commit: `0d05cd0a` (`test: limpia evidencia al validar fecha de lote`).
