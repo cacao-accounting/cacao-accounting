@@ -119,7 +119,7 @@ def _payload(document_type: str, company: str, **extra) -> dict:
         "company": company,
         "posting_date": "2026-05-10",
         "currency": "NIO",
-        "lines": [{"quantity": 1, "unit_price": 100}],
+        "lines": [{"qty": 1, "rate": 100}],
         **extra,
     }
 
@@ -155,14 +155,18 @@ def test_bank_aliases_deny_foreign_company(fiscal_preview_scope_scenario, docume
     assert response.status_code == 403
 
 
-def test_authorized_company_reaches_the_fiscal_calculation(fiscal_preview_scope_scenario):
-    """The cash user is not blocked for its own company."""
+def test_authorized_company_receives_a_calculated_preview(fiscal_preview_scope_scenario):
+    """The cash user can calculate the amount for its own company."""
     app, ids = fiscal_preview_scope_scenario
     client = _authenticated_client(app, ids["cashier"])
 
     response = client.post(PREVIEW_URL, json=_payload("collection_entry", "alpha"))
 
-    assert response.status_code != 403
+    assert response.status_code == 200
+    result = response.get_json()
+    assert result["summary"]["subtotal"] == "100"
+    assert result["summary"]["grand_total"] == "100"
+    assert result["tax_lines"] == []
 
 
 def test_every_fiscal_profile_has_an_explicit_company_policy():
