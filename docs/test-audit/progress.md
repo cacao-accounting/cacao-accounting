@@ -837,7 +837,7 @@
 | `tests/test_item_operational_uom_conversion.py` | 10 | audited; REFACTOR 8, ADD 2 casos parametrizados; 8→10; final 10 passed; mutación de validación al editar detectada; linters OK; test commit `TBD` |
 | `tests/test_item_price_duplicate_criteria.py` | 0 | audited; REMOVE 2; 2→0; ruta concurrente relacionada 8 passed; eliminación de desempate interno y helper privado; commit `TBD` |
 | `tests/test_item_price_nonnegative.py` | 16 | audited; KEEP 9, REFACTOR 7; 16→16; final 16 passed; relacionados 48 passed; cuatro mutaciones detectadas; linters OK; commit `TBD` |
-| `tests/test_item_price_quick_edit_concurrency.py` | 8 | pending |
+| `tests/test_item_price_quick_edit_concurrency.py` | 8 | audited; KEEP 5, REFACTOR 3; 8→8; final 8 passed; relacionados 24 passed; dos mutaciones de concurrencia detectadas; linters OK; commit `68c9a66b` |
 | `tests/test_item_price_uom_precedence.py` | 2 | pending |
 | `tests/test_item_uom_base_frozen_1334.py` | 5 | pending |
 | `tests/test_item_uom_inactive_policy.py` | 3 | pending |
@@ -5813,3 +5813,18 @@
 - Mutation checks, todos detectados y restaurados: quitar `non_negative=True` del POST; quitar el filtro de tarifas inválidas del resolver; quitar el filtro de tasa negativa en la ruta de lista predeterminada; quitar el filtro equivalente del helper de seed. Cada mutación hizo fallar su test al producir/mantener la tarifa negativa.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Código productivo quedó idéntico al commit base.
 - Commit de prueba: `5b45cc39` (`test: valida rechazo de precios negativos`, `Refs: #1741`).
+
+
+### Revisión individual: `tests/test_item_price_quick_edit_concurrency.py`
+
+- Módulo: Admin/I2F, catálogo de precios; control de versión al editar, serialización de altas duplicadas y defaults multiempresa (#2329, #2370, #2009, #2302).
+- Dependencias: app/base SQLite en archivo dentro de `tmp_path` por prueba local; en motor externo requiere `CHECK_DATABASE=true`; catálogo/company/user propios con sufijo UUID; clientes Flask separados por hilo; `Barrier`, `Event` y lock de sincronización para intercalados determinísticos. Sin mocks del comportamiento de negocio; monkeypatch solo envuelve los puntos de lock/validación para controlar orden de carrera.
+- Línea base: 8 passed en 12.94 s. Final: 8 passed en 14.72 s con xdist; el lote relacionado con tarifas negativas pasó 24 en 19.67 s antes del último cambio, y el archivo volvió a pasar 8 después.
+- Clasificación: KEEP 5; REFACTOR 3 (eliminados asserts de conteos exactos de helpers privados; precisión del control de generación; descripción del aislamiento por compañía). Conteo 8→8. El control `second_checked` conserva la evidencia de que la segunda alta no llega a verificar duplicados antes de liberar la primera.
+- Contratos: dos ediciones con la misma versión dejan una actualización y un conflicto sin alterar criterios/fechas; un POST no-op obsoleto sigue rechazándose; dos altas idénticas generan un éxito, un rechazo y una sola tarifa; por compañía queda un único default; defaults de compañías distintas se conservan independientemente; guardar el mismo precio es aceptado; el default genera el importe de la tarifa para su propia lista; una alta de lista inválida no deja lista default parcial.
+- Cálculos: no hay fórmulas contables/fiscales. Se verifican precios decimales exactos: 10, 18/18.75/19.25 y tarifa heredada 25 transferida sin transformación. No se encontraron expectativas aritméticas incorrectas.
+- Mutation checks: omitir la comparación `expected_price` con el valor recargado hizo que el no-op obsoleto fuera aceptado y falló el test; omitir `BEGIN IMMEDIATE` permitió que la segunda alta entrara al chequeo concurrente y falló el test. Ambas mutaciones fueron restauradas; código productivo sin diff.
+- Paralelismo: la línea base y final usan `pytest -n auto`; workers reciben bases SQLite temporales distintas. Las pruebas concurrentes usan dos clientes/hilos y sincronización explícita con límites de tiempo como guardas contra bloqueo. No se deshabilitó xdist.
+- Limitación: el entorno local usa SQLite; la rama que comprueba el comportamiento de MySQL ante UPDATE sin filas cambiadas no fue ejecutada localmente contra MySQL. La prueba permanece marcada para motores reales cuando CI configure `CHECK_DATABASE`.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron.
+- Commit de prueba: `68c9a66b` (`test: refuerza contratos de edición concurrente`, `Refs: #2329`).
