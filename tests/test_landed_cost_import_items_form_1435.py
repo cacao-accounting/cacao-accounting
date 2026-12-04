@@ -1,103 +1,135 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 William José Moreno Reyes
 
-"""#1435: landed cost debe leer líneas con claves de grilla compartida."""
+"""#1435: el formulario compartido persiste líneas de Landed Cost."""
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
-from types import SimpleNamespace
+from uuid import uuid4
 
-from flask import Flask
-
-from cacao_accounting.compras import services
-from cacao_accounting.compras.services import _parse_grid_rows_from_form, _save_import_landed_cost_items
-
-
-class _FakeQuery:
-    def __init__(self, item):
-        self._item = item
-
-    def filter_by(self, **kwargs):
-        return self
-
-    def scalar_one_or_none(self):
-        return self._item
+from cacao_accounting.database import (
+    DocumentRelation,
+    ImportLandedCost,
+    ImportLandedCostItem,
+    Item,
+    PurchaseInvoice,
+    PurchaseInvoiceItem,
+    User,
+    Warehouse,
+    database,
+)
 
 
-class _FakeSession:
-    def __init__(self, item):
-        self._item = item
-        self.added = []
+def _seed_source_invoice(app) -> dict[str, str]:
+    """Create an approved source invoice with an available stock item line."""
+    suffix = uuid4().hex[:8].upper()
+    item_code = f"LC-{suffix}"
+    posting_date = date(2026, 5, 20)
 
-    def execute(self, _query):
-        return _FakeQuery(self._item)
-
-    def add(self, obj):
-        self.added.append(obj)
-
-
-def test_parse_grid_rows_accepts_shared_grid_keys_1435():
-    """La grilla compartida usa item_code_0, no item_item_code_0."""
-    app = Flask(__name__)
-    with app.test_request_context(
-        "/compras/landed-cost/new",
-        method="POST",
-        data={
-            "item_code_0": "ITM001",
-            "item_name_0": "Item 1",
-            "qty_0": "2",
-            "uom_0": "UND",
-            "rate_0": "10.00",
-            "warehouse_0": "WH1",
-        },
-    ):
-        rows = _parse_grid_rows_from_form(
-            "item",
-            [
-                "item_code",
-                "item_name",
-                "qty",
-                "uom",
-                "rate",
-                "amount",
-                "warehouse",
-                "weight_uom",
-                "weight",
-                "volume_uom",
-                "volume",
-            ],
+    with app.app_context():
+        item = Item(
+            code=item_code,
+            name="Artículo importado",
+            item_type="goods",
+            is_active=True,
+            is_purchase_item=True,
+            is_stock_item=True,
+            default_uom="UND",
         )
+        invoice = PurchaseInvoice(
+            company="cacao",
+            document_type="purchase_invoice",
+            document_no=f"PI-1435-{suffix}",
+            posting_date=posting_date,
+            docstatus=1,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add_all([item, invoice])
+        database.session.flush()
+        source_line = PurchaseInvoiceItem(
+            purchase_invoice_id=invoice.id,
+            item_code=item_code,
+            item_name=item.name,
+            qty=Decimal("2"),
+            qty_in_base_uom=Decimal("2"),
+            uom="UND",
+            rate=Decimal("100"),
+            amount=Decimal("200"),
+        )
+        database.session.add(source_line)
+        database.session.commit()
+        return {
+            "item_code": item_code,
+            "invoice_id": str(invoice.id),
+            "source_line_id": str(source_line.id),
+            "admin_id": str(database.session.execute(database.select(User).filter_by(user="admin")).scalar_one().id),
+            "warehouse_code": database.session.execute(database.select(Warehouse).filter_by(company="cacao"))
+            .scalar_one()
+            .code,
+            "posting_date": posting_date.isoformat(),
+        }
 
-    assert rows["0"]["item_code"] == "ITM001"
-    assert rows["0"]["qty"] == "2"
 
+def test_alta_http_persiste_linea_de_grilla_compartida_1435(entorno_contable_aislado):
+    """El POST crea la línea y relación documental desde las claves compartidas de la grilla."""
+    app = entorno_contable_aislado.app
+    seed = _seed_source_invoice(app)
 
-def test_save_landed_cost_items_accepts_shared_grid_keys_1435(monkeypatch):
-    """#1435: guardar landed cost no debe perder líneas de la grilla compartida."""
-    item = SimpleNamespace(code="ITM001", name="Item 1", is_active=True, is_purchase_item=True, is_stock_item=True)
-    fake_session = _FakeSession(item)
-    monkeypatch.setattr(services.database, "session", fake_session)
-    monkeypatch.setattr(services, "_validated_landed_cost_item_uom", lambda _uom: "UND")
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = seed["admin_id"]
+        session["_fresh"] = True
 
-    registro = SimpleNamespace(id="LC-1", exchange_rate=Decimal("1"))
-    app = Flask(__name__)
-    with app.test_request_context(
-        "/compras/landed-cost/new",
-        method="POST",
+    response = client.post(
+        "/buying/import-landed-cost/new",
         data={
-            "item_code_0": "ITM001",
+            "company": "cacao",
+            "posting_date": seed["posting_date"],
+            "from_invoice": seed["invoice_id"],
+            "allocation_method": "by_value",
+            "item_code_0": seed["item_code"],
+            "item_name_0": "Artículo importado",
             "qty_0": "2",
-            "rate_0": "10.00",
             "uom_0": "UND",
-            "warehouse_0": "WH1",
+            "rate_0": "10.00",
+            "warehouse_0": seed["warehouse_code"],
         },
-    ):
-        total = _save_import_landed_cost_items(registro)
+    )
 
-    assert total == Decimal("20.00")
-    assert len(fake_session.added) == 1
-    saved = fake_session.added[0]
-    assert saved.item_code == "ITM001"
-    assert saved.qty == Decimal("2")
-    assert saved.rate == Decimal("10.00")
+    assert response.status_code == 302
+    with app.app_context():
+        landed_cost = database.session.execute(
+            database.select(ImportLandedCost).filter_by(purchase_invoice_id=seed["invoice_id"])
+        ).scalar_one()
+        line = database.session.execute(
+            database.select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed_cost.id)
+        ).scalar_one()
+        relation = database.session.execute(
+            database.select(DocumentRelation).filter_by(
+                source_type="purchase_invoice",
+                source_id=seed["invoice_id"],
+                source_item_id=seed["source_line_id"],
+                target_type="import_landed_cost",
+                target_id=landed_cost.id,
+                target_item_id=line.id,
+                status="active",
+            )
+        ).scalar_one()
+
+        assert line.item_code == seed["item_code"]
+        assert (line.qty, line.uom, line.rate, line.amount, line.base_amount) == (
+            Decimal("2"),
+            "UND",
+            Decimal("10"),
+            Decimal("20"),
+            Decimal("20"),
+        )
+        assert line.warehouse == seed["warehouse_code"]
+        assert (relation.qty, relation.qty_in_base_uom) == (
+            Decimal("2"),
+            Decimal("2"),
+        )
