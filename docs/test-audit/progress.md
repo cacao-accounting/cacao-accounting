@@ -747,7 +747,7 @@
 | `tests/test_flow_evidence_append_only.py` | Document Flow/R2R: inmutabilidad de evidencia y transiciones operativas | 40 | 36 | 4 | 0 | 0 | 0 | 0 | 40 | audited | Baseline40 passed en20.44 s; final40 passed en30.48 s; relacionados `test_structural_integrity_guards.py` + archivo:130 passed. Los36 casos de matriz mantienen protección ORM/Core/SQL textual × update/delete × 3 tablas × Desktop/Cloud. Cuatro escenarios parametrizados fortalecen caches derivados (recepción2/factura5, entrega2/factura1) y transiciones autorizadas, verificando persistencia tras rechazo. Se recalculó el significado 2-way: received_qty=ordenada5; no se detectó discrepancia. Black/mypy/Ruff/Flake8/pydocstyle/Pylint10/10 pasan. Cambios de prueba sin core. |
 | `tests/test_flow_evidence_postgresql_runtime_role.py` | PostgreSQL Cloud: privilegios mínimos del rol runtime | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline: 1 skipped en7.94 s; faltan las URLs `CACAO_TEST_PG_OWNER_URL` y `CACAO_TEST_PG_RUNTIME_URL`. Contrato y SQL contrastados con `docs/cloud/internal-controls.md`; Black/mypy/Ruff/Flake8/Pylint10/10/pydocstyle pasan. La limitación del entorno PostgreSQL se registra sin bloquear avance, pero el probe requiere ejecución en CI PostgreSQL con roles aislados. Sin cambio ni commit de prueba. |
 | `tests/test_form_line_indexes.py` | Formularios: extracción de índices y líneas en grillas con huecos | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline3 passed en10.13 s; final3 passed en10.69 s. Conserva Request.form real, ausencia de familia y el resultado funcional de `form_line_items` para un hueco; se elimina assertion duplicada de `form_line_indexes` en el caso explícito. Contrato de índices numéricos, aliases únicos y filas vacías. Linters completos OK; commit `a4330eeb`. |
-| `tests/test_generated_identifier_scope.py` | 6 | pending |
+| `tests/test_generated_identifier_scope.py` | Numeración: unicidad de folios por compañía, tipo y claves globales | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | audited | Baseline6 passed en10.07 s; final6 passed en12.17 s. Cubre folios iguales entre compañías, rechazo dentro de compañía/tipo aunque cambie la serie, separación por tipo, unicidad global interna y generación concurrente por compañías. El caso sin índice parcial conserva el fallback de unicidad del servicio; es simulación en SQLite y no sustituye backend MySQL real. Re nombres Pylint (unicode local y convenciones pytest); checks completos OK. Commit pendiente. |
 | `tests/test_gl_bank_candidate_lock_concurrency.py` | 1 | pending |
 | `tests/test_gl_interperiod_reversal_scope.py` | 4 | pending |
 | `tests/test_gl_legacy_removed.py` | 5 | pending |
@@ -4664,4 +4664,17 @@
 - Contrato: suffixes numéricos producen índices únicos ordenados; filas vacías no pasan como líneas de negocio; huecos no interrumpen filas posteriores. No verifica cálculos contables ni montos.
 - Aislamiento: cada request context es local; sin estado compartido, orden ni filesystem.
 - Linters: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
-- Commit: `a4330eeb` (`test: audit sparse form line parsing`).
+- Commit de prueba: `a4330eeb` (`test: audit sparse form line parsing`); registro actualizado en `02174fc9`.
+
+
+### Revisión individual: `tests/test_generated_identifier_scope.py`
+
+- Módulo: generación de folios comerciales e identificadores internos, incluyendo exclusión concurrente.
+- Dependencias: `generate_identifier` con SQLite real por archivo temporal (`tmp_path`); ORM, restricciones y dos hilos con `Barrier`. Fixtures `folios` crean compañías A/B, series/secencias y destruyen la sesión/engine. No mocks.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_generated_identifier_scope.py -q` — 6 passed en10.07 s. Final: 6 passed en12.17 s.
+- KEEP (6): coincidencia de folio entre compañías; rechazo de mismo folio para misma compañía y tipo aunque la serie cambie; mismo folio permitido en otro tipo documental; claves internas `company=None` globalmente únicas; ambas compañías generan el mismo folio concurrentemente y quedan persistidas; fallback de unicidad global sigue rechazando duplicados cuando falta el índice parcial.
+- Contrato y cálculos: `INV-` + primer contador (valor0 + incremento1, padding5) = `INV-00001`. La restricción comercial equivale a `(company, entity_type, full_identifier)`; la global equivale a `full_identifier` para `company IS NULL`. Cada caso vuelve a consultar filas persistidas. No hay cálculo financiero.
+- Evaluación de backend: el caso que elimina el índice parcial verifica el fallback de servicio útil para backends que no soportan el índice condicional, pero lo ejecuta sobre SQLite; no se presenta como validación real de MySQL. La carrera verificada permite el mismo folio entre compañías en SQLite con archivos aislados; PostgreSQL/MySQL dependen de sus propios checks de CI.
+- Aislamiento: archivos por prueba/worker, nombres acotados y sesiones retiradas; concurrencia sincronizada con `Barrier`, sin sleeps ni orden compartido.
+- Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Renombrada variable local con tilde; supresión Pylint solo para inyección de fixture pytest.
+- Commit: pendiente de crear.
