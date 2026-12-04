@@ -661,7 +661,7 @@
 | `tests/test_docs_home_links.py` | 3 | audited | 2 REFACTOR, 1 REMOVE; final 2 passed. Commit `dac28a8a`. |
 | `tests/test_document_alias_subtype_access.py` | 23 | audited |
 | `tests/test_document_flow_alternative_uom.py` | O2C: conversión UOM y flujo documental | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed, relacionados 5 passed; importes, UOM y línea real de entrega reforzados; mutación de cantidades base detectada; black/ruff/flake8/mypy/pydocstyle OK. |
-| `tests/test_document_flow_close_line_scope.py` | 9 | pending |
+| `tests/test_document_flow_close_line_scope.py` | O2C: autorización y cierre de saldo documental | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | Baseline 9 passed; final con persistencia relacionada 11 passed; mutación que omitió guardia de pertenencia detectada; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios necesarios. |
 | `tests/test_document_flow_close_persistence.py` | 2 | pending |
 | `tests/test_document_flow_delivery_note_lines.py` | 3 | pending |
 | `tests/test_document_flow_journal_entry_rejected_1516.py` | 2 | pending |
@@ -3712,6 +3712,17 @@
 - Mutation check: se sustituyó temporalmente en `status.py` el total normalizado por la cantidad de presentación. El caso de parcialidad falló (código observado `pending_billing` en lugar de `partially_delivered`); mutación restaurada inmediatamente y `git diff --exit-code -- cacao_accounting/document_flow/status.py` confirmó fuente limpia.
 - Validación posterior: archivo 4 passed en 10.29 s; junto con `test_document_flow_target_base_qty.py`, 5 passed en 12.32 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. `git diff --check` pasó. Compatible con xdist; fixture usa SQLite aislada por prueba.
 - Sin defectos de producto ni cambios productivos. Commit `b7e1ec6c` (`test: refuerza contratos de UOM alternativa`, `Refs: 2274, 966`).
+
+### Revisión individual: `tests/test_document_flow_close_line_scope.py`
+
+- Módulo: O2C/document flow; pertenencia de línea, acceso por compañía, estados de origen y cierre de saldo de línea/documento. Dependencias: fixture propia con SQLite en memoria, dos compañías, usuario de ventas scoped a Alfa, órdenes aprobadas y cliente Flask.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_flow_close_line_scope.py -q` — 9 passed en 13.27 s.
+- Clasificación individual KEEP (9): `test_close_line_rejects_a_line_from_another_document` protege rechazo de línea que no pertenece a la cabecera y ausencia de estado; `test_close_line_rejects_consistent_foreign_document_and_line` protege el ACL 403 cuando cabecera y línea coinciden pero pertenecen a Beta; `test_service_rejects_a_line_from_another_document` protege la validación de dominio fuera de HTTP; `test_close_line_accepts_its_own_line` protege cierre autorizado y cantidad resultante 10; `test_service_rejects_a_draft_source` y `test_close_document_rejects_a_draft_source` protegen el rechazo de borradores en cierre puntual y masivo; `test_service_rejects_a_pair_outside_the_allowed_flows` protege el catálogo de flujos y no creación de estado; `test_close_line_api_rejects_a_draft_source` protege traducción HTTP 409 y ausencia de estado; `test_close_document_ignores_draft_target_reservations` protege que una relación de factura en borrador no consuma disponibilidad y se cierre el pendiente real de 10.
+- No hay consolidaciones justificadas: los escenarios de servicio y ruta prueban límites distintos (validación/ACL frente a traducción HTTP), y el caso de rechazo intercompañía no equivale a un par de cabecera/línea cruzado.
+- Cálculos independientes: cada orden de la fixture contiene 10 unidades base; el cierre total autorizado es 10, y la reserva de borrador también indica 10 pero debe ignorarse al calcular consumo, por lo que el cierre efectivo sigue siendo 10. No se pretende comprobar importes/contabilización en este contrato de cierre de estado.
+- Mutation check: se omitió temporalmente la guarda que exige que la línea pertenezca a la cabecera. `test_service_rejects_a_line_from_another_document` falló por `DID NOT RAISE DocumentFlowError`; servicio restaurado inmediatamente y diff productivo limpio.
+- Validación posterior: archivo con `test_document_flow_close_persistence.py` — 11 passed en 12.70 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Aislamiento por base en memoria y sufijos UUID; pytest-xdist pasó.
+- Archivo sin modificaciones; no se crea commit de prueba. Registro de progreso en el commit documental siguiente.
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
