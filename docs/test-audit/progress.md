@@ -872,7 +872,7 @@
 | `tests/test_late_receipt_reclassification.py` | 9 | audited; KEEP los escenarios de atribución por artículo, asignación candidata, fallback, cancelación y tope; REFACTOR entradas unitarias con recepción actual separada; MERGE 1 escenario temporal sintético en el ciclo de posting real; expectativa GL independiente explícita; 9→8; final 8 passed, con los dos archivos de asignación 14 passed; mutación temporal detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `152218a2` |
 | `tests/test_ledger_cancellation_monotonic.py` | 31 | audited; KEEP las transiciones bloqueadas en GL/ARAP/Stock; REFACTOR matriz a los cuatro modelos `is_cancelled` y errores de dominio precisos; REMOVE introspección de listeners; ADD 8 casos de reactivación ORM False/0 y 24 rechazos de borrado ORM/Core/SQL textual; 31→72; archivo 72 passed, junto al matrix de valoración por libro 80 passed; mutación de borrado ORM detectada; checks completos OK; commit `dc1927cf` |
 | `tests/test_ledger_mapping_rule_concurrency.py` | 4 | audited; KEEP 4 contratos de carrera y alcance; REFACTOR datos de semilla únicos y limpieza ante fallos; 4→4; SQLite 2 passed/2 skipped, PostgreSQL real 3 passed/1 skipped; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `4005557c` |
-| `tests/test_line_import_company_scalar.py` | 4 | pending |
+| `tests/test_line_import_company_scalar.py` | 4 | audited; KEEP 4 tipos inválidos; REFACTOR assertion a contrato JSON/campo error y REMOVE fixture `app` redundante con `authenticated_client`; 4→4; final 4 passed, con QA de mensajes 12 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `99a76574` |
 | `tests/test_line_import_description_destination_1670.py` | 5 | pending |
 | `tests/test_line_import_item_uom_compatibility.py` | 2 | pending |
 | `tests/test_line_import_schema_localization.py` | 1 | pending |
@@ -6230,3 +6230,15 @@
 - Cálculos: no aplica. No se verifican cantidades ni importes. Sin mutation artificial: la falla por colisión bajo PostgreSQL xdist fue evidencia directa del problema que este refactor corrige.
 - Calidad/paralelismo: validaciones finales Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Se mantuvo `pytest -n auto`; no se tocaron producto, fixtures globales, workflow ni política de coverage.
 - Commit: tests `4005557c` (`test: aísla mapeo contable en xdist`, Refs: #2138). El commit documental de este registro se consigna en el historial de git.
+
+### Revisión individual: `tests/test_line_import_company_scalar.py`
+
+- Módulo: importación de líneas/API, validación de `context.company_id` (#1966).
+- Dependencias: POST HTTP real `/api/line-import/validate`, usuario administrador de `authenticated_client` y base SQLite aislada por worker; no mocks.
+- Línea base: 4 parametrizaciones passed en 8.74 s bajo `pytest -n auto`.
+- Clasificación: KEEP los cuatro formatos inválidos distintos (lista, objeto, entero y booleano), que cubren valores capaces de fallar al enlazarse al filtro SQL. REFACTOR assertions para comprobar JSON inválido, un solo error en `company_id` y fila nula además del HTTP 400. REMOVE fixture `app` del test porque `authenticated_client` ya la requiere. Conteo de casos 4→4.
+- Contrato: el endpoint rechaza identificadores de compañía no textuales como error de payload antes de usarlos en la consulta; no devuelve éxito ni propaga un error SQL. El cuerpo confirma específicamente que el rechazo corresponde al campo `company_id`.
+- Mutation check: quitar temporalmente la guarda `isinstance(company_id, str)` hizo fallar el caso de lista por error de binding SQLite (`type 'list' is not supported`). El código productivo se restauró y `git diff --exit-code -- cacao_accounting/api/line_import.py` confirmó que no quedó modificado.
+- Validación final: archivo — 4 passed en 9.30 s; con `test_qa3_missing_msgids.py` — 12 passed en 9.63 s. Sin cálculos contables.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; xdist conservado. No se modificó producto, workflow ni cobertura.
+- Commit: tests `99a76574` (`test: valida payload de empresa en importación`, Refs: #1966); commit documental pendiente de registrar en historial de git.
