@@ -867,7 +867,7 @@
 | `tests/test_landed_cost_rounding_nonnegative_1759.py` | 2 | audited; REFACTOR 1 expectativa de desempate no contractual; 2→2; archivo y relacionados 17 passed; mutación de asignación residual detectada; linters completos OK; commit `164e3764` |
 | `tests/test_landed_cost_stock_ledger_1726.py` | 2 | audited; REFACTOR posting mediante servicio público; REMOVE cancelación duplicada cubierta por aprobación real; 2→1; archivo final 1 passed, relacionados 12 passed; mutación que omite SLE detectada; linters completos OK; commit `c863af27` |
 | `tests/test_landed_cost_weight_volume.py` | 13 | audited; REFACTOR casos de proporciones para distinguir peso/volumen; MERGE persistencia dimensional en prueba del contexto; REMOVE bandera de template; 13→11; final 11 passed, relacionados 31 passed; mutación peso↔volumen detectada; linters completos OK; commit `f5956582` |
-| `tests/test_last_admin_concurrency.py` | 3 | pending |
+| `tests/test_last_admin_concurrency.py` | 3 | audited; REFACTOR carrera a dos POST autenticados y resultado exacto; REMOVE 2 checks de SQL compilado con motor ficticio; 3→1; final 1 passed, junto a invariant 10 passed; mutación del guard detectada; linters completos OK; commit `670cf8c3` |
 | `tests/test_last_admin_invariant.py` | 9 | pending |
 | `tests/test_late_receipt_reclassification.py` | 9 | pending |
 | `tests/test_ledger_cancellation_monotonic.py` | 31 | pending |
@@ -6164,6 +6164,18 @@
 - Mutation check: sustituir el cálculo `by_volume` por peso hizo fallar el caso parametrizado y el caso integrado del builder (50/70 en lugar de 30/90). Motor restaurado byte a byte y `git diff --exit-code` confirmó Core limpio.
 - Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. La latencia final fue mayor que el baseline de una sola ejecución, por lo que no se atribuye mejora de rendimiento.
 - Commit: `f5956582` (`test: distingue prorrateos de peso y volumen`, Refs: #1758).
+
+### Revisión individual: `tests/test_last_admin_concurrency.py`
+
+- Módulo: Administración/RBAC, impedir que dos cambios concurrentes desactiven a todos los administradores (#1767).
+- Dependencias: app Cloud con DB temporal SQLite local o motor externo si `CHECK_DATABASE=true`, dos administradores, sesiones HTTP autenticadas y barrera de arranque después de cargar la identidad; no mocks.
+- Línea base: 3 passed en 8.84 s. Final: archivo 1 passed en 10.42 s; junto con invariantes y rutas administrativas relacionadas, 10 passed en 13.42 s.
+- Clasificación: REFACTOR la carrera desde llamadas internas a una pareja de POST reales a `/settings/users`; exige exactamente un mensaje/resultado de desactivación y uno de rechazo, y deja escapar excepciones inesperadas. REMOVE 2 casos que simulaban el dialecto y afirmaban presencia/ausencia de `FOR UPDATE` en SQL compilado; el caso concurrente de comportamiento se ejecuta en los motores configurados por CI. Conteo 3→1.
+- Contrato/assertions: la barrera fija ambas peticiones autenticadas antes de que ejecuten el toggle; se consulta el estado persistido de los usuarios objetivo después. Ya no se acepta un error inesperado como resultado válido.
+- Mutation check: omitir el guard de último administrador en la ruta hizo que ambas peticiones regresaran éxito; la expectativa exacta falló (`desactivado`, `desactivado`). `admin/routes.py` fue restaurado y `git diff --exit-code` confirmó Core limpio.
+- Calidad/paralelismo: archivo y relacionados pasan bajo xdist; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. La evidencia externa de PostgreSQL/MySQL depende de la ejecución de los jobs del workflow de bases de datos; solo se afirma la corrida local SQLite.
+- Cálculos: no aplica. Sin cambios productivos ni de workflows.
+- Commit: `670cf8c3` (`test: valida toggle concurrente de admins`, Refs: #1767).
 
 ### Entregas de issues durante la auditoría
 
