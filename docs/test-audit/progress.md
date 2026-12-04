@@ -850,7 +850,7 @@
 | `tests/test_journal_import_existing_lines_1397.py` | 3 | audited; REPLACE 2 verificaciones por API pública, REFACTOR 1 snapshot JS; 3→3; final 3 passed; junto con tasas históricas/cabecera y moneda activa: 15 passed; mutación de omitir líneas existentes detectada; linters completos OK; commit `17431d4d` |
 | `tests/test_journal_line_currency_active.py` | 2 | audited; KEEP 1, REFACTOR 1; 2→2; final 2 passed; lote de cuatro contratos de moneda/líneas 15 passed; mutaciones de ambos guards detectadas; linters completos OK; commit `8142dee1` |
 | `tests/test_journal_line_order_validation.py` | 9 | audited; REPLACE 8 normalizer-direct cases with endpoint-parametrized contract; REFACTOR 1 endpoint case; 9→7; final 7 passed; lote de cuatro archivos relacionados 15 passed; mutación de coerción booleana detectada; linters completos OK; commit `4b5b16b0` |
-| `tests/test_journal_multibook_line_rates_1164.py` | 2 | pending |
+| `tests/test_journal_multibook_line_rates_1164.py` | 2 | audited; REFACTOR 2; 2→2; final 2 passed; con contratos de FX relacionados 14 passed; mutación de tasa explícita de línea detectada; linters completos OK; commit `feb7e892` |
 | `tests/test_journal_posting_without_gl_entries.py` | 2 | pending |
 | `tests/test_journal_reversal_inactive_account.py` | 3 | pending |
 | `tests/test_journal_reversal_period_guidance.py` | 1 | pending |
@@ -5982,3 +5982,15 @@
 - Mutation check: convertir temporalmente `True` a `1` hizo que el endpoint respondiera redirect de creación en lugar de rechazo HTTP renderizado, y el caso parametrizado falló. `journal_service.py` restaurado byte a byte; product diff limpio.
 - Paralelismo/calidad: referencias y bases aisladas por caso; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios al producto o configuración.
 - Commit de prueba: `4b5b16b0` (`test: audita orden de líneas del diario`, `Refs: #1933`).
+
+
+### Revisión individual: `tests/test_journal_multibook_line_rates_1164.py`
+
+- Módulo: R2R/multilibro y multimoneda; validar y postear manualmente el mismo comprobante en moneda NIO y EUR (#1164).
+- Dependencias: `entorno_contable_aislado` con libros, monedas, cuentas y ExchangeRate persistidos; servicio de diario y consulta GL real; datos por instancia y referencia UUID. Sin mocks.
+- Línea base: 2 passed en 8.77 s. Final: 2 passed en 10.55 s; junto con contratos de tasas históricas, snapshot de moneda y moneda activa: 14 passed en 21.74 s con xdist.
+- Clasificación: REFACTOR ambos casos: el rechazo de tasa incoherente comprueba que no se persista el comprobante y el posteo válido verifica cuenta y lado (1101 débito, 4101 crédito) en cada ledger, en vez de limitarse a igualdad de sumas. Conteo 2→2.
+- Contratos y cálculo independiente: header USD/NIO 36. En libro NIO, débito NIO36=crédito USD1×36=NIO36. En EUR, NIO36×(1/36 USD/NIO)×0.9 EUR/USD=EUR0.90; crédito USD1×0.9=EUR0.90, redondeado a centavos EUR. Para la variante incoherente, NIO36×0.02 USD/NIO×0.9 EUR/USD=EUR0.648→0.65 frente al crédito EUR0.90: se rechaza sin persistencia. Tasas de línea 999/777 no deben sobreescribir la conversión cuando la moneda de línea ya es la del libro o cabecera.
+- Mutation check: cambiar temporalmente el caso línea-moneda-libro para que usara `line_exchange_rate` hizo fallar la creación por desbalance; el test válido detectó la tasa improcedente. `posting_service.py` restaurado byte a byte y sin diff productivo.
+- Paralelismo/calidad: xdist valida archivo y relacionados. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No se tocó código de producto ni configuración.
+- Commit de prueba: `feb7e892` (`test: verifica tasas por libro contable`, `Refs: #1164`).
