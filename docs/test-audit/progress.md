@@ -788,7 +788,7 @@
 | `tests/test_import_landed_cost_creation_event.py` | 2 | audited |
 | `tests/test_import_landed_cost_server_validation_1791.py` | 12 | audited |
 | `tests/test_import_negative_rates.py` | 6 | audited |
-| `tests/test_import_non_finite_validation.py` | 14 | pending |
+| `tests/test_import_non_finite_validation.py` | 14 | audited |
 | `tests/test_import_party_consistency_1535.py` | 2 | pending |
 | `tests/test_import_recovery_atomic_claim.py` | 3 | pending |
 | `tests/test_import_recovery_missing_started_at.py` | 2 | pending |
@@ -5204,3 +5204,15 @@
 - Aislamiento/paralelo: cada prueba recibe app y SQLite en memoria propios, sin datos compartidos; UUID limita colisión de nombres fiscales. xdist pasa.
 - Calidad: archivo 6 passed; relacionados 26 passed. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 enfocados pasan; `git diff --check` pasa. Sin cambios productivos. Sin mutation testing manual; la igualdad de tasa se afirma contra el resultado público del adaptador.
 - Conteo: REFACTOR 6; 6→6. Commit: `63864abd`.
+
+### Revisión individual: `tests/test_import_non_finite_validation.py`
+
+- Módulo: frontera de importación de compras/ventas, extractos bancarios y pronóstico de caja; rechazo de `NaN` y ±`Infinity` (#950).
+- Dependencias: app SQLite en memoria creada por `non_finite_scenario`, con USD/NIO y compañía alpha; una instancia por caso para xdist. No se usan mocks.
+- Línea base: 14 passed en 11.18 s. Final: 14 passed en 14.44 s; relacionados con negativos, tasa cero y moneda fuente: 26 passed en 15.82 s.
+- REFACTOR (14 instancias): assertions sobre cantidades/precios ahora requieren diagnósticos exactos por campo; las tasas no finitas requieren el error específico en `validate_document` genérico y de Purchase Order (antes invocaban `_currency_and_rate` directamente); importes bancarios y de pronóstico exigen error de número no finito, no un mensaje genérico.
+- Contratos conservados: cantidad, precio, tasa de cambio, depósito bancario y entrada de pronóstico rechazan los tres valores no finitos; validación de compra protege cantidad/precio y construcción de pronóstico también vuelve a rechazar el valor.
+- Cálculos: no hay cálculo monetario finito esperado; los datos no finitos deben fallar en el límite antes de contabilización/conversión. El escenario de banco solo comprueba que no acepta el importe y no afirma una persistencia bancaria.
+- Paralelismo: fixtures de app/base independientes; las pruebas relacionadas ejecutadas juntas con xdist (26 passed).
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 enfocados pasan; `git diff --check` pasa. Sin cambios productivos ni mutation testing manual.
+- Conteo: REFACTOR 14; 14→14. Commit: `747306cb`.
