@@ -762,7 +762,7 @@
 | `tests/test_import_batch_started_at_lifecycle.py` | Importaciones: ciclo de vida de started_at en validar, ejecutar y recovery | 4 | 0 | 3 | 0 | 1 | 0 | 0 | 3 | audited | Baseline 4 passed/10.88 s; final 3 passed/11.06 s; relacionados recovery/checkpoints 7 passed/17.76 s. Happy path confirma tercero solo tras execute; validar conserva éxito en cero y no persiste. Error de validación se archiva al revalidar; lote vencido hace recovery→revalidación conservando SYSTEM_TIMEOUT histórico. Retirado test que solo comprobaba aislamiento del factory SQLite. Linters completos, Pylint10/10; commit `36ecf20e`. |
 | `tests/test_import_blank_batch_optional.py` | S2P/I2F: lote opcional en blanco y enlace de lotes existentes al importar recepciones | 3 | 0 | 1 | 0 | 1 | 1 | 1 | 2 | audited | Baseline 3 passed/13.00 s; final archivo + vencimiento de lotes 6 passed/20.86 s. Eliminadas llamadas directas al helper privado; el import real comprueba `batch_id=None` con campo vacío y referencia al Batch correcto con espacios. Cantidad2×NIO10=NIO20 confirmado en línea y cabecera. Checks completos, Pylint10/10; commit `3876f495`. |
 | `tests/test_import_chart_account_parent.py` | Importaciones/R2R: referencias, ciclos y persistencia del árbol de cuentas | 13 | 3 | 6 | 3 | 1 | 0 | 0 | 9 | audited | Baseline 13 passed/9.79 s; final archivo + validación de dominios 13 passed/16.42 s (9 de este archivo). Se consolidaron normalización, padre fuera de orden y raíz vacía en CSV E2E; se retiró test vacío; se reforzó padre existente deshabilitado y error/persistencia exactos en rechazo. Sin cálculos financieros. Linters completos, Pylint10/10; commit `b2244f65`. |
-| `tests/test_import_chart_accounts_currency.py` | 5 | pending |
+| `tests/test_import_chart_accounts_currency.py` | R2R/importación de catálogo: normalización y persistencia de moneda de cuenta | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed/11.09 s; final junto con `test_import_chart_accounts_currency_validation.py`: 17 passed/16.74 s (5 del archivo auditado). Conserva `None`/vacío/espacios→None, moneda activa trim y persistencia SQL NULL; no hay redundancia: las pruebas de validación relacionadas no verifican el valor normalizado al construir ni persistir. Sin cambio de tests/producto. Linters completos, Pylint10/10; commit de progreso `0008f443`. |
 | `tests/test_import_chart_accounts_currency_validation.py` | 12 | pending |
 | `tests/test_import_chart_accounts_domains.py` | 4 | pending |
 | `tests/test_import_corrupt_reader_recovery.py` | 4 | pending |
@@ -4877,3 +4877,17 @@
 - Mutation: no ejecutada en esta auditoría; los errores específicos distinguen padre deshabilitado/no grupo/externo, el ciclo se detecta antes de la persistencia y los casos E2E verifican existencia/enlace de ambas cuentas.
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. No se modificó código productivo.
 - Commit: `b2244f65` (`test: valida jerarquía contable importada`; Refs: #1063).
+
+
+### Revisión individual: `tests/test_import_chart_accounts_currency.py`
+
+- Módulo: R2R/importación del catálogo de cuentas; contrato del campo opcional de moneda en el documento y al persistirlo (#1676).
+- Dependencias: `ChartOfAccountsAdapter.build_document/persist_document`, Accounts y Currency reales; una prueba usa la fixture app/compañía, códigos con UUID y limpieza de la cuenta creada.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_chart_accounts_currency.py -q` — 5 passed en 11.09 s. Final: archivo junto a `test_import_chart_accounts_currency_validation.py` — 17 passed en 16.74 s (5 de este archivo).
+- KEEP (5 ejemplos): tres entradas representativas de ausencia (`""`, solo espacios y `None`) producen `currency is None`; un código válido con espacios exteriores se normaliza a `NIO`; el guardado confirma en DB `NULL`, no string vacío. Los tests usan la interfaz de construcción/persistencia que invoca el adaptador de importación.
+- Redundancia: el archivo relacionado valida en `validate_document` cuatro formas (blanco y NIO activo), moneda inválida/inactiva y cambio de estado entre preflight/persistencia. Eso no verifica que `build_document` produzca el campo normalizado ni que una ausencia termine como SQL NULL; se conservan esos contratos separados.
+- Cálculos: no hay importes. `NIO` es un código de moneda y la igualdad esperada es normalización textual; no se asume conversión ni tasa FX.
+- Aislamiento/xdist: persistencia usa código UUID y cleanup específico de la cuenta; no hay estado compartido. No modifica factories ni configuración.
+- Mutation: no aplicada. Los casos detectan mantener cadena vacía/espacios como código, perder trim de una moneda válida o guardar string vacío en vez de NULL.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. No se modificaron pruebas ni código productivo.
+- Commit de progreso: `0008f443` (`docs: registra auditoría de moneda importada`; Refs: #1676). No hubo commit del archivo de pruebas.
