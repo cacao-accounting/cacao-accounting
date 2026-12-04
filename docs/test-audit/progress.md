@@ -848,7 +848,7 @@
 | `tests/test_journal_edit_currency_snapshot.py` | 7 | audited; KEEP 2, REFACTOR 5; 7→7; final 7 passed; junto con tres contratos de tasa por línea: 14 passed; mutación de tasa obsoleta detectada; black/ruff/flake8/mypy/pydocstyle/pylint OK; commit `ad2bc09a` |
 | `tests/test_journal_historical_line_rates.py` | 3 | audited; REFACTOR 2, REPLACE 1; 3→3; final 3 passed; junto con tasa de cabecera, moneda de líneas e importación de líneas existentes: 15 passed; mutación de fecha detectada por posteo y API; linters completos OK; commit `5e383598` |
 | `tests/test_journal_import_existing_lines_1397.py` | 3 | audited; REPLACE 2 verificaciones por API pública, REFACTOR 1 snapshot JS; 3→3; final 3 passed; junto con tasas históricas/cabecera y moneda activa: 15 passed; mutación de omitir líneas existentes detectada; linters completos OK; commit `17431d4d` |
-| `tests/test_journal_line_currency_active.py` | 2 | pending |
+| `tests/test_journal_line_currency_active.py` | 2 | audited; KEEP 1, REFACTOR 1; 2→2; final 2 passed; lote de cuatro contratos de moneda/líneas 15 passed; mutaciones de ambos guards detectadas; linters completos OK; commit `8142dee1` |
 | `tests/test_journal_line_order_validation.py` | 9 | pending |
 | `tests/test_journal_multibook_line_rates_1164.py` | 2 | pending |
 | `tests/test_journal_posting_without_gl_entries.py` | 2 | pending |
@@ -5958,3 +5958,15 @@
 - Mutation check: excluir temporalmente `existing_lines` del conjunto balanceado hizo fallar el caso HTTP válido, que recibió `valid=false`; se restauró `line_import.py` byte a byte y el diff productivo quedó limpio.
 - Paralelismo/calidad: lote final pasa con xdist. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No se cambió producción ni config.
 - Commit de prueba: `17431d4d` (`test: audita importación de líneas de diarios`, `Refs: #1397`).
+
+
+### Revisión individual: `tests/test_journal_line_currency_active.py`
+
+- Módulo: R2R/diario manual; la moneda indicada por una línea debe existir y estar activa antes de crear el borrador.
+- Dependencias: app SQLite del worker, `entorno_contable`, catálogo persistido `Currency`, servicio público `create_journal_draft`; sin mocks. El caso inactive restaura el valor anterior en `finally`; el desconocido confirma la ausencia inicial de `ZZZ`.
+- Línea base: 2 passed en 8.20 s. Final: 2 passed en el lote relacionado con moneda de cabecera, tasas históricas e importación de líneas existentes; 15 passed en 14.93 s.
+- Clasificación: KEEP 1 escenario de moneda inactiva, que ya rechazaba y comprobaba que no se creara el comprobante. REFACTOR 1 escenario de moneda desconocida para exigir también que no persista un comprobante tras el rechazo. Conteo 2→2.
+- Contrato: ambas condiciones producen `JournalValidationError` con el motivo de dominio correspondiente; la ausencia de moneda se rechaza antes de cualquier búsqueda de tasa y no persiste borrador. Los valores de payload (100 USD y 3,650 NIO) no constituyen una expectativa de cálculo en este archivo; no se afirma ningún importe GL ni conversión.
+- Mutation checks: omitir la guarda de moneda inactiva permitió crear el borrador y el test falló por no lanzar `JournalValidationError`; omitir la guarda de moneda inexistente provocó `AttributeError` y el test rechazó ese error distinto al contrato. Código fuente restaurado byte a byte; product diff limpio.
+- Paralelismo/calidad: xdist y lote relacionado pasan; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambio de producto/configuración.
+- Commit de prueba: `8142dee1` (`test: audita monedas de líneas de diario`).
