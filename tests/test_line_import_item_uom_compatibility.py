@@ -11,7 +11,7 @@ from cacao_accounting.database import Item, ItemUOMConversion, UOM, database
 
 
 def _crear_uom_incompatible() -> str:
-    codigo = f"BX{uuid4().hex[:5].upper()}"
+    codigo = f"BX{uuid4().hex[:12].upper()}"
     database.session.add(UOM(code=codigo, name="Caja de prueba"))
     database.session.commit()
     return codigo
@@ -35,16 +35,18 @@ def test_endpoint_rechaza_uom_existente_sin_conversion(app, authenticated_client
             json={
                 "doctype": "sales_order",
                 "context": {"company_id": "cacao"},
-                "rows": [{"item_code": "ART01", "qty": "2", "uom": codigo_uom}],
+                "rows": [{"item_code": "ART01", "quantity": "2", "rate": "10.00", "uom": codigo_uom}],
             },
         )
 
         assert respuesta.status_code == 200
-        errores = respuesta.get_json()["errors"]
-        assert any(error.get("field") == "uom" for error in errores)
-        assert any(
-            "convertir" in error.get("message", "") or "conversion" in error.get("message", "").lower() for error in errores
-        )
+        resultado = respuesta.get_json()
+        assert resultado["valid"] is False
+        errores = resultado["errors"]
+        assert len(errores) == 1
+        assert errores[0]["field"] == "uom"
+        mensaje = errores[0]["message"].casefold()
+        assert "convertir" in mensaje or "conversión" in mensaje
     finally:
         with app.app_context():
             _limpiar(codigo_uom)
@@ -67,13 +69,15 @@ def test_endpoint_acepta_uom_con_conversion_configurada(app, authenticated_clien
             json={
                 "doctype": "sales_order",
                 "context": {"company_id": "cacao"},
-                "rows": [{"item_code": "ART01", "qty": "2", "uom": codigo_uom}],
+                "rows": [{"item_code": "ART01", "quantity": "2", "rate": "10.00", "uom": codigo_uom}],
             },
         )
 
         assert respuesta.status_code == 200
-        errores_uom = [error for error in respuesta.get_json()["errors"] if error.get("field") == "uom"]
-        assert errores_uom == []
+        resultado = respuesta.get_json()
+        assert resultado["valid"] is True, resultado["errors"]
+        assert len(resultado["rows"]) == 1
+        assert resultado["rows"][0]["uom"] == codigo_uom
     finally:
         with app.app_context():
             _limpiar(codigo_uom)
