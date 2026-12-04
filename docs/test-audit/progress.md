@@ -841,7 +841,7 @@
 | `tests/test_item_price_uom_precedence.py` | 2 | audited; KEEP 2; 2→2; final 2 passed; mutaciones UOM/cantidad detectadas; linters OK; commit `c3f1e789` |
 | `tests/test_item_uom_base_frozen_1334.py` | 4 | audited; KEEP 0, REFACTOR 4, REMOVE 1 redundante; 5→4; final 4 passed; relacionado #1847: 7 passed; dos mutaciones detectadas; linters OK; commit `05b2e7c9` |
 | `tests/test_item_uom_inactive_policy.py` | 3 | audited; KEEP 1, REFACTOR 2; 3→3; final 3 passed; relacionados 30 passed; mutaciones de política detectadas; linters OK; commit `20dad1e8` |
-| `tests/test_journal_account_status.py` | 11 | pending |
+| `tests/test_journal_account_status.py` | 11 | audited; KEEP 9, REFACTOR 2; 11→11; final 11 passed; relacionados 18 passed; mutaciones de guardas de alta/posteo detectadas; linters OK; commit `b02314f3` |
 | `tests/test_journal_advance_import_functional.py` | 6 | pending |
 | `tests/test_journal_approval_missing_matrix.py` | 2 | pending |
 | `tests/test_journal_boolean_advance_import.py` | 17 | pending |
@@ -5869,3 +5869,16 @@
 - Determinismo: UUID por escenario, fixture elimina UOM/artículo y restaura worker; ejecución xdist validada.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron.
 - Commit: `20dad1e8` (`test: valida edición de UOM inactiva`, `Refs: #1927`).
+
+
+### Revisión individual: `tests/test_journal_account_status.py`
+
+- Módulo: R2R/diario manual (#1672); cuentas de otra compañía, inexistentes, inactivas o deshabilitadas deben bloquear alta y posteo sin generar evidencia GL.
+- Dependencias: `app` y `entorno_contable` restaurados por prueba; dos variantes usan `entorno_contable_aislado`; comprobantes, cuentas y líneas SQLAlchemy reales, sin mocks. Se eliminó la fixture autouse local, que además de ser innecesaria activaba/restauraba cuentas en la app compartida incluso para escenarios aislados; los entornos crean 1101/4101 activas por escenario.
+- Línea base: 11 passed en 13.95 s. Final: 11 passed en 13.71 s con `pytest -n auto`. Relacionados `test_import_journal_unknown_accounts.py` y `test_import_journal_invalid_accounts.py`: 18 passed en 18.39 s.
+- Clasificación: KEEP 9; REFACTOR 2 (posteo de cuenta inexistente y revalidación de cuenta desactivada). Conteo 11→11. En ambos rechazos se comprueba que el diario queda en `draft`, las líneas persistidas conservan sus valores y no existen entradas GL para ese comprobante.
+- Contratos: creación no acepta cuentas inexistentes, de otra compañía, inactivas o deshabilitadas; el posteo vuelve a validar una cuenta legacy después de crear el borrador; el fallo revierte la operación y conserva el borrador. Las variantes por código e ID se mantienen en creación y el caso legacy verifica rechazo de una referencia ajena.
+- Recalculo contable: entradas de escenario usan débito 100 NIO y crédito 100 NIO; igualdad independiente 100=100, tasa 1 y libros de fixture en NIO. Para las operaciones rechazadas el resultado esperado es cero líneas GL. No se verifican cálculos fiscales, FX ni saldos derivados.
+- Mutation checks: quitar `inactive` de la guarda de `_validate_journal_line` hizo fallar las dos variantes de alta inactiva; quitarla de `_require_company_account` hizo fallar el posteo tras desactivar la cuenta. Ambas mutaciones se restauraron; `git diff --exit-code -- cacao_accounting` pasó.
+- Calidad/paralelismo: archivo y relacionados ejecutados con xdist; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. No se modificó código productivo ni configuración.
+- Commit de prueba: `b02314f3` (`test: refuerza estados de cuentas del diario`, `Refs: #1672`).
