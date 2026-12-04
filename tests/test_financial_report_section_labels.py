@@ -13,18 +13,18 @@ from __future__ import annotations
 
 import pytest
 
-from cacao_accounting.i18n import _
 from cacao_accounting.reportes.helpers import _format_cell
 
 
-@pytest.mark.parametrize("section", ["operating", "investing", "financing"])
-def test_secciones_de_flujo_no_muestran_el_token_interno(app, section):
-    """Ningún token de detalle del estado de flujo se presenta sin etiqueta."""
+@pytest.mark.parametrize(
+    ("section", "label"),
+    [
+        ("operating", "Operación"),
+        ("investing", "ACTIVIDADES DE INVERSIÓN"),
+        ("financing", "ACTIVIDADES DE FINANCIAMIENTO"),
+    ],
+)
+def test_secciones_de_flujo_se_presentan_con_la_etiqueta_funcional(app, section, label):
+    """Los tokens internos se renderizan con las etiquetas del reporte en español."""
     with app.app_context(), app.test_request_context("/reports/cash-flow"):
-        assert _format_cell("section", section, "NIO") != section
-
-
-def test_operacion_usa_la_etiqueta_localizada(app):
-    """La sección de operación comparte la etiqueta usada en la configuración."""
-    with app.app_context(), app.test_request_context("/reports/cash-flow"):
-        assert _format_cell("section", "operating", "NIO") == _("Operación")
+        assert _format_cell("section", section, "NIO") == label

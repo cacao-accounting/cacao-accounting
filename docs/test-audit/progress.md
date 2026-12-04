@@ -722,7 +722,7 @@
 | `tests/test_financial_report_hierarchy_template.py` | R2R: árbol y drilldown de reportes | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/7.85 s; final 2 passed/8.23 s; junto con agrupación GL 6 passed/9.64 s. Quitada assertion superficial de ruta del script; se conserva sección/enlace y aislamiento de árbol entre grupos. Mutación que asigna ambos grupos a `group-0` hizo fallar conteo de scopes. Linters black/ruff/flake8/mypy/pydocstyle/pylint pasan; commit: `test: protege scopes del arbol financiero` (`Refs: #2195 #2196`). |
 | `tests/test_financial_report_ledger_validation.py` | R2R/RBAC: alcance y selección del ledger en reportes | 15 | 9 | 6 | 0 | 0 | 0 | 0 | 15 | audited | Baseline 15 passed/11.35 s; final 15 passed/11.72 s; con validación de período 24 passed/11.51 s. Rechazo 400 y selección por código/ID/default con moneda observada. Mutación omitiendo validación de entrada: los 3 casos multiempresa detectaron HTTP 200. Una mutación de un predicado aislado sobrevivió por otra defensa del servicio. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan 10/10; commit `test: valida alcance de ledger en reportes` (`Refs: #2194`). |
 | `tests/test_financial_report_period_validation.py` | R2R: período contable para reportes GL | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | 9 passed en línea base/13.29 s; junto con validación ledger 24 passed/11.51 s. Inexistente y ajeno rechazados en tres rutas; período válido por ID/nombre aceptado. Al omitir temporalmente `_validate_requested_period`, los seis rechazos devolvieron 200 y fallaron. Sin cambios de prueba/producto; se registra auditoría en commit docs `docs: registra auditoria de periodos` (`Refs: #1248`). |
-| `tests/test_financial_report_section_labels.py` | 4 | pending |
+| `tests/test_financial_report_section_labels.py` | R2R: etiquetas del estado de flujo de efectivo | 4 | 0 | 3 | 1 | 0 | 0 | 0 | 3 | audited | Se consolidó el caso separado y duplicado de `operating`; 3 labels exactas (Operación, ACTIVIDADES DE INVERSIÓN, ACTIVIDADES DE FINANCIAMIENTO). Baseline 4 passed/8.75 s; final 3 passed/8.15 s; con estado de flujo 5 passed/9.61 s. Mutación de etiqueta operating detectada. Linters pasan 10/10; commit `test: verifica etiquetas del flujo de efectivo` (`Refs: #2193`). |
 | `tests/test_fiscal_closing_cancel_permission.py` | 4 | pending |
 | `tests/test_fiscal_engine_country_filter.py` | 5 | pending |
 | `tests/test_fiscal_item_category_condition.py` | 16 | pending |
@@ -4378,3 +4378,16 @@
 - Calidad: sin cambios de prueba no se necesitó lint específico. La ejecución xdist y corrida relacionada pasan; no se alteraron fixtures globales ni configuración.
 - Hallazgos: no se detectó defecto; no se encontró motivo para modificar pruebas o producto.
 - Commit de registro: `docs: registra auditoria de periodos` (`Refs: #1248`).
+
+
+### Revisión individual: `tests/test_financial_report_section_labels.py`
+
+- Módulo: R2R/estado de flujo de efectivo; las secciones de actividad que llegan al reporte deben presentarse como etiquetas localizadas y nunca como tokens internos (issue #2193).
+- Dependencias: fixture `app` y contexto Flask del reporte; formateador real de la celda. Sin DB, mocks, aleatoriedad ni estado compartido.
+- Línea base: 4 casos, 4 passed en 8.75 s con xdist. Tras consolidación: 3 passed en 7.32 s; corrida relacionada con `test_r2r_cash_flow_statement.py`: 5 passed en 9.61 s. Validación final tras restaurar mutación: 3 passed en 8.15 s.
+- Clasificación: MERGE (1), la prueba específica de operación duplicaba el primer caso parametrizado. REFACTOR (3), los casos parametrizados ahora esperan etiquetas funcionales exactas: `operating` → `Operación`, `investing` → `ACTIVIDADES DE INVERSIÓN`, `financing` → `ACTIVIDADES DE FINANCIAMIENTO`; se eliminó comparación permisiva `!= token` y el oráculo circular que llamaba gettext para construir el esperado. Final: 3 pruebas.
+- Cálculos: no aplican cálculos numéricos; se contrastan tres tokens de sección con sus etiquetas visibles en español.
+- Mutation check: cambiar temporalmente la etiqueta de `operating` a su token interno hizo fallar el caso `operating` (`operating` frente a `Operación`). Código productivo restaurado y `git diff --exit-code -- cacao_accounting/reportes/helpers.py` pasó.
+- Validación/calidad: xdist individual y junto con el estado de flujo; black, ruff, flake8, mypy, pydocstyle y pylint pasan (10/10). Sin modificaciones productivas.
+- Hallazgos: no hay defectos de producto; se eliminó una prueba duplicada y se hizo más estricto el oráculo restante.
+- Commit: `test: verifica etiquetas del flujo de efectivo` (`Refs: #2193`).
