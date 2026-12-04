@@ -877,7 +877,7 @@
 | `tests/test_line_import_item_uom_compatibility.py` | 2 | audited; REFACTOR ambos POST para payload canónico y asserts completos; UUID UOM más amplio; 2→2; final 2 passed, junto a políticas UOM relacionadas 9 passed; mutación que omite conversión detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `456cd802` |
 | `tests/test_line_import_schema_localization.py` | 1 | audited; KEEP contrato público labels en inglés y aliases estables; REMOVE fixture `entorno_contable` no utilizada; 1→1; final 1 passed, con localización #1574 2 passed; mutación de traducción detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `8daa8dee` |
 | `tests/test_line_import_schema_localization_1574.py` | 1 | audited; KEEP labels en inglés y aliases español/inglés estables; REMOVE `entorno_contable` no usado; ADD docstring faltante; 1→1; final 1 passed, con localization de diarios 2 passed; mutación de labels de columna detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `2a8f4212` |
-| `tests/test_line_import_xlsx_archive_contract.py` | 10 | pending |
+| `tests/test_line_import_xlsx_archive_contract.py` | 10 | audited; KEEP 6 contratos HTTP de OOXML válido/dañado, hojas ambiguas y cleanup; REMOVE 4 llamadas privadas duplicadas por esos endpoints; REFACTOR éxito exige filas canónicas exactas y errores de fallo/copia; 10→6; final 6 passed, relacionados incremental/cierre 10 passed; mutación de hoja detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `b20c8bba` |
 | `tests/test_line_import_xlsx_incremental.py` | 8 | pending |
 | `tests/test_line_import_xlsx_workbook_close.py` | 2 | pending |
 | `tests/test_list_empty_states.py` | 13 | pending |
@@ -6288,3 +6288,16 @@
 - Validación final: archivo — 1 passed en 6.90 s; junto con el test de localización de diario #1666 — 2 passed en 7.60 s.
 - Cálculos: no aplica. Calidad/paralelismo: xdist; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios productivos, workflow, fixture global o cobertura.
 - Commit de pruebas: `2a8f4212` (`test: valida traducción del schema de ventas`, Refs: #1574); commit documental pendiente de registrar en historial de git.
+
+### Revisión individual: `tests/test_line_import_xlsx_archive_contract.py`
+
+- Módulo: importación de líneas, contrato XLSX/OOXML público, ambigüedad de hojas y limpieza temporal (#1400/#1401/#2389).
+- Dependencias: XLSX real generado con openpyxl en memoria, ZIP de formato falso y XML truncado; POST HTTP real `/api/line-import/parse-xlsx`; `tmp_path` y monkeypatch limitado a directorio temporal o fallo de guardado.
+- Línea base: 10 passed en 8.32 s bajo `pytest -n auto`.
+- Clasificación: KEEP seis comportamientos end-to-end: ZIP no OOXML retorna error accionable; OOXML truncado retorna error de archivo; múltiples hojas `Lines/Lineas` rechazan sin filas parciales; XLSX válido devuelve la fila canónica esperada y elimina temporal; error de parseo elimina temporal; fallo de escritura parcial produce error y elimina el parcial. REMOVE cuatro llamadas directas a `_xlsx_archive_is_safe`/`_xlsx_rows` cuyos contratos ya estaban ejercidos por esos endpoints (falso ZIP, OOXML válido, XML truncado y hojas ambiguas). REFACTOR respuesta de fallo de copia para exigir JSON de archivo inválido, y éxito para verificar `account=1101`, `description=Caja`, `debit=100`, `credit=0` y fila Excel 2. Conteo 10→6.
+- Justificación de eliminaciones: las pruebas retiradas confirmaban el resultado de helpers privados, mientras las pruebas conservadas ejercitan parser, respuesta HTTP y manejo del temporal. El XML corrupto y las hojas duplicadas permanecen protegidos con expectativas de no éxito y ausencia de filas parciales; la ruta válida ahora protege contenido, no solo `valid=True`.
+- Mutation check: desactivar temporalmente la guarda que rechaza más de una hoja `Lines/Lineas` hizo que el endpoint seleccionara la primera y devolviera `valid=True`; falló la prueba. `line_import.py` se restauró y quedó sin diff.
+- Validación final: archivo — 6 passed en 9.55 s; junto con los casos de lectura incremental y cierre de workbook — 10 passed en 9.62 s.
+- Cálculos: no aplica; se comprueba mapeo de encabezados y preservación de valores textuales generados por el workbook, no importes contables.
+- Calidad/paralelismo: xdist preservado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios productivos, workflow, fixtures comunes o coverage.
+- Commit de pruebas: `b20c8bba` (`test: valida contratos públicos de XLSX`, Refs: #1400 #1401 #2389); commit documental pendiente de registrar en historial de git.
