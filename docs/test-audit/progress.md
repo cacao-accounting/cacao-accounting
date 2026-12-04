@@ -875,7 +875,7 @@
 | `tests/test_line_import_company_scalar.py` | 4 | audited; KEEP 4 tipos inválidos; REFACTOR assertion a contrato JSON/campo error y REMOVE fixture `app` redundante con `authenticated_client`; 4→4; final 4 passed, con QA de mensajes 12 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `99a76574` |
 | `tests/test_line_import_description_destination_1670.py` | 5 | audited; REPLACE 2 introspecciones del registry por 5 contratos del endpoint público de esquema; REFACTOR 3 POST para validar resultado completo/description; 5→8 casos parametrizados; final 8 passed, con localización de esquemas 10 passed y persistencia de descripción 8 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `3b21fb0b` |
 | `tests/test_line_import_item_uom_compatibility.py` | 2 | audited; REFACTOR ambos POST para payload canónico y asserts completos; UUID UOM más amplio; 2→2; final 2 passed, junto a políticas UOM relacionadas 9 passed; mutación que omite conversión detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `456cd802` |
-| `tests/test_line_import_schema_localization.py` | 1 | pending |
+| `tests/test_line_import_schema_localization.py` | 1 | audited; KEEP contrato público labels en inglés y aliases estables; REMOVE fixture `entorno_contable` no utilizada; 1→1; final 1 passed, con localización #1574 2 passed; mutación de traducción detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `8daa8dee` |
 | `tests/test_line_import_schema_localization_1574.py` | 1 | pending |
 | `tests/test_line_import_xlsx_archive_contract.py` | 10 | pending |
 | `tests/test_line_import_xlsx_incremental.py` | 8 | pending |
@@ -6266,3 +6266,14 @@
 - Validación final: archivo — 2 passed en 8.42 s; junto con `test_item_uom_base_frozen_1334.py` y `test_item_uom_inactive_policy.py` — 9 passed en 11.21 s.
 - Cálculos: no se afirma resultado cuantitativo; el endpoint valida existencia de conversión y esta prueba no verifica una multiplicación de cantidad por factor. Calidad/paralelismo: xdist, Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; no hay cambios productivos, workflows, fixtures globales ni coverage.
 - Commit de pruebas: `456cd802` (`test: valida conversiones UOM en importaciones`, Refs: #1624); commit documental pendiente de registrar en historial de git.
+
+### Revisión individual: `tests/test_line_import_schema_localization.py`
+
+- Módulo: API pública de importación de líneas, localización inglesa del schema contable (#1666).
+- Dependencias: usuario admin real, idioma persistido del usuario y GET `/api/line-import/schema?doctype=journal_entry`; no mocks. El test guarda/restaura el idioma incluso si falla la consulta/assertion.
+- Línea base: 1 passed en 7.19 s bajo `pytest -n auto`.
+- Clasificación: KEEP el contrato del label del esquema y labels de cuenta/débito/tipo de tercero en inglés, junto con aliases estables en español/inglés. REMOVE fixture `entorno_contable`, que no afecta la ruta y solo sembraba datos contables adicionales. Conteo 1→1.
+- Mutation check: sustituir temporalmente la traducción del título por el label fuente hizo responder `Comprobante contable` en vez de `Accounting Entry`; la assertion del contrato inglés falló. Producto restaurado, sin diff.
+- Validación final: archivo — 1 passed en 7.91 s; junto con el contrato de solicitud de venta de #1574 — 2 passed en 8.34 s.
+- Cálculos: no aplica. Calidad/paralelismo: xdist; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios productivos, workflows, fixtures comunes o coverage.
+- Commit de pruebas: `8daa8dee` (`test: verifica traducción del esquema de diarios`, Refs: #1666); commit documental pendiente de registrar en historial de git.
