@@ -773,7 +773,7 @@
 | `tests/test_import_empty_cells_normalized.py` | 2 | audited |
 | `tests/test_import_empty_file_rejected.py` | 3 | audited |
 | `tests/test_import_excel_native_dates_consumer.py` | 2 | audited |
-| `tests/test_import_expired_batch_receipt.py` | 4 | pending |
+| `tests/test_import_expired_batch_receipt.py` | 3 | audited |
 | `tests/test_import_finalize_respects_recovery.py` | 11 | pending |
 | `tests/test_import_form_csrf.py` | 8 | pending |
 | `tests/test_import_header_consistency.py` | 19 | pending |
@@ -5030,3 +5030,15 @@
 - Aislamiento/mocks: los XLSX/XLS se escriben bajo `tmp_path`; lote y referencia aislados por fixture/UUID. Se simulan las estructuras externas de xlrd y se usa `monkeypatch`, que restaura los atributos al finalizar. La prueba de consumidor utiliza la fixture de entorno contable existente.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambio productivo.
 - Conteo: KEEP 1, REFACTOR 1; 2→2, sin adiciones/eliminaciones/consolidaciones. Commit de progreso asociado abajo.
+
+### Revisión individual: `tests/test_import_expired_batch_receipt.py`
+
+- Módulo: S2P/inventario; rechazo de recepciones para lote vencido y aceptación de lote vigente (#1674).
+- Línea base: 4 passed en 12.79 s. Final tras cambios/restauración de mutación: 3 passed en 9.00 s.
+- REMOVE (1): el test que llamaba `PurchaseReceiptAdapter._validate_row_batch` directamente repetía la condición de vencimiento y el texto del error ya cubiertos por el flujo observable de importación. Se eliminó el acoplamiento al helper privado y se consolidó su expectativa textual en el caso end to end.
+- REFACTOR (3 casos restantes): fechas iguales y posteriores a la expiración ahora exigen el estado de error exacto, ausencia de recepción y el único mensaje completo esperado; la fecha anterior exige estado completado, borrador persistido y línea ligada al ID del lote concreto, no solo que exista alguna línea.
+- Regla/cálculo independiente: expiry 2026-05-20 es inválida para posting_date 2026-05-20 o 2026-05-21 por `expiry <= posting_date`; posting_date 2026-05-19 es válida. No se esperaba costo: el CSV usa cantidad 2 y precio unitario 10 solo como datos mínimos del documento.
+- Mutation: cambiar temporalmente `<=` por `<` hizo que la variante del mismo día completara en estado 5 en lugar de rechazarse en estado 2; el test falló. Operador original restaurado y `git diff --exit-code -- cacao_accounting/imports/adapters/transaction_documents.py` confirmó que no quedó edición productiva.
+- Aislamiento: archivos CSV bajo `tmp_path`, referencias/lotes con UUID, datos de compañía proporcionados por fixture aislada. No se comparte estado entre pruebas ni workers.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. No hay cambios productivos.
+- Conteo: 4→3; REMOVE 1 prueba de helper redundante; REFACTOR 3 casos E2E; sin altas ni consolidaciones adicionales. Commit de auditoría asociado abajo.

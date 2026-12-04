@@ -12,48 +12,8 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting.database import Batch, Item, Party, PurchaseReceipt, PurchaseReceiptItem, User, database
-from cacao_accounting.imports.adapters.transaction_documents import PurchaseReceiptAdapter
 from cacao_accounting.imports.models import ImportBatch, ImportBatchError
 from cacao_accounting.imports.services.import_service import ImportService
-
-
-def test_lote_vencido_se_rechaza_al_validar_la_fila(app, entorno_contable):
-    """El prechequeo replica la regla de posting: expiry <= fecha es vencido."""
-    del entorno_contable
-    sufijo = uuid4().hex[:6]
-    codigo = f"VENC-{sufijo}"
-    with app.app_context():
-        database.session.add(
-            Item(
-                code=codigo,
-                name=f"Item vencimiento {sufijo}",
-                item_type="goods",
-                is_stock_item=True,
-                default_uom="UND",
-                has_expiry_date=True,
-            )
-        )
-        database.session.flush()
-        lote = Batch(item_code=codigo, batch_no=f"LOTE-{sufijo}", expiry_date=date(2026, 10, 31), is_active=True)
-        database.session.add(lote)
-        database.session.commit()
-        lote_id = lote.id
-
-    try:
-        adapter = PurchaseReceiptAdapter()
-        with app.app_context():
-            errores_vencido = adapter._validate_row_batch(codigo, f"LOTE-{sufijo}", date(2026, 11, 1))
-            assert errores_vencido == [
-                f"El lote 'LOTE-{sufijo}' del item '{codigo}' está vencido para la fecha de contabilización."
-            ]
-
-            assert adapter._validate_row_batch(codigo, f"LOTE-{sufijo}", date(2026, 10, 31)) == errores_vencido
-            assert adapter._validate_row_batch(codigo, f"LOTE-{sufijo}", date(2026, 10, 30)) == []
-    finally:
-        with app.app_context():
-            database.session.execute(database.delete(Batch).where(Batch.id == lote_id))
-            database.session.execute(database.delete(Item).where(Item.code == codigo))
-            database.session.commit()
 
 
 def _archivo_y_lote(app, tmp_path, *, sufijo: str, fecha: date, numero_lote: str) -> str:
@@ -126,7 +86,8 @@ def test_el_flujo_de_importacion_no_crea_borrador_con_lote_vencido(entorno_conta
             Item, database.session.execute(database.select(Item.id).filter_by(code="ART01")).scalar_one()
         )
         item.has_expiry_date = True
-        database.session.add(Batch(item_code="ART01", batch_no=numero_lote, expiry_date=date(2026, 5, 20), is_active=True))
+        inventory_batch = Batch(item_code="ART01", batch_no=numero_lote, expiry_date=date(2026, 5, 20), is_active=True)
+        database.session.add(inventory_batch)
         database.session.commit()
 
     lote_id = _archivo_y_lote(app, tmp_path, sufijo=sufijo, fecha=fecha, numero_lote=numero_lote)
@@ -147,7 +108,7 @@ def test_el_flujo_de_importacion_no_crea_borrador_con_lote_vencido(entorno_conta
                 database.select(ImportBatchError).where(ImportBatchError.batch_id == lote_id)
             ).scalars()
         ]
-        assert any("vencido" in mensaje for mensaje in mensajes), mensajes
+        assert mensajes == [f"El lote '{numero_lote}' del item 'ART01' está vencido para la fecha de contabilización."]
 
 
 def test_el_flujo_de_importacion_acepta_fecha_anterior_al_vencimiento(entorno_contable_aislado, tmp_path):
@@ -160,8 +121,10 @@ def test_el_flujo_de_importacion_acepta_fecha_anterior_al_vencimiento(entorno_co
             Item, database.session.execute(database.select(Item.id).filter_by(code="ART01")).scalar_one()
         )
         item.has_expiry_date = True
-        database.session.add(Batch(item_code="ART01", batch_no=numero_lote, expiry_date=date(2026, 5, 20), is_active=True))
+        inventory_batch = Batch(item_code="ART01", batch_no=numero_lote, expiry_date=date(2026, 5, 20), is_active=True)
+        database.session.add(inventory_batch)
         database.session.commit()
+        batch_id = inventory_batch.id
 
     lote_id = _archivo_y_lote(app, tmp_path, sufijo=sufijo, fecha=date(2026, 5, 19), numero_lote=numero_lote)
     with app.app_context():
@@ -174,14 +137,12 @@ def test_el_flujo_de_importacion_acepta_fecha_anterior_al_vencimiento(entorno_co
                 database.select(ImportBatchError).where(ImportBatchError.batch_id == lote_id)
             ).scalars()
         ]
-        assert lote.import_status != 2, mensajes
+        assert lote.import_status == 5, mensajes
         recepcion = database.session.execute(
             database.select(PurchaseReceipt).where(PurchaseReceipt.remarks == f"NOTA-{sufijo}")
         ).scalar_one()
         assert recepcion.docstatus == 0
-        assert (
-            database.session.execute(
-                database.select(PurchaseReceiptItem).filter_by(purchase_receipt_id=recepcion.id)
-            ).scalar_one()
-            is not None
-        )
+        linea = database.session.execute(
+            database.select(PurchaseReceiptItem).filter_by(purchase_receipt_id=recepcion.id)
+        ).scalar_one()
+        assert linea.batch_id == batch_id
