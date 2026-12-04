@@ -791,7 +791,7 @@
 | `tests/test_import_non_finite_validation.py` | 14 | audited |
 | `tests/test_import_party_consistency_1535.py` | 2 | audited |
 | `tests/test_import_recovery_atomic_claim.py` | 3 | audited |
-| `tests/test_import_recovery_missing_started_at.py` | 2 | pending |
+| `tests/test_import_recovery_missing_started_at.py` | 2 | audited |
 | `tests/test_import_recovery_utc_cutoff.py` | 1 | pending |
 | `tests/test_import_required_whitespace.py` | 3 | pending |
 | `tests/test_import_serial_validation.py` | 9 | pending |
@@ -5241,3 +5241,16 @@
 - Paralelismo: base file-backed única por `tmp_path` de prueba; sesiones por thread y limpieza en `finally`; grupo xdist completo pasa.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` pasa. Sin cambios productivos. Mutation testing manual no ejecutado; duplicación produce error count 2 y/o conteo `[1,1]`, que los asserts detectan.
 - Conteo: KEEP 3, REFACTOR helpers/fixture; 3→3. Commit: `93ff9372`.
+
+### Revisión individual: `tests/test_import_recovery_missing_started_at.py`
+
+- Módulo: importaciones; recuperación de lotes sin timestamp y abandono del worker tras perder la propiedad (#1203).
+- Dependencias: ambos casos usan `entorno_contable_aislado`, incluyendo compañía cacao, y entidades `ImportBatch`/errores en SQLite separada por prueba.
+- Línea base: 2 passed en 8.60 s. Final: 2 passed en 11.19 s; junto con recuperación atómica y corte UTC: 6 passed en 16.12 s.
+- KEEP (2): lote `status=4, started_at=None` debe ser recuperado; worker sin propiedad `status=7` no puede alcanzar persistencia ni alterar el estado terminal.
+- REFACTOR (2): eliminada preparación condicional de moneda/compañía en la app compartida; la fixture aislada ahora es la única fuente de datos. El número de lotes recuperados exige exactamente 1 (antes aceptaba cualquier valor >=1, incluyendo recuperación ajena al caso).
+- Alcance interno: el segundo caso llama intencionalmente `_process_document` para situar al worker entre la reclamación inicial y la persistencia, tras ganar recovery. El adaptador espía únicamente la frontera `persist_document`; el contrato observable es que no se persisten documentos financieros tardíos. Esta seam privada es necesaria para reproducir la interleaving sin simular el guard.
+- Cálculos: no aplica; se protegen estado terminal e idempotencia, sin importes.
+- Paralelismo: bases aisladas, ninguna dependencia con orden ni datos compartidos; grupo xdist pasa.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` pasa. Sin modificaciones productivas ni mutation testing manual; el test detecta cualquier llamada a `persist_document` y estado no terminal.
+- Conteo: KEEP 2, REFACTOR 2; 2→2. Commit: `7cc04ed7`.
