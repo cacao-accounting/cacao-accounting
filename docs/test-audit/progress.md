@@ -807,7 +807,7 @@
 | `tests/test_import_worker_commit_lease.py` | 2 | audited |
 | `tests/test_import_zero_exchange_rate_1382.py` | 4 | audited |
 | `tests/test_incoterm_catalog_policy.py` | 3 | audited |
-| `tests/test_incoterm_form_render.py` | 1 | pending |
+| `tests/test_incoterm_form_render.py` | 1 | audited |
 | `tests/test_initial_credentials.py` | 17 | pending |
 | `tests/test_inline_translation_tojson_1859.py` | 1 | pending |
 | `tests/test_internal_control_sql_detection.py` | 13 | pending |
@@ -5426,3 +5426,15 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
 - Conteo: KEEP 0, REFACTOR 3, MERGE/REMOVE/REPLACE/ADD 0; 3→3.
 - Commit: `aebba617` (`test: precisa validación del catálogo Incoterm`).
+
+### Revisión individual: `tests/test_incoterm_form_render.py`
+
+- Módulo: formularios de O2C/S2P; selección de Incoterm activa en orden de venta y orden de compra.
+- Dependencias: app autenticada del worker, fixture contable y DB SQLAlchemy compartida.
+- Línea base: 1 passed en 9.63 s. Final, junto con política del catálogo: 4 passed en 12.36 s.
+- REFACTOR (1): sustituidos códigos fijos por códigos aleatorios únicos para evitar colisiones/eliminación de filas preexistentes; el cleanup ahora cubre el sembrado dentro del `try/finally`. Las assertions localizan el campo `incoterm_code`, exigen la opción activa y excluyen la inactiva en ambas páginas.
+- Contratos: compra y venta renderizan el dropdown compartido con el término activo y no exponen términos inactivos. Sin cálculos contables.
+- Paralelismo: UUID evita colisiones entre ejecuciones; cleanup de únicamente las filas creadas; xdist pasó con prueba de catálogo relacionada. Sin cambios productivos.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
+- Conteo: KEEP 0, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 1→1.
+- Commit: `cf84863f` (`test: aísla opciones de Incoterm en formularios`).
