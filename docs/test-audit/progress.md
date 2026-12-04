@@ -817,7 +817,7 @@
 | `tests/test_inventory_delivery_permissions.py` | 5 | audited; KEEP 1, REFACTOR 4; 5→5; archivo 5 passed, relacionados 14 passed; mutación temporal del guard detectada; commit `62966505` |
 | `tests/test_inventory_item_category_list.py` | 1 | audited; KEEP 1; archivo 1 passed; mutación de presentación detectada; sin cambios de prueba |
 | `tests/test_inventory_master_duplicate_codes.py` | 6 | audited; KEEP 4, REFACTOR 2, ADD 2 casos de campo ausente; 6→8; archivo 8 passed; mutación de DataRequired detectada; commit `88c57d18` |
-| `tests/test_inventory_pending_deliveries.py` | 2 | pending |
+| `tests/test_inventory_pending_deliveries.py` | 2 | audited; REFACTOR 2; 2→2; archivo 2 passed, relacionados 14 passed; mutación de proyección comercial detectada; commit `f82d068a` |
 | `tests/test_inventory_stock_entry_company_scope.py` | 10 | pending |
 | `tests/test_inventory_transfers_base_uom_1038.py` | 1 | pending |
 | `tests/test_inventory_transfers_effective_warehouse.py` | 2 | pending |
@@ -5553,4 +5553,18 @@
 - Calidad: después de formatear y añadir supresión específica para `redefined-outer-name` de fixtures pytest, Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. El archivo completo se volvió a ejecutar después del experimento de mutación.
 - Sin defecto productivo identificado; el cambio se limita a mejorar el test de required-field.
 - Commit de prueba: `88c57d18` (`test: valida campos requeridos en maestros`, `Refs: #1739`).
+- Registro documental: commit separado de la prueba.
+
+### Revisión individual: `tests/test_inventory_pending_deliveries.py`
+
+- Módulo: Inventario/O2C/document flow; lista y API de entregas pendientes desde pedidos aprobados, con proyección logística y aislamiento por compañía (#1332/#1515).
+- Dependencias: app SQLite independiente por prueba, dos compañías y órdenes/líneas persistidas, usuario de Inventario con acceso solo a Alpha, cliente HTTP y rutas pública JSON/HTML. La fixture de escenario y cliente son locales a este archivo y se desmonta el engine al final.
+- Línea base: 2 passed en 10.83 s. Final: 2 passed en 10.93 s; grupo con las rutas de entrega/autorización y cálculo de líneas: 14 passed en 18.26 s.
+- Clasificación: REFACTOR (2), sin cambio en cantidad. La proyección verifica compañía, source type/IDs, documento, artículo, UOM y cantidades exactas; comprueba ausencia de campos comerciales/cliente en JSON y respuesta HTML. La página conserva enlace a Alpha y omite la orden Beta; el API Beta devuelve 403.
+- Cálculo independiente: la orden Alpha tiene 5 UND aprobadas y no tiene notas destino; pendiente = 5 − 0 = 5 UND (también en UOM base). La orden Beta tiene 9 UND y no aparece para el usuario Alpha. Las tarifas/importe sembrados son datos de confidencialidad, no resultados numéricos esperados del sistema.
+- Mutation check: se añadió temporalmente `rate` a la lista de campos publicados por la proyección logística; el API test falló en `assert "rate" not in line`. Se restauró el servicio; diff de `cacao_accounting/document_flow/service.py` vacío.
+- Determinismo: códigos, compañías y usuario usan constantes dentro de una app SQLite nueva por test; no comparten filas entre workers. `pytest -n auto` permanece activo.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No se encontraron defectos de producto.
+- Conteo: KEEP 0, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
+- Commit de prueba: `f82d068a` (`test: valida entregas pendientes de inventario`, `Refs: #1332, #1515`).
 - Registro documental: commit separado de la prueba.
