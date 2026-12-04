@@ -5112,7 +5112,7 @@
 - Mutation: omitir temporalmente el rechazo `total != 0` permitió validar el documento (estado 3 en vez de 2); el test falló por esa diferencia. Restauré `journal_service.py`; `git diff --exit-code` confirmó restauración y el archivo completo pasó después.
 - La tasa textual no numérica se comprueba por rechazo de negocio; no se protege el texto interno del error de conversión. No hay cambios al código productivo.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan.
-- Conteo: REFACTOR 4, REMOVE 1; 5→4. Sin altas ni consolidaciones. Commit asociado pendiente.
+- Conteo: REFACTOR 4, REMOVE 1; 5→4. Sin altas ni consolidaciones. Commit: `aa5855f7`.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
