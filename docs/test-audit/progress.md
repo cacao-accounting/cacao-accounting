@@ -839,7 +839,7 @@
 | `tests/test_item_price_nonnegative.py` | 16 | audited; KEEP 9, REFACTOR 7; 16→16; final 16 passed; relacionados 48 passed; cuatro mutaciones detectadas; linters OK; commit `TBD` |
 | `tests/test_item_price_quick_edit_concurrency.py` | 8 | audited; KEEP 5, REFACTOR 3; 8→8; final 8 passed; relacionados 24 passed; dos mutaciones de concurrencia detectadas; linters OK; commit `68c9a66b` |
 | `tests/test_item_price_uom_precedence.py` | 2 | audited; KEEP 2; 2→2; final 2 passed; mutaciones UOM/cantidad detectadas; linters OK; commit `c3f1e789` |
-| `tests/test_item_uom_base_frozen_1334.py` | 5 | pending |
+| `tests/test_item_uom_base_frozen_1334.py` | 4 | audited; KEEP 0, REFACTOR 4, REMOVE 1 redundante; 5→4; final 4 passed; relacionado #1847: 7 passed; dos mutaciones detectadas; linters OK; commit `05b2e7c9` |
 | `tests/test_item_uom_inactive_policy.py` | 3 | pending |
 | `tests/test_journal_account_status.py` | 11 | pending |
 | `tests/test_journal_advance_import_functional.py` | 6 | pending |
@@ -5841,3 +5841,17 @@
 - Determinismo: fecha fija, cantidad y decimales `Decimal`, lista UUID, estado SQLite restaurado entre pruebas; xdist verificado.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron.
 - Commit: `c3f1e789` (`test: conserva prioridades de precio por UOM`, `Refs: #1279`).
+
+
+### Revisión individual: `tests/test_item_uom_base_frozen_1334.py`
+
+- Módulo: I2F/UOM; el primer cambio de UOM base de un artículo usado debe rechazarse y conservar la interpretación de líneas históricas y del ledger bajo lápida (#1334; decisión de `SESSIONS.md`: UOM base bloqueada tras uso).
+- Dependencias: `entorno_contable` con SQLite del worker; referencia de cliente y bodega; líneas persistidas de solicitud de venta, cotización de compra y cotización de proveedor; UOM alternativa UUID. Usa el servicio público `update_item_with_uoms`, sin mocks.
+- Línea base: 5 passed en 8.54 s. Final: 4 passed en 8.44 s con xdist; relacionado `test_item_default_uom_request_lines_1847.py` pasó 3, total combinado 7 passed en 13.14 s.
+- Clasificación: REFACTOR 4 escenarios únicos para invocar la actualización, exigir el error de dominio y comprobar tras rollback que artículo, cantidad/UOM de líneas y ledger no cambian. REMOVE 1 escenario de SalesQuotationItem, redundante con la prueba #1847 que ya cubre esa línea y su guard ORM. Conteo 5→4.
+- Contratos: solicitud de venta, cotización de compra y cotización de proveedor aportan superficies documentales diferentes; un StockLedgerEntry cancelado sigue siendo evidencia inmutable e impide reinterpretar cantidades por un cambio de UOM. La prueba conserva específicamente `is_cancelled=True`, cantidad 10 y valor 100.
+- Recalculo independiente: línea de cotización/solicitud `qty=2`, `rate=10`, `amount=20` cumple 2×10=20; stock `value=100` / `qty=10` representa 10 por unidad. Esos importes documentan el escenario; el contrato auditado es que ningún campo histórico se reescribe. No se encontraron expectativas incorrectas.
+- Mutation checks: retirar el tipo PurchaseQuotationItem de ambos guardas (servicio y listener ORM) permitió el cambio y falló el test; excluir StockLedgerEntry cancelado de ambos guardas también permitió el cambio y falló el test. Código productivo restaurado byte a byte; no hay diff productivo.
+- Determinismo: UOM/códigos únicos, fecha y `Decimal` fijos, fixture restaura base por prueba; xdist verificado.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron.
+- Commit: `05b2e7c9` (`test: protege evidencia de UOM histórica`, `Refs: #1334`).
