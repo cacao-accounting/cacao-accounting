@@ -818,7 +818,7 @@
 | `tests/test_inventory_item_category_list.py` | 1 | audited; KEEP 1; archivo 1 passed; mutación de presentación detectada; sin cambios de prueba |
 | `tests/test_inventory_master_duplicate_codes.py` | 6 | audited; KEEP 4, REFACTOR 2, ADD 2 casos de campo ausente; 6→8; archivo 8 passed; mutación de DataRequired detectada; commit `88c57d18` |
 | `tests/test_inventory_pending_deliveries.py` | 2 | audited; REFACTOR 2; 2→2; archivo 2 passed, relacionados 14 passed; mutación de proyección comercial detectada; commit `f82d068a` |
-| `tests/test_inventory_stock_entry_company_scope.py` | 10 | pending |
+| `tests/test_inventory_stock_entry_company_scope.py` | 10 | audited; KEEP 7, REFACTOR 3; 10→10; archivo 10 passed, relacionados 17 passed; mutación de alcance HTTP detectada con ambos guards retirados; commit `2f3d354f` |
 | `tests/test_inventory_transfers_base_uom_1038.py` | 1 | pending |
 | `tests/test_inventory_transfers_effective_warehouse.py` | 2 | pending |
 | `tests/test_inventory_transfers_report_scope.py` | 2 | pending |
@@ -5567,4 +5567,18 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No se encontraron defectos de producto.
 - Conteo: KEEP 0, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
 - Commit de prueba: `f82d068a` (`test: valida entregas pendientes de inventario`, `Refs: #1332, #1515`).
+- Registro documental: commit separado de la prueba.
+
+### Revisión individual: `tests/test_inventory_stock_entry_company_scope.py`
+
+- Módulo: Inventario/RBAC Cloud; alcance de listados de movimientos y acceso a formularios/catálogos de compañía (#1173/#1176/#1543/#1828).
+- Dependencias: fixture por test con SQLite en memoria, dos compañías y bodegas, dos movimientos y cuatro perfiles (lector, creador, sin permiso y admin); rutas HTTP Flask y catálogo Smart Select. Compañías, códigos, users y documentos llevan sufijo UUID; engine se dispone en teardown.
+- Línea base: 10 passed en 13.31 s. Final: 10 passed en 12.81 s; junto con `test_search_select_company_filter.py` y `test_inventory_batch_company_scope.py`, 17 passed en 15.45 s.
+- Clasificación: KEEP (7): listado por alcance implícito, filtro autorizado, compañía ajena 403, falta de permiso de consulta 403, admin con concesiones explícitas, filtro Beta del admin y permisos de lectura de ambos listados. REFACTOR (3): reemplaza llamadas directas a `_inventory_company_choices` por GET del formulario que muestra bodega autorizada y excluye la ajena, 403 HTTP real para el perfil sin permiso de alta y catálogo Smart Select de compañías autorizado para admin. Total 10→10.
+- Contratos: usuario con grant de Inventario solo ve movimientos Alpha; la URL no amplía el grant; el admin Cloud ve ambas compañías por grants explícitos; el formulario para creador de Inventario usa el alcance de ese módulo, excluye warehouses de Beta; el usuario sin crear no abre formulario. El endpoint del selector devuelve exactamente las dos compañías autorizadas al administrador.
+- Mutation check: retirar únicamente el guard de compañía explícito no cambió el resultado debido al guard independiente de corte contable. Retirar temporalmente ambos guards (`_apply_inventory_company_scope` y `_inventory_period_company`) hizo que la petición Beta devolviera 200 y el test falló, como se esperaba. Código productivo restaurado; diff de `cacao_accounting/inventario/services.py` vacío.
+- Cálculos: no aplica; se verifican documentos por compañía, no saldos ni importes. No hay dependencia entre pruebas y `pytest -n auto` funciona.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin defecto de producto.
+- Conteo: KEEP 7, REFACTOR 3, MERGE/REMOVE/REPLACE/ADD 0; 10→10.
+- Commit de prueba: `2f3d354f` (`test: valida alcance de movimientos de inventario`, `Refs: #1173, #1176, #1543, #1828`).
 - Registro documental: commit separado de la prueba.
