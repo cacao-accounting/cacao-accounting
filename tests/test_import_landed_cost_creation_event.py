@@ -19,8 +19,9 @@ from cacao_accounting.database import (
 )
 
 
-def test_create_import_landed_cost_persists_creation_event(app, client, reference_users):
+def test_create_import_landed_cost_persists_creation_event(entorno_contable_aislado):
     """El evento de creación queda persistido junto con el documento (#1751)."""
+    app = entorno_contable_aislado.app
     with app.app_context():
         invoice = PurchaseInvoice(
             company="cacao",
@@ -62,9 +63,11 @@ def test_create_import_landed_cost_persists_creation_event(app, client, referenc
         database.session.add_all([invoice, period])
         database.session.commit()
         invoice_id = invoice.id
+        admin_id = database.session.execute(database.select(User.id).filter_by(user="admin")).scalar_one()
 
+    client = app.test_client()
     with client.session_transaction() as session:
-        session["_user_id"] = str(reference_users["admin"].id)
+        session["_user_id"] = str(admin_id)
         session["_fresh"] = True
 
     response = client.post(
@@ -78,6 +81,9 @@ def test_create_import_landed_cost_persists_creation_event(app, client, referenc
     with app.app_context():
         landed_cost = database.session.get(ImportLandedCost, landed_cost_id)
         assert landed_cost is not None
+        assert landed_cost.purchase_invoice_id == invoice_id
+        assert landed_cost.company == "cacao"
+        assert landed_cost.posting_date == date(2026, 10, 31)
         events = (
             database.session.execute(
                 database.select(AuditTrail).where(
@@ -90,6 +96,13 @@ def test_create_import_landed_cost_persists_creation_event(app, client, referenc
             .all()
         )
         assert len(events) == 1
+        event = events[0]
+        assert event.document_type == "import_landed_cost"
+        assert event.document_id == landed_cost.id
+        assert event.document_no == landed_cost.document_no
+        assert event.company == landed_cost.company
+        assert event.action == "created"
+        assert event.actor_user_id == admin_id
 
 
 def test_fallo_al_persistir_auditoria_revierte_el_documento(entorno_contable_aislado, monkeypatch):
@@ -133,10 +146,7 @@ def test_fallo_al_persistir_auditoria_revierte_el_documento(entorno_contable_ais
     # antes de comprobar que nada quedó confirmado.
     database.session.remove()
     with database.engine.connect() as conn:
-        try:
-            conn.exec_driver_sql("ROLLBACK")
-        except Exception:
-            pass
+        conn.rollback()
 
     with app.app_context():
         assert (
