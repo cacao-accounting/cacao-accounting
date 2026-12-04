@@ -795,7 +795,7 @@
 | `tests/test_import_recovery_utc_cutoff.py` | 1 | audited |
 | `tests/test_import_required_whitespace.py` | 3 | audited |
 | `tests/test_import_serial_validation.py` | 9 | audited |
-| `tests/test_import_smart_select_invalidation.py` | 3 | pending |
+| `tests/test_import_smart_select_invalidation.py` | 3 | audited |
 | `tests/test_import_source_line_relations.py` | 16 | pending |
 | `tests/test_import_supplier_validation.py` | 6 | pending |
 | `tests/test_import_template_locale_isolation.py` | 8 | pending |
@@ -5292,3 +5292,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
 - Conteo: KEEP 9, REFACTOR 9, MERGE/REMOVE/REPLACE/ADD 0; 9→9.
 - Commit: `beb8efb4` (`test: precisa validación de series importadas`).
+
+### Revisión individual: `tests/test_import_smart_select_invalidation.py`
+
+- Módulo: importación de terceros y refresco del selector de datos maestros (#1900).
+- Dependencias: fixtures `app`, `entorno_contable` y `reference_users`; `ImportBatch`, `Party`/`CompanyParty`; Redis solo para el escenario marcado `cache`.
+- Línea base: 2 passed, 1 skipped en 8.48 s. Final: 2 passed, 1 skipped; junto con `tests/test_cache_user_isolation.py`: 2 passed, 2 skipped en 12.29 s. Los skips corresponden a escenarios Redis no disponible en este entorno.
+- KEEP (2): tras persistencia confirmada se invalida el espacio del selector y el tercero aparece; sin Redis, una búsqueda posterior observa también el dato nuevo. El test de Redis conserva la comprobación de que una respuesta previamente cacheada deja de ocultar el tercero cuando ese backend está habilitado.
+- REFACTOR (1): limpieza del tercero importado y del lote ahora está en `finally`, con rollback previo, por lo que una assertion fallida no deja estado persistente en la app compartida. Se conservaron las llamadas a `_process_document` como seam del worker para alcanzar la frontera post-commit que dispara invalidación; `persist_document` se sustituye para controlar el dato persistido.
+- Cálculos: no aplica. Comportamiento verificado: invalidación de cache y visibilidad por compañía.
+- Paralelismo: identificadores de tercero generados con UUID; limpieza de filas completadas aun ante fallo. xdist pasó; los casos Redis no corren sin servicio/configuración Redis.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios al código productivo.
+- Conteo: KEEP 2, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 3→3.
+- Commit: `19994c80` (`test: asegura limpieza tras invalidar selector`).
