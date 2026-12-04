@@ -809,7 +809,7 @@
 | `tests/test_incoterm_catalog_policy.py` | 3 | audited |
 | `tests/test_incoterm_form_render.py` | 1 | audited |
 | `tests/test_initial_credentials.py` | 17 | audited |
-| `tests/test_inline_translation_tojson_1859.py` | 1 | pending |
+| `tests/test_inline_translation_tojson_1859.py` | 3 | audited |
 | `tests/test_internal_control_sql_detection.py` | 13 | pending |
 | `tests/test_inventory_batch_company_scope.py` | 2 | pending |
 | `tests/test_inventory_batch_creation_race.py` | 1 | pending |
@@ -5452,3 +5452,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
 - Conteo: KEEP 6, REFACTOR 10, MERGE/REMOVE 0, REPLACE 1, ADD 0; 17→17.
 - Commit: `5a1774b5` (`test: exige causa precisa al bloquear credenciales`).
+
+### Revisión individual: `tests/test_inline_translation_tojson_1859.py`
+
+- Módulo: plantillas/Jinja y cadenas traducidas en JavaScript inline; issue #1859.
+- Dependencias: Jinja real de Flask, macro de botones de workflow, macro transaction grid y ruta real de detalle de confirmación; la ruta usa app y DB compartidas del worker.
+- Línea base: 1 passed en 10.05 s. Final: 3 pruebas de este archivo y 2 de snapshot de confirmación relacionadas pasaron juntas (5 passed en 11.92 s).
+- REPLACE (1): retiró búsqueda regex de texto fuente, lectura de tres archivos y afirmación de que existe `|tojson`; ahora el macro real se renderiza con una traducción que contiene apóstrofe y comillas, se parsean sus atributos HTML y se decodifican argumentos JS como JSON para demostrar que la traducción conserva su valor.
+- ADD (2): comprobación independiente de placeholders serializados por el transaction grid y respuesta de la página real de confirmación `sent`, incluyendo ambos formularios de confirmación.
+- Contrato: una traducción con ambos tipos de comillas no rompe los handlers inline `prompt`/`confirm` ni los placeholders Alpine; el detalle HTTP se mantiene funcional con el texto traducido. Sin cálculo contable.
+- Paralelismo/aislamiento: las macros no escriben estado; página crea número de documento UUID, usa compañía/tercero de fixture y borra únicamente su confirmación en `finally`. xdist pasó con pruebas de snapshot relacionadas. Sin cambios productivos.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado; `json.loads` exige un string JS serializado y no acepta interpolación raw.
+- Conteo: KEEP 0, REFACTOR 0, MERGE/REMOVE 0, REPLACE 1, ADD 2; 1→3.
+- Commit: `c6e95375` (`test: valida traducciones inline renderizadas`).
