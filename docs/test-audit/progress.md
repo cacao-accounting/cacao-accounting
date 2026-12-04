@@ -658,7 +658,7 @@
 | `tests/test_dimension_value_uniqueness_1340.py` | 18 | audited | 8 KEEP, 6 REFACTOR, 4 REMOVE; final 13 passed/1 skip. Commit `e6326d68`. |
 | `tests/test_dimension_values_inactive_type_1339.py` | 4 | audited |
 | `tests/test_disabled_company_access_guard.py` | 2 | audited |
-| `tests/test_docs_home_links.py` | 3 | pending |
+| `tests/test_docs_home_links.py` | 3 | audited | 2 REFACTOR, 1 REMOVE; final 2 passed. Commit `dac28a8a`. |
 | `tests/test_document_alias_subtype_access.py` | 23 | pending |
 | `tests/test_document_flow_alternative_uom.py` | 4 | pending |
 | `tests/test_document_flow_close_line_scope.py` | 9 | pending |
@@ -3691,3 +3691,14 @@
 - Mutation testing temporal que omitió la comprobación de acceso a compañía dejó pasar la entidad deshabilitada y falló la expectativa `Forbidden`; producto restaurado con diff limpio. Cálculos: no aplica.
 - Alcance: prueba directamente la guarda común; no certifica una ruta concreta ni se presenta como test HTTP de un flujo. Determinismo: base SQLite en memoria y un escenario fijo. Xdist con cuatro workers pasó; Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no instalado.
 - Sin cambios de código ni commit de pruebas; evidencia registrada en el commit de progreso.
+
+### Revisión individual: `tests/test_docs_home_links.py`
+
+- Módulo: documentación pública; destinos de los enlaces de instalación y CLI de la portada (#2001).
+- Dependencias/componentes: `HTMLParser` de biblioteca estándar que extrae etiqueta visible y `href` de los anchors del template de portada.
+- Resultado previo: 3 passed en 8.50 s. Resultado final: 2 passed en 7.92 s.
+- REFACTOR dos pruebas: reemplaza búsqueda de subcadenas y listas de palabras/URLs prohibidas por pares semánticos de texto y destino del anchor de instalación y del CLI. REMOVE la prueba que únicamente confirmaba que `docs/cacaoctl.md` existe y contiene las palabras `cacaoctl`/`CLI`; no validaba que el sitio resolviera su destino.
+- Mutation testing cambió temporalmente la URL publicada de `setup/` a la ruta obsoleta `despliegue/`; el test de navegación falló. Template restaurado y sin diff.
+- Alcance residual: valida anchors en el template fuente, no el HTML generado de MkDocs. El ejecutable MkDocs no está instalado y no se añadió dependencia de documentación para el test. No hay cálculos ni cambios al producto.
+- Determinismo/validación: parser HTML estándar, lectura inmutable de template; pytest-xdist cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
+- Commit: `dac28a8a` (`test: valida enlaces semánticos de portada`, `Refs: 2001`).
