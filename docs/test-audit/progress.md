@@ -831,7 +831,7 @@
 | `tests/test_item_default_uom_request_lines_1847.py` | 3 | audited; REFACTOR 3; 3→3; final 3 passed, relacionado 5 passed; mutation de guardas de servicio y ORM detectada; linters OK; commit `5ee9c35b` |
 | `tests/test_item_delete_award_usage.py` | 2 | audited; KEEP 1, REFACTOR 1; 2→2; final 2 passed, related restrictive-delete 1 passed; behavioral mutation detected; linters OK; commit `98690eb8` |
 | `tests/test_item_detail_company_scope.py` | 6 | audited; KEEP 5, REFACTOR 1; 6→6; final 6 passed, relacionado de edición 17 passed; mutaciones de cuenta ajena y proveedor extranjero detectadas; linters OK; commit `99168dda` |
-| `tests/test_item_edit_company_scope.py` | 17 | pending |
+| `tests/test_item_edit_company_scope.py` | 17 | audited; KEEP 14, REFACTOR 3; 17→17; final 17 passed; mutation de feedback de factor inválido detectada; linters OK; commit `ac0977ec` |
 | `tests/test_item_form_commercial_uoms.py` | 1 | pending |
 | `tests/test_item_image_permission.py` | 5 | pending |
 | `tests/test_item_operational_uom_conversion.py` | 8 | pending |
@@ -5733,3 +5733,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Pylint inicialmente señaló nombres de fixture pytest y 16 locales en el factory; se añadieron supresiones acotadas con comentario, sin cambiar la fixture.
 - Hallazgos: ninguno. No se eliminaron escenarios ni se modificó código productivo.
 - Commit de prueba: `99168dda` (`test: evita filtrar datos en detalle de item`, `Refs: #1541`).
+
+
+### Revisión individual: `tests/test_item_edit_company_scope.py`
+
+- Módulo: Cloud/I2F/RBAC; edición de artículo global con cuentas por compañía, cuenta de ajuste de inventario y conversiones UOM (#1418, #1542, #1826, #1825, #1737). El contrato limita la edición al grant autorizado, conserva filas ajenas y valida/revierte configuración contable y UOM inválidas.
+- Dependencias: `item_edit_scope_scenario` crea app Cloud y SQLite `:memory:` por caso, dos compañías, usuario/grant de edición local, cuentas por tipo y artículo compartido. Cliente autenticado por sesión Flask; rutas HTTP reales y lecturas persistidas. Sin mocks.
+- Línea base: 17 passed en 14.03 s; final 17 passed en 14.96 s y, tras la mutation, repetición final 17 passed en 14.49 s con `pytest -n auto`.
+- Clasificación: KEEP 14 escenarios; REFACTOR los 3 parámetros de factor UOM no finito/no representable. Cada caso ahora verifica el mensaje de error de dominio visible en español además de conservar artículo y no crear conversiones. Los escenarios de alta/edición, aceptado/rechazado, omisión/vacío de campo, compañía autorizada/ajena y tipos de cuenta representan contratos distintos y se mantienen; conteo 17→17.
+- Contratos/cálculos: payload omitido no elimina configuración de compañía ajena; solo se modifica fila del grant local; payload ajeno se rechaza sin mutar artículo ni cuentas; GET de edición no serializa datos contables ajenos. Una cuenta `inventory_adjustment` se acepta en el campo de ajuste y se rechaza en COGS; una cuenta `cost_of_goods_sold` se rechaza como ajuste. Alta inválida no agrega artículos/filas; edición inválida conserva nombre y cuentas. Omisión del campo de ajuste preserva valor anterior, mientras vacío explícito lo limpia. Factores `NaN`, `Infinity` y `1e-10` se rechazan con mensaje visible; 1e-10 excede los 9 decimales admitidos por el Numeric de conversión. No hay importes de negocio recalculados en este archivo.
+- Mutation check: retirar el `flash_error` del manejo de ValueError dejó la respuesta 200 y el estado sin cambios, pero los tres casos fallaron por ausencia del mensaje esperado; así se evita que el handler descarte silenciosamente entradas. Código productivo restaurado byte a byte.
+- Determinismo: app y SQLite de memoria independientes por fixture y sufijos UUID. Los casos de rechazo comparan persistencia antes/después. Compatible con xdist.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Pylint requiere supresión acotada para fixtures pytest inyectadas y el factory con muchos registros; no se reestructuró la fixture porque el arreglo de entidades/cuentas es el contexto legible del escenario.
+- Riesgo/nota: el test del filtro de tipo en el Smart Select inspecciona el fragmento renderizado asociado al campo `stock_adjustment_account_id`; se conserva porque el POST aceptado por sí solo no demuestra que el formulario ofrezca esa opción al usuario. No se detectaron defectos del producto.
+- Commit de prueba: `ac0977ec` (`test: verifica errores de edición de artículo`, `Refs: #1737`).
