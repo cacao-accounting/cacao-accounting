@@ -790,7 +790,7 @@
 | `tests/test_import_negative_rates.py` | 6 | audited |
 | `tests/test_import_non_finite_validation.py` | 14 | audited |
 | `tests/test_import_party_consistency_1535.py` | 2 | audited |
-| `tests/test_import_recovery_atomic_claim.py` | 3 | pending |
+| `tests/test_import_recovery_atomic_claim.py` | 3 | audited |
 | `tests/test_import_recovery_missing_started_at.py` | 2 | pending |
 | `tests/test_import_recovery_utc_cutoff.py` | 1 | pending |
 | `tests/test_import_required_whitespace.py` | 3 | pending |
@@ -5228,3 +5228,16 @@
 - Aislamiento/paralelo: base de datos aislada por prueba; fixtures sin mutaciones compartidas. xdist y grupo relacionado pasan.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` pasa. No hubo cambios productivos ni mutation testing separado.
 - Conteo: KEEP 2, REFACTOR 2; 2→2. Commit: `38da36a2`.
+
+### Revisión individual: `tests/test_import_recovery_atomic_claim.py`
+
+- Módulo: importaciones; atomicidad e idempotencia al recuperar lotes expirados (#1669).
+- Dependencias: app SQLite file-backed por `tmp_path`, dos threads/contexts independientes, `Barrier` que alinea ambas lecturas iniciales y monkeypatch de la lectura de lotes solo como sincronización de la carrera.
+- Línea base: 3 passed en 9.64 s. Final: 3 passed en 10.00 s; junto con recuperación sin `started_at` y corte UTC: 6 passed en 13.12 s.
+- KEEP (3): competición de dos recuperaciones produce exactamente un timeout; repetición secuencial es idempotente y deja estado fallido; un lote dentro del corte sigue en ejecución.
+- REFACTOR: el reintento de `OperationalError: database is locked` dejó de relanzar la pareja completa (lo que podía ocultar el resultado ganador o producir `[0, 0]`). Ahora solo reintenta los workers fallidos tras concluir la carrera inicial; la barrera sincroniza únicamente las dos primeras lecturas. La fecha vencida se genera como UTC sin tz, coherente con la columna DateTime naïve y el reloj del servicio.
+- Assertions/contrato: los conteos observables `[0, 1]`, un solo error `SYSTEM_TIMEOUT`, transición del lote a estado 7, idempotencia `0` en la segunda recuperación y preservación del lote reciente detectan duplicación o transición indebida.
+- Cálculos: no aplica; son estados, concurrencia y persistencia de errores.
+- Paralelismo: base file-backed única por `tmp_path` de prueba; sesiones por thread y limpieza en `finally`; grupo xdist completo pasa.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` pasa. Sin cambios productivos. Mutation testing manual no ejecutado; duplicación produce error count 2 y/o conteo `[1,1]`, que los asserts detectan.
+- Conteo: KEEP 3, REFACTOR helpers/fixture; 3→3. Commit: `93ff9372`.
