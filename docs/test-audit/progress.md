@@ -703,7 +703,7 @@
 | `tests/test_exchange_rate_list_precision.py` | CTM/multimoneda: precisión visible de tasa de cambio | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed/7.42 s; final 1 passed/9.74 s. Sustituye fecha aleatoria por 2099-01-01 y exige equivalencia+fecha de la fila, además de rechazar la visualización redondeada. Cálculo independiente: 37.123456789 a 4 decimales = 37.1235; no se admite perder los 5 decimales restantes. Mutación de formato a cuatro decimales falla. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan (10/10). Commit `cd0efb97`; Refs #2163. |
 | `tests/test_exchange_revaluation_cancellation_contract.py` | R2R/multimoneda: motivo de rechazo de anulación genérica de revaluación | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | audited | Baseline 2 passed/8.21 s; final junto con ruta de acción y controles de anulación: 11 passed/13.95 s. KEEP el rechazo del servicio genérico y la ausencia de cambios de journal/GL; REMOVE la mutación ORM directa de metadatos de void, cubierta por el flujo real de `ExchangeRevaluationService.void` con controles activos y reversas en `test_exchange_revaluation_internal_controls.py`. Mutación que quitó el guard perdió el mensaje de derivación al flujo dedicado y falló. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan, 10/10. Commit pendiente; Refs #1313. |
 | `tests/test_exchange_revaluation_historical_balance.py` | R2R/multimoneda: valor en libros al corte histórico de revaluación | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; final 1 passed. Escenario balanceado: factura 100 USD × 36 NIO/USD = 3.600 NIO, ajuste previo +100 y corrida futura +100; saldo al 31-octubre = 3.700 NIO. Mutación del filtro de fecha dio 3.800 y falló; producto restaurado byte por byte. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan. Sin cambio productivo; commit `02a54412`. |
-| `tests/test_exchange_revaluation_historical_payments.py` | 3 | pending |
+| `tests/test_exchange_revaluation_historical_payments.py` | R2R/multimoneda: saldo de AR histórico ante pago posterior al corte | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed/12.13 s; con el archivo adicional de casos AP/multilibro: 8 passed/11.05 s y 8 passed/11.58 s en validación final. GL balanceado: factura Dr AR/Cr ventas 1.000; cobro Dr caja/Cr AR 400; saldo 600 al incluirlo. Relación existe desde antes del corte pero PaymentEntry y su GL se contabilizan el 15-junio; saldo al 31-mayo permanece 1.000. Quitar solo uno de los dos filtros temporales sobrevive por el otro guard; retirar ambos produce 600 y hace fallar dos pruebas. Código productivo restaurado byte por byte. Linters pasan (Pylint 10/10); sin cambio productivo. Commit `5c76e1c9`. |
 | `tests/test_exchange_revaluation_historical_payments_extra.py` | 5 | pending |
 | `tests/test_exchange_revaluation_internal_controls.py` | 7 | pending |
 | `tests/test_exchange_revaluation_journal_cancel_action_2390.py` | 3 | pending |
@@ -4145,6 +4145,18 @@
 - Validación posterior: archivo 1 passed en 8.81 s; después de una corrección de tipado, 1 passed en 7.63 s y finalmente 1 passed en 8.81 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan; Pylint 10/10.
 - Hallazgos: el caso original construía una línea GL no balanceada y vinculaba `voucher_id` al número de documento en vez del ID de la corrida. Se corrigió solo el escenario de prueba. Sin defectos ni modificaciones persistentes al código productivo.
 - Commit: `02a54412` (`test: audita saldo historico de revaluacion`; `Refs: #2120`).
+
+### Revisión individual: `tests/test_exchange_revaluation_historical_payments.py`
+
+- Módulo: R2R/multimoneda; reconstrucción del saldo AR en libros al corte, sin incorporar cobros contabilizados después (#2333).
+- Dependencias: `entorno_contable_aislado`, DB SQLite por worker, relación activa, PaymentEntry, PaymentReference y GL reales; el servicio reutiliza el cálculo contable común.
+- Línea base: 3 pruebas, 3 passed en 12.13 s mediante `pytest -n auto`.
+- Clasificación: REFACTOR (3). Se conservan los contratos complementarios: pago fuera del corte (1.000), pago incluido (600 y estado actual sin corte también 600), y el saldo usado por el servicio de revaluación (1.000 al corte; 600 al 30-junio). La fixture ahora tiene partida doble en cada voucher: factura Dr AR/Cr ventas 1.000; cobro Dr caja/Cr AR 400. La relación está creada el 20-mayo mientras el pago se contabiliza el 15-junio, de modo que la fecha contable, no solo la fecha de relación, determina el corte.
+- Recalculo independiente: NIO, sin conversión; saldo antes del pago = 1.000; al incluir un cobro aplicado de 400, 1.000 − 400 = 600.
+- Mutation check: retirar únicamente el filtro de fecha de PaymentEntry sobrevive porque la consulta de líneas GL también excluye posting_date posterior. Al retirar temporalmente ambos predicados de corte, los dos contratos de saldo histórico fallan con 600 frente a 1.000. Producto restaurado byte por byte y diff productivo limpio.
+- Validación posterior: archivo y `test_exchange_revaluation_historical_payments_extra.py`: 8 passed/11.58 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan (10/10).
+- Hallazgos: sin defectos de producto ni expectativas incorrectas. Se mantiene el uso de un helper protegido en el único test de integración al servicio; el servicio no ofrece una API pública de cálculo del saldo por documento.
+- Commit: `5c76e1c9` (`test: balancea escenario de pago historico`; `Refs: #2333`).
 
 ### Revisión individual: `tests/test_exchange_revaluation_cancellation_contract.py`
 

@@ -28,11 +28,33 @@ FECHA_PAGO = date(2026, 6, 15)
 
 
 def _escenario(entorno_contable_aislado):
-    """Factura AR con pago parcial posterior al corte en el libro primario."""
+    """Factura y cobro aplicados, con el cobro posterior al corte histórico."""
     application = entorno_contable_aislado.app
     with application.app_context():
         libro = database.session.execute(database.select(Book).filter_by(code="DEFAULT_BOOK")).scalar_one()
         cuenta = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code=CUENTA)).scalar_one()
+        ventas = Accounts(
+            entity="cacao",
+            code="4199-2333",
+            name="Ventas del escenario #2333",
+            classification="income",
+            account_type="income",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        caja = Accounts(
+            entity="cacao",
+            code="1199-2333",
+            name="Caja del escenario #2333",
+            classification="asset",
+            account_type="cash",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add_all([ventas, caja])
+        database.session.flush()
         database.session.add(
             GLEntry(
                 company="cacao",
@@ -42,6 +64,19 @@ def _escenario(entorno_contable_aislado):
                 account_code=cuenta.code,
                 debit=Decimal("1000"),
                 credit=Decimal("0"),
+                voucher_type="sales_invoice",
+                voucher_id=FACTURA,
+                is_cancelled=False,
+            )
+        )
+        database.session.add(
+            GLEntry(
+                company="cacao",
+                posting_date=date(2026, 5, 10),
+                ledger_id=libro.id,
+                account_id=ventas.id,
+                debit=Decimal("0"),
+                credit=Decimal("1000"),
                 voucher_type="sales_invoice",
                 voucher_id=FACTURA,
                 is_cancelled=False,
@@ -77,7 +112,9 @@ def _escenario(entorno_contable_aislado):
                 amount=Decimal("400"),
                 relation_type="payment_allocation",
                 status="active",
-                created=datetime(2026, 6, 15),
+                # La asignación existe en borrador antes del corte; solo se
+                # contabiliza el pago el 15 de junio.
+                created=datetime(2026, 5, 20),
             )
         )
         database.session.add(
@@ -89,6 +126,19 @@ def _escenario(entorno_contable_aislado):
                 account_code=cuenta.code,
                 debit=Decimal("0"),
                 credit=Decimal("400"),
+                voucher_type="payment_entry",
+                voucher_id=pago.id,
+                is_cancelled=False,
+            )
+        )
+        database.session.add(
+            GLEntry(
+                company="cacao",
+                posting_date=FECHA_PAGO,
+                ledger_id=libro.id,
+                account_id=caja.id,
+                debit=Decimal("400"),
+                credit=Decimal("0"),
                 voucher_type="payment_entry",
                 voucher_id=pago.id,
                 is_cancelled=False,
@@ -141,13 +191,14 @@ def test_revalorizacion_historica_mide_solo_evidencia_del_corte(entorno_contable
     )
     with application.app_context():
         libro = database.session.get(Book, libro_id)
-        saldo = ExchangeRevaluationService()._source_gl_balance(candidato, libro)
+        # El servicio no expone una API pública para calcular este saldo histórico.
+        saldo = ExchangeRevaluationService()._source_gl_balance(candidato, libro)  # pylint: disable=protected-access
 
     assert saldo == Decimal("1000")
 
     candidato.as_of_date = date(2026, 6, 30)
     with application.app_context():
         libro = database.session.get(Book, libro_id)
-        saldo_posterior = ExchangeRevaluationService()._source_gl_balance(candidato, libro)
+        saldo_posterior = ExchangeRevaluationService()._source_gl_balance(candidato, libro)  # pylint: disable=protected-access
 
     assert saldo_posterior == Decimal("600")
