@@ -650,7 +650,7 @@
 | `tests/test_demo_exchange_rates_consistency.py` | CTM/multimoneda: tasas triangulares del seed demo (#2170) | 2 | 0 | 1 | 1 | 0 | 0 | 0 | 1 | audited | Baseline 2 passed/13.12 s; final 1 passed, lote de tasa demo + contrato multimoneda 54 passed/19.78 s. Consolida consistencia directa/triangular y fecha común; reemplaza llamada a factory privada por carga pública persistida en SQLite aislada. Cálculo independiente USD/NIO 36.6243 ÷ EUR/NIO 40.1234 = USD/EUR 0.912791538; error triangular 0.0000000042108 NIO. Mutación de división por multiplicación produjo 1469.491438620 y falló. Checks OK; commit `5c7248d8`. |
 | `tests/test_deploy_postgres_driver.py` | Despliegue/DB Tier 1: URI psycopg, credenciales y healthcheck Compose (#1851) | 3 | 0 | 2 | 0 | 1 | 0 | 0 | 2 | audited | Baseline 3 passed/8.17 s; final 2 passed/11.69 s; grupo driver + URL + buildpack 13 passed/13.29 s. REFACTOR salida de configuración en subprocess y YAML parseado; KEEP dialecto psycopg, password seguro, credencial requerida y healthcheck con variables/resolución service_healthy. REMOVE lectura textual de requirements, cubierta por contrato buildpack y conexión del job PostgreSQL. Mutaciones de driver y healthcheck fueron detectadas. Checks OK; commit `dbcf4839`. |
 | `tests/test_desktop_smoke_company_scope_routes.py` | 2 | audited |
-| `tests/test_detail_email_modal_once.py` | 1 | pending |
+| `tests/test_detail_email_modal_once.py` | 1 | audited |
 | `tests/test_dev_info_admin_role.py` | 6 | pending |
 | `tests/test_dev_page_active_role_required.py` | 3 | pending |
 | `tests/test_dimension_type_inactive_creation.py` | 2 | pending |
@@ -3608,3 +3608,12 @@
 - Cálculos: no aplica. Mutación: no realizada en este archivo; la protección específica es que Desktop resuelve catálogo sin grants Cloud, mientras el contrato de aislamiento Cloud se valida en `test_search_select_user_company_scope.py`.
 - Determinismo/validación: DB SQLite en memoria y sufijos UUID por escenario, teardown de sesión/engine; las ejecuciones relacionadas usaron pytest-xdist con cuatro workers. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambios productivos.
 - Commit de test: `41dad64a` (`test: limita directorio local en Desktop`).
+
+### Revisión individual: `tests/test_detail_email_modal_once.py`
+
+- Módulo: O2C/UI; renderizado de acciones del detalle de factura y modal de notificación.
+- Dependencias/componentes: fixture de aplicación/autenticación, SQLite de `entorno_contable`, fila persistida de factura y detalle, renderizado Jinja de macros de detalle/correo.
+- Resultado previo: 1 passed en 11.01 s. Resultado final del archivo con pruebas de detalle de factura y controles de estado: 7 passed en 15.46 s.
+- KEEP la prueba integrada: confirma que el detalle renderiza una sola instancia del modal y su etiqueta accesible y que el menú declara su fuente de acciones en el encabezado. Esos IDs son targets consumidos por Bootstrap y el selector conecta los controles clonables del encabezado con el menú. No se afirma que el test client ejecute JavaScript de navegador; la ejecución runtime del macro script no queda cubierta por este test.
+- Cálculos: no aplica. Sin defecto conocido. No se realizó mutation testing; este contrato de markup no afecta cálculos ni asientos.
+- Determinismo/validación: factura identificada por UUID y sesión DB aislada por fixtures. Pytest-xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambios de código, no hay commit de pruebas; evidencia registrada en este commit de progreso.
