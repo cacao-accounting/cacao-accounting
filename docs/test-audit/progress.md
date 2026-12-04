@@ -634,7 +634,7 @@
 | `tests/test_database_uri_logging.py` | Configuración/seguridad: diagnóstico de motor no expone URI | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final: 2 passed bajo xdist; configuración local SQLite. KEEP test unitario con URI sintética y prueba database que ejecuta versión real del motor configurado. No se registran usuario, contraseña, SSL ni token; ambas conservan dialecto/versión. Mutación que registró URI falló por revelar secretos. Sin cambios de tests/producto. |
 | `tests/test_database_url_parts.py` | Configuración/deploy: composición segura de URL PostgreSQL | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final tras refactor y restaurar mutación: 3 passed. KEEP contrato de caracteres reservados codificados y parseables. REFACTOR comprobación Compose para inspeccionar YAML parseado, no cadenas en source. REPLACE prueba directa del helper privado por importación aislada de la configuración pública, con CACAO_DB_* y asserts del URL resultante. Mutación que interpoló password cruda falló al parsear puerto; código restaurado. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `41971849`. |
 | `tests/test_db_version_postgres_uri.py` | Persistencia: query de versión según dialecto real | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final con database URI logging 5 passed. KEEP dos casos PostgreSQL (dialectos `postgresql`/`postgres`) que seleccionan VERSION() sin consultar SQLite. REFACTOR fixture SQLite para devolver una versión SQLite y no el falso valor PostgreSQL que hacía la prueba sintética. Mutación que seleccionó dialecto desde URI PostgreSQL ambigua falló al no ejecutar sqlite_version. Producto restaurado; Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `8fa801c2`. |
-| `tests/test_dead_code_contract.py` | 89 | pending |
+| `tests/test_dead_code_contract.py` | 88 | audited |
 | `tests/test_dead_gettext_fallbacks_1119.py` | 7 | pending |
 | `tests/test_debit_note_pagination_endpoint.py` | 1 | pending |
 | `tests/test_decimal_input_coercion.py` | 22 | pending |
@@ -3430,3 +3430,15 @@
 - Determinismo: dialectos y resultados se controlan en fixture local; monkeypatch limita el fake al test y xdist corre en paralelo.
 - Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no está instalado en `.venv`; no se modificó producto.
 - Commit: `8fa801c2` (`test: alinea fixture de versión al dialecto`).
+
+### Revisión individual: `tests/test_dead_code_contract.py`
+
+- Módulo: contratos de retiro de código sin consumidores y política de API pública.
+- Dependencias/componentes: guardas de presencia/ausencia de símbolos y archivos por issues cerrados; inventario #1841; formularios del asistente de setup; decisiones arquitectónicas documentadas.
+- Resultado previo: 89 passed en 11.65 s con 4 workers. Resultado final: 88 passed en 25.44 s con 4 workers. Relacionados (query tool schema isolation y flujos setup): 18 passed en 30.25 s.
+- KEEP 88 casos parametrizados/individuales que protegen retiros explícitos aprobados en #1357, #1841, #1899, #1909, #1916 y decisiones vinculadas; los 61 símbolos de #1841 reflejan decisiones individuales de retiro, no una prueba genérica de estructura. Se conserva la guarda de formularios de setup, cuyo contrato de no emitir campos `step` coincide con #1909: el avance usa sesión y CSRF y no debe reintroducir el formulario/campo muerto.
+- REMOVE 1 assertion superficial de `query_tools` que solo comprobaba `callable`/`hasattr`. La API pública se protege funcionalmente en `test_query_tool_schema_isolation.py`, que verifica aislamiento observable de esquemas a través del decorador y `Registry`.
+- Cálculos: no aplica. Pruebas de este archivo verifican decisiones de alcance/arquitectura y no operaciones numéricas. No se modificó producto ni se hicieron mutaciones artificiales sobre símbolos retirados.
+- Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no está instalado en `.venv`.
+- Determinismo: casos sin estado mutable compartido; xdist final con cuatro workers pasó. Sin cambios de fixtures.
+- Commit: `ea7be1c1` (`test: elimina asercion vacia de query_tools`).
