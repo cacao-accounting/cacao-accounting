@@ -786,7 +786,7 @@
 | `tests/test_import_journal_multibook_publication.py` | 4 | audited |
 | `tests/test_import_journal_unknown_accounts.py` | 6 | audited |
 | `tests/test_import_landed_cost_creation_event.py` | 2 | audited |
-| `tests/test_import_landed_cost_server_validation_1791.py` | 12 | pending |
+| `tests/test_import_landed_cost_server_validation_1791.py` | 12 | audited |
 | `tests/test_import_negative_rates.py` | 6 | pending |
 | `tests/test_import_non_finite_validation.py` | 14 | pending |
 | `tests/test_import_party_consistency_1535.py` | 2 | pending |
@@ -5182,3 +5182,14 @@
 - Aislamiento: las dos pruebas usan bases/app independientes por prueba; la prueba posterior a excepción limpia la sesión y la transacción SQLite antes de consultar persistencia. El archivo pasa con xdist.
 - Validación: archivo 2 passed; Black, Ruff, Flake8, mypy, pydocstyle y Pylint (10/10) enfocados al archivo pasan. Controles de workflow sobre `cacao_accounting/` pasan: Flake8, Ruff, pydocstyle, mypy (262 archivos), Black (262 archivos), Complexipy (límite 20) y Bandit. `git diff --check` pasa.
 - Conteo: REFACTOR 2; 2→2. No se alteró código productivo. Sin mutation testing individual. Commit: `7020fcf6`.
+
+### Revisión individual: `tests/test_import_landed_cost_server_validation_1791.py`
+
+- Módulo: compras / Landed Cost; validación del payload de alta y conservación del borrador ante edición inválida (#1791).
+- Dependencias: `entorno_contable_aislado`, datos de compañía/contabilidad del fixture, factura aprobada y sesión admin. UUID evita colisiones de códigos. No hay fixtures compartidas mutables.
+- Línea base: 12 passed en 15.76 s con xdist. Final: 12 passed en 13.89 s; junto con `test_import_landed_cost_creation_event.py`, 14 passed en 19.50 s.
+- KEEP (12): cantidad cero, artículo inexistente, matriz de tres condiciones de artículo no elegible, cargo cero, cuenta de cargo inexistente, UOM desconocida/inactiva/vacía, edición con UOM inválida preserva línea/cargo originales, y cuenta perteneciente a otra compañía. Los escenarios son reglas independientes; no se consolidaron.
+- REFACTOR (10 rechazos de creación): `_assert_sin_evidencia` además de verificar cabecera, línea y cargo, verifica que el rechazo no deja un evento `import_landed_cost` huérfano. Los errores de dominio se comprueban en respuesta; los casos de edición comparan los datos originales persistidos.
+- Cálculos independientes: no se afirma el prorrateo del cargo ni valuación de inventario; la línea de 100 y cargo 10 solo establecen payload válido. La verificación `UND`/`100` y `Flete`/`10` tras rechazo es preservación del borrador, no un cálculo del motor.
+- Validación: archivo 12 passed; relacionados 14 passed. Black, Ruff, Flake8, mypy, pydocstyle y Pylint (10/10) enfocados pasan; `git diff --check` pasa. No se modificó código productivo. Sin mutation testing específico.
+- Conteo: KEEP 12, REFACTOR en helper compartido; 12→12. Commit: `556d11b4`.
