@@ -822,7 +822,7 @@
 | `tests/test_inventory_transfers_base_uom_1038.py` | 1 | audited; REFACTOR 1; 1→1; archivo 1 passed, reportes relacionados 5 passed; mutación de cantidad detectada; commit `10a3e662` |
 | `tests/test_inventory_transfers_effective_warehouse.py` | 2 | audited; REFACTOR 2; 2→2; archivo 2 passed, grupo de reportes 5 passed; mutación de prioridad detectada; commit `814651f3` |
 | `tests/test_inventory_transfers_report_scope.py` | 2 | audited; KEEP 1, REMOVE 1 redundante; 2→1; final 1 passed, grupo relacionado 4 passed; mutation de alcance detectada; commit `be30580a` |
-| `tests/test_inventory_turnover_idle_stock_1129.py` | 3 | pending |
+| `tests/test_inventory_turnover_idle_stock_1129.py` | 3 | audited; KEEP 2, REFACTOR 1; 3→3; archivo 3 passed, histórico relacionado 4 passed; mutación de ratio detectada; commit `02a72bad` |
 | `tests/test_inventory_uom_factor_validation.py` | 19 | pending |
 | `tests/test_inventory_uom_read_permissions.py` | 3 | pending |
 | `tests/test_inventory_valuation_invalid_company.py` | 3 | pending |
@@ -5622,3 +5622,15 @@
 - Validación: archivo 1 passed en 10.35 s; con `test_inventory_transfers_base_uom_1038.py` y `test_inventory_transfers_effective_warehouse.py`, 4 passed en 12.58 s. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. xdist permanece habilitado; la fixture aisla datos por caso.
 - Hallazgos: no se detectó defecto de producto. La reducción elimina únicamente un duplicado, mientras se conserva la cobertura distinta de estado y compañía.
 - Commit de prueba: `be30580a` (`test: acota traslados por compañía`, `Refs: #1118`).
+
+
+### Revisión individual: `tests/test_inventory_turnover_idle_stock_1129.py`
+
+- Módulo: Inventario/R2R; reporte de rotación por artículo y bodega (#1129) y promedio diario ponderado inclusivo (#1246). Issue #1129 define incluir cada artículo/bodega con existencia durante el rango, incluso sin movimientos; excluye stock cero sin actividad. Issue #1246 define saldo de cierre por día, incluyendo días sin movimientos. Ambos issues están cerrados como `fixed`.
+- Dependencias: `entorno_contable_aislado` crea SQLite por caso; artículo, bodega, y `StockLedgerEntry` persistidos; `get_inventory_turnover` es la API de servicio bajo prueba. Sin mocks ni borrado de evidencia.
+- Línea base: `.venv/bin/python -m pytest -n auto -q tests/test_inventory_turnover_idle_stock_1129.py` — 3 passed en 9.32 s.
+- Clasificación individual: KEEP `test_rotacion_incluye_existencia_sin_movimientos_en_el_rango` (10 UND inmóviles aparecen con promedio 10 y ratio 0; cinco unidades entradas y luego agotadas quedan excluidas); KEEP `test_rotacion_conserva_salidas_del_rango` (salida 4 y promedio de stock verifican integración con movimientos); REFACTOR `test_rotacion_pondera_saldo_por_dias` para verificar explícitamente también `turnover_ratio`, que antes solo comprobaba cantidad de salida y denominador. Conteo 3→3.
+- Cálculos independientes según contrato aprobado: junio 1–30: saldo 10 durante 9 días y 6 durante 21 días; `(9×10 + 21×6)/30 = 7.2`. Enero 1–31: saldo 0 por 29 días, 100 el día 30 y 90 el día 31; `(29×0 + 100 + 90)/31 = 190/31`. Ratio = salidas `10 / (190/31)` con Decimal. En el caso inmóvil no hay salidas; la existencia positiva 10 produce rotación 0. El stock que entra y sale antes del rango termina en saldo cero y no tuvo saldo durante el rango, por lo que se excluye.
+- Mutation check: se cambió temporalmente el ratio de `outgoing_qty / average_stock` a `outgoing_qty`; el test ponderado falló con 10 en vez de `10/(190/31)`. Se restauró el servicio byte a byte y `git diff --exit-code -- cacao_accounting/reportes/services.py` pasó.
+- Validación final: archivo y `tests/test_stock_cancellation_historical_cutoff.py`: 4 passed en 11.46 s con xdist. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin defectos de producto; no se modifica código productivo.
+- Commit de prueba: `02a72bad` (`test: verifica ratio ponderado de inventario`, `Refs: #1129, #1246`).
