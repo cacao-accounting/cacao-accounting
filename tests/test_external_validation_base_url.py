@@ -1,5 +1,7 @@
 """#2131: la URL base de validación externa se valida antes de persistir."""
 
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 import pytest
@@ -9,6 +11,7 @@ from cacao_accounting.printing import settings as printing_settings
 
 @pytest.fixture
 def validation_settings_app(app, monkeypatch):
+    """Sustituye solo la persistencia para observar escrituras y commits."""
     values: dict[str, str] = {}
 
     def fake_get(key: str):
@@ -29,6 +32,7 @@ def validation_settings_app(app, monkeypatch):
 
 
 def test_save_external_validation_settings_accepts_https_url(validation_settings_app):
+    """Normaliza una URL válida y confirma ambas opciones una sola vez."""
     app, values, committed = validation_settings_app
     with app.app_context():
         printing_settings.save_external_validation_settings(True, "https://validar.ejemplo.test/base/")
@@ -50,6 +54,7 @@ def test_save_external_validation_settings_accepts_https_url(validation_settings
     ],
 )
 def test_save_external_validation_settings_rejects_unsafe_url(validation_settings_app, base_url):
+    """Rechaza esquemas y componentes peligrosos sin guardar cambios."""
     app, values, committed = validation_settings_app
     with app.app_context():
         with pytest.raises(ValueError):
@@ -60,6 +65,7 @@ def test_save_external_validation_settings_rejects_unsafe_url(validation_setting
 
 
 def test_external_validation_base_url_falls_back_for_stored_query_or_fragment(validation_settings_app, monkeypatch):
+    """Una URL histórica inválida se reemplaza por el origen seguro."""
     app, _values, _committed = validation_settings_app
     monkeypatch.setattr(
         printing_settings,
@@ -94,7 +100,7 @@ def test_validation_base_url_errors_use_correct_spanish(validation_settings_app,
     assert committed["count"] == 0
 
 
-def test_validation_base_url_errors_have_english_msgid(validation_settings_app, monkeypatch):
+def test_validation_base_url_errors_have_english_msgid():
     """#2131: los msgid nuevos existen en el catálogo inglés."""
     from gettext import GNUTranslations
     from pathlib import Path
