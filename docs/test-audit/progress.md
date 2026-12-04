@@ -819,7 +819,7 @@
 | `tests/test_inventory_master_duplicate_codes.py` | 6 | audited; KEEP 4, REFACTOR 2, ADD 2 casos de campo ausente; 6→8; archivo 8 passed; mutación de DataRequired detectada; commit `88c57d18` |
 | `tests/test_inventory_pending_deliveries.py` | 2 | audited; REFACTOR 2; 2→2; archivo 2 passed, relacionados 14 passed; mutación de proyección comercial detectada; commit `f82d068a` |
 | `tests/test_inventory_stock_entry_company_scope.py` | 10 | audited; KEEP 7, REFACTOR 3; 10→10; archivo 10 passed, relacionados 17 passed; mutación de alcance HTTP detectada con ambos guards retirados; commit `2f3d354f` |
-| `tests/test_inventory_transfers_base_uom_1038.py` | 1 | pending |
+| `tests/test_inventory_transfers_base_uom_1038.py` | 1 | audited; REFACTOR 1; 1→1; archivo 1 passed, reportes relacionados 5 passed; mutación de cantidad detectada; commit `10a3e662` |
 | `tests/test_inventory_transfers_effective_warehouse.py` | 2 | pending |
 | `tests/test_inventory_transfers_report_scope.py` | 2 | pending |
 | `tests/test_inventory_turnover_idle_stock_1129.py` | 3 | pending |
@@ -5581,4 +5581,18 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin defecto de producto.
 - Conteo: KEEP 7, REFACTOR 3, MERGE/REMOVE/REPLACE/ADD 0; 10→10.
 - Commit de prueba: `2f3d354f` (`test: valida alcance de movimientos de inventario`, `Refs: #1173, #1176, #1543, #1828`).
+- Registro documental: commit separado de la prueba.
+
+### Revisión individual: `tests/test_inventory_transfers_base_uom_1038.py`
+
+- Módulo: reportes operativos/Inventario; movimientos de transferencia deben reportar cantidad y unidad base, no la cantidad/unidad comercial (#1038).
+- Dependencias: fixture `entorno_contable_aislado` crea app y base SQLite exclusivas por test; se persisten UOM CAJA/UND, ítem, conversión, bodega, transferencia aprobada y línea; el servicio público del reporte devuelve filas y totales.
+- Línea base: 1 passed en 9.75 s. Final: 1 passed en 9.95 s; agrupado con alcance de bodega y compañía de traslados: 5 passed en 12.71 s.
+- Clasificación: REFACTOR (1), 1→1; se añadió a la fixture la conversión explícita CAJA1038→UND1038 de factor 12 y una derivación breve para que el dato persistido sea coherente con la premisa del caso. Conserva assertions exactas de fila y total.
+- Cálculo independiente: 1 CAJA × 12 UND/CAJA = 12 UND. Una sola fila da total reportado de 12 UND. El reporte usa la cantidad canónica persistida; no valida valuación ni importes monetarios.
+- Mutation check: se sustituyó temporalmente `source_qty_in_base_uom(line)` por `line.qty`; el caso falló al recibir 1.000000000 en vez de 12. El servicio se restauró inmediatamente y `git diff --exit-code -- cacao_accounting/reportes/services.py` confirmó producto sin cambios.
+- Determinismo: app/DB y conversión específicas de la prueba; no existe orden compartido; xdist activo.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No hay defecto de producto.
+- Conteo: KEEP 0, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 1→1.
+- Commit de prueba: `10a3e662` (`test: fija unidad base del reporte de traslados`, `Refs: #1038`).
 - Registro documental: commit separado de la prueba.
