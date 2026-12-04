@@ -851,7 +851,7 @@
 | `tests/test_journal_line_currency_active.py` | 2 | audited; KEEP 1, REFACTOR 1; 2→2; final 2 passed; lote de cuatro contratos de moneda/líneas 15 passed; mutaciones de ambos guards detectadas; linters completos OK; commit `8142dee1` |
 | `tests/test_journal_line_order_validation.py` | 9 | audited; REPLACE 8 normalizer-direct cases with endpoint-parametrized contract; REFACTOR 1 endpoint case; 9→7; final 7 passed; lote de cuatro archivos relacionados 15 passed; mutación de coerción booleana detectada; linters completos OK; commit `4b5b16b0` |
 | `tests/test_journal_multibook_line_rates_1164.py` | 2 | audited; REFACTOR 2; 2→2; final 2 passed; con contratos de FX relacionados 14 passed; mutación de tasa explícita de línea detectada; linters completos OK; commit `feb7e892` |
-| `tests/test_journal_posting_without_gl_entries.py` | 2 | pending |
+| `tests/test_journal_posting_without_gl_entries.py` | 2 | audited; KEEP 2; 2→2; baseline 2 passed, final con contratos de diario/reversión 17 passed; mutación del guard de cero entradas detectada; linters completos OK; sin cambios al test |
 | `tests/test_journal_reversal_inactive_account.py` | 3 | pending |
 | `tests/test_journal_reversal_period_guidance.py` | 1 | pending |
 | `tests/test_kardex_opening_balance.py` | 4 | pending |
@@ -5994,3 +5994,16 @@
 - Mutation check: cambiar temporalmente el caso línea-moneda-libro para que usara `line_exchange_rate` hizo fallar la creación por desbalance; el test válido detectó la tasa improcedente. `posting_service.py` restaurado byte a byte y sin diff productivo.
 - Paralelismo/calidad: xdist valida archivo y relacionados. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No se tocó código de producto ni configuración.
 - Commit de prueba: `feb7e892` (`test: verifica tasas por libro contable`, `Refs: #1164`).
+
+
+### Revisión individual: `tests/test_journal_posting_without_gl_entries.py`
+
+- Módulo: R2R/contabilización; diario manual no puede terminar en estado enviado si no genera entradas en libros activos (#1819).
+- Dependencias: app y `entorno_contable` por worker, libros y comprobante/detalles reales, `create_journal_draft`/`submit_journal`, sin mocks. El segundo caso prepara intencionalmente un borrador heredado con líneas asignadas a un libro suspendido, con rollback al final.
+- Línea base: 2 passed en 8.57 s. Archivo final y contratos de estado de cuentas, reversión por cuenta inactiva y guía de períodos: 17 passed en 18.09 s con xdist.
+- Clasificación: KEEP 2; no hay cambios necesarios. Son causas diferentes: un libro seleccionado se suspende después de crear el borrador; o las líneas legacy de un borrador solo apuntan a libro inactivo y la contabilización intentaría producir cero entradas.
+- Contrato/assertions: se exige error de dominio correspondiente, estado persistido `draft` y lista vacía de `GLEntry` para el voucher tras el intento. La guarda del posting debe fallar antes de actualizar el estado; no basta con que la operación haya lanzado excepción.
+- Cálculos: ambas pruebas usan débito 100 y crédito 100 en NIO, balance 100=100. No hay conversión ni cálculo de saldos; el segundo contrato es que no existe GL contabilizable con cero entradas de libros activos.
+- Mutation check: retirar temporalmente la guarda `if not entries` permitió que `submit_journal` siguiera y el caso legacy no generara `JournalValidationError`; el test falló. `posting_service.py` restaurado byte a byte, sin diff de producción.
+- Paralelismo/calidad: pruebas y relacionados pasan con xdist; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambio de test, producto o configuración.
+- Commit: ninguno para el archivo; auditoría registrada solamente en documentación.
