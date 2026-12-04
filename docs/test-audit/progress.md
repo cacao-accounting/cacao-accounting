@@ -660,7 +660,7 @@
 | `tests/test_disabled_company_access_guard.py` | 2 | audited |
 | `tests/test_docs_home_links.py` | 3 | audited | 2 REFACTOR, 1 REMOVE; final 2 passed. Commit `dac28a8a`. |
 | `tests/test_document_alias_subtype_access.py` | 23 | audited |
-| `tests/test_document_flow_alternative_uom.py` | 4 | pending |
+| `tests/test_document_flow_alternative_uom.py` | O2C: conversión UOM y flujo documental | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed, relacionados 5 passed; importes, UOM y línea real de entrega reforzados; mutación de cantidades base detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_close_line_scope.py` | 9 | pending |
 | `tests/test_document_flow_close_persistence.py` | 2 | pending |
 | `tests/test_document_flow_delivery_note_lines.py` | 3 | pending |
@@ -3701,6 +3701,17 @@
 - Alcance residual: valida anchors en el template fuente, no el HTML generado de MkDocs. El ejecutable MkDocs no está instalado y no se añadió dependencia de documentación para el test. No hay cálculos ni cambios al producto.
 - Determinismo/validación: parser HTML estándar, lectura inmutable de template; pytest-xdist cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
 - Commit: `dac28a8a` (`test: valida enlaces semánticos de portada`, `Refs: 2001`).
+
+### Revisión individual: `tests/test_document_flow_alternative_uom.py`
+
+- Módulo: O2C/document flow; conversión de UOM de presentación a UOM base, cantidades pendientes, rechazo cuando falta una conversión y progreso parcial. Componentes: `create_target_document`, `get_source_items` y estado observable del flujo.
+- Dependencias: fixture `entorno_contable_aislado`, modelos de pedido/orden/entrega y relaciones documentales; conversión real de artículo CAJA→UND.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_flow_alternative_uom.py -q` — 4 passed en 10.88 s.
+- Clasificación: REFACTOR 4 casos, conservando los 4 escenarios funcionales. Se amplió la verificación observable para que línea y relación de entrega conserven cantidad/UOM/importes; el rechazo por conversión faltante compara las filas persistidas contra el estado previo después del rollback del llamador; el consumo parcial ahora enlaza una línea `DeliveryNoteItem` real en vez de usar incorrectamente el ID de la línea de origen como destino. Se retiró la assertion negativa de etiqueta, redundante con el código de estado exacto.
+- Recalculo independiente: 2 cajas × 12 unidades/caja = 24 unidades base; pendiente de presentación 2 cajas; importe a 5 por caja = 10. En el caso de parcialidad, 24 unidades base menos 5 consumidas deja 19, por lo que el estado debe seguir parcial. Valores monetarios y cantidades afirmados exactamente con `Decimal`.
+- Mutation check: se sustituyó temporalmente en `status.py` el total normalizado por la cantidad de presentación. El caso de parcialidad falló (código observado `pending_billing` en lugar de `partially_delivered`); mutación restaurada inmediatamente y `git diff --exit-code -- cacao_accounting/document_flow/status.py` confirmó fuente limpia.
+- Validación posterior: archivo 4 passed en 10.29 s; junto con `test_document_flow_target_base_qty.py`, 5 passed en 12.32 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. `git diff --check` pasó. Compatible con xdist; fixture usa SQLite aislada por prueba.
+- Sin defectos de producto ni cambios productivos. Commit `b7e1ec6c` (`test: refuerza contratos de UOM alternativa`, `Refs: 2274, 966`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
