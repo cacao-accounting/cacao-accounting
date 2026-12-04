@@ -638,7 +638,7 @@
 | `tests/test_dead_gettext_fallbacks_1119.py` | 7 | audited |
 | `tests/test_debit_note_pagination_endpoint.py` | 1 | audited |
 | `tests/test_decimal_input_coercion.py` | 22 | audited |
-| `tests/test_default_accounts_configured_count.py` | 1 | pending |
+| `tests/test_default_accounts_configured_count.py` | 1 | audited |
 | `tests/test_default_accounts_delete_guard.py` | 14 | pending |
 | `tests/test_default_permissions_idempotent.py` | 1 | pending |
 | `tests/test_delivery_customer_validation.py` | 7 | pending |
@@ -3474,4 +3474,15 @@
 - Cálculo independiente: no hay cálculos contables/fiscales comprobados; la coerción se contrasta con valores explícitos `Decimal` (p.ej., `1.2300` permanece numéricamente 1.2300; `1.23456` excede cuatro dígitos significativos de fracción y se rechaza sin cuantizar). Decimal igualdad no preserva representación/escala como formato y las pruebas no la afirman.
 - Mutation testing: al omitir el guard de finitud, los cuatro casos (`NaN`, `sNaN`, `Infinity`, `-Infinity`) fallaron por falta de `ValueError`; restaurado `numbers.py`, diff de producto vacío y los 22 casos pasaron.
 - Determinismo/linters: sin estado global mutable; xdist con cuatro workers pasa. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
+- Sin cambios de test o producto: auditado sin commit.
+
+### Revisión individual: `tests/test_default_accounts_configured_count.py`
+
+- Módulo: administración; contrato observable del contador de cuentas predeterminadas por compañía.
+- Dependencias/componentes: endpoint autenticado `/settings/default-accounts`, compañías y cuentas únicas de prueba, dos filas `CompanyDefaultAccount` (una con `default_cash`, otra sin asignaciones).
+- Resultado previo: 1 passed en 8.29 s. Resultado tras mutación y restauración: 1 passed en 8.51 s.
+- KEEP el caso único: en la respuesta HTTP la compañía con un campo asignado muestra `1`, mientras que una configuración vacía muestra `0`. El helper encuentra cada fila por su código de compañía, así que un total global o cruzado no satisface ambas expectativas.
+- Cálculo independiente: `default_cash` es una asignación no nula; el conteo de esa fila es 1. Ningún campo asignado en la segunda fila produce 0. No hay importes financieros ni cálculos contables en esta prueba.
+- Mutation testing: reemplazar temporalmente la cardinalidad de asignaciones por el total de definiciones devolvió 26 y falló exactamente al esperar `1`. Se restauró `admin/routes.py`; diff productivo vacío.
+- Determinismo/linters: códigos de compañías aleatorios por UUID y datos de referencia por worker. xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
 - Sin cambios de test o producto: auditado sin commit.
