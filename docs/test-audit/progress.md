@@ -5146,7 +5146,7 @@
 - Aislamiento: eliminada fixture autouse que cambiaba y luego hacía rollback de cuentas en la base compartida; las cuatro variantes ahora crean su propio entorno. La cuenta ajena usa código basado en UUID.
 - Cálculos: las filas válidas/desechadas conservan 100 débito y 100 crédito en NIO; no hay cálculo monetario ni asiento esperado que recalcular, el contrato es únicamente resolución/alcance de cuenta.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios productivos ni mutation testing específico.
-- Conteo: REFACTOR 4, REMOVE 2; 6→4. Sin altas ni consolidaciones. Commit asociado pendiente.
+- Conteo: REFACTOR 4, REMOVE 2; 6→4. Sin altas ni consolidaciones. Commit: `10332cf7`.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
