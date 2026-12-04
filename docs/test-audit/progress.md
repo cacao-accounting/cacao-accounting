@@ -11,6 +11,7 @@
 
 ## Validaciones globales intermedias
 
+- Tras auditar archivos de importación hasta `tests/test_import_template_locale_isolation.py` (HEAD `a0d9e622`): `.venv/bin/python -m pytest -n auto` recogió 5.615 casos con 4 workers y reportó 5.554 passed, 61 skipped, 208 warnings en 22:01. No se reportaron tests fallidos. Al cierre pytest emitió `PytestUnraisableExceptionWarning` desde un callback GC débil de SQLAlchemy con `KeyboardInterrupt`; el resumen final quedó en 100%, pero el estado de salida no se conservó en la transcripción. Registrar y revisar esta anomalía en la siguiente corrida global.
 - Tras incorporar localmente el commit upstream `0080d714` como `28d2c6f7` (`fix: desbloquea caches operativos`, Refs: 2438), suite completa `.venv/bin/python -m pytest -n auto`: 5.573 passed, 61 skipped, 211 warnings, 20:58. No fallaron pruebas; la corrida usó cuatro workers. El cambio permite actualizar caches operativos de cantidad, estados de reservas autorizados y el vínculo factura-entrega respaldado por relación activa. El CI de GitHub para `28d2c6f7` no se ha verificado y no se hizo push.
 - Tras el hallazgo fiscal #2018: `pytest -n auto` — 5.658 passed, 61 skipped, 5.719 casos, 20:22; CI GitHub final de esa corrección aún no se consultó.
 - Tras el hallazgo de acceso de libros Cloud: `.venv/bin/python -m pytest -n auto` — 5.627 passed, 61 skipped, 213 warnings, 18:36; 4 workers. El conteo menor refleja eliminaciones/consolidaciones de pruebas en la auditoría ya realizada; no se midió coverage.
