@@ -13,6 +13,10 @@ Las transiciones legítimas de `status` se ejecutan por los servicios
 autorizados y no forman parte de este contrato de inmutabilidad.
 """
 
+# pytest parametrizes the ``desktop`` fixture and injects ``flow_app`` by name.
+# The realistic seed builder intentionally creates the linked business records.
+# pylint: disable=redefined-outer-name,unused-argument,too-many-locals
+
 from __future__ import annotations
 
 from datetime import date
@@ -63,6 +67,16 @@ def _build_app(desktop: bool):
             "INTERNAL_CONTROLS_ENFORCE": True,
         }
     )
+
+
+@pytest.fixture
+def flow_app(desktop):
+    """Create and dispose an isolated app/database for each scenario."""
+    app = _build_app(desktop)
+    yield app
+    with app.app_context():
+        database.session.remove()
+        database.engine.dispose()
 
 
 def _seed_flow_evidence(app) -> dict[str, Any]:
@@ -372,9 +386,9 @@ def _seed_flow_evidence(app) -> dict[str, Any]:
     ["document_relation", "purchase_reconciliation", "purchase_reconciliation_item"],
 )
 @pytest.mark.parametrize("desktop", [True, False], ids=["desktop", "cloud"])
-def test_flow_evidence_rejects_mutation(channel, operation, table_name, desktop):
+def test_flow_evidence_rejects_mutation(channel, operation, table_name, desktop, flow_app):
     """Ni ORM, ni Core, ni SQL textual pueden reescribir o borrar la evidencia."""
-    app = _build_app(desktop=desktop)
+    app = flow_app
     evidence = _seed_flow_evidence(app)
     model, row_id, field_name, orm_value, sql_value = evidence[table_name]
 
@@ -413,11 +427,11 @@ def test_flow_evidence_rejects_mutation(channel, operation, table_name, desktop)
 
 
 @pytest.mark.parametrize("desktop", [True, False], ids=["desktop", "cloud"])
-def test_posted_operational_flows_refresh_source_quantity_caches(desktop):
+def test_posted_operational_flows_refresh_source_quantity_caches(desktop, flow_app):
     """Approved source orders accept cache refreshes while flow evidence stays authoritative."""
     from cacao_accounting.document_flow import refresh_source_caches_for_target
 
-    app = _build_app(desktop=desktop)
+    app = flow_app
     seeded = _seed_flow_evidence(app)
     with app.app_context():
         refresh_source_caches_for_target("purchase_receipt", seeded["purchase_receipt_id"])
@@ -439,6 +453,12 @@ def test_posted_operational_flows_refresh_source_quantity_caches(desktop):
             database.session.commit()
         database.session.rollback()
 
+        purchase_line = database.session.get(PurchaseOrderItem, seeded["purchase_order_item_id"])
+        assert purchase_line is not None
+        assert purchase_line.qty == Decimal("5")
+        assert purchase_line.received_qty == Decimal("2")
+        assert purchase_line.billed_qty == Decimal("5")
+
         sales_line = database.session.get(SalesOrderItem, seeded["sales_order_item_id"])
         assert sales_line is not None
         sales_line.qty = Decimal("9")
@@ -446,13 +466,19 @@ def test_posted_operational_flows_refresh_source_quantity_caches(desktop):
             database.session.commit()
         database.session.rollback()
 
+        sales_line = database.session.get(SalesOrderItem, seeded["sales_order_item_id"])
+        assert sales_line is not None
+        assert sales_line.qty == Decimal("5")
+        assert sales_line.delivered_qty == Decimal("2")
+        assert sales_line.billed_qty == Decimal("1")
+
 
 @pytest.mark.parametrize("desktop", [True, False], ids=["desktop", "cloud"])
-def test_reservation_state_and_generated_delivery_link_allow_only_supported_transitions(desktop):
+def test_reservation_state_and_generated_delivery_link_allow_only_supported_transitions(desktop, flow_app):
     """Reservation state and the active invoice delivery pointer can advance after posting."""
     from cacao_accounting.internal_control_service import sales_delivery_link_transition
 
-    app = _build_app(desktop=desktop)
+    app = flow_app
     seeded = _seed_flow_evidence(app)
     with app.app_context():
         order = database.session.get(SalesOrder, seeded["sales_order_id"])
@@ -475,3 +501,7 @@ def test_reservation_state_and_generated_delivery_link_allow_only_supported_tran
         with pytest.raises(ValueError, match="inmutables"):
             database.session.commit()
         database.session.rollback()
+
+        invoice = database.session.get(SalesInvoice, seeded["sales_invoice_id"])
+        assert invoice is not None
+        assert invoice.delivery_note_id == delivery.id
