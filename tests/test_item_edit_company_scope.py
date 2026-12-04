@@ -9,6 +9,8 @@ eliminarla, y un POST que intenta incluirla debe rechazarse sin mutar el
 artículo.
 """
 
+# pylint: disable=redefined-outer-name  # pytest injects fixtures as test arguments.
+
 from __future__ import annotations
 
 from uuid import uuid4
@@ -36,7 +38,7 @@ from cacao_accounting.database import (
 
 
 @pytest.fixture
-def item_edit_scope_scenario():
+def item_edit_scope_scenario():  # pylint: disable=too-many-locals
     """Create a shared item with accounting rows in two companies and an editor for one."""
     app = create_app(
         {
@@ -497,8 +499,15 @@ def test_item_edit_rejects_incompatible_catalog_account_without_mutation(item_ed
         assert item.name == "Artículo compartido"
 
 
-@pytest.mark.parametrize("factor", ["NaN", "Infinity", "0.0000000001"])
-def test_item_edit_renders_invalid_uom_factor_as_validation_error(item_edit_scope_scenario, factor):
+@pytest.mark.parametrize(
+    ("factor", "error_message"),
+    [
+        ("NaN", "El campo factor de conversión UOM debe ser un número finito."),
+        ("Infinity", "El campo factor de conversión UOM debe ser un número finito."),
+        ("0.0000000001", "El campo factor de conversión UOM admite como máximo 9 decimales."),
+    ],
+)
+def test_item_edit_renders_invalid_uom_factor_as_validation_error(item_edit_scope_scenario, factor, error_message):
     """A non-finite or unrepresentable UOM factor stays in handled validation."""
     app, ids = item_edit_scope_scenario
     client = _authenticated_client(app, ids["editor_id"])
@@ -506,10 +515,13 @@ def test_item_edit_renders_invalid_uom_factor_as_validation_error(item_edit_scop
     response = client.post(
         f"/inventory/item/{ids['item_code']}/edit",
         data=_valid_item_form(uom_code="BOX", uom_conversion_factor=factor),
+        headers={"Accept-Language": "es"},
     )
 
     assert response.status_code == 200
-    assert "Artículo compartido" in response.get_data(as_text=True)
+    body = response.get_data(as_text=True)
+    assert error_message in body
+    assert "Artículo compartido" in body
     with app.app_context():
         item = database.session.execute(database.select(Item).filter_by(code=ids["item_code"])).scalar_one()
         conversions = (
