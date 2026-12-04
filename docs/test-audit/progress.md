@@ -738,7 +738,7 @@
 | `tests/test_fiscal_preview_error_contract.py` | API: errores funcionales de preview fiscal | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed en 8.61 s; sin cambios. Aísla salida del motor para comprobar HTTP422 y preservación exacta del error. Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle OK. |
 | `tests/test_fiscal_settlement_flag_1275.py` | Settlement: impuesto fiscal que afecta el pago | 4 | 1 | 1 | 0 | 2 | 0 | 0 | 2 | audited | Final2 passed; junto con persistencia fiscal y motor contable relacionados,19 passed. Se añadió efectivo neto90 al escenario completo y se retiraron caso falso que no pasaba regla al motor y prueba privada de `_to_context` cubierta por E2E. Todos los linters pasan; Pylint10/10. |
 | `tests/test_fiscal_single_engine_1686.py` | Fiscal: cálculo y snapshot de plantillas | 8 | 6 | 1 | 0 | 1 | 0 | 0 | 7 | audited | Baseline8 passed en13.33 s; final7 passed en13.15 s; relacionados con snapshots, posting de plantillas y mixed taxes16 passed. Quitada inspección de source y spy de engine; se comprueban resultados públicos exactos. Linters limpios, Pylint10/10. |
-| `tests/test_fiscal_year_closing_classification_case.py` | 1 | pending |
+| `tests/test_fiscal_year_closing_classification_case.py` | R2R: clasificaciones de cuentas de cierre fiscal | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | 1 passed antes y después (final11.90 s). Se refuerza de presencia de códigos a saldo exacto−10 por cuenta; SQLite real. Black/mypy/Ruff/Flake8/pydocstyle y Pylint10/10 pasan. |
 | `tests/test_fiscal_year_closing_company_scope.py` | 5 | pending |
 | `tests/test_fiscal_year_duration.py` | 11 | pending |
 | `tests/test_fiscal_year_period_validation.py` | 6 | pending |
@@ -4566,3 +4566,13 @@
 - KEEP (6): regla general (15%), precedencia de plantilla explícita (10%), plantilla predeterminada del tercero (8%), ausencia de reglas (cero), línea manual (10%) y snapshot conserva línea canónica (importe/base). REFACTOR (1): el adaptador legacy `calculate_taxes` ahora se verifica por salida pública completa en lugar de espiar llamada a `FiscalEngine`. REMOVE (1): inspección `inspect.getsource` de nombres privados y ausencia de funciones internas.
 - Recalculo independiente, todas las cifras NIO: 100×15%=15, total115; 100×10%=10, total110; 100×8%=8; sin reglas impuesto0/total100; línea manual base100×10%=10/total110; snapshot retiene base100 e importe10. Los valores provienen de reglas porcentuales aditivas configuradas en el escenario y `Decimal`.
 - Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Sin cambios de producto. No se requirió mutation check: la cobertura existente combina preview, total, snapshot y E2E de posting en archivos relacionados.
+
+
+### Revisión individual: `tests/test_fiscal_year_closing_classification_case.py`
+
+- Módulo: R2R, inclusión de cuentas clasificadas como Income, Expense y Cost en el cálculo de saldos de cierre (#2151).
+- Dependencias: `calculate_closing_balances` consulta el ledger real de SQLite provisto por fixtures; crea cuatro cuentas y GLEntry independientes por UUID, libro principal y fecha fija dentro de FY2026.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_fiscal_year_closing_classification_case.py -q` — 1 passed en10.35 s. Final: 1 passed en11.90 s.
+- REFACTOR (1): la aserción antes solo comprobaba presencia de códigos; ahora cada clasificación capitalizada y su caso minúsculo deben producir exactamente el saldo de cierre esperado.
+- Recalculo independiente: cada asiento aporta débito0−crédito10=−10. Para las cuatro cuentas se esperan saldos−10 NIO; el test filtra el mapa de salida por los códigos creados, así mantiene independencia de otros movimientos de setup sin tolerar importes equivocados en los escenarios probados.
+- Calidad: Black, mypy, Ruff, Flake8, pydocstyle y Pylint10/10 pasan. No hay cambios productivos.
