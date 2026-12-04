@@ -8,8 +8,12 @@ from __future__ import annotations
 import pytest
 
 
-@pytest.mark.parametrize("company_id", [["cacao"], {"code": "cacao"}, 123, True])
-def test_company_id_no_textual_responde_400(app, authenticated_client, company_id):
+@pytest.mark.parametrize(
+    "company_id",
+    [["cacao"], {"code": "cacao"}, 123, True],
+    ids=["lista", "objeto", "entero", "booleano"],
+)
+def test_company_id_no_textual_responde_400(authenticated_client, company_id):
     """Un contexto que no usa el código textual no llega al filtro SQL."""
     respuesta = authenticated_client("admin").post(
         "/api/line-import/validate",
@@ -17,3 +21,10 @@ def test_company_id_no_textual_responde_400(app, authenticated_client, company_i
     )
 
     assert respuesta.status_code == 400, respuesta.get_data(as_text=True)
+    assert respuesta.is_json
+    resultado = respuesta.get_json()
+    assert resultado["valid"] is False
+    assert len(resultado["errors"]) == 1
+    error = resultado["errors"][0]
+    assert (error["row"], error["field"]) == (None, "company_id")
+    assert error["message"].strip()
