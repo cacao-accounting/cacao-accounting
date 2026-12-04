@@ -668,7 +668,7 @@
 | `tests/test_document_flow_read_access.py` | O2C/RBAC: lectura de fuentes y autorización de destinos | 39 | 33 | 6 | 0 | 0 | 0 | 0 | 39 | audited | Baseline 39 passed; final relacionado 47 passed; positivos verifican fila exacta, filtro de fuentes evita resultado vacío y proyección prueba campos de precio presentes/ocultos; mutación de ACL de selector detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_related_zero_total.py` | UI/R2R: representación de total cero frente a ausente | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; mutación Decimal(0)→valor falsy oculto detectada; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios necesarios. |
 | `tests/test_document_flow_target_base_qty.py` (eliminado) | O2C: cantidad base al crear destino | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Baseline 1 passed; contrato consolidado en `test_document_flow_alternative_uom.py`, que valida 2 cajas→24 UND en línea y relación; mutación de conversión cruda detectada y 4 casos relacionados pasan. Commit `840d4135` (`Refs: 1639, 2274`). |
-| `tests/test_document_flow_target_payment_date_1461.py` | 1 | pending |
+| `tests/test_document_flow_target_payment_date_1461.py` | CTM/O2C: fecha de pago creado desde flujo | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; final 1 passed, relacionados 13 passed; `posting_date` compara con `date` exacta; mutación de fecha equivocada detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_lang_locale.py` | 2 | pending |
 | `tests/test_document_line_description_import_2351.py` | 7 | pending |
 | `tests/test_document_relation_concurrency.py` | 2 | pending |
@@ -3788,6 +3788,17 @@
 - Mutation check: la prueba conservada se ejecutó con `_relation_qty_in_base_uom` temporalmente sustituido por cantidad cruda; falló al producir base 2 en vez de 24. Código restaurado y diff productivo limpio.
 - Validación posterior: `.venv/bin/python -m pytest -n auto tests/test_document_flow_alternative_uom.py -q` — 4 passed en 10.66 s. El archivo eliminado no requiere lint; los controles Black/Ruff/Flake8/mypy/pydocstyle del archivo conservado ya pasaron. Refs: #1639.
 - Sin modificaciones productivas. Commit `840d4135` (`test: consolida contrato de cantidad base`, `Refs: 1639, 2274`).
+
+### Revisión individual: `tests/test_document_flow_target_payment_date_1461.py`
+
+- Módulo: CTM/O2C; fecha de posteo normalizada al crear Payment Entry desde una factura fuente.
+- Dependencias: `entorno_contable` SQLite por prueba, factura cliente real de NIO con saldo 100, servicio público `create_target_document` y Payment Entry persistido.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_flow_target_payment_date_1461.py -q` — 1 passed en 8.24 s.
+- Clasificación REFACTOR 1: se cambió la comparación `str(payment.posting_date)` por igualdad directa con `date(2026, 5, 16)`, verificando el tipo y fecha persistidos; se añadió docstring al caso.
+- Contrato/cálculo independiente: la referencia de 100 NIO se asigna por 100 NIO (saldo inicial 100, monto aplicado 100, tasa NIO→NIO 1); no hay diferencia cambiaria. La assertion principal es que el Payment Entry guarda exactamente la fecha ISO recibida como `datetime.date`.
+- Mutation check: fecha temporalmente fijada a `2026-05-15` produjo fallo contra la fecha solicitada `2026-05-16`; módulo restaurado y diff productivo limpio.
+- Validación posterior: archivo 1 passed en 7.22 s; junto con `test_payment_target_http.py` y `test_payment_target_allocation_contract.py`, 13 passed en 12.53 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. xdist y fixture aislada.
+- Sin hallazgo de producto. Commit `9b009dab` (`test: compara fecha de pago con tipo date exacto`, `Refs: 1461`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
