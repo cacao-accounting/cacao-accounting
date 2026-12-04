@@ -22,8 +22,8 @@ from cacao_accounting.imports.services.import_service import ImportService
 from cacao_accounting.imports.utils.recovery import recover_crashed_batches
 
 
-@pytest.fixture
-def corrupt_reader_scenario(tmp_path):
+@pytest.fixture(name="corrupt_xlsx_batch")
+def _make_corrupt_xlsx_batch(tmp_path):
     """Create a batch pointing at a file with a valid ZIP magic but bad body."""
     app = create_app(
         {
@@ -90,9 +90,9 @@ def _errors(app, batch_id: str) -> list[ImportBatchError]:
         return list(database.session.execute(database.select(ImportBatchError).filter_by(batch_id=batch_id)).scalars().all())
 
 
-def test_corrupt_reader_marks_the_batch_failed(corrupt_reader_scenario):
+def test_corrupt_reader_marks_the_batch_failed(corrupt_xlsx_batch):
     """The validation finishes in state 7 with a SYSTEM_ERROR row."""
-    app, ids = corrupt_reader_scenario
+    app, ids = corrupt_xlsx_batch
 
     with app.app_context():
         assert ImportService().validate(ids["batch"]) is True
@@ -105,9 +105,9 @@ def test_corrupt_reader_marks_the_batch_failed(corrupt_reader_scenario):
     assert errors[0].error_type == "SYSTEM_ERROR"
 
 
-def test_preview_reports_the_corrupt_file_after_validation(corrupt_reader_scenario):
+def test_preview_reports_the_corrupt_file_after_validation(corrupt_xlsx_batch):
     """A failed batch detail can render its error without rereading into an exception."""
-    app, ids = corrupt_reader_scenario
+    app, ids = corrupt_xlsx_batch
     with app.app_context():
         service = ImportService()
         assert service.validate(ids["batch"])
@@ -125,9 +125,9 @@ def test_preview_reports_the_corrupt_file_after_validation(corrupt_reader_scenar
     assert persisted_errors_before[0].error_type == "SYSTEM_ERROR"
 
 
-def test_preview_reports_reader_error_before_validation_without_persisting(corrupt_reader_scenario):
+def test_preview_reports_reader_error_before_validation_without_persisting(corrupt_xlsx_batch):
     """Opening a corrupt uploaded file is recoverable even before its validation run."""
-    app, ids = corrupt_reader_scenario
+    app, ids = corrupt_xlsx_batch
     with app.app_context():
         preview = ImportService().preview(ids["batch"])
 
@@ -136,9 +136,9 @@ def test_preview_reports_reader_error_before_validation_without_persisting(corru
     assert not _errors(app, ids["batch"])
 
 
-def test_recovery_includes_batches_with_a_null_started_at(corrupt_reader_scenario):
+def test_recovery_includes_batches_with_a_null_started_at(corrupt_xlsx_batch):
     """A zombie in state 4 without started_at is recovered."""
-    app, ids = corrupt_reader_scenario
+    app, ids = corrupt_xlsx_batch
 
     with app.app_context():
         batch = database.session.get(ImportBatch, ids["batch"])

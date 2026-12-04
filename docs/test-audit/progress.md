@@ -765,7 +765,7 @@
 | `tests/test_import_chart_accounts_currency.py` | R2R/importación de catálogo: normalización y persistencia de moneda de cuenta | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed/11.09 s; final junto con `test_import_chart_accounts_currency_validation.py`: 17 passed/16.74 s (5 del archivo auditado). Conserva `None`/vacío/espacios→None, moneda activa trim y persistencia SQL NULL; no hay redundancia: las pruebas de validación relacionadas no verifican el valor normalizado al construir ni persistir. Sin cambio de tests/producto. Linters completos, Pylint10/10; commit de progreso `0008f443`. |
 | `tests/test_import_chart_accounts_currency_validation.py` | 12 | audited |
 | `tests/test_import_chart_accounts_domains.py` | 4 | audited |
-| `tests/test_import_corrupt_reader_recovery.py` | 4 | pending |
+| `tests/test_import_corrupt_reader_recovery.py` | 4 | audited |
 | `tests/test_import_csv_fallback_delimiters.py` | 22 | pending |
 | `tests/test_import_date_normalization.py` | 21 | pending |
 | `tests/test_import_document_row_validation.py` | 4 | pending |
@@ -4919,3 +4919,17 @@
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
 - Clasificación/counts: KEEP 4, REFACTOR 2 assertions de estilo; 4 pruebas antes/después, sin altas/eliminaciones/consolidaciones.
 - Commit asociado: `73dcb1d9` (`test: refuerza dominios del catálogo contable`; Refs: #1668).
+
+### Revisión individual: `tests/test_import_corrupt_reader_recovery.py`
+
+- Módulo: importaciones; rechazo recuperable de XLSX corrupto durante validación/preview y recuperación de lote zombi (#1031).
+- Dependencias: ImportService, XLSXReader real, `recover_crashed_batches`, `create_app`, SQLite `:memory:` por escenario, archivo ZIP con estructura engañosa pero sin workbook y `tmp_path`. La fixture crea moneda/entidad/lote propios y dispone la sesión/engine al terminar.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_corrupt_reader_recovery.py -q` — 4 passed en 10.27 s. Final: 4 passed en 12.26 s. Final relacionado — seis archivos de recovery/lifecycle, 24 passed en 20.60 s.
+- KEEP (4): validación termina status7, limpia `started_at` y persiste un error SYSTEM_ERROR; preview posterior presenta el error persistido sin reabrirlo y devuelve columnas/muestras/conteo vacíos; preview previo clasifica de forma determinista el error sin persistir; recovery reclama exactamente el lote zombi con `started_at=None` y registra SYSTEM_TIMEOUT. Las assertions distinguen error técnico de timeout y garantizan que el preview no desestabiliza el lote.
+- REFACTOR infraestructura: se cambió el nombre Python de la función fábrica manteniendo `corrupt_xlsx_batch` como nombre pytest explícito; eso evita la falsa advertencia Pylint de sombreado de parámetros fixture sin supresiones. El ciclo de teardown sigue cerrando DB aislada.
+- Cálculos: ninguno. No hay importes ni cantidades.
+- Aislamiento/xdist: cada prueba recibe una app y DB SQLite en memoria; archive vive en `tmp_path`; identificadores de compañía únicos; no comparte ruta/DB/estado mutable. `pytest -n auto` pasó.
+- Mutation: no ejecutada; los estados, categorías y mensajes concretos comprueban detección de archivo ilegible y de recuperación con timestamp nulo, y el preview-before-validation afirma ausencia de efectos persistidos.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
+- Clasificación/counts: KEEP 4, REFACTOR 1 ajuste de fixture; 4 pruebas antes/después, sin altas/eliminaciones/consolidaciones.
+- Commit asociado: `4926cdf0` (`test: aclara recuperación de importación corrupta`; Refs: #1031).
