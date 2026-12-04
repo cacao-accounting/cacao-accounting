@@ -669,7 +669,7 @@
 | `tests/test_document_flow_related_zero_total.py` | UI/R2R: representación de total cero frente a ausente | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; mutación Decimal(0)→valor falsy oculto detectada; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios necesarios. |
 | `tests/test_document_flow_target_base_qty.py` (eliminado) | O2C: cantidad base al crear destino | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Baseline 1 passed; contrato consolidado en `test_document_flow_alternative_uom.py`, que valida 2 cajas→24 UND en línea y relación; mutación de conversión cruda detectada y 4 casos relacionados pasan. Commit `840d4135` (`Refs: 1639, 2274`). |
 | `tests/test_document_flow_target_payment_date_1461.py` | CTM/O2C: fecha de pago creado desde flujo | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; final 1 passed, relacionados 13 passed; `posting_date` compara con `date` exacta; mutación de fecha equivocada detectada; black/ruff/flake8/mypy/pydocstyle OK. |
-| `tests/test_document_lang_locale.py` | 2 | pending |
+| `tests/test_document_lang_locale.py` | UI/I18N: atributo de idioma efectivo del documento | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed; parser HTML verifica `lang` semántico sin formato literal; mutación de locale del perfil detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_line_description_import_2351.py` | 7 | pending |
 | `tests/test_document_relation_concurrency.py` | 2 | pending |
 | `tests/test_document_relation_party_scope_1496.py` | 3 | pending |
@@ -3799,6 +3799,17 @@
 - Mutation check: fecha temporalmente fijada a `2026-05-15` produjo fallo contra la fecha solicitada `2026-05-16`; módulo restaurado y diff productivo limpio.
 - Validación posterior: archivo 1 passed en 7.22 s; junto con `test_payment_target_http.py` y `test_payment_target_allocation_contract.py`, 13 passed en 12.53 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. xdist y fixture aislada.
 - Sin hallazgo de producto. Commit `9b009dab` (`test: compara fecha de pago con tipo date exacto`, `Refs: 1461`).
+
+### Revisión individual: `tests/test_document_lang_locale.py`
+
+- Módulo: UI/I18N; atributo `lang` del documento debe reflejar idioma efectivo de usuario autenticado o configuración pública.
+- Dependencias: app Flask con Babel, usuario de referencia y persistencia real del idioma; el caso público cambia/restaura `SETUP_LANGUAGE` y renderiza login y recuperación de contraseña.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_lang_locale.py -q` — 2 passed en 7.66 s.
+- Clasificación: REFACTOR ambos casos para extraer el atributo `lang` mediante `HTMLParser`, en vez de exigir substring `<html lang="en">`; preserva la afirmación del contrato de accesibilidad/locale y tolera cambios de formato HTML. Se tipó el parser y se añadió type contract explícito del atributo raíz.
+- Resultados: el perfil autenticado en inglés y las páginas públicas configuradas en inglés deben producir `lang=en`; se restauran idioma del usuario y configuración en `finally`, y el fixture global restaura el snapshot SQLite por prueba.
+- Cálculos: no aplica. Mutation check: fijar temporalmente `lang="es"` en `base.html` hizo fallar el perfil (`es` frente a `en`); template restaurado y sin diff.
+- Validación final: 2 passed en 8.75 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Xdist compatible, sin estado residual.
+- Sin hallazgos de producto. Commit `8272563b` (`test: valida idioma semántico del documento`, `Refs: 1918`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
