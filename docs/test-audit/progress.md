@@ -649,7 +649,7 @@
 | `tests/test_demo_default_cost_center.py` | R2R/S2P: centro MAIN del seed demo y resolvedor de presupuesto (#2169) | 9 | 8 | 1 | 0 | 0 | 0 | 0 | 9 | audited | Baseline 8 passed/1 skipped; posterior conjunto de centro de costo 17 passed/3 skipped. KEEP contratos aprobados de seed no-default, MAIN sobre legado, candidatos no posteables, aislamiento por compañía, fallback inverso por código y seed real SQLite/PostgreSQL. REFACTOR una doble llamada al resolvedor, compara resultado con `None` antes de `.code` y elimina parámetro no usado. La mutación que quitó el orden devolvió Z99999 en vez de A99999 y falló. Black/Ruff/Flake8/mypy/pydocstyle pasan. PostgreSQL/MySQL locales no configurados; el test externo quedó omitido. Commit `40a8a10c`. |
 | `tests/test_demo_exchange_rates_consistency.py` | CTM/multimoneda: tasas triangulares del seed demo (#2170) | 2 | 0 | 1 | 1 | 0 | 0 | 0 | 1 | audited | Baseline 2 passed/13.12 s; final 1 passed, lote de tasa demo + contrato multimoneda 54 passed/19.78 s. Consolida consistencia directa/triangular y fecha común; reemplaza llamada a factory privada por carga pública persistida en SQLite aislada. Cálculo independiente USD/NIO 36.6243 ÷ EUR/NIO 40.1234 = USD/EUR 0.912791538; error triangular 0.0000000042108 NIO. Mutación de división por multiplicación produjo 1469.491438620 y falló. Checks OK; commit `5c7248d8`. |
 | `tests/test_deploy_postgres_driver.py` | Despliegue/DB Tier 1: URI psycopg, credenciales y healthcheck Compose (#1851) | 3 | 0 | 2 | 0 | 1 | 0 | 0 | 2 | audited | Baseline 3 passed/8.17 s; final 2 passed/11.69 s; grupo driver + URL + buildpack 13 passed/13.29 s. REFACTOR salida de configuración en subprocess y YAML parseado; KEEP dialecto psycopg, password seguro, credencial requerida y healthcheck con variables/resolución service_healthy. REMOVE lectura textual de requirements, cubierta por contrato buildpack y conexión del job PostgreSQL. Mutaciones de driver y healthcheck fueron detectadas. Checks OK; commit `dbcf4839`. |
-| `tests/test_desktop_smoke_company_scope_routes.py` | 2 | pending |
+| `tests/test_desktop_smoke_company_scope_routes.py` | 2 | audited |
 | `tests/test_detail_email_modal_once.py` | 1 | pending |
 | `tests/test_dev_info_admin_role.py` | 6 | pending |
 | `tests/test_dev_page_active_role_required.py` | 3 | pending |
@@ -3598,3 +3598,13 @@
 - Cálculos: no aplica; el caso prueba configuración de infraestructura, no importes financieros.
 - Determinismo/validación: subprocess aísla variables de entorno; parser de YAML tolera formato mapping o lista; pytest-xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
 - Commit de test: `dbcf4839` (`test: valida config Postgres del compose`, `Refs: 1851`). Sin cambios productivos ni workflows.
+
+### Revisión individual: `tests/test_desktop_smoke_company_scope_routes.py`
+
+- Módulo: Desktop; acceso a listados de Inventario/Caja tras guardas de alcance y resolución del catálogo local de usuarios.
+- Dependencias/componentes: aplicación Flask con SQLite en memoria aislada, usuario administrador y módulos Inventario/Caja habilitados; cliente autenticado; rutas públicas de listado y `/api/search-select`.
+- Resultado previo: 2 passed en 8.58 s. Resultado posterior del archivo junto a `test_search_select_user_company_scope.py`: 10 passed en 10.17 s. Cuatro archivos de listados relacionados: 12 passed en 13.29 s.
+- KEEP el smoke que valida la disponibilidad (HTTP 200) de los cuatro listados Desktop afectados por las guardas de módulo/compañía. Aquí el status es el contrato de acceso/ruta, no una afirmación de que los datos del listado sean correctos. REFACTOR el selector para exigir exactamente el único usuario sembrado: detecta tanto ausencia del usuario local como filtrado indebido o filtración de otro usuario.
+- Cálculos: no aplica. Mutación: no realizada en este archivo; la protección específica es que Desktop resuelve catálogo sin grants Cloud, mientras el contrato de aislamiento Cloud se valida en `test_search_select_user_company_scope.py`.
+- Determinismo/validación: DB SQLite en memoria y sufijos UUID por escenario, teardown de sesión/engine; las ejecuciones relacionadas usaron pytest-xdist con cuatro workers. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambios productivos.
+- Commit de test: `925242c1` (`test: limita directorio local en Desktop`).
