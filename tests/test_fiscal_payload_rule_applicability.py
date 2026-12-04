@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+# pylint: disable=redefined-outer-name
 
 """#1635: el payload fiscal solo puede usar reglas aplicables y completas."""
 
@@ -11,16 +12,18 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.pool import StaticPool
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Currency, Entity, TaxRule, database
+from cacao_accounting.database import Currency, DocumentTaxLine, DocumentTaxSummary, Entity, TaxRule, database
 from cacao_accounting.fiscal_persistence_service import calculate_document_total_with_taxes, persist_document_fiscal_snapshot
 
 
 @pytest.fixture
 def tax_rule_scene():
+    """Aplicación SQLite aislada con la compañía y monedas de prueba."""
     application = create_app(
         {
             **configuracion,
@@ -101,7 +104,7 @@ def _payload(rule_id: str) -> list[dict[str, str]]:
     ],
 )
 def test_rechaza_regla_no_aplicable_al_documento(tax_rule_scene, overrides):
-    """Tipo, evento, moneda o vigencia incompatible no alteran el total."""
+    """Tipo, evento, moneda, vigencia o país incompatibles se rechazan."""
     with tax_rule_scene.app_context():
         regla = _regla(**overrides)
         with pytest.raises(ValueError, match="no corresponde a este documento"):
@@ -125,6 +128,17 @@ def test_snapshot_rechaza_regla_de_otro_pais(tax_rule_scene):
                 tax_summary=None,
                 document=documento,
             )
+
+        summary = database.session.execute(select(DocumentTaxSummary).filter_by(document_id=documento.id)).scalar_one_or_none()
+        lines = (
+            database.session.execute(
+                select(DocumentTaxLine).join(DocumentTaxSummary).filter(DocumentTaxSummary.document_id == documento.id)
+            )
+            .scalars()
+            .all()
+        )
+        assert summary is None
+        assert lines == []
 
 
 def test_rechaza_payload_que_omite_reglas_aplicables(tax_rule_scene):
