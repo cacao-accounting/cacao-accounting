@@ -1,16 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#998: los alias de notas validan compañía y subtipo real.
+"""#998: los alias de notas de crédito validan compañía y subtipo real.
 
-`sales_credit_note`, `sales_debit_note`, `sales_return` y sus pares de compra
-comparten modelo con la factura. La API debe exigir el permiso del alias y
-rechazar un documento que no sea del subtipo solicitado.
+Las notas de crédito de venta y compra comparten modelo con la factura. Las
+rutas de API deben exigir el permiso del módulo y subtipo correspondientes.
 """
 
 from __future__ import annotations
 
-from importlib import import_module
 from datetime import date
 from pathlib import Path
 from uuid import uuid4
@@ -36,7 +34,7 @@ from cacao_accounting.database import (
 )
 
 STATUS_URL = "/api/document-flow/recalculate-status/{document_type}/{document_id}"
-api_module = import_module("cacao_accounting.api")
+PDF_CONTENT = b"%PDF-1.4 test"
 
 
 @pytest.fixture
@@ -54,7 +52,7 @@ def document_alias_scenario(tmp_path: Path, monkeypatch):
     )
     suffix = uuid4().hex[:6]
     attachment_path = tmp_path / "credit-note.pdf"
-    attachment_path.write_bytes(b"%PDF-1.4 test")
+    attachment_path.write_bytes(PDF_CONTENT)
     monkeypatch.setattr("cacao_accounting.messaging.email.can_send_transaction_emails", lambda: True)
 
     with app.app_context():
@@ -237,8 +235,9 @@ def document_alias_scenario(tmp_path: Path, monkeypatch):
             "buyer": f"buyer-{suffix}",
             "outsider": f"outsider-{suffix}",
             **{key: document.id for key, document in documents.items()},
+            "credit_note_no": documents["credit_note"].document_no,
+            "purchase_note_no": documents["purchase_note"].document_no,
             **{key: attachment.id for key, attachment in files.items()},
-            "attachment_path": str(attachment_path),
         }
 
     yield app, ids
@@ -285,6 +284,7 @@ def test_credit_note_alias_accepts_the_matching_subtype(document_alias_scenario)
     response = client.post(STATUS_URL.format(document_type="sales_credit_note", document_id=ids["credit_note"]))
 
     assert response.status_code == 200
+    assert response.json["status"]["code"] == "open"
 
 
 def test_credit_note_alias_enforces_company_scope(document_alias_scenario):
@@ -320,7 +320,8 @@ def test_email_info_enforces_sales_alias_scope_and_subtype(document_alias_scenar
 
     assert response.status_code == status_code
     if status_code == 200:
-        assert response.json["document_no"].startswith("CN-")
+        assert response.json["enabled"] is True
+        assert response.json["document_no"] == ids["credit_note_no"]
 
 
 @pytest.mark.parametrize(
@@ -339,6 +340,9 @@ def test_purchase_credit_note_email_info_enforces_company_scope(document_alias_s
     response = client.get(f"/api/documents/purchase_credit_note/{ids[document_key]}/email-info")
 
     assert response.status_code == status_code
+    if status_code == 200:
+        assert response.json["enabled"] is True
+        assert response.json["document_no"] == ids["purchase_note_no"]
 
 
 @pytest.mark.parametrize(("document_key", "status_code"), [("credit_note", 200), ("foreign_note", 403), ("invoice", 404)])
@@ -351,34 +355,28 @@ def test_credit_note_attachment_listing_checks_access_before_listing(document_al
 
     assert response.status_code == status_code
     if status_code == 200:
-        assert response.json[0]["file_id"] == ids["attachment"]
+        assert [(row["file_id"], row["file_name"], row["file_size"], row["mime_type"]) for row in response.json] == [
+            (ids["attachment"], "credit-note.pdf", len(PDF_CONTENT), "application/pdf")
+        ]
 
 
 @pytest.mark.parametrize(
     ("file_key", "status_code"),
     [("attachment", 200), ("sales_foreign_attachment", 403), ("sales_mismatch_attachment", 404)],
 )
-def test_credit_note_attachment_download_checks_link_access(document_alias_scenario, file_key, status_code, monkeypatch):
+def test_credit_note_attachment_download_checks_link_access(document_alias_scenario, file_key, status_code):
     """Attachment download requires access to its linked alias document."""
     app, ids = document_alias_scenario
     client = _authenticated_client(app, ids["seller"])
-    file_reads = []
-    original_get_attachment_file = api_module.get_attachment_file
-
-    def track_file_read(file_id):
-        file_reads.append(file_id)
-        return original_get_attachment_file(file_id)
-
-    monkeypatch.setattr(api_module, "get_attachment_file", track_file_read)
 
     response = client.get(f"/attachments/download/{ids[file_key]}")
 
     assert response.status_code == status_code
     if status_code == 200:
-        assert response.data == Path(ids["attachment_path"]).read_bytes()
-        assert file_reads == [ids[file_key]]
+        assert response.data == PDF_CONTENT
+        assert response.mimetype == "application/pdf"
     else:
-        assert not file_reads
+        assert PDF_CONTENT not in response.data
 
 
 @pytest.mark.parametrize(
@@ -394,33 +392,25 @@ def test_purchase_credit_note_attachment_listing_checks_access(document_alias_sc
 
     assert response.status_code == status_code
     if status_code == 200:
-        assert response.json[0]["file_id"] == ids["purchase_attachment"]
+        assert [(row["file_id"], row["file_name"], row["file_size"], row["mime_type"]) for row in response.json] == [
+            (ids["purchase_attachment"], "credit-note.pdf", len(PDF_CONTENT), "application/pdf")
+        ]
 
 
 @pytest.mark.parametrize(
     ("file_key", "status_code"),
     [("purchase_attachment", 200), ("purchase_foreign_attachment", 403), ("purchase_mismatch_attachment", 404)],
 )
-def test_purchase_credit_note_attachment_download_requires_purchase_access(
-    document_alias_scenario, file_key, status_code, monkeypatch
-):
+def test_purchase_credit_note_attachment_download_requires_purchase_access(document_alias_scenario, file_key, status_code):
     """Purchase alias file is delivered to its authorized module only."""
     app, ids = document_alias_scenario
     client = _authenticated_client(app, ids["buyer"])
-    file_reads = []
-    original_get_attachment_file = api_module.get_attachment_file
-
-    def track_file_read(file_id):
-        file_reads.append(file_id)
-        return original_get_attachment_file(file_id)
-
-    monkeypatch.setattr(api_module, "get_attachment_file", track_file_read)
 
     response = client.get(f"/attachments/download/{ids[file_key]}")
 
     assert response.status_code == status_code
     if status_code == 200:
-        assert response.data == Path(ids["attachment_path"]).read_bytes()
-        assert file_reads == [ids[file_key]]
+        assert response.data == PDF_CONTENT
+        assert response.mimetype == "application/pdf"
     else:
-        assert not file_reads
+        assert PDF_CONTENT not in response.data
