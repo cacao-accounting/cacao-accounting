@@ -16,6 +16,7 @@
 - Tras el hallazgo fiscal #2018: `pytest -n auto` — 5.658 passed, 61 skipped, 5.719 casos, 20:22; CI GitHub final de esa corrección aún no se consultó.
 - Tras el hallazgo de acceso de libros Cloud: `.venv/bin/python -m pytest -n auto` — 5.627 passed, 61 skipped, 213 warnings, 18:36; 4 workers. El conteo menor refleja eliminaciones/consolidaciones de pruebas en la auditoría ya realizada; no se midió coverage.
 - Tras la auditoría del grupo de revaluación (HEAD `53381ce5`, fix de caché incorporado): `.venv/bin/python -m pytest -n auto` — 5.566 passed, 61 skipped, 207 warnings, 22:01; 5.627 casos, 4 workers, exit 0. Sin fallos. CI remoto para este HEAD y una corrida final con worker-count alternativo siguen pendientes.
+- Repetición completa durante esta etapa (HEAD `b2c6fdc2`, tras incorporar localmente `0080d714` y las auditorías de importaciones/Incoterms): `.venv/bin/python -m pytest -n auto -q` — 5.554 passed, 61 skipped, 208 warnings en 24:05; 5.615 casos, código de salida 0. La advertencia de `PytestUnraisableExceptionWarning`/`KeyboardInterrupt` mencionada en la corrida previa no se reprodujo. CI de GitHub para este HEAD sigue sin verificarse; no se hizo push.
 - La corrida final con workers alternativos y el CI remoto quedan pendientes al completar el inventario.
 
 ## Archivos auditados
