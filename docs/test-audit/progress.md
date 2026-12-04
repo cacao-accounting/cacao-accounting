@@ -645,7 +645,7 @@
 | `tests/test_delivery_note_inventory_authorization.py` | 6 | audited |
 | `tests/test_delivery_note_period_picker_scope.py` | 3 | audited |
 | `tests/test_delivery_note_return_source_1802.py` | O2C/I2F/R2R: origen de devoluciones, inventario y GL (#1802) | 4 | 0 | 3 | 0 | 1 | 0 | 0 | 3 | audited | Baseline 4 passed/13.69 s; final 3 passed/11.66 s; `test_delivery_note_source_access.py` 2 passed/8.50 s. Eliminada llamada redundante a helpers privados; HTTP valida la capacidad contra la entrega origen. Aserta por cada uno de dos libros cuenta e importe exactos en debe/haber, y ausencia de SLE/SVL/GL/book entries al rechazar. Mutación de cuentas invertidas detectada; Black/Ruff/Flake8/mypy/pydocstyle pasan; producto restaurado. Commit `c9b5391a` (#1802). |
-| `tests/test_delivery_note_source_access.py` | 2 | pending |
+| `tests/test_delivery_note_source_access.py` (eliminado) | O2C/I2F: ACL de origen en alta de remisión | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | audited | Baseline 2 passed/8.50 s. Ambas pruebas llamaban helper privado: negativa de usuario sin permisos (cubierta también por guardas HTTP), y positiva `order is not None` (reemplazada por GET real de Inventario que exige 200 y oculta datos). La ruta HTTP de origen ajeno falló bajo mutación del guard (200 en vez de 403); recuperada y el producto quedó limpio. Relacionadas: 2 passed/9.82 s + GET autorizado 1 passed/9.62 s. Commit `0cb1c14b` (#2104). |
 | `tests/test_demo_default_cost_center.py` | 9 | pending |
 | `tests/test_demo_exchange_rates_consistency.py` | 2 | pending |
 | `tests/test_deploy_postgres_driver.py` | 3 | pending |
@@ -3553,3 +3553,14 @@
 - Mutation testing: invertir cuentas de debe/haber en el posteo hizo fallar el flujo positivo en la aserción de débito de COGS; una versión inicial de la assertion que solo comprobaba el conjunto de cuentas no detectó esa mutación y fue reforzada para validar importes por cuenta, ambos lados en cero y exactamente dos libros. Mutación revertida inmediatamente; diff de código productivo vacío.
 - Aislamiento/validación: pytest-xdist con cuatro workers pasó; Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. No se alteraron fixtures ni configuración compartida.
 - Commit de pruebas: `c9b5391a` (`test: fortalece contrato de devoluciones`, `Refs: 1802`). Sin cambios al producto.
+
+### Revisión individual: `tests/test_delivery_note_source_access.py` (eliminado)
+
+- Módulo: O2C/I2F; autorización del origen al preparar el formulario de remisión (#2104).
+- Dependencias/componentes: fixture general `app`/`entorno_contable`, SalesOrder persistida, usuario de referencia, `login_user` y llamada directa a `_load_delivery_note_sources`.
+- Resultado previo: 2 passed en 8.50 s. Archivo final: eliminado; resultado final 0 pruebas.
+- REMOVE las dos pruebas individuales: el negativo invocaba el helper privado con `no_access` (un usuario sin ningún permiso) y el positivo solo afirmaba que la consulta devolvía un objeto y `None`. El contrato observable queda mejor cubierto por `test_document_flow_read_access.py::test_sales_forms_reject_foreign_source_before_rendering` (403 y valor privado ausente) y `test_inventory_delivery_permissions.py::test_inventory_user_opens_delivery_form_without_pricing` (GET autorizado 200, precio/cliente omitidos). El primero protege el aislamiento de compañía; el segundo protege el contrato vigente de Inventario sin permiso de lectura de Ventas, en línea con #1332/#2052. No se cambió la lógica del producto.
+- Mutation testing: omitir temporalmente `exige_acceso_compania("inventory", source_company, "crear")` hizo fallar el caso HTTP de remisión de origen ajeno: 200 en lugar de 403. La mutación se restauró inmediatamente; `git diff` de producto vacío. Así se verificó la capacidad de detección en el contrato público sobreviviente.
+- Cálculos: no aplica. No hay importes, cantidades ni resultados contables verificados por este archivo.
+- Validación relacionada posterior: los dos casos de rechazo HTTP pasaron (2 passed en 9.82 s); GET autorizado de Inventario pasó (1 passed en 9.62 s); pytest-xdist con cuatro workers. Se eliminó el archivo, por lo que no hay imports ni lint de test pendientes.
+- Justificación: las pruebas retiradas se acoplaban al helper privado y no probaban por HTTP los metadatos expuestos; además, su nombre afirmaba una ACL de Ventas, mientras el flujo vigente permite el acceso logístico a usuarios Inventory-only y oculta datos comerciales. Commit `0cb1c14b` (`Refs: 2104`). Sin cambios al producto.
