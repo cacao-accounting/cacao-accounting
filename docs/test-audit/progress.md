@@ -780,7 +780,7 @@
 | `tests/test_import_header_consistency_mixed_rows.py` | 2 | audited |
 | `tests/test_import_item_eligibility.py` | 17 | audited |
 | `tests/test_import_journal_error_i18n.py` | 6 | audited |
-| `tests/test_import_journal_invalid_accounts.py` | 3 | pending |
+| `tests/test_import_journal_invalid_accounts.py` | 3 | audited |
 | `tests/test_import_journal_line_currency_headers.py` | 5 | pending |
 | `tests/test_import_journal_line_rates_balance.py` | 5 | pending |
 | `tests/test_import_journal_multibook_publication.py` | 4 | pending |
@@ -5091,6 +5091,16 @@
 - Aislamiento: cada caso usa app/base SQLite aislada, archivo en `tmp_path`, referencia UUID y contexto de locale restaurado por `force_locale`; compatible con xdist.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambio productivo ni mutation testing particular.
 - Conteo: REFACTOR 6; 6→6. Sin altas, eliminaciones o consolidaciones. Commit: `87a28a3a`.
+
+### Revisión individual: `tests/test_import_journal_invalid_accounts.py`
+
+- Módulo: importación de comprobantes; rechazo por cuenta fuera del catálogo y creación válida de borrador (#1672).
+- Línea base: 3 passed en 10.65 s. Final: 3 passed en 9.18 s con `pytest -n auto`.
+- REFACTOR (3): la validación de cuenta ahora exige el mensaje completo para la cuenta inexistente `9999`; la revalidación previa a ejecutar exige el mismo error, estado 2, cero filas exitosas y ausencia de documentos. El control positivo verifica estado `draft` y las dos líneas concretas, ordenadas por ordinal.
+- Integridad contable independiente: el CSV válido define débito 100 en 1101 (Caja General, activo) y crédito 100 en 4101 (Ventas, ingreso). Las líneas persistidas deben ser `(1101, +100)` y `(4101, -100)`; débito y crédito suman 100 cada uno. No se afirma publicación en GL porque la importación crea un borrador, aún no posteado.
+- La prueba rechazada también confirma que no se generan cabecera, detalles ni movimientos GL en la base aislada. El caso de revalidación modifica el archivo después de validar y confirma que la ejecución no usa datos obsoletos.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin modificación productiva ni mutation testing específico.
+- Conteo: REFACTOR 3; 3→3. Sin altas, eliminaciones o consolidaciones. Commit asociado pendiente.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 

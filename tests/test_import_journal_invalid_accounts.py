@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import csv
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -54,6 +55,15 @@ def _crear_lote(app, tmp_path: Path) -> tuple[str, Path, str]:
         return lote.id, ruta, referencia
 
 
+def _escribir_csv_con_cuenta_inexistente(ruta: Path, referencia: str) -> None:
+    """Reemplaza el archivo por una partida balanceada con una cuenta inexistente."""
+    with ruta.open("w", encoding="utf-8", newline="") as archivo:
+        escritor = csv.writer(archivo)
+        escritor.writerow(ENCABEZADOS)
+        escritor.writerow([referencia, "2026-05-15", "9999", "100", "0", "NIO", "1"])
+        escritor.writerow([referencia, "2026-05-15", "4101", "0", "100", "NIO", "1"])
+
+
 def _sin_documentos(referencia: str) -> bool:
     """Indica si no quedaron cabecera, detalle ni GL para la referencia."""
     cabeceras = (
@@ -72,18 +82,18 @@ def test_importacion_invalida_deja_lote_en_estado_2_sin_documentos(entorno_conta
     """Una cuenta inexistente bloquea el lote antes de crear cualquier documento."""
     app = entorno_contable_aislado.app
     lote_id, ruta, referencia = _crear_lote(app, tmp_path)
-    with ruta.open("w", encoding="utf-8", newline="") as archivo:
-        escritor = csv.writer(archivo)
-        escritor.writerow(ENCABEZADOS)
-        escritor.writerow([referencia, "2026-05-15", "9999", "100", "0", "NIO", "1"])
-        escritor.writerow([referencia, "2026-05-15", "8888", "0", "100", "NIO", "1"])
+    _escribir_csv_con_cuenta_inexistente(ruta, referencia)
 
     with app.app_context():
         assert ImportService().validate(lote_id) is True
         lote = database.session.get(ImportBatch, lote_id)
         assert lote.import_status == 2
         errores = ImportBatchError.query.filter_by(batch_id=lote_id).all()
-        assert any(error.error_type == "BUSINESS_RULE" and "no existe" in error.message for error in errores)
+        assert [error.message for error in errores if error.error_type == "BUSINESS_RULE"] == [
+            "La cuenta 9999 no existe en la compania cacao."
+        ]
+        assert lote.started_at is None
+        assert lote.success_rows == 0
         assert ImportService().execute(lote_id) is False
         assert _sin_documentos(referencia)
 
@@ -97,17 +107,16 @@ def test_importacion_revalida_el_archivo_antes_de_ejecutar(entorno_contable_aisl
         assert servicio.validate(lote_id) is True
         assert database.session.get(ImportBatch, lote_id).import_status == 3
 
-        with ruta.open("w", encoding="utf-8", newline="") as archivo:
-            escritor = csv.writer(archivo)
-            escritor.writerow(ENCABEZADOS)
-            escritor.writerow([referencia, "2026-05-15", "9999", "100", "0", "NIO", "1"])
-            escritor.writerow([referencia, "2026-05-15", "8888", "0", "100", "NIO", "1"])
+        _escribir_csv_con_cuenta_inexistente(ruta, referencia)
 
         assert servicio.execute(lote_id) is True
         database.session.remove()
         lote = database.session.get(ImportBatch, lote_id)
         assert lote.import_status == 2
-        assert ImportBatchError.query.filter_by(batch_id=lote_id, error_type="BUSINESS_RULE").count() >= 1
+        errores = ImportBatchError.query.filter_by(batch_id=lote_id, error_type="BUSINESS_RULE").all()
+        assert [error.message for error in errores] == ["La cuenta 9999 no existe en la compania cacao."]
+        assert lote.started_at is None
+        assert lote.success_rows == 0
         assert _sin_documentos(referencia)
 
 
@@ -127,9 +136,15 @@ def test_importacion_valida_crea_borrador_y_asientos(entorno_contable_aislado, t
         ).scalar_one()
         detalles = (
             database.session.execute(
-                database.select(ComprobanteContableDetalle).where(ComprobanteContableDetalle.transaction_id == cabecera.id)
+                database.select(ComprobanteContableDetalle)
+                .where(ComprobanteContableDetalle.transaction_id == cabecera.id)
+                .order_by(ComprobanteContableDetalle.order)
             )
             .scalars()
             .all()
         )
-        assert len(detalles) == 2
+        assert cabecera.status == "draft"
+        assert [(detalle.account, Decimal(str(detalle.value))) for detalle in detalles] == [
+            ("1101", Decimal("100")),
+            ("4101", Decimal("-100")),
+        ]
