@@ -794,7 +794,7 @@
 | `tests/test_import_recovery_missing_started_at.py` | 2 | audited |
 | `tests/test_import_recovery_utc_cutoff.py` | 1 | audited |
 | `tests/test_import_required_whitespace.py` | 3 | audited |
-| `tests/test_import_serial_validation.py` | 9 | pending |
+| `tests/test_import_serial_validation.py` | 9 | audited |
 | `tests/test_import_smart_select_invalidation.py` | 3 | pending |
 | `tests/test_import_source_line_relations.py` | 16 | pending |
 | `tests/test_import_supplier_validation.py` | 6 | pending |
@@ -5278,3 +5278,17 @@
 - Paralelismo: adaptadores nuevos en cada llamada y solo datos inmutables; no existe estado compartido.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios productivos ni mutation testing manual; mutar el trim o eliminar un required field invalida la lista exacta.
 - Conteo: KEEP 1, REFACTOR 2; 3 casos iniciales→3 casos parametrizados/finales (dos funciones negativas consolidadas en una familia; sin pérdida de escenario). Commit: `70685b36`.
+
+### Revisión individual: `tests/test_import_serial_validation.py`
+
+- Módulo: importaciones de documentos de inventario; reglas de seriales para DeliveryNote y PurchaseReceipt, validación de borradores y conversión de UOM.
+- Dependencias: fixture SQLite aislada `entorno_contable_aislado`; datos `Item`, `Party`, `CompanyParty`, `SerialNumber`, `UOM` y `ItemUOMConversion` creados por cada caso.
+- Línea base: 9 passed en 12.06 s. Final del archivo: 9 passed en 12.43 s mediante `pytest -n auto`; junto con `tests/test_import_template_serial_column.py`: 14 passed en 15.11 s.
+- REFACTOR (9): todas las pruebas ahora usan la base aislada; errores de dominio se verifican con mensajes completos y el caso válido requiere ausencia de errores. `_fila` obtiene el ID real del tercero; antes usaba códigos como `CLI001`/`PRV001`, lo que agregaba errores de tercero que las comprobaciones por fragmentos ocultaban. El caso de duplicidad prepara un serial existente/disponible para aislar la duplicidad de la regla de disponibilidad. Se eliminó la aserción de configuración privada `serial_allow_transfer`; los dos casos de recepción verifican el rechazo observable.
+- KEEP: se conservan los nueve escenarios de cantidad serializada, serie requerida, serie de otro artículo, borrador con cantidad inválida, serial entregado, duplicado intra-documento, recepción de serial entregado, recepción de serial existente y conversión de UOM.
+- Cálculos: en el caso de UOM, 2 CAJA × 0.5 UND/CAJA = 1 UND base; una unidad serializada debe ser válida. Sin importes monetarios.
+- Paralelismo: cada caso usa base temporal aislada; identificadores de serial/artículo/documento tienen sufijo UUID. La corrida con xdist y la prueba de plantilla relacionada pasan.
+- Hallazgo de calidad: las assertions permisivas permitían que casos de entrega pasaran con un tercero inválido. Se corrigieron los datos de prueba y se exige el único error esperado. No se modificó código productivo.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
+- Conteo: KEEP 9, REFACTOR 9, MERGE/REMOVE/REPLACE/ADD 0; 9→9.
+- Commit: `beb8efb4` (`test: precisa validación de series importadas`).
