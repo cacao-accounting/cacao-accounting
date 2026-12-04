@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.contabilidad.services import _account_descendant_codes
+from cacao_accounting.contabilidad import routes as contabilidad_routes
 from cacao_accounting.database import Accounts, database
 
 MENSAJE_GUARDIA = "No se puede quitar la condición de grupo porque la cuenta tiene cuentas hijas."
@@ -28,6 +28,7 @@ def catalogo_qa(app):
     escenario = {
         "grupo": f"AG{sufijo}",
         "hija": f"AC{sufijo}",
+        "hija_nueva": f"AN{sufijo}",
         "grupo_libre": f"AL{sufijo}",
     }
     with app.app_context():
@@ -71,7 +72,12 @@ def catalogo_qa(app):
     yield escenario
 
     with app.app_context():
-        for codigo in (escenario["hija"], escenario["grupo"], escenario["grupo_libre"]):
+        for codigo in (
+            escenario["hija_nueva"],
+            escenario["hija"],
+            escenario["grupo"],
+            escenario["grupo_libre"],
+        ):
             cuenta = database.session.execute(
                 database.select(Accounts).filter_by(entity="cacao", code=codigo)
             ).scalar_one_or_none()
@@ -90,15 +96,10 @@ def _datos_edicion_sin_grupo(codigo: str, nombre: str) -> dict[str, str]:
     }
 
 
-def test_descendientes_sustentan_la_guardia(app, catalogo_qa):
-    """La cuenta hija aparece como descendiente del grupo y el grupo libre no tiene hijas."""
-    with app.app_context():
-        assert catalogo_qa["hija"] in _account_descendant_codes("cacao", catalogo_qa["grupo"])
-        assert _account_descendant_codes("cacao", catalogo_qa["grupo_libre"]) == set()
-
-
-def test_no_se_desmarca_grupo_con_cuentas_hijas(app, authenticated_client, catalogo_qa):
-    """El POST de desmarcado regresa al formulario con el flash de guardia y no confirma cambios."""
+def test_no_se_desmarca_grupo_con_cuentas_hijas(app, authenticated_client, catalogo_qa, monkeypatch):
+    """La ruta rechaza la democión con el error de dominio y no confirma cambios."""
+    mensajes: list[str] = []
+    monkeypatch.setattr(contabilidad_routes, "flash_error", lambda error: mensajes.append(str(error)))
     with app.app_context():
         grupo_id = database.session.execute(
             database.select(Accounts.id).filter_by(entity="cacao", code=catalogo_qa["grupo"])
@@ -109,9 +110,8 @@ def test_no_se_desmarca_grupo_con_cuentas_hijas(app, authenticated_client, catal
     )
 
     assert response.status_code == 200
-    html = response.get_data(as_text=True)
     assert b"Internal Server Error" not in response.data
-    assert "grupo" in html.lower() and ("hija" in html.lower() or "hijo" in html.lower() or "cuentas" in html.lower())
+    assert mensajes == [MENSAJE_GUARDIA]
     with app.app_context():
         grupo = database.session.execute(
             database.select(Accounts).filter_by(entity="cacao", code=catalogo_qa["grupo"])
@@ -142,25 +142,17 @@ def test_grupo_sin_hijas_puede_desmarcarse(app, authenticated_client, catalogo_q
         assert cuenta.name == "Grupo QA sin hijos actualizado"
 
 
-def test_alta_y_edicion_toman_el_lock_de_jerarquia(app, authenticated_client, catalogo_qa, monkeypatch):
-    """Crear una hija y demover el padre comparten el mismo lock por entidad."""
-    import cacao_accounting.default_scope as default_scope
-
-    llamadas: list[tuple[str, ...]] = []
-    original = default_scope.lock_default_scope
-
-    def tracking(category: str, *parts: str | None) -> None:
-        llamadas.append((category, *parts))
-        original(category, *parts)
-
-    monkeypatch.setattr(default_scope, "lock_default_scope", tracking)
-    suffix = uuid4().hex[:6].upper()
+def test_no_se_desmarca_grupo_despues_de_crear_una_hija(app, authenticated_client, catalogo_qa, monkeypatch):
+    """La hija recién creada también impide desmarcar al padre por las rutas públicas."""
+    mensajes: list[str] = []
+    monkeypatch.setattr(contabilidad_routes, "flash_error", lambda error: mensajes.append(str(error)))
     client = authenticated_client()
+    child_code = catalogo_qa["hija_nueva"]
 
     alta = client.post(
         "/accounting/account/new",
         data={
-            "code": f"AH{suffix}",
+            "code": child_code,
             "name": "Hija nueva",
             "entidad": "cacao",
             "padre": catalogo_qa["grupo"],
@@ -179,5 +171,12 @@ def test_alta_y_edicion_toman_el_lock_de_jerarquia(app, authenticated_client, ca
         data=_datos_edicion_sin_grupo(catalogo_qa["grupo"], "Grupo QA con hija"),
     )
     assert edicion.status_code == 200
+    assert mensajes == [MENSAJE_GUARDIA]
 
-    assert llamadas.count(("account_hierarchy", "cacao")) >= 2
+    with app.app_context():
+        grupo = database.session.execute(
+            database.select(Accounts).filter_by(entity="cacao", code=catalogo_qa["grupo"])
+        ).scalar_one()
+        hija = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code=child_code)).scalar_one()
+        assert grupo.group is True
+        assert hija.parent == catalogo_qa["grupo"]

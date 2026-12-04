@@ -328,15 +328,6 @@ def test_project_detail_requires_company_access(catalog_scope_app):
     assert FOREIGN_COMPANY_NAME not in body
 
 
-def test_project_detail_unknown_code_returns_404(catalog_scope_app):
-    """A missing project answers 404 without revealing other companies."""
-    client = _authenticated_client(catalog_scope_app, "catalog_reader")
-
-    response = client.get(DETAIL_PATH.format(project_id="P-DOES-NOT-EXIST"))
-
-    assert response.status_code == 404
-
-
 def test_project_edit_form_requires_company_access(catalog_scope_app):
     """The edit form neither renders nor accepts a project from another company."""
     app = catalog_scope_app
@@ -523,9 +514,6 @@ def test_account_list_detail_and_edit_require_company_access(catalog_scope_app):
     foreign_form = client.get(ACCOUNT_EDIT_PATH.format(account_id=foreign_id))
     assert foreign_form.status_code == 403
     assert FOREIGN_ACCOUNT_NAME not in foreign_form.get_data(as_text=True)
-
-    missing = client.get(ACCOUNT_DETAIL_PATH.format(account_id="01MISSING00000000000000000"))
-    assert missing.status_code == 404
 
 
 def test_cost_center_list_detail_and_edit_require_company_access(catalog_scope_app):

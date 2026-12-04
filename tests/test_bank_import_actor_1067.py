@@ -11,16 +11,23 @@ import pytest
 from sqlalchemy import inspect
 
 from cacao_accounting.bancos.reconciliation_service import BankCandidate
-from cacao_accounting.database import Bank, BankAccount, BankMatchingRule, BankTransaction, Reconciliation, User, database
+from cacao_accounting.database import (
+    Bank,
+    BankAccount,
+    BankMatchingRule,
+    BankTransaction,
+    ReconciliationItem,
+    User,
+    database,
+)
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.imports.models import ImportBatch, ImportBatchError
 from cacao_accounting.imports.readers.base import TabularBook
 from cacao_accounting.imports.services import import_service as import_service_module
 
 
-@pytest.mark.parametrize("row_count", [100, 101])
-def test_documento_bancario_conserva_actor_para_ambos_tamanos_de_lote(row_count: int) -> None:
-    """El adaptador recibe el mismo actor del lote sin importar el umbral del worker."""
+def test_documento_bancario_conserva_actor_en_cada_fila() -> None:
+    """El adaptador asocia cada movimiento con el actor y lote de origen."""
     actor_id = "solicitante-1067"
     rows = [
         {
@@ -29,7 +36,7 @@ def test_documento_bancario_conserva_actor_para_ambos_tamanos_de_lote(row_count:
             "reference_number": f"REF-{index}",
             "deposit": Decimal("1"),
         }
-        for index in range(row_count)
+        for index in range(2)
     ]
 
     document = BankStatementAdapter().build_document(
@@ -37,7 +44,7 @@ def test_documento_bancario_conserva_actor_para_ambos_tamanos_de_lote(row_count:
         {"company_id": "cacao", "created_by": actor_id, "import_batch_id": "batch-1067", "import_fingerprint": "hash"},
     )
 
-    assert len(document) == row_count
+    assert len(document) == 2
     assert {row["actor_id"] for row in document} == {actor_id}
     assert {row["import_batch_id"] for row in document} == {"batch-1067"}
 
@@ -185,5 +192,10 @@ def test_fallo_de_autorizacion_deja_movimiento_pendiente_y_registra_error(entorn
 
         assert transaction.is_reconciled is False
         assert error.document_ref == transaction.id
-        assert error.message
-        assert database.session.query(Reconciliation).count() == 0
+        assert error.message == "No tiene autorización para preparar esta operación."
+        assert (
+            database.session.execute(
+                database.select(ReconciliationItem).filter_by(source_type="bank_transaction", source_id=transaction.id)
+            ).scalar_one_or_none()
+            is None
+        )

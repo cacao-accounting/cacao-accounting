@@ -11,27 +11,56 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.exc import OperationalError
 
 from cacao_accounting.bancos import cash_forecast_service
-from cacao_accounting.database import CompanyParty, Party, PaymentTerms, database
+from cacao_accounting.database import ARAPLedgerEntry, CompanyParty, Party, PaymentTerms, SalesInvoice, database
 
 
-def test_saldo_legacy_no_sustituye_al_subledger_canonico(monkeypatch) -> None:
-    """El pronóstico usa el valor canónico aunque el objeto exponga caches distintos."""
-    invoice = SimpleNamespace(
-        outstanding_amount=Decimal("900"),
-        base_outstanding_amount=Decimal("900"),
-        transaction_currency="NIO",
-    )
-    monkeypatch.setattr(cash_forecast_service, "compute_outstanding_amount", lambda _invoice: Decimal("25"))
+def test_saldo_legacy_no_sustituye_al_subledger_canonico(entorno_contable_aislado) -> None:
+    """Un cache 900 no sustituye al saldo de apertura AR de 25."""
+    with entorno_contable_aislado.app.app_context():
+        customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        invoice = SalesInvoice(
+            company="cacao",
+            customer_id=customer.id,
+            document_type="sales_invoice",
+            document_no=f"FORECAST-{uuid4().hex[:8]}",
+            posting_date=date(2026, 7, 1),
+            docstatus=1,
+            grand_total=Decimal("100"),
+            outstanding_amount=Decimal("900"),
+            base_outstanding_amount=Decimal("900"),
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add(invoice)
+        database.session.flush()
+        database.session.add(
+            ARAPLedgerEntry(
+                company="cacao",
+                ledger_type="AR",
+                party_type="customer",
+                party_id=customer.id,
+                document_type="sales_invoice",
+                document_id=invoice.id,
+                document_no=invoice.document_no,
+                posting_date=date(2026, 7, 1),
+                event_type="opening",
+                currency="NIO",
+                document_amount=Decimal("25"),
+            )
+        )
+        database.session.commit()
 
-    assert cash_forecast_service._invoice_forecast_amount(invoice, "NIO", date(2026, 11, 20)) == (
-        Decimal("25"),
-        Decimal("25"),
-    )
+        assert cash_forecast_service._invoice_forecast_amount(invoice, "NIO", date(2026, 11, 20)) == (
+            Decimal("25.0000"),
+            Decimal("25.0000"),
+        )
 
 
 def test_falta_de_document_relation_no_se_oculta_con_cache_legacy(monkeypatch) -> None:

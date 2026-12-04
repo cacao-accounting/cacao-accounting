@@ -11,18 +11,23 @@ origen del encabezado.
 from datetime import date
 from decimal import Decimal
 
+from flask_login import login_user
 from sqlalchemy import select
 
 from cacao_accounting.bancos.reconciliation_service import (
-    _candidate_payment_amount,
-    _target_payment_amount,
+    BankReconciliationMatch,
+    BankReconciliationRequest,
     find_bank_reconciliation_candidates,
+    reconcile_bank_items,
 )
 from cacao_accounting.database import (
     Bank,
     BankAccount,
     BankTransaction,
     PaymentEntry,
+    Reconciliation,
+    ReconciliationItem,
+    User,
     database,
 )
 
@@ -98,6 +103,23 @@ def _transaction(account_id: str, *, deposit: Decimal | None = None, withdrawal:
     return str(transaction.id)
 
 
+def _reconcile_leg(env, transaction_id: str, payment_id: str, amount: Decimal) -> Reconciliation:
+    """Aplica una asignación real a la pierna indicada de la transferencia."""
+    with env.app.test_request_context("/"):
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        login_user(actor)
+        reconciliation = reconcile_bank_items(
+            BankReconciliationRequest(
+                company="cacao",
+                reconciliation_date=FECHA,
+                matches=[BankReconciliationMatch(transaction_id, "payment_entry", payment_id, amount)],
+            ),
+            actor_id=str(actor.id),
+        )
+        database.session.commit()
+        return reconciliation
+
+
 def test_pata_destino_eur_aparece_como_candidata(entorno_contable_aislado):
     """La transferencia USD→EUR se ofrece por los 91.50 EUR recibidos."""
     app = entorno_contable_aislado.app
@@ -114,31 +136,44 @@ def test_pata_destino_eur_aparece_como_candidata(entorno_contable_aislado):
 
 
 def test_validacion_manual_usa_la_moneda_de_la_cuenta_destino(entorno_contable_aislado):
-    """La asignación manual no rechaza USD≠EUR cuando la pata es EUR."""
+    """La conciliación manual persiste 91.50 EUR para la pata destino."""
     app = entorno_contable_aislado.app
     with app.app_context():
         _bank_id, source_id, target_id = _accounts()
         payment_id = _transfer(source_id, target_id)
         transaction_id = _transaction(target_id, deposit=Decimal("91.50"))
-        transaction = database.session.get(BankTransaction, transaction_id)
-        payment = database.session.get(PaymentEntry, payment_id)
+        reconciliation = _reconcile_leg(entorno_contable_aislado, transaction_id, payment_id, Decimal("91.50"))
 
-        assert _target_payment_amount(payment_id, "EUR", "NIO", target_id) == Decimal("91.50")
-        assert _candidate_payment_amount(payment, transaction, "EUR", "NIO") == Decimal("91.50")
+        assert reconciliation.company == "cacao"
+        assert reconciliation.recon_date == FECHA
+        item = database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaction_id)).scalar_one()
+        assert (item.target_id, item.allocated_amount, item.currency, item.direction) == (
+            payment_id,
+            Decimal("91.5000"),
+            "EUR",
+            "deposit",
+        )
+        assert database.session.get(BankTransaction, transaction_id).is_reconciled is True
 
 
 def test_pata_origen_conserva_su_importe_en_usd(entorno_contable_aislado):
-    """La pierna origen sigue exponiendo los 100 USD pagados."""
+    """La conciliación de origen persiste los 100 USD pagados."""
     app = entorno_contable_aislado.app
     with app.app_context():
         _bank_id, source_id, target_id = _accounts()
         payment_id = _transfer(source_id, target_id)
         transaction_id = _transaction(source_id, withdrawal=Decimal("100"))
-        transaction = database.session.get(BankTransaction, transaction_id)
-        payment = database.session.get(PaymentEntry, payment_id)
-
-        assert _candidate_payment_amount(payment, transaction, "USD", "NIO") == Decimal("100")
         candidates = find_bank_reconciliation_candidates(transaction_id)
         payment_candidates = [item for item in candidates if item.reference_id == payment_id]
         assert len(payment_candidates) == 1
         assert payment_candidates[0].amount == Decimal("100.0000")
+        _reconcile_leg(entorno_contable_aislado, transaction_id, payment_id, Decimal("100"))
+
+        item = database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaction_id)).scalar_one()
+        assert (item.target_id, item.allocated_amount, item.currency, item.direction) == (
+            payment_id,
+            Decimal("100.0000"),
+            "USD",
+            "withdrawal",
+        )
+        assert database.session.get(BankTransaction, transaction_id).is_reconciled is True

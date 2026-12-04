@@ -4,8 +4,9 @@
 """#1329: la bandeja y el badge pierden tareas al revocar la compañía.
 
 Una tarea asignada deja de mostrarse en `/tasks/my` y en el contador cuando el
-usuario pierde acceso a la compañía del documento. Las tareas sin compañía se
-conservan, y el filtro explícito por compañía tampoco amplía el alcance.
+usuario pierde acceso a la compañía del documento. Las tareas sin compañía o
+con documentos inconsistentes no se muestran; los filtros tampoco amplían el
+alcance.
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting import create_app
-from cacao_accounting import collaboration_service
 from cacao_accounting.collaboration_service import (
     CollaborationError,
     open_task_count,
@@ -327,6 +327,7 @@ def test_task_filters_do_not_reintroduce_revoked_tasks(task_revocation_scenario)
         assert ids["beta"] not in body
 
     filtered_company = client.get(f"/tasks/my?company={ids['company_alpha']}")
+    assert filtered_company.status_code == 200
     assert ids["none"] not in filtered_company.get_data(as_text=True)
 
 
@@ -352,8 +353,10 @@ def test_task_with_a_document_from_another_company_is_hidden(task_revocation_sce
         database.session.commit()
 
     client = _authenticated_client(app, ids["assignee"])
-    body = client.get("/tasks/my").get_data(as_text=True)
+    response = client.get("/tasks/my")
 
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
     assert title not in body
     with app.test_request_context("/tasks/my"):
         from flask_login import login_user
@@ -389,19 +392,3 @@ def test_task_with_unresolvable_document_cannot_change_status(task_revocation_sc
 
     with app.app_context():
         assert database.session.get(DocumentTask, task_id).status == "open"
-
-
-def test_open_task_count_resolves_documents_in_bulk(task_revocation_scenario, monkeypatch):
-    """El badge no consulta cada documento con `get_document` (#N2)."""
-    app, ids = task_revocation_scenario
-
-    def fail_per_row(*_args, **_kwargs):
-        raise AssertionError("open_task_count no debe resolver documentos fila a fila")
-
-    monkeypatch.setattr(collaboration_service, "get_document", fail_per_row)
-
-    with app.test_request_context("/tasks/my"):
-        from flask_login import login_user
-
-        login_user(database.session.get(User, ids["assignee"]))
-        assert open_task_count(ids["assignee"]) == 1

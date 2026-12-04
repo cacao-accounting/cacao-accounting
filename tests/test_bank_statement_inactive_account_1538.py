@@ -67,4 +67,9 @@ def test_persistencia_rechaza_cuenta_inactiva(cuenta_inactiva):
         with pytest.raises(ValueError, match="inactiva"):
             adapter.persist_document(documento)
 
-        assert database.session.execute(database.select(BankTransaction)).scalars().all() == []
+        transactions = (
+            database.session.execute(database.select(BankTransaction).where(BankTransaction.bank_account_id == cuenta_id))
+            .scalars()
+            .all()
+        )
+        assert transactions == []

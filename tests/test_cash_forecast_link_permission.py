@@ -12,6 +12,8 @@ atenderlo; con consulta explícita, ambos deben funcionar.
 from __future__ import annotations
 
 import os
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
@@ -27,14 +29,37 @@ from cacao_accounting.database import (
     database,
 )
 
-ENLACE_FLUJO = 'href="/cash_management/cash-forecast/list"'
-ENLACE_COMPARATIVO = 'href="/cash_management/cash-forecast/compare"'
-ENLACE_ENTRADAS = 'href="/cash_management/cash-forecast/manual-entries"'
+RUTAS_PRONOSTICO = {
+    "/cash_management/cash-forecast/list",
+    "/cash_management/cash-forecast/compare",
+    "/cash_management/cash-forecast/manual-entries",
+}
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"},
     reason="El pronóstico de caja no aplica en modo escritorio.",
 )
+
+
+class _LinkPathsParser(HTMLParser):
+    """Collect destination paths of rendered links without relying on markup order."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.paths: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            href = dict(attrs).get("href")
+            if href:
+                self.paths.add(urlsplit(href).path)
+
+
+def _forecast_link_paths(html: str) -> set[str]:
+    """Return forecast route paths linked from the cash landing page."""
+    parser = _LinkPathsParser()
+    parser.feed(html)
+    return parser.paths & RUTAS_PRONOSTICO
 
 
 def _cash_viewer(app, *, consultar: bool, reportes: bool) -> tuple[str, int]:
@@ -84,37 +109,40 @@ def _client_for(app, user_id: str, auth_version: int):
     return client
 
 
-def test_forecast_links_and_route_require_consultar(app, entorno_contable):
+def test_forecast_links_and_route_require_consultar(entorno_contable):
     """Un rol con solo reportes no ve los enlaces ni accede a la ruta."""
-    assert entorno_contable.app is app
+    app = entorno_contable.app
     user_id, auth_version = _cash_viewer(app, consultar=False, reportes=True)
     client = _client_for(app, user_id, auth_version)
 
     portada = client.get("/cash_management/cash")
     assert portada.status_code == 200
     html = portada.get_data(as_text=True)
-    assert ENLACE_FLUJO not in html
-    assert ENLACE_COMPARATIVO not in html
-    assert ENLACE_ENTRADAS not in html
-    assert "<span>Proyección de Flujo de Caja</span>" in html
+    assert _forecast_link_paths(html) == set()
+    assert "Proyección de Flujo de Caja" in html
 
-    ruta = client.get("/cash_management/cash-forecast/list?company=cacao")
-    assert ruta.status_code == 403
+    for path in sorted(RUTAS_PRONOSTICO):
+        respuesta = client.get(f"{path}?company=cacao")
+        assert respuesta.status_code == 403
 
 
-def test_forecast_links_and_route_available_with_consultar(app, entorno_contable):
+def test_forecast_links_and_route_available_with_consultar(entorno_contable):
     """El permiso de consulta publica los enlaces y habilita la ruta."""
-    assert entorno_contable.app is app
+    app = entorno_contable.app
     user_id, auth_version = _cash_viewer(app, consultar=True, reportes=False)
     client = _client_for(app, user_id, auth_version)
 
     portada = client.get("/cash_management/cash")
     assert portada.status_code == 200
     html = portada.get_data(as_text=True)
-    assert ENLACE_FLUJO in html
-    assert ENLACE_COMPARATIVO in html
-    assert ENLACE_ENTRADAS in html
-    assert "<span>Proyección de Flujo de Caja</span>" not in html
+    assert _forecast_link_paths(html) == RUTAS_PRONOSTICO
 
-    ruta = client.get("/cash_management/cash-forecast/list?company=cacao")
-    assert ruta.status_code == 200
+    respuestas = {path: client.get(f"{path}?company=cacao") for path in sorted(RUTAS_PRONOSTICO)}
+    assert all(respuesta.status_code == 200 for respuesta in respuestas.values())
+    assert "Pronósticos de Flujo de Caja" in respuestas["/cash_management/cash-forecast/list"].get_data(as_text=True)
+    assert "Comparación de Escenarios de Flujo de Caja" in respuestas["/cash_management/cash-forecast/compare"].get_data(
+        as_text=True
+    )
+    assert "Forecast de Entradas manuales" in respuestas["/cash_management/cash-forecast/manual-entries"].get_data(
+        as_text=True
+    )

@@ -12,8 +12,14 @@ from cacao_accounting.database.helpers import db_version
 
 
 class _Resultado:
+    """Represent one database-version row returned by the mocked driver."""
+
+    def __init__(self, version: str) -> None:
+        self.version = version
+
     def __iter__(self):
-        return iter([("PostgreSQL 17",)])
+        """Iterate over the returned version row."""
+        return iter([(self.version,)])
 
 
 class _Dialecto:
@@ -33,7 +39,7 @@ def test_db_version_usa_version_en_postgres(app, monkeypatch, dialect_name):
 
     def execute(statement, *args, **kwargs):
         sentencias.append(str(statement))
-        return _Resultado()
+        return _Resultado("PostgreSQL 17")
 
     with app.app_context():
         monkeypatch.setattr(database.session, "get_bind", lambda *args, **kwargs: _Engine(dialect_name))
@@ -51,7 +57,7 @@ def test_db_version_usa_sqlite_version_en_sqlite(app, monkeypatch):
 
     def execute(statement, *args, **kwargs):
         sentencias.append(str(statement))
-        return _Resultado()
+        return _Resultado("SQLite 3.50.0")
 
     with app.app_context():
         monkeypatch.setattr(database.session, "get_bind", lambda *args, **kwargs: _Engine("sqlite"))
@@ -59,6 +65,6 @@ def test_db_version_usa_sqlite_version_en_sqlite(app, monkeypatch):
         app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql://u:p@h/db"
         version = db_version()
 
-    assert version == "('PostgreSQL 17',)"
+    assert version == "('SQLite 3.50.0',)"
     assert any("sqlite_version" in sentencia.lower() for sentencia in sentencias)
     assert not any(sentencia.strip().upper().startswith("SELECT VERSION") for sentencia in sentencias)

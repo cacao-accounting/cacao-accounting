@@ -12,18 +12,13 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from cacao_accounting.database import ARAPLedgerEntry, Party, database
 
 
-def test_arap_ledger_no_expone_sinonimos():
-    """El mapper no publica los alias retirados."""
-    atributos = set(ARAPLedgerEntry.__mapper__.attrs.keys())
-
-    assert {"document_amount", "currency"} <= atributos
-    assert not {"amount", "signed_amount", "transaction_currency"} & atributos
-
-
-def test_arap_ledger_persiste_las_columnas_explicitas(app, entorno_contable):
+@pytest.mark.usefixtures("entorno_contable")
+def test_arap_ledger_persiste_las_columnas_explicitas(app):
     """Una fila nueva conserva monto y moneda en sus columnas canónicas."""
     with app.app_context():
         party_id = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one().id
@@ -47,6 +42,3 @@ def test_arap_ledger_persiste_las_columnas_explicitas(app, entorno_contable):
         assert guardado is not None
         assert guardado.document_amount == Decimal("125.5000")
         assert guardado.currency == "NIO"
-        assert not hasattr(guardado, "amount")
-        assert not hasattr(guardado, "signed_amount")
-        assert not hasattr(guardado, "transaction_currency")

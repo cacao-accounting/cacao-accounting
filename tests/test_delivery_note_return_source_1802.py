@@ -33,10 +33,6 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.internal_control_service import audit_actor
-from cacao_accounting.ventas.services import (
-    _validate_delivery_note_submit_source,
-    _validate_sales_source_link,
-)
 
 FECHA = date(2026, 5, 15)
 
@@ -170,22 +166,6 @@ def _escenario(entorno) -> tuple[str, str]:
         return devolucion.id, orden.id
 
 
-def test_devolucion_valida_contra_la_entrega_origen(entorno_contable_aislado):
-    """El submit usa delivery_note y no el sales_order heredado en el header."""
-    with entorno_contable_aislado.app.app_context():
-        devolucion_id, orden_id = _escenario(entorno_contable_aislado)
-        devolucion = database.session.get(DeliveryNote, devolucion_id)
-        items = list(
-            database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=devolucion_id)).scalars()
-        )
-        assert devolucion is not None
-
-        _validate_delivery_note_submit_source(devolucion, items)
-
-        with pytest.raises(ValueError, match="relación activa con el documento origen"):
-            _validate_sales_source_link(devolucion, "sales_order", orden_id, items)
-
-
 def _cliente(entorno):
     """Autentica al administrador sobre la app SQLite aislada."""
     user_id = str(inspect(entorno.admin_user).identity[0])
@@ -256,13 +236,21 @@ def _post_source(entorno) -> tuple[str, str, str, str]:
         return source.id, source_item.id, devolucion.id, return_item.id
 
 
-def _assert_gl_balanced(entries: list[GLEntry]) -> None:
-    """Cada libro activo deja el mismo débito que crédito."""
+def _assert_gl_posting(entries: list[GLEntry], debit_account: str, credit_account: str, amount: Decimal) -> None:
+    """Cada libro refleja las cuentas y el importe de la salida o devolución."""
     assert entries
-    for ledger_id in {entry.ledger_id for entry in entries}:
+    ledger_ids = {entry.ledger_id for entry in entries}
+    assert len(ledger_ids) == 2
+    for ledger_id in ledger_ids:
         ledger_entries = [entry for entry in entries if entry.ledger_id == ledger_id]
-        assert sum((entry.debit for entry in ledger_entries), Decimal("0")) == sum(
-            (entry.credit for entry in ledger_entries), Decimal("0")
+        assert {entry.account_id for entry in ledger_entries} == {debit_account, credit_account}
+        assert sum((entry.debit for entry in ledger_entries if entry.account_id == debit_account), Decimal("0")) == amount
+        assert sum((entry.credit for entry in ledger_entries if entry.account_id == credit_account), Decimal("0")) == amount
+        assert sum((entry.credit for entry in ledger_entries if entry.account_id == debit_account), Decimal("0")) == Decimal(
+            "0"
+        )
+        assert sum((entry.debit for entry in ledger_entries if entry.account_id == credit_account), Decimal("0")) == Decimal(
+            "0"
         )
 
 
@@ -344,9 +332,14 @@ def test_submit_http_devolucion_aprueba_y_contabiliza_stock_y_gl(entorno_contabl
 
         source_gl = database.session.execute(database.select(GLEntry).filter_by(voucher_id=source_id)).scalars().all()
         return_gl = database.session.execute(database.select(GLEntry).filter_by(voucher_id=return_id)).scalars().all()
-        _assert_gl_balanced(source_gl)
-        _assert_gl_balanced(return_gl)
-        assert sum((entry.debit for entry in return_gl), Decimal("0")) == Decimal("40")
+        inventory_account_id = database.session.execute(
+            database.select(Accounts.id).filter_by(entity="cacao", code="1109")
+        ).scalar_one()
+        cogs_account_id = database.session.execute(
+            database.select(Accounts.id).filter_by(entity="cacao", code="5101")
+        ).scalar_one()
+        _assert_gl_posting(source_gl, debit_account=cogs_account_id, credit_account=inventory_account_id, amount=Decimal("20"))
+        _assert_gl_posting(return_gl, debit_account=inventory_account_id, credit_account=cogs_account_id, amount=Decimal("20"))
 
 
 @pytest.mark.parametrize("fallo", ["relacion", "cantidad"])
@@ -385,6 +378,25 @@ def test_submit_http_rechaza_devolucion_invalida_sin_evidencia(entorno_contable_
             .scalars()
             .all()
             == []
+        )
+        assert (
+            database.session.execute(
+                database.select(StockValuationLayer).filter_by(voucher_type="delivery_note", voucher_id=return_id)
+            )
+            .scalars()
+            .all()
+            == []
+        )
+        return_movement_ids = database.select(StockLedgerEntry.id).filter_by(
+            voucher_type="delivery_note", voucher_id=return_id
+        )
+        assert (
+            database.session.execute(
+                database.select(StockLedgerBookEntry.id).where(
+                    StockLedgerBookEntry.stock_ledger_entry_id.in_(return_movement_ids)
+                )
+            ).first()
+            is None
         )
         assert database.session.execute(database.select(GLEntry).filter_by(voucher_id=return_id)).scalars().all() == []
         stock_bin = database.session.execute(

@@ -11,7 +11,15 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.database import CompanyParty, DeliveryNote, DeliveryNoteItem, Party, database
+from cacao_accounting.database import (
+    CompanyParty,
+    DeliveryNote,
+    DeliveryNoteItem,
+    GLEntry,
+    Party,
+    StockLedgerEntry,
+    database,
+)
 
 FECHA = date(2026, 5, 15)
 MENSAJE_CLIENTE = "no está habilitado como cliente"
@@ -81,7 +89,9 @@ def test_alta_acepta_cliente_valido(app, authenticated_client, entorno_contable)
 
     assert respuesta.status_code == 302
     with app.app_context():
-        assert database.session.execute(database.select(DeliveryNote).filter_by(remarks=f"REM-{suffix}")).first() is not None
+        created = database.session.execute(database.select(DeliveryNote).filter_by(remarks=f"REM-{suffix}")).scalar_one()
+        assert created.customer_id == customer_id
+        assert created.docstatus == 0
 
 
 def test_edicion_rechaza_cambiar_a_proveedor(app, authenticated_client, entorno_contable):
@@ -115,6 +125,8 @@ def test_edicion_rechaza_cambiar_a_proveedor(app, authenticated_client, entorno_
     with app.app_context():
         nota = database.session.get(DeliveryNote, note_id)
         assert nota.customer_id == cliente_id
+        assert nota.remarks == f"EDIT-{suffix}"
+        assert nota.docstatus == 0
 
 
 def _nota_origen(app, customer_id: str, suffix: str) -> str:
@@ -190,6 +202,8 @@ def test_edicion_rechaza_otro_cliente_valido_del_origen(app, authenticated_clien
     with app.app_context():
         nota = database.session.get(DeliveryNote, note_id)
         assert nota.customer_id == cliente_origen
+        assert nota.remarks == f"DEV-{suffix}"
+        assert nota.docstatus == 0
 
 
 def test_submit_rechaza_cliente_divergente_del_origen(app, authenticated_client, entorno_contable):
@@ -207,3 +221,15 @@ def test_submit_rechaza_cliente_divergente_del_origen(app, authenticated_client,
     with app.app_context():
         nota = database.session.get(DeliveryNote, note_id)
         assert nota.docstatus == 0
+        assert (
+            database.session.execute(
+                database.select(StockLedgerEntry).filter_by(voucher_type="delivery_note", voucher_id=note_id)
+            ).first()
+            is None
+        )
+        assert (
+            database.session.execute(
+                database.select(GLEntry).filter_by(voucher_type="delivery_note", voucher_id=note_id)
+            ).first()
+            is None
+        )

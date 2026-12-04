@@ -1,29 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#1324: el pronóstico de caja no asume NIO sin moneda funcional.
-
-Si la compañía no tiene moneda configurada (o está inactiva), la matriz
-debe detenerse con un error de configuración en lugar de convertir a NIO.
-"""
+"""#1324: el pronóstico de caja usa una moneda funcional explícita."""
 
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.bancos.cash_forecast_service import (
-    CashForecastConversionError,
-    _resolve_company_currency,
-    get_cash_forecast_matrix,
-)
-from cacao_accounting.database import (
-    CashForecast,
-    Currency,
-    Entity,
-    FiscalYear,
-    database,
-)
+from cacao_accounting.bancos.cash_forecast_service import CashForecastConversionError, get_cash_forecast_matrix
+from cacao_accounting.database import CashForecast, CashForecastEntry, Currency, Entity, FiscalYear, database
 
 
 def _company(currency: str | None) -> str:
@@ -44,58 +31,79 @@ def _company(currency: str | None) -> str:
     return code
 
 
-def test_compania_configurada_conserva_su_moneda(entorno_contable_aislado):
-    """La compañía del escenario resuelve NIO sin cambios."""
+def _forecast(company: str) -> str:
+    """Crea un pronóstico mensual para probar el resultado observable del servicio."""
+    suffix = uuid4().hex[:6]
+    fiscal_year = FiscalYear(
+        entity=company,
+        name=f"FY-{suffix}",
+        year_start_date=date(2026, 1, 1),
+        year_end_date=date(2026, 12, 31),
+        is_closed=False,
+    )
+    database.session.add(fiscal_year)
+    database.session.flush()
+    forecast = CashForecast(
+        company=company,
+        version=f"Draft-{suffix}",
+        fiscal_year_id=fiscal_year.id,
+        periodicity="monthly",
+        status="Draft",
+    )
+    database.session.add(forecast)
+    database.session.commit()
+    return forecast.id
+
+
+def test_matriz_proyecta_en_moneda_funcional_configurada(entorno_contable_aislado):
+    """La matriz usa la moneda funcional de la compañía, aunque no sea NIO."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        assert _resolve_company_currency("cacao") == "NIO"
+        currency_code = f"U{uuid4().hex[:2].upper()}"
+        database.session.add(Currency(code=currency_code, name="Moneda funcional", decimals=2, active=True, default=False))
+        database.session.commit()
+        company = _company(currency_code)
+        forecast_id = _forecast(company)
+        database.session.add(
+            CashForecastEntry(
+                forecast_id=forecast_id,
+                type="Income",
+                concept="Cobro en moneda funcional",
+                currency=currency_code,
+                amount=Decimal("125.00"),
+                estimated_date=date(2026, 6, 15),
+            )
+        )
+        database.session.commit()
+
+        matrix = get_cash_forecast_matrix(company, forecast_id, today_date=date(2026, 5, 15))
+
+        june = next(row for row in matrix if row["start_date"] == date(2026, 6, 1))
+        assert june["manual_inflow"] == Decimal("125.00")
+        assert june["manual_outflow"] == Decimal("0")
+        assert june["projected_balance"] == Decimal("125.00")
+        assert june["is_incomplete"] is False
 
 
-def test_compania_sin_moneda_falla(entorno_contable_aislado):
-    """Sin moneda funcional no se inventa NIO."""
+def test_matriz_falla_si_falta_moneda_funcional(entorno_contable_aislado):
+    """Sin moneda funcional configurada, la matriz falla en lugar de asumir NIO."""
     app = entorno_contable_aislado.app
     with app.app_context():
         company = _company(None)
+        forecast_id = _forecast(company)
 
         with pytest.raises(CashForecastConversionError, match="moneda funcional configurada"):
-            _resolve_company_currency(company)
+            get_cash_forecast_matrix(company, forecast_id, today_date=date(2026, 5, 15))
 
 
-def test_compania_con_moneda_inactiva_falla(entorno_contable_aislado):
-    """Una moneda funcional inactiva tampoco se usa."""
+def test_matriz_falla_si_moneda_funcional_esta_inactiva(entorno_contable_aislado):
+    """La matriz no presenta saldos en una moneda funcional inactiva."""
     app = entorno_contable_aislado.app
     with app.app_context():
         database.session.add(Currency(code="ZZZ", name="Moneda inactiva", decimals=2, active=False, default=False))
         database.session.commit()
         company = _company("ZZZ")
+        forecast_id = _forecast(company)
 
         with pytest.raises(CashForecastConversionError, match="no esta activa"):
-            _resolve_company_currency(company)
-
-
-def test_matriz_no_presenta_saldos_en_moneda_asumida(entorno_contable_aislado):
-    """La matriz falla antes de convertir saldos si falta la moneda funcional."""
-    app = entorno_contable_aislado.app
-    with app.app_context():
-        company = _company(None)
-        fiscal_year = FiscalYear(
-            entity=company,
-            name=f"FY-{uuid4().hex[:6]}",
-            year_start_date=date(2026, 1, 1),
-            year_end_date=date(2026, 12, 31),
-            is_closed=False,
-        )
-        database.session.add(fiscal_year)
-        database.session.flush()
-        forecast = CashForecast(
-            company=company,
-            version=f"Draft-{uuid4().hex[:6]}",
-            fiscal_year_id=fiscal_year.id,
-            periodicity="monthly",
-            status="Draft",
-        )
-        database.session.add(forecast)
-        database.session.commit()
-
-        with pytest.raises(CashForecastConversionError):
-            get_cash_forecast_matrix(company, forecast.id, today_date=date(2026, 5, 15))
+            get_cash_forecast_matrix(company, forecast_id, today_date=date(2026, 5, 15))

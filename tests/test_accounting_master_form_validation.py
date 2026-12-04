@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""Las altas contables no persisten campos que WTForms haya rechazado."""
+"""Las altas y ediciones contables rechazan datos inválidos sin perder el estado válido."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting.database import Entity, Project, Unit, database
-from cacao_accounting.database.helpers import check_hierarchy_cycle
 
 MENSAJE_PADRE_INEXISTENTE = "El registro padre seleccionado no existe."
 MENSAJE_PADRE_AJENO = "Los registros de una jerarquía deben pertenecer a la misma compañía."
@@ -332,22 +331,6 @@ def proyecto_con_padre_local(app, accounting_catalog_cleanup):
         database.session.commit()
         ids = {"hijo": hijo.id, "padre": padre.id, "ruta_padre": padre.path}
     return ids
-
-
-@pytest.mark.parametrize("modelo", [Unit, Project])
-def test_check_hierarchy_cycle_rechaza_padre_inexistente_con_error_especifico(app, modelo):
-    """La guarda aplicacional falla por su propio motivo, sin depender de la FK."""
-    with app.app_context():
-        with pytest.raises(ValueError, match=MENSAJE_PADRE_INEXISTENTE):
-            check_hierarchy_cycle(modelo, None, "padre-inexistente-sin-fk", entity="cacao")
-
-
-@pytest.mark.parametrize(("modelo", "clave"), [(Unit, "unit"), (Project, "project")])
-def test_check_hierarchy_cycle_rechaza_padre_ajeno_con_error_especifico(app, padres_otra_compania, modelo, clave):
-    """La misma guarda distingue el padre de otra compañía de un conflicto de base."""
-    with app.app_context():
-        with pytest.raises(ValueError, match=MENSAJE_PADRE_AJENO):
-            check_hierarchy_cycle(modelo, None, padres_otra_compania[clave], entity="cacao")
 
 
 @pytest.mark.parametrize(

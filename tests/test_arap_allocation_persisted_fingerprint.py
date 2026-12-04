@@ -9,6 +9,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -32,8 +33,8 @@ from cacao_accounting.database import (
 )
 
 
-@pytest.fixture(params=[True, False], ids=["desktop", "cloud"])
-def persisted_allocation(request):
+@pytest.fixture(params=[True, False], ids=["desktop", "cloud"], name="persisted_allocation")
+def persisted_allocation_fixture(request):
     """Persiste una asignación con clave y huella en una base aislada."""
     app = create_app(
         {
@@ -102,7 +103,10 @@ def persisted_allocation(request):
         )
         database.session.add(referencia)
         database.session.commit()
-        yield app, pago.id, documento_id, clave, linea
+        persisted_fingerprint = database.session.execute(
+            select(PaymentReference.allocation_fingerprint).where(PaymentReference.idempotency_key == clave)
+        ).scalar_one()
+        yield app, pago.id, documento_id, clave, persisted_fingerprint
 
     with app.app_context():
         database.session.remove()
@@ -128,11 +132,11 @@ def _plan(pago_id: str, documento_id: str, clave: str, monto: str):
 
 def test_la_huella_se_carga_en_otra_sesion(persisted_allocation):
     """La consulta a PaymentReference reconstruye la clave y el contenido."""
-    app, pago_id, _, clave, linea = persisted_allocation
+    app, pago_id, _, clave, persisted_fingerprint = persisted_allocation
     with app.app_context():
         database.session.remove()
         existing = load_existing_allocation_fingerprints(pago_id)
-        assert existing[clave] == allocation_fingerprint(linea)
+        assert existing == {clave: persisted_fingerprint}
 
 
 def test_repeticion_identica_no_planifica_asignacion(persisted_allocation):
@@ -141,7 +145,7 @@ def test_repeticion_identica_no_planifica_asignacion(persisted_allocation):
     with app.app_context():
         database.session.remove()
         plan = _plan(pago_id, documento_id, clave, "80")
-        assert plan.lines == ()
+        assert not plan.lines
         assert plan.allocated_source_amount == Decimal("0")
 
 
@@ -154,7 +158,7 @@ def test_mismo_id_con_otro_importe_conflicta(persisted_allocation):
             _plan(pago_id, documento_id, clave, "100")
 
 
-def test_fila_legacy_sin_huella_falla_cerrado(persisted_allocation):
+def test_key_without_persisted_fingerprint_fails_closed(persisted_allocation):
     """Una clave persistida sin huella no puede acreditarse como repetición."""
     app, pago_id, documento_id, clave, _ = persisted_allocation
     with app.app_context():
@@ -169,10 +173,9 @@ def test_fila_legacy_sin_huella_falla_cerrado(persisted_allocation):
             _plan(pago_id, documento_id, clave, "80")
 
 
-def test_otra_compania_no_ve_la_huella(persisted_allocation):
-    """El loader está acotado al pago, preservando el aislamiento por compañía."""
-    app, pago_id, _, clave, _ = persisted_allocation
+def test_other_payment_does_not_see_fingerprint(persisted_allocation):
+    """The lookup is scoped to the payment that owns the allocation key."""
+    app, pago_id, _, _, _ = persisted_allocation
     with app.app_context():
         database.session.remove()
         assert load_existing_allocation_fingerprints(f"otro-{pago_id}") == {}
-        assert clave not in load_existing_allocation_fingerprints(f"otro-{pago_id}")

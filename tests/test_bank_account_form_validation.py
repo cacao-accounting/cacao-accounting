@@ -18,12 +18,6 @@ import pytest
 
 from cacao_accounting.database import Accounts, Bank, BankAccount, database
 
-MARKER_FORMULARIO_CUENTA = (
-    "La Plantilla fue renderizada correctamente: cacao_accounting/bancos/templates/bancos/banco_cuenta_nuevo.html"
-)
-MARKER_FORMULARIO_BANCO = (
-    "La Plantilla fue renderizada correctamente: cacao_accounting/bancos/templates/bancos/banco_nuevo.html"
-)
 MENSAJE_CUENTA_GL = "Seleccione una cuenta contable de tipo banco, activa y habilitada, para la compañía indicada."
 
 
@@ -79,8 +73,6 @@ def test_cuenta_bancaria_rechaza_cuenta_gl_inactiva(app, entorno_contable, authe
     response = _enviar_cuenta_bancaria(authenticated_client, banco_id, gl_account_id=gl_id)
 
     assert response.status_code == 200
-    cuerpo = response.get_data(as_text=True)
-    assert MARKER_FORMULARIO_CUENTA in cuerpo
     with app.app_context():
         assert database.session.query(BankAccount).count() == filas_antes
 
@@ -97,7 +89,6 @@ def test_cuenta_bancaria_rechaza_cuenta_gl_agrupadora(app, entorno_contable, aut
     response = _enviar_cuenta_bancaria(authenticated_client, banco_id, gl_account_id=gl_id)
 
     assert response.status_code == 200
-    assert MARKER_FORMULARIO_CUENTA in response.get_data(as_text=True)
     with app.app_context():
         assert database.session.query(BankAccount).count() == filas_antes
 
@@ -134,6 +125,8 @@ def test_cuenta_bancaria_acepta_cuenta_gl_de_banco_activa(app, entorno_contable,
         cuenta = database.session.query(BankAccount).filter_by(gl_account_id=gl_id).one()
         assert cuenta.company == "cacao"
         assert cuenta.bank_id == banco_id
+        assert cuenta.currency == "NIO"
+        assert cuenta.gl_account_id == gl_id
 
 
 def test_cuenta_bancaria_rechaza_banco_inactivo(app, entorno_contable, authenticated_client):
@@ -147,7 +140,6 @@ def test_cuenta_bancaria_rechaza_banco_inactivo(app, entorno_contable, authentic
     response = _enviar_cuenta_bancaria(authenticated_client, banco_id)
 
     assert response.status_code == 200
-    assert MARKER_FORMULARIO_CUENTA in response.get_data(as_text=True)
     with app.app_context():
         assert database.session.query(BankAccount).count() == filas_antes
 
@@ -165,7 +157,8 @@ def test_cuenta_bancaria_acepta_banco_activo(app, entorno_contable, authenticate
     with app.app_context():
         cuenta = database.session.query(BankAccount).filter_by(bank_id=banco_id).one()
         assert cuenta.company == "cacao"
-        assert cuenta.account_no
+        assert cuenta.currency == "NIO"
+        assert cuenta.account_no.startswith("FB-")
 
 
 @pytest.mark.parametrize(
@@ -206,8 +199,9 @@ def test_cuenta_bancaria_acepta_textos_en_el_limite_exacto(app, entorno_contable
     assert response.status_code == 302
     with app.app_context():
         cuenta = database.session.query(BankAccount).filter_by(account_no=numero).one()
-        assert len(cuenta.account_name) == 150
-        assert len(cuenta.iban) == 50
+        assert cuenta.account_name == nombre
+        assert cuenta.account_no == numero
+        assert cuenta.iban == numero
 
 
 def test_banco_rechaza_swift_code_excesivo(app, entorno_contable, authenticated_client):
@@ -223,7 +217,6 @@ def test_banco_rechaza_swift_code_excesivo(app, entorno_contable, authenticated_
     assert response.status_code == 200
     cuerpo = response.get_data(as_text=True)
     assert "El código SWIFT no puede superar los 20 caracteres." in cuerpo
-    assert MARKER_FORMULARIO_BANCO in cuerpo
     with app.app_context():
         assert database.session.query(Bank).count() == filas_antes
 
@@ -238,7 +231,7 @@ def test_banco_acepta_swift_code_de_20(app, entorno_contable, authenticated_clie
     assert response.status_code == 302
     with app.app_context():
         banco = database.session.query(Bank).filter_by(name=nombre).one()
-        assert len(banco.swift_code) == 20
+        assert banco.swift_code == "B" * 20
         assert banco.is_active
 
 
@@ -252,6 +245,5 @@ def test_banco_rechaza_nombre_vacio(app, entorno_contable, authenticated_client)
     assert response.status_code == 200
     cuerpo = response.get_data(as_text=True)
     assert "Este campo es obligatorio." in cuerpo
-    assert MARKER_FORMULARIO_BANCO in cuerpo
     with app.app_context():
         assert database.session.query(Bank).count() == filas_antes

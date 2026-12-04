@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+from html.parser import HTMLParser
 
 import pytest
 
@@ -15,6 +16,36 @@ pytestmark = pytest.mark.skipif(
     os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"},
     reason="El control presupuestario no aplica en modo escritorio.",
 )
+
+
+class _BudgetActionRows(HTMLParser):
+    """Read displayed values from budget-control table rows."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        del attrs
+        if tag == "tr":
+            self._row = []
+        elif tag == "td" and self._row is not None:
+            self._cell = []
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is not None and data.strip():
+            self._cell.append(data.strip())
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "td" and self._row is not None and self._cell is not None:
+            self._row.append(" ".join(self._cell))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            if self._row:
+                self.rows.append(self._row)
+            self._row = None
 
 
 def _habilitar_admin(app) -> tuple[bool, bool | None]:
@@ -71,7 +102,7 @@ def _restaurar(app, admin_previo: tuple[bool, bool | None], config_previas: dict
 
 
 def test_las_acciones_se_muestran_traducidas(app, entorno_contable, authenticated_client):
-    """La tabla no imprime los códigos notify/block/do_nothing en crudo."""
+    """La compañía muestra la etiqueta traducida configurada en su fila."""
     del entorno_contable
     admin_previo = _habilitar_admin(app)
     config_previas: dict[str, tuple[bool, str | None]] = {}
@@ -82,9 +113,9 @@ def test_las_acciones_se_muestran_traducidas(app, entorno_contable, authenticate
             response = authenticated_client("admin").get("/settings/budget-control?company=cacao")
 
             assert response.status_code == 200
-            cuerpo = response.get_data(as_text=True)
-            assert etiqueta in cuerpo
-            assert f'<span class="text-monospace">{accion}</span>' not in cuerpo
-            assert f"</i>{accion}</span>" not in cuerpo
+            parser = _BudgetActionRows()
+            parser.feed(response.get_data(as_text=True))
+            fila_compania = next(fila for fila in parser.rows if fila[0] == "cacao")
+            assert fila_compania[2] == etiqueta
     finally:
         _restaurar(app, admin_previo, config_previas)

@@ -6,27 +6,15 @@
 from __future__ import annotations
 
 from datetime import date
+from importlib import import_module
 
 import pytest
 from sqlalchemy.pool import StaticPool
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.contabilidad.balance_confirmation import (
-    _balance_confirmation_document_no,
-    create_balance_confirmation,
-)
+from cacao_accounting.contabilidad.balance_confirmation import create_balance_confirmation
 from cacao_accounting.database import CompanyParty, Currency, Entity, Party, database
-
-
-def test_documento_visible_usa_el_ulid_completo():
-    """Dos ULID con el mismo prefijo temporal generan números distintos."""
-    primero = _balance_confirmation_document_no("01M6D476VBKD3RKJRQKE7FWC0H")
-    segundo = _balance_confirmation_document_no("01M6D476VBKD3RKJRQKE7FWC0J")
-
-    assert primero == "CONF-01M6D476VBKD3RKJRQKE7FWC0H"
-    assert segundo == "CONF-01M6D476VBKD3RKJRQKE7FWC0J"
-    assert primero != segundo
 
 
 @pytest.fixture
@@ -72,14 +60,19 @@ def confirmation_scene():
         database.engine.dispose()
 
 
-def test_confirmaciones_consecutivas_no_repiten_numero(confirmation_scene):
+def test_confirmaciones_consecutivas_no_repiten_numero(confirmation_scene, monkeypatch):
     """Cada confirmación emite un número derivado de su propio ID completo."""
     application, party_id = confirmation_scene
+    random_suffixes = iter("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+    database_module = import_module("cacao_accounting.database")
+    monkeypatch.setattr(database_module, "ULID", lambda: f"01M6D476VBKD3RKJRQKE7FWC0{next(random_suffixes)}")
+
     with application.app_context():
         primera = create_balance_confirmation("cacao", party_id, "customer", date(2026, 5, 15), ["cliente@example.com"], None)
         segunda = create_balance_confirmation("cacao", party_id, "customer", date(2026, 5, 15), ["cliente@example.com"], None)
         database.session.commit()
 
+        assert primera.id[:-1] == segunda.id[:-1]
         assert primera.document_no == f"CONF-{primera.id.upper()}"
         assert segunda.document_no == f"CONF-{segunda.id.upper()}"
         assert primera.document_no != segunda.document_no

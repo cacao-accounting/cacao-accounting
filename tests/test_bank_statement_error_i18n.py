@@ -89,15 +89,29 @@ def _fila(identifiers: dict, deposit=None) -> dict:
 @pytest.mark.parametrize(
     ("locale", "expected"),
     [
-        ("es", ["Monto bancario inválido en columna 'deposit'", "12.345"]),
-        ("en", ["Invalid bank amount in column 'deposit'", "12.345"]),
+        (
+            "es",
+            [
+                "Monto bancario inválido en columna 'deposit'",
+                "12.34567",
+                "El campo monto admite como máximo 4 decimales.",
+            ],
+        ),
+        (
+            "en",
+            [
+                "Invalid bank amount in column 'deposit'",
+                "12.34567",
+                "The amount field supports at most 4 decimal places.",
+            ],
+        ),
     ],
 )
 def test_error_de_precision_incluye_campo_y_valor(extracto_2267, locale, expected):
     """El error de precisión conserva el campo, el valor y el detalle traducidos."""
     app, identifiers = extracto_2267
     with app.app_context(), force_locale(locale):
-        errores = BankStatementAdapter().validate_row(_fila(identifiers, "12.345"))
+        errores = BankStatementAdapter().validate_row(_fila(identifiers, "12.34567"))
 
     assert any(all(fragment in error for fragment in expected) for error in errores)
 

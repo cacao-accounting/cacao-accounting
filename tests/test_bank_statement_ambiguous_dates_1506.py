@@ -3,9 +3,8 @@
 
 """#1506: una fecha DD/MM o MM/DD ambigua del extracto se rechaza.
 
-La importación no debe elegir el día por el orden de la lista de formatos. Si
-el archivo no declara un formato explícito, la fila se rechaza con el valor
-original y el servicio la ubica por número de fila.
+La importación no debe elegir el día por el orden de la lista de formatos.
+El adaptador reporta el valor ambiguo original como fecha bancaria inválida.
 """
 
 from __future__ import annotations
@@ -58,7 +57,7 @@ def test_el_adaptador_reporta_el_valor_original(app, entorno_contable) -> None:
         errors = adapter.validate_row(_row("03/04/2026"))
 
     assert any("Fecha bancaria inválida: 03/04/2026" in error for error in errors)
-    assert not any("Cuenta bancaria" in error and "inválida" in error for error in errors)
+    assert any("Cuenta bancaria no encontrada" in error for error in errors)
 
 
 def test_el_adaptador_no_reporta_fecha_para_un_valor_inequivoco(app, entorno_contable) -> None:

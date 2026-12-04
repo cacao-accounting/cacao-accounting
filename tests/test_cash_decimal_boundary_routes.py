@@ -12,9 +12,16 @@ import pytest
 from cacao_accounting.database import Accounts, Bank, BankAccount, BankTransaction, PettyCashAccount, database
 
 
-@pytest.mark.parametrize("amount", ["abc", "NaN", "Infinity"])
+@pytest.mark.parametrize(
+    ("amount", "error_message"),
+    [
+        ("abc", "número válido"),
+        ("NaN", "número finito"),
+        ("Infinity", "número finito"),
+    ],
+)
 def test_bank_reconciliation_invalid_decimal_redirects_without_mutating_transaction(
-    app, entorno_contable, authenticated_client, amount
+    app, entorno_contable, authenticated_client, amount, error_message
 ):
     """La conciliación rechaza decimales inválidos antes de marcar el movimiento."""
     suffix = uuid4().hex[:8]
@@ -46,33 +53,55 @@ def test_bank_reconciliation_invalid_decimal_redirects_without_mutating_transact
         account_id = account.id
         bank_id = bank.id
 
-    response = authenticated_client().post(
-        "/cash_management/bank-reconciliation/apply",
-        data={
-            "company": "cacao",
-            "bank_transaction_id": [transaction_id],
-            f"target_{transaction_id}": "gl_entry:does-not-matter",
-            f"amount_{transaction_id}": amount,
-            f"difference_{transaction_id}": "0",
-        },
-    )
+    client = authenticated_client()
+    try:
+        response = client.post(
+            "/cash_management/bank-reconciliation/apply",
+            data={
+                "company": "cacao",
+                "bank_transaction_id": [transaction_id],
+                f"target_{transaction_id}": "gl_entry:does-not-matter",
+                f"amount_{transaction_id}": amount,
+                f"difference_{transaction_id}": "0",
+            },
+        )
 
-    assert response.status_code == 302
-    with app.app_context():
-        saved = database.session.get(BankTransaction, transaction_id)
-        assert saved is not None
-        assert saved.is_reconciled is False
-        database.session.delete(saved)
-        database.session.flush()
-        database.session.delete(database.session.get(BankAccount, account_id))
-        database.session.flush()
-        database.session.delete(database.session.get(Bank, bank_id))
-        database.session.commit()
+        assert response.status_code == 302
+        assert "/cash_management/bank-reconciliation" in response.location
+        with client.session_transaction() as session:
+            messages = [message for _category, message in session.get("_flashes", [])]
+        assert any(error_message in message for message in messages)
+        with app.app_context():
+            saved = database.session.get(BankTransaction, transaction_id)
+            assert saved is not None
+            assert saved.is_reconciled is False
+    finally:
+        with app.app_context():
+            database.session.rollback()
+            saved = database.session.get(BankTransaction, transaction_id)
+            if saved is not None:
+                database.session.delete(saved)
+                database.session.flush()
+            account = database.session.get(BankAccount, account_id)
+            if account is not None:
+                database.session.delete(account)
+                database.session.flush()
+            bank = database.session.get(Bank, bank_id)
+            if bank is not None:
+                database.session.delete(bank)
+            database.session.commit()
 
 
-@pytest.mark.parametrize("amount", ["abc", "NaN", "Infinity"])
+@pytest.mark.parametrize(
+    ("amount", "error_message"),
+    [
+        ("abc", "número válido"),
+        ("NaN", "número finito"),
+        ("Infinity", "número finito"),
+    ],
+)
 def test_petty_cash_invalid_amount_renders_validation_without_creating_account(
-    app, entorno_contable, authenticated_client, amount
+    app, entorno_contable, authenticated_client, amount, error_message
 ):
     """El alta de caja chica no deja escapar InvalidOperation ni persiste una cuenta."""
     name = f"Caja decimal {uuid4().hex[:8]}"
@@ -92,5 +121,6 @@ def test_petty_cash_invalid_amount_renders_validation_without_creating_account(
     )
 
     assert response.status_code == 200
+    assert error_message in response.get_data(as_text=True)
     with app.app_context():
         assert database.session.execute(database.select(PettyCashAccount).filter_by(name=name)).scalar_one_or_none() is None

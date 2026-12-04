@@ -37,11 +37,28 @@ def admin_modulo(app):
                 database.session.commit()
 
 
+@pytest.fixture
+def admin_tax_cleanup(app, admin_modulo):
+    """Elimina impuestos y plantillas creados incluso si una assertion falla."""
+    created = {"taxes": [], "templates": []}
+    yield created
+    with app.app_context():
+        for name in created["taxes"]:
+            tax = database.session.execute(database.select(Tax).filter_by(name=name)).scalar_one_or_none()
+            if tax is not None:
+                database.session.delete(tax)
+        for name in created["templates"]:
+            template = database.session.execute(database.select(TaxTemplate).filter_by(name=name)).scalar_one_or_none()
+            if template is not None:
+                database.session.delete(template)
+        database.session.commit()
+
+
 @pytest.mark.parametrize(("casilla", "esperado"), [(None, False), ("on", True)])
-def test_impuesto_respeta_la_casilla_de_estado(app, admin_modulo, authenticated_client, casilla, esperado):
+def test_impuesto_respeta_la_casilla_de_estado(app, admin_tax_cleanup, authenticated_client, casilla, esperado):
     """Sin checkbox el impuesto nace inactivo; con checkbox, activo."""
-    del admin_modulo
     nombre = f"Impuesto casilla {uuid4().hex[:8]}"
+    admin_tax_cleanup["taxes"].append(nombre)
     datos = {"name": nombre, "rate": "10", "tax_type": "percentage", "applies_to": "both"}
     if casilla is not None:
         datos["is_active"] = casilla
@@ -52,15 +69,13 @@ def test_impuesto_respeta_la_casilla_de_estado(app, admin_modulo, authenticated_
     with app.app_context():
         impuesto = database.session.execute(database.select(Tax).filter_by(name=nombre)).scalar_one()
         assert impuesto.is_active is esperado
-        database.session.delete(impuesto)
-        database.session.commit()
 
 
 @pytest.mark.parametrize(("casilla", "esperado"), [(None, False), ("on", True)])
-def test_plantilla_fiscal_respeta_la_casilla_de_estado(app, admin_modulo, authenticated_client, casilla, esperado):
+def test_plantilla_fiscal_respeta_la_casilla_de_estado(app, admin_tax_cleanup, authenticated_client, casilla, esperado):
     """La plantilla sigue la misma semántica de presencia del checkbox."""
-    del admin_modulo
     nombre = f"Plantilla casilla {uuid4().hex[:8]}"
+    admin_tax_cleanup["templates"].append(nombre)
     datos = {"name": nombre, "company": "cacao", "template_type": "selling"}
     if casilla is not None:
         datos["is_active"] = casilla
@@ -71,5 +86,3 @@ def test_plantilla_fiscal_respeta_la_casilla_de_estado(app, admin_modulo, authen
     with app.app_context():
         plantilla = database.session.execute(database.select(TaxTemplate).filter_by(name=nombre)).scalar_one()
         assert plantilla.is_active is esperado
-        database.session.delete(plantilla)
-        database.session.commit()

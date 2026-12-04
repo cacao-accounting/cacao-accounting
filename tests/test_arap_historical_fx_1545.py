@@ -10,6 +10,7 @@ realizada en GL por libro.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -18,7 +19,7 @@ from sqlalchemy import select
 
 from cacao_accounting.contabilidad.arap_gl_reconciliation import reconcile_arap_to_gl
 from cacao_accounting.contabilidad.arap_ledger_service import post_payment_application_ar_ap
-from cacao_accounting.contabilidad.posting_service import PostingError, _get_original_gl_entries
+from cacao_accounting.contabilidad.posting_service import PostingError
 from cacao_accounting.database import (
     ARAPLedgerBookEntry,
     ARAPLedgerEntry,
@@ -80,103 +81,135 @@ def _configurar_cuentas_cambiarias() -> tuple[str, str]:
     return gain.id, loss.id
 
 
-def _apertura(
-    *,
-    document: object,
-    document_type: str,
-    party_id: str,
-    posting_date: date,
-    amount: Decimal,
-    book_id: str,
-    book_amount: Decimal,
-    rate: Decimal,
-    direction: str,
-    account_id: str,
-    ledger_type: str = "AR",
-    party_type: str = "customer",
-) -> ARAPLedgerEntry:
+@dataclass(frozen=True)
+class _DocumentScope:
+    """Document and party dimensions for one open item."""
+
+    document: object
+    document_type: str
+    party_id: str
+    posting_date: date
+    ledger_type: str = "AR"
+    party_type: str = "customer"
+
+
+@dataclass(frozen=True)
+class _BookValuation:
+    """Transaction and functional-currency values for one opening."""
+
+    ledger_id: str
+    document_amount: Decimal
+    book_amount: Decimal
+    rate: Decimal
+
+
+@dataclass(frozen=True)
+class _Opening:
+    """Document identity and valuation facts used to seed one open item."""
+
+    scope: _DocumentScope
+    valuation: _BookValuation
+    direction: str
+    account_id: str
+
+
+@dataclass(frozen=True)
+class _ControlDimensions:
+    """Party and account-code dimensions for a control posting."""
+
+    party_type: str = "customer"
+    party_code: str = "CLI001"
+    account_code: str = "1105"
+
+
+@dataclass(frozen=True)
+class _ControlPosting:
+    """Control-account GL entry facts for one source document."""
+
+    book_id: str
+    control_id: str
+    document: object
+    amount: Decimal
+    debit: bool
+    voucher_type: str
+    dimensions: _ControlDimensions = _ControlDimensions()
+
+
+def _apertura(opening: _Opening) -> ARAPLedgerEntry:
     """Registra la apertura documental y su valoración por libro."""
+    scope = opening.scope
+    valuation = opening.valuation
     movement = ARAPLedgerEntry(
         company="cacao",
-        ledger_type=ledger_type,
-        party_type=party_type,
-        party_id=party_id,
-        document_type=document_type,
-        document_id=str(document.id),
-        document_no=str(document.id),
-        posting_date=posting_date,
+        ledger_type=scope.ledger_type,
+        party_type=scope.party_type,
+        party_id=scope.party_id,
+        document_type=scope.document_type,
+        document_id=str(scope.document.id),
+        document_no=str(scope.document.id),
+        posting_date=scope.posting_date,
         event_type="opening",
         currency="USD",
-        document_amount=amount,
-        economic_line_id=str(document.id),
+        document_amount=valuation.document_amount,
+        economic_line_id=str(scope.document.id),
     )
     database.session.add(movement)
     database.session.flush()
     database.session.add(
         ARAPLedgerBookEntry(
             ledger_entry_id=movement.id,
-            ledger_id=book_id,
-            posting_date=posting_date,
+            ledger_id=valuation.ledger_id,
+            posting_date=scope.posting_date,
             document_currency="USD",
             book_currency="NIO",
-            document_amount=amount,
-            book_amount=book_amount,
-            exchange_rate=rate,
-            debit=book_amount if book_amount > 0 else Decimal("0"),
-            credit=-book_amount if book_amount < 0 else Decimal("0"),
+            document_amount=valuation.document_amount,
+            book_amount=valuation.book_amount,
+            exchange_rate=valuation.rate,
+            debit=valuation.book_amount if valuation.book_amount > 0 else Decimal("0"),
+            credit=-valuation.book_amount if valuation.book_amount < 0 else Decimal("0"),
         )
     )
     database.session.add(
         ARAPOpenItem(
             company="cacao",
-            ledger_type=ledger_type,
-            party_type=party_type,
-            party_id=party_id,
-            account_id=account_id,
-            document_type=document_type,
-            document_id=str(document.id),
-            document_no=str(document.id),
-            economic_line_id=str(document.id),
-            posting_date=posting_date,
+            ledger_type=scope.ledger_type,
+            party_type=scope.party_type,
+            party_id=scope.party_id,
+            account_id=opening.account_id,
+            document_type=scope.document_type,
+            document_id=str(scope.document.id),
+            document_no=str(scope.document.id),
+            economic_line_id=str(scope.document.id),
+            posting_date=scope.posting_date,
             currency="USD",
-            original_amount=abs(amount),
-            unallocated_amount=abs(amount),
-            direction=direction,
+            original_amount=abs(valuation.document_amount),
+            unallocated_amount=abs(valuation.document_amount),
+            direction=opening.direction,
         )
     )
     database.session.flush()
     return movement
 
 
-def _gl_control(
-    book_id: str,
-    control_id: str,
-    document: object,
-    amount: Decimal,
-    *,
-    debit: bool,
-    voucher_type: str,
-    party_type: str = "customer",
-    party_code: str = "CLI001",
-    account_code: str = "1105",
-) -> None:
+def _gl_control(posting: _ControlPosting) -> None:
     """Registra la línea GL de la cuenta de control del tercero."""
-    party_id = database.session.execute(select(Party.id).filter_by(code=party_code)).scalar_one()
+    dimensions = posting.dimensions
+    party_id = database.session.execute(select(Party.id).filter_by(code=dimensions.party_code)).scalar_one()
     database.session.add(
         GLEntry(
             company="cacao",
-            ledger_id=book_id,
-            account_id=control_id,
-            account_code=account_code,
-            posting_date=FECHA_FACTURA if debit else FECHA_PAGO,
-            debit=amount if debit else Decimal("0"),
-            credit=Decimal("0") if debit else amount,
+            ledger_id=posting.book_id,
+            account_id=posting.control_id,
+            account_code=dimensions.account_code,
+            posting_date=FECHA_FACTURA if posting.debit else FECHA_PAGO,
+            debit=posting.amount if posting.debit else Decimal("0"),
+            credit=Decimal("0") if posting.debit else posting.amount,
             company_currency="NIO",
             account_currency="NIO",
             exchange_rate=Decimal("1"),
-            voucher_type=voucher_type,
-            voucher_id=str(document.id),
-            party_type=party_type,
+            voucher_type=posting.voucher_type,
+            voucher_id=str(posting.document.id),
+            party_type=dimensions.party_type,
             party_id=party_id,
         )
     )
@@ -203,7 +236,7 @@ def _asegurar_periodo_enero() -> None:
 
 def _escenario() -> tuple[SalesInvoice, PaymentEntry, str, str, str]:
     """Crea factura, pago y aperturas históricas; devuelve IDs primitivos."""
-    gain_id, loss_id = _configurar_cuentas_cambiarias()
+    gain_id, _ = _configurar_cuentas_cambiarias()
     _asegurar_periodo_enero()
     book_id, customer_id, control_id, _defaults = _base_ids()
     database.session.add(ExchangeRate(origin="USD", destination="NIO", date=FECHA_APLICACION, rate=Decimal("38")))
@@ -234,31 +267,23 @@ def _escenario() -> tuple[SalesInvoice, PaymentEntry, str, str, str]:
     database.session.add_all([invoice, payment])
     database.session.flush()
     _apertura(
-        document=invoice,
-        document_type="sales_invoice",
-        party_id=customer_id,
-        posting_date=FECHA_FACTURA,
-        amount=Decimal("100"),
-        book_id=book_id,
-        book_amount=Decimal("3600"),
-        rate=Decimal("36"),
-        direction="debit",
-        account_id=control_id,
+        _Opening(
+            scope=_DocumentScope(invoice, "sales_invoice", customer_id, FECHA_FACTURA),
+            valuation=_BookValuation(book_id, Decimal("100"), Decimal("3600"), Decimal("36")),
+            direction="debit",
+            account_id=control_id,
+        )
     )
     _apertura(
-        document=payment,
-        document_type="payment_entry",
-        party_id=customer_id,
-        posting_date=FECHA_PAGO,
-        amount=Decimal("-100"),
-        book_id=book_id,
-        book_amount=Decimal("-3700"),
-        rate=Decimal("37"),
-        direction="credit",
-        account_id=control_id,
+        _Opening(
+            scope=_DocumentScope(payment, "payment_entry", customer_id, FECHA_PAGO),
+            valuation=_BookValuation(book_id, Decimal("-100"), Decimal("-3700"), Decimal("37")),
+            direction="credit",
+            account_id=control_id,
+        )
     )
-    _gl_control(book_id, control_id, invoice, Decimal("3600"), debit=True, voucher_type="sales_invoice")
-    _gl_control(book_id, control_id, payment, Decimal("3700"), debit=False, voucher_type="payment_entry")
+    _gl_control(_ControlPosting(book_id, control_id, invoice, Decimal("3600"), True, "sales_invoice"))
+    _gl_control(_ControlPosting(book_id, control_id, payment, Decimal("3700"), False, "payment_entry"))
     database.session.flush()
     return invoice, payment, book_id, control_id, gain_id
 
@@ -289,6 +314,33 @@ def _fx_entries() -> list[GLEntry]:
     )
 
 
+def _assert_application_unchanged(invoice: SalesInvoice, payment: PaymentEntry) -> None:
+    """Require a rejected allocation to preserve both open balances and ledgers."""
+    expected_open = {
+        ("sales_invoice", str(invoice.id)): Decimal("100"),
+        ("payment_entry", str(payment.id)): Decimal("100"),
+    }
+    document_ids = [document_id for _, document_id in expected_open]
+    allocations = (
+        database.session.execute(
+            select(ARAPLedgerEntry).where(
+                ARAPLedgerEntry.document_id.in_(document_ids),
+                ARAPLedgerEntry.event_type == "allocation",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert not allocations
+    open_items = (
+        database.session.execute(select(ARAPOpenItem).where(ARAPOpenItem.document_id.in_(document_ids))).scalars().all()
+    )
+    assert {(item.document_type, str(item.document_id)): item.unallocated_amount for item in open_items} == expected_open
+    assert ARAPLedgerEntry.document_balance("sales_invoice", str(invoice.id), as_of_date=FECHA_APLICACION) == Decimal("100")
+    assert ARAPLedgerEntry.document_balance("payment_entry", str(payment.id), as_of_date=FECHA_APLICACION) == Decimal("-100")
+    assert not _fx_entries()
+
+
 def test_aplicacion_total_libera_valores_historicos(entorno_contable_aislado):
     """La factura sale a 36, el pago a 37 y la diferencia de 100 va a GL."""
     with entorno_contable_aislado.app.app_context():
@@ -306,15 +358,18 @@ def test_aplicacion_total_libera_valores_historicos(entorno_contable_aislado):
         assert [row.book_amount for row in _book_rows(book_id, invoice, "allocation")] == [Decimal("-3600")]
         assert [row.book_amount for row in _book_rows(book_id, payment, "allocation")] == [Decimal("3700")]
         fx_entries = _fx_entries()
-        assert any(entry.account_id == control_id and entry.debit == Decimal("100") for entry in fx_entries)
-        assert any(entry.account_id == gain_id and entry.credit == Decimal("100") for entry in fx_entries)
+        assert len(fx_entries) == 2
+        assert {(entry.account_id, entry.debit, entry.credit) for entry in fx_entries} == {
+            (control_id, Decimal("100"), Decimal("0")),
+            (gain_id, Decimal("0"), Decimal("100")),
+        }
         assert reconcile_arap_to_gl(company="cacao", as_of_date=FECHA_APLICACION).is_balanced is True
 
 
 def test_aplicacion_parcial_conserva_saldos_y_diferencia(entorno_contable_aislado):
     """Aplicar 40 deja 60 de valoración neta y reconoce 40 de diferencia."""
     with entorno_contable_aislado.app.app_context():
-        invoice, payment, book_id, _control_id, gain_id = _escenario()
+        invoice, payment, book_id, control_id, gain_id = _escenario()
 
         post_payment_application_ar_ap(
             payment,
@@ -328,8 +383,11 @@ def test_aplicacion_parcial_conserva_saldos_y_diferencia(entorno_contable_aislad
         assert [row.book_amount for row in _book_rows(book_id, invoice, "allocation")] == [Decimal("-1440")]
         assert [row.book_amount for row in _book_rows(book_id, payment, "allocation")] == [Decimal("1480")]
         fx_entries = _fx_entries()
-        assert sum((entry.debit for entry in fx_entries), Decimal("0")) == Decimal("40")
-        assert any(entry.account_id == gain_id and entry.credit == Decimal("40") for entry in fx_entries)
+        assert len(fx_entries) == 2
+        assert {(entry.account_id, entry.debit, entry.credit) for entry in fx_entries} == {
+            (control_id, Decimal("40"), Decimal("0")),
+            (gain_id, Decimal("0"), Decimal("40")),
+        }
         assert reconcile_arap_to_gl(company="cacao", as_of_date=FECHA_APLICACION).is_balanced is True
 
 
@@ -347,6 +405,7 @@ def test_aplicacion_es_idempotente_y_no_duplica_gl(entorno_contable_aislado):
         database.session.commit()
         first_fx = len(_fx_entries())
         first_rows = len(_book_rows(book_id, invoice, "allocation"))
+        first_payment_rows = len(_book_rows(book_id, payment, "allocation"))
 
         post_payment_application_ar_ap(
             payment,
@@ -359,6 +418,7 @@ def test_aplicacion_es_idempotente_y_no_duplica_gl(entorno_contable_aislado):
 
         assert len(_fx_entries()) == first_fx == 2
         assert len(_book_rows(book_id, invoice, "allocation")) == first_rows == 1
+        assert len(_book_rows(book_id, payment, "allocation")) == first_payment_rows == 1
 
 
 def _escenario_sin_tasas() -> tuple[SalesInvoice, PaymentEntry]:
@@ -429,8 +489,8 @@ def _escenario_sin_tasas() -> tuple[SalesInvoice, PaymentEntry]:
     return invoice, payment
 
 
-def test_las_lineas_de_diferencia_pertenecen_al_comprobante_del_pago(entorno_contable_aislado):
-    """La anulación del pago incluye el asiento de diferencia en su reversión."""
+def test_realized_fx_rows_are_recorded_on_payment_voucher(entorno_contable_aislado):
+    """Realized FX evidence is associated with the payment that produced it."""
     with entorno_contable_aislado.app.app_context():
         invoice, payment, _book_id, _control_id, _gain_id = _escenario()
         post_payment_application_ar_ap(
@@ -441,17 +501,29 @@ def test_las_lineas_de_diferencia_pertenecen_al_comprobante_del_pago(entorno_con
             allocation_date=FECHA_APLICACION,
         )
         database.session.flush()
-
-        originals = _get_original_gl_entries("cacao", "payment_entry", str(payment.id), payment)
-
-        assert any(entry.reference_type == "realized_exchange" for entry in originals)
-        assert len([entry for entry in originals if entry.reference_type == "realized_exchange"]) == 2
+        realized_fx = (
+            database.session.execute(
+                select(GLEntry).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == str(payment.id),
+                    GLEntry.reference_type == "realized_exchange",
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(realized_fx) == 2
+        assert {(entry.account_id, entry.debit, entry.credit) for entry in realized_fx} == {
+            (_control_id, Decimal("100"), Decimal("0")),
+            (_gain_id, Decimal("0"), Decimal("100")),
+        }
 
 
 def test_falta_de_tasa_bloquea_la_aplicacion(entorno_contable_aislado):
     """Sin tasa histórica ni de aplicación no se registra la asignación."""
     with entorno_contable_aislado.app.app_context():
         invoice, payment = _escenario_sin_tasas()
+        database.session.commit()
 
         with pytest.raises(PostingError):
             post_payment_application_ar_ap(
@@ -462,12 +534,13 @@ def test_falta_de_tasa_bloquea_la_aplicacion(entorno_contable_aislado):
                 allocation_date=FECHA_APLICACION,
             )
         database.session.rollback()
+        _assert_application_unchanged(invoice, payment)
 
 
 def test_espejo_ap_reconoce_la_perdida_realizada(entorno_contable_aislado):
     """En compras, pagar 3,700 un pasivo de 3,600 deja una pérdida de 100."""
     with entorno_contable_aislado.app.app_context():
-        _gain_id, loss_id = _configurar_cuentas_cambiarias()
+        _, loss_id = _configurar_cuentas_cambiarias()
         _asegurar_periodo_enero()
         book_id, _customer_id, _control_id, _defaults = _base_ids()
         supplier = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
@@ -500,56 +573,59 @@ def test_espejo_ap_reconoce_la_perdida_realizada(entorno_contable_aislado):
         database.session.add_all([invoice, payment])
         database.session.flush()
         _apertura(
-            document=invoice,
-            document_type="purchase_invoice",
-            party_id=supplier.id,
-            posting_date=FECHA_FACTURA,
-            amount=Decimal("100"),
-            book_id=book_id,
-            book_amount=Decimal("3600"),
-            rate=Decimal("36"),
-            direction="debit",
-            account_id=control.id,
-            ledger_type="AP",
-            party_type="supplier",
+            _Opening(
+                scope=_DocumentScope(
+                    invoice,
+                    "purchase_invoice",
+                    str(supplier.id),
+                    FECHA_FACTURA,
+                    ledger_type="AP",
+                    party_type="supplier",
+                ),
+                valuation=_BookValuation(book_id, Decimal("100"), Decimal("3600"), Decimal("36")),
+                direction="debit",
+                account_id=control.id,
+            )
         )
         _apertura(
-            document=payment,
-            document_type="payment_entry",
-            party_id=supplier.id,
-            posting_date=FECHA_PAGO,
-            amount=Decimal("-100"),
-            book_id=book_id,
-            book_amount=Decimal("-3700"),
-            rate=Decimal("37"),
-            direction="credit",
-            account_id=control.id,
-            ledger_type="AP",
-            party_type="supplier",
+            _Opening(
+                scope=_DocumentScope(
+                    payment,
+                    "payment_entry",
+                    str(supplier.id),
+                    FECHA_PAGO,
+                    ledger_type="AP",
+                    party_type="supplier",
+                ),
+                valuation=_BookValuation(book_id, Decimal("-100"), Decimal("-3700"), Decimal("37")),
+                direction="credit",
+                account_id=control.id,
+            )
         )
         _gl_control(
-            book_id,
-            control.id,
-            invoice,
-            Decimal("3600"),
-            debit=False,
-            voucher_type="purchase_invoice",
-            party_type="supplier",
-            party_code="PRV001",
-            account_code="2101",
+            _ControlPosting(
+                book_id,
+                control.id,
+                invoice,
+                Decimal("3600"),
+                debit=False,
+                voucher_type="purchase_invoice",
+                dimensions=_ControlDimensions("supplier", "PRV001", "2101"),
+            )
         )
         _gl_control(
-            book_id,
-            control.id,
-            payment,
-            Decimal("3700"),
-            debit=True,
-            voucher_type="payment_entry",
-            party_type="supplier",
-            party_code="PRV001",
-            account_code="2101",
+            _ControlPosting(
+                book_id,
+                control.id,
+                payment,
+                Decimal("3700"),
+                debit=True,
+                voucher_type="payment_entry",
+                dimensions=_ControlDimensions("supplier", "PRV001", "2101"),
+            )
         )
         database.session.flush()
+        database.session.commit()
 
         post_payment_application_ar_ap(
             payment,
@@ -561,8 +637,11 @@ def test_espejo_ap_reconoce_la_perdida_realizada(entorno_contable_aislado):
         database.session.commit()
 
         fx_entries = _fx_entries()
-        assert any(entry.account_id == control.id and entry.credit == Decimal("100") for entry in fx_entries)
-        assert any(entry.account_id == loss_id and entry.debit == Decimal("100") for entry in fx_entries)
+        assert len(fx_entries) == 2
+        assert {(entry.account_id, entry.debit, entry.credit) for entry in fx_entries} == {
+            (control.id, Decimal("0"), Decimal("100")),
+            (loss_id, Decimal("100"), Decimal("0")),
+        }
         assert reconcile_arap_to_gl(company="cacao", as_of_date=FECHA_APLICACION).is_balanced is True
 
 
@@ -573,6 +652,7 @@ def test_falta_de_cuenta_cambiaria_bloquea_la_aplicacion(entorno_contable_aislad
         defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
         defaults.exchange_gain_account_id = None
         database.session.flush()
+        database.session.commit()
 
         with pytest.raises(ValueError, match="ganancia cambiaria realizada"):
             post_payment_application_ar_ap(
@@ -583,3 +663,4 @@ def test_falta_de_cuenta_cambiaria_bloquea_la_aplicacion(entorno_contable_aislad
                 allocation_date=FECHA_APLICACION,
             )
         database.session.rollback()
+        _assert_application_unchanged(invoice, payment)

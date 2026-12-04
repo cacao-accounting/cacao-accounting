@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting.bancos.cash_forecast_service import _compute_manual_projections
-from cacao_accounting.database import CashForecast, CashForecastEntry, database
+from cacao_accounting.database import CashForecast, CashForecastEntry, ExchangeRate, database
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"},
@@ -61,6 +61,8 @@ def test_manual_projection_add_and_edit_reject_infinity_without_mutation(app, au
         data=_entry_payload("Infinity"),
     )
     assert added.status_code == 302
+    add_result = client.get(added.headers["Location"])
+    assert "finito" in add_result.get_data(as_text=True)
     with app.app_context():
         assert (
             not database.session.execute(database.select(CashForecastEntry).filter_by(forecast_id=forecast_id)).scalars().all()
@@ -81,6 +83,8 @@ def test_manual_projection_add_and_edit_reject_infinity_without_mutation(app, au
         data=_entry_payload("Infinity"),
     )
     assert edited.status_code == 302
+    edit_result = client.get(edited.headers["Location"])
+    assert "finito" in edit_result.get_data(as_text=True)
     with app.app_context():
         assert database.session.get(CashForecastEntry, entry_id).amount == original_amount
 
@@ -164,13 +168,13 @@ def test_manual_projection_reports_missing_exchange_rate_without_losing_entry(mo
 
 
 @pytest.mark.usefixtures("entorno_contable")
-def test_cash_forecast_detail_marks_and_lists_projection_without_exchange_rate(app, authenticated_client, monkeypatch):
+def test_cash_forecast_detail_marks_and_lists_projection_without_exchange_rate(app, authenticated_client):
     """The forecast detail warns that balances are partial and preserves original amount details."""
-    from cacao_accounting.bancos import cash_forecast_service
-
     client = authenticated_client()
     forecast_id = _create_forecast(client)
     with app.app_context():
+        for origin, destination in (("USD", "NIO"), ("NIO", "USD")):
+            database.session.execute(database.delete(ExchangeRate).filter_by(origin=origin, destination=destination))
         forecast = database.session.get(CashForecast, forecast_id)
         entry = CashForecastEntry(
             forecast_id=forecast.id,
@@ -183,7 +187,6 @@ def test_cash_forecast_detail_marks_and_lists_projection_without_exchange_rate(a
         database.session.add(entry)
         database.session.commit()
 
-    monkeypatch.setattr(cash_forecast_service, "_lookup_exchange_rate", lambda *_args: None)
     response = client.get(f"/cash_management/cash-forecast/{forecast_id}")
 
     assert response.status_code == 200

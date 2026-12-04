@@ -14,9 +14,9 @@ from cacao_accounting.auth import proteger_passwd
 from cacao_accounting.auth.permisos import cargar_permisos_predeterminados
 from cacao_accounting.auth.roles import asigna_rol_a_usuario, crea_roles_predeterminados
 from cacao_accounting.config import configuracion
-from cacao_accounting.contabilidad.services import enforce_close_and_recurring_company_access
 from cacao_accounting.database import (
     AccountingPeriod,
+    Book,
     Currency,
     Entity,
     ExchangeRevaluation,
@@ -24,6 +24,9 @@ from cacao_accounting.database import (
     PeriodCloseCheck,
     PeriodCloseRun,
     RecurringJournalTemplate,
+    Roles,
+    RolesAccess,
+    RolesUser,
     User,
     UserCompanyAccess,
     database,
@@ -129,13 +132,6 @@ def _iniciar(client) -> None:
     assert response.status_code == 200
 
 
-def test_el_guard_de_compania_vive_en_el_blueprint_registrado(guard_contable):
-    """The registered accounting blueprint owns the company guard."""
-    application, _ = guard_contable
-    registered = application.blueprints["contabilidad"]
-    assert enforce_close_and_recurring_company_access in registered.before_request_funcs.get(None, [])
-
-
 @pytest.mark.parametrize(
     "path_key,path_template",
     [
@@ -200,11 +196,8 @@ def test_revalorizacion_de_compania_autorizada_sigue_disponible(guard_contable):
     assert response.status_code == 200
 
 
-def test_post_de_ruta_con_accion_propia_no_exige_autorizar():
-    """#1797: el guard aísla la compañía y no impone ``autorizar`` a todo POST."""
-    from flask import request as flask_request
-    from flask_login import login_user
-
+def test_post_de_accion_propia_se_ejecuta_sin_permiso_autorizar():
+    """#1797: un POST permitido por editar no exige también autorizar."""
     application = create_app(
         {
             **configuracion,
@@ -241,6 +234,9 @@ def test_post_de_ruta_con_accion_propia_no_exige_autorizar():
             ]
         )
         database.session.flush()
+        database.session.add(
+            Book(entity="alpha", code="B1", name="Principal", currency="NIO", status="activo", is_primary=True)
+        )
         period = AccountingPeriod(
             entity="alpha",
             name="PERIODO-ALPHA-10",
@@ -254,19 +250,41 @@ def test_post_de_ruta_con_accion_propia_no_exige_autorizar():
         run = PeriodCloseRun(company="alpha", period_id=period.id, run_status="open")
         database.session.add(run)
         database.session.commit()
-        crea_roles_predeterminados()
-        cargar_permisos_predeterminados()
-        asigna_rol_a_usuario("auxiliar", "accounting_auxiliar")
+        run_id = run.id
+        module_id = database.session.execute(database.select(Modules.id).filter_by(module="accounting")).scalar_one()
+        role = Roles(name="action_editor_no_approver", note="Edita sin autorizar")
+        database.session.add(role)
+        database.session.flush()
+        database.session.add_all(
+            [
+                RolesAccess(rol_id=role.id, module_id=module_id, access=True, view=True, edit=True, approve=False),
+                RolesUser(user_id="auxiliar", role_id=role.id, active=True),
+            ]
+        )
         database.session.commit()
-        usuario = database.session.get(User, "auxiliar")
+        auth_version = database.session.get(User, "auxiliar").auth_version
+    try:
+        client = application.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = "auxiliar"
+            session["_auth_version"] = auth_version
+            session["_fresh"] = True
+        response = client.post(f"/accounting/period-close/monthly/{run_id}/project-capitalization")
 
-        with application.test_request_context(
-            f"/accounting/period-close/monthly/{run.id}/project-capitalization", method="POST"
-        ):
-            flask_request.view_args = {"identifier": run.id}
-            login_user(usuario)
-            assert enforce_close_and_recurring_company_access() is None
-
-    with application.app_context():
-        database.session.remove()
-        database.engine.dispose()
+        assert response.status_code == 302
+        with application.app_context():
+            run = database.session.get(PeriodCloseRun, run_id)
+            checks = (
+                database.session.execute(
+                    database.select(PeriodCloseCheck).filter_by(close_run_id=run_id, check_type="project_capitalization")
+                )
+                .scalars()
+                .all()
+            )
+            assert run is not None and run.run_status == "in_progress"
+            assert len(checks) == 1
+            assert checks[0].check_status == "passed"
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()

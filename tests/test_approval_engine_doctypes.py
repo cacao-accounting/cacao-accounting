@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""Regressions for approval-engine document submission dispatch (#1022)."""
+"""Regressions for unsupported approval document types (#1022)."""
 
 from __future__ import annotations
 
@@ -14,17 +14,10 @@ import pytest
 
 from cacao_accounting.approval_engine import ApprovalEngine
 from cacao_accounting.database import (
-    Accounts,
     ApprovalAction,
     ApprovalMatrix,
     ApprovalRequest,
     CacaoConfig,
-    GLEntry,
-    Item,
-    Party,
-    SalesInvoice,
-    SalesInvoiceItem,
-    UOM,
     User,
     database,
 )
@@ -50,70 +43,6 @@ def _enable_approval_for_admin(doctype: str, admin: User) -> None:
         )
     )
     database.session.flush()
-
-
-def test_sales_debit_note_approved_is_submitted_and_posted(entorno_contable_aislado):
-    """An approved debit note reaches submitted state and produces its GL evidence."""
-    with entorno_contable_aislado.app.app_context():
-        customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
-        item = database.session.execute(database.select(Item).filter_by(code="ART01")).scalar_one()
-        uom = database.session.execute(database.select(UOM).filter_by(code="UND")).scalar_one()
-        income = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="4101")).scalar_one()
-        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
-        _enable_approval_for_admin("sales_debit_note", admin)
-
-        note = SalesInvoice(
-            company="cacao",
-            posting_date=date(2026, 5, 15),
-            document_date=date(2026, 5, 15),
-            document_no=f"ND-APP-{uuid4().hex[:10]}",
-            document_type="sales_debit_note",
-            customer_id=customer.id,
-            customer_name=customer.name,
-            transaction_currency="NIO",
-            base_currency="NIO",
-            exchange_rate=Decimal("1"),
-            total=Decimal("10"),
-            base_total=Decimal("10"),
-            grand_total=Decimal("10"),
-            base_grand_total=Decimal("10"),
-            outstanding_amount=Decimal("10"),
-            base_outstanding_amount=Decimal("10"),
-        )
-        database.session.add(note)
-        database.session.flush()
-        database.session.add(
-            SalesInvoiceItem(
-                sales_invoice_id=note.id,
-                item_code=item.code,
-                item_name=item.name,
-                qty=Decimal("1"),
-                qty_in_base_uom=Decimal("1"),
-                uom=uom.code,
-                rate=Decimal("10"),
-                amount=Decimal("10"),
-                base_amount=Decimal("10"),
-                income_account_id=income.id,
-            )
-        )
-        database.session.flush()
-
-        with entorno_contable_aislado.app.test_request_context("/"):
-            from flask_login import login_user
-
-            login_user(admin, force=True)
-            assert ApprovalEngine.handle_submission(note, admin, "Nota de débito") is True
-
-        request = database.session.execute(
-            database.select(ApprovalRequest).where(
-                ApprovalRequest.document_type == "sales_debit_note",
-                ApprovalRequest.document_id == note.id,
-            )
-        ).scalar_one()
-        entries = database.session.execute(database.select(GLEntry).filter_by(voucher_id=note.id)).scalars().all()
-        assert request.status == "Approved"
-        assert note.docstatus == 1
-        assert entries, "El submit aprobado debe generar movimientos del mayor."
 
 
 def test_solicitud_doctype_sin_dispatch_falla_antes_de_persistir(entorno_contable_aislado):
@@ -158,7 +87,10 @@ def test_solicitud_doctype_sin_dispatch_falla_antes_de_persistir(entorno_contabl
             .all()
         )
         assert solicitudes == []
-        assert database.session.get(BankTransaction, transaction_id) is transaction
+        database.session.expire_all()
+        persisted_transaction = database.session.get(BankTransaction, transaction_id)
+        assert persisted_transaction is not None
+        assert persisted_transaction.withdrawal == Decimal("5")
 
 
 def test_doctype_sin_dispatch_falla_sin_marcar_solicitud_aprobada(entorno_contable_aislado):
@@ -216,7 +148,3 @@ def test_doctype_sin_dispatch_falla_sin_marcar_solicitud_aprobada(entorno_contab
         assert persisted_request is not None and persisted_request.status == "Pending Approval"
         assert persisted_transaction is not None
         assert actions == []
-
-        with pytest.raises(ValueError, match="no tiene flujo de envío"):
-            ApprovalEngine._execute_submit("bank_transaction", transaction, admin)
-        assert database.session.get(ApprovalRequest, request.id).status == "Pending Approval"

@@ -12,7 +12,7 @@ nunca debe mostrar los códigos internos "Current"/"Projected" ni los estados
 from __future__ import annotations
 
 import os
-import re
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -20,8 +20,45 @@ import pytest
 from sqlalchemy import inspect
 
 ETIQUETAS_ZONA_TRADUCIDAS = {"Real", "Actual", "Proyectado"}
-INSIGNIA_ZONA = re.compile(r'badge bg-light text-dark small ms-1">([^<]+)</span>')
-INSIGNIA_ESTADO = re.compile(r'badge bg-secondary d-inline-block">([^<]+)</span>')
+
+
+class _ComparisonContentParser(HTMLParser):
+    """Read visible page text and table cells without relying on CSS classes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.visible_text: list[str] = []
+        self.table_rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+        self._inside_script_or_style = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style"}:
+            self._inside_script_or_style = True
+        elif tag == "tr":
+            self._row = []
+        elif tag in {"th", "td"} and self._row is not None:
+            self._cell = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style"}:
+            self._inside_script_or_style = False
+        elif tag in {"th", "td"} and self._row is not None and self._cell is not None:
+            self._row.append(" ".join(self._cell).strip())
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            if self._row:
+                self.table_rows.append(self._row)
+            self._row = None
+
+    def handle_data(self, data: str) -> None:
+        text = " ".join(data.split())
+        if not text or self._inside_script_or_style:
+            return
+        self.visible_text.append(text)
+        if self._cell is not None:
+            self._cell.append(text)
 
 
 def _crear_pronostico(cliente, version: str) -> str:
@@ -86,24 +123,26 @@ def test_comparativo_muestra_estados_y_zonas_traducidos(entorno_contable_aislado
     )
 
     assert respuesta.status_code == 200
-    html = respuesta.get_data(as_text=True)
+    parser = _ComparisonContentParser()
+    parser.feed(respuesta.get_data(as_text=True))
+    texto_visible = " ".join(parser.visible_text)
 
     # Los estados del escenario base y del comparado se renderizan con su etiqueta.
-    estados = INSIGNIA_ESTADO.findall(html)
-    assert "Borrador" in estados, "El escenario base debe mostrar la etiqueta Borrador."
-    assert "Aprobado" in estados, "El escenario comparado debe mostrar la etiqueta Aprobado."
+    assert "Borrador" in texto_visible, "El escenario base debe mostrar la etiqueta Borrador."
+    assert "Aprobado" in texto_visible, "El escenario comparado debe mostrar la etiqueta Aprobado."
     # El selector de escenarios también anuncia el estado de cada pronóstico.
-    assert "(Borrador)" in html and "(Aprobado)" in html
+    assert f"base-{sufijo} (Borrador)" in texto_visible
+    assert f"escenario-{sufijo} (Aprobado)" in texto_visible
 
     # Las zonas de la comparación solo pueden ser etiquetas traducidas.
-    zonas = INSIGNIA_ZONA.findall(html)
+    zonas = [zone for row in parser.table_rows if row for zone in ETIQUETAS_ZONA_TRADUCIDAS if zone in row[0]]
     assert zonas, "La tabla de comparación debe renderizar la zona de cada período."
-    assert set(zonas) <= ETIQUETAS_ZONA_TRADUCIDAS, f"Zonas sin traducir: {sorted(set(zonas) - ETIQUETAS_ZONA_TRADUCIDAS)}"
 
     # Ningún código interno llega al HTML como etiqueta.
     for codigo in ("Current", "Projected", "Draft", "Approved"):
-        assert codigo not in html, f"El código crudo {codigo} no debe aparecer en el comparativo."
+        assert codigo not in texto_visible, f"El código crudo {codigo} no debe aparecer en el comparativo."
 
     # Los importes se muestran en la moneda funcional de la compañía.
-    assert "NIO 100.00" in html
-    assert "NIO 50.00" in html
+    assert "NIO 100.00" in texto_visible
+    assert "NIO 50.00" in texto_visible
+    assert "NIO -50.00" in texto_visible  # 50 comparado - 100 base

@@ -25,11 +25,10 @@ from cacao_accounting.database import (
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
 
-def _crear_pagos_borrador(app, cantidad: int) -> list[str]:
+def _crear_pagos_borrador(app, cantidad: int) -> None:
     """Crea comprobantes de pago en borrador (docstatus=0) con numeración única."""
     sufijo = uuid4().hex[:8]
     with app.app_context():
-        identificadores = []
         for indice in range(cantidad):
             pago = PaymentEntry(
                 payment_type="pay",
@@ -38,10 +37,7 @@ def _crear_pagos_borrador(app, cantidad: int) -> list[str]:
                 docstatus=0,
             )
             database.session.add(pago)
-            database.session.flush()
-            identificadores.append(pago.id)
         database.session.commit()
-        return identificadores
 
 
 def _crear_usuario_solo_contabilidad(app) -> str:
@@ -86,6 +82,8 @@ def _cliente_como(app, user_id: str):
 
 def test_usuario_con_permiso_caja_recibe_pending_vouchers(app, authenticated_client):
     """El administrador ve el conteo de comprobantes en borrador en la sección contable."""
+    with app.app_context():
+        pagos_previos = database.session.query(PaymentEntry).filter_by(company="cacao", docstatus=0).count()
     _crear_pagos_borrador(app, 2)
 
     respuesta = authenticated_client().get("/api/dashboard/data?company=cacao")
@@ -97,7 +95,7 @@ def test_usuario_con_permiso_caja_recibe_pending_vouchers(app, authenticated_cli
     kpis = contabilidad["kpis"]
     assert "pending_vouchers" in kpis
     assert kpis["pending_vouchers"]["format"] == "count"
-    assert kpis["pending_vouchers"]["value"] >= 2
+    assert kpis["pending_vouchers"]["value"] == pagos_previos + 2
 
 
 def test_usuario_sin_permiso_caja_omite_pending_vouchers(app):

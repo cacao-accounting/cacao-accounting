@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from html.parser import HTMLParser
 from uuid import uuid4
 
 import pytest
@@ -30,6 +31,36 @@ from cacao_accounting.database import (
     User,
     database,
 )
+
+
+class _ReportRows(HTMLParser):
+    """Collect visible cells from report-table rows."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        del attrs
+        if tag == "tr":
+            self._row = []
+        elif tag == "td" and self._row is not None:
+            self._cell = []
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is not None and data.strip():
+            self._cell.append(data.strip())
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "td" and self._row is not None and self._cell is not None:
+            self._row.append(" ".join(self._cell))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            if self._row:
+                self.rows.append(self._row)
+            self._row = None
 
 
 @pytest.fixture
@@ -146,11 +177,21 @@ def test_presupuesto_aprobado_expone_estructura_y_cifras(presupuestos):
     with presupuestos["app"].app_context():
         reporte = BudgetReportService().get_real_vs_budget_report(_filtros(presupuestos["aprobado"], presupuestos))
 
-    assert reporte.columns
     assert reporte.ledger_currency == "NIO"
-    assert reporte.rows
-    assert any(row.values["account_code"] == "5201" for row in reporte.rows)
-    assert reporte.totals["budget"] == Decimal("1200.0000")
+    assert len(reporte.rows) == 1
+    row = reporte.rows[0].values
+    assert (row["account_code"], row["budget"], row["actual"], row["variance"], row["variance_pct"]) == (
+        "5201",
+        Decimal("1200.0000"),
+        Decimal("0.0000"),
+        Decimal("-1200.0000"),
+        Decimal("-100.0"),
+    )
+    assert reporte.totals == {
+        "budget": Decimal("1200.0000"),
+        "actual": Decimal("0.0000"),
+        "variance": Decimal("-1200.0000"),
+    }
 
 
 def test_rango_de_cuentas_filtra_presupuesto_en_servicio_y_ruta(presupuestos):
@@ -235,10 +276,11 @@ def test_rango_de_cuentas_filtra_presupuesto_en_servicio_y_ruta(presupuestos):
         query_string={"company": "cacao", **filters},
     )
     assert response.status_code == 200
-    html = response.get_data(as_text=True)
-    assert "4101" in html
-    assert "1,200.00" not in html
-    assert "50.00" not in html
+    parser = _ReportRows()
+    parser.feed(response.get_data(as_text=True))
+    assert len(parser.rows) == 1
+    assert parser.rows[0][1] == "4101"
+    assert parser.rows[0][6:10] == ["100.00", "100.00", "0.00", "0.00%"]
 
 
 def test_limites_parciales_de_periodo_filtran_servicio_y_ruta(presupuestos):
@@ -283,11 +325,15 @@ def test_limites_parciales_de_periodo_filtran_servicio_y_ruta(presupuestos):
         filters = _filtros(presupuestos["aprobado"], presupuestos)
         filters.update(period_from_id="P2026-05", period_to_id=None)
         reporte_desde = BudgetReportService().get_real_vs_budget_report(filters)
+        desde_por_periodo = {row.values["period_group"]: row.values["budget"] for row in reporte_desde.rows}
+        assert desde_por_periodo == {"Mayo 2026": Decimal("1200.0000"), "P2026-06": Decimal("200.0000")}
         assert reporte_desde.totals["budget"] == Decimal("1400.0000")
 
         filters.update(period_from_id=None, period_to_id="P2026-05")
         reporte_hasta = BudgetReportService().get_real_vs_budget_report(filters)
 
+    hasta_por_periodo = {row.values["period_group"]: row.values["budget"] for row in reporte_hasta.rows}
+    assert hasta_por_periodo == {"P2026-04": Decimal("100.0000"), "Mayo 2026": Decimal("1200.0000")}
     assert reporte_hasta.totals["budget"] == Decimal("1300.0000")
 
     filtros_http = _filtros(presupuestos["aprobado"], presupuestos)
@@ -299,9 +345,12 @@ def test_limites_parciales_de_periodo_filtran_servicio_y_ruta(presupuestos):
     )
 
     assert response.status_code == 200
-    html = response.get_data(as_text=True)
-    assert "1,400.00" in html
-    assert "P2026-04" not in html
+    parser = _ReportRows()
+    parser.feed(response.get_data(as_text=True))
+    assert [(row[0], row[7]) for row in parser.rows] == [
+        ("Mayo 2026", "1,200.00"),
+        ("P2026-06", "200.00"),
+    ]
 
 
 def test_reporte_http_con_datos_renderiza_var_porcentaje(presupuestos):
@@ -312,9 +361,11 @@ def test_reporte_http_con_datos_renderiza_var_porcentaje(presupuestos):
     )
 
     assert response.status_code == 200
-    html = response.get_data(as_text=True)
-    assert "Var %" in html
-    assert "1,200.00" in html
+    parser = _ReportRows()
+    parser.feed(response.get_data(as_text=True))
+    assert len(parser.rows) == 1
+    assert parser.rows[0][1] == "5201"
+    assert parser.rows[0][9] == "-100.00%"
 
 
 @pytest.mark.parametrize("bound", ["period_from_id", "period_to_id"])

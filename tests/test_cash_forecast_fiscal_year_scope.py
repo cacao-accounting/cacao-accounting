@@ -54,61 +54,83 @@ def _entradas(app, forecast_id: str) -> list[CashForecastEntry]:
         )
 
 
+def _eliminar_pronostico(app, forecast_id: str) -> None:
+    """Remove only the forecast rows created by this isolated scenario."""
+    with app.app_context():
+        database.session.execute(database.delete(CashForecastEntry).where(CashForecastEntry.forecast_id == forecast_id))
+        forecast = database.session.get(CashForecast, forecast_id)
+        if forecast is not None:
+            database.session.delete(forecast)
+        database.session.commit()
+
+
 def test_alta_y_edicion_rechazan_fechas_fuera_del_anio_fiscal(app, authenticated_client, entorno_contable):
     """La fecha estimada debe caer dentro del año fiscal; el rechazo no persiste."""
     cliente = authenticated_client()
-    forecast_id = _crear_pronostico(cliente)
+    forecast_id = None
+    try:
+        forecast_id = _crear_pronostico(cliente)
 
-    rechazo = cliente.post(
-        f"/cash_management/cash-forecast/{forecast_id}/entry/add",
-        data=_datos_entrada("2027-01-01"),
-    )
-    assert rechazo.status_code == 302
-    seguimiento = cliente.get(rechazo.headers["Location"])
-    assert "dentro del año fiscal" in seguimiento.get_data(as_text=True)
-    assert _entradas(app, forecast_id) == []
+        rechazo = cliente.post(
+            f"/cash_management/cash-forecast/{forecast_id}/entry/add",
+            data=_datos_entrada("2027-01-01"),
+        )
+        assert rechazo.status_code == 302
+        seguimiento = cliente.get(rechazo.headers["Location"])
+        assert "dentro del año fiscal" in seguimiento.get_data(as_text=True)
+        assert _entradas(app, forecast_id) == []
 
-    valida = cliente.post(
-        f"/cash_management/cash-forecast/{forecast_id}/entry/add",
-        data=_datos_entrada("2026-12-31"),
-    )
-    assert valida.status_code == 302
-    entradas = _entradas(app, forecast_id)
-    assert len(entradas) == 1
-    entry_id = entradas[0].id
+        valida = cliente.post(
+            f"/cash_management/cash-forecast/{forecast_id}/entry/add",
+            data=_datos_entrada("2026-12-31"),
+        )
+        assert valida.status_code == 302
+        entradas = _entradas(app, forecast_id)
+        assert len(entradas) == 1
+        entry_id = entradas[0].id
 
-    edicion = cliente.post(
-        f"/cash_management/cash-forecast/{forecast_id}/entry/{entry_id}/edit",
-        data=_datos_entrada("2027-01-02"),
-    )
-    assert edicion.status_code == 302
-    with app.app_context():
-        entry = database.session.get(CashForecastEntry, entry_id)
-        assert entry.estimated_date == date(2026, 12, 31)
+        edicion = cliente.post(
+            f"/cash_management/cash-forecast/{forecast_id}/entry/{entry_id}/edit",
+            data=_datos_entrada("2027-01-02"),
+        )
+        assert edicion.status_code == 302
+        seguimiento_edicion = cliente.get(edicion.headers["Location"])
+        assert "dentro del año fiscal" in seguimiento_edicion.get_data(as_text=True)
+        with app.app_context():
+            entry = database.session.get(CashForecastEntry, entry_id)
+            assert entry.estimated_date == date(2026, 12, 31)
+    finally:
+        if forecast_id is not None:
+            _eliminar_pronostico(app, forecast_id)
 
 
 def test_el_detalle_reporta_historicos_fuera_del_anio_fiscal(app, authenticated_client, entorno_contable):
     """Un registro histórico inconsistente se avisa sin cambiar su fecha."""
     cliente = authenticated_client()
-    forecast_id = _crear_pronostico(cliente)
-    with app.app_context():
-        forecast = database.session.get(CashForecast, forecast_id)
-        historico = CashForecastEntry(
-            forecast_id=forecast.id,
-            type="Income",
-            concept="Histórico fuera de rango",
-            currency="NIO",
-            amount=100,
-            estimated_date=date(2027, 3, 1),
-        )
-        database.session.add(historico)
-        database.session.commit()
-        entry_id = historico.id
+    forecast_id = None
+    try:
+        forecast_id = _crear_pronostico(cliente)
+        with app.app_context():
+            forecast = database.session.get(CashForecast, forecast_id)
+            historico = CashForecastEntry(
+                forecast_id=forecast.id,
+                type="Income",
+                concept="Histórico fuera de rango",
+                currency="NIO",
+                amount=100,
+                estimated_date=date(2027, 3, 1),
+            )
+            database.session.add(historico)
+            database.session.commit()
+            entry_id = historico.id
 
-    detalle = cliente.get(f"/cash_management/cash-forecast/{forecast_id}")
+        detalle = cliente.get(f"/cash_management/cash-forecast/{forecast_id}")
 
-    assert detalle.status_code == 200
-    assert "proyecciones fuera del año fiscal" in detalle.get_data(as_text=True)
-    with app.app_context():
-        entry = database.session.get(CashForecastEntry, entry_id)
-        assert entry.estimated_date == date(2027, 3, 1)
+        assert detalle.status_code == 200
+        assert "proyecciones fuera del año fiscal" in detalle.get_data(as_text=True)
+        with app.app_context():
+            entry = database.session.get(CashForecastEntry, entry_id)
+            assert entry.estimated_date == date(2027, 3, 1)
+    finally:
+        if forecast_id is not None:
+            _eliminar_pronostico(app, forecast_id)

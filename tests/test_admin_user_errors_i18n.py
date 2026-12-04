@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 from flask_babel import force_locale, gettext
 
+from cacao_accounting.auth.helpers import autenticar_usuario
 from cacao_accounting.database import Modules, User, database
 
 MENSAJES = {
@@ -68,5 +69,7 @@ def test_password_debil_http_muestra_error_en_ingles(app, authenticated_client, 
 
     assert response.status_code == 200
     cuerpo = response.get_data(as_text=True)
-    assert "Password too weak." in cuerpo
+    assert MENSAJES["Contraseña muy débil. Use al menos 8 caracteres, mayúsculas, minúsculas, números y símbolos."] in cuerpo
     assert "Contraseña muy débil" not in cuerpo
+    with app.app_context():
+        assert autenticar_usuario("admin", "AdminPass!123") is not None

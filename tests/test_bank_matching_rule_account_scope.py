@@ -23,9 +23,11 @@ from cacao_accounting.database import (
     Bank,
     BankAccount,
     BankMatchingRule,
+    BankTransaction,
     Currency,
     Entity,
     Modules,
+    PaymentEntry,
     User,
     UserCompanyAccess,
     database,
@@ -76,10 +78,44 @@ def bank_rule_scope_scenario():
         bank = Bank(name="Banco")
         database.session.add(bank)
         database.session.flush()
-        account_a = BankAccount(bank_id=bank.id, company="alpha", account_name="Cuenta A", account_no="A-1")
-        account_b = BankAccount(bank_id=bank.id, company="alpha", account_name="Cuenta B", account_no="B-1")
-        account_foreign = BankAccount(bank_id=bank.id, company="beta", account_name="Cuenta Beta", account_no="BE-1")
+        account_a = BankAccount(bank_id=bank.id, company="alpha", account_name="Cuenta A", account_no="A-1", currency="NIO")
+        account_b = BankAccount(bank_id=bank.id, company="alpha", account_name="Cuenta B", account_no="B-1", currency="NIO")
+        account_foreign = BankAccount(
+            bank_id=bank.id, company="beta", account_name="Cuenta Beta", account_no="BE-1", currency="NIO"
+        )
         database.session.add_all([account_a, account_b, account_foreign])
+        database.session.flush()
+        transaction_a = BankTransaction(
+            bank_account_id=account_a.id,
+            posting_date=date(2026, 5, 15),
+            deposit=Decimal("50"),
+            withdrawal=Decimal("0"),
+        )
+        transaction_b = BankTransaction(
+            bank_account_id=account_b.id,
+            posting_date=date(2026, 5, 15),
+            deposit=Decimal("50"),
+            withdrawal=Decimal("0"),
+        )
+        payment_a = PaymentEntry(
+            company="alpha",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            payment_type="receive",
+            bank_account_id=account_a.id,
+            currency="NIO",
+            received_amount=Decimal("50"),
+        )
+        payment_b = PaymentEntry(
+            company="alpha",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            payment_type="receive",
+            bank_account_id=account_b.id,
+            currency="NIO",
+            received_amount=Decimal("50"),
+        )
+        database.session.add_all([transaction_a, transaction_b, payment_a, payment_b])
         database.session.flush()
         scoped_rule = BankMatchingRule(
             company="alpha",
@@ -116,6 +152,10 @@ def bank_rule_scope_scenario():
             "account_a": account_a.id,
             "account_b": account_b.id,
             "account_foreign": account_foreign.id,
+            "transaction_a": transaction_a.id,
+            "transaction_b": transaction_b.id,
+            "payment_a": payment_a.id,
+            "payment_b": payment_b.id,
             "scoped_rule": scoped_rule.id,
             "company_rule": company_rule.id,
             "admin": f"admin-{suffix}",
@@ -142,7 +182,7 @@ def test_service_rejects_rule_scoped_to_another_account(bank_rule_scope_scenario
     app, ids = bank_rule_scope_scenario
 
     with app.app_context():
-        with pytest.raises(BankStatementError):
+        with pytest.raises(BankStatementError, match="otra cuenta bancaria"):
             apply_bank_matching_rule(ids["scoped_rule"], ids["account_b"], (date(2026, 5, 1), date(2026, 5, 31)))
 
 
@@ -156,6 +196,20 @@ def test_service_allows_rule_scope_and_company_wide_rule(bank_rule_scope_scenari
 
     assert scoped.rule_id == ids["scoped_rule"]
     assert company_wide.rule_id == ids["company_rule"]
+    assert set(scoped.candidates_by_transaction) == {ids["transaction_a"]}
+    assert set(company_wide.candidates_by_transaction) == {ids["transaction_b"]}
+    scoped_candidate = scoped.candidates_by_transaction[ids["transaction_a"]][0]
+    company_candidate = company_wide.candidates_by_transaction[ids["transaction_b"]][0]
+    assert (scoped_candidate.reference_id, scoped_candidate.amount, scoped_candidate.status) == (
+        ids["payment_a"],
+        Decimal("50"),
+        "exact",
+    )
+    assert (company_candidate.reference_id, company_candidate.amount, company_candidate.status) == (
+        ids["payment_b"],
+        Decimal("50"),
+        "exact",
+    )
 
 
 def test_manual_execution_rejects_another_account(bank_rule_scope_scenario):
@@ -204,5 +258,5 @@ def test_service_rejects_account_from_another_company(bank_rule_scope_scenario):
     app, ids = bank_rule_scope_scenario
 
     with app.app_context():
-        with pytest.raises(BankStatementError):
+        with pytest.raises(BankStatementError, match="no pertenece a la compañía de la regla"):
             apply_bank_matching_rule(ids["company_rule"], ids["account_foreign"], (date(2026, 5, 1), date(2026, 5, 31)))

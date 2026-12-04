@@ -6,20 +6,23 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
-from threading import Barrier, Event
+from threading import Event, get_ident
 from typing import Any, cast
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, or_, text, update
+from sqlalchemy import create_engine, text
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
+from cacao_accounting.contabilidad import balance_confirmation_bp
+from cacao_accounting.contabilidad.balance_confirmation import compute_snapshot_hash
 from cacao_accounting.contabilidad.balance_confirmation_bp import _mark_expired
 from cacao_accounting.database import (
     BalanceConfirmation,
@@ -33,25 +36,8 @@ from cacao_accounting.database import (
 pytestmark = pytest.mark.database
 
 
-def _app(tmp_path):
-    application = create_app(
-        {
-            **configuracion,
-            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'balance-race.sqlite'}",
-            "SQLALCHEMY_ENGINE_OPTIONS": {"connect_args": {"timeout": 30}},
-            "SQLALCHEMY_TRACK_MODIFICATIONS": False,
-            "WTF_CSRF_ENABLED": False,
-            "TESTING": True,
-            "MODO_ESCRITORIO": False,
-        }
-    )
-    with application.app_context():
-        database.create_all()
-    return application
-
-
-def _confirmacion(application, *, expira_en: timedelta) -> str:
-    sufijo = uuid4().hex[:6]
+def _confirmacion(application, *, expira_en: timedelta) -> tuple[str, str, str]:
+    sufijo = uuid4().hex[:12]
     token = f"race-{sufijo}"
     with application.app_context():
         database.session.add_all(
@@ -80,125 +66,57 @@ def _confirmacion(application, *, expira_en: timedelta) -> str:
             cutoff_date=date(2026, 5, 31),
             status="sent",
             expires_at=datetime.now(timezone.utc) + expira_en,
+            snapshot_json=json.dumps({"items": [], "totals": {}, "company_name": "Alfa"}),
         )
+        confirmation.snapshot_hash = compute_snapshot_hash(json.loads(confirmation.snapshot_json))
         database.session.add(confirmation)
         database.session.flush()
-        database.session.add(
-            BalanceConfirmationInvitation(
-                balance_confirmation_id=confirmation.id,
-                email="cliente@example.test",
-                token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
-                verification_code_hash=hashlib.sha256(b"123456").hexdigest(),
-                status="pending",
-                failed_attempts=0,
-                expires_at=confirmation.expires_at,
-            )
+        invitation = BalanceConfirmationInvitation(
+            balance_confirmation_id=confirmation.id,
+            email="cliente@example.test",
+            token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            verification_code_hash=hashlib.sha256(b"123456").hexdigest(),
+            status="pending",
+            failed_attempts=0,
+            expires_at=confirmation.expires_at,
         )
+        database.session.add(invitation)
         database.session.commit()
-        return confirmation.id
+        return confirmation.id, token, invitation.id
 
 
-def _responder(
-    application,
-    confirmation_id: str,
-    *,
-    now: datetime | None = None,
-    capturado: Event | None = None,
-    continuar: Event | None = None,
-) -> int:
-    with application.app_context():
-        now = now or datetime.now(timezone.utc)
-        if capturado is not None:
-            capturado.set()
-        if continuar is not None:
-            assert continuar.wait(timeout=30), "No se liberó la respuesta capturada"
-        result = database.session.execute(
-            update(BalanceConfirmation)
-            .where(
-                BalanceConfirmation.id == confirmation_id,
-                BalanceConfirmation.status.in_(("sent", "viewed")),
-                BalanceConfirmation.response_type.is_(None),
-                BalanceConfirmation.responded_at.is_(None),
-                or_(BalanceConfirmation.expires_at.is_(None), BalanceConfirmation.expires_at >= now),
-            )
-            .values(status="confirmed", response_type="confirmed", responded_at=now)
-            .execution_options(synchronize_session=False)
-        )
-        database.session.commit()
-        return int(getattr(result, "rowcount", 0))
+def _post_public_response(application, confirmation_id: str, token: str, invitation_id: str):
+    """Answer through the same public route used by an external reviewer."""
+    client = application.test_client()
+    with client.session_transaction() as session:
+        session[f"verified_confirmation_{confirmation_id}"] = invitation_id
+        session[f"verified_confirmation_name_{confirmation_id}"] = ("Cliente", "Prueba")
+    return client.post(f"/confirm-balance/{token}/respond", data={"response_type": "confirmed"})
 
 
 def _expirar(
     application,
     confirmation_id: str,
     *,
-    now: datetime | None = None,
+    now: datetime,
     capturado: Event | None = None,
-    continuar: Event | None = None,
 ) -> bool:
-    from cacao_accounting.contabilidad import balance_confirmation_bp
-
     with application.app_context():
         confirmation = database.session.get(BalanceConfirmation, confirmation_id)
         if capturado is not None:
             capturado.set()
-        if continuar is not None:
-            assert continuar.wait(timeout=30), "No se liberó la expiración capturada"
-        if now is None:
+        expiration_thread = get_ident()
+        original_clock = balance_confirmation_bp._utcnow
+
+        def clock_for_expiration_thread():
+            if get_ident() == expiration_thread:
+                return now
+            return original_clock()
+
+        with patch.object(balance_confirmation_bp, "_utcnow", side_effect=clock_for_expiration_thread):
             resultado = _mark_expired(confirmation)
-        else:
-            with patch.object(balance_confirmation_bp, "_utcnow", return_value=now):
-                resultado = _mark_expired(confirmation)
         database.session.commit()
         return resultado
-
-
-def _carrera(application, confirmation_id: str) -> tuple[int, bool]:
-    barrier = Barrier(2, timeout=30)
-    with ThreadPoolExecutor(max_workers=2) as workers:
-
-        def responder():
-            barrier.wait()
-            return _responder(application, confirmation_id)
-
-        def expirar():
-            barrier.wait()
-            return _expirar(application, confirmation_id)
-
-        respuesta = workers.submit(responder)
-        expiracion = workers.submit(expirar)
-        return respuesta.result(timeout=30), expiracion.result(timeout=30)
-
-
-def test_respuesta_gana_y_expiracion_no_sobrescribe_estado_terminal(tmp_path):
-    application = _app(tmp_path)
-    confirmation_id = _confirmacion(application, expira_en=timedelta(hours=1))
-    try:
-        filas, _ = _carrera(application, confirmation_id)
-        with application.app_context():
-            confirmation = database.session.get(BalanceConfirmation, confirmation_id)
-            assert filas == 1
-            assert confirmation.status == "confirmed"
-            assert confirmation.response_type == "confirmed"
-    finally:
-        with application.app_context():
-            database.session.remove()
-            database.engine.dispose()
-
-
-def test_expiracion_gana_y_respuesta_no_sobrescribe(tmp_path):
-    application = _app(tmp_path)
-    confirmation_id = _confirmacion(application, expira_en=timedelta(seconds=-1))
-    try:
-        filas, _ = _carrera(application, confirmation_id)
-        with application.app_context():
-            confirmation = database.session.get(BalanceConfirmation, confirmation_id)
-            assert confirmation.status == "expired"
-            assert filas == 0
-    finally:
-        with application.app_context():
-            database.session.remove()
-            database.engine.dispose()
 
 
 def _postgresql_uri() -> str:
@@ -250,84 +168,90 @@ def _postgresql_app(uri: str):
         bootstrap_engine.dispose()
 
 
-def test_postgresql_expiracion_posterior_gana_contra_respuesta_vigente():
-    """La respuesta captura tiempo válido, pero el CAS posterior pierde contra expired."""
+def test_postgresql_respuesta_publica_gana_y_expiracion_no_sobrescribe(monkeypatch):
+    """La ruta pública gana con lock y una expiración concurrente no la revierte."""
     with _postgresql_app(_postgresql_uri()) as application:
-        confirmation_id = _confirmacion(application, expira_en=timedelta(hours=1))
+        confirmation_id, token, invitation_id = _confirmacion(application, expira_en=timedelta(hours=1))
         with application.app_context():
             confirmation = database.session.get(BalanceConfirmation, confirmation_id)
             assert confirmation is not None and confirmation.expires_at is not None
             deadline = confirmation.expires_at
-        respuesta_capturada = Event()
+        validada = Event()
         continuar_respuesta = Event()
-        expiracion_capturada = Event()
+        original_validation = balance_confirmation_bp._validated_public_response
+
+        def validate_then_hold():
+            result = original_validation()
+            validada.set()
+            assert continuar_respuesta.wait(timeout=30), "No se liberó la respuesta pública"
+            return result
+
+        monkeypatch.setattr(balance_confirmation_bp, "_validated_public_response", validate_then_hold)
         with ThreadPoolExecutor(max_workers=2) as workers:
-            respuesta = workers.submit(
-                _responder,
-                application,
-                confirmation_id,
-                now=deadline - timedelta(seconds=1),
-                capturado=respuesta_capturada,
-                continuar=continuar_respuesta,
-            )
+            response = workers.submit(_post_public_response, application, confirmation_id, token, invitation_id)
             try:
-                assert respuesta_capturada.wait(timeout=10)
-                expiracion = workers.submit(
-                    _expirar,
-                    application,
-                    confirmation_id,
-                    now=deadline + timedelta(seconds=1),
-                    capturado=expiracion_capturada,
+                assert validada.wait(timeout=10), "La ruta pública no validó la respuesta"
+                expiration_started = Event()
+                expiration = workers.submit(
+                    _expirar, application, confirmation_id, now=deadline + timedelta(seconds=1), capturado=expiration_started
                 )
-                assert expiracion_capturada.wait(timeout=10)
-                assert expiracion.result(timeout=30) is True
+                assert expiration_started.wait(timeout=10)
             finally:
                 continuar_respuesta.set()
-            filas = respuesta.result(timeout=30)
+            response = response.result(timeout=30)
+            expired = expiration.result(timeout=30)
 
         with application.app_context():
             confirmation = database.session.get(BalanceConfirmation, confirmation_id)
-            assert filas == 0
-            assert confirmation.status == "expired"
-            assert confirmation.response_type is None
-            assert confirmation.responded_at is None
+            invitation = database.session.get(BalanceConfirmationInvitation, invitation_id)
+            assert response.status_code == 200
+            assert expired is False
+            assert confirmation.status == "confirmed"
+            assert confirmation.response_type == "confirmed"
+            assert confirmation.responded_at is not None
+            assert invitation.status == "responded"
 
 
-def test_postgresql_respuesta_vigente_gana_contra_expiracion_posterior():
-    """La expiración captura tiempo vencido, pero su CAS posterior pierde contra confirmed."""
+def test_postgresql_expiracion_gana_y_ruta_publica_rechaza_respuesta(monkeypatch):
+    """La ruta pública no responde una solicitud cuya expiración está en curso."""
     with _postgresql_app(_postgresql_uri()) as application:
-        confirmation_id = _confirmacion(application, expira_en=timedelta(hours=1))
+        confirmation_id, token, invitation_id = _confirmacion(application, expira_en=timedelta(hours=1))
         with application.app_context():
             confirmation = database.session.get(BalanceConfirmation, confirmation_id)
             assert confirmation is not None and confirmation.expires_at is not None
             deadline = confirmation.expires_at
-        expiracion_capturada = Event()
-        continuar_expiracion = Event()
+        expiration_updated = Event()
+        continue_expiration = Event()
+        original_log = balance_confirmation_bp.log_balance_confirmation_event
+
+        def log_then_hold(confirmation, action, **kwargs):
+            if action == "balance_confirmation_expired":
+                expiration_updated.set()
+                assert continue_expiration.wait(timeout=30), "No se liberó la expiración"
+            return original_log(confirmation, action, **kwargs)
+
+        monkeypatch.setattr(balance_confirmation_bp, "log_balance_confirmation_event", log_then_hold)
         with ThreadPoolExecutor(max_workers=2) as workers:
             expiracion = workers.submit(
                 _expirar,
                 application,
                 confirmation_id,
                 now=deadline + timedelta(seconds=1),
-                capturado=expiracion_capturada,
-                continuar=continuar_expiracion,
             )
             try:
-                assert expiracion_capturada.wait(timeout=10)
-                filas = workers.submit(
-                    _responder,
-                    application,
-                    confirmation_id,
-                    now=deadline - timedelta(seconds=1),
-                ).result(timeout=30)
+                assert expiration_updated.wait(timeout=10), "La transición de expiración no escribió estado"
+                response = workers.submit(_post_public_response, application, confirmation_id, token, invitation_id)
             finally:
-                continuar_expiracion.set()
+                continue_expiration.set()
+            response = response.result(timeout=30)
             expiro = expiracion.result(timeout=30)
 
         with application.app_context():
             confirmation = database.session.get(BalanceConfirmation, confirmation_id)
-            assert filas == 1
-            assert expiro is False
-            assert confirmation.status == "confirmed"
-            assert confirmation.response_type == "confirmed"
-            assert confirmation.responded_at is not None
+            invitation = database.session.get(BalanceConfirmationInvitation, invitation_id)
+            assert response.status_code == 302
+            assert expiro is True
+            assert confirmation.status == "expired"
+            assert confirmation.response_type is None
+            assert confirmation.responded_at is None
+            assert invitation.status == "expired"

@@ -5,25 +5,30 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 
 import pytest
 from openpyxl import Workbook
-from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, to_excel
+from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH
 
 from cacao_accounting.imports.readers.xlsx_reader import XLSXReader
 from cacao_accounting.imports.utils.dates import parse_import_date
 
 
-@pytest.mark.parametrize("epoch", [WINDOWS_EPOCH, MAC_EPOCH], ids=["1900", "1904"])
+@pytest.mark.parametrize(
+    ("epoch", "serial"),
+    [(WINDOWS_EPOCH, 46157), (MAC_EPOCH, 44695)],
+    ids=["1900", "1904"],
+)
 @pytest.mark.parametrize("date_header", ["date", "fecha_contabilizacion"], ids=["en-date", "es-bank-date"])
-def test_xlsx_numeric_date_serial_uses_workbook_epoch(tmp_path, epoch, date_header):
+def test_xlsx_numeric_date_serial_uses_workbook_epoch(tmp_path, epoch, serial, date_header):
     """Seriales XLSX en fechas se normalizan y no alteran otras columnas."""
     workbook = Workbook()
     workbook.epoch = epoch
     worksheet = workbook.active
     worksheet.append([date_header, "amount"])
-    worksheet.append([to_excel(datetime(2026, 5, 15), epoch=epoch), to_excel(datetime(2026, 5, 15), epoch=epoch)])
+    # Independiente de openpyxl: los días transcurridos son 46157/44695 desde cada epoch XLS.
+    worksheet.append([serial, serial])
     path = tmp_path / "date_serials.xlsx"
     workbook.save(path)
     workbook.close()
@@ -32,7 +37,7 @@ def test_xlsx_numeric_date_serial_uses_workbook_epoch(tmp_path, epoch, date_head
 
     assert table.rows[0][0] == "2026-05-15"
     assert parse_import_date(table.rows[0][0]) == date(2026, 5, 15)
-    assert table.rows[0][1] == str(int(to_excel(datetime(2026, 5, 15), epoch=epoch)))
+    assert table.rows[0][1] == str(serial)
 
 
 @pytest.mark.parametrize("serial", [0, -1, 999999999])

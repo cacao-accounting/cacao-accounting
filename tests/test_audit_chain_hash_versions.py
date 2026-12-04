@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#2079: el hash de auditoría conserva los formatos heredado (v1) y actual (v2).
+"""Compatibilidad de los formatos heredado (v1) y actual (v2) del hash de auditoría.
 
 La versión v1 no ata la identidad de la fila; v2 incluye el ``id``. La
 verificación debe resolver la versión desde la fila para no reescribir
@@ -45,6 +45,10 @@ def test_hash_v1_ignora_identidad_y_v2_la_incluye():
     primera = _fila(id="AUD-A")
     segunda = _fila(id="AUD-B")
 
+    # Vectores SHA-256 calculados sobre el JSON canónico documentado, no sobre
+    # el resultado de otra ruta de código del verificador.
+    assert compute_payload_hash(primera, version=1) == "0ddffa33fb55283579351833d62cb3485e541f122069494c705ccf41777bd9d5"
+    assert compute_payload_hash(primera, version=2) == "5b48d7cface98784d4f088f4c9334fbf49e73e08e27e23f07ff5744179b6ed3f"
     assert compute_payload_hash(primera, version=1) == compute_payload_hash(segunda, version=1)
     assert compute_payload_hash(primera, version=2) != compute_payload_hash(segunda, version=2)
 

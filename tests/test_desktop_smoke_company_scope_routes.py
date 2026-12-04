@@ -101,4 +101,4 @@ def test_desktop_mode_user_selector_returns_the_local_directory(desktop_app):
     response = client.get("/api/search-select?doctype=user")
 
     assert response.status_code == 200
-    assert user_id in {option["value"] for option in response.get_json()["results"]}
+    assert {option["value"] for option in response.get_json()["results"]} == {user_id}

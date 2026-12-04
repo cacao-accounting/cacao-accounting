@@ -21,8 +21,11 @@ from cacao_accounting.database import (
     Accounts,
     Bank,
     BankAccount,
+    DocumentRelation,
+    GLEntry,
     Modules,
     PaymentEntry,
+    PaymentReference,
     Roles,
     RolesAccess,
     RolesUser,
@@ -100,22 +103,27 @@ def _payload(cuentas: dict, referencia: str | None = None) -> dict[str, str]:
     return data
 
 
-def _conteo_pagos(app) -> int:
-    """Cantidad actual de pagos persistidos."""
+def _conteos_evidencia_pago(app) -> tuple[int, int, int, int]:
+    """Return persisted payment and ledger evidence counts."""
     with app.app_context():
-        return len(database.session.execute(database.select(PaymentEntry)).scalars().all())
+        return (
+            database.session.query(PaymentEntry).count(),
+            database.session.query(PaymentReference).count(),
+            database.session.query(DocumentRelation).filter_by(target_type="payment_entry").count(),
+            database.session.query(GLEntry).filter_by(voucher_type="payment_entry").count(),
+        )
 
 
 def test_validation_error_rerenderiza_el_formulario_de_transferencia(app, transferencia, authenticated_client):
     """Un POST inválido conserva `bankTransferForm` y no persiste pagos."""
-    antes = _conteo_pagos(app)
+    antes = _conteos_evidencia_pago(app)
     client = authenticated_client("admin")
 
     response = client.post(RUTA, data={"payment_type": "internal_transfer"})
 
     assert response.status_code == 200
     assert "bankTransferForm" in response.get_data(as_text=True)
-    assert _conteo_pagos(app) == antes
+    assert _conteos_evidencia_pago(app) == antes
 
 
 def test_usuario_sin_crear_recibe_403(app, transferencia):
@@ -144,12 +152,12 @@ def test_usuario_sin_crear_recibe_403(app, transferencia):
     with client.session_transaction() as session:
         session["_user_id"] = user_id
         session["_fresh"] = True
-    antes = _conteo_pagos(app)
+    antes = _conteos_evidencia_pago(app)
 
     response = client.post(RUTA, data=_payload(transferencia))
 
     assert response.status_code == 403
-    assert _conteo_pagos(app) == antes
+    assert _conteos_evidencia_pago(app) == antes
 
 
 def test_fallo_de_numeracion_revierte_y_recupera_el_formulario(app, transferencia, authenticated_client, monkeypatch):
@@ -161,7 +169,7 @@ def test_fallo_de_numeracion_revierte_y_recupera_el_formulario(app, transferenci
         raise ValueError("fallo de numeración")
 
     monkeypatch.setattr(bank_services, "assign_document_identifier", _falla)
-    antes = _conteo_pagos(app)
+    antes = _conteos_evidencia_pago(app)
     client = authenticated_client("admin")
 
     response = client.post(RUTA, data=_payload(transferencia))
@@ -169,7 +177,7 @@ def test_fallo_de_numeracion_revierte_y_recupera_el_formulario(app, transferenci
     assert llamado["valor"] is True
     assert response.status_code == 200
     assert "bankTransferForm" in response.get_data(as_text=True)
-    assert _conteo_pagos(app) == antes
+    assert _conteos_evidencia_pago(app) == antes
 
 
 def test_referencia_externa_se_persiste_en_reference_no(app, transferencia, authenticated_client):
@@ -292,7 +300,7 @@ def test_la_nota_no_consume_contadores_externos(app, transferencia, authenticate
 def test_rechazo_conserva_los_datos_del_formulario(app, transferencia, authenticated_client):
     """#2044: un rechazo devuelve el formulario con los datos enviados."""
     referencia = f"REF-{uuid4().hex[:8]}"
-    antes = _conteo_pagos(app)
+    antes = _conteos_evidencia_pago(app)
     client = authenticated_client("admin")
     data = _payload(transferencia, referencia)
     data["target_bank_account_id"] = "CUENTA-INEXISTENTE"
@@ -307,4 +315,4 @@ def test_rechazo_conserva_los_datos_del_formulario(app, transferencia, authentic
     assert re.search(r'initialValue:\s*"' + re.escape(str(data["bank_account_id"])) + '"', html)
     assert re.search(r'initialValue:\s*"CUENTA-INEXISTENTE"', html)
     assert re.search(r'"reference_no":\s*"' + re.escape(referencia) + '"', html)
-    assert _conteo_pagos(app) == antes
+    assert _conteos_evidencia_pago(app) == antes

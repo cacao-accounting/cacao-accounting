@@ -128,8 +128,19 @@ def test_regla_global_respeta_el_mismo_filtro(entorno_contable_aislado):
         transaccion, pago, regla = _escenario_referencia("PAGO inv-2026-05", regla_global=True)
 
         assert regla.bank_account_id is None
-        assert auto_reconcile_bank_transaction(transaccion.id).rule_id == regla.id
+        resultado = auto_reconcile_bank_transaction(transaccion.id)
+
+        assert resultado.reconciled is True
+        assert resultado.reason is None
+        assert resultado.rule_id == regla.id
+        assert resultado.candidate_reference_id == pago.id
+        assert resultado.allocated_amount == Decimal("100")
         assert database.session.get(BankTransaction, transaccion.id).payment_entry_id == pago.id
+        filas = (
+            database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaccion.id)).scalars().all()
+        )
+        assert len(filas) == 1
+        assert filas[0].target_id == pago.id
 
 
 def test_regla_sin_filtro_acepta_referencia_ausente(entorno_contable_aislado):
@@ -143,8 +154,16 @@ def test_regla_sin_filtro_acepta_referencia_ausente(entorno_contable_aislado):
         resultado = auto_reconcile_bank_transaction(transaccion.id)
 
         assert resultado.reconciled is True
+        assert resultado.reason is None
         assert resultado.rule_id == regla.id
         assert resultado.candidate_reference_id == pago.id
+        assert resultado.allocated_amount == Decimal("100")
+        assert database.session.get(BankTransaction, transaccion.id).is_reconciled is True
+        filas = (
+            database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaccion.id)).scalars().all()
+        )
+        assert len(filas) == 1
+        assert filas[0].target_id == pago.id
 
 
 def test_filtro_manual_y_automatico_comparten_semantica(entorno_contable_aislado):
@@ -153,7 +172,7 @@ def test_filtro_manual_y_automatico_comparten_semantica(entorno_contable_aislado
     actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
     with app.test_request_context("/"):
         login_user(database.session.get(User, actor_id))
-        transaccion, _, regla = _escenario_referencia("PAGO inv-2026-05")
+        transaccion, pago, regla = _escenario_referencia("PAGO inv-2026-05")
         ajena = BankTransaction(
             bank_account_id=transaccion.bank_account_id,
             posting_date=date(2026, 5, 15),
@@ -178,6 +197,16 @@ def test_filtro_manual_y_automatico_comparten_semantica(entorno_contable_aislado
         )
 
         assert set(corrida.candidates_by_transaction) == {transaccion.id}
+        candidatos_manual = corrida.candidates_by_transaction[transaccion.id]
+        assert len(candidatos_manual) == 1
+        assert candidatos_manual[0].reference_id == pago.id
+        assert candidatos_manual[0].status == "exact"
+        assert candidatos_manual[0].amount == Decimal("100")
+
+        automatico = auto_reconcile_bank_transaction(transaccion.id)
+        assert automatico.reconciled is True
+        assert automatico.candidate_reference_id == candidatos_manual[0].reference_id
+        assert automatico.allocated_amount == candidatos_manual[0].amount
 
 
 def test_comodines_sql_no_alteran_el_filtro_compartido(entorno_contable_aislado):
@@ -198,3 +227,8 @@ def test_comodines_sql_no_alteran_el_filtro_compartido(entorno_contable_aislado)
         assert resultado.reconciled is False
         assert resultado.reason == "no_active_rule"
         assert corrida.candidates_by_transaction == {}
+        assert database.session.get(BankTransaction, transaccion.id).is_reconciled is False
+        assert (
+            database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaccion.id)).scalars().all()
+            == []
+        )

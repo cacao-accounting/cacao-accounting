@@ -10,6 +10,7 @@ filas propias (lote, líneas en staging, cuenta y centro de costo) en
 
 from __future__ import annotations
 
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -68,31 +69,23 @@ def _limpiar(budget_id: str, account_code: str | None = None, cc_code: str | Non
     database.session.commit()
 
 
-def test_parse_csv_normaliza_bom_en_el_encabezado(app, entorno_contable):
-    """El BOM UTF-8 no forma parte del nombre de la primera columna."""
-    del entorno_contable
-    contenido = "\ufeffCuenta,Mayo 2026\n1101,10\n".encode("utf-8")
-    with app.app_context():
-        filas = BudgetImportService()._parse_csv(contenido)
-
-    assert filas and "Cuenta" in filas[0]
-    assert "\ufeffCuenta" not in filas[0]
-
-
 @pytest.mark.parametrize("contenido", [b"", b"Cuenta,Mayo 2026\n"])
 def test_validate_import_rechaza_archivos_sin_filas(app, entorno_contable, contenido):
     """Cero bytes o solo encabezados no crean un lote validado."""
     del entorno_contable
     with app.app_context():
         budget_id = _presupuesto()
-        antes = database.session.execute(database.select(database.func.count(BudgetImport.id))).scalar_one()
 
         try:
             with pytest.raises(BudgetError, match="no contiene filas de datos"):
                 BudgetImportService().validate_import(budget_id, "vacio.csv", contenido, _usuario())
 
-            despues = database.session.execute(database.select(database.func.count(BudgetImport.id))).scalar_one()
-            assert despues == antes
+            lotes = (
+                database.session.execute(database.select(BudgetImport.id).where(BudgetImport.budget_id == budget_id))
+                .scalars()
+                .all()
+            )
+            assert lotes == []
         finally:
             _limpiar(budget_id)
 
@@ -133,6 +126,14 @@ def test_validate_import_acepta_csv_con_bom(app, entorno_contable):
                 .all()
             )
             assert len(staging) == 1
+            cuenta = database.session.execute(database.select(Accounts).filter_by(code=cuenta_code)).scalar_one()
+            centro = database.session.execute(database.select(CostCenter).filter_by(code=cc_code)).scalar_one()
+            assert (
+                staging[0].account_id,
+                staging[0].cost_center_id,
+                staging[0].period_id,
+                staging[0].amount,
+            ) == (cuenta.id, centro.id, "P2026-05", Decimal("10.00"))
         finally:
             _limpiar(budget_id, cuenta_code, cc_code)
             assert database.session.execute(database.select(Accounts).filter_by(code=cuenta_code)).scalar_one_or_none() is None
@@ -154,17 +155,19 @@ def test_validate_import_acepta_csv_con_bom(app, entorno_contable):
 def test_validate_import_rechaza_csv_sin_encabezado_no_crea_lote(app, entorno_contable):
     """#1627 QA: fila sin encabezado no deja lote persistible en sesión."""
     del entorno_contable
-    contenido = b"1101,ADM,10\n"
+    contenido = b"1101,ADM,10\n1102,ADM,20\n"
     with app.app_context():
         budget_id = _presupuesto()
-        antes = database.session.execute(database.select(database.func.count(BudgetImport.id))).scalar_one()
 
         try:
-            with pytest.raises(BudgetError):
+            with pytest.raises(BudgetError, match="Columna desconocida detectada:"):
                 BudgetImportService().validate_import(budget_id, "sin-header.csv", contenido, _usuario())
 
-            database.session.rollback()
-            despues = database.session.execute(database.select(database.func.count(BudgetImport.id))).scalar_one()
-            assert despues == antes
+            lotes = (
+                database.session.execute(database.select(BudgetImport.id).where(BudgetImport.budget_id == budget_id))
+                .scalars()
+                .all()
+            )
+            assert lotes == []
         finally:
             _limpiar(budget_id)

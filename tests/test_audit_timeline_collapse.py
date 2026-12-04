@@ -30,21 +30,6 @@ def _timeline_row() -> SimpleNamespace:
     )
 
 
-def test_colapso_de_eventos_anteriores_actualiza_etiqueta_tras_el_toggle(app):
-    """La etiqueta se actualiza en shown/hidden y no con el estado previo."""
-    with app.test_request_context("/"):
-        html = render_template_string(
-            "{% import 'macros.html' as m %}{{ m.audit_timeline(timeline, page_size=1) }}",
-            timeline=[_timeline_row(), _timeline_row()],
-        )
-
-    assert "onclick=" not in html
-    assert "shown.bs.collapse" in html
-    assert "hidden.bs.collapse" in html
-    assert "data-label-show=" in html
-    assert "data-label-hide=" in html
-
-
 # El contrato evento -> etiqueta del macro. La suite corre en Python y no
 # ejecuta el navegador; estas expresiones fijan el comportamiento completo:
 # qué texto muestra cada evento y qué asignación lo produce, de modo que
@@ -69,6 +54,7 @@ def test_la_etiqueta_resultante_sigue_el_estado_del_panel(app):
             timeline=[_timeline_row(), _timeline_row()],
         )
 
+    assert "onclick=" not in html
     pares = _ETIQUETAS.findall(html)
     assert pares, "El timeline debe declarar las etiquetas de ambos estados."
     for etiqueta_ver, etiqueta_ocultar in pares:

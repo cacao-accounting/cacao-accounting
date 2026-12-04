@@ -398,11 +398,6 @@ def _ledger_exchange_rate(
         return transaction_to_base * base_to_ledger
 
 
-def _account_code_for(account_id: str) -> str | None:
-    account = database.session.get(Accounts, account_id)
-    return getattr(account, "code", None)
-
-
 def _require_account(account_id: str | None, message: str) -> str:
     if not account_id:
         raise PostingError(message)
@@ -603,12 +598,17 @@ def _create_gl_entry(
     resolved_debit_in_ac = _resolve_currency_amount(debit_in_ac, params.debit, bool(context.transaction_currency))
     resolved_credit_in_ac = _resolve_currency_amount(credit_in_ac, params.credit, bool(context.transaction_currency))
 
+    account_id = _require_account(params.account_id, "Toda entrada GL requiere cuenta contable.")
+    account = database.session.get(Accounts, account_id)
+    if account is None or account.entity != context.company:
+        raise PostingError(_("La cuenta contable debe pertenecer a la compañía del documento."))
+
     entry = GLEntry(
         posting_date=context.posting_date,
         company=context.company,
         ledger_id=context.ledger_id,
-        account_id=_require_account(params.account_id, "Toda entrada GL requiere cuenta contable."),
-        account_code=_account_code_for(params.account_id),
+        account_id=account_id,
+        account_code=account.code,
         debit=debit,
         credit=credit,
         debit_in_account_currency=resolved_debit_in_ac,

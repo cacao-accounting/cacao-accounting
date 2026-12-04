@@ -54,6 +54,7 @@ def collaboration_scope_scenario():
         "alpha_sales": f"alpha-sales-{suffix}",
         "alpha_inventory": f"alpha-inventory-{suffix}",
         "alpha_no_module": f"alpha-no-module-{suffix}",
+        "beta_inventory": f"beta-inventory-{suffix}",
         "beta_sales": f"beta-sales-{suffix}",
     }
 
@@ -114,10 +115,12 @@ def collaboration_scope_scenario():
                 RolesUser(user_id=names["alpha_sales"], role_id=sales_role.id, active=True),
                 RolesUser(user_id=names["alpha_inventory"], role_id=inventory_role.id, active=True),
                 RolesUser(user_id=names["beta_sales"], role_id=sales_role.id, active=True),
+                RolesUser(user_id=names["beta_inventory"], role_id=inventory_role.id, active=True),
                 UserCompanyAccess(user_id=names["viewer"], company_code=company_alpha),
                 UserCompanyAccess(user_id=names["alpha_sales"], company_code=company_alpha),
                 UserCompanyAccess(user_id=names["alpha_inventory"], company_code=company_alpha),
                 UserCompanyAccess(user_id=names["alpha_no_module"], company_code=company_alpha),
+                UserCompanyAccess(user_id=names["beta_inventory"], company_code=company_beta),
                 UserCompanyAccess(user_id=names["beta_sales"], company_code=company_beta),
             ]
         )
@@ -157,6 +160,7 @@ def test_task_selector_only_lists_company_and_module_recipients(collaboration_sc
     body = response.get_data(as_text=True)
     assert ids["alpha_inventory"] in body
     assert ids["viewer"] in body
+    assert ids["beta_inventory"] not in body
     assert ids["beta_sales"] not in body
     assert ids["alpha_sales"] not in body
     assert ids["alpha_no_module"] not in body
@@ -188,8 +192,10 @@ def test_task_creation_rejects_ineligible_recipient(collaboration_scope_scenario
     client = _authenticated_client(app, ids["viewer"])
     path = f"/api/documents/delivery_note/{ids['note_id']}/tasks"
 
-    denied = client.post(path, json={"title": "Revisar entrega", "assigned_to": ids["beta_sales"]})
-    assert denied.status_code == 403
+    denied_company = client.post(path, json={"title": "Revisar entrega", "assigned_to": ids["beta_inventory"]})
+    denied_module = client.post(path, json={"title": "Revisar entrega", "assigned_to": ids["alpha_no_module"]})
+    assert denied_company.status_code == 403
+    assert denied_module.status_code == 403
     with app.app_context():
         assert database.session.execute(database.select(DocumentTask)).scalars().all() == []
 

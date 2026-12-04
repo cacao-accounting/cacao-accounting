@@ -1314,7 +1314,8 @@ def libros():
     """Listado de libros de contabilidad."""
     from cacao_accounting.database import Book, database
 
-    query = database.select(Book)
+    companias = authorized_company_codes("accounting")
+    query = database.select(Book).where(Book.entity.in_(companias))
     search = request.args.get("search")
     if search:
         query = query.filter(or_(Book.code.ilike(f"%{search}%"), Book.name.ilike(f"%{search}%")))
@@ -1346,6 +1347,7 @@ def libro(id_unidad):
     REGISTRO = database.session.execute(database.select(Book).filter_by(code=id_unidad)).scalar_one_or_none()
     if REGISTRO is None:
         abort(404)
+    exige_acceso_compania("accounting", REGISTRO.entity, "consultar")
     return render_template(
         "contabilidad/book.html",
         registro=REGISTRO,
