@@ -633,7 +633,7 @@
 | `tests/test_database_engine_smoke.py` | Persistencia: motor SQLAlchemy configurado | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; posterior 1 passed. REFACTOR código aleatorio de moneda a 64 bits y lectura tras `database.session.remove()`, verificando visibilidad desde sesión nueva. Mutación sustituye commit por flush; al cerrar sesión, la fila no persiste y la prueba falla. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Localmente configurado SQLite; matriz CI controla MySQL/PostgreSQL por separado. Commit `0540a2c7`. |
 | `tests/test_database_uri_logging.py` | Configuración/seguridad: diagnóstico de motor no expone URI | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final: 2 passed bajo xdist; configuración local SQLite. KEEP test unitario con URI sintética y prueba database que ejecuta versión real del motor configurado. No se registran usuario, contraseña, SSL ni token; ambas conservan dialecto/versión. Mutación que registró URI falló por revelar secretos. Sin cambios de tests/producto. |
 | `tests/test_database_url_parts.py` | Configuración/deploy: composición segura de URL PostgreSQL | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final tras refactor y restaurar mutación: 3 passed. KEEP contrato de caracteres reservados codificados y parseables. REFACTOR comprobación Compose para inspeccionar YAML parseado, no cadenas en source. REPLACE prueba directa del helper privado por importación aislada de la configuración pública, con CACAO_DB_* y asserts del URL resultante. Mutación que interpoló password cruda falló al parsear puerto; código restaurado. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `41971849`. |
-| `tests/test_db_version_postgres_uri.py` | 3 | pending |
+| `tests/test_db_version_postgres_uri.py` | Persistencia: query de versión según dialecto real | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final con database URI logging 5 passed. KEEP dos casos PostgreSQL (dialectos `postgresql`/`postgres`) que seleccionan VERSION() sin consultar SQLite. REFACTOR fixture SQLite para devolver una versión SQLite y no el falso valor PostgreSQL que hacía la prueba sintética. Mutación que seleccionó dialecto desde URI PostgreSQL ambigua falló al no ejecutar sqlite_version. Producto restaurado; Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `8fa801c2`. |
 | `tests/test_dead_code_contract.py` | 89 | pending |
 | `tests/test_dead_gettext_fallbacks_1119.py` | 7 | pending |
 | `tests/test_debit_note_pagination_endpoint.py` | 1 | pending |
@@ -3418,3 +3418,15 @@
 - Determinismo/alcance: SQLite usa un fichero único de `tmp_path`; código aleatorio de 64 bits; prueba marcada `database` y `CHECK_DATABASE` habilita motores externos. Esta sesión local comprobó SQLite; no sustituye la matriz PostgreSQL/MySQL que debe confirmarse en CI.
 - Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no está instalado en `.venv`.
 - Commit: `0540a2c7` (`test: verifica persistencia en sesión nueva`).
+
+### Revisión individual: `tests/test_db_version_postgres_uri.py`
+
+- Módulo: persistencia; selección de consulta de versión del motor efectivo, conforme al bug confirmado #1731.
+- Dependencias/componentes: `db_version()` recibe un bind simulado de dialecto y un resultado de consulta mínimo; configuración de URI se usa como señuelo para verificar que no determina la consulta.
+- Resultado previo: 3 passed en 8.51 s. Resultado final con `test_database_uri_logging.py`: 5 passed en 16.36 s.
+- KEEP los dos casos PostgreSQL paramétricos (`postgresql`, `postgres`) y sus assertions de `VERSION()` sin SQLite. REFACTOR el resultado simulado de SQLite: ahora representa `SQLite 3.50.0` en lugar del valor imposible `PostgreSQL 17`; conserva la comprobación de que un dialecto SQLite ejecuta `sqlite_version()` aunque la URI configurada diga PostgreSQL.
+- Cálculos: no aplica.
+- Capacidad de detección: mutación temporal que eligió la consulta desde el prefijo de URI en vez del dialecto del bind falló porque no se emitió `sqlite_version()`; se restauró `database/helpers.py` y el diff productivo quedó vacío.
+- Determinismo: dialectos y resultados se controlan en fixture local; monkeypatch limita el fake al test y xdist corre en paralelo.
+- Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no está instalado en `.venv`; no se modificó producto.
+- Commit: `8fa801c2` (`test: alinea fixture de versión al dialecto`).
