@@ -147,9 +147,6 @@ def test_nuevo_rechaza_tipo_sin_adaptador(app, authenticated_client, entorno_con
     """El POST no crea lotes con tipos que el servicio no puede resolver."""
     del entorno_contable
     client = authenticated_client("admin")
-    with app.app_context():
-        antes = database.session.execute(database.select(database.func.count(ImportBatch.id))).scalar_one()
-
     record_type = f"not_a_real_adapter_{uuid4().hex[:6]}"
     response = client.post(
         "/imports/new",
@@ -169,8 +166,10 @@ def test_nuevo_rechaza_tipo_sin_adaptador(app, authenticated_client, entorno_con
         )
     )
     with app.app_context():
-        despues = database.session.execute(database.select(database.func.count(ImportBatch.id))).scalar_one()
-    assert despues == antes
+        lote_creado = database.session.execute(
+            database.select(ImportBatch.id).filter_by(record_type=record_type)
+        ).scalar_one_or_none()
+    assert lote_creado is None
 
 
 @pytest.mark.skipif(is_desktop_mode(), reason="Imports deshabilitado en modo desktop.")
@@ -209,6 +208,7 @@ def test_detalle_no_falla_con_tipo_sin_adaptador(app, authenticated_client, ento
         response = authenticated_client("admin").get(f"/imports/{lote_id}")
 
         assert response.status_code == 200
+        assert "not_a_real_adapter" in response.get_data(as_text=True)
     finally:
         with app.app_context():
             database.session.execute(database.delete(ImportBatch).where(ImportBatch.id == lote_id))
