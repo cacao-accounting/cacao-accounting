@@ -659,7 +659,7 @@
 | `tests/test_dimension_values_inactive_type_1339.py` | 4 | audited |
 | `tests/test_disabled_company_access_guard.py` | 2 | audited |
 | `tests/test_docs_home_links.py` | 3 | audited | 2 REFACTOR, 1 REMOVE; final 2 passed. Commit `dac28a8a`. |
-| `tests/test_document_alias_subtype_access.py` | 23 | pending |
+| `tests/test_document_alias_subtype_access.py` | 23 | audited |
 | `tests/test_document_flow_alternative_uom.py` | 4 | pending |
 | `tests/test_document_flow_close_line_scope.py` | 9 | pending |
 | `tests/test_document_flow_close_persistence.py` | 2 | pending |
@@ -3701,3 +3701,15 @@
 - Alcance residual: valida anchors en el template fuente, no el HTML generado de MkDocs. El ejecutable MkDocs no está instalado y no se añadió dependencia de documentación para el test. No hay cálculos ni cambios al producto.
 - Determinismo/validación: parser HTML estándar, lectura inmutable de template; pytest-xdist cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
 - Commit: `dac28a8a` (`test: valida enlaces semánticos de portada`, `Refs: 2001`).
+
+
+### Revisión individual: `tests/test_document_alias_subtype_access.py`
+
+- Módulo: seguridad/API de documentos; subtipo real, acceso por compañía y permiso del módulo para documentos/adjuntos de notas de crédito de venta y compra (#998).
+- Dependencias/componentes: fixture SQLite en memoria por worker, usuarios con roles de ventas/compras, compañías Alfa/Beta, cliente Flask autenticado y seis archivos adjuntos reales en `tmp_path`. `monkeypatch` solo desactiva la disponibilidad externa de correo.
+- Línea base: 23 passed en 14.75 s con `.venv/bin/python -m pytest -n auto tests/test_document_alias_subtype_access.py -q`.
+- Clasificación: KEEP 4 verificaciones de acceso/rechazo del endpoint de estado; REFACTOR 19 casos restantes para afirmar documento exacto/enabled, contenido y tipo MIME del archivo, lista completa de adjuntos esperada y ausencia de bytes privados ante 403/404. Se retiró el spy sobre `api_module.get_attachment_file`: protegía el orden privado de llamadas en vez del resultado de autorización; el contrato ahora comprueba que el contenido no llega al solicitante no autorizado. Se precisó el docstring que nombraba debit notes/devoluciones no ejercitadas. Total sin cambios: 23 casos; ningún escenario funcional eliminado.
+- Contratos/resultados independientes: el subtipo invoice/credit note se identifica por `document_type`; 404 para alias incompatible, 403 por compañía o falta de rol vigente, y éxito para documento permitido. La lista autorizada contiene exactamente un archivo `credit-note.pdf`, tamaño `len(PDF_CONTENT)` y MIME `application/pdf`; la descarga autorizada entrega exactamente `PDF_CONTENT`. No hay cálculos financieros.
+- Mutation test: cambiar temporalmente `document_matches_type` para aceptar cualquier subtipo provocó 8 fallos (rutas status, email, listado y descarga) y 15 casos no afectados pasaron. Se restauró inmediatamente y `git diff --exit-code -- cacao_accounting/document_flow/repository.py` confirmó el código productivo limpio.
+- Validación posterior: archivo final 23 passed en 14.19 s; conjunto con `test_document_flow_read_access.py` y `test_document_type_legacy_rows.py`: 64 passed en 46.93 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. Sin cambios productivos.
+- Commit: `7917af94` (`test: refuerza contratos de alias documental`, `Refs: 998`).
