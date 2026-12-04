@@ -1604,6 +1604,44 @@ describe('transaction-form', function () {
     assert.deepStrictEqual(component.sourceDocuments, []);
   });
 
+  it('waits for a company before loading source documents', async function () {
+    const requests = [];
+    globalThis.fetch = async (url) => {
+      requests.push(String(url));
+      return {
+        ok: true,
+        json: async () => ({
+          source_documents: [{ source_type: 'purchase_order', source_id: 'po-1', document_no: 'OC-2026-0001' }],
+        }),
+      };
+    };
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+
+    await component.fetchSourceDocuments();
+    assert.deepStrictEqual(requests, []);
+    assert.strictEqual(component.sourceLoadError, '');
+    assert.strictEqual(component.loadingSource, false);
+
+    component.header.company = 'cacao';
+    component.searchCriteria.source_type = 'purchase_order';
+    await component.fetchSourceDocuments();
+
+    assert.strictEqual(requests.length, 1);
+    assert.match(requests[0], /target_type=purchase_invoice/);
+    assert.match(requests[0], /company=cacao/);
+    assert.deepStrictEqual(component.sourceDocuments, [
+      { source_type: 'purchase_order', source_id: 'po-1', document_no: 'OC-2026-0001', selected: false },
+    ]);
+    assert.strictEqual(component.sourceLoadError, '');
+  });
+
   it('reports pending source line failures and does not apply an empty result', async function () {
     const originalWarn = console.warn;
     console.warn = () => {};

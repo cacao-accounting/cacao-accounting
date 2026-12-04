@@ -1410,6 +1410,13 @@
           const requestId = this.beginSourceRequest();
           const context = this.sourceLookupContext();
           const contextSignature = this.sourceLookupSignature();
+          if (!context.company) {
+            this.sourceDocuments = [];
+            this.sourceItems = [];
+            this.sourceLoadError = '';
+            this.loadingSource = false;
+            return;
+          }
           const params = new URLSearchParams();
           params.append('target_type', context.target_type);
           params.append('company', context.company);
