@@ -779,7 +779,7 @@
 | `tests/test_import_header_consistency.py` | 18 | audited |
 | `tests/test_import_header_consistency_mixed_rows.py` | 2 | audited |
 | `tests/test_import_item_eligibility.py` | 17 | audited |
-| `tests/test_import_journal_error_i18n.py` | 6 | pending |
+| `tests/test_import_journal_error_i18n.py` | 6 | audited |
 | `tests/test_import_journal_invalid_accounts.py` | 3 | pending |
 | `tests/test_import_journal_line_currency_headers.py` | 5 | pending |
 | `tests/test_import_journal_line_rates_balance.py` | 5 | pending |
@@ -5081,6 +5081,17 @@
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios productivos.
 - Conteo: KEEP 1, REFACTOR 17, REMOVE 1; 19→18. Sin altas/consolidaciones. Commit de auditoría asociado abajo.
 
+### Revisión individual: `tests/test_import_journal_error_i18n.py`
+
+- Módulo: importación de comprobantes contables; diagnósticos de validación traducidos al idioma activo (#2305).
+- Línea base: 6 passed en 12.21 s. Final: 6 passed en 14.29 s con `pytest -n auto`.
+- REFACTOR (6 variantes): se exige pertenencia del mensaje traducido completo a los errores persistidos (no solo un fragmento). También se comprueba que el lote queda rechazado sin timestamp de ejecución, sin filas exitosas y sin crear comprobante contable.
+- Contratos incluidos: importe no numérico con referencia dinámica, fecha no válida y período inexistente/cerrado; cada escenario se valida en español e inglés usando `force_locale` y la ruta real de lectura y validación del lote.
+- Cálculos: no se espera resultado monetario contabilizado; se proporciona una segunda línea para que el caso llegue a validar el documento, y se verifica ausencia de efecto contable ante el rechazo. No aplica cálculo independiente de saldos.
+- Aislamiento: cada caso usa app/base SQLite aislada, archivo en `tmp_path`, referencia UUID y contexto de locale restaurado por `force_locale`; compatible con xdist.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambio productivo ni mutation testing particular.
+- Conteo: REFACTOR 6; 6→6. Sin altas, eliminaciones o consolidaciones. Commit: `PENDIENTE`.
+
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
 - Módulo: importación de compras, ventas y líneas de inventario; elegibilidad de artículos, UOM y bodegas (#1060).
@@ -5091,7 +5102,7 @@
 - Observación de la validación: omitir UOM en la prueba de línea genera tanto el error de columna requerida como el error de UOM inactiva; se conservan y comprueban ambos. La admisión de UOM alternativa requiere conversión configurada por artículo.
 - No se verifican importes monetarios ni impuestos; precio 10 solo habilita el esquema y no forma parte de la expectativa de esta suite.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin modificaciones productivas. Mutation testing específico no ejecutado; el contrato compartido de filas ya tuvo mutación detectada en la auditoría de cabeceras.
-- Conteo: REFACTOR 17, ADD 1; 17→18. Sin eliminaciones ni consolidaciones. Commit de auditoría asociado pendiente.
+- Conteo: REFACTOR 17, ADD 1; 17→18. Sin eliminaciones ni consolidaciones. Commit: `19d8ef45`.
 
 ### Revisión individual: `tests/test_import_header_consistency_mixed_rows.py`
 
@@ -5102,4 +5113,4 @@
 - Fixture: `entorno_contable` se solicita por `pytestmark` para ambos casos; la referencia única del documento evita colisiones. No se comparte estado mutable entre pruebas.
 - Cálculos independientes: la tasa 1 frente a 36.5 y las monedas NIO/USD son entradas divergentes para comprobar consistencia; no son importes calculados ni se afirma una conversión cambiaria.
 - Validación: archivo 2 passed; Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. No se modificó código productivo. Sin mutation testing particular; la lógica de consistencia compartida tuvo mutación detectada en el archivo relacionado.
-- Conteo: KEEP 2; 2→2. Commit asociado pendiente.
+- Conteo: KEEP 2; 2→2. Commit: `c5f875da`.
