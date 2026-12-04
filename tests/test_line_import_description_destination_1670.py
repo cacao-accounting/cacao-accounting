@@ -10,30 +10,36 @@ valor pegado se rechaza en lugar de descartarse en silencio.
 
 from __future__ import annotations
 
-from cacao_accounting.api.line_import_registry import LineImportSchemaRegistry
+import pytest
 
 MENSAJE_RECHAZO = "no admite descripción por línea"
 
 
-def _columnas(doctype: str) -> set[str]:
-    """Devuelve las claves declaradas por el esquema de importación."""
-    return {column["key"] for column in LineImportSchemaRegistry.get_schema(doctype)["columns"]}
+@pytest.mark.parametrize(
+    ("doctype", "admite_descripcion"),
+    [
+        ("stock_entry", False),
+        ("purchase_order", True),
+        ("purchase_request", True),
+        ("sales_order", True),
+        ("sales_invoice", True),
+    ],
+    ids=["stock_entry-no", "purchase_order-si", "purchase_request-si", "sales_order-si", "sales_invoice-si"],
+)
+def test_esquema_publico_declara_description_solo_con_destino(doctype, admite_descripcion, authenticated_client):
+    """La API publica solo los campos que sus líneas pueden conservar."""
+    respuesta = authenticated_client("admin").get(f"/api/line-import/schema?doctype={doctype}")
+
+    assert respuesta.status_code == 200
+    esquema = respuesta.get_json()
+    columnas = {columna["key"] for columna in esquema["columns"]}
+    assert esquema["doctype"] == doctype
+    assert ("description" in columnas) is admite_descripcion
 
 
-def test_el_esquema_de_stock_entry_ya_no_declara_descripcion():
-    """Sin destino en StockEntryItem la columna no se ofrece."""
-    assert "description" not in _columnas("stock_entry")
-
-
-def test_los_tipos_con_destino_conservan_la_descripcion():
-    """Los documentos cuya línea sí guarda descripción la siguen declarando."""
-    for doctype in ("purchase_order", "purchase_request", "sales_order", "sales_invoice"):
-        assert "description" in _columnas(doctype), doctype
-
-
-def test_la_validacion_rechaza_descripcion_sin_destino(app, entorno_contable, authenticated_client):
-    """Un pegado con descripción para stock_entry se rechaza antes de guardar."""
-    del entorno_contable
+@pytest.mark.usefixtures("entorno_contable")
+def test_la_validacion_rechaza_descripcion_sin_destino(authenticated_client):
+    """Un pegado con descripción para stock_entry se rechaza antes de importar."""
     respuesta = authenticated_client("admin").post(
         "/api/line-import/validate",
         json={
@@ -51,13 +57,18 @@ def test_la_validacion_rechaza_descripcion_sin_destino(app, entorno_contable, au
     )
 
     assert respuesta.status_code == 200
-    errores = respuesta.get_json()["errors"]
-    assert any(error.get("field") == "description" and MENSAJE_RECHAZO in error.get("message", "") for error in errores)
+    resultado = respuesta.get_json()
+    assert resultado["valid"] is False
+    assert resultado["rows"] == []
+    errores = resultado["errors"]
+    assert len(errores) == 1
+    assert errores[0]["field"] == "description"
+    assert MENSAJE_RECHAZO in errores[0]["message"]
 
 
-def test_la_validacion_acepta_stock_entry_sin_descripcion(app, entorno_contable, authenticated_client):
+@pytest.mark.usefixtures("entorno_contable")
+def test_la_validacion_acepta_stock_entry_sin_descripcion(authenticated_client):
     """La fila válida sin descripción sigue pasando la validación."""
-    del entorno_contable
     respuesta = authenticated_client("admin").post(
         "/api/line-import/validate",
         json={
@@ -68,22 +79,37 @@ def test_la_validacion_acepta_stock_entry_sin_descripcion(app, entorno_contable,
     )
 
     assert respuesta.status_code == 200
-    errores = respuesta.get_json()["errors"]
+    resultado = respuesta.get_json()
+    assert resultado["valid"] is True, resultado["errors"]
+    assert len(resultado["rows"]) == 1
+    errores = resultado["errors"]
     assert not any(error.get("field") == "description" for error in errores)
 
 
-def test_sales_order_sigue_aceptando_descripcion(app, entorno_contable, authenticated_client):
-    """El tipo que sí persiste la descripción no se ve afectado por el guard."""
-    del entorno_contable
+@pytest.mark.usefixtures("entorno_contable")
+def test_sales_order_sigue_aceptando_descripcion(authenticated_client):
+    """Un tipo con destino de descripción acepta y conserva el valor validado."""
     respuesta = authenticated_client("admin").post(
         "/api/line-import/validate",
         json={
             "doctype": "sales_order",
             "context": {"company_id": "cacao"},
-            "rows": [{"item_code": "ART01", "qty": "2", "uom": "UND", "description": "Nota de venta"}],
+            "rows": [
+                {
+                    "item_code": "ART01",
+                    "quantity": "2",
+                    "uom": "UND",
+                    "rate": "10.00",
+                    "description": "Nota de venta",
+                }
+            ],
         },
     )
 
     assert respuesta.status_code == 200
-    errores = respuesta.get_json()["errors"]
+    resultado = respuesta.get_json()
+    assert resultado["valid"] is True, resultado["errors"]
+    assert len(resultado["rows"]) == 1
+    assert resultado["rows"][0]["description"] == "Nota de venta"
+    errores = resultado["errors"]
     assert not any(error.get("field") == "description" for error in errores)
