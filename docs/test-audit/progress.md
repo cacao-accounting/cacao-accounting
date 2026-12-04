@@ -643,7 +643,7 @@
 | `tests/test_default_permissions_idempotent.py` | 1 | audited |
 | `tests/test_delivery_customer_validation.py` | 7 | audited |
 | `tests/test_delivery_note_inventory_authorization.py` | 6 | audited |
-| `tests/test_delivery_note_period_picker_scope.py` | 3 | pending |
+| `tests/test_delivery_note_period_picker_scope.py` | 3 | audited |
 | `tests/test_delivery_note_return_source_1802.py` | 4 | pending |
 | `tests/test_delivery_note_source_access.py` | 2 | pending |
 | `tests/test_demo_default_cost_center.py` | 9 | pending |
@@ -3530,3 +3530,15 @@
 - Mutation testing: reemplazar temporalmente el guard `verifica_permiso("inventory", "crear")` por login sin permiso hizo que los dos perfiles sin permiso recibieran 200 en GET (esperado 403); ambos casos detectaron la regresión. Guard restaurado y diff del producto vacío.
 - Determinismo/aislamiento: sufijos aleatorios para usuarios/roles/documentos; la fixture de entorno repone la SQLite del worker antes de cada caso. Sin dependencia de `reference_users` (el setup de `app` ya lo siembra). xdist con cuatro workers pasó.
 - Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Commit `86149459` (`test: refuerza permisos de remision en inventario`). Sin cambios al producto.
+
+### Revisión individual: `tests/test_delivery_note_period_picker_scope.py`
+
+- Módulo: R2R/O2C/I2F; selector de período y filtro combinado de compañías Ventas/Inventario (#2110).
+- Dependencias/componentes: listado HTTP autenticado con `UserCompanyAccess`/`RolesAccess`, SQLite temporal en `tmp_path`, `AccountingPeriod` y documentos de dos compañías; una prueba de unidad simula concesiones por módulo porque el modelo actual comparte compañías globalmente.
+- Resultado previo: 3 passed en 10.53 s. Resultado final tras restaurar mutación: 3 passed en 19.22 s. Relacionado `test_delivery_note_source_access.py`: 2 passed en 18.30 s.
+- KEEP el caso UI que confirma selector de compañía/períodos para Inventario y su compañía accesible; KEEP el GET real que conserva notas de ambas compañías autorizadas en el listado combinado sin parámetro de compañía; KEEP el borde unitario de unión, donde Ventas autoriza `cacao` e Inventario `alpha`, para no inyectar arbitrariamente solo `cacao`.
+- Justificación de la prueba simulada: el contrato intermodular de #2110 no se puede construir por HTTP en el modelo actual porque la concesión de compañías no varía por módulo. El mock solo representa esa frontera; ejecuta el resolver real y verifica que no fuerza una compañía. QA3 aprobó expresamente tanto el caso simulado como el GET real.
+- Cálculos: no aplica; los valores `Mayo 2026` y fechas de documentos son filtros de período, no resultados financieros.
+- Mutation testing: cambiar temporalmente el resolver para retornar la compañía única del primer módulo hizo fallar el caso disjunto (`cacao` en vez de `None`). Producto restaurado, diff vacío; suite de archivo y related pasaron.
+- Determinismo/aislamiento: SQLite propia por `tmp_path`; la prueba de unidad limita monkeypatch al caso y el fixture restaura la base compartida al iniciar pruebas. xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
+- Sin cambios de test o producto: auditado sin commit de test.
