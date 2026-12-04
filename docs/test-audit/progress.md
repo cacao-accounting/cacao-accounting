@@ -758,7 +758,7 @@
 | `tests/test_import_account_hierarchy_concurrency.py` | Importaciones/R2R: serialización del importador contra jerarquía contable | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed/11.10 s; final 1 passed/13.19 s; importación/validación de jerarquía relacionada 17 passed/12.71 s. Sustituida señal prematura de hilo por evento SQL del intento de lock (SQLite/PostgreSQL/MySQL); datos de empresa/cuenta/moneda únicos y cleanup. Checks completos pasan; commit `174d990e`. |
 | `tests/test_import_bank_period_end_date_1472.py` | Importaciones/CTM: límites inclusivos del período en extractos | 7 | 1 | 6 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed/11.33 s; final 7 passed/16.90 s. La fecha abierta de inicio/final ahora requiere cero errores de validación y un período cerrado se rechaza desde el adapter además del helper. Fechas: 1-oct y 31-oct incluidas; 1-nov excluida. Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan; commit `0d206011`. |
 | `tests/test_import_batch_resumable_checkpoints_1062.py` | Importaciones: recuperación durable e identidad de fuente del lote | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.05 s; final 2 passed/11.17 s. La fuente modificada ahora conserva el esquema del CSV para alcanzar el rechazo por fingerprint; se verifica error de dominio, evidencia checkpoint intacta, fuente sin reemplazar y ausencia del nuevo tercero. Reanudación confirma dos checkpoints únicos con fingerprint original y sin duplicar el primer tercero. Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan; commit `35925a9f`. |
-| `tests/test_import_batch_revalidation_1393.py` | 5 | pending |
+| `tests/test_import_batch_revalidation_1393.py` | Importaciones: revalidación, reemplazo y carrera entre upload/validación | 5 | 3 | 1 | 1 | 0 | 0 | 0 | 4 | audited | Baseline 5 passed/11.27 s; final archivo + CSRF 12 passed/18.39 s. Retirada inspección de cadenas del template y el GET real verifica acciones upload/validate en estados2 y7; conserva carreras determinísticas en ambas órdenes; upload confirma reset del lote y archivo de error anterior no-current. Linters completos pasan; Pylint10/10; commit `28470590`. |
 | `tests/test_import_batch_started_at_lifecycle.py` | 4 | pending |
 | `tests/test_import_blank_batch_optional.py` | 3 | pending |
 | `tests/test_import_chart_account_parent.py` | 13 | pending |
@@ -4815,3 +4815,19 @@
 - Mutation: no ejecutada sobre el producto. La corrección elimina el falso positivo estructural y las nuevas assertions distinguen el fallo específico de fingerprint, la integridad del checkpoint y la no persistencia de datos añadidos.
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Persiste una advertencia `LegacyAPIWarning` emitida durante la fixture/ruta, no por la consulta de error del test.
 - Commit: `35925a9f` (`test: valida reanudación de importaciones`; Refs: #1062).
+
+
+### Revisión individual: `tests/test_import_batch_revalidation_1393.py`
+
+- Módulo: importaciones/Cloud; lote previamente inválido puede recuperar la validación, reemplazar su archivo y resolver la carrera entre ambas operaciones (#1393).
+- Dependencias: ImportService y rutas Flask, SQLite real (incluidas dos apps sobre el mismo archivo para carreras), filesystem `tmp_path`, usuario/rol/grant real. Solo se aísla la detección opcional del MIME externo al probar el upload.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_batch_revalidation_1393.py -q` — 5 passed en 11.27 s. Final: este archivo junto a `test_import_form_csrf.py` — 12 passed en 18.39 s (4 casos de este archivo y 8 de CSRF).
+- KEEP (3): revalidación de lote con `started_at` residual tras corregir el CSV; carrera donde gana el reemplazo y se valida exclusivamente el archivo nuevo; carrera donde la validación reclama primero y el upload concurrente no sobrescribe el origen ni el error recién producido.
+- REFACTOR (1): la ruta de upload prueba mediante GET que un usuario autorizado ve acciones funcionales de reemplazo y validación en los estados 2 y 7; tras POST verifica estado/contadores/fuente nueva y que el error previo sigue como evidencia histórica (`is_current=False`). Se estrechó respuesta esperada a redirect HTTP302. La prueba de source-text que inspeccionaba literales del template quedó MERGE en este comportamiento observable.
+- MERGE (1): prueba estructural retirada; el contrato de disponibilidad de las acciones se incorporó al test de ruta/upload real. No se pretende fijar la estructura ni la sintaxis privada de Jinja.
+- Contrato de concurrencia: `Event` establece el punto de carrera sin `sleep`: se pausa antes del claim para que el reemplazo gane, y después del claim para que gane la validación. Se comprueban estado, archivo y errores actuales/históricos persistidos; threads tienen límite de 10 s y cleanup en `finally`.
+- Cálculos: no hay importes financieros. Las rutas validan filas CSV con encabezado `nombre`; el source señuelo de ambas carreras contiene una fila inválida y el nuevo una válida.
+- Aislamiento: bases SQLite dedicadas por `tmp_path` en las carreras y engines separados; DB compartida por fixture app en el test Flask; sufijos UUID para identidad; disposals y sesión removida en `finally`. `pytest -n auto` pasó.
+- Mutation: no se aplicó mutación deliberada. Los resultados observables diferencian orden de claim y preservación de errores; eliminar el filtro por estado/claim permitiría el upload que debe rechazarse o cambiaría el resultado de la carrera.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. `LegacyAPIWarning` se genera en una ruta/fixture preexistente de Flask-SQLAlchemy y no bloquea.
+- Commit: `28470590` (`test: valida recuperación de lotes importados`; Refs: #1393).

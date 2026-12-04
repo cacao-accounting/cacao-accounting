@@ -99,15 +99,9 @@ def test_validate_reclaims_recoverable_batch_with_started_at(tmp_path):
             database.engine.dispose()
 
 
-def test_detail_template_shows_recovery_actions_for_error_batch():
-    """#1393: la plantilla expone reemplazo y validación en estados 2 y 7."""
-    template = open("cacao_accounting/imports/templates/imports/detail.html", encoding="utf-8").read()
-    assert "batch.import_status in (0, 1, 2, 3, 7)" in template
-    assert "Reemplazar Archivo" in template
-    assert "batch.import_status in (1, 2, 3, 7)" in template
-
-
+# El escenario cubre permisos, UI y efectos persistidos para dos estados recuperables.
 @pytest.mark.skipif(DESKTOP, reason="Las rutas de importación están deshabilitadas en modo escritorio.")
+# pylint: disable=too-many-locals,too-many-statements
 def test_upload_route_resets_recoverable_batch(app, tmp_path, monkeypatch):
     """#1393: upload en estado 2/7 resetea el lote para nueva validación."""
     from io import BytesIO
@@ -141,6 +135,8 @@ def test_upload_route_resets_recoverable_batch(app, tmp_path, monkeypatch):
         database.session.add(RolesUser(user_id=user.id, role_id=role.id, active=True))
         database.session.add(RolesAccess(rol_id=role.id, module_id=mod.id, access=True, update=True, validate=True, view=True))
         database.session.add(UserCompanyAccess(user_id=user.id, company_code="cacao"))
+        previous_file = tmp_path / "old.csv"
+        previous_file.write_text("nombre\nCliente anterior\n", encoding="utf-8")
         batch = ImportBatch(
             company_id="cacao",
             record_type="customer",
@@ -154,9 +150,32 @@ def test_upload_route_resets_recoverable_batch(app, tmp_path, monkeypatch):
             error_rows=2,
             total_rows=2,
         )
-        database.session.add(batch)
+        another_recoverable_batch = ImportBatch(
+            company_id="cacao",
+            record_type="customer",
+            source_format="csv",
+            source_filename="old.csv",
+            source_path=str(previous_file),
+            import_status=2,
+            started_at=None,
+            success_rows=0,
+            processed_rows=0,
+            error_rows=1,
+            total_rows=1,
+        )
+        database.session.add_all([batch, another_recoverable_batch])
+        database.session.flush()
+        prior_error = ImportBatchError(
+            batch_id=batch.id,
+            field_name="nombre",
+            error_type="BUSINESS_RULE",
+            message="error previo del archivo anterior",
+        )
+        database.session.add(prior_error)
         database.session.commit()
         batch_id = batch.id
+        prior_error_id = prior_error.id
+        other_batch_id = another_recoverable_batch.id
         user_id = user.id
 
     client = app.test_client()
@@ -164,9 +183,17 @@ def test_upload_route_resets_recoverable_batch(app, tmp_path, monkeypatch):
         sess["_user_id"] = user_id
         sess["_fresh"] = True
 
+    for recoverable_batch_id in (batch_id, other_batch_id):
+        detail = client.get(f"/imports/{recoverable_batch_id}")
+        page = detail.get_data(as_text=True)
+        assert detail.status_code == 200
+        assert "Reemplazar Archivo" in page
+        assert f'action="/imports/{recoverable_batch_id}/upload"' in page
+        assert f'action="/imports/{recoverable_batch_id}/validate"' in page
+
     data = {"file": (BytesIO(b"nombre\nCliente\n"), "fixed.csv")}
     response = client.post(f"/imports/{batch_id}/upload", data=data, content_type="multipart/form-data")
-    assert response.status_code in (302, 303)
+    assert response.status_code == 302
 
     with app.app_context():
         refreshed = database.session.get(ImportBatch, batch_id)
@@ -178,6 +205,10 @@ def test_upload_route_resets_recoverable_batch(app, tmp_path, monkeypatch):
         assert refreshed.cancel_requested is False
         assert refreshed.source_filename == "fixed.csv"
         assert Path(refreshed.source_path).name != "fixed.csv"
+        database.session.expire_all()
+        previous_error = database.session.get(ImportBatchError, prior_error_id)
+        assert previous_error is not None
+        assert previous_error.is_current is False
 
 
 def _run_thread(app, operation, result):
@@ -187,7 +218,7 @@ def _run_thread(app, operation, result):
         try:
             with app.app_context():
                 result["value"] = operation()
-        except BaseException as exc:  # pragma: no cover - se afirma en el test
+        except Exception as exc:  # pylint: disable=broad-exception-caught  # Reenvía errores de worker al hilo de pytest.
             result["error"] = exc
 
     thread = threading.Thread(target=target)
@@ -230,7 +261,9 @@ def _race_batch(app, old_path, new_path):
         return batch.id, str(old_path), str(new_path)
 
 
-def test_upload_que_gana_carrera_es_el_archivo_que_valida(tmp_path, monkeypatch):
+def test_upload_que_gana_carrera_es_el_archivo_que_valida(
+    tmp_path, monkeypatch
+):  # pylint: disable=too-many-locals,protected-access
     """Si reemplazo gana, la validación reclama y lee únicamente el archivo nuevo."""
     old_path = tmp_path / "old.csv"
     new_path = tmp_path / "new.csv"
@@ -285,7 +318,9 @@ def test_upload_que_gana_carrera_es_el_archivo_que_valida(tmp_path, monkeypatch)
                 database.engine.dispose()
 
 
-def test_validate_que_gana_carrera_no_es_sobrescrita_por_upload(tmp_path, monkeypatch):
+def test_validate_que_gana_carrera_no_es_sobrescrita_por_upload(
+    tmp_path, monkeypatch
+):  # pylint: disable=too-many-locals,protected-access
     """Si validación gana, el reemplazo posterior se rechaza y conserva errores/ruta."""
     old_path = tmp_path / "old.csv"
     new_path = tmp_path / "new.csv"
