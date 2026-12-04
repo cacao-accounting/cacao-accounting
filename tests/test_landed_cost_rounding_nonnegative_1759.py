@@ -36,11 +36,16 @@ def _allocate(items, charge: Decimal, method: str):
 
 
 def test_prorrateo_igual_no_genera_residuo_negativo():
-    """Cuatro participaciones que redondean hacia arriba conservan un total positivo."""
+    """Cuatro participaciones conservan el cargo sin montos negativos.
+
+    0.0002 / 4 = 0.00005 por ítem. A precisión 4 solo hay dos unidades
+    de 0.0001 disponibles; cuál de los ítems iguales las recibe no es
+    relevante para el contrato.
+    """
     result = _allocate([_item("A"), _item("B"), _item("C"), _item("D")], Decimal("0.0002"), "equal")
 
     amounts = [allocation.allocated_costs[0]["amount"] for allocation in result.allocations]
-    assert amounts == [Decimal("0.0001"), Decimal("0.0001"), Decimal("0.0000"), Decimal("0.0000")]
+    assert sorted(amounts) == [Decimal("0.0000"), Decimal("0.0000"), Decimal("0.0001"), Decimal("0.0001")]
     assert all(amount >= 0 for amount in amounts)
     assert sum(amounts, Decimal("0")) == Decimal("0.0002")
     assert result.inventory_value_total == Decimal("400.0002")
