@@ -7,7 +7,11 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
+
 from cacao_accounting.imports.adapters.transaction_documents import SalesRequestAdapter
+
+pytestmark = pytest.mark.usefixtures("entorno_contable")
 
 
 def _fila(moneda: str, tasa: str) -> dict[str, str]:
@@ -24,22 +28,23 @@ def _fila(moneda: str, tasa: str) -> dict[str, str]:
     }
 
 
-def test_rechaza_moneda_y_tasa_distintas_en_el_mismo_documento(app, entorno_contable):
+def test_rechaza_moneda_y_tasa_distintas_en_el_mismo_documento(app):
     """La segunda fila no puede redefinir la moneda/tasa del encabezado."""
-    del entorno_contable
     with app.app_context():
         filas = [_fila("NIO", "1"), _fila("USD", "36.5")]
         filas[1]["document_ref"] = filas[0]["document_ref"]
 
         errores = SalesRequestAdapter().validate_document(filas, {"company_id": "cacao"})
 
-        assert any("moneda" in error and "no coincide" in error for error in errores)
-        assert any("tipo_cambio" in error and "no coincide" in error for error in errores)
+        conflictos = [error for error in errores if "no coincide" in error]
+        assert conflictos == [
+            f"El campo 'moneda' no coincide en la fila 2 del documento '{filas[0]['document_ref']}'.",
+            f"El campo 'tipo_cambio' no coincide en la fila 2 del documento '{filas[0]['document_ref']}'.",
+        ]
 
 
-def test_rechaza_fecha_y_tercero_distintos_en_el_mismo_documento(app, entorno_contable):
+def test_rechaza_fecha_y_tercero_distintos_en_el_mismo_documento(app):
     """Las demás cabeceras repetidas también deben coincidir entre filas."""
-    del entorno_contable
     with app.app_context():
         filas = [_fila("NIO", "1"), _fila("NIO", "1")]
         filas[1]["document_ref"] = filas[0]["document_ref"]
@@ -48,5 +53,8 @@ def test_rechaza_fecha_y_tercero_distintos_en_el_mismo_documento(app, entorno_co
 
         errores = SalesRequestAdapter().validate_document(filas, {"company_id": "cacao"})
 
-        assert any("fecha" in error and "no coincide" in error for error in errores)
-        assert any("tercero" in error and "no coincide" in error for error in errores)
+        conflictos = [error for error in errores if "no coincide" in error]
+        assert conflictos == [
+            f"El campo 'fecha' no coincide en la fila 2 del documento '{filas[0]['document_ref']}'.",
+            f"El campo 'tercero' no coincide en la fila 2 del documento '{filas[0]['document_ref']}'.",
+        ]

@@ -777,7 +777,7 @@
 | `tests/test_import_finalize_respects_recovery.py` | 11 | audited |
 | `tests/test_import_form_csrf.py` | 8 | audited |
 | `tests/test_import_header_consistency.py` | 18 | audited |
-| `tests/test_import_header_consistency_mixed_rows.py` | 2 | pending |
+| `tests/test_import_header_consistency_mixed_rows.py` | 2 | audited |
 | `tests/test_import_item_eligibility.py` | 17 | pending |
 | `tests/test_import_journal_error_i18n.py` | 6 | pending |
 | `tests/test_import_journal_invalid_accounts.py` | 3 | pending |
@@ -5080,3 +5080,14 @@
 - Contabilidad/cálculos: se cubren fechas, monedas, tasas y terceros de cabecera; no se calculan saldos ni importes de asientos. El journal de preparación es débito 10/crédito 10, balanceado, pero la aserción protege la fecha del encabezado.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios productivos.
 - Conteo: KEEP 1, REFACTOR 17, REMOVE 1; 19→18. Sin altas/consolidaciones. Commit de auditoría asociado abajo.
+
+### Revisión individual: `tests/test_import_header_consistency_mixed_rows.py`
+
+- Módulo: importación de solicitudes de venta; coherencia de moneda, tasa, fecha y tercero entre las filas de un documento.
+- Línea base: 2 passed en 9.43 s. Final tras refactor: 2 passed en 9.82 s con `pytest -n auto`.
+- KEEP (2): ambos escenarios cubren conflictos distintos en las cabeceras de la segunda fila, no redundantes con los adaptadores de compras, órdenes y journal del archivo relacionado.
+- REFACTOR (2): las assertions ahora comparan la lista completa de diagnósticos de conflicto, incluyendo campo, fila física 2 y referencia del documento, en vez de aceptar cualquier mensaje que contuviera dos fragmentos.
+- Fixture: `entorno_contable` se solicita por `pytestmark` para ambos casos; la referencia única del documento evita colisiones. No se comparte estado mutable entre pruebas.
+- Cálculos independientes: la tasa 1 frente a 36.5 y las monedas NIO/USD son entradas divergentes para comprobar consistencia; no son importes calculados ni se afirma una conversión cambiaria.
+- Validación: archivo 2 passed; Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. No se modificó código productivo. Sin mutation testing particular; la lógica de consistencia compartida tuvo mutación detectada en el archivo relacionado.
+- Conteo: KEEP 2; 2→2. Commit asociado pendiente.
