@@ -883,7 +883,7 @@
 | `tests/test_list_empty_states.py` | 13 | audited; KEEP 11 (10 mensajes por listado y tipo de documento de nota/devolución); REFACTOR 2 paginaciones con documentos reales, distribución 10+1, aislamiento por tipo y href de página 2; 13→13; final 13 passed; mutación de endpoint detectada tras endurecer parseo de enlaces; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `2a057ca1` |
 | `tests/test_lockout_timezone_comparison.py` | 5 | audited; REFACTOR lockout aware con reloj fijo/offsets; auto-desbloqueo real sin mock; listado excluye expirado; limpieza PostgreSQL; ADD 2 casos de frontera; 5→7 casos; final SQLite 6 passed/1 skipped, PostgreSQL 1 passed, relacionados 17 passed/1 skipped; mutaciones de normalización y límite detectadas; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `620fab33` |
 | `tests/test_login_flash_categories.py` | 1 | audited; REFACTOR assertion para exigir alerta de rechazo, mensaje exacto y ausencia de sesión; ID aleatorio con cleanup finally; 1→1; final 1 passed, junto con hash inválido 4 passed; mutación danger→success detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `f1a98b62` |
-| `tests/test_login_invalid_hash.py` | 3 | pending |
+| `tests/test_login_invalid_hash.py` | 3 | audited; REFACTOR 2 hashes inválidos a casos parametrizados con redirect, no sesión y credencial intacta; MERGE assertion de persistencia; elimina usuario fijo/residuo con UUID + finally; 3→2; final 2 passed, login relacionado 3 passed; mutación VerificationError detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `9d991cc0` |
 | `tests/test_logout_csrf.py` | 1 | pending |
 | `tests/test_manual_journal_reversal_atomicity.py` | 4 | pending |
 | `tests/test_manual_journal_reversal_concurrency.py` | 1 | pending |
@@ -6356,3 +6356,14 @@
 - Cálculos: no aplica.
 - Validación final: el archivo pasó; el lote junto a `tests/test_login_invalid_hash.py` fue 4 passed en 10.72 s con `pytest -n auto`. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
 - Sin cambios productivos, workflow, fixtures globales, coverage o dependencias. Commit de pruebas: `f1a98b62` (`test: endurece contrato de fallo de login`, Refs: #1908); commit documental pendiente.
+
+### Revisión individual: `tests/test_login_invalid_hash.py`
+
+- Módulo: autenticación; hashes almacenados inválidos deben rechazarse de manera controlada (#1965).
+- Dependencias: ruta Flask real `/login`, fixture de app/cliente, SQLite de worker; cada username usa UUID y la fila se elimina en `finally`.
+- Línea base: 3 passed en 7.66 s bajo `pytest -n auto`.
+- Clasificación: REFACTOR los casos de hash `b"bad"` y de cuerpo Argon2 ilegible a una prueba parametrizada que exige redirect 302 a `/login`, ausencia de `_user_id`, cuenta activa aún presente y hash almacenado intacto. MERGE `test_login_con_hash_invalido_conserva_la_fila_de_usuario` en ambas variantes, pues únicamente repetía el intento inválido de `b"bad"` para verificar conservación. Elimina el helper que hacía commit en la sesión ambiental sin limpiar usuario y evita el ID fijo. Conteo 3→2 casos.
+- Mutation check: hacer que el flujo de autenticación vuelva a propagar `VerificationError` provocó que el caso Argon2 corrupto fallara con excepción `Decoding failed` al hacer POST, en vez del redirect controlado. Código productivo restaurado y sin diff.
+- Cálculos: no aplica.
+- Validación final: archivo — 2 passed en 7.44 s; junto al contrato de categoría de login — 3 passed en 12.60 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
+- Sin cambios productivos, workflow, fixtures globales, coverage o dependencias. Commit de pruebas: `9d991cc0` (`test: consolida rechazo de hashes de login`, Refs: #1965); commit documental pendiente.
