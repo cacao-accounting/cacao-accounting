@@ -141,6 +141,7 @@ def test_kardex_sin_movimientos_previos_parte_de_cero(kardex_entorno):
         reporte = get_kardex(KardexFilters(company="cacao", date_from=date(2025, 12, 1), date_to=date(2026, 1, 1)))
 
     assert [fila.values["balance_qty"] for fila in reporte.rows] == [Decimal("10")]
+    assert reporte.rows[0].values["stock_value"] == Decimal("100")
 
 
 def test_kardex_acumula_la_existencia_anterior_al_filtrar_por_periodo(kardex_entorno):
