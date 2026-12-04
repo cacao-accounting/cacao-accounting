@@ -882,7 +882,7 @@
 | `tests/test_line_import_xlsx_workbook_close.py` | 2 | audited; REFACTOR 2 escenarios a endpoint público con filas/errores observables y registro del cierre real del workbook; 2→2; final 2 passed, lote XLSX relacionado 16 passed; mutación al omitir close detectada en ambos caminos; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `f6ac8f76` |
 | `tests/test_list_empty_states.py` | 13 | audited; KEEP 11 (10 mensajes por listado y tipo de documento de nota/devolución); REFACTOR 2 paginaciones con documentos reales, distribución 10+1, aislamiento por tipo y href de página 2; 13→13; final 13 passed; mutación de endpoint detectada tras endurecer parseo de enlaces; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `2a057ca1` |
 | `tests/test_lockout_timezone_comparison.py` | 5 | audited; REFACTOR lockout aware con reloj fijo/offsets; auto-desbloqueo real sin mock; listado excluye expirado; limpieza PostgreSQL; ADD 2 casos de frontera; 5→7 casos; final SQLite 6 passed/1 skipped, PostgreSQL 1 passed, relacionados 17 passed/1 skipped; mutaciones de normalización y límite detectadas; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `620fab33` |
-| `tests/test_login_flash_categories.py` | 1 | pending |
+| `tests/test_login_flash_categories.py` | 1 | audited; REFACTOR assertion para exigir alerta de rechazo, mensaje exacto y ausencia de sesión; ID aleatorio con cleanup finally; 1→1; final 1 passed, junto con hash inválido 4 passed; mutación danger→success detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `f1a98b62` |
 | `tests/test_login_invalid_hash.py` | 3 | pending |
 | `tests/test_logout_csrf.py` | 1 | pending |
 | `tests/test_manual_journal_reversal_atomicity.py` | 4 | pending |
@@ -6345,3 +6345,14 @@
 - Mutation checks: devolver timestamp aware sin normalizar hizo fallar el camino de lockout con `TypeError` naive/aware. Cambiar el límite `<= 0` a `< 0` hizo fallar el escenario exacto, que devolvió `0` en vez de `None`. Código productivo restaurado y sin diff.
 - Validación final: archivo en SQLite: 6 passed, 1 skipped en 8.51 s; junto con `test_session_security_lockout_minutes.py`: 17 passed, 1 skipped en 14.97 s. El caso PostgreSQL se ejecutó contra el contenedor local `cacao-accounting-postgres`: 1 passed en 15.22 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
 - Sin modificaciones productivas, workflow, fixtures compartidas, coverage o dependencias. Commit de pruebas: `620fab33` (`test: endurece contrato temporal de lockout`, Refs: #1738); commit documental pendiente.
+
+### Revisión individual: `tests/test_login_flash_categories.py`
+
+- Módulo: login, rechazo de credenciales y presentación del mensaje de seguridad (#1908).
+- Dependencias: app SQLite del worker, POST real `/login`, usuario temporal único (`uuid4`) eliminado en `finally`; sin dependencia del orden o datos compartidos entre workers.
+- Línea base: 1 passed en 7.26 s bajo `pytest -n auto`.
+- Clasificación: REFACTOR la única prueba para verificar HTTP 200 tras redirect, que el mensaje `Inicio de Sesion Incorrecto.` se presenta dentro de alerta `danger`, que no aparece `alert-success` y que la sesión no contiene `_user_id`. Sustituye el ID fijo que podía colisionar y limpia la fila en todo resultado. Conteo 1→1.
+- Mutation check: cambiar temporalmente el flash de las credenciales inválidas de categoría `danger` a `success` hizo fallar la assertion de alerta; restauré el módulo productivo y confirmé ausencia de diff.
+- Cálculos: no aplica.
+- Validación final: el archivo pasó; el lote junto a `tests/test_login_invalid_hash.py` fue 4 passed en 10.72 s con `pytest -n auto`. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
+- Sin cambios productivos, workflow, fixtures globales, coverage o dependencias. Commit de pruebas: `f1a98b62` (`test: endurece contrato de fallo de login`, Refs: #1908); commit documental pendiente.
