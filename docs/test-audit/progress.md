@@ -886,7 +886,7 @@
 | `tests/test_login_invalid_hash.py` | 3 | audited; REFACTOR 2 hashes inválidos a casos parametrizados con redirect, no sesión y credencial intacta; MERGE assertion de persistencia; elimina usuario fijo/residuo con UUID + finally; 3→2; final 2 passed, login relacionado 3 passed; mutación VerificationError detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `9d991cc0` |
 | `tests/test_logout_csrf.py` | 1 | audited; REFACTOR token HTML por parser de atributos y estado de sesión por ruta protegida `/app`; parametriza POST+CSRF para `/logout`, `/exit`, `/salir`; 1→3 escenarios; final 3 passed; mutación que habilita GET detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `b8e03486` |
 | `tests/test_manual_journal_reversal_atomicity.py` | 4 | audited |
-| `tests/test_manual_journal_reversal_concurrency.py` | 1 | pending |
+| `tests/test_manual_journal_reversal_concurrency.py` | 1 | audited |
 | `tests/test_manual_journal_reversal_gl.py` | 2 | pending |
 | `tests/test_manual_journal_selected_books.py` | 3 | pending |
 | `tests/test_matching_config_enum_validation.py` | 31 | pending |
@@ -6391,3 +6391,16 @@
 - Mutation testing: una primera mutación sobre el helper de anulación no correspondía al flujo de este archivo y sobrevivió; se restauró inmediatamente y no se contabiliza como detección. La mutación pertinente invirtió el sentido de `company_value` en el posteo de reversión manual; el caso de rechazo/reintento falló al detectar GL desbalanceado en NIO. Fuente productiva restaurada exactamente y `git diff --quiet -- cacao_accounting` confirmó ausencia de modificaciones.
 - Validación relacionada después de restaurar producto: `.venv/bin/python -m pytest -n auto` con los cinco archivos de reversión manual/GL/periodo — 11 passed en 20.88 s, 4 workers. Black, mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan para el archivo; `git diff --check` limpio.
 - Sin cambios productivos, de workflows, fixtures compartidas, política de coverage o dependencias. Commit de pruebas: `492c0157` (`test: refuerza reversión manual append-only`).
+
+
+### Revisión individual: `tests/test_manual_journal_reversal_concurrency.py`
+
+- Módulo: R2R, control de concurrencia al crear reversión manual y reintentos después de rechazo.
+- Componentes/fixtures: llamadas reales a `duplicate_journal_as_reversal_draft` desde dos threads y sesiones independientes; `Barrier` sincroniza el inicio, `ThreadPoolExecutor` limita dos escritores y SQLite usa un archivo propio por prueba. Con `CHECK_DATABASE=true` se usa el motor externo indicado por configuración; cada compañía, cuenta, usuario y libro usa sufijo UUID. La fixture separa preparación de moneda/módulo compartidos, entidades y posteo fuente.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_manual_journal_reversal_concurrency.py` — 1 passed en 8.43 s. Resultado final: mismo comando — 1 passed en 9.65 s. Conteo 1→1; refactor del caso y helpers de fixture/resultados, sin agregar ni eliminar escenarios.
+- Clasificación: REFACTOR el caso único conserva la carrera inicial y la carrera de reintento como un viaje de estado relacionado; helpers separados ejecutan cada carrera y verifican cada fase. Cada resultado de `created` debe coincidir con un borrador activo y su transición exacta; el otro resultado debe ser rechazo de dominio. Se verifican fuente `submitted`, origen balanceado (NIO 25.00 débito y 25.00 crédito), ningún GL prematuro, transición inicial `reversal` y reintento `reversal_retry_00001`; al final, el primer borrador está `rejected`, el segundo `draft` y ambas entradas permanecen sin GL.
+- Recalculo independiente: fuente NIO/NIO a tasa 1: 25.00 al debe en la cuenta de efectivo y 25.00 al haber en banco; debe=haber. No se calculan impuestos, conversión cambiaria ni importes de reversión contabilizada en este archivo; los importes solo confirman que el documento fuente sobre el que se fuerza la carrera está balanceado.
+- Aislamiento/paralelismo: la barrera obliga a solapar ambas solicitudes; cada thread elimina/recrea su sesión y el executor espera los resultados. El identificador de compañía y el archivo SQLite son propios del escenario; las consultas limitan por `reversal_of` y no dependen de registros de otros tests. `pytest -n auto` pasó.
+- Mutation testing: no ejecutado en esta auditoría; el resultado concurrente se contrasta contra IDs/estados/transiciones persistidos en vez de contar respuestas simuladas. El caso ya falla si ambas llamadas crean, ambas rechazan, falta un documento/transición, el segundo reintento pisa el primero o se contabiliza un borrador.
+- Validación relacionada: los cinco archivos de reversión manual/GL/periodo — 11 passed en 18.80 s bajo xdist, 4 workers. Black, mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan; `git diff --check` limpio.
+- Sin cambios productivos, workflow, fixtures comunes, política de coverage o dependencias. Commit de pruebas: `56b39b0a` (`test: refuerza carrera de reversión manual`).
