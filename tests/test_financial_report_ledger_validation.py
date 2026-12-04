@@ -56,7 +56,7 @@ def _ensure_book(code: str, entity_code: str, status: str = "activo") -> Book:
 
 
 @pytest.mark.parametrize("route", FINANCIAL_REPORT_ROUTES)
-def test_reporte_rechaza_libro_inexistente(app, authenticated_client, route):
+def test_reporte_rechaza_libro_inexistente(authenticated_client, route):
     """Un código de libro que no existe no puede resolver un reporte vacío."""
     client = authenticated_client("admin")
 
@@ -102,13 +102,16 @@ def test_reporte_acepta_libro_valido_por_codigo_e_id(app, authenticated_client, 
 
     assert by_code.status_code == 200
     assert by_id.status_code == 200
+    assert "DEFAULT_BOOK (NIO)" in by_code.get_data(as_text=True)
+    assert f"{book_id} (NIO)" in by_id.get_data(as_text=True)
 
 
 @pytest.mark.parametrize("route", FINANCIAL_REPORT_ROUTES)
-def test_reporte_sin_libro_explicito_conserva_el_libro_por_defecto(app, authenticated_client, entorno_contable, route):
+def test_reporte_sin_libro_explicito_conserva_el_libro_por_defecto(authenticated_client, route):
     """Omitir el parámetro mantiene la resolución del libro primario."""
     client = authenticated_client("admin")
 
     response = client.get(f"{route}?apply_filters=1&company=cacao")
 
     assert response.status_code == 200
+    assert "DEFAULT_BOOK (NIO)" in response.get_data(as_text=True)
