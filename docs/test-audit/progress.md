@@ -830,7 +830,7 @@
 | `tests/test_item_category_search_value.py` | 1 | audited; REFACTOR 1; 1→1; final 1 passed; mutación name-for-ID detectada; linters OK; commit `18ec3400` |
 | `tests/test_item_default_uom_request_lines_1847.py` | 3 | audited; REFACTOR 3; 3→3; final 3 passed, relacionado 5 passed; mutation de guardas de servicio y ORM detectada; linters OK; commit `5ee9c35b` |
 | `tests/test_item_delete_award_usage.py` | 2 | audited; KEEP 1, REFACTOR 1; 2→2; final 2 passed, related restrictive-delete 1 passed; behavioral mutation detected; linters OK; commit `98690eb8` |
-| `tests/test_item_detail_company_scope.py` | 6 | pending |
+| `tests/test_item_detail_company_scope.py` | 6 | audited; KEEP 5, REFACTOR 1; 6→6; final 6 passed, relacionado de edición 17 passed; mutaciones de cuenta ajena y proveedor extranjero detectadas; linters OK; commit `99168dda` |
 | `tests/test_item_edit_company_scope.py` | 17 | pending |
 | `tests/test_item_form_commercial_uoms.py` | 1 | pending |
 | `tests/test_item_image_permission.py` | 5 | pending |
@@ -5719,3 +5719,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` limpio.
 - Hallazgos: no se identifican defectos del producto. Se mantiene el invariante de metadata porque cubre transversalmente el contrato de integridad referencial; se eliminó únicamente la dependencia del ordenamiento de tablas.
 - Commit de prueba: `98690eb8` (`test: protege adjudicación contra borrado de ítem`, `Refs: #2184`).
+
+
+### Revisión individual: `tests/test_item_detail_company_scope.py`
+
+- Módulo: Cloud/I2F/RBAC (#1541, #1181); el detalle global de un artículo exige permiso de consulta, limita `ItemAccount` a compañías autorizadas y revela el proveedor predeterminado solo si tiene vínculo activo en alguna compañía autorizada.
+- Dependencias: fixture `item_detail_scope_scenario` crea app Flask Cloud y SQLite `:memory:` por caso, dos compañías, usuarios/roles/grants, ítem global, filas contables y relaciones de proveedor independientes. `_authenticated_client` establece la sesión Flask para aislar el contrato de autorización de login. Sin mocks.
+- Línea base: 6 passed en 10.61 s. Final: 6 passed en 10.92 s; `test_item_edit_company_scope.py` relacionado pasó 17 en 14.59 s.
+- Clasificación individual: REFACTOR el caso sin permiso; además de 403, comprueba que el cuerpo no expone el código del ítem, cuentas de ninguna compañía ni el nombre del proveedor secreto. KEEP: lector con una compañía ve solo su cuenta; usuario sin grants conserva el detalle global pero sin filas contables; proveedor de compañía ajena se oculta; proveedor vinculado activo autorizado se muestra; relación local inactiva no habilita visibilidad. Conteo 6→6.
+- Contratos: acceso denegado no filtra la respuesta; datos contables globales por artículo se proyectan únicamente dentro del alcance efectivo del usuario; `default_supplier_id` no equivale a autorización de acceso al tercero. Los casos positivo, compañía ajena y vínculo inactivo son materialmente distintos. No hay cálculos contables o financieros.
+- Mutation check: cambiar la proyección de filas por compañía para devolver todas las `ItemAccount` hizo fallar el caso autorizado al detectar el ID secreto en HTML. Hacer que el filtro de proveedor devolviera el tercero sin comprobar compañía hizo fallar la denegación del proveedor extranjero por fuga de nombre. Código productivo restaurado byte a byte.
+- Determinismo: cada fixture crea/dispose su app y engine; sufijos UUID evitan colisiones. Ejecución en xdist sin dependencias de orden.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Pylint inicialmente señaló nombres de fixture pytest y 16 locales en el factory; se añadieron supresiones acotadas con comentario, sin cambiar la fixture.
+- Hallazgos: ninguno. No se eliminaron escenarios ni se modificó código productivo.
+- Commit de prueba: `99168dda` (`test: evita filtrar datos en detalle de item`, `Refs: #1541`).
