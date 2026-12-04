@@ -33,6 +33,7 @@ def _lote(compania: str) -> ImportBatch:
 
 def test_procesar_documento_invalida_y_expone_el_tercero(app, entorno_contable, monkeypatch):
     """Tras persistir y confirmar, la caché se limpia y el selector ve el cliente."""
+    del entorno_contable  # Siembra los datos comunes que necesita el selector.
     sufijo = uuid4().hex[:8]
     nombre = f"Cliente importado {sufijo}"
     invalidados: list[str] = []
@@ -66,19 +67,18 @@ def test_procesar_documento_invalida_y_expone_el_tercero(app, entorno_contable, 
         servicio = import_service.ImportService.__new__(import_service.ImportService)
         monkeypatch.setattr(servicio, "_validate_document_period", lambda *a, **k: None)
 
-        servicio._process_document(adapter, "ref", [{}], {"import_fingerprint": uuid4().hex}, lote, lote_id)
+        try:
+            # pylint: disable=protected-access
+            servicio._process_document(adapter, "ref", [{}], {"import_fingerprint": uuid4().hex}, lote, lote_id)
 
-        assert "smart-select-master-data" in invalidados
-        resultado = search_select("customer", nombre, {"company": ["cacao"]}, limit=5)
-        nombres = [opcion["display_name"] for opcion in resultado["results"]]
-        assert len(nombres) == 1
-        assert nombre in nombres[0]
-
-        cliente = database.session.execute(database.select(Party).filter_by(name=nombre)).scalar_one()
-        database.session.execute(database.delete(CompanyParty).where(CompanyParty.party_id == cliente.id))
-        database.session.delete(cliente)
-        database.session.delete(database.session.get(ImportBatch, lote_id))
-        database.session.commit()
+            assert "smart-select-master-data" in invalidados
+            resultado = search_select("customer", nombre, {"company": ["cacao"]}, limit=5)
+            nombres = [opcion["display_name"] for opcion in resultado["results"]]
+            assert len(nombres) == 1
+            assert nombre in nombres[0]
+        finally:
+            database.session.rollback()
+            _limpiar_tercero(app, nombre, lote_id)
 
 
 def _importar_tercero(app, monkeypatch, nombre: str, sufijo: str) -> str:
@@ -100,6 +100,7 @@ def _importar_tercero(app, monkeypatch, nombre: str, sufijo: str) -> str:
         )
         servicio = import_service.ImportService.__new__(import_service.ImportService)
         monkeypatch.setattr(servicio, "_validate_document_period", lambda *a, **k: None)
+        # pylint: disable=protected-access
         servicio._process_document(adapter, "ref", [{}], {"import_fingerprint": uuid4().hex}, lote, lote_id)
     return lote_id
 
