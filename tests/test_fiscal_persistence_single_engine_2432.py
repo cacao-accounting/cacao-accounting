@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import inspect
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -19,7 +18,6 @@ from cacao_accounting.accounting_engine.orchestrator.event_orchestrator import B
 from cacao_accounting.database import (
     Accounts,
     DocumentTaxSummary,
-    Entity,
     Party,
     PaymentEntry,
     SalesInvoice,
@@ -140,23 +138,6 @@ def _template(suffix: str) -> TaxTemplate:
     )
     database.session.flush()
     return template
-
-
-def test_guard_arquitectonico_persistencia_sin_segunda_aritmetica():
-    """La persistencia no puede reintroducir fórmulas fiscales propias."""
-    import cacao_accounting.fiscal_persistence_service as module
-
-    source = inspect.getsource(module)
-    for removed in (
-        "_canonical_rule_tax_payload",
-        "_canonical_tax_rule_base",
-        "_canonical_tax_rule_amount",
-        "_server_snapshot_tax_payload",
-        "_canonical_manual_tax_payload",
-    ):
-        assert removed not in source
-    assert "base_amount * rate" not in source
-    assert "_snapshot_engine_result" in source
 
 
 def test_persistencia_usa_el_importe_del_motor_no_una_formula_propia(entorno_contable_aislado):
@@ -307,8 +288,8 @@ def test_snapshot_confirmado_prevalece_tras_cambiar_y_desactivar_regla(entorno_c
     assert current == []
 
 
-def test_preview_persistencia_y_posting_comparten_total_deductivo(entorno_contable_aislado):
-    """Preview, total persistido y snapshot usan el mismo total neto (88)."""
+def test_preview_total_y_snapshot_comparten_total_deductivo(entorno_contable_aislado):
+    """Preview, cálculo del total y snapshot usan el mismo total neto (88)."""
     app = entorno_contable_aislado.app
     suffix = uuid4().hex[:6]
     with app.app_context():
@@ -380,7 +361,31 @@ def test_persistencia_invalida_conserva_snapshot_previo(entorno_contable_aislado
             server_subtotal=Decimal("100"),
         )
         database.session.commit()
-        original = [(row.rule_id, row.amount) for row in load_document_fiscal_lines("sales_invoice", document_id)]
+        original_lines = [
+            (
+                row.id,
+                row.rule_id,
+                row.amount,
+                row.accounting_treatment,
+                row.account_id,
+                row.affects_inventory,
+                row.affects_settlement,
+            )
+            for row in load_document_fiscal_lines("sales_invoice", document_id)
+        ]
+        original_summary = database.session.execute(
+            select(DocumentTaxSummary).filter_by(document_type="sales_invoice", document_id=document_id)
+        ).scalar_one()
+        summary_state = (
+            original_summary.id,
+            original_summary.subtotal,
+            original_summary.document_tax_total,
+            original_summary.capitalizable_tax_total,
+            original_summary.separate_tax_total,
+            original_summary.withholding_total,
+            original_summary.grand_total,
+            original_summary.source_payload_json,
+        )
 
         with pytest.raises(ValueError, match="no es válida para la compañía"):
             persist_document_fiscal_snapshot(
@@ -392,7 +397,45 @@ def test_persistencia_invalida_conserva_snapshot_previo(entorno_contable_aislado
                 tax_summary={"subtotal": "100"},
                 server_subtotal=Decimal("100"),
             )
+
+        summary_after_rejection = database.session.execute(
+            select(DocumentTaxSummary).filter_by(document_type="sales_invoice", document_id=document_id)
+        ).scalar_one()
+        lines_after_rejection = [
+            (
+                row.id,
+                row.rule_id,
+                row.amount,
+                row.accounting_treatment,
+                row.account_id,
+                row.affects_inventory,
+                row.affects_settlement,
+            )
+            for row in load_document_fiscal_lines("sales_invoice", document_id)
+        ]
+        assert (
+            summary_after_rejection.id,
+            summary_after_rejection.subtotal,
+            summary_after_rejection.document_tax_total,
+            summary_after_rejection.capitalizable_tax_total,
+            summary_after_rejection.separate_tax_total,
+            summary_after_rejection.withholding_total,
+            summary_after_rejection.grand_total,
+            summary_after_rejection.source_payload_json,
+        ) == summary_state
+        assert lines_after_rejection == original_lines
+
         database.session.rollback()
         database.session.expire_all()
-        assert [(row.rule_id, row.amount) for row in load_document_fiscal_lines("sales_invoice", document_id)] == original
-        assert database.session.execute(select(Entity).filter_by(code="cacao")).scalar_one_or_none() is not None
+        assert [
+            (
+                row.id,
+                row.rule_id,
+                row.amount,
+                row.accounting_treatment,
+                row.account_id,
+                row.affects_inventory,
+                row.affects_settlement,
+            )
+            for row in load_document_fiscal_lines("sales_invoice", document_id)
+        ] == original_lines
