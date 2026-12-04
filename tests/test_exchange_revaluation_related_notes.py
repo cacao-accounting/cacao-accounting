@@ -73,7 +73,7 @@ def _gl(
     document: SalesInvoice | PurchaseInvoice,
     debit: Decimal,
     credit: Decimal,
-    party_type: str = "customer",
+    party_type: str | None = "customer",
     is_cancelled: bool = False,
     modified: datetime | None = None,
 ) -> None:
@@ -90,7 +90,7 @@ def _gl(
         company_currency="NIO",
         exchange_rate=Decimal("36"),
         party_type=party_type,
-        party_id=party_id,
+        party_id=party_id if party_type else None,
         posting_date=FECHA,
         voucher_type=str(document.document_type),
         voucher_id=str(document.id),
@@ -113,8 +113,10 @@ def _scenario(
     books = database.session.execute(select(Book).where(Book.entity == "cacao", Book.status == "activo")).scalars().all()
     invoice = _invoice(party_id, "sales_invoice", "FAC-1161", Decimal("100"))
     note = _invoice(party_id, "sales_credit_note", "NC-1161", Decimal("25"), is_return=True)
+    income_id = str(database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="4101")).scalar_one())
     for book in books:
         _gl(book, party_id, receivable_id, invoice, Decimal("3600"), Decimal("0"))
+        _gl(book, party_id, income_id, invoice, Decimal("0"), Decimal("3600"), party_type=None)
         _gl(
             book,
             party_id,
@@ -125,6 +127,7 @@ def _scenario(
             is_cancelled=note_cancelled_at is not None,
             modified=note_cancelled_at,
         )
+        _gl(book, party_id, income_id, note, Decimal("900"), Decimal("0"), party_type=None)
     database.session.add(
         DocumentRelation(
             source_type="sales_invoice",
@@ -193,6 +196,7 @@ def _purchase_scenario(
     party_id = str(supplier.id)
     supplier_name = str(supplier.name)
     payable_id = str(database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="2101")).scalar_one())
+    expense_id = str(database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="5201")).scalar_one())
     books = database.session.execute(select(Book).where(Book.entity == "cacao", Book.status == "activo")).scalars().all()
     common = {
         "company": "cacao",
@@ -219,6 +223,7 @@ def _purchase_scenario(
     database.session.flush()
     for book in books:
         _gl(book, party_id, payable_id, invoice, Decimal("0"), Decimal("3600"), party_type="supplier")
+        _gl(book, party_id, expense_id, invoice, Decimal("3600"), Decimal("0"), party_type=None)
         _gl(
             book,
             party_id,
@@ -230,6 +235,7 @@ def _purchase_scenario(
             is_cancelled=note_cancelled_at is not None,
             modified=note_cancelled_at,
         )
+        _gl(book, party_id, expense_id, note, Decimal("0"), Decimal("900"), party_type=None)
     database.session.add(
         DocumentRelation(
             source_type="purchase_invoice",
