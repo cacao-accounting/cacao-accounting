@@ -820,7 +820,7 @@
 | `tests/test_inventory_pending_deliveries.py` | 2 | audited; REFACTOR 2; 2→2; archivo 2 passed, relacionados 14 passed; mutación de proyección comercial detectada; commit `f82d068a` |
 | `tests/test_inventory_stock_entry_company_scope.py` | 10 | audited; KEEP 7, REFACTOR 3; 10→10; archivo 10 passed, relacionados 17 passed; mutación de alcance HTTP detectada con ambos guards retirados; commit `2f3d354f` |
 | `tests/test_inventory_transfers_base_uom_1038.py` | 1 | audited; REFACTOR 1; 1→1; archivo 1 passed, reportes relacionados 5 passed; mutación de cantidad detectada; commit `10a3e662` |
-| `tests/test_inventory_transfers_effective_warehouse.py` | 2 | pending |
+| `tests/test_inventory_transfers_effective_warehouse.py` | 2 | audited; REFACTOR 2; 2→2; archivo 2 passed, grupo de reportes 5 passed; mutación de prioridad detectada; commit `814651f3` |
 | `tests/test_inventory_transfers_report_scope.py` | 2 | pending |
 | `tests/test_inventory_turnover_idle_stock_1129.py` | 3 | pending |
 | `tests/test_inventory_uom_factor_validation.py` | 19 | pending |
@@ -5595,4 +5595,18 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No hay defecto de producto.
 - Conteo: KEEP 0, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 1→1.
 - Commit de prueba: `10a3e662` (`test: fija unidad base del reporte de traslados`, `Refs: #1038`).
+- Registro documental: commit separado de la prueba.
+
+### Revisión individual: `tests/test_inventory_transfers_effective_warehouse.py`
+
+- Módulo: reporte operativo de transferencias; filtros y valores usan almacenes efectivos de línea y, cuando faltan, heredan los de cabecera (#1729).
+- Dependencias: `entorno_contable_aislado` crea DB SQLite exclusiva por prueba; se persisten warehouses, documento y una línea con UOM base, y se consulta `get_inventory_transfers`. El teardown de fixture remueve y dispone la base completa.
+- Línea base: 2 passed en 9.81 s. Final: 2 passed en 10.62 s; con los casos de alcance y UOM del reporte, 5 passed en 14.01 s.
+- Clasificación: REFACTOR (2), 2→2. Ambos casos dejan de eliminar manualmente `StockEntryItem`, `StockEntry` y warehouses; se descartan con la base aislada, evitando borrar evidencia/documentos para limpiar. Se afirma origen y destino de la fila tanto cuando prevalecen los datos de línea como cuando se heredan de cabecera; se elimina el importe sintético irrelevante.
+- Contrato/cálculos: con source/target de línea LA/LB y cabecera HA/sin destino, filtrar por LA o LB devuelve la línea con almacenes LA/LB, y filtrar por HA no la incluye. Cuando ambos almacenes de línea se omiten, la misma fila hereda origen/destino de cabecera. Cantidad es 1 UND base en ambos casos; no se valida valoración ni importe.
+- Mutation check: sustituir temporalmente el origen efectivo por `entry.from_warehouse` hizo fallar el caso de prioridad (obtuvo HA en vez de LA). Código productivo restaurado; sin diff en `cacao_accounting/reportes/services.py`.
+- Determinismo: códigos de bodega/documento UUID y DB aislada por caso; ejecución xdist verificada.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No se detectó defecto de producto.
+- Conteo: KEEP 0, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
+- Commit de prueba: `814651f3` (`test: filtra traslados por bodega efectiva`, `Refs: #1729`).
 - Registro documental: commit separado de la prueba.
