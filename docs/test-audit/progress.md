@@ -865,7 +865,7 @@
 | `tests/test_landed_cost_list_link.py` | 1 | audited; REFACTOR 1: valida que etiqueta y href pertenezcan al mismo enlace; final 1 passed; mutación a destino incorrecto detectada; linters completos OK; commit `a4ed241a` |
 | `tests/test_landed_cost_proforma_balance.py` | 7 | audited; REFACTOR 6 aserciones y rutas de error; KEEP 1; 7→7; relacionados de valuación y Stock Ledger 10 passed; mutación de importe detectada; linters OK; commit `d386a298` |
 | `tests/test_landed_cost_rounding_nonnegative_1759.py` | 2 | audited; REFACTOR 1 expectativa de desempate no contractual; 2→2; archivo y relacionados 17 passed; mutación de asignación residual detectada; linters completos OK; commit `164e3764` |
-| `tests/test_landed_cost_stock_ledger_1726.py` | 2 | pending |
+| `tests/test_landed_cost_stock_ledger_1726.py` | 2 | audited; REFACTOR posting mediante servicio público; REMOVE cancelación duplicada cubierta por aprobación real; 2→1; archivo final 1 passed, relacionados 12 passed; mutación que omite SLE detectada; linters completos OK; commit `c863af27` |
 | `tests/test_landed_cost_weight_volume.py` | 13 | pending |
 | `tests/test_last_admin_concurrency.py` | 3 | pending |
 | `tests/test_last_admin_invariant.py` | 9 | pending |
@@ -6141,6 +6141,17 @@
 - Mutation check: cambiar temporalmente la asignación de una unidad residual por una resta produjo negativos y falló ambos casos. El código productivo se restauró byte a byte y quedó sin diff.
 - Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios a producto/configuración.
 - Commit: `164e3764` (`test: valida redondeo de landed cost`, Refs: #1759).
+
+### Revisión individual: `tests/test_landed_cost_stock_ledger_1726.py`
+
+- Módulo: S2P/I2F/R2R, posting de cargos capitalizables y conciliación con Stock Ledger (#1726).
+- Dependencias: `post_import_landed_cost` real, cuentas y documentos persistidos en SQLite aislada, Stock Bin, SLE y subledger por libro; sin mocks.
+- Línea base: 2 passed en 10.49 s. Final: archivo 1 passed en 10.25 s; con pruebas relacionadas de cancelación, valuación funcional, proforma y redondeo, 12 passed en 19.76 s.
+- Clasificación: REFACTOR el posting desde invocación directa a `_persist_single_allocation` hacia `post_import_landed_cost` con línea/cargo persistidos. REMOVE 1 prueba de reversa directa porque la prueba #2386 ya recorre aprobación/cancelación real y contrasta GL, SVL, SLE append-only, bin y relación. Conteo 2→1.
+- Cálculo independiente: inventario inicial 10 unidades×NIO10=NIO100; cargo capitalizable NIO10 distribuido sobre base NIO100 agrega NIO10. El valor final debe ser NIO110, cantidad10, tasa NIO11; el SLE del voucher conserva delta NIO10/valor acumulado NIO110 y cada libro activo registra NIO10 con tasa1. El total del Stock Ledger (semilla100 + ajuste10) concuerda con el bin.
+- Mutation check: retirar el bloque que persiste el SLE y sus valores por libro hizo que el test encontrara cero movimientos para el voucher (`len(movimientos)==1`); el código productivo fue restaurado y `git diff --exit-code` confirmó que no cambió.
+- Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. El refactor mantiene UUID por escenario y consultas acotadas por compañía/voucher para evitar colisiones y contaminación.
+- Commit: `c863af27` (`test: valida posting landed cost en SLE`, Refs: #1726).
 
 ### Entregas de issues durante la auditoría
 
