@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from cacao_accounting.reportes.helpers import _format_cell, _group_paginated_rows, _group_rows_by_field
+from cacao_accounting.reportes.helpers import _group_paginated_rows, _group_rows_by_field
 
 
 def _interleaved_rows():
@@ -55,15 +55,14 @@ def test_subtotal_acumula_todas_las_filas_del_grupo(app):
 
     with app.app_context():
         grouped = _group_rows_by_field(display_rows, source_rows, "account_code", "NIO")
-        expected_debit = _format_cell("debit", Decimal("15"), "NIO")
-        expected_credit = _format_cell("credit", Decimal("7"), "NIO")
 
     subtotals = [row for row in grouped if row.get("__row_type") == "group_subtotal"]
 
-    assert subtotals[0]["debit"] == expected_debit
+    # A: 10.00 + 5.00 = 15.00; B: 7.00.
+    assert subtotals[0]["debit"] == "15.00"
     assert subtotals[0]["credit"] == "0.00"
     assert subtotals[1]["debit"] == "0.00"
-    assert subtotals[1]["credit"] == expected_credit
+    assert subtotals[1]["credit"] == "7.00"
 
 
 def test_conserva_el_orden_de_primera_aparicion_y_de_filas(app):
@@ -102,6 +101,6 @@ def test_subtotal_paginas_usa_cifras_reales_con_columnas_ocultas(app):
     ]
     with app.app_context():
         rows = _group_paginated_rows([{"account_code": "1101"}], source, "account_code", "NIO")
-        expected = _format_cell("debit", Decimal("2.0098"), "NIO")
     assert rows[0]["__group_title"].endswith("(Continuación)")
-    assert rows[-1]["debit"] == expected
+    # NIO reports two decimal places; the complete source subtotal is 2.0098.
+    assert rows[-1]["debit"] == "2.01"
