@@ -836,7 +836,7 @@
 | `tests/test_item_image_permission.py` | 5 | audited; KEEP 1, REFACTOR 2, REMOVE 2 débiles/redundantes; 5→3; final 3 passed; mutación del guard ACL detectada; linters OK; commit `a9560bed` |
 | `tests/test_item_operational_uom_conversion.py` | 10 | audited; REFACTOR 8, ADD 2 casos parametrizados; 8→10; final 10 passed; mutación de validación al editar detectada; linters OK; test commit `TBD` |
 | `tests/test_item_price_duplicate_criteria.py` | 0 | audited; REMOVE 2; 2→0; ruta concurrente relacionada 8 passed; eliminación de desempate interno y helper privado; commit `TBD` |
-| `tests/test_item_price_nonnegative.py` | 16 | pending |
+| `tests/test_item_price_nonnegative.py` | 16 | audited; KEEP 9, REFACTOR 7; 16→16; final 16 passed; relacionados 48 passed; cuatro mutaciones detectadas; linters OK; commit `TBD` |
 | `tests/test_item_price_quick_edit_concurrency.py` | 8 | pending |
 | `tests/test_item_price_uom_precedence.py` | 2 | pending |
 | `tests/test_item_uom_base_frozen_1334.py` | 5 | pending |
@@ -5800,3 +5800,16 @@
 - Mutación: no aplica a las pruebas eliminadas; el contrato de duplicidad continúa cubierto por la prueba de concurrencia de ruta, ejecutada tras la eliminación.
 - Calidad: sin código de prueba nuevo ni cambios al producto, configuración, fixtures o workflows; `git diff --check` pendiente de commit.
 - Commit de eliminación: `6b83e69b` (`test: elimina tests internos de precios`, `Refs: #1687`).
+
+
+### Revisión individual: `tests/test_item_price_nonnegative.py`
+
+- Módulo: I2F/catálogo de precios; no aceptar ni propagar tarifas negativas (#1741), rechazar referencias inexistentes/inactivas y mantener la edición HTTP sin mutaciones parciales.
+- Dependencias: `app`/SQLite aislada por worker y restaurada por prueba; `entorno_contable` aporta artículo/UOM de referencia; `authenticated_client` ejercita rutas reales. El escenario de referencias apaga FK solo en una conexión aislada para reproducir filas legacy huérfanas y verifica que el pragma se restaura. Sin mocks.
+- Línea base: 16 passed en 11.16 s. Final: 16 passed en 14.81 s con xdist. Relacionados (`test_item_price_quick_edit_concurrency.py`, `test_item_price_uom_precedence.py`, `test_admin_price_forms_csrf.py`): 48 passed en 20.71 s.
+- Clasificación: KEEP 9; REFACTOR 7 (rechazo de alta negativa; creación de lista predeterminada; seed de listas predeterminadas; cuatro casos de edición con referencia inválida). Conteo 16→16.
+- Cambios: rechazo HTTP negativo verifica el mensaje localizado y que no se persiste; la creación de lista ahora activa realmente la lista de venta predeterminada y comprueba que genera la tarifa positiva 12.50 mientras excluye la negativa; el helper de seed tiene controles positivos/negativos equivalentes; los snapshots de edición enumeran únicamente identidad, referencias, precio, umbral y vigencia, evitando acoplamiento a todas las columnas físicas. Códigos de escenario únicos para xdist.
+- Cálculos: `standard_rate=12.50` se copia sin transformación a la tarifa generada; no hay prorrateo ni cálculo monetario bajo prueba. La regla probada es de signo: −5 no se ofrece ni genera como precio utilizable. No se encontraron expectativas numéricas incorrectas.
+- Mutation checks, todos detectados y restaurados: quitar `non_negative=True` del POST; quitar el filtro de tarifas inválidas del resolver; quitar el filtro de tasa negativa en la ruta de lista predeterminada; quitar el filtro equivalente del helper de seed. Cada mutación hizo fallar su test al producir/mantener la tarifa negativa.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Código productivo quedó idéntico al commit base.
+- Commit de prueba: `5b45cc39` (`test: valida rechazo de precios negativos`, `Refs: #1741`).
