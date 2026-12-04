@@ -825,7 +825,7 @@
 | `tests/test_inventory_turnover_idle_stock_1129.py` | 3 | audited; KEEP 2, REFACTOR 1; 3→3; archivo 3 passed, histórico relacionado 4 passed; mutación de ratio detectada; commit `02a72bad` |
 | `tests/test_inventory_uom_factor_validation.py` | 19 | audited; KEEP 19; 19→19; final 19 passed; doble mutación de guardas detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint OK; commit `6a8fec52` |
 | `tests/test_inventory_uom_read_permissions.py` | 3 | audited; KEEP 1, REFACTOR 2 denegaciones; 3→3; archivo 3 passed; ambas rutas detectan guard mutation; linters OK; commit `84e11a7a` |
-| `tests/test_inventory_valuation_invalid_company.py` | 3 | pending |
+| `tests/test_inventory_valuation_invalid_company.py` | 3 | audited; REFACTOR 3; 3→3; final 3 passed, relacionados 5 passed/1 skipped; validación de compañía mutada y detectada; linters OK; commit `1ca566ae` |
 | `tests/test_item_category_search_value.py` | 1 | pending |
 | `tests/test_item_default_uom_request_lines_1847.py` | 3 | pending |
 | `tests/test_item_delete_award_usage.py` | 2 | pending |
@@ -5664,3 +5664,16 @@
 - Hallazgos: sin defectos de producto ni contratos ambiguos; sin cambios productivos.
 - Conteo: KEEP 1, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 3→3.
 - Commit de prueba: `84e11a7a` (`test: protege lectura del catálogo UOM`, `Refs: #1926`).
+
+
+### Revisión individual: `tests/test_inventory_valuation_invalid_company.py`
+
+- Módulo: Admin/I2F; selección de compañía al configurar el método de valuación (#1866, issue cerrado `fixed`). GET/POST deben rechazar códigos desconocidos, mantener la página disponible y no cambiar ninguna compañía válida.
+- Dependencias: `app` de sesión con estado SQLite restaurado por caso, `authenticated_client("admin")`, módulo admin activado, rutas HTTP reales y entidades de fixture (`alpha`, `cacao`). No hay mocks.
+- Línea base: 3 passed en 8.41 s; final 3 passed en 10.62 s. Con `test_valuation_method_change.py` y `test_valuation_method_concurrency.py`, 5 passed y 1 omitido por requerir PostgreSQL dedicado; xdist activo.
+- Clasificación: REFACTOR 3 casos, 3→3. El helper previo interpretaba HTML buscando `selected` en una posición fija tras `value`; se cambió por `HTMLParser`, limitado al `<select name="company">`, y ahora exige exactamente una compañía seleccionada. GET inválido confirma compañía válida y mensaje; GET válido confirma selección `cacao`; POST inválido confirma mensaje/selección válida y compara sin mutación el mapa completo de métodos antes/después.
+- Contrato protegido: código inexistente no causa 500; la redirección deja accesible la configuración, ofrece una selección existente y hace visible el error. Un POST `valuation_method=fifo` para `NO_EXISTE` no modifica el método de `alpha`, `cacao` ni otra compañía. Un GET válido conserva el filtro solicitado. No hay cálculo contable o monetario.
+- Mutation check: se deshabilitó temporalmente la guarda `selected_company not in company_codes`. GET propagó `ValueError` y el GET de seguimiento del POST también propagó la excepción; ambas pruebas fallaron. Código restaurado byte a byte y `git diff --exit-code -- cacao_accounting/admin/routes.py` pasó.
+- Determinismo: compañía seleccionada por orden de códigos en lugar de asumir que es `cacao`; estado base restaurado por la fixture entre pruebas/workers. El parser valida semántica de selección, no el orden de atributos HTML.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` limpio. Se añadió supresión acotada a los argumentos de fixture pytest. Sin defecto de producto ni cambios fuera de tests.
+- Commit de prueba: `1ca566ae` (`test: valida compañía en valuación de inventario`, `Refs: #1866`).
