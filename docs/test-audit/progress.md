@@ -776,7 +776,7 @@
 | `tests/test_import_expired_batch_receipt.py` | 3 | audited |
 | `tests/test_import_finalize_respects_recovery.py` | 11 | audited |
 | `tests/test_import_form_csrf.py` | 8 | audited |
-| `tests/test_import_header_consistency.py` | 19 | pending |
+| `tests/test_import_header_consistency.py` | 18 | audited |
 | `tests/test_import_header_consistency_mixed_rows.py` | 2 | pending |
 | `tests/test_import_item_eligibility.py` | 17 | pending |
 | `tests/test_import_journal_error_i18n.py` | 6 | pending |
@@ -5067,3 +5067,16 @@
 - Cálculos: no hay importes financieros esperados. La fila de cliente es semilla para validar upload/execute y la aserción verifica el cliente persistido con el nombre leído.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios productivos.
 - Conteo: KEEP 4, REFACTOR 4; 8→8, sin eliminaciones, consolidaciones o adiciones. Commit de auditoría asociado abajo.
+
+### Revisión individual: `tests/test_import_header_consistency.py`
+
+- Módulo: importaciones de compras/ventas/contabilidad; coherencia de cabeceras entre filas agrupadas como un documento (#1054, #1478).
+- Línea base: 19 passed en 10.35 s. Final: 18 passed en 9.94 s; junto con `test_import_header_consistency_mixed_rows.py`: 20 passed en 11.94 s.
+- REMOVE (1): la prueba que llamaba `ImportService._get_adapter("purchase_order")` y luego ejecutaba una validación duplicada solo certificaba el mapping privado del registry. Las pruebas restantes ejercen los contratos de cabecera de cada adaptador; otras pruebas funcionales cubren importaciones de órdenes.
+- REFACTOR (17): sustituidas assertions permisivas `any(field,row)` por el mensaje de dominio completo esperado (campo, documento y fila) en conflictos de compra, venta, journal y valores inválidos. El test equivalente conserva su alcance de comparar solo conflictos de cabecera. Retirado un list-comprehension sin efecto en el test PurchaseOrder.
+- KEEP (1): representaciones equivalentes — `date`/ISO, tasa `Decimal(1.000)`/texto `1`, None/espacios — no producen conflicto. Valores independientes: 2026-05-15 equivale a su ISO, Decimal('1.000') == Decimal('1'), y ambos textos vacíos normalizan a ausencia.
+- Línea fuente intercalada: se conserva el caso donde el grupo reaparece en la fila 3. Utiliza `_group_by_reference` como seam determinístico porque ahí se preserva el ordinal físico; valida el error observable exacto de fila 3, con supresión Pylint puntual y justificada.
+- Mutation: devolver temporalmente lista vacía desde `validate_header_consistency` hizo fallar la variante de fecha; el resultado ya no contenía el error de conflicto esperado. Restauré `base.py`, `git diff --exit-code` confirmó ausencia de cambios de producto; este archivo y el relacionado pasaron luego.
+- Contabilidad/cálculos: se cubren fechas, monedas, tasas y terceros de cabecera; no se calculan saldos ni importes de asientos. El journal de preparación es débito 10/crédito 10, balanceado, pero la aserción protege la fecha del encabezado.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios productivos.
+- Conteo: KEEP 1, REFACTOR 17, REMOVE 1; 19→18. Sin altas/consolidaciones. Commit de auditoría asociado abajo.
