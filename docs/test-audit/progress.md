@@ -835,7 +835,7 @@
 | `tests/test_item_form_commercial_uoms.py` | 1 | audited; REFACTOR 1; 1→1; final 1 passed; mutation de choices comerciales detectada; linters OK; commit `c3b6794a` |
 | `tests/test_item_image_permission.py` | 5 | audited; KEEP 1, REFACTOR 2, REMOVE 2 débiles/redundantes; 5→3; final 3 passed; mutación del guard ACL detectada; linters OK; commit `a9560bed` |
 | `tests/test_item_operational_uom_conversion.py` | 10 | audited; REFACTOR 8, ADD 2 casos parametrizados; 8→10; final 10 passed; mutación de validación al editar detectada; linters OK; test commit `TBD` |
-| `tests/test_item_price_duplicate_criteria.py` | 2 | pending |
+| `tests/test_item_price_duplicate_criteria.py` | 0 | audited; REMOVE 2; 2→0; ruta concurrente relacionada 8 passed; eliminación de desempate interno y helper privado; commit `TBD` |
 | `tests/test_item_price_nonnegative.py` | 16 | pending |
 | `tests/test_item_price_quick_edit_concurrency.py` | 8 | pending |
 | `tests/test_item_price_uom_precedence.py` | 2 | pending |
@@ -5789,3 +5789,14 @@
 - Paralelismo/aislamiento: cada escenario usa su propia app y engine SQLite; verificado mediante xdist, sin estado compartido.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Sin cambios de fixtures compartidas ni workflows.
 - Commit de prueba: `fc89283e` (`test: valida conversión UOM operativa`, `Refs: #1737`).
+
+
+### Revisión individual: `tests/test_item_price_duplicate_criteria.py` (eliminado)
+
+- Módulo: I2F/catálogo de precios (#1687). Baseline 2 passed con xdist; la prueba relacionada `tests/test_item_price_quick_edit_concurrency.py` pasó 8 casos con xdist después del cambio.
+- Clasificación: REMOVE 2; archivo 2→0. El primer caso insertaba dos tarifas con criterios contradictorios y afirmaba que gana el ID lexicográficamente menor; esa fila inválida no tiene una prioridad funcional aprobada. El segundo llamaba `_duplicate_item_price_error`, helper privado, y solo distinguía `None`/no `None`.
+- Cobertura contractual conservada: `test_alta_duplicada_revalida_despues_del_lock` ejerce la ruta HTTP real con dos altas concurrentes de criterios idénticos, verifica un éxito, un mensaje de rechazo y exactamente una tarifa persistida. El rechazo no depende de invocar el helper desde el test.
+- Cálculos: no hay cálculo monetario; 5.00 y 9.00 eran valores ficticios usados únicamente para establecer el desempate interno, sin base de negocio que justifique cuál debe prevalecer.
+- Mutación: no aplica a las pruebas eliminadas; el contrato de duplicidad continúa cubierto por la prueba de concurrencia de ruta, ejecutada tras la eliminación.
+- Calidad: sin código de prueba nuevo ni cambios al producto, configuración, fixtures o workflows; `git diff --check` pendiente de commit.
+- Commit de eliminación: `6b83e69b` (`test: elimina tests internos de precios`, `Refs: #1687`).
