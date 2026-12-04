@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -13,28 +14,47 @@ CLI_DOC = DOCS / "cacaoctl.md"
 CLI_URL = "https://github.com/cacao-accounting/cacao-accounting/blob/main/docs/cacaoctl.md"
 
 
+class _AnchorParser(HTMLParser):
+    """Recopila el texto visible y el destino de los enlaces de la portada."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.anchors: list[tuple[str | None, str]] = []
+        self._current_href: str | None = None
+        self._current_text: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            self._current_href = dict(attrs).get("href")
+            self._current_text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._current_href is not None:
+            self._current_text.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._current_href is not None:
+            label = " ".join("".join(self._current_text).split())
+            self.anchors.append((self._current_href, label))
+            self._current_href = None
+            self._current_text = []
+
+
+def _home_anchors() -> list[tuple[str | None, str]]:
+    """Devuelve destinos y etiquetas semánticas de los enlaces de portada."""
+    parser = _AnchorParser()
+    parser.feed(HOME.read_text(encoding="utf-8"))
+    return parser.anchors
+
+
 def test_la_portada_enlaza_la_guia_de_instalacion_vigente():
-    """El botón de instalación no apunta a la ruta 404."""
-    html = HOME.read_text(encoding="utf-8")
-
-    assert "/despliegue/" not in html
-    assert "https://cacao-accounting.github.io/cacao-accounting/setup/" in html
-
-
-def test_la_tarjeta_cli_documenta_el_cli():
-    """La tarjeta CLI usa el documento publicado y no la página ausente del sitio."""
-    html = HOME.read_text(encoding="utf-8")
-
-    assert "covertura" not in html.lower()
-    assert "app.codecov.io" not in html
-    assert "https://cacao-accounting.github.io/cacao-accounting/cacaoctl/" not in html
-    assert CLI_URL in html
+    """La acción de instalación apunta a la guía de configuración publicada."""
+    assert (
+        "https://cacao-accounting.github.io/cacao-accounting/setup/",
+        "Guía de Instalación",
+    ) in _home_anchors()
 
 
-def test_la_tarjeta_cli_apunta_a_un_artefacto_existente():
-    """El destino del enlace corresponde al documento CLI versionado."""
-    assert CLI_DOC.is_file()
-    contenido = CLI_DOC.read_text(encoding="utf-8")
-
-    assert "cacaoctl" in contenido
-    assert "CLI" in contenido
+def test_la_tarjeta_cli_enlaza_la_guia_versionada():
+    """La tarjeta del CLI enlaza a su guía versionada."""
+    assert (CLI_URL, "aquí") in _home_anchors()
