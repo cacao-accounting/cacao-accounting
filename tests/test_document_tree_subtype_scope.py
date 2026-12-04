@@ -9,6 +9,7 @@ subtipo equivocado en el panel de trazabilidad.
 
 from __future__ import annotations
 
+import subprocess
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -203,8 +204,17 @@ def test_tree_reports_node_truncation_only_when_an_extra_document_exists(tree_su
     assert any(node.get("max_nodes_reached") for node in truncated["downstream"])
 
 
-def test_document_flow_macro_uses_the_explicit_truncation_flag():
-    """The UI does not infer omitted documents from a node count equal to the cap."""
-    macros = Path(__file__).resolve().parents[1] / "cacao_accounting" / "templates" / "macros.html"
+def test_document_flow_renderer_displays_a_truncation_marker():
+    """The client renderer turns an omitted-node marker into a visible note."""
+    renderer = Path(__file__).resolve().parents[1] / "cacao_accounting" / "static" / "js" / "document-flow-tree.js"
+    script = """
+const { renderTree } = require(process.argv[1]);
+const html = renderTree([{ max_nodes_reached: true }], null, true, {
+  maxNodesReached: 'Límite de nodos alcanzado',
+});
+process.stdout.write(html);
+"""
+    result = subprocess.run(["node", "-e", script, str(renderer)], capture_output=True, text=True, check=True)
 
-    assert 'x-if="meta && meta.max_nodes_reached"' in macros.read_text(encoding="utf-8")
+    assert "Límite de nodos alcanzado" in result.stdout
+    assert 'class="ca-flow-node-note"' in result.stdout

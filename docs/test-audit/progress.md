@@ -11,6 +11,7 @@
 
 ## Validaciones globales intermedias
 
+- Tras incorporar localmente el commit upstream `0080d714` como `28d2c6f7` (`fix: desbloquea caches operativos`, Refs: 2438), suite completa `.venv/bin/python -m pytest -n auto`: 5.573 passed, 61 skipped, 211 warnings, 20:58. No fallaron pruebas; la corrida usó cuatro workers. El cambio permite actualizar caches operativos de cantidad, estados de reservas autorizados y el vínculo factura-entrega respaldado por relación activa. El CI de GitHub para `28d2c6f7` no se ha verificado y no se hizo push.
 - Tras el hallazgo fiscal #2018: `pytest -n auto` — 5.658 passed, 61 skipped, 5.719 casos, 20:22; CI GitHub final de esa corrección aún no se consultó.
 - Tras el hallazgo de acceso de libros Cloud: `.venv/bin/python -m pytest -n auto` — 5.627 passed, 61 skipped, 213 warnings, 18:36; 4 workers. El conteo menor refleja eliminaciones/consolidaciones de pruebas en la auditoría ya realizada; no se midió coverage.
 - La corrida final con workers alternativos y el CI remoto quedan pendientes al completar el inventario.
@@ -678,9 +679,9 @@
 | `tests/test_document_subtype_creation_and_lists.py` | O2C/document flow: preservar subtipos lógicos en creación, lista y colaboración (#2254/#2255) | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/11.85 s; final 4 passed/9.91 s; combinado con alias access y legacy rows 29 passed/16.95 s. Creación vía `create_target_document`, lista HTTP frente a relación de tipo incorrecto, y tareas vía `create_document_task`; 4 escenarios conservados. Mutación que aceptó cualquier `document_type` falló en lista y colaboración. Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado. |
 | `tests/test_document_tree_limits_1517.py` | Document Flow: límites de profundidad, tamaño y truncamiento de árbol (#1517) | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/14.18 s; archivo conservado dentro del grupo de permisos, subtipos y referencias de pago, 15 passed/17.20 s. Los cuatro límites prueban cadenas largas, tope de nodos, referencias de pago y profundidad cero con/sin relaciones. Al retirar clamp, el caso de profundidad falló (5000 solicitado frente a 200 permitido). Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado. Sin cambios de pruebas. |
 | `tests/test_document_tree_node_permissions.py` | Seguridad/Document Flow: permisos de lectura por nodo relacionado (#1407) | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/10.17 s; final 4 passed/12.47 s; con límites y subtipo del árbol 12 passed/17.50 s. Valida ocultar datos sensibles de factura y asiento sin módulo, presencia con permiso y total permitido exacto Decimal 12345.67. Mutación que autorizó todos los nodos filtró id/tercero/total y fue detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; test commit `d660ea80`. |
-| `tests/test_document_tree_payment_currency_1378.py` | 2 | pending |
-| `tests/test_document_tree_payment_reference_types.py` | 1 | pending |
-| `tests/test_document_tree_subtype_scope.py` | 4 | pending |
+| `tests/test_document_tree_payment_currency_1378.py` | 2 | audited | KEEP 2; baseline 2 passed/11.11 s y post 2 passed/9.60 s con xdist. Contratos: el nodo de pago muestra `PaymentReference.payment_amount` en la moneda del pago (3.70 USD, aunque la asignación del documento sea 370 NIO); para un cobro sin `paid_amount`, `received_amount=100` se muestra como total y saldo no aplicado. Dos mutaciones selectivas (usar `allocated_amount` para el nodo; omitir `received_amount` del total disponible) fueron detectadas por assertions exactas y restauradas; diff productivo limpio. Black, Ruff, Flake8, mypy y pydocstyle pasan; sin cambios al archivo.
+| `tests/test_document_tree_payment_reference_types.py` | 1 | audited | KEEP 1 parametrización lógica que comprueba seis referencias: cinco subtipos modernos y una referencia histórica que usa el tipo físico; baseline 1 passed/10.38 s, final 1 passed/9.95 s. Mutation que ignoró `flow_source_type` hizo fallar la aserción exacta de `sales_credit_note` frente a `sales_invoice`; fuente restaurada. Black/Ruff/Flake8/mypy/pydocstyle pasan; archivo sin cambios.
+| `tests/test_document_tree_subtype_scope.py` | 4 | audited | 4→4: KEEP los dos casos de subtipo y el truncamiento del árbol; REFACTOR la inspección literal del template para ejecutar `renderTree` y comprobar el marcador visible. Baseline 4 passed/10.59 s; final 4 passed/9.85 s; grupo del árbol 15 passed/25.70 s. Mutaciones de aceptación de subtipo y de omisión del render del marcador, ambas detectadas. Black/Ruff/Flake8/mypy/pydocstyle pasan; pylint no está instalado.
 | `tests/test_document_type_legacy_rows.py` | 2 | pending |
 | `tests/test_document_versioning.py` | 6 | pending |
 | `tests/test_drilldown_period_http.py` | 1 | pending |
@@ -3911,3 +3912,34 @@
 - Mutation test: cambiar temporalmente `document_matches_type` para aceptar cualquier subtipo provocó 8 fallos (rutas status, email, listado y descarga) y 15 casos no afectados pasaron. Se restauró inmediatamente y `git diff --exit-code -- cacao_accounting/document_flow/repository.py` confirmó el código productivo limpio.
 - Validación posterior: archivo final 23 passed en 14.19 s; conjunto con `test_document_flow_read_access.py` y `test_document_type_legacy_rows.py`: 64 passed en 46.93 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. Sin cambios productivos.
 - Commit: `7917af94` (`test: refuerza contratos de alias documental`, `Refs: 998`).
+
+### Revisión individual: `tests/test_document_tree_payment_currency_1378.py`
+
+- Módulo: Document Flow/tesorería; representación del importe aplicado y saldo de cobros en el árbol. Componentes: `build_document_flow_tree`, `get_document_node` y `compute_payment_unallocated_amount`.
+- Dependencias/fixtures: el caso multimoneda crea app Cloud y SQLite en memoria con factura NIO, pago USD y referencia persistida; el caso de saldo usa `entorno_contable_aislado` y un Payment Entry real sin `paid_amount`.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_tree_payment_currency_1378.py -q` — 2 passed en 11.11 s.
+- Clasificación KEEP 2. La referencia registra 370 NIO y 3.70 USD: el nodo debe exponer 3.70 en `applied_amount` y la moneda USD del pago. En el segundo escenario, un cobro con `received_amount=100` y `paid_amount=None`, sin aplicaciones, debe mostrar total y saldo no aplicado de 100 NIO.
+- Cálculo independiente: no se recalcula una tasa FX. Se verifican exactamente los importes de origen y destino ya persistidos en la referencia, y el fallback de importe total del cobro sin ledger de aplicaciones ni referencias; no se afirma que 370/3.70 sea una tasa universal.
+- Mutation checks: sustituir el importe de pago por el importe asignado al documento produjo 370.0000 en lugar de 3.70 y falló el primer test. Omitir `received_amount` en el cálculo del disponible hizo que el segundo test obtuviera 0 en lugar de 100. Ambas mutaciones fueron restauradas; `git diff --exit-code` confirmó los módulos productivos limpios.
+- Validación posterior: archivo 2 passed en 9.60 s. Black, Ruff, Flake8, mypy y pydocstyle pasan. No se modificó el archivo de pruebas; no corresponde commit individual ni commit vacío.
+
+### Revisión individual: `tests/test_document_tree_payment_reference_types.py`
+
+- Módulo: Document Flow/tesorería; el árbol conserva el subtipo lógico de notas y devoluciones referenciadas por un pago, además de compatibilidad con referencias históricas. Componentes: `build_document_flow_tree` y el registro público de tipos documentales.
+- Dependencias/fixtures: fixture propia de app Cloud y SQLite en memoria con seis pares reales de `PaymentEntry`/`PaymentReference` y facturas de compra/venta; incluye cinco filas modernas con `flow_source_type` y una legacy sin ese campo. La fixture elimina la sesión y dispone el engine al terminar.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_tree_payment_reference_types.py -q` — 1 passed en 10.38 s.
+- Clasificación KEEP: la parametrización interna verifica seis resultados funcionales, incluyendo crédito/débito/devolución de venta, crédito/débito de compra, factura legacy y número/estado/etiqueta del documento mostrado. El label se contrasta con el registro de tipos porque es el catálogo de presentación esperado por el árbol; la identidad lógica se afirma separadamente mediante valor exacto.
+- Cálculos: no se verifica una regla financiera. `grand_total=100` y asignación 100 son datos mínimos para crear referencias válidas; ninguna assertion infiere saldos o importes.
+- Mutation check: se cambió temporalmente la normalización a usar únicamente `reference_type`; las referencias modernas se mostraron como `sales_invoice` y el test falló frente al esperado `sales_credit_note`. Mutación restaurada y diff productivo limpio.
+- Validación posterior: archivo 1 passed en 9.95 s. Black, Ruff, Flake8, mypy y pydocstyle pasan. No se modificó el archivo; no hay commit individual.
+
+### Revisión individual: `tests/test_document_tree_subtype_scope.py`
+
+- Módulo: seguridad/Document Flow; impedir que relaciones o lecturas por alias documental expongan metadatos de otro subtipo; además, los truncamientos del árbol deben mostrarse al usuario.
+- Dependencias: app Cloud SQLite por prueba, `SalesInvoice` con subtipos de crédito/venta, relaciones activas, rol de ventas y acceso a la compañía. El caso del renderer invoca JavaScript real con Node y llama a `renderTree` del componente de Document Flow.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_tree_subtype_scope.py -q` — 4 passed en 10.59 s.
+- Clasificación: KEEP 3 casos sobre subtipo, metadatos y límites de nodos; REFACTOR 1 prueba que leía `macros.html` y buscaba el texto literal de `x-if`, reemplazándola por ejecución de `renderTree` y assertions sobre el mensaje visible y el nodo de truncamiento. Se conserva la protección funcional del límite y se elimina el acoplamiento al texto fuente del template.
+- Cálculos: no se prueban importes ni cantidades; `qty=1` y los headers son datos mínimos para crear relaciones de fixture.
+- Mutation checks: forzar `document_matches_type` a aceptar cualquier subtipo hizo que la lectura devolviera el número de factura en vez del ID opaco esperado; retirar la generación del marcador en `renderTree` produjo lista vacía y el test del renderer falló. Las mutaciones se restauraron y `git diff --exit-code` confirmó archivos productivos limpios.
+- Validación posterior: el archivo pasó 4 pruebas en 9.85 s; junto con los otros cuatro contratos del árbol, 15 passed en 25.70 s. Black, Ruff, Flake8, mypy y pydocstyle pasan. `pylint` no está instalado en `.venv`.
+- Commit de test y registro: por registrar tras crear el commit.
