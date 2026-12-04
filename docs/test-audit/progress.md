@@ -671,7 +671,7 @@
 | `tests/test_document_flow_target_payment_date_1461.py` | CTM/O2C: fecha de pago creado desde flujo | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; final 1 passed, relacionados 13 passed; `posting_date` compara con `date` exacta; mutación de fecha equivocada detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_lang_locale.py` | UI/I18N: atributo de idioma efectivo del documento | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed; parser HTML verifica `lang` semántico sin formato literal; mutación de locale del perfil detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_line_description_import_2351.py` | O2C/S2P: persistencia de descripción de línea | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed; final 7 passed; mutación que descartó descripción en Sales Order detectada; black/ruff/flake8/mypy/pydocstyle OK. Commit `bea6e86e` (`Refs: 2351`). |
-| `tests/test_document_relation_concurrency.py` | 2 | pending |
+| `tests/test_document_relation_concurrency.py` | O2C: concurrencia de consumo de relación documental | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | audited | Baseline 2 passed; final 1 passed; carrera tiene señal de inicio y espera bloqueada explícitas; eliminada prueba de llamadas a helper privado; mutación de ambos locks detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_relation_party_scope_1496.py` | 3 | pending |
 | `tests/test_document_status_multiple_approvals.py` | 2 | pending |
 | `tests/test_document_status_pending_cancellation.py` | 2 | pending |
@@ -3822,6 +3822,17 @@
 - Mutation check: en el alta HTTP de Sales Order se sustituyó temporalmente la descripción del formulario por `None`; el test encontró la fila persistida y falló con `None` frente al texto esperado. Servicio restaurado y sin diff productivo.
 - Validación posterior: 7 passed en 9.80 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Pruebas paralelas con fixture por caso y datos UUID.
 - Sin defectos de producto. Commit `bea6e86e` (`test: aclara helper de descripción documental`, `Refs: 2351`).
+
+### Revisión individual: `tests/test_document_relation_concurrency.py`
+
+- Módulo: O2C; creación concurrente de relaciones no puede superar la cantidad aprobada de una cotización.
+- Dependencias: app Cloud aislada por test con SQLite en archivo bajo `tmp_path`, cotización aprobada por 5 EA, dos órdenes destino por 3 EA y dos transacciones en `ThreadPoolExecutor`.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_relation_concurrency.py -q` — 2 passed en 8.83 s.
+- Clasificación KEEP el caso de carrera y REFACTOR su sincronización: la contendiente emite señal explícita al iniciar y el test ahora afirma que no termina mientras la primera está pausada; `release.set()` queda protegido por `finally`. REMOVE `test_creacion_de_relacion_bloquea_documento_origen_y_destino`: solo comprobaba con spy que se invocara un helper de lock para dos IDs, sin resultado de negocio observable ni defensa ante locking equivocado.
+- Cálculo independiente: capacidad de origen 5 EA; dos solicitudes concurrentes de 3 EA sumarían 6 EA, por lo que el contrato exige una creada y otra rechazada, y suma activa exacta 3 EA.
+- Mutation checks: omitir únicamente el lock por línea no alteró el resultado porque el lock documental aún serializó el caso; eso confirmó que el test no debe presentar protección de una granularidad interna específica. Al omitir ambos locks, la carrera terminó antes de liberar la primera y falló la assertion de espera. Código productivo restaurado y diff limpio.
+- Validación posterior: 1 passed en 9.85 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Eventos y `ThreadPoolExecutor` explícitos; sin sleeps, base temporal única, compatible con xdist.
+- Sin defecto de producto. Commit `39eac5ac` (`test: endurece carrera de relaciones`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
