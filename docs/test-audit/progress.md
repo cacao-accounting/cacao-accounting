@@ -737,7 +737,7 @@
 | `tests/test_fiscal_preview_document_type_1437.py` | Fiscal: perfiles y payload de nota de crédito | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 8 | audited | 8 passed baseline en 11.50 s; sin cambios. Tres formularios exponen tipo documental real; tres perfiles confirman evento fiscal; preview5% sobre100=105 y descuento10% total90. Black, mypy, Ruff, Flake8 y pydocstyle OK; Pylint9.72 con dos fixture naming warnings. |
 | `tests/test_fiscal_preview_error_contract.py` | API: errores funcionales de preview fiscal | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed en 8.61 s; sin cambios. Aísla salida del motor para comprobar HTTP422 y preservación exacta del error. Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle OK. |
 | `tests/test_fiscal_settlement_flag_1275.py` | Settlement: impuesto fiscal que afecta el pago | 4 | 1 | 1 | 0 | 2 | 0 | 0 | 2 | audited | Final2 passed; junto con persistencia fiscal y motor contable relacionados,19 passed. Se añadió efectivo neto90 al escenario completo y se retiraron caso falso que no pasaba regla al motor y prueba privada de `_to_context` cubierta por E2E. Todos los linters pasan; Pylint10/10. |
-| `tests/test_fiscal_single_engine_1686.py` | 8 | pending |
+| `tests/test_fiscal_single_engine_1686.py` | Fiscal: cálculo y snapshot de plantillas | 8 | 6 | 1 | 0 | 1 | 0 | 0 | 7 | audited | Baseline8 passed en13.33 s; final7 passed en13.15 s; relacionados con snapshots, posting de plantillas y mixed taxes16 passed. Quitada inspección de source y spy de engine; se comprueban resultados públicos exactos. Linters limpios, Pylint10/10. |
 | `tests/test_fiscal_year_closing_classification_case.py` | 1 | pending |
 | `tests/test_fiscal_year_closing_company_scope.py` | 5 | pending |
 | `tests/test_fiscal_year_duration.py` | 11 | pending |
@@ -4556,3 +4556,13 @@
 - KEEP (1): regla fiscal marcada se incluye en liquidación completa y verifica la línea, su tipo/flag e impuesto. REFACTOR (1): liquidación parcial conserva impuesto y saldo y también verifica efectivo neto. REMOVE (2): el caso `affects_settlement=False` no incluía la regla en la entrada y solo reafirmaba el valor del objeto; la prueba directa de `_to_context` verificaba un helper privado, redundante con snapshot/copia/reconstrucción/orquestador E2E.
 - Recalculo independiente: completo base100 NIO, tasa10%=10 de impuesto y efectivo90; parcial 400/1000=40%, base aplicada400, tasa10%=40, efectivo360 y saldo abierto1000−400=600. Coincide con Decimal y saldos del motor.
 - Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. No se tocó producto. Los escenarios persistidos existentes siguen comprobando true y false mediante la orquestación de settlement.
+
+
+### Revisión individual: `tests/test_fiscal_single_engine_1686.py`
+
+- Módulo: cálculo fiscal operativo para reglas generales, plantilla explícita/predeterminada, manuales, notas de crédito y snapshot reproducible (#1686).
+- Dependencias: contexto contable SQLite aislado por caso; servicios reales `fiscal_preview`, `calculate_document_total_with_taxes`, `calculate_taxes` y persistencia/carga de snapshots. IDs con UUID, fecha y moneda fijas. No mocks en tests de resultados.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_fiscal_single_engine_1686.py -q` — 8 passed en13.33 s. Final7 passed en13.15 s. Con integración de plantillas, impuestos inclusivos y snapshots de motor: 16 passed en18.16 s.
+- KEEP (6): regla general (15%), precedencia de plantilla explícita (10%), plantilla predeterminada del tercero (8%), ausencia de reglas (cero), línea manual (10%) y snapshot conserva línea canónica (importe/base). REFACTOR (1): el adaptador legacy `calculate_taxes` ahora se verifica por salida pública completa en lugar de espiar llamada a `FiscalEngine`. REMOVE (1): inspección `inspect.getsource` de nombres privados y ausencia de funciones internas.
+- Recalculo independiente, todas las cifras NIO: 100×15%=15, total115; 100×10%=10, total110; 100×8%=8; sin reglas impuesto0/total100; línea manual base100×10%=10/total110; snapshot retiene base100 e importe10. Los valores provienen de reglas porcentuales aditivas configuradas en el escenario y `Decimal`.
+- Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Sin cambios de producto. No se requirió mutation check: la cobertura existente combina preview, total, snapshot y E2E de posting en archivos relacionados.
