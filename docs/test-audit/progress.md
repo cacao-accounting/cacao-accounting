@@ -5100,7 +5100,7 @@
 - Integridad contable independiente: el CSV válido define débito 100 en 1101 (Caja General, activo) y crédito 100 en 4101 (Ventas, ingreso). Las líneas persistidas deben ser `(1101, +100)` y `(4101, -100)`; débito y crédito suman 100 cada uno. No se afirma publicación en GL porque la importación crea un borrador, aún no posteado.
 - La prueba rechazada también confirma que no se generan cabecera, detalles ni movimientos GL en la base aislada. El caso de revalidación modifica el archivo después de validar y confirma que la ejecución no usa datos obsoletos.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin modificación productiva ni mutation testing específico.
-- Conteo: REFACTOR 3; 3→3. Sin altas, eliminaciones o consolidaciones. Commit asociado pendiente.
+- Conteo: REFACTOR 3; 3→3. Sin altas, eliminaciones o consolidaciones. Commit: `7b5acba9`.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
