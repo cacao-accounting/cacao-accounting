@@ -27,11 +27,10 @@ def movimientos_en_dos_periodos(app, entorno_contable):
     del entorno_contable
     sufijo = uuid4().hex[:5]
     with app.app_context():
-        cuenta = (
-            database.session.execute(database.select(Accounts).where(Accounts.entity == "cacao").order_by(Accounts.code))
-            .scalars()
-            .first()
-        )
+        cuenta = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1101")).scalar_one()
+        cuenta_contrapartida = database.session.execute(
+            database.select(Accounts).filter_by(entity="cacao", code="4101")
+        ).scalar_one()
         libro = database.session.execute(database.select(Book).filter_by(code="DEFAULT_BOOK")).scalar_one()
         periodos = [
             AccountingPeriod(
@@ -68,22 +67,26 @@ def movimientos_en_dos_periodos(app, entorno_contable):
             (date(2026, 2, 15), "dentro_2"),
             (date(2026, 3, 15), "fuera"),
         ):
-            movimiento = GLEntry(
-                company="cacao",
-                ledger_id=libro.id,
-                account_id=cuenta.id,
-                account_code=cuenta.code,
-                account_currency="NIO",
-                company_currency="NIO",
-                exchange_rate=Decimal("1"),
-                posting_date=fecha,
-                debit=Decimal("10"),
-                credit=Decimal("0"),
-                voucher_type="journal_entry",
-                voucher_id=vouchers[clave],
-            )
-            database.session.add(movimiento)
-            movimientos.append(movimiento)
+            for account, debit, credit in (
+                (cuenta, Decimal("10"), Decimal("0")),
+                (cuenta_contrapartida, Decimal("0"), Decimal("10")),
+            ):
+                movimiento = GLEntry(
+                    company="cacao",
+                    ledger_id=libro.id,
+                    account_id=account.id,
+                    account_code=account.code,
+                    account_currency="NIO",
+                    company_currency="NIO",
+                    exchange_rate=Decimal("1"),
+                    posting_date=fecha,
+                    debit=debit,
+                    credit=credit,
+                    voucher_type="journal_entry",
+                    voucher_id=vouchers[clave],
+                )
+                database.session.add(movimiento)
+                movimientos.append(movimiento)
         database.session.commit()
         ids = {
             "desde": periodos[0].id,
@@ -91,13 +94,7 @@ def movimientos_en_dos_periodos(app, entorno_contable):
             "vouchers": vouchers,
             "movimientos": [movimiento.id for movimiento in movimientos],
         }
-    yield ids
-    with app.app_context():
-        database.session.execute(database.delete(GLEntry).where(GLEntry.id.in_(ids["movimientos"])))
-        database.session.execute(
-            database.delete(AccountingPeriod).where(AccountingPeriod.id.in_([ids["desde"], ids["hasta"]]))
-        )
-        database.session.commit()
+    return ids
 
 
 def test_el_enlace_del_reporte_conserva_el_rango_y_el_destino_lo_aplica(
