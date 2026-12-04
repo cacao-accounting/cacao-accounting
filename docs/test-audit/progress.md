@@ -663,7 +663,7 @@
 | `tests/test_document_flow_alternative_uom.py` | O2C: conversión UOM y flujo documental | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed, relacionados 5 passed; importes, UOM y línea real de entrega reforzados; mutación de cantidades base detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_close_line_scope.py` | O2C: autorización y cierre de saldo documental | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | Baseline 9 passed; final con persistencia relacionada 11 passed; mutación que omitió guardia de pertenencia detectada; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios necesarios. |
 | `tests/test_document_flow_close_persistence.py` | O2C: persistencia de cierre documental | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con alcance/persistencia relacionados 11 passed; dos líneas verifican cierre puntual versus masivo; mutación de commit detectada; black/ruff/flake8/mypy/pydocstyle OK. Commit `9db2bb7a` (`Refs: 1466`). |
-| `tests/test_document_flow_delivery_note_lines.py` | 3 | pending |
+| `tests/test_document_flow_delivery_note_lines.py` | O2C/RBAC: lectura de líneas de entrega | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed, relacionados 47 passed; asserts confirman línea real/cantidad y 403; mutación de autorización detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_journal_entry_rejected_1516.py` | 2 | pending |
 | `tests/test_document_flow_read_access.py` | 39 | pending |
 | `tests/test_document_flow_related_zero_total.py` | 2 | pending |
@@ -3733,6 +3733,17 @@
 - Mutation check: cambiar temporalmente el commit final de `api_document_flow_close_document` por `flush` hizo fallar el test masivo porque no encontró persistido el primer estado. Código productivo restaurado; diff de API limpio.
 - Validación posterior: archivo 2 passed en 8.63 s; junto con `test_document_flow_close_line_scope.py`, 11 passed en 11.63 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. SQLite en memoria por app y sufijos UUID; pytest-xdist pasó.
 - Sin defectos de producto. Commit `9db2bb7a` (`test: verifica cierre documental de varias líneas`, `Refs: 1466`).
+
+### Revisión individual: `tests/test_document_flow_delivery_note_lines.py`
+
+- Módulo: O2C/RBAC; consulta de líneas pendientes de una nota de entrega por Ventas o Inventario. Dependencias: endpoint autenticado, app Cloud SQLite, roles distintos, compañía habilitada y una línea de entrega real.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_flow_delivery_note_lines.py -q` — 3 passed en 10.61 s.
+- Clasificación: REFACTOR los dos lectores permitidos se expresan como parámetros Sales/Inventory con expectativas funcionales comunes; el caso sin ambos permisos se conserva y además comprueba que la respuesta 403 no filtra el código del artículo. Antes, los casos positivos solo afirmaban status 200 y permitían que la API devolviera una lista vacía.
+- Contrato observable afirmado para ambos roles: `target_type=sales_invoice`, una sola línea, identidad de nota y línea, código de artículo, UOM EA, cantidad y pendiente `Decimal(1)` tanto presentada como base, estado `open`. No se prueba el motor de permisos mediante mocks.
+- Cálculo independiente: una EA de presentación corresponde a una EA base; cantidad total y pendiente = 1. No aplica cálculo monetario (la línea logística no contiene rate/amount).
+- Mutation check: el bypass temporal de `abort(403)` para usuarios no autorizados produjo HTTP 200; el test falló esperando 403. Fuente restaurada y diff productivo limpio.
+- Validación posterior: archivo 3 passed en 9.58 s; con `test_document_flow_read_access.py` y `test_inventory_delivery_permissions.py`, 47 passed en 49.95 s (39 warnings de clave HMAC de pruebas existentes). Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Fixture SQLite por app, sufijo UUID y xdist compatible.
+- Sin defectos productivos. Commit `8aa8190c` (`test: verifica respuestas de líneas de entrega`, `Refs: 1410`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
