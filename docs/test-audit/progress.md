@@ -753,7 +753,7 @@
 | `tests/test_gl_legacy_removed.py` | GL manual: retiro de rutas legacy y comprobantes HTTP canónicos | 5 | 2 | 2 | 0 | 1 | 0 | 0 | 4 | audited | Línea base 5 passed; final 4 passed. Eliminada comprobación redundante de 200; el formulario expone su payload y el comprobante publicado aparece en la lista. Black/mypy/Ruff/Flake8/Pylint10/pydocstyle pasan; commit `382d13f3`. |
 | `tests/test_heroku_buildpack_contract.py` | Despliegue Heroku: artefactos de buildpack y configuración | 8 | 6 | 2 | 0 | 0 | 0 | 1 | 9 | audited | Baseline 8 passed; final 9 passed, también 11 junto con el contrato PostgreSQL/Compose. Hook `post_compile` ahora se ejecuta con `pip` de prueba y compila los catálogos en `tmp_path`; se comprueba abortar al fallar pip. TOML leído semánticamente; checks completos pasan; commit `10830758`. |
 | `tests/test_hierarchy_attribute_refresh.py` | R2R: recálculo observable de atributos de jerarquía | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed/16.76 s; final 3 passed/23.72 s. Quitada aserción sobre `_for_update_arg`; el caso fuerza relación `children` cacheada y verifica nivel/ruta tras agregar un hijo; casos profundos Unit/Project verifican path completo de 1.050 nodos. Checks completos pasan; commit `d424c560`. |
-| `tests/test_home_company_periods_scope.py` | Cloud/RBAC: aislamiento de períodos contables en portada | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.78 s; final 2 passed/10.45 s. El período de compañía no autorizada usa fechas exclusivas; HTML del lector excluye ID, nombre y ambas fechas, mientras el admin con grants observa el conjunto autorizado. Checks completos pasan; commit pendiente. |
+| `tests/test_home_company_periods_scope.py` | Cloud/RBAC: aislamiento de períodos contables en portada | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.78 s; final 2 passed/10.45 s. El período de compañía no autorizada usa fechas exclusivas; HTML del lector excluye ID, nombre y ambas fechas, mientras el admin con grants observa el conjunto autorizado. Checks completos pasan; commit `14f5f820`. |
 | `tests/test_i2f_uom_editing.py` | 8 | pending |
 | `tests/test_import_account_hierarchy_concurrency.py` | 1 | pending |
 | `tests/test_import_bank_period_end_date_1472.py` | 7 | pending |
@@ -4758,4 +4758,4 @@
 - Aislamiento/xdist: DB por app en memoria y sufijo UUID; sesiones retiradas y engine dispuesto en teardown. No hay estado global ni dependencia del orden.
 - Mutation: no se ejecutó mutación deliberada; omitir el filtro de `authorized_codes` filtraría el ID/nombre/fechas beta y haría fallar la respuesta del lector.
 - Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
-- Commit: pendiente.
+- Commit: `14f5f820` (`test: strengthen home period isolation`; Refs: #1558, #1828).
