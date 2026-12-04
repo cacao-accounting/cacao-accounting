@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from cacao_accounting.database import Item, StockEntry, StockEntryItem, UOM, Warehouse, database
+from cacao_accounting.database import Item, ItemUOMConversion, StockEntry, StockEntryItem, UOM, Warehouse, database
 from cacao_accounting.reportes.services import OperationalReportFilters, get_inventory_transfers
 
 
@@ -31,6 +31,14 @@ def test_traslado_en_caja_reporta_cantidad_y_uom_base(entorno_contable_aislado):
                 default_uom="UND1038",
             )
         )
+        database.session.add(
+            ItemUOMConversion(
+                item_code="ART-1038",
+                from_uom="CAJA1038",
+                to_uom="UND1038",
+                conversion_factor=Decimal("12"),
+            )
+        )
         database.session.add(Warehouse(code="BOD-1038", name="Bodega 1038", company="cacao"))
         database.session.flush()
         entry = StockEntry(company="cacao", purpose="material_transfer", docstatus=1)
@@ -41,6 +49,7 @@ def test_traslado_en_caja_reporta_cantidad_y_uom_base(entorno_contable_aislado):
                 stock_entry_id=entry.id,
                 item_code="ART-1038",
                 qty=Decimal("1"),
+                # 1 CAJA × 12 UND/CAJA = 12 UND, almacenadas en UOM base.
                 qty_in_base_uom=Decimal("12"),
                 uom="CAJA1038",
             )
