@@ -724,7 +724,7 @@
 | `tests/test_financial_report_period_validation.py` | R2R: período contable para reportes GL | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | 9 passed en línea base/13.29 s; junto con validación ledger 24 passed/11.51 s. Inexistente y ajeno rechazados en tres rutas; período válido por ID/nombre aceptado. Al omitir temporalmente `_validate_requested_period`, los seis rechazos devolvieron 200 y fallaron. Sin cambios de prueba/producto; se registra auditoría en commit docs `docs: registra auditoria de periodos` (`Refs: #1248`). |
 | `tests/test_financial_report_section_labels.py` | R2R: etiquetas del estado de flujo de efectivo | 4 | 0 | 3 | 1 | 0 | 0 | 0 | 3 | audited | Se consolidó el caso separado y duplicado de `operating`; 3 labels exactas (Operación, ACTIVIDADES DE INVERSIÓN, ACTIVIDADES DE FINANCIAMIENTO). Baseline 4 passed/8.75 s; final 3 passed/8.15 s; con estado de flujo 5 passed/9.61 s. Mutación de etiqueta operating detectada. Linters pasan 10/10; commit `test: verifica etiquetas del flujo de efectivo` (`Refs: #2193`). |
 | `tests/test_fiscal_closing_cancel_permission.py` | R2R/RBAC: autorización de anulación de cierre fiscal | 4 | 1 | 3 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/11.27 s; final 4 passed/12.11 s; grupo relacionado 10 passed/11.59 s. Rechazo confirma status/fecha/actor/motivo intactos y cero GL; UI verifica acción real solo para admin; traducción en catálogo. Mutación del guard dio 302 y fue detectada. Linters pasan 10/10; commit `test: protege permiso de cierre fiscal` (`Refs: #1786`). |
-| `tests/test_fiscal_engine_country_filter.py` | 5 | pending |
+| `tests/test_fiscal_engine_country_filter.py` | Fiscal: alcance de reglas por país | 5 | 4 | 0 | 1 | 0 | 0 | 0 | 4 | audited | Se retiró el caso NI con solo regla HN, duplicado por NI con reglas general + HN. Base 100 NIO: 10% = 10; NI/None total 10, HN agrega 15 y totaliza 25. Preview NI excluye HN y conserva total 100. Baseline 5 passed/9.22 s; final 4 passed/9.52 s; relacionados 20 passed/12.88 s. Mutación de país aplicada indiscriminadamente falló NI/None. Linters pasan 10/10; commit `test: simplifica filtro de país fiscal` (`Refs: #1634`). |
 | `tests/test_fiscal_item_category_condition.py` | 16 | pending |
 | `tests/test_fiscal_manual_rule_duplicates.py` | 6 | pending |
 | `tests/test_fiscal_merge_strategy_1634.py` | 15 | pending |
@@ -4404,3 +4404,16 @@
 - Validación/calidad: xdist individual y grupo relacionado pasan. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
 - Hallazgos/limitaciones: no hay defecto de producto. El fixture representa el documento enviado con bandera de cierre y no valida la contabilización ni el flujo administrativo de reversión; esos contratos quedan fuera de este test de autorización. No se modificó producto.
 - Commit: `test: protege permiso de cierre fiscal` (`Refs: #1786`).
+
+
+### Revisión individual: `tests/test_fiscal_engine_country_filter.py`
+
+- Módulo: motor fiscal, coincidencia de reglas según país de transacción y país configurado en regla; el preview debe tomar el país real de la compañía (issue #1634).
+- Dependencias: casos unitarios ejecutan `FiscalEngine` real con `CalculationContext` en memoria; un caso adicional crea app/SQLite efímera, una compañía NI y una regla TaxRule hondureña y ejecuta `fiscal_preview` real. Sin mocks ni DB compartida; dispose de engine en `finally`.
+- Línea base: 5 casos, 5 passed en 9.22 s con xdist. Eliminada redundancia, resultado final 4 passed en 9.52 s. Junto con `test_fiscal_preview_document_type_1437.py` y `test_fiscal_payload_rule_applicability.py`: 20 passed en 12.88 s.
+- KEEP (4): la parametrización conserva NI (aplica general, no regla HN), HN (aplica general y HN), país ausente (solo general) y preview NI con regla persistida HN (sin impuesto). MERGE/REMOVE (1): se eliminó `test_regla_de_otro_pais_no_afecta_al_documento`, que usaba NI con únicamente una regla HN; estaba cubierto por NI de la parametrización, que incluye ambas reglas y verifica también el impuesto general y el total del documento. Su docstring además decía erróneamente “sin país” aunque usaba NI.
+- Recalculo independiente: base neta = 100.00 NIO, tasas no acumulativas 10% y 15%. General: 100×0.10=10.00. NI y país ausente: 10.00. Honduras: 10.00+15.00=25.00. Preview: la compañía es NI y la única regla persistida es HN, por tanto impuesto=0 y total=100.00. Esperados Decimal/textuales fijados, sin ejecutar motor para producirlos.
+- Mutation check: forzar que cualquier regla por país coincida hizo fallar NI y país ausente: se aplicó `HN-IVA` además de la general. Fuente productiva restaurada y `git diff --exit-code` confirmó que no quedan cambios en `engine.py`.
+- Calidad/xdist: línea individual, grupo relacionado y validación final pasan. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios productivos.
+- Hallazgos: no se encontraron expectativas erróneas ni defecto del producto; no hay pérdida de escenario crítico por la consolidación.
+- Commit: `test: simplifica filtro de país fiscal` (`Refs: #1634`).
