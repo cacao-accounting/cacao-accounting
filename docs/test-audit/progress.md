@@ -826,7 +826,7 @@
 | `tests/test_inventory_uom_factor_validation.py` | 19 | audited; KEEP 19; 19→19; final 19 passed; doble mutación de guardas detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint OK; commit `6a8fec52` |
 | `tests/test_inventory_uom_read_permissions.py` | 3 | audited; KEEP 1, REFACTOR 2 denegaciones; 3→3; archivo 3 passed; ambas rutas detectan guard mutation; linters OK; commit `84e11a7a` |
 | `tests/test_inventory_valuation_invalid_company.py` | 3 | audited; REFACTOR 3; 3→3; final 3 passed, relacionados 5 passed/1 skipped; validación de compañía mutada y detectada; linters OK; commit `1ca566ae` |
-| `tests/test_item_category_search_value.py` | 1 | pending |
+| `tests/test_item_category_search_value.py` | 1 | audited; REFACTOR 1; 1→1; final 1 passed; mutación name-for-ID detectada; linters OK; commit `18ec3400` |
 | `tests/test_item_default_uom_request_lines_1847.py` | 3 | pending |
 | `tests/test_item_delete_award_usage.py` | 2 | pending |
 | `tests/test_item_detail_company_scope.py` | 6 | pending |
@@ -5677,3 +5677,16 @@
 - Determinismo: compañía seleccionada por orden de códigos en lugar de asumir que es `cacao`; estado base restaurado por la fixture entre pruebas/workers. El parser valida semántica de selección, no el orden de atributos HTML.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` limpio. Se añadió supresión acotada a los argumentos de fixture pytest. Sin defecto de producto ni cambios fuera de tests.
 - Commit de prueba: `1ca566ae` (`test: valida compañía en valuación de inventario`, `Refs: #1866`).
+
+
+### Revisión individual: `tests/test_item_category_search_value.py`
+
+- Módulo: I2F/API Smart Select; el control de categorías debe enviar el ID de `ItemCategory` esperado por `item_category_id`/su FK (#1850, cerrado `fixed`).
+- Dependencias: `app` compartida por worker, `authenticated_client("admin")`, una categoría con nombre UUID persistida y endpoint real `/api/search-select?doctype=item_category&q=...`. Sin mocks.
+- Línea base: 1 passed en 7.27 s. Final: 1 passed en 9.16 s con `pytest -n auto`.
+- Clasificación: REFACTOR único caso, 1→1. Se eliminó la fixture `entorno_contable` que no era necesaria para autenticación/consulta, y el `DELETE` manual en `finally`; `contexto_de_aplicacion_por_prueba` restaura la DB del worker después de cada test. Se añade assertion de `label` igual al nombre, manteniendo `value`/`id` iguales al ID.
+- Contrato: buscar categoría activa por nombre devuelve JSON con `value` e `id` iguales a la clave que consume el formulario, mientras `label` conserva el nombre legible. La categoría usa nombre único y el endpoint/API no se confunde con otras opciones. Sin cálculos financieros.
+- Mutation check: se cambió temporalmente solo el `value_field` de `item_category` de `id` a `name`; la prueba falló en `resultados[0]["value"] == categoria_id`, recibiendo el nombre de la categoría. `search_select.py` se restauró byte a byte; `git diff --exit-code -- cacao_accounting/search_select.py` pasó.
+- Determinismo/xdist: nombre con UUID y base SQLite aislada por snapshot de worker; sin limpieza manual ni datos compartidos entre pruebas.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; test final en xdist exitoso. No hay defectos de producto.
+- Commit de prueba: `18ec3400` (`test: valida ID de categoría en Smart Select`, `Refs: #1850`).
