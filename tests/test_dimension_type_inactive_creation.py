@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from cacao_accounting.database import DimensionType, Modules, database
@@ -30,27 +31,19 @@ def _persisted(name: str) -> DimensionType:
     return dimension_type
 
 
-def test_crear_tipo_sin_checkbox_lo_deja_inactivo(app, authenticated_client):
-    """El navegador omite el checkbox desmarcado; el tipo debe quedar inactivo."""
-    name = f"Dimensión inactiva {uuid4().hex[:8]}"
+@pytest.mark.parametrize(
+    ("checkbox_data", "expected_active"),
+    [({}, False), ({"is_active": "on"}, True)],
+    ids=("checkbox-omitido", "checkbox-marcado"),
+)
+def test_crear_tipo_respeta_el_checkbox_activo(app, authenticated_client, checkbox_data, expected_active):
+    """La ausencia del campo desactiva y su envío explícito activa el tipo."""
+    name = f"Dimensión {uuid4().hex[:8]}"
     _enable_admin_module(app)
     client = authenticated_client("admin")
 
-    response = client.post("/settings/dimensions", data={"action": "create_type", "name": name})
+    response = client.post("/settings/dimensions", data={"action": "create_type", "name": name, **checkbox_data})
 
     assert response.status_code == 302
     with app.app_context():
-        assert _persisted(name).is_active is False
-
-
-def test_crear_tipo_con_checkbox_lo_deja_activo(app, authenticated_client):
-    """Marcar «Activo» crea el tipo activo."""
-    name = f"Dimensión activa {uuid4().hex[:8]}"
-    _enable_admin_module(app)
-    client = authenticated_client("admin")
-
-    response = client.post("/settings/dimensions", data={"action": "create_type", "name": name, "is_active": "on"})
-
-    assert response.status_code == 302
-    with app.app_context():
-        assert _persisted(name).is_active is True
+        assert _persisted(name).is_active is expected_active
