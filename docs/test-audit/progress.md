@@ -695,7 +695,7 @@
 | `tests/test_email_queue_durability.py` | CTM/API: persistencia e entrega parcial de cola de correos | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/8.99 s; tras cambios y restaurar mutación, el archivo con dos suites de retry O2C: 11 passed/12.27 s. Aserciones de fallo SMTP identifican destinatario en el resultado; commits/estado observados desde sesión nueva. Mutación quitando commit previo a SMTP detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_email_queue_identifier_validation.py` | Seguridad/API: prevenir inyección de líneas con ID de cola hostil | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 6 | audited | Baseline 6 passed/9.88 s; final 6 passed/10.87 s. Conserva LF, CRLF, NUL, traversal, vacío y longitud excesiva; elimina assertion genérica de ausencia de cualquier newline en logs, mantiene rechazo explícito del marcador malicioso. Mutación que quitó el guard falla por mensaje de validación distinto. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_entity_crud_validation.py` | R2R/admin: identidad y lifecycle HTTP de entidades en Desktop/Cloud | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed/12.44 s; tras mutaciones restauradas y con validación de desactivación relacionada: 16 passed/13.80 s (4 advertencias de longitud JWT preexistentes). KEEP 11; prueba identidad, atomicidad visible del rechazo y bloqueo Cloud. Mutación de persistencia correcta detectada; bypass interno fue absorbido por fallback de integridad manteniendo contrato. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado; sin cambios al archivo/producto y sin commit.
-| `tests/test_entity_edit_deactivation.py` | 5 | pending |
+| `tests/test_entity_edit_deactivation.py` | R2R/admin: impedir quedar sin entidad activa en Desktop | 5 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed/11.49 s con 4 advertencias por SECRET_KEY de 19 bytes; final 5 passed/12.05 s sin advertencias tras aumentar la clave del fixture. Grupo con edición/identidad 16 passed/13.85 s. Mutación de límite `<= 1` detectada. Mensajes EN del catálogo compilado conservados. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_entity_set_default_missing.py` | 3 | pending |
 | `tests/test_exchange_rate_duplicate_edit.py` | 10 | pending |
 | `tests/test_exchange_rate_form_preserved.py` | 2 | pending |
@@ -4062,3 +4062,15 @@
 - Mutation checks: preservar el `tax_id` anterior en vez de guardar el enviado hizo fallar la prueba de edición válida. Al neutralizar temporalmente el precheck de duplicidad, el fallback de `IntegrityError` mantuvo el mismo error/estado y la prueba siguió pasando, como se espera de una assertion de contrato que tolera una refactorización interna. Ambas mutaciones fueron restauradas; diff productivo limpio.
 - Validación posterior: archivo más `test_entity_edit_deactivation.py`: 16 passed en 13.80 s, con cuatro advertencias JWT por llave de prueba de 19 bytes; no fallos. Black/Ruff/Flake8/mypy/pydocstyle pasan; pylint no instalado.
 - Hallazgos: prueba adecuada y sin reducción de cobertura. Sin cambios al test ni al producto; no se creó commit vacío.
+
+### Revisión individual: `tests/test_entity_edit_deactivation.py`
+
+- Módulo: R2R/admin; Desktop debe conservar al menos una entidad activa, y Cloud/idioma deben respetar los contratos de entidades relacionados.
+- Dependencias/fixtures: app SQLite aislada por archivo temporal; inicia sesión real con contraseña protegida; registra una compañía y consulta su estado persistido. El quinto caso lee `messages.mo` para verificar traducciones efectivamente compiladas.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_entity_edit_deactivation.py -q` — 5 passed en 11.49 s; cuatro warnings de PyJWT por `SECRET_KEY` de 19 bytes.
+- Clasificación REFACTOR 4 / KEEP 1: conserva cuatro operaciones que podrían dejar Desktop sin entidad activa (edición, nueva, inactivación, borrado) y la traducción inglesa de los dos rechazos. Cambia la clave estática del fixture a una longitud segura, eliminando advertencias ajenas al contrato. No se unifican las cuatro rutas porque tienen efectos y respuestas distintos.
+- Cálculos: no aplica.
+- Mutation check: bajar el límite del servicio de `active_count <= 1` a `< 1` dejó pasar la inactivación y cambió el destino de `/accounting/entity/C001` a la lista; la prueba falló. Código restaurado inmediatamente.
+- Validación posterior: archivo 5 passed en 12.05 s sin warnings; junto con `test_entity_crud_validation.py`, 16 passed en 13.85 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; pylint no instalado.
+- Hallazgos: ninguna regla incorrecta; no se modificó código productivo.
+- Commit del test y registro: pendiente (`Refs: #1771 #2231`).
