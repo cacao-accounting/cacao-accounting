@@ -654,7 +654,7 @@
 | `tests/test_dev_info_admin_role.py` | 6 | audited |
 | `tests/test_dev_page_active_role_required.py` | 3 | audited |
 | `tests/test_dimension_type_inactive_creation.py` | 2 | audited |
-| `tests/test_dimension_value_resolution_1340.py` | 6 | pending |
+| `tests/test_dimension_value_resolution_1340.py` | 6 | audited |
 | `tests/test_dimension_value_uniqueness_1340.py` | 18 | pending |
 | `tests/test_dimension_values_inactive_type_1339.py` | 4 | pending |
 | `tests/test_disabled_company_access_guard.py` | 2 | pending |
@@ -3647,3 +3647,15 @@
 - Regla: semántica de formularios HTML para checkbox (desmarcado no envía el campo); no hay cálculo numérico. Mutación temporal fijando siempre `is_active=True` hizo fallar el caso omitido (True persistido frente a False esperado); código productivo restaurado con diff vacío.
 - Determinismo: nombres UUID y DB transaccional aislada por prueba; xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambio productivo.
 - Commit: `bcc7b8a8` (`test: parametriza checkbox de dimensión`, `Refs: 1720`).
+
+### Revisión individual: `tests/test_dimension_value_resolution_1340.py`
+
+- Módulo: R2R/dimensiones; precedencia de valores globales/locales, resolución para discovery y Smart Select (#1340).
+- Dependencias/componentes: QueryContext con permiso de reportes, handler `dimension_values.search`, catálogo de Smart Select y API HTTP, SQLite transaccional de pytest, roles/permiso contable.
+- Resultado previo: 6 passed en 8.92 s. Resultado posterior junto a uniqueness #1340 e inactividad #1339: 27 passed, 1 skip condicionado a `CHECK_DATABASE`, 11.72 s.
+- KEEP los seis contratos: preferencia del valor local activo sobre global antes de paginar; búsqueda trim/case normalizada; endpoint Smart Select autorizado ofrece las mismas dos identidades y limita a lector sin permiso; ausencia de compañía y tipo inactivo dan errores de dominio; compañía fuera del scope da 403; lectura no altera identidad, compañía ni estado de opciones.
+- REFACTOR datos de apoyo: elimina creación de `Entity(beta)` no referenciada por ningún escenario, asigna nombres a cada fila de dimensión en vez de extraer IDs por índices posicionales y retorna únicamente los IDs usados. Las pruebas permanecen seis.
+- Verificación independiente: al company `cacao`, global `Norte` normaliza a `norte` y lo reemplaza el local `NORTE` activo; global `Sur` permanece visible porque su equivalente local está inactivo. `Este` y `Oeste` inactivos, valor de `alpha` y valor de otro tipo se excluyen. El conjunto elegible contiene exactamente dos IDs; por tanto page_size 1 da total 2 y dos páginas sin que el global sombreado consuma lugar. Búsqueda `  NORTE  ` produce solo el ID local.
+- Mutation testing: al quitar temporalmente la condición que excluye el global sombreado, `total_items` cambió a 3 y la regresión falló. Producto restaurado, diff vacío. No hay cálculos monetarios.
+- Determinismo/validación: IDs UUID y app DB aislada por worker, fixtures restauradas; xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambios productivos.
+- Commit: `063e4e45` (`test: aclara fixtures de dimensión`, `Refs: 1340`).
