@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -22,6 +23,8 @@ from cacao_accounting.imports.utils.validation import (
     validate_import_uom,
     validate_import_warehouse,
 )
+
+pytestmark = pytest.mark.usefixtures("entorno_contable")
 
 
 def _item(*, active: bool = True, purchase: bool = True, sale: bool = True, uom_active: bool = True) -> Item:
@@ -74,30 +77,31 @@ def _validate_api_line(item: Item, doctype: str, uom: str | None = None) -> list
         ("sales_order", True, False, "venta"),
     ],
 )
-def test_line_import_rejects_item_without_document_role(entorno_contable, doctype, purchase, sale, expected):
+def test_line_import_rejects_item_without_document_role(doctype, purchase, sale, expected):
     """Shared line validation applies the matching purchase or sales role."""
-    assert entorno_contable is not None
     item = _item(purchase=purchase, sale=sale)
 
     errors = _validate_api_line(item, doctype)
 
-    assert any(expected in str(error["message"]) for error in errors)
+    assert [error["message"] for error in errors if error["field"] == "item_code"] == [
+        f"El artículo '{item.code}' no está habilitado para {expected}."
+    ]
 
 
 @pytest.mark.parametrize("doctype", ["purchase_order", "sales_order", "stock_entry"])
-def test_line_import_rejects_inactive_item_for_every_document(entorno_contable, doctype):
+def test_line_import_rejects_inactive_item_for_every_document(doctype):
     """Inventory and operational line imports cannot use inactive items."""
-    assert entorno_contable is not None
     item = _item(active=False)
 
     errors = _validate_api_line(item, doctype)
 
-    assert any("inactivo" in str(error["message"]) for error in errors)
+    assert [error["message"] for error in errors if error["field"] == "item_code"] == [
+        f"El artículo '{item.code}' está inactivo."
+    ]
 
 
-def test_line_import_rejects_inactive_explicit_and_fallback_uom(entorno_contable):
-    """Both a selected UOM and a default fallback must be active."""
-    assert entorno_contable is not None
+def test_line_import_rejects_inactive_explicit_and_fallback_uom():
+    """An explicit or default UOM must be active, and required columns stay required."""
     inactive_default = _item(uom_active=False)
     active_item = _item()
     inactive_default.purchase_uom = active_item.default_uom
@@ -110,16 +114,18 @@ def test_line_import_rejects_inactive_explicit_and_fallback_uom(entorno_contable
     fallback_errors = _validate_api_line(inactive_default, "purchase_order", uom=None)
     explicit_errors = _validate_api_line(active_item, "purchase_order", uom=inactive_uom.code)
 
-    assert any("inactiva" in str(error["message"]) for error in fallback_errors)
-    assert any("inactiva" in str(error["message"]) for error in explicit_errors)
+    assert [error["message"] for error in fallback_errors if error["field"] == "uom"] == [
+        "Campo requerido faltante.",
+        "La unidad de medida está inactiva.",
+    ]
+    assert [error["message"] for error in explicit_errors if error["field"] == "uom"] == ["La unidad de medida está inactiva."]
     assert item_import_uom(active_item) == active_item.default_uom
     assert validate_import_uom("MISSING-UOM") == "La unidad de medida no existe."
 
 
 @pytest.mark.parametrize("doctype", ["purchase_order", "sales_order", "stock_entry"])
-def test_line_import_rejects_active_uom_without_item_conversion(entorno_contable, doctype):
+def test_line_import_rejects_active_uom_without_item_conversion(doctype):
     """An active global UOM is valid only if the item converts to its base UOM."""
-    assert entorno_contable is not None
     item = _item()
     alternate_uom = UOM(code=f"C{uuid4().hex[:10]}", name="Unidad alternativa", is_active=True)
     database.session.add(alternate_uom)
@@ -127,7 +133,10 @@ def test_line_import_rejects_active_uom_without_item_conversion(entorno_contable
 
     errors = _validate_api_line(item, doctype, alternate_uom.code)
 
-    assert any(error["field"] == "uom" and "convertir" in str(error["message"]).lower() for error in errors)
+    assert [error["message"] for error in errors if error["field"] == "uom"] == [
+        f"No se pudo convertir 1 {alternate_uom.code} a {item.default_uom} para el artículo {item.code}. "
+        "Configure la conversión de UOM antes de relacionar las líneas."
+    ]
     database.session.add(
         ItemUOMConversion(
             item_code=item.code,
@@ -140,12 +149,11 @@ def test_line_import_rejects_active_uom_without_item_conversion(entorno_contable
 
     errors_with_conversion = _validate_api_line(item, doctype, alternate_uom.code)
 
-    assert not any(error["field"] == "uom" for error in errors_with_conversion)
+    assert not errors_with_conversion
 
 
-def test_item_validation_handles_missing_and_unknown_references(entorno_contable):
+def test_item_validation_handles_missing_and_unknown_references():
     """Missing and unknown item references return actionable validation errors."""
-    assert entorno_contable is not None
     assert validate_import_item(None, "purchase_order") == (None, None)
     item, error = validate_import_item("MISSING-ITEM", "purchase_order")
 
@@ -156,17 +164,19 @@ def test_item_validation_handles_missing_and_unknown_references(entorno_contable
 def test_import_warehouse_requires_active_company_owned_location(entorno_contable):
     """An optional warehouse must belong to the company and remain active."""
     with entorno_contable.app.app_context():
-        warehouse = database.session.execute(database.select(Warehouse).filter_by(company="cacao")).scalars().first()
-        assert warehouse is not None
+        warehouse = Warehouse(code=f"W{uuid4().hex[:10]}", name="Bodega de prueba", company="cacao", is_active=True)
+        database.session.add(warehouse)
+        database.session.flush()
         assert validate_import_warehouse(None, "cacao") is None
         assert validate_import_warehouse(warehouse.code, "cacao") is None
-        assert validate_import_warehouse(warehouse.code, "other") is not None
-        assert validate_import_warehouse("UNKNOWN-WAREHOUSE", "cacao") is not None
+        expected_error = f"La bodega '{warehouse.code}' no pertenece a la compañía o está inactiva."
+        assert validate_import_warehouse(warehouse.code, "other") == expected_error
+        assert validate_import_warehouse("UNKNOWN-WAREHOUSE", "cacao") == (
+            "La bodega 'UNKNOWN-WAREHOUSE' no pertenece a la compañía o está inactiva."
+        )
         warehouse.is_active = False
         database.session.flush()
-        assert validate_import_warehouse(warehouse.code, "cacao") is not None
-        warehouse.is_active = True
-        database.session.flush()
+        assert validate_import_warehouse(warehouse.code, "cacao") == expected_error
 
 
 @pytest.mark.parametrize(
@@ -174,9 +184,8 @@ def test_import_warehouse_requires_active_company_owned_location(entorno_contabl
     [(False, True, "inactivo"), (True, False, "compra")],
     ids=["inactive-item", "wrong-role"],
 )
-def test_purchase_order_adapter_rejects_ineligible_items(entorno_contable, active, purchase, expected):
+def test_purchase_order_adapter_rejects_ineligible_items(active, purchase, expected):
     """The registered purchase-order adapter rejects inactive or non-purchasable items."""
-    assert entorno_contable is not None
     item = _item(active=active, purchase=purchase)
     supplier = database.session.query(Party).filter_by(code="PRV001").one()
     row = {
@@ -194,9 +203,15 @@ def test_purchase_order_adapter_rejects_ineligible_items(entorno_contable, activ
 
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert any(expected in error.lower() for error in errors)
-    with pytest.raises(ValueError, match=expected):
+    expected_message = (
+        f"El artículo '{item.code}' está inactivo."
+        if expected == "inactivo"
+        else f"El artículo '{item.code}' no está habilitado para compra."
+    )
+    assert errors == [expected_message]
+    with pytest.raises(ValueError) as error:
         adapter.build_document([row], {"company_id": "cacao"})
+    assert str(error.value) == expected_message
 
 
 @pytest.mark.parametrize(
@@ -204,9 +219,8 @@ def test_purchase_order_adapter_rejects_ineligible_items(entorno_contable, activ
     [(False, True, "inactivo"), (True, False, "venta")],
     ids=["inactive-item", "wrong-role"],
 )
-def test_sales_order_import_rejects_ineligible_items(entorno_contable, active, sale, expected):
+def test_sales_order_import_rejects_ineligible_items(active, sale, expected):
     """The registered sales adapter applies the same item checks as the UI."""
-    assert entorno_contable is not None
     item = _item(active=active, sale=sale)
     customer = database.session.query(Party).filter_by(code="CLI001").one()
     row = {
@@ -224,14 +238,19 @@ def test_sales_order_import_rejects_ineligible_items(entorno_contable, active, s
 
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert any(expected in error.lower() for error in errors)
-    with pytest.raises(ValueError, match=expected):
+    expected_message = (
+        f"El artículo '{item.code}' está inactivo."
+        if expected == "inactivo"
+        else f"El artículo '{item.code}' no está habilitado para venta."
+    )
+    assert errors == [expected_message]
+    with pytest.raises(ValueError) as error:
         adapter.build_document([row], {"company_id": "cacao"})
+    assert str(error.value) == expected_message
 
 
-def test_purchase_order_builder_persists_the_uom_used_for_conversion(entorno_contable):
+def test_purchase_order_builder_persists_the_uom_used_for_conversion():
     """An omitted UOM falls back consistently to the active item base UOM."""
-    assert entorno_contable is not None
     item = _item()
     preferred_uom = UOM(code=f"P{uuid4().hex[:10]}", name="Unidad preferida", is_active=True)
     database.session.add(preferred_uom)
@@ -255,9 +274,42 @@ def test_purchase_order_builder_persists_the_uom_used_for_conversion(entorno_con
     assert document["items"][0].qty_in_base_uom == 1
 
 
-def test_sales_order_builder_persists_base_uom_when_line_uom_is_omitted(entorno_contable):
+def test_purchase_order_builder_converts_quantity_to_item_base_uom():
+    """An imported alternate UOM stores the corresponding base quantity."""
+    item = _item()
+    alternate_uom = UOM(code=f"C{uuid4().hex[:10]}", name="Caja", is_active=True)
+    database.session.add(alternate_uom)
+    database.session.flush()
+    database.session.add(
+        ItemUOMConversion(
+            item_code=item.code,
+            from_uom=alternate_uom.code,
+            to_uom=item.default_uom,
+            conversion_factor=2,
+        )
+    )
+    database.session.flush()
+    supplier = database.session.query(Party).filter_by(code="PRV001").one()
+    row = {
+        "document_ref": "PO-UOM-CONVERSION",
+        "fecha": "2026-05-15",
+        "moneda": "NIO",
+        "tipo_cambio": "1",
+        "tercero": supplier.id,
+        "producto": item.code,
+        "cantidad": "1.5",
+        "precio_unitario": "10",
+        "uom": alternate_uom.code,
+    }
+
+    document = PurchaseOrderAdapter().build_document([row], {"company_id": "cacao"})
+
+    assert document["items"][0].uom == alternate_uom.code
+    assert document["items"][0].qty_in_base_uom == Decimal("3.0")
+
+
+def test_sales_order_builder_persists_base_uom_when_line_uom_is_omitted():
     """Sales import validates and stores the same default UOM used in conversion."""
-    assert entorno_contable is not None
     item = _item()
     preferred_uom = UOM(code=f"S{uuid4().hex[:10]}", name="Unidad de venta", is_active=True)
     database.session.add(preferred_uom)

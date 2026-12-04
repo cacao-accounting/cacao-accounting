@@ -778,7 +778,7 @@
 | `tests/test_import_form_csrf.py` | 8 | audited |
 | `tests/test_import_header_consistency.py` | 18 | audited |
 | `tests/test_import_header_consistency_mixed_rows.py` | 2 | audited |
-| `tests/test_import_item_eligibility.py` | 17 | pending |
+| `tests/test_import_item_eligibility.py` | 17 | audited |
 | `tests/test_import_journal_error_i18n.py` | 6 | pending |
 | `tests/test_import_journal_invalid_accounts.py` | 3 | pending |
 | `tests/test_import_journal_line_currency_headers.py` | 5 | pending |
@@ -5080,6 +5080,18 @@
 - Contabilidad/cálculos: se cubren fechas, monedas, tasas y terceros de cabecera; no se calculan saldos ni importes de asientos. El journal de preparación es débito 10/crédito 10, balanceado, pero la aserción protege la fecha del encabezado.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios productivos.
 - Conteo: KEEP 1, REFACTOR 17, REMOVE 1; 19→18. Sin altas/consolidaciones. Commit de auditoría asociado abajo.
+
+### Revisión individual: `tests/test_import_item_eligibility.py`
+
+- Módulo: importación de compras, ventas y líneas de inventario; elegibilidad de artículos, UOM y bodegas (#1060).
+- Línea base: 17 passed en 11.32 s. Final: 18 passed en 14.43 s con `pytest -n auto`; los archivos relacionados de adapters/importación pasaron juntos (91 passed en 31.89 s).
+- REFACTOR (17 instancias previas): mensajes de artículo no elegible y UOM inválida ahora se comparan exactamente por campo; las validaciones válidas exigen ausencia de errores, y el error de bodega incluye referencia, compañía/estado. La prueba de bodega crea un registro único y deja de mutar una bodega compartida del fixture.
+- Fixture: `entorno_contable` se aplica mediante `pytestmark`; solo el caso de bodega accede expresamente al contexto de su app. Artículos/UOM usan códigos UUID para evitar colisiones bajo xdist.
+- ADD (1): una orden de compra con cantidad 1.5 en UOM alternativa y factor 2 persiste cantidad base `Decimal("3.0")`; cálculo independiente: 1.5 × 2 unidades base por unidad presentada = 3.0.
+- Observación de la validación: omitir UOM en la prueba de línea genera tanto el error de columna requerida como el error de UOM inactiva; se conservan y comprueban ambos. La admisión de UOM alternativa requiere conversión configurada por artículo.
+- No se verifican importes monetarios ni impuestos; precio 10 solo habilita el esquema y no forma parte de la expectativa de esta suite.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin modificaciones productivas. Mutation testing específico no ejecutado; el contrato compartido de filas ya tuvo mutación detectada en la auditoría de cabeceras.
+- Conteo: REFACTOR 17, ADD 1; 17→18. Sin eliminaciones ni consolidaciones. Commit de auditoría asociado pendiente.
 
 ### Revisión individual: `tests/test_import_header_consistency_mixed_rows.py`
 
