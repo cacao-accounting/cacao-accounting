@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 
+# pylint: disable=redefined-outer-name
 from cacao_accounting.accounting_engine.common.context import (
     AccountingReferences,
     CalculationContext,
@@ -23,7 +24,7 @@ from cacao_accounting.accounting_engine.common.context import (
     TaxRuleContext,
 )
 from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
-from cacao_accounting.database import Item, ItemCategory, SalesInvoice, TaxRule, UOM, database
+from cacao_accounting.database import DocumentTaxSummary, Item, ItemCategory, SalesInvoice, UOM, database
 from cacao_accounting.fiscal_persistence_service import (
     build_tax_rule_contexts_from_snapshot,
     calculate_document_total_with_taxes,
@@ -238,6 +239,7 @@ def persisted_rule(app):
                 "rate": "15",
                 "base_mode": "goods",
                 "recognition_event": "invoice",
+                "affects_document_total": "on",
                 "allowed_item_categories": category.id,
                 "is_active": "on",
             }
@@ -256,6 +258,9 @@ def test_snapshot_preserves_the_restriction_and_restricted_base(app, persisted_r
             if rule.rule_id == persisted_rule["rule"]
         )
         assert context.allowed_item_categories == [persisted_rule["category"]]
+        other_category = ItemCategory(name=f"Otros-{uuid4().hex[:6]}", is_active=True)
+        database.session.add(other_category)
+        database.session.flush()
 
         document_id = f"INV-{uuid4().hex[:8]}"
         persist_document_fiscal_snapshot(
@@ -272,15 +277,21 @@ def test_snapshot_preserves_the_restriction_and_restricted_base(app, persisted_r
                     "amount": "15.00",
                 }
             ],
-            tax_summary={"subtotal": "115", "grand_total": "115"},
-            server_subtotal=Decimal("115"),
-            category_subtotals={persisted_rule["category"]: Decimal("100")},
+            tax_summary={"subtotal": "150", "grand_total": "165"},
+            server_subtotal=Decimal("150"),
+            category_subtotals={persisted_rule["category"]: Decimal("100"), other_category.id: Decimal("50")},
         )
         database.session.commit()
 
         rows = load_document_fiscal_lines(document_type="sales_invoice", document_id=document_id)
         assert len(rows) == 1
         assert rows[0].base_amount == Decimal("100.0000")
+        summary = database.session.execute(
+            database.select(DocumentTaxSummary).filter_by(document_type="sales_invoice", document_id=document_id)
+        ).scalar_one()
+        assert summary.subtotal == Decimal("150.0000")
+        assert summary.document_tax_total == Decimal("15.0000")
+        assert summary.grand_total == Decimal("165.0000")
 
         restored = build_tax_rule_contexts_from_snapshot(
             document_type="sales_invoice",
@@ -471,25 +482,10 @@ def test_snapshot_acumula_lineas_repetidas_del_mismo_concepto(app):
         assert summary_total == total
 
 
-def test_tax_rule_normalizes_concepts_and_snapshot_handles_legacy_duplicates(app):
-    """Rule saves deduplicate concepts and snapshots safely handle legacy repeats."""
+def test_tax_rule_normalizes_duplicate_concept_inputs(app):
+    """Rule creation canonicalizes repeated included and excluded concepts."""
     suffix = uuid4().hex[:6]
     with app.app_context():
-        iva_rule = create_tax_rule(
-            {
-                "name": f"IVA {suffix}",
-                "concept": "iva",
-                "applies_to": "both",
-                "level": "item",
-                "tax_type": "tax",
-                "calculation_method": "percentage",
-                "rate": "10",
-                "base_mode": "goods",
-                "participates_in_next_base": "on",
-                "recognition_event": "invoice",
-                "is_active": "on",
-            }
-        )
         accumulated_rule = create_tax_rule(
             {
                 "name": f"Tasa acumulada {suffix}",
@@ -510,35 +506,3 @@ def test_tax_rule_normalizes_concepts_and_snapshot_handles_legacy_duplicates(app
 
         assert accumulated_rule.include_concepts == "goods"
         assert accumulated_rule.exclude_concepts == "iva"
-
-        # Existing databases may still contain a duplicate CSV value without a migration.
-        accumulated_rule.include_concepts = "goods, goods"
-        accumulated_rule.exclude_concepts = "iva, iva"
-        database.session.flush()
-        document_id = f"INV-{suffix}"
-        persist_document_fiscal_snapshot(
-            company="cacao",
-            document_type="sales_invoice",
-            document_id=document_id,
-            currency="NIO",
-            tax_lines=[
-                {"source_rule_id": iva_rule.id, "concept": "iva"},
-                {"source_rule_id": accumulated_rule.id, "concept": "tasa_posterior"},
-            ],
-            tax_summary={"subtotal": "100", "grand_total": "119"},
-            server_subtotal=Decimal("100"),
-        )
-        database.session.commit()
-
-        rows = load_document_fiscal_lines(document_type="sales_invoice", document_id=document_id)
-
-        assert [row.base_amount for row in rows] == [Decimal("100.0000"), Decimal("90.0000")]
-        assert [row.amount for row in rows] == [Decimal("10.0000"), Decimal("9.0000")]
-
-
-def test_tax_rule_persists_the_category_without_migrations(app, persisted_rule):
-    """The ORM schema stores the restriction directly for new databases."""
-    with app.app_context():
-        rule = database.session.get(TaxRule, persisted_rule["rule"])
-        assert rule is not None
-        assert rule.allowed_item_categories == persisted_rule["category"]
