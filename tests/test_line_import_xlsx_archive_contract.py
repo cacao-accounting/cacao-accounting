@@ -9,15 +9,11 @@ silencio.
 """
 
 import io
-import json
 import tempfile
 import zipfile
 
 import openpyxl
 from werkzeug.datastructures import FileStorage
-
-from cacao_accounting.api import line_import
-from cacao_accounting.api.line_import_registry import LineImportSchemaRegistry
 
 _HEADERS = ["Cuenta", "Descripción", "Debe", "Haber"]
 
@@ -46,28 +42,6 @@ def _fake_zip_bytes() -> bytes:
     return buffer.getvalue()
 
 
-def test_archivo_zip_que_no_es_ooxml_se_rechaza(tmp_path):
-    """El guard estructural exige las partes obligatorias del libro."""
-    path = tmp_path / "falso.xlsx"
-    path.write_bytes(_fake_zip_bytes())
-
-    safe, reason = line_import._xlsx_archive_is_safe(str(path))
-
-    assert safe is False
-    assert reason and "dañado" in reason
-
-
-def test_archivo_xlsx_valido_sigue_aceptado(tmp_path):
-    """La validación estructural no rechaza un libro OOXML real."""
-    path = tmp_path / "valido.xlsx"
-    path.write_bytes(_xlsx_bytes())
-
-    safe, reason = line_import._xlsx_archive_is_safe(str(path))
-
-    assert safe is True
-    assert reason is None
-
-
 def test_endpoint_rechaza_zip_que_no_es_ooxml(authenticated_client):
     """La ruta responde 400, no 500, ante un ZIP que no es un libro."""
     client = authenticated_client("admin")
@@ -82,31 +56,19 @@ def test_endpoint_rechaza_zip_que_no_es_ooxml(authenticated_client):
     payload = response.get_json()
     assert payload["valid"] is False
     assert payload["errors"][0]["field"] == "file"
+    assert "dañado" in payload["errors"][0]["message"]
 
 
 def _malformed_ooxml_bytes() -> bytes:
     """Construye un ZIP con las partes obligatorias pero XML truncado."""
-    valido = zipfile.ZipFile(io.BytesIO(_xlsx_bytes()))
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
+    with zipfile.ZipFile(io.BytesIO(_xlsx_bytes())) as valido, zipfile.ZipFile(buffer, "w") as archive:
         for item in valido.infolist():
             datos = valido.read(item.filename)
             if item.filename in {"[Content_Types].xml", "xl/workbook.xml"}:
                 datos = datos[: len(datos) // 2]
             archive.writestr(item.filename, datos)
-    valido.close()
     return buffer.getvalue()
-
-
-def test_archivo_xlsx_con_xml_truncado_se_rechaza(tmp_path):
-    """Las partes obligatorias deben ser XML parseable, no solo existir."""
-    path = tmp_path / "truncado.xlsx"
-    path.write_bytes(_malformed_ooxml_bytes())
-
-    safe, reason = line_import._xlsx_archive_is_safe(str(path))
-
-    assert safe is False
-    assert reason and "dañado" in reason
 
 
 def test_endpoint_rechaza_xml_truncado(authenticated_client):
@@ -126,18 +88,6 @@ def test_endpoint_rechaza_xml_truncado(authenticated_client):
     assert "dañado" in payload["errors"][0]["message"]
 
 
-def test_varias_hojas_de_lineas_se_rechazan(tmp_path):
-    """Dos hojas candidatas no se resuelven tomando la primera."""
-    path = tmp_path / "ambigua.xlsx"
-    path.write_bytes(_xlsx_bytes(("Lines", "Lineas")))
-    schema = LineImportSchemaRegistry.get_schema("journal_entry")
-
-    rows, errors = line_import._xlsx_rows(str(path), schema)
-
-    assert not rows
-    assert errors and errors[0]["field"] == "sheet"
-
-
 def test_endpoint_rechaza_varias_hojas_de_lineas(authenticated_client):
     """El endpoint informa la ambigüedad de hojas sin importar filas parciales."""
     client = authenticated_client("admin")
@@ -148,9 +98,11 @@ def test_endpoint_rechaza_varias_hojas_de_lineas(authenticated_client):
         content_type="multipart/form-data",
     )
 
-    payload = json.loads(response.get_data(as_text=True))
+    assert response.status_code == 200
+    payload = response.get_json()
     assert payload["valid"] is False
     assert payload["rows"] == []
+    assert len(payload["errors"]) == 1
     assert payload["errors"][0]["field"] == "sheet"
 
 
@@ -171,7 +123,10 @@ def test_endpoint_exitoso_no_deja_temporal(monkeypatch, tmp_path, authenticated_
     )
 
     assert response.status_code == 200
-    assert response.get_json()["valid"] is True
+    payload = response.get_json()
+    assert payload["valid"] is True
+    assert payload["errors"] == []
+    assert payload["rows"] == [{"_excel_row": 2, "account": "1101", "description": "Caja", "debit": "100", "credit": "0"}]
     assert _residuales(tmp_path) == []
     assert str(tmp_path) not in response.get_data(as_text=True)
 
@@ -188,6 +143,9 @@ def test_endpoint_con_error_de_parseo_no_deja_temporal(monkeypatch, tmp_path, au
     )
 
     assert response.status_code == 400
+    payload = response.get_json()
+    assert payload["valid"] is False
+    assert payload["errors"][0]["field"] == "file"
     assert _residuales(tmp_path) == []
     assert str(tmp_path) not in response.get_data(as_text=True)
 
@@ -198,6 +156,7 @@ def test_fallo_de_copia_inicial_elimina_el_parcial(monkeypatch, tmp_path, authen
     destinos: list[str] = []
 
     def _copia_y_falla(self, dst, buffer_size=16384):
+        del self, buffer_size
         if isinstance(dst, (str, bytes)):
             destinos.append(str(dst))
             with open(dst, "wb") as parcial:
@@ -216,6 +175,9 @@ def test_fallo_de_copia_inicial_elimina_el_parcial(monkeypatch, tmp_path, authen
     )
 
     assert response.status_code == 400
+    payload = response.get_json()
+    assert payload["valid"] is False
+    assert payload["errors"][0]["field"] == "file"
     assert destinos, "la ruta debe copiar a un archivo temporal nombrado"
     assert _residuales(tmp_path) == []
     assert str(tmp_path) not in response.get_data(as_text=True)
