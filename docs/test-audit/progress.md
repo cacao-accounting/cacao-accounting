@@ -764,7 +764,7 @@
 | `tests/test_import_chart_account_parent.py` | Importaciones/R2R: referencias, ciclos y persistencia del árbol de cuentas | 13 | 3 | 6 | 3 | 1 | 0 | 0 | 9 | audited | Baseline 13 passed/9.79 s; final archivo + validación de dominios 13 passed/16.42 s (9 de este archivo). Se consolidaron normalización, padre fuera de orden y raíz vacía en CSV E2E; se retiró test vacío; se reforzó padre existente deshabilitado y error/persistencia exactos en rechazo. Sin cálculos financieros. Linters completos, Pylint10/10; commit `b2244f65`. |
 | `tests/test_import_chart_accounts_currency.py` | R2R/importación de catálogo: normalización y persistencia de moneda de cuenta | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed/11.09 s; final junto con `test_import_chart_accounts_currency_validation.py`: 17 passed/16.74 s (5 del archivo auditado). Conserva `None`/vacío/espacios→None, moneda activa trim y persistencia SQL NULL; no hay redundancia: las pruebas de validación relacionadas no verifican el valor normalizado al construir ni persistir. Sin cambio de tests/producto. Linters completos, Pylint10/10; commit de progreso `0008f443`. |
 | `tests/test_import_chart_accounts_currency_validation.py` | 12 | audited |
-| `tests/test_import_chart_accounts_domains.py` | 4 | pending |
+| `tests/test_import_chart_accounts_domains.py` | 4 | audited |
 | `tests/test_import_corrupt_reader_recovery.py` | 4 | pending |
 | `tests/test_import_csv_fallback_delimiters.py` | 22 | pending |
 | `tests/test_import_date_normalization.py` | 21 | pending |
@@ -4905,3 +4905,17 @@
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
 - Clasificación/counts: KEEP 4 ejemplos de normalización opcional/activa; REFACTOR 8 ejemplos restantes. Total 12 antes y después; no se eliminaron ni agregaron pruebas.
 - Commit asociado: `7d04e35c` (`test: refuerza contratos de moneda contable`; Refs: #1676).
+
+### Revisión individual: `tests/test_import_chart_accounts_domains.py`
+
+- Módulo: R2R/importación de catálogo de cuentas; dominio permitido para clasificación y tipo de cuenta (#1668).
+- Dependencias: `ChartOfAccountsAdapter.validate_document/build_document`, dominio de clasificación reconocido por reportes y choices de tipo de cuenta. Casos unitarios sin escrituras; se apoyan en el contexto global de pytest que usa SQLite aislada por test/worker.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_chart_accounts_domains.py -q` — 4 passed en 10.08 s. Final: 4 passed en 11.56 s; junto a jerarquía y validación de moneda, 25 passed en 13.83 s.
+- KEEP (4): rechazo exige ambos errores exactos para dos valores arbitrarios; control positivo `activo`/`cash` mantiene un par soportado; vacío/espacios confirma que ambos campos opcionales no bloquean; construcción de `account_type` confirma lowercase+trim de `ASSET` y `None` cuando está vacío. Los contratos de tipo no se duplican en el archivo de moneda (allí se trata normalización de clasificación y moneda). No se inspeccionan constantes internas.
+- REFACTOR: expresiones `== []` se cambiaron por `not errores` tras Pylint C1803; semántica idéntica porque el adaptador devuelve una secuencia de errores. No se alteró el comportamiento probado.
+- Cálculos: ninguno. No hay importes, tasas, cantidades ni saldos.
+- Aislamiento/xdist: tests no mutan DB; prefijo `_fila` crea entrada nueva por llamada, no hay estado compartido. Archivo ejecutado con `-n auto`.
+- Mutation: no ejecutada. Los asserts exactos detectan aceptar valores arbitrarios o dejar de aceptar los valores soportados; el caso de construcción detecta pérdida de canonicalización del campo `tipo`.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
+- Clasificación/counts: KEEP 4, REFACTOR 2 assertions de estilo; 4 pruebas antes/después, sin altas/eliminaciones/consolidaciones.
+- Commit asociado: `73dcb1d9` (`test: refuerza dominios del catálogo contable`; Refs: #1668).
