@@ -641,7 +641,7 @@
 | `tests/test_default_accounts_configured_count.py` | 1 | audited |
 | `tests/test_default_accounts_delete_guard.py` | 14 | audited |
 | `tests/test_default_permissions_idempotent.py` | 1 | audited |
-| `tests/test_delivery_customer_validation.py` | 7 | pending |
+| `tests/test_delivery_customer_validation.py` | 7 | audited |
 | `tests/test_delivery_note_inventory_authorization.py` | 6 | pending |
 | `tests/test_delivery_note_period_picker_scope.py` | 3 | pending |
 | `tests/test_delivery_note_return_source_1802.py` | 4 | pending |
@@ -3508,3 +3508,14 @@
 - Cálculos: no aplica; la cardinalidad de filas es el contrato de idempotencia, no una expectativa financiera. No se infiere corrección de permisos efectivos solo desde el conteo; los contratos de autorización se ejercitan en sus pruebas de flujo.
 - Determinismo/linters: xdist con cuatro workers pasó; usa datos aislados del worker. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
 - Sin cambios de test o producto: auditado sin commit.
+
+### Revisión individual: `tests/test_delivery_customer_validation.py`
+
+- Módulo: O2C/I2F; validación de cliente de remisiones manuales, ediciones y devoluciones.
+- Dependencias/componentes: endpoints Flask autenticados, `Party`/`CompanyParty`, `DeliveryNote`/líneas, ledger GL y stock; fixture de escenario contable aislada por worker.
+- Resultado previo: 7 passed en 13.07 s. Resultado final tras restaurar mutación: 7 passed en 23.92 s. Relacionados de autorización/origen de remisiones: 12 passed en 30.74 s.
+- KEEP los 3 rechazos paramétricos de alta (proveedor, cliente inactivo, falta de vínculo), que afirman mensaje y ausencia de documento. REFACTOR 4 casos: alta válida ahora comprueba el `customer_id` persistido y estado draft; los dos rechazos de edición comprueban que cliente, `remarks` y `docstatus` permanecen intactos; submit de devolución divergente confirma que el borrador permanece y no aparecen entradas GL ni Stock Ledger.
+- Independencia matemática: no hay resultados contables/monetarios afirmados. La fixture del submit crea una línea de 1 unidad × NIO 10 = NIO 10, conversión base 1; esos datos solo hacen válida la línea previa y la prueba no afirma un cálculo del motor.
+- Mutation testing: sustituir temporalmente `_validated_delivery_customer` por lookup sin las reglas de rol/actividad/pertenencia provocó 302 en los tres escenarios inválidos en lugar del rechazo 200 con error; los tres fallaron. Se restauró el servicio productivo y su diff quedó vacío.
+- Determinismo/linters: sufijos UUID, datos recreados por el fixture autouse del worker. xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
+- Commit de pruebas: `4e83ec7b` (`test: fortalece validacion de clientes`). Sin cambios al producto.
