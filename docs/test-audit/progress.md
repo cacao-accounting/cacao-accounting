@@ -740,7 +740,7 @@
 | `tests/test_fiscal_single_engine_1686.py` | Fiscal: cálculo y snapshot de plantillas | 8 | 6 | 1 | 0 | 1 | 0 | 0 | 7 | audited | Baseline8 passed en13.33 s; final7 passed en13.15 s; relacionados con snapshots, posting de plantillas y mixed taxes16 passed. Quitada inspección de source y spy de engine; se comprueban resultados públicos exactos. Linters limpios, Pylint10/10. |
 | `tests/test_fiscal_year_closing_classification_case.py` | R2R: clasificaciones de cuentas de cierre fiscal | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | 1 passed antes y después (final11.90 s). Se refuerza de presencia de códigos a saldo exacto−10 por cuenta; SQLite real. Black/mypy/Ruff/Flake8/pydocstyle y Pylint10/10 pasan. |
 | `tests/test_fiscal_year_closing_company_scope.py` | R2R/RBAC: listado de comprobantes de cierre por compañía | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline5 passed en13.37 s; final5 passed en12.13 s. Cinco contratos de alcance, filtro403, administración, voucher vs ejercicio, link ID e importe/fecha permanecen significativos. Se corrigió docstring que afirmaba paginación no probada. Linters pasan salvo Pylint9.45 por cinco `W0621` de argumentos fixture pytest. |
-| `tests/test_fiscal_year_duration.py` | 11 | pending |
+| `tests/test_fiscal_year_duration.py` | R2R: límite de doce períodos y años fiscales cortos | 11 | 9 | 1 | 0 | 1 | 0 | 0 | 10 | audited | Baseline11 passed en11.65 s; final10 passed en13.73 s. Se prueba continuidad en 12 períodos y persistencia para años de3/6 meses; se retira test exclusivo del helper de limpieza. Relacionados aún pendientes de auditoría individual. Black/mypy/Ruff/Flake8/pydocstyle y Pylint10/10. |
 | `tests/test_fiscal_year_period_validation.py` | 6 | pending |
 | `tests/test_fiscal_year_range_concurrency.py` | 4 | pending |
 | `tests/test_fiscal_year_reversed_range.py` | 5 | pending |
@@ -4586,3 +4586,13 @@
 - KEEP (5): selector/lista solo empresa permitida; filtro explícito extranjero recibe403; administrador ve las dos compañías; lector ve comprobante de cierre y su link por ID, no el ejercicio fiscal ni asiento ordinario; administrador ve ambos cierres sin asiento ordinario. Se verifican fecha e importe de la fila.
 - Recalculo independiente: el único detalle de la factura de cierre del escenario es débito de125.00; `ComprobanteContable.total` muestra la suma de débitos positivos, por ello la lista debe mostrar125.00 NIO en 2026-12-31. No se afirma el balance del asiento ni se usan datos que pretendan ser comprobante balanceado.
 - Calidad: Black, mypy, Ruff, Flake8 y pydocstyle pasan. Pylint9.45/10 informa cinco `W0621` por nombres pytest fixture estándar. La descripción del módulo se ajustó para no afirmar paginación, que el archivo no ejercita (solo crea dos cierres).
+
+
+### Revisión individual: `tests/test_fiscal_year_duration.py`
+
+- Módulo: R2R, rangos de año fiscal, límite de doce períodos, años cortos y creación de períodos contables (#1954).
+- Dependencias: generación pura de rangos y rutas/setup reales sobre SQLite; algunos tests usan `app` estándar con fixtures de datos. Nombres únicos por UUID; las limpiezas defensivas eliminan únicamente años creados por su caso. No hay mocks ni dependencia del orden.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_fiscal_year_duration.py -q` — 11 passed en11.65 s. Final después de refactor/format: 10 passed en13.73 s.
+- KEEP (9 casos): rangos completos de tres/seis meses (2); rechazo de más de doce meses; el setup y formulario no persisten rangos largos; formulario permite tres/seis meses (2); setup persiste los tres períodos exactos y un año homónimo ajeno no se reutiliza ni muta. REFACTOR (1): los doce períodos anclados en 2025-01-31 ahora también deben ser contiguos. REMOVE (1): test que probaba la función auxiliar de limpieza de esta misma suite, sin contrato de producto.
+- Cálculo independiente: `2025-01-31` + aniversario de 12 meses = `2026-01-31`, por lo que el último día admitido es `2026-01-30`; las 12 fechas generadas deben ser contiguas, primer rango `2025-01-31`–`2025-02-27` y último `2025-12-31`–`2026-01-30`. La fecha `2026-01-31` ya excede el máximo. Rango `2025-01-01`–`2026-06-30` abarca18 meses y debe rechazarse. Setup de año corto enero-marzo genera límites de meses calendario exactos.
+- Calidad: Black, mypy, Ruff, Flake8, pydocstyle y Pylint10/10 pasan. Black ajustó la línea de continuidad y quitó el whitespace EOF heredado. Sin cambios al producto.
