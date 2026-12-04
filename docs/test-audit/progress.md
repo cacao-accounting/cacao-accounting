@@ -739,7 +739,7 @@
 | `tests/test_fiscal_settlement_flag_1275.py` | Settlement: impuesto fiscal que afecta el pago | 4 | 1 | 1 | 0 | 2 | 0 | 0 | 2 | audited | Final2 passed; junto con persistencia fiscal y motor contable relacionados,19 passed. Se añadió efectivo neto90 al escenario completo y se retiraron caso falso que no pasaba regla al motor y prueba privada de `_to_context` cubierta por E2E. Todos los linters pasan; Pylint10/10. |
 | `tests/test_fiscal_single_engine_1686.py` | Fiscal: cálculo y snapshot de plantillas | 8 | 6 | 1 | 0 | 1 | 0 | 0 | 7 | audited | Baseline8 passed en13.33 s; final7 passed en13.15 s; relacionados con snapshots, posting de plantillas y mixed taxes16 passed. Quitada inspección de source y spy de engine; se comprueban resultados públicos exactos. Linters limpios, Pylint10/10. |
 | `tests/test_fiscal_year_closing_classification_case.py` | R2R: clasificaciones de cuentas de cierre fiscal | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | 1 passed antes y después (final11.90 s). Se refuerza de presencia de códigos a saldo exacto−10 por cuenta; SQLite real. Black/mypy/Ruff/Flake8/pydocstyle y Pylint10/10 pasan. |
-| `tests/test_fiscal_year_closing_company_scope.py` | 5 | pending |
+| `tests/test_fiscal_year_closing_company_scope.py` | R2R/RBAC: listado de comprobantes de cierre por compañía | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline5 passed en13.37 s; final5 passed en12.13 s. Cinco contratos de alcance, filtro403, administración, voucher vs ejercicio, link ID e importe/fecha permanecen significativos. Se corrigió docstring que afirmaba paginación no probada. Linters pasan salvo Pylint9.45 por cinco `W0621` de argumentos fixture pytest. |
 | `tests/test_fiscal_year_duration.py` | 11 | pending |
 | `tests/test_fiscal_year_period_validation.py` | 6 | pending |
 | `tests/test_fiscal_year_range_concurrency.py` | 4 | pending |
@@ -4576,3 +4576,13 @@
 - REFACTOR (1): la aserción antes solo comprobaba presencia de códigos; ahora cada clasificación capitalizada y su caso minúsculo deben producir exactamente el saldo de cierre esperado.
 - Recalculo independiente: cada asiento aporta débito0−crédito10=−10. Para las cuatro cuentas se esperan saldos−10 NIO; el test filtra el mapa de salida por los códigos creados, así mantiene independencia de otros movimientos de setup sin tolerar importes equivocados en los escenarios probados.
 - Calidad: Black, mypy, Ruff, Flake8, pydocstyle y Pylint10/10 pasan. No hay cambios productivos.
+
+
+### Revisión individual: `tests/test_fiscal_year_closing_company_scope.py`
+
+- Módulo: R2R/RBAC, lista de cierres fiscales: alcance de compañías, diferencias entre rol lector y administrador, filas de comprobante y enlace al documento (#1169/#1315).
+- Dependencias: app/SQLite `:memory:` independiente, entidades Alfa/Beta, roles/access grants, ejercicios, comprobantes y detalle contable persistidos; identificadores basados en UUID, fechas fijas. Se prueba por endpoint HTML real.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_fiscal_year_closing_company_scope.py -q` — 5 passed en13.37 s. Final: 5 passed en12.13 s.
+- KEEP (5): selector/lista solo empresa permitida; filtro explícito extranjero recibe403; administrador ve las dos compañías; lector ve comprobante de cierre y su link por ID, no el ejercicio fiscal ni asiento ordinario; administrador ve ambos cierres sin asiento ordinario. Se verifican fecha e importe de la fila.
+- Recalculo independiente: el único detalle de la factura de cierre del escenario es débito de125.00; `ComprobanteContable.total` muestra la suma de débitos positivos, por ello la lista debe mostrar125.00 NIO en 2026-12-31. No se afirma el balance del asiento ni se usan datos que pretendan ser comprobante balanceado.
+- Calidad: Black, mypy, Ruff, Flake8 y pydocstyle pasan. Pylint9.45/10 informa cinco `W0621` por nombres pytest fixture estándar. La descripción del módulo se ajustó para no afirmar paginación, que el archivo no ejercita (solo crea dos cierres).

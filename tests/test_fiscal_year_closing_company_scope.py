@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#1169 y #1315: el listado de cierres fiscales muestra los comprobantes de cierre.
+"""#1169 y #1315: el listado de cierres fiscales muestra los comprobantes.
 
-El listado respeta la compañía autorizada, pagina comprobantes de cierre y no
+El listado respeta la compañía autorizada, muestra comprobantes de cierre y no
 años fiscales, y enlaza cada fila con el ID real de su comprobante. Un filtro
 explícito de otra compañía responde 403.
 """
