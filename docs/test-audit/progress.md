@@ -789,7 +789,7 @@
 | `tests/test_import_landed_cost_server_validation_1791.py` | 12 | audited |
 | `tests/test_import_negative_rates.py` | 6 | audited |
 | `tests/test_import_non_finite_validation.py` | 14 | audited |
-| `tests/test_import_party_consistency_1535.py` | 2 | pending |
+| `tests/test_import_party_consistency_1535.py` | 2 | audited |
 | `tests/test_import_recovery_atomic_claim.py` | 3 | pending |
 | `tests/test_import_recovery_missing_started_at.py` | 2 | pending |
 | `tests/test_import_recovery_utc_cutoff.py` | 1 | pending |
@@ -5216,3 +5216,15 @@
 - Paralelismo: fixtures de app/base independientes; las pruebas relacionadas ejecutadas juntas con xdist (26 passed).
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 enfocados pasan; `git diff --check` pasa. Sin cambios productivos ni mutation testing manual.
 - Conteo: REFACTOR 14; 14→14. Commit: `747306cb`.
+
+### Revisión individual: `tests/test_import_party_consistency_1535.py`
+
+- Módulo: importación de compras/ventas; coherencia del tercero entre filas de un mismo documento (#1535).
+- Dependencias: `entorno_contable_aislado` aporta compañía, períodos, ítems y terceros de referencia; adapter de transacción configurado para validar campo de tercero.
+- Línea base: 2 passed en 8.16 s. Final: 2 passed en 7.94 s con xdist. Archivos relacionados de roles de tercero y consistencia de cabecera: 25 passed en 12.67 s.
+- KEEP (2): se conservan rechazo de terceros distintos y aceptación del mismo tercero en todas las filas; representan resultados opuestos del mismo contrato, no redundancia.
+- REFACTOR (2): el caso de conflicto exige el diagnóstico completo `tercero`, fila 2 y referencia de documento; el caso válido exige lista vacía de conflictos en vez de una negación de búsqueda demasiado permisiva.
+- Cálculos: cantidad/precio son datos mínimos para construir filas y no se afirma su importe ni efecto financiero. No hay cálculo fiscal o contable.
+- Aislamiento/paralelo: base de datos aislada por prueba; fixtures sin mutaciones compartidas. xdist y grupo relacionado pasan.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` pasa. No hubo cambios productivos ni mutation testing separado.
+- Conteo: KEEP 2, REFACTOR 2; 2→2. Commit: `38da36a2`.
