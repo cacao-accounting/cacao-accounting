@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#2083: una transferencia interna no alerta como pago duplicado."""
+"""#2083: una transferencia no se confunde con un cobro repetido."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from cacao_accounting.bancos import services as bank_services
 from cacao_accounting.database import PaymentEntry, database
 
 
-def test_transferencia_interna_no_busca_pagos_similares(app, entorno_contable, monkeypatch):
-    """La alerta de duplicados omite `internal_transfer` antes de consultar."""
+def test_transferencia_interna_no_emite_alerta_por_un_cobro_similar(app, entorno_contable, monkeypatch):
+    """Un cobro similar alerta, pero una transferencia no genera otro aviso."""
     with app.app_context():
         database.session.add(
             PaymentEntry(
@@ -26,12 +26,23 @@ def test_transferencia_interna_no_busca_pagos_similares(app, entorno_contable, m
                 currency="NIO",
                 docstatus=1,
                 party_id=None,
+                document_no="REC-DUP-1",
             )
         )
         database.session.commit()
 
     llamadas: list[tuple] = []
     monkeypatch.setattr(bank_services, "flash", lambda *args, **kwargs: llamadas.append(args))
+    cobro = SimpleNamespace(
+        payment_type="receive",
+        paid_amount=Decimal("0"),
+        received_amount=Decimal("100"),
+        posting_date=date(2026, 5, 15),
+        company="cacao",
+        party_id=None,
+        currency="NIO",
+        id="RECEIPT-2",
+    )
     transferencia = SimpleNamespace(
         payment_type="internal_transfer",
         paid_amount=Decimal("0"),
@@ -44,6 +55,12 @@ def test_transferencia_interna_no_busca_pagos_similares(app, entorno_contable, m
     )
 
     with app.test_request_context("/"):
+        bank_services._warn_duplicate_payment(cobro)
+        assert len(llamadas) == 1
+        assert llamadas[0][1] == "warning"
+        assert "REC-DUP-1" in llamadas[0][0]
+        alertas_de_cobro = list(llamadas)
+
         bank_services._warn_duplicate_payment(transferencia)
 
-    assert llamadas == []
+    assert llamadas == alertas_de_cobro

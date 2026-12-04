@@ -690,7 +690,7 @@
 | `tests/test_drilldown_period_http.py` | 1 | audited | REFACTOR fixture de GL a pares balanceados y elimina borrado manual de evidencia append-only, usando el snapshot autouse. Baseline 1 passed/9.37 s; final 1 passed/8.81 s; mutación al límite final detectada; checks OK. Commit `4f45c289`.
 | `tests/test_drilldown_period_scope.py` (eliminado) | 2 | audited | REMOVE 2 verificaciones directas del helper privado `_build_drill_down_url`: el rango ya queda cubierto en HTML/HTTP y el período individual se valida en rutas funcionales. Baseline 2 passed/8.05 s; relacionados tras eliminar: 10 passed/11.75 s; checks lint/tipos OK salvo pylint no instalado; sin cambios de producto.
 | `tests/test_duplicate_line_metadata.py` | O2C/S2P: duplicación de solicitudes y cotizaciones | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/10.20 s; archivo más pruebas de roles relacionadas 24 passed/21.73 s. Refuerza identidad/destino de copia, estado del origen y descripción/bodega. Mutación que omitió descripción detectada y revertida; diff productivo limpio. Black/Ruff/Flake8/mypy/pydocstyle pasan; pylint no instalado.
-| `tests/test_duplicate_payment_transfer.py` | 1 | pending |
+| `tests/test_duplicate_payment_transfer.py` | CTM: alertas de cobro duplicado frente a transferencias internas | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed/7.76 s; final con 2 suites de transferencias relacionadas: 7 passed/11.88 s. Se comprueba que un cobro similar real emite warning y que transferencia no añade otro. Mutación quitando el guard detectada; restauración verificada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_ecommerce_catalog.py` | 11 | pending |
 | `tests/test_email_queue_durability.py` | 4 | pending |
 | `tests/test_email_queue_identifier_validation.py` | 6 | pending |
@@ -4001,3 +4001,15 @@
 - Validación posterior: archivo con `test_sales_request_customer_role.py` y `test_sales_customer_role_writers.py`: 24 passed en 21.73 s con xdist. Black, Ruff, Flake8, mypy y pydocstyle pasan para el archivo; pylint no está instalado.
 - Hallazgos: ninguna expectativa incorrecta; no se modificó producto.
 - Commit del test y registro: pendiente.
+
+### Revisión individual: `tests/test_duplicate_payment_transfer.py`
+
+- Módulo: CTM; aviso opcional de pago similar durante registro de pagos/transferencias.
+- Dependencias/fixtures: `app`, `entorno_contable`; inserta un PaymentEntry recibido en SQLite y ejercita el efecto `flash` del servicio con solicitud Flask activa.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_duplicate_payment_transfer.py -q` — 1 passed en 7.76 s.
+- Clasificación REFACTOR (1): conserva el caso de transferencia y agrega el control positivo: un cobro con mismo tipo, importe NIO 100, compañía, party y fecha ±0 días sí emite el aviso que identifica `REC-DUP-1`; al ejecutar la transferencia por igual importe no se agrega ningún aviso. Esto evita que un helper completamente desactivado haga pasar el caso negativo.
+- Cálculo independiente: coincidencia exacta de importe `Decimal("100")`, moneda NIO y misma fecha; estos campos satisfacen la ventana de ±3 días. La transferencia se clasifica como operación interna y no se trata como cobro recibido para advertir al usuario.
+- Mutation check: retirar temporalmente la exclusión de `internal_transfer` agregó el segundo warning; la aserción de igualdad con los avisos del control falló. Guard restaurado inmediatamente, sin diff productivo.
+- Validación posterior: `.venv/bin/python -m pytest -n auto tests/test_duplicate_payment_transfer.py tests/test_bank_internal_transfer_batch_reconcile_1303.py tests/test_bank_reconciliation_internal_transfer_multicurrency.py -q` — 7 passed en 11.88 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; pylint no instalado.
+- Hallazgos: no se hallaron expectativas erróneas; no se modificó producto.
+- Commit del test y registro: pendiente (`Refs: #2083`).
