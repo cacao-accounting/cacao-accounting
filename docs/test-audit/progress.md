@@ -801,7 +801,7 @@
 | `tests/test_import_supplier_validation.py` | 6 | audited |
 | `tests/test_import_template_locale_isolation.py` | 8 | audited |
 | `tests/test_import_template_serial_column.py` | 5 | audited |
-| `tests/test_import_unsupported_record_type.py` | 7 | pending |
+| `tests/test_import_unsupported_record_type.py` | 7 | audited |
 | `tests/test_import_validation_translations.py` | 1 | pending |
 | `tests/test_import_worker_commit_lease.py` | 2 | pending |
 | `tests/test_import_zero_exchange_rate_1382.py` | 4 | pending |
@@ -5360,3 +5360,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios productivos.
 - Conteo: KEEP 4, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 5→5.
 - Commit: `15392c3a` (`test: precisa diagnóstico de serie importada`).
+
+### Revisión individual: `tests/test_import_unsupported_record_type.py`
+
+- Módulo: importaciones; rechazo de tipos sin adaptador en alta, carga y detalle (#1661).
+- Dependencias: app autenticada, fixture `entorno_contable`, módulo Imports y permisos de roles; `ImportBatch`/`Modules` se escriben temporalmente y una fixture autouse restaura estado y permisos. Requests CSV en memoria.
+- Línea base: 7 passed en 13.42 s. Final: 7 passed en 14.32 s (2 `LegacyAPIWarning` de Flask-SQLAlchemy al renderizar detalle/upload).
+- KEEP (5): cuatro estados del módulo (`ausente`, `NULL`, `false`, `true`) distinguen existencia/default/enabled y comprueban restauración; upload de lote con tipo inválido rechaza y conserva status/path.
+- REFACTOR (2): la creación ya verifica ausencia del lote por su tipo UUID, no por el conteo global de filas (que podía cambiar por trabajo ajeno); el detalle requiere además que el tipo solicitado aparezca en la respuesta, no solo HTTP 200.
+- Contratos: un tipo sin adaptador no crea lote; upload no almacena archivo ni altera el estado; un lote legado con tipo inválido puede abrir su página de detalle sin disparar preview/adaptador. La fixture preserva existencia, `enabled`, `default` y permisos.
+- Cálculos: no aplica. Paralelismo: tipos de alta con sufijo UUID; lote temporal eliminado en `finally`; módulo/permisos restaurados en teardown. xdist pasó.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Skip de rutas de import en Desktop permanece condicionado y documentado. Sin modificaciones productivas.
+- Conteo: KEEP 5, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 7→7.
+- Commit: `8c469699` (`test: afirma rechazo de tipos sin adaptador`).
