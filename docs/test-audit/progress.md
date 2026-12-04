@@ -858,7 +858,7 @@
 | `tests/test_kpi_snapshot_ledger_scope.py` | 6 | audited |
 | `tests/test_landed_cost_cancel_approval_2386.py` | 1 | audited |
 | `tests/test_landed_cost_cancel_layer_origin_1211.py` | 3 | audited; REPLACE 3 llamadas al helper privado por 4 escenarios del servicio público; 3→4; final 4 passed; mutación de coincidencia de capa detectada; linters completos OK; commit `c635733b` |
-| `tests/test_landed_cost_draft_edit.py` | 6 | pending |
+| `tests/test_landed_cost_draft_edit.py` | 6 | audited; REMOVE 2 llamadas duplicadas al servicio privado; REFACTOR 2 contratos hacia HTTP y persistencia; KEEP 2; 6→4; final 4 passed, con validación de alta relacionada 16 passed; mutación de total detectada; linters completos OK; commit `ab733fe0` |
 | `tests/test_landed_cost_forward_attribution_2317.py` | 4 | pending |
 | `tests/test_landed_cost_functional_valuation.py` | 1 | pending |
 | `tests/test_landed_cost_import_items_form_1435.py` | 2 | pending |
@@ -6063,6 +6063,17 @@
 - Mutation check: invertir a falso la coincidencia `layer_id` de `consumed_layers` hace fallar el escenario `composition-blocks` al desaparecer la dependencia esperada. `cancellation_service.py` se restauró byte por byte y quedó sin diff.
 - Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. `git diff --check` pasó. Producto y configuración no cambiaron.
 - Commit: `c635733b` (`test: valida origen de consumo en cancelación`, Refs: #1211).
+
+### Revisión individual: `tests/test_landed_cost_draft_edit.py`
+
+- Módulo: S2P/I2F, edición de borradores Landed Cost (#1752).
+- Dependencias: app y SQLite en memoria independiente por fixture, cliente Flask autenticado, persistencia real, líneas factura/Landed Cost y `create_document_relation` público para preparar la relación inicial.
+- Línea base: 6 passed en 12.23 s. Final: 4 passed en 9.67 s; junto con validación de alta de Landed Cost, 16 passed en 22.17 s.
+- Clasificación: REMOVE 2 pruebas directas duplicadas que invocaban `_update_import_landed_cost_from_request` y omitían la ruta/autorización; REFACTOR 2 casos de edición y regeneración de relaciones a través de HTTP; KEEP rechazo de documento aprobado y traducción. Conteo 6→4.
+- Contratos/cálculos: se conserva el mismo ID sin crear otro documento; 2 unidades × NIO100 producen NIO200 de línea; cargo NIO20 deja `grand_total` y valor de inventario en NIO220, con importes de moneda base iguales por tasa 1. La relación anterior queda `reverted` y la activa apunta a la línea recreada; el documento aprobado conserva estado, método y nota.
+- Mutation check: quitar el cargo del total persistido produjo NIO200 en lugar de NIO220 y falló la prueba HTTP. `compras/services.py` se restauró byte a byte, sin diff.
+- Calidad/paralelismo: xdist pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint 10/10 con supresión únicamente de `redefined-outer-name` (fixtures pytest). Sin cambios al producto/configuración.
+- Commit: `ab733fe0` (`test: valida edición de landed cost por HTTP`, Refs: #1752).
 
 ### Entregas de issues durante la auditoría
 
