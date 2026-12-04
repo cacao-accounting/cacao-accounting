@@ -30,7 +30,7 @@ def test_configured_database_engine_persists_a_currency(tmp_path):
             "SECRET_KEY": "database-engine-smoke-test",
         }
     )
-    currency_code = f"QA{token_hex(8).upper()}"
+    currency_code = f"QA{token_hex(4).upper()}"
 
     with app.app_context():
         assert database.engine.dialect.name == expected_dialect
