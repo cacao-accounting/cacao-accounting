@@ -640,7 +640,7 @@
 | `tests/test_decimal_input_coercion.py` | 22 | audited |
 | `tests/test_default_accounts_configured_count.py` | 1 | audited |
 | `tests/test_default_accounts_delete_guard.py` | 14 | audited |
-| `tests/test_default_permissions_idempotent.py` | 1 | pending |
+| `tests/test_default_permissions_idempotent.py` | 1 | audited |
 | `tests/test_delivery_customer_validation.py` | 7 | pending |
 | `tests/test_delivery_note_inventory_authorization.py` | 6 | pending |
 | `tests/test_delivery_note_period_picker_scope.py` | 3 | pending |
@@ -3497,3 +3497,14 @@
 - Mutation testing: sustituir temporalmente `abort(400)` ante `action=delete` por una redirección produjo 302 en lugar del rechazo exigido y falló en Desktop y Cloud (dos casos). Código productivo restaurado inmediatamente, diff vacío.
 - Determinismo/aislamiento: cada parametrización construye una app y SQLite en memoria propias y dispone el engine al terminar; IDs/estado no se comparten entre workers. xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
 - Revisión de #2062: el issue cerrado documenta la decisión aprobada de retirar el borrado de la interfaz y rechazar POST legacy, manteniendo actualización auditada. Sin cambios de test o producto; auditado sin commit.
+
+### Revisión individual: `tests/test_default_permissions_idempotent.py`
+
+- Módulo: autenticación/RBAC; idempotencia de la carga de permisos predeterminados.
+- Dependencias/componentes: fixture base de roles/módulos/compañía, `crea_roles_predeterminados`, `cargar_permisos_predeterminados` y filas persistidas `RolesAccess`.
+- Resultado previo: 1 passed en 8.22 s. Resultado tras mutación y restauración: 1 passed en 8.97 s.
+- KEEP el caso: tras crear los roles y ejecutar la carga inicial, toma el conteo persistido de asignaciones, vuelve a ejecutar la carga y exige que no cambie. La guarda `antes > 0` evita pasar si el escenario no cargó permisos.
+- Reproducción/mutación de #1730: quitar temporalmente la deduplicación por `(rol_id, module_id)` reprodujo 27 filas iniciales frente a 54 al reintentar; falló `despues == antes`. Se restauró `auth/permisos.py` y el diff productivo quedó vacío.
+- Cálculos: no aplica; la cardinalidad de filas es el contrato de idempotencia, no una expectativa financiera. No se infiere corrección de permisos efectivos solo desde el conteo; los contratos de autorización se ejercitan en sus pruebas de flujo.
+- Determinismo/linters: xdist con cuatro workers pasó; usa datos aislados del worker. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
+- Sin cambios de test o producto: auditado sin commit.
