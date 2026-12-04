@@ -838,7 +838,7 @@
 | `tests/test_item_price_duplicate_criteria.py` | 0 | audited; REMOVE 2; 2→0; ruta concurrente relacionada 8 passed; eliminación de desempate interno y helper privado; commit `TBD` |
 | `tests/test_item_price_nonnegative.py` | 16 | audited; KEEP 9, REFACTOR 7; 16→16; final 16 passed; relacionados 48 passed; cuatro mutaciones detectadas; linters OK; commit `TBD` |
 | `tests/test_item_price_quick_edit_concurrency.py` | 8 | audited; KEEP 5, REFACTOR 3; 8→8; final 8 passed; relacionados 24 passed; dos mutaciones de concurrencia detectadas; linters OK; commit `68c9a66b` |
-| `tests/test_item_price_uom_precedence.py` | 2 | pending |
+| `tests/test_item_price_uom_precedence.py` | 2 | audited; KEEP 2; 2→2; final 2 passed; mutaciones UOM/cantidad detectadas; linters OK; commit `c3f1e789` |
 | `tests/test_item_uom_base_frozen_1334.py` | 5 | pending |
 | `tests/test_item_uom_inactive_policy.py` | 3 | pending |
 | `tests/test_journal_account_status.py` | 11 | pending |
@@ -5828,3 +5828,16 @@
 - Limitación: el entorno local usa SQLite; la rama que comprueba el comportamiento de MySQL ante UPDATE sin filas cambiadas no fue ejecutada localmente contra MySQL. La prueba permanece marcada para motores reales cuando CI configure `CHECK_DATABASE`.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron.
 - Commit de prueba: `68c9a66b` (`test: refuerza contratos de edición concurrente`, `Refs: #2329`).
+
+
+### Revisión individual: `tests/test_item_price_uom_precedence.py`
+
+- Módulo: I2F/catálogo de precios; una UOM exacta prevalece sobre precio genérico y, dentro de la UOM aplicable, gana el mayor umbral que la cantidad satisface (#1279).
+- Dependencias: `app`, `entorno_contable` (referencias persistidas ART01/UND) y `resolve_item_price_record`; lista con UUID por caso; sin mocks.
+- Línea base: 2 passed en 8.39 s. Final: 2 passed en 10.72 s con `pytest -n auto`.
+- Clasificación: KEEP 2; REFACTOR 0; no se eliminaron ni consolidaron casos. Se explicó la fixture inyectada en una supresión localizada de Pylint.
+- Contratos y expectativas: caso 1 compara UOM exacta UND a 100 con tarifa genérica a 90 cuyo min_qty=10 está satisfecho por qty=10; la exacta UND debe ganar aunque no tenga umbral. Caso 2 compara min_qty=1 a 100 con min_qty=10 a 80 para qty=10; ambos califican y el umbral superior aplicable devuelve 80. Son escenarios de selección distintos. No hay cálculo monetario, fiscal o contable.
+- Mutation checks: al quitar prioridad de UOM exacta el primero devolvió la genérica (`uom=None`) y falló; al invertir el orden del umbral el segundo devolvió 100 en lugar de 80 y falló. Mutaciones restauradas; resolver productivo quedó idéntico.
+- Determinismo: fecha fija, cantidad y decimales `Decimal`, lista UUID, estado SQLite restaurado entre pruebas; xdist verificado.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron.
+- Commit: `c3f1e789` (`test: conserva prioridades de precio por UOM`, `Refs: #1279`).
