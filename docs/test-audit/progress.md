@@ -815,7 +815,7 @@
 | `tests/test_inventory_batch_creation_race.py` | 1 | audited |
 | `tests/test_inventory_batch_posted_date_1413.py` | 2 | audited |
 | `tests/test_inventory_delivery_permissions.py` | 5 | audited; KEEP 1, REFACTOR 4; 5→5; archivo 5 passed, relacionados 14 passed; mutación temporal del guard detectada; commit `62966505` |
-| `tests/test_inventory_item_category_list.py` | 1 | pending |
+| `tests/test_inventory_item_category_list.py` | 1 | audited; KEEP 1; archivo 1 passed; mutación de presentación detectada; sin cambios de prueba |
 | `tests/test_inventory_master_duplicate_codes.py` | 6 | pending |
 | `tests/test_inventory_pending_deliveries.py` | 2 | pending |
 | `tests/test_inventory_stock_entry_company_scope.py` | 10 | pending |
@@ -5528,3 +5528,15 @@
 - Conteo: KEEP 1, REFACTOR 4, MERGE/REMOVE/REPLACE/ADD 0; 5→5.
 - Commit de prueba: `62966505` (`test: valida permisos de entregas de inventario`, `Refs: #1332, #2052`).
 - Registro en commit documental separado de la prueba: este commit.
+
+### Revisión individual: `tests/test_inventory_item_category_list.py`
+
+- Módulo: Inventario/catálogo; la lista de artículos debe mostrar el nombre de la categoría asignada (#1944).
+- Dependencias: `app`, `entorno_contable`, `authenticated_client`, SQLite base restaurada antes/después de cada caso por `contexto_de_aplicacion_por_prueba`, Item e ItemCategory persistidos con sufijo UUID. La ruta consultada es la vista HTTP de listado y el dato se contrasta en la fila que contiene el código.
+- Línea base: 1 passed en 10.67 s. Final después de restaurar mutación: 1 passed en 8.70 s.
+- Clasificación: KEEP (1); no se requieren cambios. La aserción de estado HTTP se complementa con el valor funcional en la fila, distingue el nombre de categoría del guion vacío y no inspecciona llamadas, esquema ni nombres de funciones privadas.
+- Mutation check: se sustituyó temporalmente el render de la categoría por `-`; el test falló exactamente al buscar el nombre único de la categoría dentro de la fila. Plantilla restaurada; `git diff --exit-code -- cacao_accounting/inventario/templates/inventario/articulo_lista.html` confirmó diff productivo vacío.
+- Cálculos: no aplica. El nombre y código usan UUID para evitar colisiones. La DB aislada de cada worker mantiene compatibilidad con `pytest -n auto`.
+- Validación: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No hay cambios de prueba, helpers o fixtures; no se crea commit de prueba vacío.
+- Conteo: KEEP 1, REFACTOR/MERGE/REMOVE/REPLACE/ADD 0; 1→1.
+- Registro de auditoría: commit documental separado, asociado a esta revisión.
