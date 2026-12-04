@@ -639,7 +639,7 @@
 | `tests/test_debit_note_pagination_endpoint.py` | 1 | audited |
 | `tests/test_decimal_input_coercion.py` | 22 | audited |
 | `tests/test_default_accounts_configured_count.py` | 1 | audited |
-| `tests/test_default_accounts_delete_guard.py` | 14 | pending |
+| `tests/test_default_accounts_delete_guard.py` | 14 | audited |
 | `tests/test_default_permissions_idempotent.py` | 1 | pending |
 | `tests/test_delivery_customer_validation.py` | 7 | pending |
 | `tests/test_delivery_note_inventory_authorization.py` | 6 | pending |
@@ -3486,3 +3486,14 @@
 - Mutation testing: reemplazar temporalmente la cardinalidad de asignaciones por el total de definiciones devolvió 26 y falló exactamente al esperar `1`. Se restauró `admin/routes.py`; diff productivo vacío.
 - Determinismo/linters: códigos de compañías aleatorios por UUID y datos de referencia por worker. xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
 - Sin cambios de test o producto: auditado sin commit.
+
+### Revisión individual: `tests/test_default_accounts_delete_guard.py`
+
+- Módulo: administración/controles internos; configuración contable de cuentas predeterminadas en Desktop y Cloud.
+- Dependencias/componentes: aplicación SQLite en memoria creada por caso, usuario/rol/admin y compañía aislados, endpoint autenticado, modelo `CompanyDefaultAccount` protegido, cuentas contables y `AuditTrail`.
+- Resultado previo: 14 passed en 12.15 s. Resultado tras mutación y restauración: 14 passed en 13.50 s.
+- KEEP los 14 escenarios: rechazo de la acción antigua delete en ambos modos y fila preservada; UI sin acción de borrar y actualización de configuración persistida en ambos; asignar/limpiar una cuenta genera dos entradas de auditoría con antes/después, compañía y actor correctos; cuenta inexistente no altera config ni auditoría; cuenta inactiva, deshabilitada o de grupo no reemplaza la cuenta válida ni cambia anticipos/auditoría, en ambos modos.
+- Cálculos: no aplica. El cambio de cuenta y la casilla de anticipos son cambios de configuración, no importes; no hay expectativa financiera que recalcular.
+- Mutation testing: sustituir temporalmente `abort(400)` ante `action=delete` por una redirección produjo 302 en lugar del rechazo exigido y falló en Desktop y Cloud (dos casos). Código productivo restaurado inmediatamente, diff vacío.
+- Determinismo/aislamiento: cada parametrización construye una app y SQLite en memoria propias y dispone el engine al terminar; IDs/estado no se comparten entre workers. xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
+- Revisión de #2062: el issue cerrado documenta la decisión aprobada de retirar el borrado de la interfaz y rechazar POST legacy, manteniendo actualización auditada. Sin cambios de test o producto; auditado sin commit.
