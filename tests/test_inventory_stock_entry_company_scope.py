@@ -15,7 +15,8 @@ from datetime import date
 from uuid import uuid4
 
 import pytest
-from flask_login import login_user
+
+# pylint: disable=redefined-outer-name
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -34,7 +35,6 @@ from cacao_accounting.database import (
     Warehouse,
     database,
 )
-from cacao_accounting.inventario.services import _inventory_company_choices
 
 LIST_PATH = "/inventory/stock-entry/list"
 NEW_ENTRY_PATH = "/inventory/stock-entry/material-receipt/new"
@@ -152,6 +152,8 @@ def stock_entry_scope_scenario():
             "company_beta": company_beta,
             "alpha_document": alpha_document,
             "beta_document": beta_document,
+            "warehouse_alpha": f"WA-{suffix}",
+            "warehouse_beta": f"WB-{suffix}",
             "reader_id": reader_id,
             "editor_id": editor_id,
             "denied_id": denied_id,
@@ -248,35 +250,34 @@ def test_stock_entry_new_form_uses_inventory_company_choices(stock_entry_scope_s
     debe seguir aceptando su compañía y excluir la ajena.
     """
     app, ids = stock_entry_scope_scenario
+    response = _authenticated_client(app, ids["editor_id"]).get(NEW_ENTRY_PATH)
 
-    with app.test_request_context(NEW_ENTRY_PATH):
-        login_user(database.session.get(User, ids["editor_id"]))
-        choices = _inventory_company_choices()
-
-    assert [code for code, _name in choices] == [ids["company_alpha"]]
-    assert _authenticated_client(app, ids["editor_id"]).get(NEW_ENTRY_PATH).status_code == 200
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert ids["warehouse_alpha"] in body
+    assert ids["warehouse_beta"] not in body
 
 
 def test_stock_entry_new_form_has_no_choices_without_inventory_permission(stock_entry_scope_scenario):
-    """A user without Inventory grants receives no selectable company (#1173)."""
+    """A user without create permission cannot open the new-entry form (#1173)."""
     app, ids = stock_entry_scope_scenario
+    response = _authenticated_client(app, ids["denied_id"]).get(NEW_ENTRY_PATH)
 
-    with app.test_request_context(NEW_ENTRY_PATH):
-        login_user(database.session.get(User, ids["denied_id"]))
-        choices = _inventory_company_choices()
-
-    assert choices == []
+    assert response.status_code == 403
 
 
 def test_stock_entry_new_form_admin_gets_every_enabled_company(stock_entry_scope_scenario):
-    """An administrator keeps the global inventory scope in the form."""
+    """The form's company selector offers every company granted to an admin."""
     app, ids = stock_entry_scope_scenario
+    client = _authenticated_client(app, ids["admin_id"])
 
-    with app.test_request_context(NEW_ENTRY_PATH):
-        login_user(database.session.get(User, ids["admin_id"]))
-        choices = _inventory_company_choices()
+    form = client.get(NEW_ENTRY_PATH)
+    catalog = client.get("/api/search-select?doctype=company")
 
-    assert [code for code, _name in choices] == [ids["company_alpha"], ids["company_beta"]]
+    assert form.status_code == 200
+    assert catalog.status_code == 200
+    values = {option["value"] for option in catalog.get_json()["results"]}
+    assert values == {ids["company_alpha"], ids["company_beta"]}
 
 
 def test_stock_entry_new_form_rejects_foreign_company_parameter(stock_entry_scope_scenario):
