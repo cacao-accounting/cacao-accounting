@@ -665,7 +665,7 @@
 | `tests/test_document_flow_close_persistence.py` | O2C: persistencia de cierre documental | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con alcance/persistencia relacionados 11 passed; dos líneas verifican cierre puntual versus masivo; mutación de commit detectada; black/ruff/flake8/mypy/pydocstyle OK. Commit `9db2bb7a` (`Refs: 1466`). |
 | `tests/test_document_flow_delivery_note_lines.py` | O2C/RBAC: lectura de líneas de entrega | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed, relacionados 47 passed; asserts confirman línea real/cantidad y 403; mutación de autorización detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_journal_entry_rejected_1516.py` | 2 | pending |
-| `tests/test_document_flow_read_access.py` | 39 | pending |
+| `tests/test_document_flow_read_access.py` | O2C/RBAC: lectura de fuentes y autorización de destinos | 39 | 33 | 6 | 0 | 0 | 0 | 0 | 39 | audited | Baseline 39 passed; final relacionado 47 passed; positivos verifican fila exacta, filtro de fuentes evita resultado vacío y proyección prueba campos de precio presentes/ocultos; mutación de ACL de selector detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_related_zero_total.py` | 2 | pending |
 | `tests/test_document_flow_target_base_qty.py` | 1 | pending |
 | `tests/test_document_flow_target_payment_date_1461.py` | 1 | pending |
@@ -3744,6 +3744,18 @@
 - Mutation check: el bypass temporal de `abort(403)` para usuarios no autorizados produjo HTTP 200; el test falló esperando 403. Fuente restaurada y diff productivo limpio.
 - Validación posterior: archivo 3 passed en 9.58 s; con `test_document_flow_read_access.py` y `test_inventory_delivery_permissions.py`, 47 passed en 49.95 s (39 warnings de clave HMAC de pruebas existentes). Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Fixture SQLite por app, sufijo UUID y xdist compatible.
 - Sin defectos productivos. Commit `8aa8190c` (`test: verifica respuestas de líneas de entrega`, `Refs: 1410`).
+
+### Revisión individual: `tests/test_document_flow_read_access.py`
+
+- Módulo: O2C/RBAC; lectura de líneas fuente, selector de documentos, formulario de venta, creación/cierre y aislamiento de compañías, permisos de módulo y subtipo.
+- Dependencias: fixture de app Cloud SQLite con roles reales (Ventas, Inventario y Caja), dos compañías, órdenes, solicitud, líneas y notas de crédito/devolución; monkeypatch solo para aislar filas de selección o para verificar que el control de ruta antecede la consulta.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_flow_read_access.py -q` — 39 passed en 43.43 s (39 avisos de longitud insuficiente de la clave HMAC del fixture).
+- Clasificación: 33 KEEP; REFACTOR 6 ejecuciones en cuatro contratos: `test_document_flow_credit_sources_require_sales_permission` comprueba que cada tipo oculta su propio número documental; `test_document_flow_items_returns_lines_for_authorized_sales_source` ahora exige línea exacta, identidad, UOM, pendiente 5 y monto 50 en vez de aceptar cualquier fila con el mismo código; `test_source_document_picker_filters_sales_for_cash_only_user` inyecta una fila de orden de venta para evitar que un resultado vacío haga pasar el test; los dos parámetros de `test_pending_lines_accepts_alternative_read_module` incluyen tarifa/monto en su respuesta simulada y prueban retención comercial para Ventas frente a redacción para recepción logística.
+- KEEP restante: rechazo de fuentes extranjera/mezclada y de usuario Caja sin permiso; filtros de nota de crédito, formularios y fuentes por módulo alternativo; controles de compañía faltante/diferente; rechazo de subtipo y línea malformada; creación con línea ajena, destino sin autorización, cliente inválido y fuente extranjera; alta válida y relación persistida; controles anti-enumeración para compañía/destino inválido y autorización antes de resolver fuente/ítem/cliente. Los casos parametrizados conservan cada combinación funcional.
+- Recalculo independiente: 5 unidades × 10 = 50 en línea propia; fuente privada de Cafe: 9 × 999 = 8,991; nota de crédito/devolución: 2 × 50 = 100. Estos valores identifican el dato que debe conservarse/ocultarse; el endpoint no recalcula factura. La línea autorizada devuelve pendiente 5 y monto 50. No hay conversiones FX.
+- Mutation check: bypass temporal del filtro de fuentes por módulo hizo fallar `test_source_document_picker_filters_sales_for_cash_only_user` al volver visible `SO-CACAO`; API restaurada y diff productivo limpio. Los asserts de contenido también rechazan resultados vacíos y mock sin campos comerciales.
+- Validación posterior: archivo y relacionados `test_document_flow_delivery_note_lines.py`, `test_inventory_delivery_permissions.py` — 47 passed en 44.51 s (39 avisos HMAC). Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Xdist usa un app/SQLite en memoria por caso.
+- Sin defectos productivos. Commit `17996592` (`test: refuerza contratos de lectura documental`, `Refs: 1515, 2056, 2171`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
