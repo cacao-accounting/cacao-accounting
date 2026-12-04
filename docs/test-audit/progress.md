@@ -656,7 +656,7 @@
 | `tests/test_dimension_type_inactive_creation.py` | 2 | audited |
 | `tests/test_dimension_value_resolution_1340.py` | 6 | audited |
 | `tests/test_dimension_value_uniqueness_1340.py` | 18 | audited | 8 KEEP, 6 REFACTOR, 4 REMOVE; final 13 passed/1 skip. Commit `e6326d68`. |
-| `tests/test_dimension_values_inactive_type_1339.py` | 4 | pending |
+| `tests/test_dimension_values_inactive_type_1339.py` | 4 | audited |
 | `tests/test_disabled_company_access_guard.py` | 2 | pending |
 | `tests/test_docs_home_links.py` | 3 | pending |
 | `tests/test_document_alias_subtype_access.py` | 23 | pending |
@@ -3672,3 +3672,12 @@
 - Mutation testing: quitar el índice único hizo fallar ambos casos (global y local); colapsar `ó` a `o` causó una colisión y falló convivencia de identidades. Ambas mutaciones fueron restauradas, diff productivo vacío.
 - Determinismo/aislamiento: archivos SQLite bajo `tmp_path`, barrera explícita para carrera y timeout; pytest-xdist con cuatro workers pasó. La integración local externa quedó omitida porque el URI local es SQLite; `.github/workflows/databases.yml` ejecuta este caso con MySQL y PostgreSQL habilitados (`CHECK_DATABASE=true`). Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado.
 - Commit: `e6326d68` (`test: verifica identidad dimensional en DB`, `Refs: 1340`). Sin cambios productivos, workflows ni migraciones.
+
+### Revisión individual: `tests/test_dimension_values_inactive_type_1339.py`
+
+- Módulo: R2R/dimensiones; catálogo y alta de valores asociados a tipos activos (#1339).
+- Dependencias/componentes: fixture `app` con SQLite por worker y snapshot por test, usuario admin autenticado, módulo admin y POST/GET reales de `/settings/dimensions`.
+- Resultado previo: 4 passed en 9.21 s. Resultado posterior junto a creación de tipo y resolución: 12 passed en 10.58 s.
+- KEEP los cuatro casos funcionales: selector incluye tipo activo y excluye el inactivo, que permanece visible para reactivación; POST de valor con tipo inactivo o inexistente muestra el error de dominio y no crea filas; POST con tipo activo muestra éxito y persiste el valor activo.
+- Mutation testing temporal retiró el rechazo `is_active=False`; el caso de tipo inactivo falló al no recibir el mensaje de rechazo. Mutación restaurada y diff productivo vacío.
+- Cálculos: no aplica. Determinismo/aislamiento: UUID, DB transaccional y reinicio de estado entre casos; xdist de cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. No hubo modificaciones del archivo ni del producto; no se crea commit de código.
