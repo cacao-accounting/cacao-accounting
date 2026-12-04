@@ -781,7 +781,7 @@
 | `tests/test_import_item_eligibility.py` | 17 | audited |
 | `tests/test_import_journal_error_i18n.py` | 6 | audited |
 | `tests/test_import_journal_invalid_accounts.py` | 3 | audited |
-| `tests/test_import_journal_line_currency_headers.py` | 5 | pending |
+| `tests/test_import_journal_line_currency_headers.py` | 5 | audited |
 | `tests/test_import_journal_line_rates_balance.py` | 5 | pending |
 | `tests/test_import_journal_multibook_publication.py` | 4 | pending |
 | `tests/test_import_journal_unknown_accounts.py` | 6 | pending |
@@ -5101,6 +5101,18 @@
 - La prueba rechazada también confirma que no se generan cabecera, detalles ni movimientos GL en la base aislada. El caso de revalidación modifica el archivo después de validar y confirma que la ejecución no usa datos obsoletos.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin modificación productiva ni mutation testing específico.
 - Conteo: REFACTOR 3; 3→3. Sin altas, eliminaciones o consolidaciones. Commit: `7b5acba9`.
+
+### Revisión individual: `tests/test_import_journal_line_currency_headers.py`
+
+- Módulo: importación de comprobantes; monedas y tasas por línea, cabeceras bilingües y balance por libro (#2269).
+- Línea base: 5 passed en 11.39 s. Final: 4 passed en 13.61 s con `pytest -n auto`.
+- REMOVE (1): la prueba que consultaba `JournalEntryAdapter.localized_columns()` directamente no descargaba ni recorría una plantilla pública, pese a afirmar que la plantilla ofrece dichos encabezados. La carga real con cabeceras canónicas en español y aliases ingleses sigue protegiendo la importabilidad de ambos formatos.
+- REFACTOR (4): los casos positivos ahora ejecutan ambos CSV y verifican las líneas por transacción, cuenta, importe firmado, moneda y tasa; los escenarios inválidos exigen estado 2 y mensaje exacto de desbalance o error de tipo negocio.
+- Cálculo independiente: débito 100 USD × 36 NIO/USD = 3.600 NIO; crédito 3.600 NIO × 1 = 3.600 NIO. El libro queda balanceado. El caso negativo usa crédito 3.500, dejando una diferencia de 100 NIO, y debe rechazarse.
+- Mutation: omitir temporalmente el rechazo `total != 0` permitió validar el documento (estado 3 en vez de 2); el test falló por esa diferencia. Restauré `journal_service.py`; `git diff --exit-code` confirmó restauración y el archivo completo pasó después.
+- La tasa textual no numérica se comprueba por rechazo de negocio; no se protege el texto interno del error de conversión. No hay cambios al código productivo.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan.
+- Conteo: REFACTOR 4, REMOVE 1; 5→4. Sin altas ni consolidaciones. Commit asociado pendiente.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
