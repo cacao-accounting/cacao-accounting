@@ -805,7 +805,7 @@
 | `tests/test_import_validation_translations.py` | 1 | audited |
 | `tests/test_import_worker_commit_lease.py` | 2 | audited |
 | `tests/test_import_zero_exchange_rate_1382.py` | 4 | audited |
-| `tests/test_incoterm_catalog_policy.py` | 3 | pending |
+| `tests/test_incoterm_catalog_policy.py` | 3 | audited |
 | `tests/test_incoterm_form_render.py` | 1 | pending |
 | `tests/test_initial_credentials.py` | 17 | pending |
 | `tests/test_inline_translation_tojson_1859.py` | 1 | pending |
@@ -5412,3 +5412,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
 - Conteo: KEEP 1, REFACTOR 3, MERGE/REMOVE/REPLACE/ADD 0; 4→4.
 - Commit: `dfebd0d1` (`test: precisa rechazo de tasa cero importada`).
+
+### Revisión individual: `tests/test_incoterm_catalog_policy.py`
+
+- Módulo: logística/Incoterms; el catálogo activo es la fuente para opciones y validación de términos.
+- Dependencias: app y SQLite en memoria aislados por archivo; tabla `Incoterm`; funciones públicas `incoterm_options` y `validate_incoterm`.
+- Línea base: 3 passed en 10.16 s. Final: 3 passed en 10.37 s.
+- KEEP (3): catálogo ausente, catálogo solo inactivo, y selección/rechazo dentro de un catálogo mixto. Se conservaron escenarios funcionalmente distintos.
+- REFACTOR (3 assertions): la excepción ya requiere el texto de dominio exacto para EXW/versión 2020, evitando que una excepción distinta satisfaga la prueba. Se documentó en el módulo la regla Pylint sobre argumentos fixture.
+- Contratos: sin catálogo no se ofrece ni acepta un valor estático; solo códigos activos aparecen disponibles; la versión predeterminada 2020 participa en la validación. Sin cálculos contables/financieros.
+- Paralelismo: DB SQLite en memoria por test con teardown y dispose; `pytest -n auto` pasó. Sin cambios productivos.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
+- Conteo: KEEP 0, REFACTOR 3, MERGE/REMOVE/REPLACE/ADD 0; 3→3.
+- Commit: `aebba617` (`test: precisa validación del catálogo Incoterm`).
