@@ -9,9 +9,30 @@ idioma de configuración; ambos deben coincidir con lo que Flask-Babel traduce.
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
+
 from cacao_accounting.database import CacaoConfig, User, database
 from cacao_accounting.setup.repository import set_setup_value
 from cacao_accounting.setup.service import SETUP_LANGUAGE
+
+
+class _DocumentLanguageParser(HTMLParser):
+    """Extract the document language attribute without depending on tag formatting."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.language: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "html":
+            self.language = dict(attrs).get("lang")
+
+
+def _document_language(response):
+    """Return the parsed language of the rendered document root."""
+    parser = _DocumentLanguageParser()
+    parser.feed(response.get_data(as_text=True))
+    return parser.language
 
 
 def test_perfil_usa_el_idioma_del_usuario(app, authenticated_client, reference_users):
@@ -31,7 +52,7 @@ def test_perfil_usa_el_idioma_del_usuario(app, authenticated_client, reference_u
             database.session.commit()
 
     assert response.status_code == 200
-    assert '<html lang="en">' in response.get_data(as_text=True)
+    assert _document_language(response) == "en"
 
 
 def test_paginas_publicas_usan_el_idioma_de_configuracion(app):
@@ -47,7 +68,7 @@ def test_paginas_publicas_usan_el_idioma_de_configuracion(app):
         for ruta in ("/login", "/auth/forgot-password"):
             response = client.get(ruta)
             assert response.status_code == 200, ruta
-            assert '<html lang="en">' in response.get_data(as_text=True), ruta
+            assert _document_language(response) == "en", ruta
     finally:
         with app.app_context():
             database.session.execute(database.delete(CacaoConfig).where(CacaoConfig.key == SETUP_LANGUAGE))
