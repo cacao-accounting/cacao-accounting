@@ -855,7 +855,7 @@
 | `tests/test_journal_reversal_inactive_account.py` | 3 | pending |
 | `tests/test_journal_reversal_period_guidance.py` | 1 | audited |
 | `tests/test_kardex_opening_balance.py` | 4 | audited |
-| `tests/test_kpi_snapshot_ledger_scope.py` | 6 | pending |
+| `tests/test_kpi_snapshot_ledger_scope.py` | 6 | audited |
 | `tests/test_landed_cost_cancel_approval_2386.py` | 1 | pending |
 | `tests/test_landed_cost_cancel_layer_origin_1211.py` | 3 | pending |
 | `tests/test_landed_cost_draft_edit.py` | 6 | pending |
@@ -6030,6 +6030,17 @@
 - Mutation check: reemplazar la consulta de apertura por `{}` hizo fallar los tres escenarios con historia previa (cantidad calculada 5 frente a 15); el escenario sin historia permaneció válido. `reportes/services.py` restaurado byte a byte, sin diff productivo.
 - Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint reporta patrones previos del archivo (helper con más argumentos y nombres de fixtures pytest); no se cambió el producto. Sin alteración de fixture/alcance para optimizar tiempo.
 - Commit: `f7171010` (`test: afirma valor de apertura del Kardex`, Refs: #1586, #1115).
+
+### Revisión individual: `tests/test_kpi_snapshot_ledger_scope.py`
+
+- Módulo: R2R/multilibro y tesorería; pertenencia compañía-libro y lecturas operativas desde un único libro primario (#1130).
+- Dependencias: fixture SQLite aislada en modo Cloud, dos compañías con libros NIO/USD, GLEntry real, servicio público de KPI y saldo de caja chica. Sin mocks; referencias únicas por UUID.
+- Línea base: 6 passed en 10.89 s. Final: archivo + analítica de reversiones + aprobación de reposición de caja chica, 32 passed en 38.67 s.
+- Clasificación: REFACTOR 2; los registros antes tenían IDs de comprobante distintos, así que no representaban versiones por libro de una misma operación. Ahora cada par comparte voucher y conserva libro/moneda distintos. Conteo 6→6.
+- Contrato/cálculos independientes: compañía alpha usa libro primario NIO con crédito 100 y secundario USD con crédito 50; KPI de ingresos en NIO debe ser 100, no 150. Para caja chica, el mismo comprobante aporta débito primario 100 NIO y secundario 50 USD; saldo operativo NIO debe ser 100. Se verifican además rechazo de libro extranjero por ID/código, libro desconocido, libro propio por ambas claves y ausencia de libro activo.
+- Mutation check: retirar el filtro de libro en `_gl_totals` hizo que el KPI sumara 150 (en lugar de 100); falló la regresión multilibro. `reportes/analytics.py` se restauró byte a byte, sin diff de producto.
+- Calidad/paralelismo: archivo y lote relacionado pasan con `pytest -n auto`; Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint 10/10 con la supresión limitada a `redefined-outer-name`, aviso conocido por inyección de fixtures pytest.
+- Commit: `511b23b8` (`test: valida aislamiento de libros en KPI`, Refs: #1130).
 
 ### Entregas de issues durante la auditoría
 
