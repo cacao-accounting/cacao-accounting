@@ -824,7 +824,7 @@
 | `tests/test_inventory_transfers_report_scope.py` | 2 | audited; KEEP 1, REMOVE 1 redundante; 2→1; final 1 passed, grupo relacionado 4 passed; mutation de alcance detectada; commit `be30580a` |
 | `tests/test_inventory_turnover_idle_stock_1129.py` | 3 | audited; KEEP 2, REFACTOR 1; 3→3; archivo 3 passed, histórico relacionado 4 passed; mutación de ratio detectada; commit `02a72bad` |
 | `tests/test_inventory_uom_factor_validation.py` | 19 | audited; KEEP 19; 19→19; final 19 passed; doble mutación de guardas detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint OK; commit `6a8fec52` |
-| `tests/test_inventory_uom_read_permissions.py` | 3 | pending |
+| `tests/test_inventory_uom_read_permissions.py` | 3 | audited; KEEP 1, REFACTOR 2 denegaciones; 3→3; archivo 3 passed; ambas rutas detectan guard mutation; linters OK; commit `84e11a7a` |
 | `tests/test_inventory_valuation_invalid_company.py` | 3 | pending |
 | `tests/test_item_category_search_value.py` | 1 | pending |
 | `tests/test_item_default_uom_request_lines_1847.py` | 3 | pending |
@@ -5649,3 +5649,18 @@
 - Validación final: 19 passed; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; diff productivo limpio. Se corrigió una advertencia real de Pylint sobre el fixture inyectado usando supresión local del archivo.
 - Hallazgos: no se identificaron defectos de producto. No se eliminaron ni agregaron pruebas.
 - Commit de prueba: `6a8fec52` (`test: aclara fixture pytest para Pylint`, `Refs: #1072, #1174, #1034`).
+
+
+### Revisión individual: `tests/test_inventory_uom_read_permissions.py`
+
+- Módulo: I2F/RBAC; acceso al catálogo global de unidades de medida en Cloud (#1926, issue cerrado `fixed`). El criterio aprobado exige `inventory.consultar`; no se limita por compañía porque UOM es global.
+- Dependencias: fixture `uom_permission_scenario` crea app y SQLite por caso, módulo inventory activo, UOM única, dos usuarios/roles/grants; cliente HTTP Flask con sesión autenticada. No hay mocks. La sesión evita probar autenticación del login, pero el control de permiso corre por las rutas reales.
+- Línea base: 3 passed en 9.40 s; final 3 passed en 11.44 s con `pytest -n auto`.
+- Clasificación individual: REFACTOR los dos parámetros list/detail del usuario sin `view`; además de exigir HTTP 403, ahora comprueban que ni el código ni el nombre de la UOM aparezcan en el cuerpo. KEEP el usuario autorizado, que comprueba HTTP 200 y presencia del dato en ambas superficies. Conteo 3→3.
+- Assertions: las dos denegaciones cubren rutas independientes; el control positivo distingue acceso autorizado de endpoints inexistentes y demuestra que la vista sí entrega el catálogo. No hay cálculos contables ni monetarios.
+- Mutation check: se retiró temporalmente `verifica_permiso("inventory", "consultar")` de listado y detalle; ambos parámetros respondieron 200 en vez de 403 y fallaron. Guardas restauradas byte a byte; `git diff --exit-code -- cacao_accounting/inventario/routes.py` pasó.
+- Determinismo: identificadores con UUID y base de datos SQLite exclusiva por fixture, destruida al terminar; xdist probado sin colisiones ni orden compartido.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; `git diff --check` limpio. Se agregó supresión Pylint específica para la fixture inyectada.
+- Hallazgos: sin defectos de producto ni contratos ambiguos; sin cambios productivos.
+- Conteo: KEEP 1, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 3→3.
+- Commit de prueba: `84e11a7a` (`test: protege lectura del catálogo UOM`, `Refs: #1926`).
