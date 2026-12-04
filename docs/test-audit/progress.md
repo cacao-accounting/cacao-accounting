@@ -797,7 +797,7 @@
 | `tests/test_import_serial_validation.py` | 9 | audited |
 | `tests/test_import_smart_select_invalidation.py` | 3 | audited |
 | `tests/test_import_source_line_relations.py` | 16 | audited |
-| `tests/test_import_supplier_validation.py` | 6 | pending |
+| `tests/test_import_supplier_validation.py` | 6 | audited |
 | `tests/test_import_template_locale_isolation.py` | 8 | pending |
 | `tests/test_import_template_serial_column.py` | 5 | pending |
 | `tests/test_import_unsupported_record_type.py` | 7 | pending |
@@ -5319,3 +5319,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
 - Conteo: KEEP 1, REFACTOR 15, MERGE/REMOVE/REPLACE/ADD 0; 16→16.
 - Commit: `6723bb9f` (`test: endurece relaciones de línea origen`).
+
+### Revisión individual: `tests/test_import_supplier_validation.py`
+
+- Módulo: importación de órdenes de compra; elegibilidad del proveedor por estado, rol y vínculo activo con compañía (#1057).
+- Dependencias: `entorno_contable` siembra compañía, moneda, fecha abierta y artículo; `_create_party` crea proveedor/cliente y vínculo por caso con sufijo UUID.
+- Línea base: 6 passed en 8.21 s. Final: 6 passed en 10.86 s; junto con `tests/test_purchase_order_approval_supplier.py` y `tests/test_purchase_rfq_supplier_role.py`: 35 passed en 18.50 s.
+- REFACTOR (6): se eliminaron assertions triviales `entorno_contable is not None` manteniendo la fixture como setup; casos inválidos exigen el diagnóstico completo y la excepción de construcción exacta; el caso válido requiere cero errores. Se usa una constante para el mensaje funcional compartido.
+- KEEP: los tres motivos de inelegibilidad siguen separados por parametrización (`wrong-role`, tercero inactivo, vínculo de compañía inactivo); además se conserva proveedor válido, ID desconocido y tercero ausente. Cada rechazo se evalúa tanto en prevalidación como al construir el documento.
+- Contratos/cálculos: el tercero usado por una orden debe existir, estar activo, tener rol supplier y vínculo activo con la compañía; la creación debe fallar de forma cerrada aunque se omita prevalidación. No hay cálculo contable/monetario objeto de estas pruebas.
+- Paralelismo: entidades con códigos aleatorios por caso; fixture de entorno por worker; xdist pasó.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios productivos.
+- Conteo: KEEP 0, REFACTOR 6, MERGE/REMOVE/REPLACE/ADD 0; 6→6.
+- Commit: `7166ec72` (`test: precisa elegibilidad de proveedor importado`).
