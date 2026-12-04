@@ -86,7 +86,9 @@ def test_partial_import_recovery_resumes_without_duplicate_documents(app, tmp_pa
         database.session.refresh(batch)
         assert batch.import_status == 3
         assert batch.success_rows == batch.processed_rows == first_checkpoint.row_count == 1
-        timeout_error = ImportBatchError.query.filter_by(batch_id=batch_id, error_type="SYSTEM_TIMEOUT").one()
+        timeout_error = database.session.execute(
+            database.select(ImportBatchError).filter_by(batch_id=batch_id, error_type="SYSTEM_TIMEOUT")
+        ).scalar_one()
         assert timeout_error.is_current is False
 
         monkeypatch.undo()
@@ -94,11 +96,15 @@ def test_partial_import_recovery_resumes_without_duplicate_documents(app, tmp_pa
         database.session.refresh(batch)
         assert batch.import_status == 5
         assert batch.success_rows == batch.processed_rows == 2
-        assert (
+        checkpoints = (
             database.session.execute(database.select(ImportBatchDocumentCheckpoint).filter_by(batch_id=batch_id))
             .scalars()
             .all()
         )
+        assert len(checkpoints) == 2
+        assert {checkpoint.row_count for checkpoint in checkpoints} == {1}
+        assert len({checkpoint.document_ref for checkpoint in checkpoints}) == 2
+        assert {checkpoint.source_fingerprint for checkpoint in checkpoints} == {first_checkpoint.source_fingerprint}
         assert len(database.session.execute(database.select(Party).filter_by(name=committed_name)).scalars().all()) == 1
         assert database.session.execute(database.select(Party).filter_by(name=f"Cliente {suffix} segundo")).scalar_one()
 
@@ -115,9 +121,18 @@ def test_partial_import_rejects_changed_source_without_replacing_evidence(app, t
         with pytest.raises(SystemExit):
             service.execute(batch.id)
         database.session.rollback()
+        original_checkpoint = database.session.execute(
+            database.select(ImportBatchDocumentCheckpoint).filter_by(batch_id=batch.id)
+        ).scalar_one()
+        original_evidence = (
+            original_checkpoint.document_ref,
+            original_checkpoint.source_fingerprint,
+            original_checkpoint.row_count,
+        )
+        original_source = (batch.source_filename, batch.source_format, batch.source_path)
 
         with path.open("a", encoding="utf-8", newline="") as source:
-            csv.writer(source).writerow([f"{suffix}-third", f"Cliente {suffix} tercero"])
+            csv.writer(source).writerow([f"Cliente {suffix} tercero"])
         crashed = database.session.get(ImportBatch, batch.id)
         crashed.started_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=5)
         database.session.commit()
@@ -126,7 +141,14 @@ def test_partial_import_rejects_changed_source_without_replacing_evidence(app, t
         assert service.validate(batch.id)
         database.session.refresh(batch)
         assert batch.import_status == 7
-        assert ImportBatchDocumentCheckpoint.query.filter_by(batch_id=batch.id).count() == 1
+        checkpoint = database.session.execute(
+            database.select(ImportBatchDocumentCheckpoint).filter_by(batch_id=batch.id)
+        ).scalar_one()
+        assert (checkpoint.document_ref, checkpoint.source_fingerprint, checkpoint.row_count) == original_evidence
+        changed_source_error = database.session.execute(
+            database.select(ImportBatchError).filter_by(batch_id=batch.id, error_type="SYSTEM_ERROR", is_current=True)
+        ).scalar_one()
+        assert "archivo o los documentos cambiaron" in changed_source_error.message.lower()
         assert (
             service.replace_source(
                 batch.id,
@@ -136,4 +158,10 @@ def test_partial_import_rejects_changed_source_without_replacing_evidence(app, t
             )
             is False
         )
+        database.session.refresh(batch)
+        assert (batch.source_filename, batch.source_format, batch.source_path) == original_source
         assert database.session.execute(database.select(Party).filter_by(name=f"Cliente {suffix} primero")).scalar_one()
+        assert (
+            database.session.execute(database.select(Party).filter_by(name=f"Cliente {suffix} tercero")).scalar_one_or_none()
+            is None
+        )
