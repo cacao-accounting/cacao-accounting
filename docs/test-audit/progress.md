@@ -842,7 +842,7 @@
 | `tests/test_item_uom_base_frozen_1334.py` | 4 | audited; KEEP 0, REFACTOR 4, REMOVE 1 redundante; 5→4; final 4 passed; relacionado #1847: 7 passed; dos mutaciones detectadas; linters OK; commit `05b2e7c9` |
 | `tests/test_item_uom_inactive_policy.py` | 3 | audited; KEEP 1, REFACTOR 2; 3→3; final 3 passed; relacionados 30 passed; mutaciones de política detectadas; linters OK; commit `20dad1e8` |
 | `tests/test_journal_account_status.py` | 11 | audited; KEEP 9, REFACTOR 2; 11→11; final 11 passed; relacionados 18 passed; mutaciones de guardas de alta/posteo detectadas; linters OK; commit `b02314f3` |
-| `tests/test_journal_advance_import_functional.py` | 6 | pending |
+| `tests/test_journal_advance_import_functional.py` | 6 | audited; REPLACE 3, REMOVE 3 duplicadas; 6→3; final 3 passed; archivo + normalización relacionada 20 passed; mutación de booleano detectada; linters OK; commit `0a845269` |
 | `tests/test_journal_approval_missing_matrix.py` | 2 | pending |
 | `tests/test_journal_boolean_advance_import.py` | 17 | pending |
 | `tests/test_journal_edit_currency_snapshot.py` | 7 | pending |
@@ -5882,3 +5882,16 @@
 - Mutation checks: quitar `inactive` de la guarda de `_validate_journal_line` hizo fallar las dos variantes de alta inactiva; quitarla de `_require_company_account` hizo fallar el posteo tras desactivar la cuenta. Ambas mutaciones se restauraron; `git diff --exit-code -- cacao_accounting` pasó.
 - Calidad/paralelismo: archivo y relacionados ejecutados con xdist; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. No se modificó código productivo ni configuración.
 - Commit de prueba: `b02314f3` (`test: refuerza estados de cuentas del diario`, `Refs: #1672`).
+
+
+### Revisión individual: `tests/test_journal_advance_import_functional.py`
+
+- Módulo: importaciones/R2R, conservación del indicador `is_advance` de líneas de diario (#1197).
+- Dependencias: `entorno_contable_aislado`, CSV escrito en `tmp_path`, lote `ImportBatch` y `ImportService.validate/execute`; referencia UUID por caso; sin mocks. Se sustituyó la app/modelado manual de entidades y roles por la fixture común de escenario contable aislado.
+- Línea base: 6 passed en 11.55 s. Resultado tras reemplazo: 3 passed en 10.63 s; junto con `test_journal_boolean_advance_import.py`, 20 passed en 15.28 s con xdist.
+- Clasificación: REPLACE 3 casos parciales de CSV que invocaban `DictReader`, método privado de encabezados y persistencia directa por dos escenarios válidos y uno inválido ejecutados por el ciclo real de lote; REMOVE 3 casos adapter-only redundantes. Conteo 6→3.
+- Contratos: CSV con `false` o `true` valida (estado 3), ejecuta (estado 5) y persiste el booleano en las dos líneas; valor ambiguo deja lote en estado 2, registra un único error de negocio, no puede ejecutarse y no deja comprobante, detalle ni GL.
+- Recalculo independiente: el asiento usa débito 100 NIO y crédito 100 NIO (100−100=0); el detalle persiste +100 y −100, sin conversión ni impuesto. `is_advance` es metadato y no cambia esos importes.
+- Mutation check: cambiar temporalmente la coerción a `bool(raw_value)` hizo fallar el caso `false` al persistir `True` y permitió que `quizá` se validara, por lo que falló el rechazo; el control `true` permaneció pasando. `journal_service.py` se restauró byte a byte y no hay diff productivo.
+- Paralelismo/calidad: cada caso crea su propia app/base aislada y usa un archivo temporal/referencia única. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. No se modificó código productivo ni configuración.
+- Commit de prueba: `0a845269` (`test: valida anticipos por importación CSV`, `Refs: #1197`).
