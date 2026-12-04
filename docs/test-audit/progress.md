@@ -735,7 +735,7 @@
 | `tests/test_fiscal_persistence_single_engine_2432.py` | Fiscal: snapshot único para cálculo, replay, copia y rechazo atómico | 7 | 4 | 2 | 0 | 1 | 0 | 0 | 6 | audited | Baseline 7 passed/11.60 s; final 6 passed/13.28 s; relacionado con categorías/merge 45 passed/14.73 s. Eliminado un test que inspeccionaba texto fuente y prohibía helpers privados; los contratos de resultado permanecen en persistencia/cálculo reales. Test de rechazo ahora confirma mismo ID/valores de resumen y líneas antes y después del rollback. Aritmética: fixed12; settlement10%×100=10/0; snapshot histórico10%×100=10; IVA10+retención20%×(100+10)=22, total88. Mutation de borrar snapshot antes de validar falló. Linters pasan salvo R0913 preexistente de `_rule`, 9.93/10. Commit `023042df`. |
 | `tests/test_fiscal_preview_company_scope.py` | RBAC: alcance de compañía en preview fiscal | 7 | 6 | 1 | 0 | 0 | 0 | 0 | 7 | audited | Línea base 7 passed; final 7 passed. El payload ahora usa `qty`/`rate` y el acceso autorizado comprueba subtotal/total100; mutación de guardia detectada por los cuatro casos extranjeros. Black, mypy, Ruff, Flake8 y pydocstyle OK; Pylint 9.38/10 por advertencias pytest fixture naming ya presentes. Commit pendiente. |
 | `tests/test_fiscal_preview_document_type_1437.py` | Fiscal: perfiles y payload de nota de crédito | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 8 | audited | 8 passed baseline en 11.50 s; sin cambios. Tres formularios exponen tipo documental real; tres perfiles confirman evento fiscal; preview5% sobre100=105 y descuento10% total90. Black, mypy, Ruff, Flake8 y pydocstyle OK; Pylint9.72 con dos fixture naming warnings. |
-| `tests/test_fiscal_preview_error_contract.py` | 1 | pending |
+| `tests/test_fiscal_preview_error_contract.py` | API: errores funcionales de preview fiscal | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed en 8.61 s; sin cambios. Aísla salida del motor para comprobar HTTP422 y preservación exacta del error. Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle OK. |
 | `tests/test_fiscal_settlement_flag_1275.py` | 4 | pending |
 | `tests/test_fiscal_single_engine_1686.py` | 8 | pending |
 | `tests/test_fiscal_year_closing_classification_case.py` | 1 | pending |
@@ -4536,3 +4536,13 @@
 - KEEP (8): tres renders de formulario establecen tipo real de nota en la configuración enviada al preview; tres perfiles públicos resuelven dirección/evento y soportan impuestos; preview de nota de crédito no hereda tasa de factura; deducción reduce el total.
 - Recalculo independiente: crédito de venta: bienes100 NIO, tasa de evento de nota5%, impuesto5, total105; deducción de factura de venta10% sobre bienes100 genera línea−10 y total90. La regla de factura15% no debe aplicarse al evento de nota. Los importes coinciden exactamente con Decimal.
 - Calidad: Black, mypy, Ruff, Flake8 y pydocstyle pasan. Pylint9.72/10 con dos advertencias `W0621` por nombres pytest fixture convencionales. No se necesitó refactor ni commit de código de prueba; solo se actualizó el registro de auditoría.
+
+
+### Revisión individual: `tests/test_fiscal_preview_error_contract.py`
+
+- Módulo: contrato HTTP del endpoint de preview cuando el motor fiscal devuelve errores de dominio (#1943).
+- Dependencias: fixture autenticada estándar; el servicio se sustituye en el límite API para aislar el mapeo del resultado del motor a respuesta HTTP.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_fiscal_preview_error_contract.py -q` — 1 passed en8.61 s. Sin cambios.
+- KEEP (1): simula un cálculo parcial con error y afirma que el endpoint responde422, no reporta éxito, y conserva en JSON el error y resumen para que el cliente pueda mostrar el diagnóstico.
+- No calcula importes del producto; los importes de la respuesta simulada son datos de contexto, no expectativas matemáticas. No aplica cálculo independiente.
+- Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Sin modificación productiva ni refactor de prueba.
