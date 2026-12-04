@@ -657,7 +657,7 @@
 | `tests/test_dimension_value_resolution_1340.py` | 6 | audited |
 | `tests/test_dimension_value_uniqueness_1340.py` | 18 | audited | 8 KEEP, 6 REFACTOR, 4 REMOVE; final 13 passed/1 skip. Commit `e6326d68`. |
 | `tests/test_dimension_values_inactive_type_1339.py` | 4 | audited |
-| `tests/test_disabled_company_access_guard.py` | 2 | pending |
+| `tests/test_disabled_company_access_guard.py` | 2 | audited |
 | `tests/test_docs_home_links.py` | 3 | pending |
 | `tests/test_document_alias_subtype_access.py` | 23 | pending |
 | `tests/test_document_flow_alternative_uom.py` | 4 | pending |
@@ -3681,3 +3681,13 @@
 - KEEP los cuatro casos funcionales: selector incluye tipo activo y excluye el inactivo, que permanece visible para reactivación; POST de valor con tipo inactivo o inexistente muestra el error de dominio y no crea filas; POST con tipo activo muestra éxito y persiste el valor activo.
 - Mutation testing temporal retiró el rechazo `is_active=False`; el caso de tipo inactivo falló al no recibir el mensaje de rechazo. Mutación restaurada y diff productivo vacío.
 - Cálculos: no aplica. Determinismo/aislamiento: UUID, DB transaccional y reinicio de estado entre casos; xdist de cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. No hubo modificaciones del archivo ni del producto; no se crea commit de código.
+
+### Revisión individual: `tests/test_disabled_company_access_guard.py`
+
+- Módulo: Seguridad/compañías en Desktop; bypass administrativo limitado a entidades habilitadas (#1338).
+- Dependencias/componentes: app Flask Desktop SQLite aislada, un usuario admin, módulo cash, una Entity habilitada y otra deshabilitada; `login_user` real y guarda `exige_acceso_compania`.
+- Resultado previo: 2 passed en 9.80 s. Resultado posterior con `test_query_tools_company_enabled.py`: 6 passed en 11.44 s.
+- KEEP ambos contratos: administrador Desktop puede consultar compañía habilitada y recibe `Forbidden` para la deshabilitada. Complementa, sin duplicar, la validación de compañía habilitada/deshabilitada para service principals en query tools.
+- Mutation testing temporal que omitió la comprobación de acceso a compañía dejó pasar la entidad deshabilitada y falló la expectativa `Forbidden`; producto restaurado con diff limpio. Cálculos: no aplica.
+- Alcance: prueba directamente la guarda común; no certifica una ruta concreta ni se presenta como test HTTP de un flujo. Determinismo: base SQLite en memoria y un escenario fijo. Xdist con cuatro workers pasó; Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no instalado.
+- Sin cambios de código ni commit de pruebas; evidencia registrada en el commit de progreso.
