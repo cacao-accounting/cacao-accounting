@@ -666,7 +666,7 @@
 | `tests/test_document_flow_delivery_note_lines.py` | O2C/RBAC: lectura de líneas de entrega | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed, relacionados 47 passed; asserts confirman línea real/cantidad y 403; mutación de autorización detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_journal_entry_rejected_1516.py` | O2C/R2R: exclusión del destino contable genérico | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed; mutación de guardia detecta cabecera parcial; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios; verificación vinculada a #1516. |
 | `tests/test_document_flow_read_access.py` | O2C/RBAC: lectura de fuentes y autorización de destinos | 39 | 33 | 6 | 0 | 0 | 0 | 0 | 39 | audited | Baseline 39 passed; final relacionado 47 passed; positivos verifican fila exacta, filtro de fuentes evita resultado vacío y proyección prueba campos de precio presentes/ocultos; mutación de ACL de selector detectada; black/ruff/flake8/mypy/pydocstyle OK. |
-| `tests/test_document_flow_related_zero_total.py` | 2 | pending |
+| `tests/test_document_flow_related_zero_total.py` | UI/R2R: representación de total cero frente a ausente | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; mutación Decimal(0)→valor falsy oculto detectada; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios necesarios. |
 | `tests/test_document_flow_target_base_qty.py` | 1 | pending |
 | `tests/test_document_flow_target_payment_date_1461.py` | 1 | pending |
 | `tests/test_document_lang_locale.py` | 2 | pending |
@@ -3767,6 +3767,17 @@
 - Mutation check: al retirar temporalmente la guardia `target_type == journal_entry`, ambas pruebas fallaron. El servicio llegó a insertar una cabecera contable huérfana (conteo pasó de `(0,0,0)` a `(1,0,0)`); mutación restaurada y fuente productiva limpia.
 - Validación final: 2 passed en 8.01 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Sin dependencias de orden ni estado compartido.
 - Sin cambios productivos ni de pruebas; sin commit vacío. Evidencia de auditoría en el commit documental siguiente. Refs: #1516.
+
+### Revisión individual: `tests/test_document_flow_related_zero_total.py`
+
+- Módulo: UI/R2R; la lista de documentos relacionados debe mostrar un total monetario `Decimal(0)` y dejar vacío solo un campo `None`.
+- Dependencias: app de pytest, Jinja renderiza el template real `document_flow_related_list.html` con un documento representativo y la configuración de columna Total. No se sustituye la expresión bajo prueba.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_flow_related_zero_total.py -q` — 2 passed en 7.50 s.
+- Clasificación KEEP los dos casos: cero visible como valor y `None` visible como celda vacía. Son resultados semánticamente distintos y no redundantes. Aunque verifican una celda HTML, esa celda es la salida visible de la columna Total; no se inspecciona estructura de fuente o función privada.
+- Cálculo independiente: no hay fórmula; el valor esperado es exactamente Decimal cero frente a ausencia explícita (`None`).
+- Mutation check: reemplazar temporalmente el guard `is not none` por un test de truthiness ocultó Decimal(0) y el caso de cero falló. Template restaurado y diff limpio.
+- Validación final: 2 passed en 7.90 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Dos escenarios aislados; xdist pasó.
+- Sin cambios productivos ni de pruebas; sin commit vacío. Registrar evidencia en commit documental. Refs: #1555.
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
