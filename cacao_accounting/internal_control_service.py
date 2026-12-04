@@ -35,6 +35,9 @@ _PETTY_CASH_REPLENISHMENT_ASSOCIATION: ContextVar[frozenset[int]] = ContextVar(
 _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_bank_reconciliation_transition", default=frozenset()
 )
+_SALES_DELIVERY_LINK_TRANSITION: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
+    "icfr_sales_delivery_link_transition", default=frozenset()
+)
 _CONFIG_VALUE_TRANSITION: ContextVar[frozenset[str]] = ContextVar("icfr_config_value_transition", default=frozenset())
 _AUDIT_TRAIL_INSERT_ACTIVE: ContextVar[bool] = ContextVar("icfr_audit_trail_insert_active", default=False)
 _SUPPRESSED_CREATED_EVENTS: ContextVar[frozenset[int]] = ContextVar("icfr_suppressed_created_events", default=frozenset())
@@ -173,8 +176,14 @@ MUTABLE_STATE = frozenset(
         "supplier_invoice_key",
         "capitalized_by_id",
         "capitalization_origin_id",
+        "stock_reservation_status",
+        "reservation_released",
     }
 )
+DERIVED_FLOW_CACHE_FIELDS = {
+    "purchase_order_item": frozenset({"received_qty", "billed_qty"}),
+    "sales_order_item": frozenset({"delivered_qty", "billed_qty"}),
+}
 
 
 @contextmanager
@@ -272,6 +281,52 @@ def bank_reconciliation_transition(*rows: Any) -> Iterator[None]:
         yield
     finally:
         _BANK_RECONCILIATION_TRANSITION.reset(token)
+
+
+@contextmanager
+def sales_delivery_link_transition(invoice: Any, delivery_note_id: str) -> Iterator[None]:
+    """Authorize the generated delivery link after its active flow relation exists."""
+    if not delivery_note_id or not isinstance(invoice, DocBase):
+        raise ValueError("A posted sales invoice and delivery note are required")
+    link = (str(invoice.id), str(delivery_note_id))
+    token = _SALES_DELIVERY_LINK_TRANSITION.set(_SALES_DELIVERY_LINK_TRANSITION.get().union({link}))
+    try:
+        yield
+    finally:
+        _SALES_DELIVERY_LINK_TRANSITION.reset(token)
+
+
+def _is_authorized_sales_delivery_link(target: Any, changed: set[str]) -> bool:
+    """Allow only the generated invoice pointer backed by active flow evidence."""
+    if changed != {"delivery_note_id"} or not getattr(target, "delivery_note_id", None) or not _posted(target):
+        return False
+    if (str(target.id), str(target.delivery_note_id)) not in _SALES_DELIVERY_LINK_TRANSITION.get():
+        return False
+    from cacao_accounting.database import DocumentRelation, SalesInvoice
+
+    if not isinstance(target, SalesInvoice):
+        return False
+
+    return (
+        database.session.execute(
+            select(DocumentRelation.id)
+            .where(
+                DocumentRelation.source_type == "delivery_note",
+                DocumentRelation.source_id == str(target.delivery_note_id),
+                DocumentRelation.target_type == "sales_invoice",
+                DocumentRelation.target_id == str(target.id),
+                DocumentRelation.status == "active",
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        is not None
+    )
+
+
+def _is_derived_flow_cache_change(target: Any, changed: set[str]) -> bool:
+    """Identify cache-only updates on operational source lines."""
+    fields = DERIVED_FLOW_CACHE_FIELDS.get(target.__table__.name)
+    return bool(fields and changed and changed.issubset(fields))
 
 
 @contextmanager
@@ -588,7 +643,11 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
         _guard_approval_request(target, table, changed, target in session.deleted)
         _guard_authorized_transition(target, table, changed)
         _guard_lifecycle(target)
-        if _posted(target) and (target in session.deleted or changed.difference(MUTABLE_STATE)):
+        if (
+            _posted(target)
+            and (target in session.deleted or changed.difference(MUTABLE_STATE))
+            and not (target not in session.deleted and _is_authorized_sales_delivery_link(target, changed))
+        ):
             raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
         _guard_line(session, target, changed)
 
@@ -600,7 +659,11 @@ def _guard_desktop_financial_flush(session: Session) -> None:
         changed = {attr.key for attr in inspect(target).attrs if attr.history.has_changes()}
         deleted = target in session.deleted
         _guard_lifecycle(target)
-        if _posted(target) and (deleted or changed.difference(MUTABLE_STATE)):
+        if (
+            _posted(target)
+            and (deleted or changed.difference(MUTABLE_STATE))
+            and not (not deleted and _is_authorized_sales_delivery_link(target, changed))
+        ):
             raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
         _guard_line(session, target, changed)
 
@@ -831,6 +894,8 @@ def _guard_line(session: Session, target: Any, changed: set[str]) -> None:
             raise ValueError(_("Los vínculos de conciliación bancaria requieren el servicio autorizado."))
         if target in session.deleted or _has_bank_reconciliation_evidence(session, target):
             raise ValueError(_("Los datos financieros conciliados son inmutables."))
+    if target not in session.deleted and _is_derived_flow_cache_change(target, changed):
+        return
     _guard_line_parents(session, target)
 
 

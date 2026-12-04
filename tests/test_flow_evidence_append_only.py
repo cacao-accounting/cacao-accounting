@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -26,6 +27,8 @@ from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     Currency,
+    DeliveryNote,
+    DeliveryNoteItem,
     DocumentRelation,
     Entity,
     Item,
@@ -34,8 +37,14 @@ from cacao_accounting.database import (
     PurchaseInvoiceItem,
     PurchaseOrder,
     PurchaseOrderItem,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
     PurchaseReconciliation,
     PurchaseReconciliationItem,
+    SalesInvoice,
+    SalesInvoiceItem,
+    SalesOrder,
+    SalesOrderItem,
     UOM,
     database,
 )
@@ -56,7 +65,7 @@ def _build_app(desktop: bool):
     )
 
 
-def _seed_flow_evidence(app) -> dict[str, tuple[type, str, str, object, object]]:
+def _seed_flow_evidence(app) -> dict[str, Any]:
     """Siembra una recepción/factura conciliada real y su relación documental.
 
     Devuelve por tabla el modelo, el id, el campo de evidencia que no debe
@@ -181,8 +190,163 @@ def _seed_flow_evidence(app) -> dict[str, tuple[type, str, str, object, object]]
             status="active",
         )
         database.session.add_all([reconciliation_item, relation])
+        receipt = PurchaseReceipt(
+            company="alpha",
+            document_no=f"PR-{suffix}",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            posting_date=date(2026, 5, 11),
+            docstatus=1,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        sales_order = SalesOrder(
+            company="alpha",
+            document_no=f"SO-{suffix}",
+            posting_date=date(2026, 5, 10),
+            docstatus=1,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add_all([receipt, sales_order])
+        database.session.flush()
+        receipt_item = PurchaseReceiptItem(
+            purchase_receipt_id=receipt.id,
+            item_code=item_code,
+            item_name="Artículo",
+            qty=Decimal("2"),
+            qty_in_base_uom=Decimal("2"),
+            uom="EA",
+            rate=Decimal("10"),
+            amount=Decimal("20"),
+        )
+        sales_order_item = SalesOrderItem(
+            sales_order_id=sales_order.id,
+            item_code=item_code,
+            item_name="Artículo",
+            qty=Decimal("5"),
+            qty_in_base_uom=Decimal("5"),
+            uom="EA",
+            rate=Decimal("10"),
+            amount=Decimal("50"),
+        )
+        delivery_note = DeliveryNote(
+            company="alpha",
+            document_no=f"DN-{suffix}",
+            posting_date=date(2026, 5, 11),
+            docstatus=1,
+            sales_order_id=sales_order.id,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        sales_invoice = SalesInvoice(
+            company="alpha",
+            document_no=f"SI-{suffix}",
+            posting_date=date(2026, 5, 12),
+            docstatus=1,
+            sales_order_id=sales_order.id,
+            delivery_note_id=None,
+            document_type="sales_invoice",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add_all([receipt_item, sales_order_item, delivery_note, sales_invoice])
+        database.session.flush()
+        delivery_item = DeliveryNoteItem(
+            delivery_note_id=delivery_note.id,
+            item_code=item_code,
+            item_name="Artículo",
+            qty=Decimal("2"),
+            qty_in_base_uom=Decimal("2"),
+            uom="EA",
+            rate=Decimal("10"),
+            amount=Decimal("20"),
+        )
+        sales_invoice_item = SalesInvoiceItem(
+            sales_invoice_id=sales_invoice.id,
+            item_code=item_code,
+            item_name="Artículo",
+            qty=Decimal("1"),
+            qty_in_base_uom=Decimal("1"),
+            uom="EA",
+            rate=Decimal("10"),
+            amount=Decimal("10"),
+        )
+        database.session.add_all([delivery_item, sales_invoice_item])
+        database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                company="alpha",
+                source_type="purchase_order",
+                source_id=order.id,
+                source_item_id=order_item.id,
+                target_type="purchase_receipt",
+                target_id=receipt.id,
+                target_item_id=receipt_item.id,
+                qty=Decimal("2"),
+                qty_in_base_uom=Decimal("2"),
+                uom="EA",
+                rate=Decimal("10"),
+                amount=Decimal("20"),
+                relation_type="receipt_from_order",
+                revision=1,
+                status="active",
+            )
+        )
+        database.session.add_all(
+            [
+                DocumentRelation(
+                    company="alpha",
+                    source_type="sales_order",
+                    source_id=sales_order.id,
+                    source_item_id=sales_order_item.id,
+                    target_type="delivery_note",
+                    target_id=delivery_note.id,
+                    target_item_id=delivery_item.id,
+                    qty=Decimal("2"),
+                    qty_in_base_uom=Decimal("2"),
+                    uom="EA",
+                    rate=Decimal("10"),
+                    amount=Decimal("20"),
+                    relation_type="delivery_from_order",
+                    revision=1,
+                    status="active",
+                ),
+                DocumentRelation(
+                    company="alpha",
+                    source_type="delivery_note",
+                    source_id=delivery_note.id,
+                    source_item_id=delivery_item.id,
+                    target_type="sales_invoice",
+                    target_id=sales_invoice.id,
+                    target_item_id=sales_invoice_item.id,
+                    qty=Decimal("1"),
+                    qty_in_base_uom=Decimal("1"),
+                    uom="EA",
+                    rate=Decimal("10"),
+                    amount=Decimal("10"),
+                    relation_type="invoice_from_delivery",
+                    revision=1,
+                    status="active",
+                ),
+            ]
+        )
         database.session.commit()
         return {
+            "purchase_order_id": order.id,
+            "purchase_order_item_id": order_item.id,
+            "purchase_receipt_id": receipt.id,
+            "purchase_invoice_id": invoice.id,
+            "sales_order_id": sales_order.id,
+            "sales_order_item_id": sales_order_item.id,
+            "sales_delivery_note_id": delivery_note.id,
+            "sales_invoice_id": sales_invoice.id,
+            "sales_delivery_item_id": delivery_item.id,
+            "sales_invoice_item_id": sales_invoice_item.id,
             "document_relation": (DocumentRelation, relation.id, "qty", Decimal("9"), 9),
             "purchase_reconciliation": (
                 PurchaseReconciliation,
@@ -246,3 +410,68 @@ def test_flow_evidence_rejects_mutation(channel, operation, table_name, desktop)
         assert row is not None
         expected = {"document_relation": "5", "purchase_reconciliation": "50", "purchase_reconciliation_item": "5"}
         assert Decimal(str(getattr(row, field_name))) == Decimal(expected[table_name])
+
+
+@pytest.mark.parametrize("desktop", [True, False], ids=["desktop", "cloud"])
+def test_posted_operational_flows_refresh_source_quantity_caches(desktop):
+    """Approved source orders accept cache refreshes while flow evidence stays authoritative."""
+    from cacao_accounting.document_flow import refresh_source_caches_for_target
+
+    app = _build_app(desktop=desktop)
+    seeded = _seed_flow_evidence(app)
+    with app.app_context():
+        refresh_source_caches_for_target("purchase_receipt", seeded["purchase_receipt_id"])
+        refresh_source_caches_for_target("purchase_invoice", seeded["purchase_invoice_id"])
+        refresh_source_caches_for_target("delivery_note", seeded["sales_delivery_note_id"])
+        refresh_source_caches_for_target("sales_invoice", seeded["sales_invoice_id"])
+        database.session.commit()
+
+        purchase_line = database.session.get(PurchaseOrderItem, seeded["purchase_order_item_id"])
+        sales_line = database.session.get(SalesOrderItem, seeded["sales_order_item_id"])
+        assert purchase_line is not None and sales_line is not None
+        assert Decimal(str(purchase_line.received_qty)) == Decimal("2")
+        assert Decimal(str(purchase_line.billed_qty)) == Decimal("5")
+        assert Decimal(str(sales_line.delivered_qty)) == Decimal("2")
+        assert Decimal(str(sales_line.billed_qty)) == Decimal("1")
+
+        purchase_line.qty = Decimal("9")
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.commit()
+        database.session.rollback()
+
+        sales_line = database.session.get(SalesOrderItem, seeded["sales_order_item_id"])
+        assert sales_line is not None
+        sales_line.qty = Decimal("9")
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.commit()
+        database.session.rollback()
+
+
+@pytest.mark.parametrize("desktop", [True, False], ids=["desktop", "cloud"])
+def test_reservation_state_and_generated_delivery_link_allow_only_supported_transitions(desktop):
+    """Reservation state and the active invoice delivery pointer can advance after posting."""
+    from cacao_accounting.internal_control_service import sales_delivery_link_transition
+
+    app = _build_app(desktop=desktop)
+    seeded = _seed_flow_evidence(app)
+    with app.app_context():
+        order = database.session.get(SalesOrder, seeded["sales_order_id"])
+        delivery = database.session.get(DeliveryNote, seeded["sales_delivery_note_id"])
+        invoice = database.session.get(SalesInvoice, seeded["sales_invoice_id"])
+        assert order is not None and delivery is not None and invoice is not None
+
+        order.stock_reservation_status = "released"
+        delivery.reservation_released = True
+        with sales_delivery_link_transition(invoice, delivery.id):
+            invoice.delivery_note_id = delivery.id
+            database.session.flush()
+        database.session.commit()
+
+        assert order.stock_reservation_status == "released"
+        assert delivery.reservation_released is True
+        assert invoice.delivery_note_id == delivery.id
+
+        invoice.delivery_note_id = None
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.commit()
+        database.session.rollback()

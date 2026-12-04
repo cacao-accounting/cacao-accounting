@@ -1684,7 +1684,11 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote | 
     _release_reservation_for_delivery_note(dn)
     log_submit(dn)
 
-    invoice.delivery_note_id = dn.id
+    from cacao_accounting.internal_control_service import sales_delivery_link_transition
+
+    with sales_delivery_link_transition(invoice, dn.id):
+        invoice.delivery_note_id = dn.id
+        database.session.flush()
     return dn
 
 
