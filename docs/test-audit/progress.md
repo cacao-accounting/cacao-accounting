@@ -849,7 +849,7 @@
 | `tests/test_journal_historical_line_rates.py` | 3 | audited; REFACTOR 2, REPLACE 1; 3→3; final 3 passed; junto con tasa de cabecera, moneda de líneas e importación de líneas existentes: 15 passed; mutación de fecha detectada por posteo y API; linters completos OK; commit `5e383598` |
 | `tests/test_journal_import_existing_lines_1397.py` | 3 | audited; REPLACE 2 verificaciones por API pública, REFACTOR 1 snapshot JS; 3→3; final 3 passed; junto con tasas históricas/cabecera y moneda activa: 15 passed; mutación de omitir líneas existentes detectada; linters completos OK; commit `17431d4d` |
 | `tests/test_journal_line_currency_active.py` | 2 | audited; KEEP 1, REFACTOR 1; 2→2; final 2 passed; lote de cuatro contratos de moneda/líneas 15 passed; mutaciones de ambos guards detectadas; linters completos OK; commit `8142dee1` |
-| `tests/test_journal_line_order_validation.py` | 9 | pending |
+| `tests/test_journal_line_order_validation.py` | 9 | audited; REPLACE 8 normalizer-direct cases with endpoint-parametrized contract; REFACTOR 1 endpoint case; 9→7; final 7 passed; lote de cuatro archivos relacionados 15 passed; mutación de coerción booleana detectada; linters completos OK; commit `4b5b16b0` |
 | `tests/test_journal_multibook_line_rates_1164.py` | 2 | pending |
 | `tests/test_journal_posting_without_gl_entries.py` | 2 | pending |
 | `tests/test_journal_reversal_inactive_account.py` | 3 | pending |
@@ -5970,3 +5970,15 @@
 - Mutation checks: omitir la guarda de moneda inactiva permitió crear el borrador y el test falló por no lanzar `JournalValidationError`; omitir la guarda de moneda inexistente provocó `AttributeError` y el test rechazó ese error distinto al contrato. Código fuente restaurado byte a byte; product diff limpio.
 - Paralelismo/calidad: xdist y lote relacionado pasan; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambio de producto/configuración.
 - Commit de prueba: `8142dee1` (`test: audita monedas de líneas de diario`).
+
+
+### Revisión individual: `tests/test_journal_line_order_validation.py`
+
+- Módulo: R2R/formulario de comprobante manual; el campo de orden de línea acepta entero HTML y rechaza valores JSON que perderían información o no son enteros (#1933).
+- Dependencias: `entorno_contable_aislado` con base SQLite única por caso, sesión autenticada de Flask, POST real a `/accounting/journal/new`, consulta de persistencia y `uuid4` para referencia única. Sin mocks ni llamada al normalizador privado.
+- Línea base: 9 passed en 10.17 s. Final: 7 casos parametrizados passed; lote con guardas de moneda, tasas históricas y API de líneas existentes: 15 passed en 17.02 s con xdist.
+- Clasificación: REPLACE 8 casos que llamaban directamente `_normalize_line` por cobertura de contrato HTTP parametrizada de cadena inválida, bool true/false, float fraccional/integral, lista y dict. REFACTOR el caso de endpoint existente para cada entrada verificar rechazo con mensaje de orden y ausencia de comprobante persistido, y aceptar "1" con estado final `draft`. Conteo 9→7; el menor número consolida checks del parser bajo la ruta observable.
+- Contratos/cálculos: son datos de control: débito 100 NIO y crédito 100 NIO, balance 100=100. No se evalúa aritmética contable; la regla protegida es validación de forma, no aceptación de booleanos como enteros ni coerción silenciosa de floats/objetos. El caso de éxito demuestra que las cadenas enteras de formularios siguen aceptadas.
+- Mutation check: convertir temporalmente `True` a `1` hizo que el endpoint respondiera redirect de creación en lugar de rechazo HTTP renderizado, y el caso parametrizado falló. `journal_service.py` restaurado byte a byte; product diff limpio.
+- Paralelismo/calidad: referencias y bases aisladas por caso; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios al producto o configuración.
+- Commit de prueba: `4b5b16b0` (`test: audita orden de líneas del diario`, `Refs: #1933`).
