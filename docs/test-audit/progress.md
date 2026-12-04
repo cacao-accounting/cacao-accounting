@@ -803,7 +803,7 @@
 | `tests/test_import_template_serial_column.py` | 5 | audited |
 | `tests/test_import_unsupported_record_type.py` | 7 | audited |
 | `tests/test_import_validation_translations.py` | 1 | audited |
-| `tests/test_import_worker_commit_lease.py` | 2 | pending |
+| `tests/test_import_worker_commit_lease.py` | 2 | audited |
 | `tests/test_import_zero_exchange_rate_1382.py` | 4 | pending |
 | `tests/test_incoterm_catalog_policy.py` | 3 | pending |
 | `tests/test_incoterm_form_render.py` | 1 | pending |
@@ -5386,3 +5386,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios productivos.
 - Conteo: KEEP 0, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 1→1.
 - Commit: `1c4a0ed9` (`test: desacopla traducciones del cwd`).
+
+### Revisión individual: `tests/test_import_worker_commit_lease.py`
+
+- Módulo: recuperación de importaciones; un commit interno del adaptador renueva el lease y recovery no reclama un lote mientras el worker conserva una transacción abierta.
+- Dependencias: DB, aplicación Flask aislada en archivo SQLite y dos hebras coordinadas con eventos; el archivo está marcado `database`.
+- Línea base: 2 passed en 9.62 s. Final: 8 pruebas del archivo y recuperación relacionadas pasaron con xdist (14.72 s).
+- REFACTOR (2): se eliminó la aserción sobre `_expired_batch_ids` y se verifica el `started_at` persistido exacto. El tiempo de corte se fija para que la prueba no dependa del reloj de pared; el escenario usa lease de 5 h frente al vencimiento de 4 h. Se añadieron limpiezas para filas temporales en DB compartida externa.
+- KEEP: se conservan ambos contratos: commit interno renueva el lease y la recuperación espera la transacción real del worker. El intento de recuperación retorna sin reclamar mientras el worker sostiene el lock; tras el commit queda una sola evidencia `WORKER_DOCUMENT`.
+- Cálculos: lease inicial `lease_time - 5 h` está vencido bajo el umbral configurado de 4 h; renovación a `lease_time` lo deja vigente. Sin importes monetarios.
+- Paralelismo: coordinación por `Event`, esperas con timeout, DB temporal SQLite y cleanup en `finally`; pruebas relacionadas de recuperación pasaron con xdist. Backend externo no fue ejercitado en esta corrida local.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios productivos.
+- Conteo: KEEP 0, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
+- Commit: `de381566` (`test: fija reloj del lease concurrente`).
