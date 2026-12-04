@@ -888,7 +888,7 @@
 | `tests/test_manual_journal_reversal_atomicity.py` | 4 | audited |
 | `tests/test_manual_journal_reversal_concurrency.py` | 1 | audited |
 | `tests/test_manual_journal_reversal_gl.py` | 2 | audited; REFACTOR 2 pruebas: verifica importes exactos y equilibrio por ledger NIO/USD y reemplaza balance agregado entre monedas; 2→2; archivo 2 passed (baseline 2 passed), grupo de cinco reversión 11 passed; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; sin mutation testing |
-| `tests/test_manual_journal_selected_books.py` | 3 | pending |
+| `tests/test_manual_journal_selected_books.py` | 3 | audited; REFACTOR edición real de 2 libros a 1 y asserts GL por cuenta/importes; PARAMETRIZE selección None/vacía; REFACTOR rechazo inactivo exige no persistir borrador; 3→4; final 4 passed; mutación al ignorar selección detectada por 2 casos; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10 |
 | `tests/test_matching_config_enum_validation.py` | 31 | pending |
 | `tests/test_matching_config_hydration.py` | 23 | pending |
 | `tests/test_matching_config_legacy_invalid.py` | 2 | pending |
@@ -6416,3 +6416,14 @@
 - Mutation testing: no ejecutado en este archivo; el balance agregado anterior tenía un defecto de assertion demostrado por análisis dimensional, ahora cubierto por importes exactos por libro. No se cambió producto.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` limpio. Sin cambios productivos, workflows, dependencias ni configuración de xdist.
 - Commit de pruebas: `5fe0ce94` (`test: verifica reversas por ledger`).
+
+
+### Revisión individual: `tests/test_manual_journal_selected_books.py`
+
+- Módulo: R2R, selección de libros contables en asientos manuales. Contratos: conservar la selección explícita al editar un borrador, publicar solo al libro elegido, usar todos los libros activos para selección omitida/vacía y rechazar libros inactivos sin crear documentos. Fixtures `app` y `entorno_contable`; datos de diario con referencia UUID para aislamiento.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_manual_journal_selected_books.py` — 3 passed en 10.31 s. Resultado posterior a refactor y a restaurar el servicio tras mutation testing: 4 passed en 10.45 s (4 workers).
+- Clasificación: REFACTOR el escenario seleccionado comienza con dos libros y cambia a uno en una edición efectiva; verifica que ambos libros estaban activos, que la selección queda exactamente en DEFAULT_BOOK y que las líneas GL del único ledger son débito NIO 100.00 a 1101 y crédito NIO 100.00 a 4101. REFACTOR la ruta de todos los libros comprueba el conjunto de ledgers y las cuentas/importes por cada uno. PARAMETRIZE selección `None` frente a `[]`, dado que ambos significan “todos los activos” en el contrato. REFACTOR rechazo de ledger inactivo comprueba el error de dominio, rollback del estado mutado en la fixture y ausencia de comprobante con la referencia del intento. Conteo 3→4.
+- Recalculo independiente: moneda transaccional/base NIO con tasa 1; entrada de diario débito 100.00 y crédito 100.00, saldo neto cero. Cada ledger seleccionado debe recibir las dos líneas exactas. El caso de selección parcial compara ledger/account/debe/haber, evitando que el mero conteo de filas o un posting en el libro equivocado pase.
+- Mutation testing: se reemplazó temporalmente el guard que acepta la selección vacía con una ruta que ignoraba siempre los libros solicitados. El caso de edición falló al observar ambos libros guardados; el caso de libro inactivo falló por no recibir la excepción. El servicio productivo se restauró en `finally`, `git diff --quiet -- cacao_accounting/contabilidad/journal_service.py` confirmó que no quedaron cambios, y el archivo completo volvió a pasar.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` limpio. Sin modificaciones productivas, fixtures compartidas, workflows o config de xdist.
+- Commit de pruebas: `5ac62775` (`test: refuerza selección de libros en diarios`).
