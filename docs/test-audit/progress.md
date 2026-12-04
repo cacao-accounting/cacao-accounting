@@ -810,7 +810,7 @@
 | `tests/test_incoterm_form_render.py` | 1 | audited |
 | `tests/test_initial_credentials.py` | 17 | audited |
 | `tests/test_inline_translation_tojson_1859.py` | 3 | audited |
-| `tests/test_internal_control_sql_detection.py` | 13 | pending |
+| `tests/test_internal_control_sql_detection.py` | 13 | audited |
 | `tests/test_inventory_batch_company_scope.py` | 2 | pending |
 | `tests/test_inventory_batch_creation_race.py` | 1 | pending |
 | `tests/test_inventory_batch_posted_date_1413.py` | 2 | pending |
@@ -5465,3 +5465,15 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado; `json.loads` exige un string JS serializado y no acepta interpolación raw.
 - Conteo: KEEP 0, REFACTOR 0, MERGE/REMOVE 0, REPLACE 1, ADD 2; 1→3.
 - Commit: `c6e95375` (`test: valida traducciones inline renderizadas`).
+
+### Revisión individual: `tests/test_internal_control_sql_detection.py`
+
+- Módulo: controles internos/append-only; detector de sentencias SQL textuales que escriben tablas protegidas.
+- Dependencias: función de detección compartida por el guard de SQL crudo; no usa DB, mocks ni fixtures.
+- Línea base: 13 passed en 9.18 s. Final: 13 passed en 9.84 s.
+- KEEP (13): 4 lecturas que proyectan nombres de columna `delete`/`update`, lectura con `SELECT *` y lectura de GL deben permitirse; 9 formas reales (`DELETE`, `UPDATE`, schema-qualified, `INSERT` con/sin INTO, `TRUNCATE`, CTE+DELETE y variantes MySQL `REPLACE`/multi-delete) deben bloquearse.
+- Contrato: reconoce mutaciones sobre `roles_access`, `gl_entry` y `audit_trail` sin tratar referencias de columna como instrucciones; los controles de persistencia del guard se validan adicionalmente en `test_flow_evidence_append_only.py`. No cálculos contables.
+- Determinismo: entrada literal, sin estado global y compatible con xdist; ambos lados del booleano están cubiertos. Sin cambios de prueba ni producto.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
+- Conteo: KEEP 13, REFACTOR/MERGE/REMOVE/REPLACE/ADD 0; 13→13.
+- Commit: ninguno para el archivo; solo se registra el progreso.
