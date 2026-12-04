@@ -30,6 +30,7 @@ from cacao_accounting.document_identifiers import _register_external_number
 
 
 @pytest.mark.database
+# pylint: disable=too-many-locals,too-many-statements
 def test_last_used_no_retrocede_con_commit_invertido(tmp_path):
     """El contador conserva el mayor número aunque la transacción tardía sea menor."""
     configured = str(configuracion.get("SQLALCHEMY_DATABASE_URI", ""))
@@ -91,7 +92,8 @@ def test_last_used_no_retrocede_con_commit_invertido(tmp_path):
                 results[role] = "registrado"
                 if role == "first":
                     first_committed.set()
-            except Exception as exc:  # pragma: no cover - diagnóstico de la prueba
+            # La excepción queda en el resultado para reportar el estado del worker al padre.
+            except Exception as exc:  # pylint: disable=broad-exception-caught
                 database.session.rollback()
                 results[role] = repr(exc)
                 if role == "first":
@@ -120,6 +122,7 @@ def test_last_used_no_retrocede_con_commit_invertido(tmp_path):
             .scalars()
             .all()
         }
+        assert len(usados) == 2
         assert usados == {"INV-15", "INV-12"}
         assert f"INV-{counter.next_suggested}" not in usados
         database.session.remove()
