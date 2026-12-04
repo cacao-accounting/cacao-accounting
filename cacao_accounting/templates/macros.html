@@ -587,6 +587,10 @@
 {# cacao_accounting/static/js/document-flow-tree.js y se carga      #}
 {# globalmente desde headertags().                                   #}
 {# ─────────────────────────────────────────────────────────────── #}
+{% macro document_reference(document, href) %}
+  {% if document %}<a href="{{ href }}">{{ document.document_no or document.id }}</a>{% endif %}
+{% endmacro %}
+
 {% macro document_flow_tree(document_type, document, docstatus=None, create_actions_json='[]') %}
 {{ document_author_panel(document_type, document) }}
 {%- set status_value = document.status|default('') -%}

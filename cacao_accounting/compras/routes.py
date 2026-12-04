@@ -3320,6 +3320,14 @@ def compras_factura_compra(invoice_id):
     items = database.session.execute(
         database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice_id, is_superseded=False)
     ).all()
+    order_source = database.session.get(PurchaseOrder, registro.purchase_order_id) if registro.purchase_order_id else None
+    receipt_source = (
+        database.session.get(PurchaseReceipt, registro.purchase_receipt_id) if registro.purchase_receipt_id else None
+    )
+    if order_source and order_source.company != registro.company:
+        order_source = None
+    if receipt_source and receipt_source.company != registro.company:
+        receipt_source = None
     titulo = (registro.document_no or invoice_id) + " - " + APPNAME
     document_type_label = DOCUMENT_TYPE_LABELS.get(registro.document_type, FACTURA_DE_COMPRA)
     audit_timeline = format_document_timeline(registro.document_type or "purchase_invoice", registro.id)
@@ -3330,6 +3338,8 @@ def compras_factura_compra(invoice_id):
         titulo=titulo,
         document_type_label=document_type_label,
         audit_timeline=audit_timeline,
+        order_source=order_source,
+        receipt_source=receipt_source,
     )
 
 
