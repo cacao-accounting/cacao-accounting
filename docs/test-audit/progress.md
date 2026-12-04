@@ -861,7 +861,7 @@
 | `tests/test_landed_cost_draft_edit.py` | 6 | audited; REMOVE 2 llamadas duplicadas al servicio privado; REFACTOR 2 contratos hacia HTTP y persistencia; KEEP 2; 6→4; final 4 passed, con validación de alta relacionada 16 passed; mutación de total detectada; linters completos OK; commit `ab733fe0` |
 | `tests/test_landed_cost_forward_attribution_2317.py` | 4 | audited; REFACTOR 4 cálculos: cola fija derivada independientemente en lugar de generarla con helper productivo; 4→4; relacionados de cancelación 9 passed; mutación de signo detectada; linters completos OK; commit `7a9e8705` |
 | `tests/test_landed_cost_functional_valuation.py` | 1 | audited; REFACTOR 1: contrasta conversión USD/NIO en bin, SVL, Stock Ledger y allocation; 1→1; final 1 passed; con proforma relacionada 8 passed; mutación de omitir conversión detectada; linters completos OK; commit `194f6cbe` |
-| `tests/test_landed_cost_import_items_form_1435.py` | 2 | pending |
+| `tests/test_landed_cost_import_items_form_1435.py` | 2 | audited; REPLACE 2 tests sintéticos con 1 POST HTTP real y evidencia documental; 2→1; con formulario y validaciones relacionadas 21 passed; mutación de parser detectada; linters completos OK; commit `64abce7e` |
 | `tests/test_landed_cost_list_link.py` | 1 | pending |
 | `tests/test_landed_cost_proforma_balance.py` | 7 | pending |
 | `tests/test_landed_cost_rounding_nonnegative_1759.py` | 2 | pending |
@@ -6096,6 +6096,17 @@
 - Mutation check: omitir conversión a moneda funcional dejó el bin en NIO1,010 y falló el esperado NIO1,360. `posting_service.py` se restauró byte a byte y quedó sin diff.
 - Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 (Pylint deshabilita solo `protected-access` por probar este helper enfocado). Sin cambios a producto/configuración.
 - Commit: `194f6cbe` (`test: valida conversión funcional de landed cost`, Refs: #1793).
+
+### Revisión individual: `tests/test_landed_cost_import_items_form_1435.py`
+
+- Módulo: S2P, creación de costos de importación desde la grilla compartida (#1435).
+- Dependencias: cliente Flask autenticado, factura aprobada con línea de compra, artículo comprable y bodega reales en SQLite aislada; no usa mocks.
+- Línea base: 2 passed en 9.52 s. Final: archivo junto con formulario S2P y validaciones server-side, 21 passed en 21.90 s.
+- Clasificación: REPLACE 2 pruebas sintéticas (parser privado más persistencia con sesión y validador mocked) por 1 operación HTTP completa; conteo 2→1. La prueba verifica que la ruta lee `item_code_0`/`qty_0`, conserva el vínculo a la factura y persiste línea y relación activas.
+- Cálculo independiente: 2 unidades×NIO10=importe NIO20 y, con tasa NIO1, base NIO20. La factura fuente contiene esas mismas dos unidades para que la relación de flujo documental conserve qty 2.
+- Mutation check: desactivar la rama que acepta claves de grilla sin prefijo `item_` dejó el documento sin línea; la prueba falló al consultar la línea persistida. `compras/services.py` se restauró byte a byte y quedó sin diff.
+- Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 con supresión únicamente de `redefined-outer-name`. El lote emitió cuatro avisos preexistentes de longitud de clave JWT en el fixture Cloud. Sin cambio a producto/configuración.
+- Commit: `64abce7e` (`test: valida alta de líneas landed cost`, Refs: #1435).
 
 ### Entregas de issues durante la auditoría
 
