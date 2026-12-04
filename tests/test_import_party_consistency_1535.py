@@ -42,7 +42,8 @@ def test_rechaza_terceros_distintos_en_el_mismo_documento(entorno_contable_aisla
             {"company_id": "cacao"},
         )
 
-        assert any("tercero" in error and "no coincide" in error for error in errores)
+        conflicts = [error for error in errores if "no coincide" in error]
+        assert conflicts == ["El campo 'tercero' no coincide en la fila 2 del documento 'PR-PARTY-1535'."]
 
 
 def test_acepta_mismo_tercero_en_todas_las_filas(entorno_contable_aislado):
@@ -63,4 +64,5 @@ def test_acepta_mismo_tercero_en_todas_las_filas(entorno_contable_aislado):
             {"company_id": "cacao"},
         )
 
-        assert not any("tercero" in error and "no coincide" in error for error in errores)
+        conflicts = [error for error in errores if "no coincide" in error]
+        assert conflicts == []
