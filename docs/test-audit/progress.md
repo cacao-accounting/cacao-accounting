@@ -655,7 +655,7 @@
 | `tests/test_dev_page_active_role_required.py` | 3 | audited |
 | `tests/test_dimension_type_inactive_creation.py` | 2 | audited |
 | `tests/test_dimension_value_resolution_1340.py` | 6 | audited |
-| `tests/test_dimension_value_uniqueness_1340.py` | 18 | pending |
+| `tests/test_dimension_value_uniqueness_1340.py` | 18 | audited | 8 KEEP, 6 REFACTOR, 4 REMOVE; final 13 passed/1 skip. Commit `e6326d68`. |
 | `tests/test_dimension_values_inactive_type_1339.py` | 4 | pending |
 | `tests/test_disabled_company_access_guard.py` | 2 | pending |
 | `tests/test_docs_home_links.py` | 3 | pending |
@@ -3659,3 +3659,16 @@
 - Mutation testing: al quitar temporalmente la condición que excluye el global sombreado, `total_items` cambió a 3 y la regresión falló. Producto restaurado, diff vacío. No hay cálculos monetarios.
 - Determinismo/validación: IDs UUID y app DB aislada por worker, fixtures restauradas; xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambios productivos.
 - Commit: `063e4e45` (`test: aclara fixtures de dimensión`, `Refs: 1340`).
+
+### Revisión individual: `tests/test_dimension_value_uniqueness_1340.py`
+
+- Módulo: R2R/dimensiones; identidad normalizada, unicidad por tipo/compañía, escritura administrativa y concurrencia (#1340).
+- Dependencias/componentes: apps SQLite de archivo aisladas, ORM de dimensiones, restricciones reales, dos conexiones/hilos, POST de configuración y prueba opt-in contra DB configurada.
+- Resultado previo: 17 passed, 1 skip en 10.15 s (18 casos; el caso externo se omite localmente con SQLite). Resultado posterior del archivo: 13 passed, 1 skip en 9.54 s; con resolution e inactividad relacionadas: 23 passed, 1 skip en 11.92 s.
+- KEEP (8 casos): seis ejemplos de normalización NFC/espacios/casefold que conservan acentos y signos; escritura ORM deriva la clave sin reescribir valor legible; colisión de escritura simultánea deja exactamente una fila y una identidad `norte`; choque de carrera en el POST se traduce al mensaje de dominio y no persiste fila fantasma.
+- REFACTOR (6 casos): duplicado normalizado global/local ahora confirma que la fila previa conserva cantidad, texto, clave y estado inactivo; convivencia global/local/por compañía/por tipo afirma tuplas exactas; el POST admin confirma pares de ámbito y clave exactos; prueba real de backend agrega variante acentuada y limpia ambas filas globales. La prueba concurrente afirma la identidad persistida exacta. Se conserva el caso externo que CI ejecuta con PostgreSQL/MySQL.
+- REMOVE (4): introspección de `Column.type.dialect_impl().collation` y compilación de expresión/DDL del índice para tres dialectos. Eran assertions de la implementación SQLAlchemy; su garantía ahora se expresa mediante inserts/colisiones reales, incluyendo `Norte` y `Nórte` que deben coexistir.
+- Verificación independiente: la regla Unicode bajo prueba conserva tildes; `normalize("Norte") == "norte"` y `normalize("Nórte") == "nórte"`, identidades distintas. Dos escrituras con variaciones de espacios/caso/tabs de «Área Norte» en el mismo ámbito comparten clave `área norte`, incluso si la primera fila está inactiva, y la segunda no debe alterar la primera.
+- Mutation testing: quitar el índice único hizo fallar ambos casos (global y local); colapsar `ó` a `o` causó una colisión y falló convivencia de identidades. Ambas mutaciones fueron restauradas, diff productivo vacío.
+- Determinismo/aislamiento: archivos SQLite bajo `tmp_path`, barrera explícita para carrera y timeout; pytest-xdist con cuatro workers pasó. La integración local externa quedó omitida porque el URI local es SQLite; `.github/workflows/databases.yml` ejecuta este caso con MySQL y PostgreSQL habilitados (`CHECK_DATABASE=true`). Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado.
+- Commit: `e6326d68` (`test: verifica identidad dimensional en DB`, `Refs: 1340`). Sin cambios productivos, workflows ni migraciones.
