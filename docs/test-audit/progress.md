@@ -857,7 +857,7 @@
 | `tests/test_kardex_opening_balance.py` | 4 | audited |
 | `tests/test_kpi_snapshot_ledger_scope.py` | 6 | audited |
 | `tests/test_landed_cost_cancel_approval_2386.py` | 1 | audited |
-| `tests/test_landed_cost_cancel_layer_origin_1211.py` | 3 | pending |
+| `tests/test_landed_cost_cancel_layer_origin_1211.py` | 3 | audited; REPLACE 3 llamadas al helper privado por 4 escenarios del servicio público; 3→4; final 4 passed; mutación de coincidencia de capa detectada; linters completos OK; commit `c635733b` |
 | `tests/test_landed_cost_draft_edit.py` | 6 | pending |
 | `tests/test_landed_cost_forward_attribution_2317.py` | 4 | pending |
 | `tests/test_landed_cost_functional_valuation.py` | 1 | pending |
@@ -6052,6 +6052,17 @@
 - Mutation check: cambiar el contraajuste de `−remaining` a `+remaining` hizo fallar la comprobación de la capa reversa y saldo esperado; código productivo restaurado byte a byte, sin diff de producto.
 - Calidad: xdist pasa; Black, Ruff, Flake8, mypy, pydocstyle y Pylint (10/10 con supresión limitada al warning de fixtures pytest) pasan.
 - Commit: `03c945de` (`test: verifica cancelación contable de landed cost`, Refs: #2386).
+
+### Revisión individual: `tests/test_landed_cost_cancel_layer_origin_1211.py`
+
+- Módulo: S2P/I2F, bloquear cancelación de Landed Cost solo ante una salida de inventario que consuma la capa capitalizada (#1211).
+- Dependencias: entorno de base aislado, factura, Landed Cost, asignación, StockEntry posteado y capas SVL reales; servicio público `active_cancellation_dependencies`. Sin mocks de cálculo ni acceso a helper privado.
+- Línea base: 3 passed en 8.98 s. Final con este archivo y dos contratos de cancelación relacionados: 6 passed en 15.58 s.
+- Clasificación: REPLACE 3 pruebas sintéticas que invocaban `_layer_consumes_source` directamente por 4 escenarios integrados al servicio público (referencia a otra capa, composición que consume la origen, puntero directo y procedencia desconocida). Conteo 3→4.
+- Contrato/cálculo: la salida consume 1 unidad a NIO11; la capa de Landed Cost atribuye NIO10 a la capa origen de 10 unidades. Solo la evidencia que señala esa capa bloquea; procedencia desconocida se conserva fail-closed. No hay algoritmo financiero a recalcular.
+- Mutation check: invertir a falso la coincidencia `layer_id` de `consumed_layers` hace fallar el escenario `composition-blocks` al desaparecer la dependencia esperada. `cancellation_service.py` se restauró byte por byte y quedó sin diff.
+- Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. `git diff --check` pasó. Producto y configuración no cambiaron.
+- Commit: `c635733b` (`test: valida origen de consumo en cancelación`, Refs: #1211).
 
 ### Entregas de issues durante la auditoría
 
