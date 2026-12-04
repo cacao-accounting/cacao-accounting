@@ -228,10 +228,11 @@ def test_tree_shows_invoice_nodes_with_both_modules(document_tree_scope_scenario
     assert invoice_nodes
     assert invoice_nodes[0]["document_id"] == ids["invoice"]
     assert invoice_nodes[0]["party_name"] == "Sensitive Customer"
+    assert Decimal(invoice_nodes[0]["total"]) == Decimal("12345.67")
 
 
 def test_tree_includes_journal_entry_for_accounting_reader(document_tree_scope_scenario):
-    """Un contador con acceso a la compañía ve el asiento enlazado (#1407 QA2)."""
+    """Un lector con ventas, caja y contabilidad ve el asiento enlazado (#1407 QA2)."""
     app, ids = document_tree_scope_scenario
     client = _authenticated_client(app, ids["sales_cash"])
 
