@@ -10,55 +10,70 @@ from uuid import uuid4
 
 from cacao_accounting.database import FiscalYear, database
 
+# pylint: disable=redefined-outer-name
+
 
 def test_anio_fiscal_invertido_no_se_persiste(app, authenticated_client, entorno_contable):
     """El POST con fin anterior al inicio no crea el registro."""
+    del entorno_contable
+    fiscal_year_name = f"FY-INVERTIDO-{uuid4().hex[:10]}"
     datos = {
-        "id": "FY-INVERTIDO",
+        "id": fiscal_year_name,
         "entidad": "cacao",
         "inicio": "2026-12-31",
         "fin": "2026-01-01",
     }
-    respuesta = authenticated_client("admin").post("/accounting/fiscal_year/new", data=datos)
+    try:
+        respuesta = authenticated_client("admin").post("/accounting/fiscal_year/new", data=datos)
 
-    assert respuesta.status_code == 200
-    with app.app_context():
-        creados = database.session.execute(database.select(FiscalYear).filter_by(name="FY-INVERTIDO")).scalars().all()
-        assert creados == []
+        assert respuesta.status_code == 200
+        with app.app_context():
+            creados = database.session.execute(database.select(FiscalYear).filter_by(name=fiscal_year_name)).scalars().all()
+            assert creados == []
+    finally:
+        with app.app_context():
+            database.session.execute(database.delete(FiscalYear).where(FiscalYear.name == fiscal_year_name))
+            database.session.commit()
 
 
 def test_editar_anio_fiscal_invertido_conserva_rango_original(app, authenticated_client, entorno_contable):
     """La ruta de edición rechaza el rango invertido sin modificar el año existente."""
+    del entorno_contable
     nombre = f"FY-EDITAR-{uuid4().hex[:10]}"
-    with app.app_context():
-        fiscal_year = FiscalYear(
-            entity="cacao",
-            name=nombre,
-            year_start_date=date(2026, 1, 1),
-            year_end_date=date(2026, 12, 31),
+    fiscal_year_id = None
+    try:
+        with app.app_context():
+            fiscal_year = FiscalYear(
+                entity="cacao",
+                name=nombre,
+                year_start_date=date(2026, 1, 1),
+                year_end_date=date(2026, 12, 31),
+            )
+            database.session.add(fiscal_year)
+            database.session.commit()
+            fiscal_year_id = fiscal_year.id
+
+        respuesta = authenticated_client("admin").post(
+            f"/accounting/fiscal_year/{fiscal_year_id}/edit",
+            data={
+                "id": nombre,
+                "entidad": "cacao",
+                "inicio": "2026-12-31",
+                "fin": "2026-01-01",
+            },
         )
-        database.session.add(fiscal_year)
-        database.session.commit()
-        fiscal_year_id = fiscal_year.id
 
-    respuesta = authenticated_client("admin").post(
-        f"/accounting/fiscal_year/{fiscal_year_id}/edit",
-        data={
-            "id": nombre,
-            "entidad": "cacao",
-            "inicio": "2026-12-31",
-            "fin": "2026-01-01",
-        },
-    )
-
-    assert respuesta.status_code == 200
-    with app.app_context():
-        guardado = database.session.get(FiscalYear, fiscal_year_id)
-        assert guardado is not None
-        assert guardado.year_start_date == date(2026, 1, 1)
-        assert guardado.year_end_date == date(2026, 12, 31)
-        database.session.delete(guardado)
-        database.session.commit()
+        assert respuesta.status_code == 200
+        with app.app_context():
+            guardado = database.session.get(FiscalYear, fiscal_year_id)
+            assert guardado is not None
+            assert guardado.year_start_date == date(2026, 1, 1)
+            assert guardado.year_end_date == date(2026, 12, 31)
+    finally:
+        if fiscal_year_id:
+            with app.app_context():
+                database.session.execute(database.delete(FiscalYear).where(FiscalYear.id == fiscal_year_id))
+                database.session.commit()
 
 
 def test_editar_anio_cerrado_financieramente_no_cambia_fechas(app, authenticated_client, entorno_contable):

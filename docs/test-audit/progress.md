@@ -743,7 +743,7 @@
 | `tests/test_fiscal_year_duration.py` | R2R: límite de doce períodos y años fiscales cortos | 11 | 9 | 1 | 0 | 1 | 0 | 0 | 10 | audited | Baseline11 passed en11.65 s; final10 passed en13.73 s. Se prueba continuidad en 12 períodos y persistencia para años de3/6 meses; se retira test exclusivo del helper de limpieza. Relacionados aún pendientes de auditoría individual. Black/mypy/Ruff/Flake8/pydocstyle y Pylint10/10. |
 | `tests/test_fiscal_year_period_validation.py` | R2R: año fiscal sellado y excepciones de cierre | 6 | 4 | 2 | 0 | 0 | 0 | 0 | 6 | audited | Baseline6 passed en9.74 s; final6 passed en12.37 s. Años fijos2025/2026; control positivo confirma numeración en año abierto antes de probar bloqueo de manual en año sellado. Black/mypy/Ruff/Flake8/pydocstyle/Pylint10/10. |
 | `tests/test_fiscal_year_range_concurrency.py` | R2R: concurrencia de rangos fiscales por compañía | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 4 | audited | Baseline4 passed en9.24 s; final4 passed en12.49 s con SQLite/xdist. Se afirman rangos persistidos para compañías diferentes y para el ganador de ediciones solapadas. Mutation que elimina el lock dejó crear ambos años y el caso falló. Todos los linters pasan; Pylint10/10. |
-| `tests/test_fiscal_year_reversed_range.py` | 5 | pending |
+| `tests/test_fiscal_year_reversed_range.py` | R2R: rechazos de rangos fiscales inválidos y solapados | 5 | 3 | 2 | 0 | 0 | 0 | 0 | 5 | audited | Baseline5 passed en10.55 s; final5 passed en14.22 s. Dos pruebas de alta/edición invertidas ahora usan IDs únicos y cleanup `finally`, evitando contaminación si falla una assertion. Todos los linters pasan; Pylint10/10. |
 | `tests/test_flow_evidence_append_only.py` | 36 | pending |
 | `tests/test_flow_evidence_postgresql_runtime_role.py` | 1 | pending |
 | `tests/test_form_line_indexes.py` | 3 | pending |
@@ -4617,3 +4617,13 @@
 - Mutation check: `lock_default_scope` se sustituyó por no-op solo en memoria y se ejecutó la prueba de altas solapadas sin xdist. Ambos rangos se crearon y la aserción falló (esperaba un creado y un rechazado). El archivo productivo no se modificó.
 - Recalculo independiente: los rangos inclusivos 2026-01-01–2026-12-31 y 2026-06-01–2027-05-31 comparten fechas; 2026 completo termina el 31-dic y el siguiente inicia el 1-ene-2027, sin día común. Las propuestas de edición enero–abril y marzo–junio se solapan entre marzo y abril. No hay importes financieros.
 - Calidad: Black, mypy, Ruff, Flake8, pydocstyle y Pylint10/10 pasan. El test mantiene paralelismo y aislamiento local con `tmp_path`; no hay filas compartidas entre workers.
+
+
+### Revisión individual: `tests/test_fiscal_year_reversed_range.py`
+
+- Módulo: R2R, validación de creación/edición de ejercicios fiscales con rangos invertidos o inclusivamente solapados (#1974).
+- Dependencias: POST reales de CRUD con app/client autenticado y SQLite por worker; las pruebas consultan las fechas persistidas. El UUID hace únicos los nombres temporales. No mocks.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_fiscal_year_reversed_range.py -q` — 5 passed en10.55 s. Final: 5 passed en14.22 s.
+- KEEP (3): ejercicio con cierre financiero conserva las fechas históricas; creación con un rango 2040 solapado se rechaza mientras el ejercicio consecutivo 2041 sí se guarda; edición que intenta cruzar al día inicial del ejercicio siguiente mantiene las fechas anteriores. REFACTOR (2): creación y edición de rango invertido conservan las assertions de rechazo/persistencia, usan identidad única y eliminan por `finally` los registros de prueba aunque falle una assertion, sin residuos para pruebas posteriores.
+- Validación independiente: rango invertido `2026-12-31`–`2026-01-01` es inválido. Solapamiento de alta: 2040-07-01–2041-06-30 cruza 2040-01-01–2040-12-31; adyacencia 2041-01-01 empieza al día siguiente. Edición: nuevo fin2042-12-31 coincide con el inicio inclusivo del próximo año y debe rechazarse, conservando el fin2042-12-30.
+- Calidad: Black, mypy, Ruff, Flake8, pydocstyle y Pylint10/10 pasan. Se marca solo `redefined-outer-name` como no aplicable a argumentos-fixture de pytest; `entorno_contable` se consume explícitamente por setup en los dos casos iniciales.
