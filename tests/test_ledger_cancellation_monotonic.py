@@ -20,6 +20,7 @@ from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     ARAPLedgerEntry,
+    ARAPLedgerBookEntry,
     Accounts,
     Book,
     Currency,
@@ -169,13 +170,41 @@ def ledger_cancellation_scenario(request):
         database.session.add_all(
             [gl_entry, arap_entry, stock_entry, cancelled_gl_entry, cancelled_arap_entry, cancelled_stock_entry]
         )
+        database.session.flush()
+        arap_book_entry = ARAPLedgerBookEntry(
+            ledger_entry_id=arap_entry.id,
+            ledger_id=book.id,
+            posting_date=date(2026, 5, 10),
+            document_currency="NIO",
+            book_currency="NIO",
+            document_amount=Decimal("100"),
+            book_amount=Decimal("100"),
+            debit=Decimal("100"),
+            credit=Decimal("0"),
+            is_cancelled=False,
+        )
+        cancelled_arap_book_entry = ARAPLedgerBookEntry(
+            ledger_entry_id=cancelled_arap_entry.id,
+            ledger_id=book.id,
+            posting_date=date(2026, 5, 10),
+            document_currency="NIO",
+            book_currency="NIO",
+            document_amount=Decimal("25"),
+            book_amount=Decimal("25"),
+            debit=Decimal("25"),
+            credit=Decimal("0"),
+            is_cancelled=True,
+        )
+        database.session.add_all([arap_book_entry, cancelled_arap_book_entry])
         database.session.commit()
         ids = {
             "gl": gl_entry.id,
             "arap": arap_entry.id,
+            "arap_book": arap_book_entry.id,
             "stock": stock_entry.id,
             "gl_cancelled": cancelled_gl_entry.id,
             "arap_cancelled": cancelled_arap_entry.id,
+            "arap_book_cancelled": cancelled_arap_book_entry.id,
             "stock_cancelled": cancelled_stock_entry.id,
         }
 
@@ -205,7 +234,15 @@ def _try_direct_cancellation(app, model, entry_id: str) -> None:
         database.session.rollback()
 
 
-@pytest.mark.parametrize("model,key", [(GLEntry, "gl"), (ARAPLedgerEntry, "arap"), (StockLedgerEntry, "stock")])
+@pytest.mark.parametrize(
+    "model,key",
+    [
+        (GLEntry, "gl"),
+        (ARAPLedgerEntry, "arap"),
+        (ARAPLedgerBookEntry, "arap_book"),
+        (StockLedgerEntry, "stock"),
+    ],
+)
 def test_direct_orm_cancellation_requires_audited_service(ledger_cancellation_scenario, model, key):
     """GL, AR/AP, and stock cannot be hidden without reversals and audit metadata."""
     app, ids = ledger_cancellation_scenario
@@ -215,14 +252,22 @@ def test_direct_orm_cancellation_requires_audited_service(ledger_cancellation_sc
     assert _is_cancelled(app, model, ids[key]) is False
 
 
-@pytest.mark.parametrize("model,key", [(GLEntry, "gl"), (ARAPLedgerEntry, "arap"), (StockLedgerEntry, "stock")])
+@pytest.mark.parametrize(
+    "model,key",
+    [
+        (GLEntry, "gl"),
+        (ARAPLedgerEntry, "arap"),
+        (ARAPLedgerBookEntry, "arap_book"),
+        (StockLedgerEntry, "stock"),
+    ],
+)
 @pytest.mark.parametrize("channel", ["core", "textual"])
 def test_bulk_update_cannot_cancel_ledger_evidence(ledger_cancellation_scenario, model, key, channel):
     """Core and textual SQL cannot bypass the audited cancellation service."""
     app, ids = ledger_cancellation_scenario
 
     with app.app_context():
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="servicio auditado"):
             if channel == "core":
                 database.session.execute(database.update(model).where(model.id == ids[key]).values(is_cancelled=True))
                 database.session.commit()
@@ -239,7 +284,12 @@ def test_bulk_update_cannot_cancel_ledger_evidence(ledger_cancellation_scenario,
 
 @pytest.mark.parametrize(
     "model,key",
-    [(GLEntry, "gl_cancelled"), (ARAPLedgerEntry, "arap_cancelled"), (StockLedgerEntry, "stock_cancelled")],
+    [
+        (GLEntry, "gl_cancelled"),
+        (ARAPLedgerEntry, "arap_cancelled"),
+        (ARAPLedgerBookEntry, "arap_book_cancelled"),
+        (StockLedgerEntry, "stock_cancelled"),
+    ],
 )
 @pytest.mark.parametrize("channel", ["core", "textual"])
 def test_bulk_update_cannot_reactivate_cancelled_ledger_evidence(ledger_cancellation_scenario, model, key, channel):
@@ -247,7 +297,7 @@ def test_bulk_update_cannot_reactivate_cancelled_ledger_evidence(ledger_cancella
     app, ids = ledger_cancellation_scenario
 
     with app.app_context():
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="servicio auditado"):
             if channel == "core":
                 database.session.execute(database.update(model).where(model.id == ids[key]).values(is_cancelled=False))
                 database.session.commit()
@@ -262,14 +312,63 @@ def test_bulk_update_cannot_reactivate_cancelled_ledger_evidence(ledger_cancella
     assert _is_cancelled(app, model, ids[key]) is True
 
 
-def test_every_cancellable_evidence_model_has_append_only_listeners():
-    """Todo modelo con `is_cancelled` conserva los guards de actualización y borrado (#925/N16)."""
-    models = sorted(
-        {mapper.class_ for mapper in database.Model.registry.mappers if hasattr(mapper.class_, "is_cancelled")},
-        key=lambda model: model.__name__,
-    )
+@pytest.mark.parametrize(
+    "model,key",
+    [
+        (GLEntry, "gl_cancelled"),
+        (ARAPLedgerEntry, "arap_cancelled"),
+        (ARAPLedgerBookEntry, "arap_book_cancelled"),
+        (StockLedgerEntry, "stock_cancelled"),
+    ],
+)
+def test_orm_rejects_reactivation_with_false_or_zero(ledger_cancellation_scenario, model, key):
+    """False and integer zero cannot clear a persisted cancellation tombstone."""
+    app, ids = ledger_cancellation_scenario
 
-    assert models, "No se encontraron modelos de evidencia con is_cancelled."
-    for model in models:
-        assert model.__mapper__.dispatch.before_update, f"{model.__name__} no bloquea actualizaciones"
-        assert model.__mapper__.dispatch.before_delete, f"{model.__name__} no bloquea borrados"
+    with app.app_context():
+        for value in (False, 0):
+            entry = database.session.get(model, ids[key])
+            assert entry is not None and entry.is_cancelled is True
+            entry.is_cancelled = value
+            with pytest.raises(ValueError, match="servicio auditado|no se reactiva"):
+                database.session.commit()
+            database.session.rollback()
+
+    assert _is_cancelled(app, model, ids[key]) is True
+
+
+@pytest.mark.parametrize(
+    "model,key",
+    [
+        (GLEntry, "gl"),
+        (ARAPLedgerEntry, "arap"),
+        (ARAPLedgerBookEntry, "arap_book"),
+        (StockLedgerEntry, "stock"),
+    ],
+)
+@pytest.mark.parametrize("channel", ["orm", "core", "textual"])
+def test_ledger_evidence_cannot_be_deleted(ledger_cancellation_scenario, model, key, channel):
+    """ORM, Core and textual deletion leave every financial evidence row intact."""
+    app, ids = ledger_cancellation_scenario
+    entry_id = ids[key]
+    expected_message = "servicio auditado" if channel == "textual" else "no se pueden eliminar"
+
+    with app.app_context():
+        with pytest.raises(ValueError, match=expected_message):
+            if channel == "orm":
+                entry = database.session.get(model, entry_id)
+                assert entry is not None
+                database.session.delete(entry)
+                database.session.commit()
+            elif channel == "core":
+                database.session.execute(database.delete(model).where(model.id == entry_id))
+                database.session.commit()
+            else:
+                database.session.execute(
+                    text(f"DELETE FROM {model.__tablename__} WHERE id = :entry_id"),
+                    {"entry_id": entry_id},
+                )
+                database.session.commit()
+        database.session.rollback()
+
+    assert _is_cancelled(app, model, entry_id) is False
