@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from cacao_accounting.database import Currency, Entity, database
+from cacao_accounting.database import database
 from cacao_accounting.imports.models import ImportBatch
 from cacao_accounting.imports.utils import recovery
 
@@ -38,24 +38,12 @@ def _lote(company: str, started_at: datetime) -> ImportBatch:
     return lote
 
 
-def test_recupera_lote_vencido_aunque_la_hora_local_este_atrasada(app, monkeypatch):
+def test_recupera_lote_vencido_aunque_la_hora_local_este_atrasada(entorno_contable_aislado, monkeypatch):
     """Son las 21:00 UTC (15:00 local): un lote de 16:00 UTC ya excedió 4 horas."""
+    app = entorno_contable_aislado.app
     with app.app_context():
-        if database.session.execute(database.select(Currency).filter_by(code="NIO")).scalar_one_or_none() is None:
-            database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
-        database.session.add(
-            Entity(
-                code="alpha-nio",
-                name="Alfa NIO",
-                company_name="Alfa NIO",
-                tax_id="TAX-NIO-1671",
-                currency="NIO",
-                enabled=True,
-            )
-        )
-        database.session.flush()
-        vencido = _lote("alpha-nio", datetime(2026, 11, 1, 16, 0))
-        activo = _lote("alpha-nio", datetime(2026, 11, 1, 19, 0))
+        vencido = _lote("cacao", datetime(2026, 11, 1, 16, 0))
+        activo = _lote("cacao", datetime(2026, 11, 1, 19, 0))
         database.session.commit()
         vencido_id = vencido.id
         activo_id = activo.id
@@ -66,5 +54,8 @@ def test_recupera_lote_vencido_aunque_la_hora_local_este_atrasada(app, monkeypat
         recuperados = recovery.recover_crashed_batches()
 
         assert recuperados == 1
-        assert database.session.get(ImportBatch, vencido_id).import_status == 7
-        assert database.session.get(ImportBatch, activo_id).import_status == 4
+        vencido_persistido = database.session.get(ImportBatch, vencido_id)
+        activo_persistido = database.session.get(ImportBatch, activo_id)
+        assert vencido_persistido.import_status == 7
+        assert vencido_persistido.started_at is None
+        assert activo_persistido.import_status == 4
