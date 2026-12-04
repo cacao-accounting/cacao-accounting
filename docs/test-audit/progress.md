@@ -5090,7 +5090,7 @@
 - Cálculos: no se espera resultado monetario contabilizado; se proporciona una segunda línea para que el caso llegue a validar el documento, y se verifica ausencia de efecto contable ante el rechazo. No aplica cálculo independiente de saldos.
 - Aislamiento: cada caso usa app/base SQLite aislada, archivo en `tmp_path`, referencia UUID y contexto de locale restaurado por `force_locale`; compatible con xdist.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambio productivo ni mutation testing particular.
-- Conteo: REFACTOR 6; 6→6. Sin altas, eliminaciones o consolidaciones. Commit: `PENDIENTE`.
+- Conteo: REFACTOR 6; 6→6. Sin altas, eliminaciones o consolidaciones. Commit: `87a28a3a`.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
