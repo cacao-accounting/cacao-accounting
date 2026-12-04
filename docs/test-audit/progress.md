@@ -870,7 +870,7 @@
 | `tests/test_last_admin_concurrency.py` | 3 | audited; REFACTOR carrera a dos POST autenticados y resultado exacto; REMOVE 2 checks de SQL compilado con motor ficticio; 3→1; final 1 passed, junto a invariant 10 passed; mutación del guard detectada; linters completos OK; commit `670cf8c3` |
 | `tests/test_last_admin_invariant.py` | 9 | audited; REFACTOR 4 pruebas de transición/concurrencia y deadlock a rutas HTTP; REMOVE 2 pruebas directas redundantes con endpoints; 9→7; final 7 passed, junto al archivo de concurrencia 8 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `5878c288` |
 | `tests/test_late_receipt_reclassification.py` | 9 | audited; KEEP los escenarios de atribución por artículo, asignación candidata, fallback, cancelación y tope; REFACTOR entradas unitarias con recepción actual separada; MERGE 1 escenario temporal sintético en el ciclo de posting real; expectativa GL independiente explícita; 9→8; final 8 passed, con los dos archivos de asignación 14 passed; mutación temporal detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `152218a2` |
-| `tests/test_ledger_cancellation_monotonic.py` | 31 | pending |
+| `tests/test_ledger_cancellation_monotonic.py` | 31 | audited; KEEP las transiciones bloqueadas en GL/ARAP/Stock; REFACTOR matriz a los cuatro modelos `is_cancelled` y errores de dominio precisos; REMOVE introspección de listeners; ADD 8 casos de reactivación ORM False/0 y 24 rechazos de borrado ORM/Core/SQL textual; 31→72; archivo 72 passed, junto al matrix de valoración por libro 80 passed; mutación de borrado ORM detectada; checks completos OK; commit `dc1927cf` |
 | `tests/test_ledger_mapping_rule_concurrency.py` | 4 | pending |
 | `tests/test_line_import_company_scalar.py` | 4 | pending |
 | `tests/test_line_import_description_destination_1670.py` | 5 | pending |
@@ -6187,6 +6187,18 @@
 - Mutation check: al omitir temporalmente la validación de último admin en edición, la carrera permitió `ok, ok` en vez de `ok, rejected`; la aserción falló. `admin/services.py` fue restaurado y `git diff --exit-code` verificó que el producto no cambió.
 - Determinismo/calidad: barrera tras autenticar y fijar lectura inicial; identificadores compatibles con el límite público de usuario (15 caracteres). xdist pasó. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 (Pylint con exclusión de la advertencia estándar de nombres de fixtures pytest). Sin cálculos monetarios.
 - Commit: `5878c288` (`test: valida invariantes admin por rutas reales`, Refs: #1767).
+
+### Revisión individual: `tests/test_ledger_cancellation_monotonic.py`
+
+- Módulo: controles internos/R2R/S2P/I2F; inmutabilidad y cancelación monotónica de GL, AR/AP, valoración AR/AP por libro y Stock Ledger (#925).
+- Dependencias: SQLite en memoria por escenario, modos Desktop/Cloud, entidades/libro/cuentas/partes/artículos/bodega y cuatro filas de evidencia reales. El aislamiento crea/dispose engine por caso y xdist asigna fixtures independientes.
+- Línea base: 31 passed en 15.70 s. Final: archivo 72 passed en 34.01 s; junto con `test_stock_ledger_book_entry_database_matrix.py`, 80 passed en 34.74 s.
+- Clasificación: KEEP las matrices de cambio no autorizado `False→True`, bulk Core/textual y no reactivación bulk. REFACTOR ampliar las cuatro filas existentes al modelo ARAPLedgerBookEntry, que solo aparecía en el introspector estructural, y precisar mensajes de rechazo de bulk. REMOVE la prueba que solo inspeccionaba `before_update`/`before_delete` listeners. ADD reactivación ORM con False y 0, y borrado por ORM/Core/SQL textual para cada una de las cuatro clases de ledger. Conteo 31→72: 30 escenarios conductuales de partida se conservan, se añaden 10 combinaciones al ampliar la cuarta clase y 32 casos de transición/borrado; se elimina el introspector.
+- Contratos/assertions: cualquier fila activa persiste con `is_cancelled=False` si se intenta cancelar por fuera del servicio; una lápida `True` no vuelve a estado activo mediante False, 0 ni bulk; el append-only no admite eliminación por las tres vías y cada rechazo confirma la fila persistida intacta. La cancelación auditada mantiene exigencia de servicio autorizado y las pruebas recorren ambos modos.
+- Mutation check: retirar temporalmente el listener ORM `before_delete` de GL hizo que el borrado de GL no lanzara el rechazo en Desktop ni Cloud; ambos casos fallaron. Se restauró el listener y `git diff --exit-code` confirmó que `database/__init__.py` quedó sin cambios.
+- Cálculos: no aplica; no se verifican importes ni saldos.
+- Calidad/paralelismo: xdist pasó en el archivo y en el lote relacionado. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 (Pylint excluye el límite de variables del fixture de seed y el nombre estándar de fixtures pytest). Sin modificaciones productivas.
+- Commit: `dc1927cf` (`test: protege lapidas del ledger en escrituras`, Refs: #925).
 
 ### Revisión individual: `tests/test_late_receipt_reclassification.py`
 
