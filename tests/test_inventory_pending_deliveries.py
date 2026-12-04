@@ -14,6 +14,8 @@ from decimal import Decimal
 
 import pytest
 
+# pylint: disable=redefined-outer-name
+
 from cacao_accounting import create_app
 from cacao_accounting.auth import proteger_passwd
 from cacao_accounting.auth.permisos import cargar_permisos_predeterminados
@@ -200,12 +202,26 @@ def test_pending_deliveries_projection_is_company_scoped(inventory_delivery_scen
     response = client.get("/api/document-flow/pending-deliveries?company=alpha")
 
     assert response.status_code == 200
-    items = response.get_json()["items"]
+    payload = response.get_json()
+    assert payload["company"] == "alpha"
+    items = payload["items"]
     assert [item["source_id"] for item in items] == [ids["alpha_order"]]
-    assert items[0]["source_document_no"] == "SO-ALPHA-1332"
-    assert "rate" not in items[0]
-    assert "amount" not in items[0]
-    assert items[0]["item_code"] == "DEL-ITEM"
+    line = items[0]
+    assert line["source_type"] == "sales_order"
+    assert line["source_item_id"] == ids["alpha_line"]
+    assert line["source_document_no"] == "SO-ALPHA-1332"
+    assert line["item_code"] == "DEL-ITEM"
+    assert Decimal(str(line["qty"])) == Decimal("5")
+    assert Decimal(str(line["pending_qty"])) == Decimal("5")
+    assert Decimal(str(line["pending_qty_in_base_uom"])) == Decimal("5")
+    assert line["uom"] == "UND"
+    assert "rate" not in line
+    assert "amount" not in line
+    assert "customer_name" not in line
+    assert "Cliente Confidencial" not in response.get_data(as_text=True)
+    assert "Cliente Beta" not in response.get_data(as_text=True)
+    assert "12.50" not in response.get_data(as_text=True)
+    assert "62.50" not in response.get_data(as_text=True)
 
     denied = client.get("/api/document-flow/pending-deliveries?company=beta")
     assert denied.status_code == 403
@@ -224,3 +240,6 @@ def test_pending_deliveries_page_renders_logistics_list(inventory_delivery_scena
     assert "DEL-ITEM" in html
     assert f"/sales/delivery-note/new?from_order={ids['alpha_order']}" in html
     assert "SO-BETA-1332" not in html
+    assert "Cliente Confidencial" not in html
+    assert "12.50" not in html
+    assert "62.50" not in html
