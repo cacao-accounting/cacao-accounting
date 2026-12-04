@@ -42,3 +42,16 @@ Al comparar la referencia local inicial `832344a0` con HEAD, las modificaciones 
 - Corrección mínima del commit upstream: añade los dos campos de reserva al conjunto mutable; permite exclusivamente `received_qty`/`billed_qty` y `delivered_qty`/`billed_qty` como cambios de cache en las líneas operativas correspondientes; introduce un contexto acotado para autorizar el puntero exacto de una SalesInvoice posteada únicamente con relación activa, y lo utiliza al crear la entrega desde factura. No relaja la inmutabilidad de cantidades ni de relaciones append-only.
 - Validación después del fix: los tres casos de regresión (cinco ejecuciones parametrizadas) pasan, 5 passed en 12.65 s; los dos archivos completos del commit pasan, 46 passed; suite completa `.venv/bin/python -m pytest -n auto`: 5.573 passed, 61 skipped, 211 warnings en 20:58. Esta validación es local; CI GitHub del commit final todavía no se consultó y no se hizo push.
 - Commit asociado: `28d2c6f7` (`fix: desbloquea caches operativos`, Refs: 2438), cherry-pick firmado del upstream `0080d714`.
+
+## Presupuesto: encabezados duplicados omitidos en CSV (#1479)
+
+- **Archivo:** `cacao_accounting/contabilidad/budget_import_service.py`.
+- **Contrato incumplido:** `BudgetImportService.parse_file()` debe rechazar encabezados ambiguos antes de mapear filas; un campo repetido no puede descartar silenciosamente el valor de una columna.
+- **Evidencia y reproducción anterior a la corrección:** `BudgetImportService().parse_file("presupuesto.csv", b"Cuenta,Centro de Costo,Enero,Enero\\n6000,MAIN,100,\\n")` devuelve `[{"Cuenta": "6000", "Centro de Costo": "MAIN", "Enero": ""}]`. El importe `100` de la primera columna Enero se pierde al sobrescribirse con la segunda.
+- **Resultado correcto independiente:** rechazar el archivo con `BudgetError` de encabezados duplicados antes de devolver filas o staging.
+- **Causa raíz:** `_parse_csv()` construía directamente `csv.DictReader` y no llamaba `_validate_duplicate_headers()`, mientras que XLSX/XLS/ODS pasan por `_matrix_to_dicts()`, que sí aplica esa validación.
+- **Prueba de regresión:** `tests/test_import_duplicate_headers_1479.py`, que invoca el parser público para CSV y XLSX y exige `BudgetError`.
+- **Corrección mínima:** `_parse_csv()` ahora pasa `reader.fieldnames` a `_validate_duplicate_headers()` antes de iterar `DictReader`; conserva el parser existente para filas y evita cambios en normalización de valores.
+- **Evidencia:** regresión esperada ejecutada antes del cambio: CSV falló con `DID NOT RAISE`, XLSX pasó. Tras el cambio, ambos casos pasan y el mensaje de dominio `Encabezados duplicados` se exige.
+- **Validaciones:** archivo regresión 2 passed; con `test_budget_import_empty_and_bom.py` y `test_r2r_budget_import_owner_scope.py`, 10 passed. Black, mypy, Ruff, Flake8, pydocstyle y Complexipy≤20 pasan. Pylint sobre módulo existente reporta advertencias preexistentes fuera de la línea cambiada; `--errors-only --disable=import-error` pasa; test file Pylint 10/10.
+- **Commits:** regresión `6f816788` (`test: valida duplicados CSV y XLSX`); fix productivo pendiente.

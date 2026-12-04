@@ -87,6 +87,7 @@ class BudgetImportService:
         """Parsea un archivo CSV."""
         text_stream = io.StringIO(file_content.decode("utf-8-sig"))
         reader = csv.DictReader(text_stream)
+        self._validate_duplicate_headers(reader.fieldnames or [])
         return [row for row in reader]
 
     def _parse_xlsx(self, file_content: bytes) -> List[Dict[str, str]]:
