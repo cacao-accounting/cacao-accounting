@@ -3,14 +3,20 @@
 
 """#2306: las altas GL bancarias toman el lock de conciliación automática."""
 
+# The full fixture, concurrent worker, and persisted ledger assertions form one
+# realistic integration scenario; splitting it would obscure its lock contract.
+# pylint: disable=too-many-locals,too-many-statements
+
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from decimal import Decimal
 from threading import Event
-from time import sleep
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
 
 from test_purchase_receipt_return_cancel_postgresql import _drop, _isolated_url, _seed
 
@@ -63,6 +69,7 @@ def test_alta_gl_bancaria_espera_el_lock_de_conciliacion():
             database.session.remove()
 
         finished = Event()
+        lock_attempted = Event()
 
         def post_gl() -> None:
             with app.app_context():
@@ -70,6 +77,7 @@ def test_alta_gl_bancaria_espera_el_lock_de_conciliacion():
                     _add_entries(
                         [
                             GLEntry(
+                                posting_date=date(2026, 5, 15),
                                 company="cacao",
                                 ledger_id=book_id,
                                 account_id=bank_gl_id,
@@ -80,6 +88,7 @@ def test_alta_gl_bancaria_espera_el_lock_de_conciliacion():
                                 voucher_id=f"GL-{suffix}",
                             ),
                             GLEntry(
+                                posting_date=date(2026, 5, 15),
                                 company="cacao",
                                 ledger_id=book_id,
                                 account_id=income_id,
@@ -94,19 +103,38 @@ def test_alta_gl_bancaria_espera_el_lock_de_conciliacion():
                     database.session.commit()
                 except Exception:
                     database.session.rollback()
+                    raise
                 finally:
                     finished.set()
                     database.session.remove()
 
         with app.app_context():
             lock_default_scopes("bank_auto_reconcile", [("cacao", None), ("cacao", account_id)])
-            with ThreadPoolExecutor(max_workers=1) as workers:
-                future = workers.submit(post_gl)
-                sleep(0.5)
-                assert not finished.is_set(), "el asiento GL no esperó el lock de conciliación"
-                database.session.commit()
-            future.result(timeout=20)
-            assert finished.is_set()
-            database.session.remove()
+
+            def signal_lock_attempt(_connection, _cursor, statement, _parameters, _context, _executemany):
+                if "default_scope_lock" in statement.lower():
+                    lock_attempted.set()
+
+            engine = database.engine
+            event.listen(engine, "before_cursor_execute", signal_lock_attempt)
+            try:
+                with ThreadPoolExecutor(max_workers=1) as workers:
+                    future = workers.submit(post_gl)
+                    try:
+                        assert lock_attempted.wait(timeout=10), "el posteo GL no intentó adquirir el lock"
+                        assert not finished.is_set(), "el asiento GL no esperó el lock de conciliación"
+                    finally:
+                        database.session.commit()
+                    future.result(timeout=20)
+                assert finished.is_set()
+
+                rows = database.session.execute(database.select(GLEntry).filter_by(voucher_id=f"GL-{suffix}")).scalars().all()
+                assert len(rows) == 2
+                assert {row.account_id for row in rows} == {bank_gl_id, income_id}
+                assert sum((Decimal(str(row.debit)) for row in rows), Decimal("0")) == Decimal("1")
+                assert sum((Decimal(str(row.credit)) for row in rows), Decimal("0")) == Decimal("1")
+            finally:
+                event.remove(engine, "before_cursor_execute", signal_lock_attempt)
+                database.session.remove()
     finally:
         _drop(url, name)

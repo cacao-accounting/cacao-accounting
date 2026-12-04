@@ -748,7 +748,7 @@
 | `tests/test_flow_evidence_postgresql_runtime_role.py` | PostgreSQL Cloud: privilegios mínimos del rol runtime | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline: 1 skipped en7.94 s; faltan las URLs `CACAO_TEST_PG_OWNER_URL` y `CACAO_TEST_PG_RUNTIME_URL`. Contrato y SQL contrastados con `docs/cloud/internal-controls.md`; Black/mypy/Ruff/Flake8/Pylint10/10/pydocstyle pasan. La limitación del entorno PostgreSQL se registra sin bloquear avance, pero el probe requiere ejecución en CI PostgreSQL con roles aislados. Sin cambio ni commit de prueba. |
 | `tests/test_form_line_indexes.py` | Formularios: extracción de índices y líneas en grillas con huecos | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline3 passed en10.13 s; final3 passed en10.69 s. Conserva Request.form real, ausencia de familia y el resultado funcional de `form_line_items` para un hueco; se elimina assertion duplicada de `form_line_indexes` en el caso explícito. Contrato de índices numéricos, aliases únicos y filas vacías. Linters completos OK; commit `a4330eeb`. |
 | `tests/test_generated_identifier_scope.py` | Numeración: unicidad de folios por compañía, tipo y claves globales | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | audited | Baseline6 passed en10.07 s; final6 passed en12.17 s. Cubre folios iguales entre compañías, rechazo dentro de compañía/tipo aunque cambie la serie, separación por tipo, unicidad global interna y generación concurrente por compañías. El caso sin índice parcial conserva el fallback de unicidad del servicio; es simulación en SQLite y no sustituye backend MySQL real. Re nombres Pylint (unicode local y convenciones pytest); checks completos OK. Commit pendiente. |
-| `tests/test_gl_bank_candidate_lock_concurrency.py` | 1 | pending |
+| `tests/test_gl_bank_candidate_lock_concurrency.py` | CTM/R2R: posteo GL espera lock de conciliación bancaria | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline SQLite: 1 skipped (requiere DB externa); baseline PostgreSQL real: 1 passed, aunque el test ocultaba excepción de datos inválidos. Tras refactor, PostgreSQL1 passed en18.98 s y checks completos pasan. Se reemplazó sleep con señal SQL de intento de lock, ahora propaga errores del worker, incluye fecha obligatoria y confirma dos líneas GL persistidas con debe/haber1. |
 | `tests/test_gl_interperiod_reversal_scope.py` | 4 | pending |
 | `tests/test_gl_legacy_removed.py` | 5 | pending |
 | `tests/test_heroku_buildpack_contract.py` | 8 | pending |
@@ -4677,4 +4677,17 @@
 - Evaluación de backend: el caso que elimina el índice parcial verifica el fallback de servicio útil para backends que no soportan el índice condicional, pero lo ejecuta sobre SQLite; no se presenta como validación real de MySQL. La carrera verificada permite el mismo folio entre compañías en SQLite con archivos aislados; PostgreSQL/MySQL dependen de sus propios checks de CI.
 - Aislamiento: archivos por prueba/worker, nombres acotados y sesiones retiradas; concurrencia sincronizada con `Barrier`, sin sleeps ni orden compartido.
 - Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Renombrada variable local con tilde; supresión Pylint solo para inyección de fixture pytest.
-- Commit: pendiente de crear.
+- Commit: `cf98459e` (`test: audit generated identifier scope`).
+
+
+### Revisión individual: `tests/test_gl_bank_candidate_lock_concurrency.py`
+
+- Módulo: CTM/R2R; serialización de altas GL que compiten con conciliación automática bancaria (#2306).
+- Dependencias: PostgreSQL real y base desechable creada/desechada mediante helpers compartidos con `test_purchase_receipt_return_cancel_postgresql`; seed de cuentas/libro, locks transaccionales y worker concurrente. No mocks. En PostgreSQL el archivo se puede ejecutar con `CHECK_DATABASE=true` y `CACAO_DATABASE_URL` del contenedor de pruebas.
+- Línea base: pytest local con SQLite — 1 skipped por `pytestmark=database`. Se proporcionó conexión al PostgreSQL del stack: antes de editar, 1 passed en18.06 s; el resultado era falso positivo porque se capturaba cualquier excepción en worker.
+- Auditoría: REFACTOR (1). Se quitó `sleep(0.5)` y ahora un evento SQLAlchemy señaliza que el worker llegó al SQL de lock; mientras la transacción principal sostiene el lock, `finished` debe seguir sin activarse. Se propagan errores del worker vía `Future.result()`. Un intento reveló que la propia fixture omitía el `posting_date` obligatorio de `GLEntry`; se fijó `2026-05-15`. Tras liberar el lock, la prueba consulta el ledger y verifica las dos cuentas y débitos/créditos exactos de1.
+- Validación: con PostgreSQL real, la prueba corregida pasó (1 passed en18.98 s). Un ciclo intermedio falló correctamente por `NotNullViolation` en datos incompletos, sin cambios al producto. Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
+- Contabilidad independiente: asiento de dos líneas, cuenta de banco débito1 y cuenta de ingreso crédito1, total debe=haber=1; NIO/moneda no forma parte del importe afirmado. Esto valida tanto éxito de posteo como bloqueo concurrente.
+- Aislamiento: lock se sincroniza con `Event`, worker con `Future`, espera limitada; evento engine se retira en `finally`; base PostgreSQL de prueba se elimina vía `_drop`. No sleep ni shared database entre ejecuciones.
+- Mutation: no se aplicó mutación de lock tras fortalecer señal del intento SQL.
+- Commit: pendiente de crear (`Refs: 2306`).
