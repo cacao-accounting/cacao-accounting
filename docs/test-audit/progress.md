@@ -18,6 +18,7 @@
 - Tras la auditoría del grupo de revaluación (HEAD `53381ce5`, fix de caché incorporado): `.venv/bin/python -m pytest -n auto` — 5.566 passed, 61 skipped, 207 warnings, 22:01; 5.627 casos, 4 workers, exit 0. Sin fallos. CI remoto para este HEAD y una corrida final con worker-count alternativo siguen pendientes.
 - Repetición completa durante esta etapa (HEAD `b2c6fdc2`, tras incorporar localmente `0080d714` y las auditorías de importaciones/Incoterms): `.venv/bin/python -m pytest -n auto -q` — 5.554 passed, 61 skipped, 208 warnings en 24:05; 5.615 casos, código de salida 0. La advertencia de `PytestUnraisableExceptionWarning`/`KeyboardInterrupt` mencionada en la corrida previa no se reprodujo. CI de GitHub para este HEAD sigue sin verificarse; no se hizo push.
 - Tras la auditoría del alcance del reporte de traslados (HEAD `4151f109`, con `0080d714` en su historia): `.venv/bin/python -m pytest -n auto -q` — 5.557 passed, 61 skipped, 208 warnings, 23:37; 5.618 casos, exit 0. La corrida incluyó el test de alcance en edición antes de un cambio solo de formato; el archivo y sus tres relacionados volvieron a pasar después del formato. CI remoto y una corrida global con cantidad alternativa de workers siguen pendientes.
+- En HEAD `e55865a7` (`0080d714` es ancestro): `.venv/bin/python -m pytest -n auto -q` — 5.557 passed, 61 skipped, 208 warnings, 20:25; exit 0. Al terminar se emitió `PytestUnraisableExceptionWarning` desde el callback de garbage collection de SQLAlchemy con `KeyboardInterrupt`, aunque la corrida cerró con código 0. La suite no reportó fallos. CI remoto y una corrida global con cantidad alternativa de workers siguen pendientes.
 
 ## Archivos auditados
 
@@ -827,7 +828,7 @@
 | `tests/test_inventory_uom_read_permissions.py` | 3 | audited; KEEP 1, REFACTOR 2 denegaciones; 3→3; archivo 3 passed; ambas rutas detectan guard mutation; linters OK; commit `84e11a7a` |
 | `tests/test_inventory_valuation_invalid_company.py` | 3 | audited; REFACTOR 3; 3→3; final 3 passed, relacionados 5 passed/1 skipped; validación de compañía mutada y detectada; linters OK; commit `1ca566ae` |
 | `tests/test_item_category_search_value.py` | 1 | audited; REFACTOR 1; 1→1; final 1 passed; mutación name-for-ID detectada; linters OK; commit `18ec3400` |
-| `tests/test_item_default_uom_request_lines_1847.py` | 3 | pending |
+| `tests/test_item_default_uom_request_lines_1847.py` | 3 | audited; REFACTOR 3; 3→3; final 3 passed, relacionado 5 passed; mutation de guardas de servicio y ORM detectada; linters OK; commit `5ee9c35b` |
 | `tests/test_item_delete_award_usage.py` | 2 | pending |
 | `tests/test_item_detail_company_scope.py` | 6 | pending |
 | `tests/test_item_edit_company_scope.py` | 17 | pending |
@@ -5690,3 +5691,17 @@
 - Determinismo/xdist: nombre con UUID y base SQLite aislada por snapshot de worker; sin limpieza manual ni datos compartidos entre pruebas.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; test final en xdist exitoso. No hay defectos de producto.
 - Commit de prueba: `18ec3400` (`test: valida ID de categoría en Smart Select`, `Refs: #1850`).
+
+
+### Revisión individual: `tests/test_item_default_uom_request_lines_1847.py`
+
+- Módulo: I2F/UOM; líneas documentales existentes bloquean cambiar la UOM base del artículo (#1847, issue cerrado `fixed`). Casos: solicitud de compra, cotización de venta y línea de landed cost.
+- Dependencias: fixture `entorno_contable_aislado` con SQLite aislado por caso; UOM e ítem propios con UUID; proveedor seed `PRV001` para el landed cost. Sin mocks.
+- Línea base: 3 passed en 8.93 s con `pytest -n auto`; final 3 passed en 8.82 s. El archivo relacionado `test_item_uom_base_frozen_1334.py` pasó 5 casos en 9.23 s.
+- Clasificación: REFACTOR 3 casos, 3→3. Se parametrizó cada constructor junto con el modelo de línea correspondiente. Tras confirmar rechazo del servicio y del listener ORM, el test ahora revierte la sesión y verifica que el artículo conserva su UOM base y que la línea persistida mantiene cantidad `2` y su UOM original.
+- Contrato: las líneas persistidas son evidencia histórica; no se puede reinterpretar la cantidad de un documento mediante el cambio posterior de UOM base. El rechazo del flush no cambia el artículo ni reescribe la línea. Solicitud y cotización almacenan `qty_in_base_uom=2`; landed cost almacena `qty=2`, `uom=base`, `rate=10` y `amount=20` (2×10). No se encontró resultado esperado incorrecto; no hay cálculo financiero bajo prueba fuera de la igualdad cantidad×tasa del fixture.
+- Mutation check: quitar temporalmente `PurchaseRequestItem` de `_item_has_records()` hizo fallar el resultado funcional del servicio (`True` en vez de `False`). Quitar temporalmente la tabla de `_item_has_usage()` hizo fallar la expectativa de rechazo del flush (`DID NOT RAISE`). Ambos archivos productivos se restauraron byte a byte; no hay cambios productivos.
+- Determinismo: UUID por caso, fixture de base aislada, sin archivos/puertos/estado global compartido. Validado con xdist en baseline y final.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` limpio.
+- Hallazgos: ninguno; los tres casos siguen siendo distintos por el tipo de documento y la superficie ORM de persistencia. Sin eliminaciones ni modificaciones al producto.
+- Commit de prueba: `5ee9c35b` (`test: conserva UOM tras rechazo documental`, `Refs: #1847`).
