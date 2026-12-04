@@ -770,7 +770,7 @@
 | `tests/test_import_date_normalization.py` | 21 | audited |
 | `tests/test_import_document_row_validation.py` | 4 | audited |
 | `tests/test_import_duplicate_headers_1479.py` | 2 | audited |
-| `tests/test_import_empty_cells_normalized.py` | 2 | pending |
+| `tests/test_import_empty_cells_normalized.py` | 2 | audited |
 | `tests/test_import_empty_file_rejected.py` | 3 | pending |
 | `tests/test_import_excel_native_dates_consumer.py` | 2 | pending |
 | `tests/test_import_expired_batch_receipt.py` | 4 | pending |
@@ -4996,3 +4996,13 @@
 - Alcance: suite unitaria completa, ejecutada después de `c8723ae7`; incluye las dos variantes CSV/XLSX del contrato #1479.
 - Incidencias: ningún test falló. Los warnings incluyen claves JWT de pruebas más cortas que la recomendación, usos de `Query.get()` legado y advertencias existentes de ordenamiento SQLAlchemy; no impidieron la corrida.
 - Validación local; no equivale a CI de GitHub. No se hizo push.
+
+### Revisión individual: `tests/test_import_empty_cells_normalized.py`
+
+- Módulo: importaciones CTM; normalización de celdas vacías de extractos bancarios y pronósticos de caja (#1033).
+- Línea base/final: `.venv/bin/python -m pytest -n auto tests/test_import_empty_cells_normalized.py -q` — 2 passed en 8.85 s. No hubo cambios, por tanto el mismo resultado es la validación posterior.
+- Contratos: las celdas `None` para referencia/descripción/nota/concepto llegan como cadena vacía; moneda vacía usa NIO. Las expectations coinciden directamente con `_text(value, default)`, que devuelve el default para None o texto en blanco. No son pruebas de existencia ni de librería: invocan `build_document` observable y afirman valores transformados.
+- Cálculos: se pasan depósito 10 y monto de pronóstico 25, pero esta prueba no pretende comprobar cálculos ni persistencia; no deriva resultados monetarios. Mantener los checks limitados al contrato de normalización evita ampliar su alcance accidentalmente.
+- Clasificación: KEEP 2, sin refactor, merge, eliminación, reemplazo ni adición. Sin modificación del producto. No se requirieron pruebas relacionadas dado que no cambiaron código ni fixtures compartidas.
+- Paralelismo/calidad: `pytest -n auto` pasó. Black (127), Ruff, Flake8, mypy, pydocstyle y Pylint (10/10) pasan.
+- Commit de cambios en la prueba: ninguno; no se necesitó refactor. La fila de inventario y esta evidencia se registran en el commit de progreso.
