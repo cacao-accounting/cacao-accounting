@@ -3,6 +3,8 @@
 
 """#2332: un rechazo de numeración externa no deja identidad ni consumo parcial."""
 
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 import uuid
@@ -11,18 +13,19 @@ from types import SimpleNamespace
 
 import pytest
 
-import cacao_accounting.document_identifiers as document_identifiers
+from cacao_accounting import document_identifiers
 from cacao_accounting.database import (
     ExternalCounter,
     ExternalNumberUsage,
     GeneratedIdentifierLog,
     NamingSeries,
+    Sequence,
+    SeriesSequenceMap,
     database,
 )
 from cacao_accounting.document_identifiers import (
     ExternalNumberDuplicateError,
     IdentifierConfigurationError,
-    _ensure_series_sequence,
     assign_document_identifier,
 )
 
@@ -53,7 +56,23 @@ def escenario(entorno_contable_aislado):
         )
         database.session.add_all([serie, contador])
         database.session.flush()
-        _ensure_series_sequence(serie)
+        secuencia = Sequence(
+            name="Secuencia de numeración atómica",
+            current_value=0,
+            increment=1,
+            padding=5,
+            reset_policy="never",
+        )
+        database.session.add(secuencia)
+        database.session.flush()
+        database.session.add(
+            SeriesSequenceMap(
+                naming_series_id=serie.id,
+                sequence_id=secuencia.id,
+                priority=0,
+                condition=None,
+            )
+        )
         database.session.commit()
         return SimpleNamespace(application=application, serie_id=serie.id, contador_id=contador.id)
 
