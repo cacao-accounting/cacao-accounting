@@ -802,7 +802,7 @@
 | `tests/test_import_template_locale_isolation.py` | 8 | audited |
 | `tests/test_import_template_serial_column.py` | 5 | audited |
 | `tests/test_import_unsupported_record_type.py` | 7 | audited |
-| `tests/test_import_validation_translations.py` | 1 | pending |
+| `tests/test_import_validation_translations.py` | 1 | audited |
 | `tests/test_import_worker_commit_lease.py` | 2 | pending |
 | `tests/test_import_zero_exchange_rate_1382.py` | 4 | pending |
 | `tests/test_incoterm_catalog_policy.py` | 3 | pending |
@@ -5373,3 +5373,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Skip de rutas de import en Desktop permanece condicionado y documentado. Sin modificaciones productivas.
 - Conteo: KEEP 5, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 7→7.
 - Commit: `8c469699` (`test: afirma rechazo de tipos sin adaptador`).
+
+### Revisión individual: `tests/test_import_validation_translations.py`
+
+- Módulo: importaciones y soporte multilingüe; tres mensajes visibles deben tener traducción inglesa en el catálogo compilado (#2070/#2073/#2074).
+- Dependencias: archivo `messages.mo` del repositorio y `gettext.GNUTranslations`; no requiere app, DB, locale de proceso ni mocks.
+- Línea base: 1 passed en 8.65 s. Final: 1 passed en 8.48 s, incluso ejecutada desde `/tmp` con ruta absoluta.
+- REFACTOR (1): la ruta del catálogo se resuelve desde `Path(__file__)` en vez del directorio de trabajo; el test deja de depender de que el runner invoque pytest desde la raíz.
+- KEEP: se preservan las tres traducciones exactas y su catálogo binario compilado. No se derivan expectativas desde el `.po` ni desde la misma función de producción.
+- Contrato/cálculos: verifica traducciones exactas de validación booleana `enabled`, subtipo documental y tipo de pago. Sin cálculo contable.
+- Paralelismo: solo lectura del catálogo, sin estado mutable; xdist pasa.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios productivos.
+- Conteo: KEEP 0, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 1→1.
+- Commit: `1c4a0ed9` (`test: desacopla traducciones del cwd`).
