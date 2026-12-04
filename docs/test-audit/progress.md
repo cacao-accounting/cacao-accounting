@@ -863,7 +863,7 @@
 | `tests/test_landed_cost_functional_valuation.py` | 1 | audited; REFACTOR 1: contrasta conversión USD/NIO en bin, SVL, Stock Ledger y allocation; 1→1; final 1 passed; con proforma relacionada 8 passed; mutación de omitir conversión detectada; linters completos OK; commit `194f6cbe` |
 | `tests/test_landed_cost_import_items_form_1435.py` | 2 | audited; REPLACE 2 tests sintéticos con 1 POST HTTP real y evidencia documental; 2→1; con formulario y validaciones relacionadas 21 passed; mutación de parser detectada; linters completos OK; commit `64abce7e` |
 | `tests/test_landed_cost_list_link.py` | 1 | audited; REFACTOR 1: valida que etiqueta y href pertenezcan al mismo enlace; final 1 passed; mutación a destino incorrecto detectada; linters completos OK; commit `a4ed241a` |
-| `tests/test_landed_cost_proforma_balance.py` | 7 | pending |
+| `tests/test_landed_cost_proforma_balance.py` | 7 | audited; REFACTOR 6 aserciones y rutas de error; KEEP 1; 7→7; relacionados de valuación y Stock Ledger 10 passed; mutación de importe detectada; linters OK; commit `d386a298` |
 | `tests/test_landed_cost_rounding_nonnegative_1759.py` | 2 | pending |
 | `tests/test_landed_cost_stock_ledger_1726.py` | 2 | pending |
 | `tests/test_landed_cost_weight_volume.py` | 13 | pending |
@@ -6118,6 +6118,17 @@
 - Mutation check: cambiar el destino a la ruta del listado eliminó la pareja etiqueta/detalle esperada y el test falló. Template restaurado byte a byte, sin diff.
 - Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios al producto/configuración.
 - Commit: `a4ed241a` (`test: verifica enlace de detalle landed cost`, Refs: #2147).
+
+### Revisión individual: `tests/test_landed_cost_proforma_balance.py`
+
+- Módulo: S2P/R2R/I2F, proforma de cargos capitalizables de Landed Cost (#1757).
+- Dependencias: entorno contable SQLite aislado, mapper y orquestador reales para proforma, y posting real para rechazos; GL/SLE/asignaciones consultados después de fallas. Sin mocks.
+- Línea base: 7 passed en 13.23 s. Final con valuación funcional y ledger Stock de Landed Cost: 10 passed en 14.98 s.
+- Clasificación: REFACTOR 6; KEEP 1 caso de falta de cuenta de inventario. La proforma ahora exige el mapa exacto de cuentas/importes. Se retiraron llamadas redundantes al builder privado de los rechazos; la ruta pública de posting reproduce el error y se comprueba ausencia de efectos parciales. El caso de puente de otra compañía ahora también valida posting y estado sin evidencia. Conteo 7→7.
+- Cálculo independiente: base neta del ítem NIO100, cargo capitalizable NIO10 y método `by_value`; proporción 100/100=1, asignación 10×1=NIO10. Resultado esperado Dr Inventario NIO10 / Cr Puente NIO10, total débito=crédito. Reglas contrastadas con `docs/tax-cost-engines/landed-cost-engine.es.md`.
+- Mutation check: aumentar temporalmente el débito de inventario en NIO1 desbalanceó la proforma y falló la assertion `is_balanced`. `mapper.py` fue restaurado byte a byte, sin diff.
+- Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 (Pylint suprimió solo advertencias de nombre de fixture y helper de escenario con 16 locales). Sin cambios a producto/configuración.
+- Commit: `d386a298` (`test: valida proforma de landed cost`, Refs: #1757).
 
 ### Entregas de issues durante la auditoría
 
