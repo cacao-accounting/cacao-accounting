@@ -637,7 +637,7 @@
 | `tests/test_dead_code_contract.py` | 88 | audited |
 | `tests/test_dead_gettext_fallbacks_1119.py` | 7 | audited |
 | `tests/test_debit_note_pagination_endpoint.py` | 1 | audited |
-| `tests/test_decimal_input_coercion.py` | 22 | pending |
+| `tests/test_decimal_input_coercion.py` | 22 | audited |
 | `tests/test_default_accounts_configured_count.py` | 1 | pending |
 | `tests/test_default_accounts_delete_guard.py` | 14 | pending |
 | `tests/test_default_permissions_idempotent.py` | 1 | pending |
@@ -3464,3 +3464,14 @@
 - Mutation testing: fijar temporalmente en la plantilla el paginador al endpoint de devoluciones hizo fallar la assertion del enlace. El producto fue restaurado de inmediato y `git diff -- cacao_accounting` quedó vacío. Cambiar el argumento `list_endpoint` del contexto no alteró el HTML porque la plantilla usa `request.endpoint`, evitando acoplamiento con ese parámetro interno.
 - Determinismo/linters: sufijo UUID evita colisiones; xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado.
 - Commit: `06cb43b8` (`test: cubre nota de debito en pagina dos`).
+
+### Revisión individual: `tests/test_decimal_input_coercion.py`
+
+- Módulo: fronteras numéricas y validación HTTP de tasas de impuesto.
+- Dependencias/componentes: helper puro `coerce_decimal`, endpoint de alta de `Tax`, Flask client y base de worker aislada por la fixture autouse.
+- Resultado previo: 22 passed en 9.62 s. Resultado posterior a restaurar mutación: 22 passed en 10.22 s. Relacionados de administración fiscal: 35 passed en 13.79 s.
+- KEEP los 22 casos: entradas decimales/números finitos conservan su valor exacto; parsing inválido y NaN/sNaN/±Infinity se rechazan; positivity excluye cero y negativos; non-negative acepta cero; límite de escala elimina ceros no significativos, rechaza dígitos fraccionarios significativos extra y no redondea; combinaciones inválidas de restricciones fallan. La ruta HTTP rechaza `abc`, NaN e Infinity, muestra mensaje localizado y no persiste el impuesto identificado.
+- Cálculo independiente: no hay cálculos contables/fiscales comprobados; la coerción se contrasta con valores explícitos `Decimal` (p.ej., `1.2300` permanece numéricamente 1.2300; `1.23456` excede cuatro dígitos significativos de fracción y se rechaza sin cuantizar). Decimal igualdad no preserva representación/escala como formato y las pruebas no la afirman.
+- Mutation testing: al omitir el guard de finitud, los cuatro casos (`NaN`, `sNaN`, `Infinity`, `-Infinity`) fallaron por falta de `ValueError`; restaurado `numbers.py`, diff de producto vacío y los 22 casos pasaron.
+- Determinismo/linters: sin estado global mutable; xdist con cuatro workers pasa. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
+- Sin cambios de test o producto: auditado sin commit.
