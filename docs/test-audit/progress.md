@@ -811,7 +811,7 @@
 | `tests/test_initial_credentials.py` | 17 | audited |
 | `tests/test_inline_translation_tojson_1859.py` | 3 | audited |
 | `tests/test_internal_control_sql_detection.py` | 13 | audited |
-| `tests/test_inventory_batch_company_scope.py` | 2 | pending |
+| `tests/test_inventory_batch_company_scope.py` | 2 | audited |
 | `tests/test_inventory_batch_creation_race.py` | 1 | pending |
 | `tests/test_inventory_batch_posted_date_1413.py` | 2 | pending |
 | `tests/test_inventory_delivery_permissions.py` | 5 | pending |
@@ -5477,3 +5477,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
 - Conteo: KEEP 13, REFACTOR/MERGE/REMOVE/REPLACE/ADD 0; 13→13.
 - Commit: ninguno para el archivo; solo se registra el progreso.
+
+### Revisión individual: `tests/test_inventory_batch_company_scope.py`
+
+- Módulo: Inventario/RBAC Cloud; aislamiento de lista, detalle, saldo y movimientos de lotes compartidos entre compañías.
+- Dependencias: app y SQLite en memoria aislados, dos compañías, rol y usuario con acceso solo a Alpha, usuario sin permiso de consulta, Item/UOM, dos lotes y tres movimientos.
+- Línea base: 2 passed en 9.32 s. Final con `tests/test_inventory_batch_posted_date_1413.py`: 4 passed en 11.31 s.
+- KEEP (1): usuario autenticado sin permiso recibe 403 tanto en lista como detalle.
+- REFACTOR (1): detalle de lote compartido demuestra por filas renderizadas que solo Alpha aparece; cantidad y saldo ahora se convierten a `Decimal` en vez de exigir la presentación interna de nueve decimales. También afirma cantidad del movimiento Alpha.
+- Cálculo independiente: Alpha recibe 5 unidades a 10 NIO = saldo 5 unidades y 50 NIO. Beta tiene 70 unidades/700 NIO en el mismo lote y 9/90 en un lote solo Beta; ninguno debe filtrarse a la vista/lista del usuario Alpha y el lote solo Beta responde 404.
+- Aislamiento/xdist: DB por prueba, códigos y documentos UUID, teardown dispone el engine; xdist y prueba relacionada pasaron. Sin cambios productivos.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado; el saldo esperado exacto detecta omisión de filtro de compañía.
+- Conteo: KEEP 1, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
+- Commit: `10b9d7d5` (`test: comprueba saldos visibles por compañía`).
