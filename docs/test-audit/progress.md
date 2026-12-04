@@ -768,7 +768,7 @@
 | `tests/test_import_corrupt_reader_recovery.py` | 4 | audited |
 | `tests/test_import_csv_fallback_delimiters.py` | 22 | audited |
 | `tests/test_import_date_normalization.py` | 21 | audited |
-| `tests/test_import_document_row_validation.py` | 4 | pending |
+| `tests/test_import_document_row_validation.py` | 4 | audited |
 | `tests/test_import_duplicate_headers_1479.py` | 1 | pending |
 | `tests/test_import_empty_cells_normalized.py` | 2 | pending |
 | `tests/test_import_empty_file_rejected.py` | 3 | pending |
@@ -4961,3 +4961,16 @@
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
 - Clasificación/counts: KEEP 15, REFACTOR 6; 21 pruebas antes/después, sin altas/eliminaciones/consolidaciones. Sin cambios al producto.
 - Commit asociado: `d4281e7b` (`test: endurece contratos de fechas importadas`; Refs: #1055, #1529).
+
+### Revisión individual: `tests/test_import_document_row_validation.py`
+
+- Módulo: importaciones S2P/I2F/O2C; identificación de artículo por código y requisito de bodega para recepciones y entregas de inventario (#1198).
+- Dependencias: `DeliveryNoteAdapter` y `PurchaseReceiptAdapter` completos; modelos Item/UOM/Party y la DB real de `entorno_contable`, moneda NIO, período abierto mayo 2026, cliente/proveedor y bodega BOD01. Los artículos/UOM nuevos reciben sufijo UUID; entorno de pytest restaura su DB por caso.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_document_row_validation.py -q` — 4 passed en 12.13 s. Final: 4 passed en 13.57 s y, después del mutation check/restauración, 4 passed en 10.69 s. Relacionado con `test_purchase_receipt_warehouse_required.py`: 6 passed en 12.01 s.
+- REFACTOR (4 instancias parametrizadas): reemplazadas llamadas al helper privado `_validate_document_row` y assertions permisivas `any(...)` por `validate_document` público. Sin bodega ahora el error completo esperado es exactamente el único error; con Party activo, fecha dentro del período abierto, moneda funcional, cantidad/UOM válidas y BOD01, el documento obtiene `errors == []`. Así el caso positivo ya no pasa si existen errores ajenos y el caso negativo prueba la validación del importador observable.
+- Contrato/cálculos: “producto” se resuelve por el código textual del Item, la recepción y la entrega de un artículo de inventario requieren bodega, y la bodega activa de la compañía es válida. El precio NIO10 solo prepara el dato requerido y no se calcula/documenta total en esta prueba; no hay cálculo contable.
+- Aislamiento/xdist: artículo y UOM tienen UUID, party/warehouse de fixture se consultan dentro de sesión activa por códigos deterministas, período fijo 2026-05-15 dentro del período abierto seeded; `-n auto` pasó. Un intento inicial con atributos ORM detached falló solo por preparación de la prueba; se sustituyó por consultas/valores dentro de contexto válido, sin tocar producto.
+- Mutation: retiré temporalmente el guard de bodega en `transaction_documents.py`. Las dos variantes sin bodega fallaron (DeliveryNoteAdapter y PurchaseReceiptAdapter); mutation restaurada byte por byte y `git diff --exit-code -- cacao_accounting/imports/adapters/transaction_documents.py` pasó. El archivo completo volvió a pasar inmediatamente después.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
+- Clasificación/counts: REFACTOR 4; sin pruebas nuevas/eliminadas/consolidadas, cardinalidad 4→4. Sin modificación productiva.
+- Commit asociado: `c133d4ec` (`test: valida filas importadas de inventario`; Refs: #1198).
