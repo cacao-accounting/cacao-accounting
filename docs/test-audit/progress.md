@@ -723,7 +723,7 @@
 | `tests/test_financial_report_ledger_validation.py` | R2R/RBAC: alcance y selección del ledger en reportes | 15 | 9 | 6 | 0 | 0 | 0 | 0 | 15 | audited | Baseline 15 passed/11.35 s; final 15 passed/11.72 s; con validación de período 24 passed/11.51 s. Rechazo 400 y selección por código/ID/default con moneda observada. Mutación omitiendo validación de entrada: los 3 casos multiempresa detectaron HTTP 200. Una mutación de un predicado aislado sobrevivió por otra defensa del servicio. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan 10/10; commit `test: valida alcance de ledger en reportes` (`Refs: #2194`). |
 | `tests/test_financial_report_period_validation.py` | R2R: período contable para reportes GL | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | 9 passed en línea base/13.29 s; junto con validación ledger 24 passed/11.51 s. Inexistente y ajeno rechazados en tres rutas; período válido por ID/nombre aceptado. Al omitir temporalmente `_validate_requested_period`, los seis rechazos devolvieron 200 y fallaron. Sin cambios de prueba/producto; se registra auditoría en commit docs `docs: registra auditoria de periodos` (`Refs: #1248`). |
 | `tests/test_financial_report_section_labels.py` | R2R: etiquetas del estado de flujo de efectivo | 4 | 0 | 3 | 1 | 0 | 0 | 0 | 3 | audited | Se consolidó el caso separado y duplicado de `operating`; 3 labels exactas (Operación, ACTIVIDADES DE INVERSIÓN, ACTIVIDADES DE FINANCIAMIENTO). Baseline 4 passed/8.75 s; final 3 passed/8.15 s; con estado de flujo 5 passed/9.61 s. Mutación de etiqueta operating detectada. Linters pasan 10/10; commit `test: verifica etiquetas del flujo de efectivo` (`Refs: #2193`). |
-| `tests/test_fiscal_closing_cancel_permission.py` | 4 | pending |
+| `tests/test_fiscal_closing_cancel_permission.py` | R2R/RBAC: autorización de anulación de cierre fiscal | 4 | 1 | 3 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/11.27 s; final 4 passed/12.11 s; grupo relacionado 10 passed/11.59 s. Rechazo confirma status/fecha/actor/motivo intactos y cero GL; UI verifica acción real solo para admin; traducción en catálogo. Mutación del guard dio 302 y fue detectada. Linters pasan 10/10; commit `test: protege permiso de cierre fiscal` (`Refs: #1786`). |
 | `tests/test_fiscal_engine_country_filter.py` | 5 | pending |
 | `tests/test_fiscal_item_category_condition.py` | 16 | pending |
 | `tests/test_fiscal_manual_rule_duplicates.py` | 6 | pending |
@@ -4391,3 +4391,16 @@
 - Validación/calidad: xdist individual y junto con el estado de flujo; black, ruff, flake8, mypy, pydocstyle y pylint pasan (10/10). Sin modificaciones productivas.
 - Hallazgos: no hay defectos de producto; se eliminó una prueba duplicada y se hizo más estricto el oráculo restante.
 - Commit: `test: verifica etiquetas del flujo de efectivo` (`Refs: #2193`).
+
+
+### Revisión individual: `tests/test_fiscal_closing_cancel_permission.py`
+
+- Módulo: R2R/RBAC, actor autorizado para invocar la anulación genérica de un cierre de año fiscal (issue #1786).
+- Dependencias: cada caso construye app SQLite propia sobre `StaticPool`, schema nuevo, usuarios/roles/compañía/libro con sufijos UUID, cliente autenticado por cookie Flask; descarga el engine al terminar. No usa DB compartida, servicios externos ni mocks.
+- Línea base: 4 casos, 4 passed en 11.27 s. Resultado después de los cambios: 4 passed en 12.11 s con xdist. Junto con `test_fiscal_year_closing_company_scope.py` y `test_fiscal_year_closing_classification_case.py`: 10 passed en 11.59 s.
+- KEEP (1): verificación de que el msgid de rechazo de permiso tiene traducción inglesa compilada. REFACTOR (3): la operación rechazada verifica además que permanecen `status=submitted`, `cancelled_at/by/reason` nulos y no hay filas GL asociadas; las pruebas de UI ahora buscan la acción POST a la ruta de anulación del cierre en lugar de la etiqueta de botón. Conserva tanto el rechazo del actor contable como la acción disponible al administrador.
+- Cálculos: no aplica; moneda NIO y tasa 1 solo configuran el envoltorio del documento. No se afirman saldos.
+- Mutation check: desactivar temporalmente la guarda de rol en la ruta llevó al actor contable al intento de cancelación; la respuesta fue redirect 302 en vez de 403 y el caso falló. El escenario no contiene líneas GL (aislamiento enfocado en autorización); el flujo posterior reportó ausencia de entradas a reversar, no se produjo cancelación. Código restaurado y diff productivo vacío.
+- Validación/calidad: xdist individual y grupo relacionado pasan. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
+- Hallazgos/limitaciones: no hay defecto de producto. El fixture representa el documento enviado con bandera de cierre y no valida la contabilización ni el flujo administrativo de reversión; esos contratos quedan fuera de este test de autorización. No se modificó producto.
+- Commit: `test: protege permiso de cierre fiscal` (`Refs: #1786`).

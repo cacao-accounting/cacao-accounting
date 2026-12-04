@@ -14,6 +14,7 @@ import pytest
 from babel.support import Translations
 from sqlalchemy.pool import StaticPool
 
+# pylint: disable=redefined-outer-name
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
@@ -21,6 +22,7 @@ from cacao_accounting.database import (
     ComprobanteContable,
     Currency,
     Entity,
+    GLEntry,
     Modules,
     Roles,
     RolesAccess,
@@ -146,6 +148,13 @@ def test_contador_no_puede_anular_cierre_fiscal_por_ruta_generica(cierre_fiscal_
     with app.app_context():
         journal = database.session.get(ComprobanteContable, ids["cierre"])
         assert journal.status == "submitted"
+        assert journal.cancelled_at is None
+        assert journal.cancelled_by is None
+        assert journal.cancel_reason is None
+        assert (
+            database.session.execute(database.select(GLEntry.id).where(GLEntry.voucher_id == ids["cierre"])).scalars().all()
+            == []
+        )
 
 
 def test_contador_no_ve_el_boton_de_anulacion_del_cierre(cierre_fiscal_escenario):
@@ -156,7 +165,8 @@ def test_contador_no_ve_el_boton_de_anulacion_del_cierre(cierre_fiscal_escenario
     response = client.get(f"/accounting/journal/{ids['cierre']}")
 
     assert response.status_code == 200
-    assert "Anular comprobante" not in response.get_data(as_text=True)
+    cancel_action = f'action="/accounting/journal/{ids["cierre"]}/cancel"'
+    assert cancel_action not in response.get_data(as_text=True)
 
 
 def test_administrador_conserva_la_accion_de_anulacion(cierre_fiscal_escenario):
@@ -167,7 +177,8 @@ def test_administrador_conserva_la_accion_de_anulacion(cierre_fiscal_escenario):
     response = client.get(f"/accounting/journal/{ids['cierre']}")
 
     assert response.status_code == 200
-    assert "Anular comprobante" in response.get_data(as_text=True)
+    cancel_action = f'action="/accounting/journal/{ids["cierre"]}/cancel"'
+    assert cancel_action in response.get_data(as_text=True)
 
 
 def test_guard_de_anulacion_del_cierre_tiene_traduccion_inglesa():
