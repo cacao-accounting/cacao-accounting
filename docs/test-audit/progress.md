@@ -874,7 +874,7 @@
 | `tests/test_ledger_mapping_rule_concurrency.py` | 4 | audited; KEEP 4 contratos de carrera y alcance; REFACTOR datos de semilla únicos y limpieza ante fallos; 4→4; SQLite 2 passed/2 skipped, PostgreSQL real 3 passed/1 skipped; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `4005557c` |
 | `tests/test_line_import_company_scalar.py` | 4 | audited; KEEP 4 tipos inválidos; REFACTOR assertion a contrato JSON/campo error y REMOVE fixture `app` redundante con `authenticated_client`; 4→4; final 4 passed, con QA de mensajes 12 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `99a76574` |
 | `tests/test_line_import_description_destination_1670.py` | 5 | audited; REPLACE 2 introspecciones del registry por 5 contratos del endpoint público de esquema; REFACTOR 3 POST para validar resultado completo/description; 5→8 casos parametrizados; final 8 passed, con localización de esquemas 10 passed y persistencia de descripción 8 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `3b21fb0b` |
-| `tests/test_line_import_item_uom_compatibility.py` | 2 | pending |
+| `tests/test_line_import_item_uom_compatibility.py` | 2 | audited; REFACTOR ambos POST para payload canónico y asserts completos; UUID UOM más amplio; 2→2; final 2 passed, junto a políticas UOM relacionadas 9 passed; mutación que omite conversión detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `456cd802` |
 | `tests/test_line_import_schema_localization.py` | 1 | pending |
 | `tests/test_line_import_schema_localization_1574.py` | 1 | pending |
 | `tests/test_line_import_xlsx_archive_contract.py` | 10 | pending |
@@ -6254,3 +6254,15 @@
 - Validación final: archivo — 8 passed en 10.79 s; con los dos archivos de localización del schema — 10 passed en 11.20 s; con las pruebas de persistencia del mapeo de descripción (#2351) — 8 passed en 11.20 s.
 - Cálculos: no aplica. Calidad/paralelismo: xdist preservado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios productivos, workflow, fixtures globales o coverage.
 - Commit de pruebas: `3b21fb0b` (`test: valida destino de descripción en importaciones`, Refs: #1670); commit documental pendiente de registrar en historial de git.
+
+### Revisión individual: `tests/test_line_import_item_uom_compatibility.py`
+
+- Módulo: importación de líneas/inventario, compatibilidad UOM por artículo (#1624).
+- Dependencias: endpoint POST `/api/line-import/validate`, `Item` y `ItemUOMConversion` reales, UOM global, `entorno_contable` y SQLite por worker. Sin mocks.
+- Línea base: 2 passed en 9.23 s bajo `pytest -n auto`.
+- Clasificación: KEEP los dos comportamientos distintos (UOM existente sin conversión por artículo debe rechazarse; UOM con conversión configurada debe validarse). REFACTOR ambos requests para usar claves canónicas `quantity` y `rate` requeridas por `sales_order`; el rechazo exige `valid=False`, un único error `uom` y diagnóstico de conversión; el positivo exige `valid=True` y conserva la UOM solicitada. REFACTOR el sufijo aleatorio del código UOM de 5 a 12 caracteres hex para reducir colisiones, dentro del límite de 20 del esquema. Conteo 2→2.
+- Falso positivo potencial corregido: las solicitudes previas omitían `quantity` y `rate`, y solo examinaban si había un error `uom`; ambas podían dar el resultado esperado mientras fallaban por otros campos. Los escenarios ahora aíslan la regla UOM con líneas válidas en los demás campos.
+- Mutation check: omitir temporalmente `qty_in_base_uom` de la validación permitió la UOM sin factor y produjo `valid=True`; falló el contrato de rechazo. Código productivo restaurado, sin diff.
+- Validación final: archivo — 2 passed en 8.42 s; junto con `test_item_uom_base_frozen_1334.py` y `test_item_uom_inactive_policy.py` — 9 passed en 11.21 s.
+- Cálculos: no se afirma resultado cuantitativo; el endpoint valida existencia de conversión y esta prueba no verifica una multiplicación de cantidad por factor. Calidad/paralelismo: xdist, Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; no hay cambios productivos, workflows, fixtures globales ni coverage.
+- Commit de pruebas: `456cd802` (`test: valida conversiones UOM en importaciones`, Refs: #1624); commit documental pendiente de registrar en historial de git.
