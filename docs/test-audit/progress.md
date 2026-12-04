@@ -775,7 +775,7 @@
 | `tests/test_import_excel_native_dates_consumer.py` | 2 | audited |
 | `tests/test_import_expired_batch_receipt.py` | 3 | audited |
 | `tests/test_import_finalize_respects_recovery.py` | 11 | audited |
-| `tests/test_import_form_csrf.py` | 8 | pending |
+| `tests/test_import_form_csrf.py` | 8 | audited |
 | `tests/test_import_header_consistency.py` | 19 | pending |
 | `tests/test_import_header_consistency_mixed_rows.py` | 2 | pending |
 | `tests/test_import_item_eligibility.py` | 17 | pending |
@@ -5054,3 +5054,16 @@
 - Aislamiento/determinismo: cada test usa archivo SQLite bajo `tmp_path` y dispone engine/session al terminar. Los vencimientos se fijan con un margen de 5h frente al umbral de 4h, sin sleeps; los interleavings se fuerzan mediante monkeypatch y se restauran.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, `pylint --errors-only --disable=import-error` y diff-check pasan. Pylint completo devuelve exit 4 por 15 advertencias `protected-access`: se acceden internals de worker/recovery para provocar límites concurrentes determinísticamente; cada test comprueba después el efecto persistido. No hay advertencias Pylint de argumentos/helpers sin usar tras el refactor.
 - Conteo: KEEP 8, REFACTOR 3; 11→11, sin altas, eliminaciones o consolidaciones. Sin modificaciones productivas. Commit de auditoría asociado abajo.
+
+### Revisión individual: `tests/test_import_form_csrf.py`
+
+- Módulo: importaciones Cloud, formularios del wizard CSRF y validación de series por tipo/compañía.
+- Línea base: 8 passed/14.08 s. Final tras refactor: 8 passed/10.83 s, 8 `LegacyAPIWarning` provenientes de rutas SQLAlchemy.
+- KEEP (4 instancias): creación de lote exige token y persiste compañía/tipo; las dos selecciones de series ajenas a tipo o compañía se rechazan sin lote; la serie válida queda asociada.
+- REFACTOR (4 instancias parametrizadas): las acciones upload/validate/execute/cancel extraen el token de su propio formulario, rechazan POST sin token y completan la transición funcional esperada.
+- REFACTOR: los cuatro POST rechazados ahora comparan el estado observable del lote antes/después para detectar efectos laterales; validate exige estado válido 3, execute estado completado 5, y helpers independientes reducen variables del test. El CSV de upload se construye de nuevo por POST: Werkzeug consume y cierra los streams de archivo enviados, por lo que cada solicitud debe tener un `BytesIO` nuevo.
+- Fixture: se dividió la inicialización de módulo, snapshot de filas/contadores, seed de lotes, limpieza FK ordenada y restauración de secuencias/módulo en helpers. Se mantiene la restauración de CSRF/modo escritorio incluso si falla el cleanup; el fixture usa tmp_path, snapshots de IDs y `authenticated_client`.
+- Mutation: cambiar temporalmente `WTF_CSRF_ENABLED=True` a False en el fixture hizo que el POST de creación sin token respondiera 302 en vez de 400; el caso falló. Valor restaurado y suite completa del archivo pasó después.
+- Cálculos: no hay importes financieros esperados. La fila de cliente es semilla para validar upload/execute y la aserción verifica el cliente persistido con el nombre leído.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios productivos.
+- Conteo: KEEP 4, REFACTOR 4; 8→8, sin eliminaciones, consolidaciones o adiciones. Commit de auditoría asociado abajo.
