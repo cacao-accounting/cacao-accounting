@@ -692,7 +692,7 @@
 | `tests/test_duplicate_line_metadata.py` | O2C/S2P: duplicación de solicitudes y cotizaciones | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/10.20 s; archivo más pruebas de roles relacionadas 24 passed/21.73 s. Refuerza identidad/destino de copia, estado del origen y descripción/bodega. Mutación que omitió descripción detectada y revertida; diff productivo limpio. Black/Ruff/Flake8/mypy/pydocstyle pasan; pylint no instalado.
 | `tests/test_duplicate_payment_transfer.py` | CTM: alertas de cobro duplicado frente a transferencias internas | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed/7.76 s; final con 2 suites de transferencias relacionadas: 7 passed/11.88 s. Se comprueba que un cobro similar real emite warning y que transferencia no añade otro. Mutación quitando el guard detectada; restauración verificada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_ecommerce_catalog.py` | eCommerce/O2C/I2F: catálogo, grupos, precios y disponibilidad por compañía | 11 | 8 | 3 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed/9.85 s; final 11 passed/9.04 s tras restaurar mutación. Elimina solapamiento de setup entre escenarios de grupos, verifica membresía del mismo SKU por tenant y tasa cambiaria ausente. Cálculos: 100/36,50→2,7397 USD; 24−6=18 UND; factor 12→1,5 cajas disponibles. Mutación de sentido de tasa detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
-| `tests/test_email_queue_durability.py` | 4 | pending |
+| `tests/test_email_queue_durability.py` | CTM/API: persistencia e entrega parcial de cola de correos | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/8.99 s; tras cambios y restaurar mutación, el archivo con dos suites de retry O2C: 11 passed/12.27 s. Aserciones de fallo SMTP identifican destinatario en el resultado; commits/estado observados desde sesión nueva. Mutación quitando commit previo a SMTP detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_email_queue_identifier_validation.py` | 6 | pending |
 | `tests/test_entity_crud_validation.py` | 11 | pending |
 | `tests/test_entity_edit_deactivation.py` | 5 | pending |
@@ -4025,3 +4025,16 @@
 - Validación posterior: archivo completo 11 passed en 9.04 s. No hay otros archivos que importen este servicio. Black, Ruff, Flake8, mypy y pydocstyle pasan para el test; pylint no está instalado.
 - Hallazgos: no se hallaron resultados erróneos. Se eliminó duplicación del setup de aislamiento tenant que ya queda más directamente demostrado. Sin cambios productivos.
 - Commit del test y registro: pendiente.
+
+### Revisión individual: `tests/test_email_queue_durability.py`
+
+- Módulo: CTM/API; durabilidad, fallos SMTP y resultado parcial de notificaciones.
+- Dependencias/fixtures: aplicación Cloud aislada en SQLite por `tmp_path`; usa `_send_document_emails` y `deliver_email_queue_item` reales, con un transporte SMTP falso únicamente para aceptar/rechazar de forma determinística. Lee filas en sesión nueva tras retirar el identity map.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_email_queue_durability.py -q` — 4 passed en 8.99 s.
+- Clasificación: KEEP 2 contratos de éxito durable tras rollback y evidencia fallida cuando SMTP rechaza. REFACTOR 2 resultados de rechazo/parcial para exigir que las listas retornadas no reporten destinatarios enviados indebidamente y que cada error nombre el destinatario fallido. El caso de commit posterior verifica que el correo fue aceptado antes de fallar la confirmación y que la fila queda `failed`, con `sent_at=None` para reconciliación.
+- Cálculos: no aplica; se verifican estados, destinatarios y persistencia, no resultados financieros.
+- Mutation check: eliminar temporalmente el commit que hace durable la fila antes de SMTP hizo fallar la prueba del commit posterior (`llamadas["n"] == 0`, no se intentó confirmación recuperable). Restaurado inmediatamente.
+- Validación posterior: archivo junto a `test_o2c_invoice_notification_retry.py` y `test_o2c_invoice_notification_delivery.py`: 11 passed en 12.27 s con xdist. Black, Ruff, Flake8, mypy y pydocstyle pasan para el archivo; pylint no instalado.
+- Determinismo: cada instancia usa una ruta SQLite temporal distinta; SMTP no abre conexiones de red.
+- Hallazgos: no se identificaron defectos del producto ni cambios productivos.
+- Commit del test y registro: pendiente (`Refs: #1958`).

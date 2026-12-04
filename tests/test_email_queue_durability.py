@@ -110,10 +110,12 @@ def test_fallo_de_smtp_conserva_la_fila_reintentable(cola_app, monkeypatch):
     monkeypatch.setattr(smtplib, "SMTP", _transporte(enviados, {"malo@example.com"}))
 
     with cola_app.app_context():
-        _send_document_emails("sales_invoice", "INV-FAIL", ["malo@example.com"], "Asunto", "Cuerpo")
+        sent, newly, errors = _send_document_emails("sales_invoice", "INV-FAIL", ["malo@example.com"], "Asunto", "Cuerpo")
 
     filas = _filas_nueva_sesion(cola_app)
     assert enviados == []
+    assert sent == newly == []
+    assert len(errors) == 1 and errors[0].startswith("malo@example.com:")
     assert len(filas) == 1
     assert filas["malo@example.com"].status == "failed"
     assert filas["malo@example.com"].sent_at is None
@@ -167,6 +169,7 @@ def test_entrega_parcial_registra_cada_destinatario(cola_app, monkeypatch):
     assert enviados == ["ok@example.com"]
     assert sent == newly == ["ok@example.com"]
     assert len(errors) == 1
+    assert errors[0].startswith("mal@example.com:")
     assert {correo: fila.status for correo, fila in filas.items()} == {
         "ok@example.com": "sent",
         "mal@example.com": "failed",
