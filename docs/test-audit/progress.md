@@ -860,7 +860,7 @@
 | `tests/test_landed_cost_cancel_layer_origin_1211.py` | 3 | audited; REPLACE 3 llamadas al helper privado por 4 escenarios del servicio público; 3→4; final 4 passed; mutación de coincidencia de capa detectada; linters completos OK; commit `c635733b` |
 | `tests/test_landed_cost_draft_edit.py` | 6 | audited; REMOVE 2 llamadas duplicadas al servicio privado; REFACTOR 2 contratos hacia HTTP y persistencia; KEEP 2; 6→4; final 4 passed, con validación de alta relacionada 16 passed; mutación de total detectada; linters completos OK; commit `ab733fe0` |
 | `tests/test_landed_cost_forward_attribution_2317.py` | 4 | audited; REFACTOR 4 cálculos: cola fija derivada independientemente en lugar de generarla con helper productivo; 4→4; relacionados de cancelación 9 passed; mutación de signo detectada; linters completos OK; commit `7a9e8705` |
-| `tests/test_landed_cost_functional_valuation.py` | 1 | pending |
+| `tests/test_landed_cost_functional_valuation.py` | 1 | audited; REFACTOR 1: contrasta conversión USD/NIO en bin, SVL, Stock Ledger y allocation; 1→1; final 1 passed; con proforma relacionada 8 passed; mutación de omitir conversión detectada; linters completos OK; commit `194f6cbe` |
 | `tests/test_landed_cost_import_items_form_1435.py` | 2 | pending |
 | `tests/test_landed_cost_list_link.py` | 1 | pending |
 | `tests/test_landed_cost_proforma_balance.py` | 7 | pending |
@@ -6085,6 +6085,17 @@
 - Mutation check: cambiar la acumulación FIFO de suma a resta devolvió −NIO60 y falló la aserción del costo parcial. `posting_service.py` se restauró byte a byte, sin diff.
 - Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios al producto/configuración.
 - Commit: `7a9e8705` (`test: desacopla atribución landed cost`, Refs: #2317).
+
+### Revisión individual: `tests/test_landed_cost_functional_valuation.py`
+
+- Módulo: S2P/I2F, valuación funcional de cargos de Landed Cost en moneda extranjera (#1793).
+- Dependencias: app SQLite de prueba, `entorno_contable` requerido como inicialización, bin y modelos persistidos; helper de persistencia recibe el prorrateo y genera SVL, Stock Ledger y asignación reales.
+- Línea base: 1 passed en 9.10 s. Final: 1 passed en 9.46 s; con contratos relacionados de proforma/contabilización, 8 passed en 14.06 s.
+- Clasificación: REFACTOR 1. Se amplían assertions desde el valor del bin/capa hasta la tasa unitaria, movimiento de cantidad cero/valor, y separación de moneda transaccional versus moneda base. Fixture requerido se declara mediante `usefixtures` (sin argumento sin uso). Conteo 1→1.
+- Cálculo independiente: USD10 × 36 NIO/USD = NIO360 capitalizables. Bin inicial 10 unidades/NIO1,000; final 10/NIO1,360 y tasa NIO136. SVL y movimiento agregan NIO360 sin cantidad; allocation conserva USD10 y base NIO360.
+- Mutation check: omitir conversión a moneda funcional dejó el bin en NIO1,010 y falló el esperado NIO1,360. `posting_service.py` se restauró byte a byte y quedó sin diff.
+- Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 (Pylint deshabilita solo `protected-access` por probar este helper enfocado). Sin cambios a producto/configuración.
+- Commit: `194f6cbe` (`test: valida conversión funcional de landed cost`, Refs: #1793).
 
 ### Entregas de issues durante la auditoría
 
