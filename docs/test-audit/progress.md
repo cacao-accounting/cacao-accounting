@@ -670,7 +670,7 @@
 | `tests/test_document_flow_target_base_qty.py` (eliminado) | O2C: cantidad base al crear destino | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Baseline 1 passed; contrato consolidado en `test_document_flow_alternative_uom.py`, que valida 2 cajas→24 UND en línea y relación; mutación de conversión cruda detectada y 4 casos relacionados pasan. Commit `840d4135` (`Refs: 1639, 2274`). |
 | `tests/test_document_flow_target_payment_date_1461.py` | CTM/O2C: fecha de pago creado desde flujo | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; final 1 passed, relacionados 13 passed; `posting_date` compara con `date` exacta; mutación de fecha equivocada detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_lang_locale.py` | UI/I18N: atributo de idioma efectivo del documento | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed; parser HTML verifica `lang` semántico sin formato literal; mutación de locale del perfil detectada; black/ruff/flake8/mypy/pydocstyle OK. |
-| `tests/test_document_line_description_import_2351.py` | 7 | pending |
+| `tests/test_document_line_description_import_2351.py` | O2C/S2P: persistencia de descripción de línea | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed; final 7 passed; mutación que descartó descripción en Sales Order detectada; black/ruff/flake8/mypy/pydocstyle OK. Commit `bea6e86e` (`Refs: 2351`). |
 | `tests/test_document_relation_concurrency.py` | 2 | pending |
 | `tests/test_document_relation_party_scope_1496.py` | 3 | pending |
 | `tests/test_document_status_multiple_approvals.py` | 2 | pending |
@@ -3810,6 +3810,18 @@
 - Cálculos: no aplica. Mutation check: fijar temporalmente `lang="es"` en `base.html` hizo fallar el perfil (`es` frente a `en`); template restaurado y sin diff.
 - Validación final: 2 passed en 8.75 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Xdist compatible, sin estado residual.
 - Sin hallazgos de producto. Commit `8272563b` (`test: valida idioma semántico del documento`, `Refs: 1918`).
+
+### Revisión individual: `tests/test_document_line_description_import_2351.py`
+
+- Módulo: O2C/S2P; texto de descripción enviado por el formulario de línea se conserva al guardar siete tipos de documento: cotización, orden, factura y entrega de venta; orden, recepción y factura de compra.
+- Dependencias: endpoints Flask HTTP reales con admin autenticado, fixture `entorno_contable` restaurada por prueba, catálogo de artículos y documentos SQLAlchemy persistidos; marcadores UUID evitan colisión entre corridas.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_line_description_import_2351.py -q` — 7 passed en 11.78 s.
+- Clasificación KEEP los siete casos: cada formulario alimenta un mapeo distinto y la consulta posterior confirma `description` y `item_name`; no se fusionan solo por compartir el helper. REFACTOR solo el nombre del helper `_assert_sales_description` → `_assert_persisted_line_description`, porque también consulta documentos de compra y el nombre anterior era engañoso.
+- Contrato: un texto libre/importado no se pierde ni sustituye el nombre de catálogo al persistirse en la línea de cada documento. La respuesta 302 se acompaña siempre de lectura del documento/línea identificados por marcador; no se considera éxito por status aislado.
+- Cálculos: no son objeto del archivo. El formulario de cada caso usa qty 1 y rate 10; no se infiere cobertura de contabilización, impuestos ni cálculo monetario a partir de este contrato de texto.
+- Mutation check: en el alta HTTP de Sales Order se sustituyó temporalmente la descripción del formulario por `None`; el test encontró la fila persistida y falló con `None` frente al texto esperado. Servicio restaurado y sin diff productivo.
+- Validación posterior: 7 passed en 9.80 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Pruebas paralelas con fixture por caso y datos UUID.
+- Sin defectos de producto. Commit `bea6e86e` (`test: aclara helper de descripción documental`, `Refs: 2351`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
