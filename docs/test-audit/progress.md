@@ -667,7 +667,7 @@
 | `tests/test_document_flow_journal_entry_rejected_1516.py` | O2C/R2R: exclusión del destino contable genérico | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed; mutación de guardia detecta cabecera parcial; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios; verificación vinculada a #1516. |
 | `tests/test_document_flow_read_access.py` | O2C/RBAC: lectura de fuentes y autorización de destinos | 39 | 33 | 6 | 0 | 0 | 0 | 0 | 39 | audited | Baseline 39 passed; final relacionado 47 passed; positivos verifican fila exacta, filtro de fuentes evita resultado vacío y proyección prueba campos de precio presentes/ocultos; mutación de ACL de selector detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_related_zero_total.py` | UI/R2R: representación de total cero frente a ausente | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final 2 passed; mutación Decimal(0)→valor falsy oculto detectada; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios necesarios. |
-| `tests/test_document_flow_target_base_qty.py` | 1 | pending |
+| `tests/test_document_flow_target_base_qty.py` (eliminado) | O2C: cantidad base al crear destino | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | audited | Baseline 1 passed; contrato consolidado en `test_document_flow_alternative_uom.py`, que valida 2 cajas→24 UND en línea y relación; mutación de conversión cruda detectada y 4 casos relacionados pasan. Commit `840d4135` (`Refs: 1639, 2274`). |
 | `tests/test_document_flow_target_payment_date_1461.py` | 1 | pending |
 | `tests/test_document_lang_locale.py` | 2 | pending |
 | `tests/test_document_line_description_import_2351.py` | 7 | pending |
@@ -3778,6 +3778,16 @@
 - Mutation check: reemplazar temporalmente el guard `is not none` por un test de truthiness ocultó Decimal(0) y el caso de cero falló. Template restaurado y diff limpio.
 - Validación final: 2 passed en 7.90 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Dos escenarios aislados; xdist pasó.
 - Sin cambios productivos ni de pruebas; sin commit vacío. Registrar evidencia en commit documental. Refs: #1555.
+
+### Revisión individual: `tests/test_document_flow_target_base_qty.py` (eliminado)
+
+- Módulo: O2C/document flow; propagación de `qty_in_base_uom` de solicitud de venta a orden.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_flow_target_base_qty.py -q` — 1 passed en 7.44 s.
+- Clasificación: MERGE 1. El único escenario era `10 UND` con cantidad base `10`, igual al valor presentado, y afirmaba el campo en la línea destino. Ese contrato queda estrictamente subsumido por `test_conversion_alternativa_se_conserva_en_linea_relacion_y_siguiente_flujo` en `tests/test_document_flow_alternative_uom.py`: convierte 2 cajas × 12 UND/caja = 24 UND tanto en línea como en relación y recorre la entrega posterior. No se retira ningún caso de negocio singular.
+- Cálculo independiente: antiguo escenario `10 UND × 1 = 10 UND base`, importe de fixture 10 × 5 = 50. El caso conservado aporta una conversión dimensional no trivial: 2 × 12 = 24 UND, importe comercial en cajas 2 × 5 = 10.
+- Mutation check: la prueba conservada se ejecutó con `_relation_qty_in_base_uom` temporalmente sustituido por cantidad cruda; falló al producir base 2 en vez de 24. Código restaurado y diff productivo limpio.
+- Validación posterior: `.venv/bin/python -m pytest -n auto tests/test_document_flow_alternative_uom.py -q` — 4 passed en 10.66 s. El archivo eliminado no requiere lint; los controles Black/Ruff/Flake8/mypy/pydocstyle del archivo conservado ya pasaron. Refs: #1639.
+- Sin modificaciones productivas. Commit `840d4135` (`test: consolida contrato de cantidad base`, `Refs: 1639, 2274`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
