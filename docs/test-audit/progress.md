@@ -884,7 +884,7 @@
 | `tests/test_lockout_timezone_comparison.py` | 5 | audited; REFACTOR lockout aware con reloj fijo/offsets; auto-desbloqueo real sin mock; listado excluye expirado; limpieza PostgreSQL; ADD 2 casos de frontera; 5→7 casos; final SQLite 6 passed/1 skipped, PostgreSQL 1 passed, relacionados 17 passed/1 skipped; mutaciones de normalización y límite detectadas; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `620fab33` |
 | `tests/test_login_flash_categories.py` | 1 | audited; REFACTOR assertion para exigir alerta de rechazo, mensaje exacto y ausencia de sesión; ID aleatorio con cleanup finally; 1→1; final 1 passed, junto con hash inválido 4 passed; mutación danger→success detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `f1a98b62` |
 | `tests/test_login_invalid_hash.py` | 3 | audited; REFACTOR 2 hashes inválidos a casos parametrizados con redirect, no sesión y credencial intacta; MERGE assertion de persistencia; elimina usuario fijo/residuo con UUID + finally; 3→2; final 2 passed, login relacionado 3 passed; mutación VerificationError detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `9d991cc0` |
-| `tests/test_logout_csrf.py` | 1 | pending |
+| `tests/test_logout_csrf.py` | 1 | audited; REFACTOR token HTML por parser de atributos y estado de sesión por ruta protegida `/app`; parametriza POST+CSRF para `/logout`, `/exit`, `/salir`; 1→3 escenarios; final 3 passed; mutación que habilita GET detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `b8e03486` |
 | `tests/test_manual_journal_reversal_atomicity.py` | 4 | pending |
 | `tests/test_manual_journal_reversal_concurrency.py` | 1 | pending |
 | `tests/test_manual_journal_reversal_gl.py` | 2 | pending |
@@ -6367,3 +6367,14 @@
 - Cálculos: no aplica.
 - Validación final: archivo — 2 passed en 7.44 s; junto al contrato de categoría de login — 3 passed en 12.60 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
 - Sin cambios productivos, workflow, fixtures globales, coverage o dependencias. Commit de pruebas: `9d991cc0` (`test: consolida rechazo de hashes de login`, Refs: #1965); commit documental pendiente.
+
+### Revisión individual: `tests/test_logout_csrf.py`
+
+- Módulo: autenticación, cierre de sesión, método HTTP y protección CSRF (#2153).
+- Dependencias: cliente Flask autenticado, token real obtenido del formulario renderizado y opción CSRF activada temporalmente en la app worker; el valor de configuración previo se restaura en `finally`.
+- Línea base: 1 passed en 9.20 s bajo `pytest -n auto`.
+- Clasificación: REFACTOR la captura del token para identificar el input por atributos `name`/`value` sin depender del orden del HTML; sustituye inspección directa de `_user_id` por el resultado observable de acceder a `/app`. ADD dos escenarios parametrizados para cubrir cada alias intencional `/logout`, `/exit`, `/salir`: GET → 405 con acceso preservado, POST sin token → 400 con acceso preservado, POST válido → redirect a login y `/app` ya redirige a login. Conteo 1→3 escenarios.
+- Mutation check: agregar GET como método de `/logout` hizo fallar el escenario con 302 en vez de 405. Código productivo restaurado y sin diff. El POST sin token y el éxito con token se comprueban en cada alias.
+- Cálculos: no aplica.
+- Validación final: 3 passed en 12.53 s bajo `pytest -n auto`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
+- Sin cambios productivos, workflow, fixtures globales, coverage o dependencias. Commit de pruebas: `b8e03486` (`test: valida CSRF en aliases de logout`, Refs: #2153); commit documental pendiente.
