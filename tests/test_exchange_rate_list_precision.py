@@ -5,22 +5,24 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
-from uuid import uuid4
+
+import pytest
 
 from cacao_accounting.database import ExchangeRate, database
 
+pytestmark = pytest.mark.usefixtures("entorno_contable")
 
-def test_listado_de_tasas_conserva_los_decimales_almacenados(app, entorno_contable, authenticated_client):
+
+def test_listado_de_tasas_conserva_los_decimales_almacenados(app, authenticated_client):
     """La tasa no se redondea a cuatro decimales al listarla."""
-    suffix = uuid4().hex[:6]
     with app.app_context():
         rate = ExchangeRate(
             origin="USD",
             destination="NIO",
             rate=Decimal("37.123456789"),
-            date=date(2026, 5, 15) + timedelta(days=int(suffix, 16) % 300),
+            date=date(2099, 1, 1),
         )
         database.session.add(rate)
         database.session.commit()
@@ -29,5 +31,6 @@ def test_listado_de_tasas_conserva_los_decimales_almacenados(app, entorno_contab
 
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert "37.123456789" in html
+    assert "1 USD = 37.123456789 NIO" in html
+    assert "2099-01-01" in html
     assert "37.1235" not in html

@@ -700,7 +700,7 @@
 | `tests/test_exchange_rate_duplicate_edit.py` | CTM/multimoneda: unicidad y protección de tasas históricas | 10 | 9 | 1 | 0 | 0 | 0 | 0 | 10 | audited | Baseline 9 passed/1 skip en SQLite; final 10 passed con PostgreSQL real, relacionado de formularios 11 passed/1 skip en xdist. Mantiene 9 contratos de altas/ediciones, conflicto, historial GL/revaluación y éxito; REFACTOR concurrencia para observar bloqueo funcional mediante `pg_stat_activity`, no inspeccionar texto SQL. Fixtures GL balanceadas: 1 USD × 37 NIO/USD = 37 NIO por cada lado. Mutación quitando lock detectada: la actualización tras esperar devolvió 302 de éxito en vez de rechazar la tasa ya usada; fuente restaurada. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint ejecutado con 6 hallazgos preexistentes del archivo (resultado base 9.73/10 y actual 9.79/10); commit `4e0585d5`; Refs #1763/#546. |
 | `tests/test_exchange_rate_form_preserved.py` | CTM/API: conservar valores tras rechazo de formulario de tasa | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.67 s; posterior 2 passed/9.40 s; junto al archivo de altas/edición 11 passed/1 skip. Añade error de dominio, snapshot exacto sin persistencia en alta, tasa/fecha en GET y POST, y persistencia completa sin borrado manual (snapshot SQLite por worker). Mutación que omitió el valor del campo detectada. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan. Commit pendiente; Refs #1956. |
 | `tests/test_exchange_rate_import_errors.py` | CTM/importaciones: errores de decodificación CSV | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.09 s; final con formulario relacionado 4 passed/11.54 s. Mantiene error de dominio del parser y refuerza la ruta con snapshot exacto de filas (count ya era débil ante mutaciones in-place); usa `usefixtures` para evitar argumento-fixture sin usar. Mutación del handler Unicode hizo fallar ambos casos. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan (10/10). Commit pendiente; Refs #1765. |
-| `tests/test_exchange_rate_list_precision.py` | 1 | pending |
+| `tests/test_exchange_rate_list_precision.py` | CTM/multimoneda: precisión visible de tasa de cambio | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed/7.42 s; final 1 passed/9.74 s. Sustituye fecha aleatoria por 2099-01-01 y exige equivalencia+fecha de la fila, además de rechazar la visualización redondeada. Cálculo independiente: 37.123456789 a 4 decimales = 37.1235; no se admite perder los 5 decimales restantes. Mutación de formato a cuatro decimales falla. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan (10/10). Commit pendiente; Refs #2163. |
 | `tests/test_exchange_revaluation_cancellation_contract.py` | 2 | pending |
 | `tests/test_exchange_revaluation_historical_balance.py` | 1 | pending |
 | `tests/test_exchange_revaluation_historical_payments.py` | 3 | pending |
@@ -4122,3 +4122,15 @@
 - Validación posterior: archivo 2 passed; junto a `test_exchange_rate_form_preserved.py`, 4 passed en 11.54 s con xdist. Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan; Pylint 10/10.
 - Hallazgos: no se detectó defecto ni expectativa incorrecta. Sin modificaciones persistentes al producto.
 - Commit: pendiente (`Refs: #1765`).
+
+### Revisión individual: `tests/test_exchange_rate_list_precision.py`
+
+- Módulo: CTM/multimoneda; presentación de precisión persistida en el listado de tasas.
+- Dependencias: ruta Flask GET `/accounting/exchange`, autenticación real y `entorno_contable` sembrado en la SQLite aislada del worker.
+- Línea base: 1 prueba, 1 passed en 7.42 s.
+- Clasificación REFACTOR (1): conserva el contrato de no redondear a cuatro decimales; reemplaza una fecha construida con UUID por una fecha fija fuera del período sembrado y exige el texto de equivalencia y la fecha en la misma vista, evitando que una coincidencia accidental de texto satisfaga la prueba. Se declara fixture vía `usefixtures`, no argumento sin uso.
+- Recalculo: el valor explícito `Decimal("37.123456789")`, si se cuantiza a cuatro decimales, redondea a `37.1235`; el contrato del listado conserva los nueve decimales persistidos.
+- Mutation check: formatear temporalmente la columna a cuatro decimales hizo fallar la prueba; template restaurado byte por byte, sin diff productivo.
+- Validación posterior: 1 passed en 9.74 s con xdist. Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan; Pylint 10/10.
+- Hallazgos: ninguna expectativa incorrecta ni modificación de producto.
+- Commit: pendiente (`Refs: #2163`).
