@@ -29,7 +29,7 @@ def test_los_centros_demo_no_son_default() -> None:
         assert any(centro.entity == entidad and not centro.group and centro.active and centro.enabled for centro in centros)
 
 
-def _sembrar_centros(app, company: str, *, main_default: bool = False) -> None:
+def _sembrar_centros(app, company: str) -> None:
     """Crea MAIN, centros demo y candidatos legacy no canónicos."""
     with app.app_context():
         database.session.add(
@@ -59,7 +59,7 @@ def _sembrar_centros(app, company: str, *, main_default: bool = False) -> None:
                 code="MAIN",
                 name="Centro principal",
                 group=False,
-                default=main_default,
+                default=False,
                 active=True,
                 enabled=True,
             )
@@ -130,8 +130,9 @@ def test_resolver_usa_main_posteable_aun_sin_default(app) -> None:
     try:
         with app.app_context():
             servicio = BudgetService()
-            assert servicio.resolve_cost_center("", company).code == "MAIN"
-            assert servicio.resolve_cost_center("", company).code == "MAIN"
+            resultado = servicio.resolve_cost_center("", company)
+            assert resultado is not None
+            assert resultado.code == "MAIN"
     finally:
         _limpiar(app, company)
 
