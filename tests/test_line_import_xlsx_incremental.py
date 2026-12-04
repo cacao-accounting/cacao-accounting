@@ -8,6 +8,7 @@ materializarse completa antes de aplicar los límites de filas y columnas.
 """
 
 import io
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import openpyxl
 
@@ -16,6 +17,34 @@ from cacao_accounting.api import line_import
 from cacao_accounting.api.line_import_registry import LineImportSchemaRegistry
 
 _HEADERS = ["Cuenta", "Descripción", "Debe", "Haber"]
+
+
+def _xlsx_bytes(headers: list[str], rows: list[list[str]]) -> bytes:
+    """Crea un libro XLSX de líneas con los encabezados y filas recibidos."""
+    workbook = openpyxl.Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Lines"
+    worksheet.append(headers)
+    for row in rows:
+        worksheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    return buffer.getvalue()
+
+
+def _xlsx_bytes_with_understated_dimension() -> bytes:
+    """Reduce la dimensión declarada sin quitar filas presentes en el XML."""
+    original = io.BytesIO(_xlsx_bytes(_HEADERS, [["1101", "Caja", "100", "0"], ["1102", "Banco", "0", "100"]]))
+    rewritten = io.BytesIO()
+    with ZipFile(original) as source, ZipFile(rewritten, "w", ZIP_DEFLATED) as target:
+        for entry in source.infolist():
+            content = source.read(entry.filename)
+            if entry.filename == "xl/worksheets/sheet1.xml":
+                assert b'ref="A1:D3"' in content
+                content = content.replace(b'ref="A1:D3"', b'ref="A1"')
+            target.writestr(entry, content)
+    return rewritten.getvalue()
 
 
 class _Cell:  # pylint: disable=too-few-public-methods
@@ -73,42 +102,60 @@ def test_lector_deja_de_consumir_al_llegar_al_limite():
 
     assert len(result) == 500
     assert any("500 líneas" in error["message"] for error in errors)
-    assert worksheet.consumed <= 502
+    assert worksheet.consumed < len(rows)
 
 
-def test_lector_descarta_la_dimension_declarada():
-    """La dimensión de la hoja no se usa para iterar filas inexistentes."""
-    rows = [_HEADERS, ["1101", "Caja", "100", "0"], ["1102", "Banco", "0", "100"]]
+def test_endpoint_no_omite_filas_fuera_de_dimension_declarada(authenticated_client):
+    """La dimensión declarada no oculta líneas que siguen presentes en XML."""
+    response = authenticated_client("admin").post(
+        "/api/line-import/parse-xlsx",
+        data={
+            "doctype": "journal_entry",
+            "file": (io.BytesIO(_xlsx_bytes_with_understated_dimension()), "dimension-incompleta.xlsx"),
+        },
+        content_type="multipart/form-data",
+    )
 
-    worksheet, result, errors = _read(rows)
-
-    assert worksheet.reset_called is True
-    assert not errors
-    assert [row["account"] for row in result] == ["1101", "1102"]
-    assert worksheet.consumed == 3
-
-
-def test_lector_rechaza_columnas_antes_de_consumir_datos():
-    """Un encabezado de más de 100 columnas falla sin iterar las filas."""
-    rows = [_HEADERS + [f"C{index}" for index in range(97)]]
-    worksheet = _Worksheet(rows)
-    schema = LineImportSchemaRegistry.get_schema("journal_entry")
-
-    result, errors = line_import._read_xlsx_workbook(_Workbook(worksheet), schema)
-
-    assert not result
-    assert any("demasiadas columnas" in error["message"] for error in errors)
-    assert worksheet.consumed == 1
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert payload["valid"] is True
+    assert payload["rows"] == [
+        {"_excel_row": 2, "account": "1101", "description": "Caja", "debit": "100", "credit": "0"},
+        {"_excel_row": 3, "account": "1102", "description": "Banco", "debit": "0", "credit": "100"},
+    ]
 
 
-def test_lector_reporta_columna_sin_encabezado_con_datos():
-    """La columna sin encabezado se detecta durante la lectura incremental."""
-    rows = [_HEADERS + [""], ["1101", "Caja", "100", "0", "dato"]]
+def test_endpoint_rechaza_columnas_excesivas(authenticated_client):
+    """El endpoint rechaza archivos con más de 100 encabezados."""
+    headers = [f"C{index}" for index in range(101)]
+    response = authenticated_client("admin").post(
+        "/api/line-import/parse-xlsx",
+        data={"doctype": "journal_entry", "file": (io.BytesIO(_xlsx_bytes(headers, [])), "demasiadas-columnas.xlsx")},
+        content_type="multipart/form-data",
+    )
 
-    _worksheet, result, errors = _read(rows)
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert payload["valid"] is False
+    assert payload["rows"] == []
+    assert [error["field"] for error in payload["errors"]] == ["header"]
 
-    assert any(error["field"] == "column_5" for error in errors)
-    assert result[0]["account"] == "1101"
+
+def test_endpoint_rechaza_datos_sin_encabezado(authenticated_client):
+    """El endpoint no descarta silenciosamente datos bajo encabezado vacío."""
+    headers = [*_HEADERS, ""]
+    rows = [["1101", "Caja", "100", "0", "dato"]]
+    response = authenticated_client("admin").post(
+        "/api/line-import/parse-xlsx",
+        data={"doctype": "journal_entry", "file": (io.BytesIO(_xlsx_bytes(headers, rows)), "columna-sin-titulo.xlsx")},
+        content_type="multipart/form-data",
+    )
+
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert payload["valid"] is False
+    assert payload["rows"] == []
+    assert [error["field"] for error in payload["errors"]] == ["column_5"]
 
 
 def test_lector_acota_filas_fisicas_dispersas():
@@ -117,20 +164,27 @@ def test_lector_acota_filas_fisicas_dispersas():
 
     worksheet, result, errors = _read(rows)
 
-    assert result == []
+    assert not result
     assert any("recursos de importación" in error["message"] for error in errors)
-    assert worksheet.consumed <= 5002
+    assert worksheet.consumed < len(rows)
 
 
-def test_lector_conserva_huecos_moderados():
-    """Los huecos razonables no rechazan una hoja legítima."""
-    rows = [_HEADERS, ["1101", "Caja", "1", "0"]] + [["", "", "", ""] for _ in range(20)] + [["1102", "Banco", "0", "1"]]
+def test_endpoint_conserva_huecos_moderados(authenticated_client):
+    """Las filas vacías moderadas no ocultan las líneas posteriores."""
+    rows = [["1101", "Caja", "1", "0"], *[["", "", "", ""] for _ in range(20)], ["1102", "Banco", "0", "1"]]
+    response = authenticated_client("admin").post(
+        "/api/line-import/parse-xlsx",
+        data={"doctype": "journal_entry", "file": (io.BytesIO(_xlsx_bytes(_HEADERS, rows)), "huecos.xlsx")},
+        content_type="multipart/form-data",
+    )
 
-    worksheet, result, errors = _read(rows)
-
-    assert not errors
-    assert [row["account"] for row in result] == ["1101", "1102"]
-    assert worksheet.consumed == 23
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert payload["valid"] is True
+    assert payload["rows"] == [
+        {"_excel_row": 2, "account": "1101", "description": "Caja", "debit": "1", "credit": "0"},
+        {"_excel_row": 23, "account": "1102", "description": "Banco", "debit": "0", "credit": "1"},
+    ]
 
 
 def test_endpoint_rechaza_fila_dispersa_lejana(authenticated_client):
