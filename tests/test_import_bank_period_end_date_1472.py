@@ -124,7 +124,7 @@ def test_ultima_fecha_del_periodo_abierto_se_acepta_en_cualquier_representacion(
         errores = adapter.validate_document(normalizadas, {"company_id": "cacao"})
 
     assert normalizadas[0]["posting_date"] == FECHA_FIN
-    assert not any("periodo contable" in error.lower() for error in errores)
+    assert not errores
 
 
 @pytest.mark.parametrize(
@@ -141,7 +141,7 @@ def test_primera_fecha_del_periodo_abierto_se_acepta(periodo_abierto, posting_da
         errores = adapter.validate_document(normalizadas, {"company_id": "cacao"})
 
     assert normalizadas[0]["posting_date"] == FECHA_INICIO
-    assert not any("periodo contable" in error.lower() for error in errores)
+    assert not errores
 
 
 def test_periodo_cerrado_sigue_rechazando_la_fecha(periodo_abierto):
@@ -154,7 +154,17 @@ def test_periodo_cerrado_sigue_rechazando_la_fecha(periodo_abierto):
         periodo.is_closed = True
         database.session.commit()
 
-        assert is_period_open("cacao", datetime(FECHA_FIN.year, FECHA_FIN.month, FECHA_FIN.day, 0, 0)) is False
+        fecha_cerrada = datetime(FECHA_FIN.year, FECHA_FIN.month, FECHA_FIN.day, 0, 0)
+        assert is_period_open("cacao", fecha_cerrada) is False
+
+        adapter = BankStatementAdapter()
+        document = adapter.build_document(
+            [{"bank_account_id": _cuenta_id, "posting_date": fecha_cerrada, "deposit": "10", "reference_number": "REF"}],
+            {"company_id": "cacao"},
+        )
+        errors = adapter.validate_document(document, {"company_id": "cacao"})
+
+        assert any("periodo contable" in error.lower() for error in errors)
 
 
 def test_is_period_open_normaliza_datetime_crudo(periodo_abierto):

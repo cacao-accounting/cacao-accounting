@@ -756,7 +756,7 @@
 | `tests/test_home_company_periods_scope.py` | Cloud/RBAC: aislamiento de períodos contables en portada | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.78 s; final 2 passed/10.45 s. El período de compañía no autorizada usa fechas exclusivas; HTML del lector excluye ID, nombre y ambas fechas, mientras el admin con grants observa el conjunto autorizado. Checks completos pasan; commit `14f5f820`. |
 | `tests/test_i2f_uom_editing.py` | I2F: conversión UOM y conservación de borradores de inventario | 8 | 3 | 5 | 0 | 0 | 0 | 0 | 8 | audited | Baseline 8 passed/11.33 s; final 8 passed/13.82 s. Factores se comparan como Decimal y unidades sin depender del orden; asserts de conciliación más completos y `remarks` se relee tras commit. Cálculo 2 BX×12=24 EA, importe 10; el posteo deriva tasa desde importe/cantidad base pese a escala4 en tasa guardada. Checks completos pasan; commit `78a42f65`. |
 | `tests/test_import_account_hierarchy_concurrency.py` | Importaciones/R2R: serialización del importador contra jerarquía contable | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed/11.10 s; final 1 passed/13.19 s; importación/validación de jerarquía relacionada 17 passed/12.71 s. Sustituida señal prematura de hilo por evento SQL del intento de lock (SQLite/PostgreSQL/MySQL); datos de empresa/cuenta/moneda únicos y cleanup. Checks completos pasan; commit `174d990e`. |
-| `tests/test_import_bank_period_end_date_1472.py` | 7 | pending |
+| `tests/test_import_bank_period_end_date_1472.py` | Importaciones/CTM: límites inclusivos del período en extractos | 7 | 1 | 6 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed/11.33 s; final 7 passed/16.90 s. La fecha abierta de inicio/final ahora requiere cero errores de validación y un período cerrado se rechaza desde el adapter además del helper. Fechas: 1-oct y 31-oct incluidas; 1-nov excluida. Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan; commit `0d206011`. |
 | `tests/test_import_batch_resumable_checkpoints_1062.py` | 2 | pending |
 | `tests/test_import_batch_revalidation_1393.py` | 5 | pending |
 | `tests/test_import_batch_started_at_lifecycle.py` | 4 | pending |
@@ -4788,3 +4788,17 @@
 - Mutation: no se aplicó una mutación deliberada; al retirar la adquisición de lock, el hook no observaría la sentencia requerida y el test fallaría sin que la espera dependa de un worker que aún no inició.
 - Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
 - Commit: `174d990e` (`test: prove imported parent lock wait`; Refs: #2139 #1063).
+
+
+### Revisión individual: `tests/test_import_bank_period_end_date_1472.py`
+
+- Módulo: importación de extractos bancarios/CTM; interpretación de fecha de contabilización en límites inclusivos del período abierto y rechazo de períodos cerrados (#1472).
+- Dependencias: `BankStatementAdapter.build_document/validate_document`, `is_period_open`, Flask y SQLite en memoria por fixture; compañía, cuenta bancaria y período se crean dentro de la fixture y el engine se dispone al terminar.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_bank_period_end_date_1472.py -q` — 7 passed en 11.33 s. Final: mismo comando, 7 passed en 16.90 s.
+- REFACTOR (6 ejemplos parametrizados): los escenarios de inicio y fin abiertos ahora exigen lista completa de errores vacía; antes solo comprobaban ausencia de un mensaje de período y podían pasar con otro error. El caso cerrado conserva `is_period_open(...) is False` y también verifica que el adapter de importación reporta el rechazo del período.
+- KEEP (1): la prueba del helper cubre directamente `date`, `datetime` y fuera de rango el 1-nov; los casos de adapter, en cambio, protegen el contrato observable de importación y las distintas representaciones recibidas de fechas.
+- Cálculo independiente: el período es 2026-10-01…2026-10-31; sus dos extremos son inclusivos. 2026-11-01 queda fuera. No hay cantidades ni importes a recalcular.
+- Aislamiento/xdist: base SQLite en memoria de la fixture, sufijo UUID en datos únicos y limpieza de sesión/engine; no comparte archivos ni estado mutable entre workers.
+- Mutation: no ejecutada. La assertion `not errores` detecta validaciones ajenas al período; verificar el rechazo a través del adapter detecta que se omita el guard operativo. No se modificó código productivo.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
+- Commit: `0d206011` (`test: refuerza límites de importación bancaria`; Refs: #1472).
