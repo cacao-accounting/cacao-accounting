@@ -783,7 +783,7 @@
 | `tests/test_import_journal_invalid_accounts.py` | 3 | audited |
 | `tests/test_import_journal_line_currency_headers.py` | 5 | audited |
 | `tests/test_import_journal_line_rates_balance.py` | 5 | audited |
-| `tests/test_import_journal_multibook_publication.py` | 4 | pending |
+| `tests/test_import_journal_multibook_publication.py` | 4 | audited |
 | `tests/test_import_journal_unknown_accounts.py` | 6 | pending |
 | `tests/test_import_landed_cost_creation_event.py` | 2 | pending |
 | `tests/test_import_landed_cost_server_validation_1791.py` | 12 | pending |
@@ -5124,6 +5124,18 @@
 - Mutation: sustituir temporalmente el error de tasa ausente por tasa 1 permitió que el asiento EUR 100 / NIO 100 se validara; la prueba falló esperando el error concreto. Restauré `posting_service.py`; `git diff --exit-code` confirmó que no queda modificación productiva.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios al producto.
 - Conteo: KEEP 0, REFACTOR 3, REMOVE 2; 5→3. Sin altas ni consolidaciones. Commit: `edbff670`.
+
+### Revisión individual: `tests/test_import_journal_multibook_publication.py`
+
+- Módulo: importación de diarios y publicación a libros NIO/USD, tasas explícitas, históricas y ausentes (#2287).
+- Línea base: 4 passed en 10.85 s. Final: 5 passed en 13.93 s; el archivo junto con los tres tests de tasas multimoneda relacionados: 14 passed en 15.30 s.
+- REFACTOR (4 contratos originales): la búsqueda del diario importado se limita a su referencia del CSV, no al último documento de la compañía. Las assertions GL validan por libro la cuenta origen y cada importe débito/crédito, no solo el balance agregado. El rechazo por tasa inválida y el desbalance quedaron en casos separados para diagnosticar su causa independiente.
+- Contratos conservados: publicación a ambos libros activos; uso de tasa explícita por línea; uso de tasa histórica si la tasa de línea está vacía; rechazo cuando falta toda tasa aplicable; tasa no numérica; descuadre en moneda funcional.
+- Cálculo independiente: NIO `DEFAULT_BOOK`: débito 100 USD × 36.50 = 3,650 NIO, compensado por crédito 3,650 NIO. NIIF USD: débito 100 USD y crédito 3,650 NIO ÷ 36.50 = 100 USD. Los GLEntry requeridos son 1101 débito y 4101 crédito por esos valores. El caso de desbalance registra crédito 3,000 NIO, 650 por debajo del débito convertido.
+- Tasa ausente: sin USD/NIO ni NIO/USD histórica y sin tasa de línea, el test acepta rechazo en validación o al enviar el borrador; en ambos caminos exige evidencia del error cambiario y ausencia de GL parcial. La rama posterior a borrador verifica el voucher específico `AS-2287-NR`.
+- Aislamiento: cada caso usa `entorno_contable_aislado`, archivos por `tmp_path` y referencias únicas; `_setup_two_books_usd` solo muta la base de cada test.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. No hubo cambios productivos ni mutation testing individual.
+- Conteo: REFACTOR 4; un caso con dos motivos independientes se dividió para hacer fallos diagnosticables; 4→5 instancias. Sin eliminación de contratos ni nuevas reglas. Commit asociado pendiente.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
