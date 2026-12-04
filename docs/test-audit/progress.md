@@ -662,7 +662,7 @@
 | `tests/test_document_alias_subtype_access.py` | 23 | audited |
 | `tests/test_document_flow_alternative_uom.py` | O2C: conversión UOM y flujo documental | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final 4 passed, relacionados 5 passed; importes, UOM y línea real de entrega reforzados; mutación de cantidades base detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_close_line_scope.py` | O2C: autorización y cierre de saldo documental | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | Baseline 9 passed; final con persistencia relacionada 11 passed; mutación que omitió guardia de pertenencia detectada; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios necesarios. |
-| `tests/test_document_flow_close_persistence.py` | 2 | pending |
+| `tests/test_document_flow_close_persistence.py` | O2C: persistencia de cierre documental | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con alcance/persistencia relacionados 11 passed; dos líneas verifican cierre puntual versus masivo; mutación de commit detectada; black/ruff/flake8/mypy/pydocstyle OK. Commit `9db2bb7a` (`Refs: 1466`). |
 | `tests/test_document_flow_delivery_note_lines.py` | 3 | pending |
 | `tests/test_document_flow_journal_entry_rejected_1516.py` | 2 | pending |
 | `tests/test_document_flow_read_access.py` | 39 | pending |
@@ -3723,6 +3723,16 @@
 - Mutation check: se omitió temporalmente la guarda que exige que la línea pertenezca a la cabecera. `test_service_rejects_a_line_from_another_document` falló por `DID NOT RAISE DocumentFlowError`; servicio restaurado inmediatamente y diff productivo limpio.
 - Validación posterior: archivo con `test_document_flow_close_persistence.py` — 11 passed en 12.70 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Aislamiento por base en memoria y sufijos UUID; pytest-xdist pasó.
 - Archivo sin modificaciones; no se crea commit de prueba. Registro de progreso en el commit documental siguiente.
+
+### Revisión individual: `tests/test_document_flow_close_persistence.py`
+
+- Módulo: O2C/document flow; garantía de que la API persiste los cierres antes de responder HTTP 200. Componentes: endpoints público de cierre de línea y documento, sesión SQLAlchemy nueva tras teardown de request. Fixture en SQLite en memoria, rol de ventas y dos órdenes independientes.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_flow_close_persistence.py -q` — 2 passed en 9.07 s.
+- Clasificación: REFACTOR los dos escenarios manteniendo cantidad 2. El fixture ahora tiene dos líneas de cantidades 50 y 25; el cierre puntual afirma estado solo para la línea seleccionada (y ausencia de estado para la otra), y el cierre del documento afirma el conjunto completo de IDs/cantidades en respuesta y persistencia duradera individual de cada línea. Se cambió la búsqueda auxiliar para seleccionar por ID de línea, evitando que el escalar ocultara dos estados.
+- Recalculo independiente: con una unidad de presentación igual a una unidad base, los saldos a cerrar son 50 y 25 y ambos deben quedar pendientes 0. El precio de fixture es 5 por unidad (importes 250 y 125); no forma parte del resultado funcional probado por esta ruta.
+- Mutation check: cambiar temporalmente el commit final de `api_document_flow_close_document` por `flush` hizo fallar el test masivo porque no encontró persistido el primer estado. Código productivo restaurado; diff de API limpio.
+- Validación posterior: archivo 2 passed en 8.63 s; junto con `test_document_flow_close_line_scope.py`, 11 passed en 11.63 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. SQLite en memoria por app y sufijos UUID; pytest-xdist pasó.
+- Sin defectos de producto. Commit `9db2bb7a` (`test: verifica cierre documental de varias líneas`, `Refs: 1466`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
