@@ -864,7 +864,7 @@
 | `tests/test_landed_cost_import_items_form_1435.py` | 2 | audited; REPLACE 2 tests sintéticos con 1 POST HTTP real y evidencia documental; 2→1; con formulario y validaciones relacionadas 21 passed; mutación de parser detectada; linters completos OK; commit `64abce7e` |
 | `tests/test_landed_cost_list_link.py` | 1 | audited; REFACTOR 1: valida que etiqueta y href pertenezcan al mismo enlace; final 1 passed; mutación a destino incorrecto detectada; linters completos OK; commit `a4ed241a` |
 | `tests/test_landed_cost_proforma_balance.py` | 7 | audited; REFACTOR 6 aserciones y rutas de error; KEEP 1; 7→7; relacionados de valuación y Stock Ledger 10 passed; mutación de importe detectada; linters OK; commit `d386a298` |
-| `tests/test_landed_cost_rounding_nonnegative_1759.py` | 2 | pending |
+| `tests/test_landed_cost_rounding_nonnegative_1759.py` | 2 | audited; REFACTOR 1 expectativa de desempate no contractual; 2→2; archivo y relacionados 17 passed; mutación de asignación residual detectada; linters completos OK; commit `164e3764` |
 | `tests/test_landed_cost_stock_ledger_1726.py` | 2 | pending |
 | `tests/test_landed_cost_weight_volume.py` | 13 | pending |
 | `tests/test_last_admin_concurrency.py` | 3 | pending |
@@ -6129,6 +6129,18 @@
 - Mutation check: aumentar temporalmente el débito de inventario en NIO1 desbalanceó la proforma y falló la assertion `is_balanced`. `mapper.py` fue restaurado byte a byte, sin diff.
 - Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 (Pylint suprimió solo advertencias de nombre de fixture y helper de escenario con 16 locales). Sin cambios a producto/configuración.
 - Commit: `d386a298` (`test: valida proforma de landed cost`, Refs: #1757).
+
+### Revisión individual: `tests/test_landed_cost_rounding_nonnegative_1759.py`
+
+- Módulo: S2P/I2F, distribución de cargos de Landed Cost con redondeo (#1759).
+- Dependencias: `LandedCostEngine` real y contextos `ItemContext` mínimos; no usa mocks ni persistencia.
+- Línea base: 2 passed en 8.37 s. Final: archivo más pruebas relacionadas de volumen/peso y Stock Ledger, 17 passed en 13.31 s.
+- Clasificación: REFACTOR 1 assertion para no fijar qué ítem equivalente recibe una unidad residual; conserva la distribución exacta del caso ponderado. Conteo 2→2.
+- Cálculo independiente: cargo 0.0002 entre cuatro partes iguales equivale a 0.00005 por parte; a precisión 4 se conservan dos unidades de 0.0001, sin negativos, total 0.0002. Para importes base 1, 2 y 3, las cuotas del cargo 0.0001 son 0.0000167, 0.0000333 y 0.00005; la unidad redondeada corresponde al mayor residuo (ítem C), y el valor final es 6.0001.
+- Contrato/ambigüedad: se valida conservación y no negatividad sin imponer identidad en el empate. La documentación vigente dice asignar residuo al último ítem, mientras el algoritmo actual usa mayor residuo; no se cambió producto ni documentación porque el alcance de #1759 no requiere decidir esa discrepancia.
+- Mutation check: cambiar temporalmente la asignación de una unidad residual por una resta produjo negativos y falló ambos casos. El código productivo se restauró byte a byte y quedó sin diff.
+- Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios a producto/configuración.
+- Commit: `164e3764` (`test: valida redondeo de landed cost`, Refs: #1759).
 
 ### Entregas de issues durante la auditoría
 
