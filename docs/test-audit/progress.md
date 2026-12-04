@@ -702,7 +702,7 @@
 | `tests/test_exchange_rate_import_errors.py` | CTM/importaciones: errores de decodificación CSV | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.09 s; final con formulario relacionado 4 passed/11.54 s. Mantiene error de dominio del parser y refuerza la ruta con snapshot exacto de filas (count ya era débil ante mutaciones in-place); usa `usefixtures` para evitar argumento-fixture sin usar. Mutación del handler Unicode hizo fallar ambos casos. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan (10/10). Commit `a9de811e`; Refs #1765. |
 | `tests/test_exchange_rate_list_precision.py` | CTM/multimoneda: precisión visible de tasa de cambio | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed/7.42 s; final 1 passed/9.74 s. Sustituye fecha aleatoria por 2099-01-01 y exige equivalencia+fecha de la fila, además de rechazar la visualización redondeada. Cálculo independiente: 37.123456789 a 4 decimales = 37.1235; no se admite perder los 5 decimales restantes. Mutación de formato a cuatro decimales falla. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan (10/10). Commit `cd0efb97`; Refs #2163. |
 | `tests/test_exchange_revaluation_cancellation_contract.py` | R2R/multimoneda: motivo de rechazo de anulación genérica de revaluación | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | audited | Baseline 2 passed/8.21 s; final junto con ruta de acción y controles de anulación: 11 passed/13.95 s. KEEP el rechazo del servicio genérico y la ausencia de cambios de journal/GL; REMOVE la mutación ORM directa de metadatos de void, cubierta por el flujo real de `ExchangeRevaluationService.void` con controles activos y reversas en `test_exchange_revaluation_internal_controls.py`. Mutación que quitó el guard perdió el mensaje de derivación al flujo dedicado y falló. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan, 10/10. Commit pendiente; Refs #1313. |
-| `tests/test_exchange_revaluation_historical_balance.py` | 1 | pending |
+| `tests/test_exchange_revaluation_historical_balance.py` | R2R/multimoneda: valor en libros al corte histórico de revaluación | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed; final 1 passed. Escenario balanceado: factura 100 USD × 36 NIO/USD = 3.600 NIO, ajuste previo +100 y corrida futura +100; saldo al 31-octubre = 3.700 NIO. Mutación del filtro de fecha dio 3.800 y falló; producto restaurado byte por byte. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan. Sin cambio productivo; commit `02a54412`. |
 | `tests/test_exchange_revaluation_historical_payments.py` | 3 | pending |
 | `tests/test_exchange_revaluation_historical_payments_extra.py` | 5 | pending |
 | `tests/test_exchange_revaluation_internal_controls.py` | 7 | pending |
@@ -4134,6 +4134,17 @@
 - Validación posterior: 1 passed en 9.74 s con xdist. Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan; Pylint 10/10.
 - Hallazgos: ninguna expectativa incorrecta ni modificación de producto.
 - Commit: `cd0efb97` (`test: fija precisión de tasa en listado`; `Refs: #2163`).
+
+### Revisión individual: `tests/test_exchange_revaluation_historical_balance.py`
+
+- Módulo: R2R/multimoneda; saldo en libros de un documento a una fecha histórica frente a corridas de revaluación posteriores (#2120).
+- Dependencias: `app`, sesión SQLAlchemy de la base aislada por worker; una factura GL balanceada y dos vouchers de revaluación persistidos con sus líneas e items enlazados.
+- Línea base: 1 prueba, 1 passed en 6.92 s mediante `pytest -n auto`.
+- Clasificación: REFACTOR (1). Conserva el contrato del corte temporal, pero comprueba el saldo combinado del servicio (`_current_ledger_balance`) en lugar de solo la suma interna de las corridas. El fixture ahora representa partida doble: factura de 100 USD × 36 NIO/USD = 3.600 NIO; corrida de septiembre agrega 100 NIO; corrida futura de noviembre agrega otros 100 NIO, excluidos al corte del 31 de octubre. Resultado independiente esperado: 3.700 NIO.
+- Mutation check: retirar temporalmente el filtro `coalesce(run_date, posting_date) <= as_of_date` dio 3.800 en vez de 3.700 y la prueba falló. El código productivo se restauró byte por byte y `git diff --exit-code -- cacao_accounting/contabilidad/exchange_revaluation_service.py` pasó.
+- Validación posterior: archivo 1 passed en 8.81 s; después de una corrección de tipado, 1 passed en 7.63 s y finalmente 1 passed en 8.81 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan; Pylint 10/10.
+- Hallazgos: el caso original construía una línea GL no balanceada y vinculaba `voucher_id` al número de documento en vez del ID de la corrida. Se corrigió solo el escenario de prueba. Sin defectos ni modificaciones persistentes al código productivo.
+- Commit: `02a54412` (`test: audita saldo historico de revaluacion`; `Refs: #2120`).
 
 ### Revisión individual: `tests/test_exchange_revaluation_cancellation_contract.py`
 
