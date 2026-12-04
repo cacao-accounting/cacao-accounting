@@ -673,7 +673,7 @@
 | `tests/test_document_line_description_import_2351.py` | O2C/S2P: persistencia de descripción de línea | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed; final 7 passed; mutación que descartó descripción en Sales Order detectada; black/ruff/flake8/mypy/pydocstyle OK. Commit `bea6e86e` (`Refs: 2351`). |
 | `tests/test_document_relation_concurrency.py` | O2C: concurrencia de consumo de relación documental | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | audited | Baseline 2 passed; final 1 passed; carrera tiene señal de inicio y espera bloqueada explícitas; eliminada prueba de llamadas a helper privado; mutación de ambos locks detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_relation_party_scope_1496.py` | S2P/document flow: aislamiento de proveedor en relaciones y respuestas RFQ (#1496) | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed/8.85 s; final 3 passed/10.26 s; lote de relaciones, concurrency, scope O2C y devoluciones S2P 22 passed/16.07 s. Reemplaza invocación de helper privado por alta real de Supplier Quotation desde RFQ: proveedor diferente no persiste, proveedor correcto crea y se consulta. Mutación de la validación permitió el POST y fue detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; test commit `6be7963d`. |
-| `tests/test_document_status_multiple_approvals.py` | 2 | pending |
+| `tests/test_document_status_multiple_approvals.py` | Document flow/RBAC: solicitudes de aprobación vigentes frente a historial rechazado (#1613/#1593) | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/8.91 s; final 2 passed/10.18 s; junto con estados de anulación pendiente 4 passed/12.87 s. Parametriza facturas de venta y órdenes de compra, ahora persistidas; confirma code/label/tone. La mutación que incluye el historial rechazado cambió la etiqueta y ambas variantes fallaron. Checks Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; commit `6ff0a5e8`. |
 | `tests/test_document_status_pending_cancellation.py` | 2 | pending |
 | `tests/test_document_subtype_creation_and_lists.py` | 4 | pending |
 | `tests/test_document_tree_limits_1517.py` | 4 | pending |
@@ -3844,6 +3844,17 @@
 - Mutation check: se desactivó temporalmente la condición de igualdad de proveedor en el validador. El POST creó y devolvió la respuesta (302) en vez del rechazo esperado, y la prueba falló por ese resultado. Código productivo restaurado; `git diff -- cacao_accounting/compras/services.py` vacío.
 - Validación final: archivo 3 passed en 10.26 s; junto con los casos de cierre documental, concurrencia, aislamiento de partes en O2C y proveedor de devolución S2P, 22 passed en 16.07 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. Datos y DB aislados, ejecución xdist verificada.
 - Sin hallazgo ni cambio productivo. Commit `6be7963d` (`test: valida proveedor en respuesta de RFQ`, `Refs: 1496`).
+
+### Revisión individual: `tests/test_document_status_multiple_approvals.py`
+
+- Módulo: presentación del estado documental para facturas de venta y órdenes de compra; solicitudes aprobadas/rechazadas históricas no deben confundir la aprobación actualmente pendiente (#1613, #1593).
+- Dependencias: app aislada SQLite por worker, objetos persistidos `SalesInvoice`/`PurchaseOrder`, usuario admin semilla, `ApprovalRequest` y el cálculo público de estado. `contexto_de_aplicacion_por_prueba` restaura la base sembrada después de cada caso.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_status_multiple_approvals.py -q` — 2 passed en 8.91 s.
+- Clasificación REFACTOR 2 ejecuciones: parametriza las dos variantes de documento y reemplaza `SimpleNamespace` por documentos SQLAlchemy reales. Elimina borrado manual de solicitudes porque el fixture autouse restaura el snapshot SQLite; el estado queda aislado sin commits explícitos. Ambas rutas verifican código, etiqueta y tono observable del badge.
+- Contrato y valores: historial `Rejected` junto a `Pending Approval` debe producir `pending_approval`, etiqueta “Pendiente de Aprobación” y tono `orange`, tanto en invoice como en purchase order. `grand_total=Decimal("0")` evita introducir una condición de pago en el ejemplo; el cero no es un resultado de negocio calculado por este archivo.
+- Mutation check: se quitó temporalmente el filtro `status.startswith("Pending")`; el estado terminó con etiqueta `Rejected` para ambos documentos y las dos variantes fallaron. Código de producto restaurado, diff vacío.
+- Validación final: archivo 2 passed en 10.18 s; combinado con `test_document_status_pending_cancellation.py`, 4 passed en 12.87 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. No hay dependencias de orden y xdist se ejecutó con éxito.
+- Sin defecto de producto. Commit `6ff0a5e8` (`test: valida estados con historiales mixtos`, `Refs: 1613, 1593`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
