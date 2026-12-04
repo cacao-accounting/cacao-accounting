@@ -642,7 +642,7 @@
 | `tests/test_default_accounts_delete_guard.py` | 14 | audited |
 | `tests/test_default_permissions_idempotent.py` | 1 | audited |
 | `tests/test_delivery_customer_validation.py` | 7 | audited |
-| `tests/test_delivery_note_inventory_authorization.py` | 6 | pending |
+| `tests/test_delivery_note_inventory_authorization.py` | 6 | audited |
 | `tests/test_delivery_note_period_picker_scope.py` | 3 | pending |
 | `tests/test_delivery_note_return_source_1802.py` | 4 | pending |
 | `tests/test_delivery_note_source_access.py` | 2 | pending |
@@ -3519,3 +3519,14 @@
 - Mutation testing: sustituir temporalmente `_validated_delivery_customer` por lookup sin las reglas de rol/actividad/pertenencia provocó 302 en los tres escenarios inválidos en lugar del rechazo 200 con error; los tres fallaron. Se restauró el servicio productivo y su diff quedó vacío.
 - Determinismo/linters: sufijos UUID, datos recreados por el fixture autouse del worker. xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
 - Commit de pruebas: `4e83ec7b` (`test: fortalece validacion de clientes`). Sin cambios al producto.
+
+### Revisión individual: `tests/test_delivery_note_inventory_authorization.py`
+
+- Módulo: I2F/O2C; alta de remisiones por rol de Inventario, aislamiento de compañía y ocultamiento de datos comerciales.
+- Dependencias/componentes: fixture de roles con permisos disjuntos, alcance explícito por compañía, Flask client autenticado, `SalesOrder`/línea con precio, `DeliveryNote` y `AuditTrail`.
+- Resultado previo: 6 passed en 12.46 s. Resultado final tras cambios y restore de mutación: 6 passed en 24.90 s. Relacionados de acceso a origen/entregas: 7 passed en 25.15 s.
+- KEEP el GET del CTA/formulario y el POST fuera de compañía (el segundo ya afirma que no persiste nota). REFACTOR el alta autorizada: comprueba cliente, compañía, estado draft, total monetario y auditoría vinculada a compañía y usuario Inventory. REFACTOR los dos casos parametrizados sin `inventory.crear`: guardan un prefijo único, exigen 403 en GET/POST y ausencia de nota persistida. KEEP la privacidad desde origen; el pedido sembrado ahora incluye línea comercial con cantidad/precio, y config visible al perfil Inventory mantiene `showPricing=False` y omite campos de cliente.
+- Recalculo independiente: línea del borrador manual 2 UND × NIO 10/UND = NIO 20; moneda base NIO y tasa 1 mantienen total 20. La aserción usa `Decimal("20")`, sin acoplarse al formato de escala de la columna.
+- Mutation testing: reemplazar temporalmente el guard `verifica_permiso("inventory", "crear")` por login sin permiso hizo que los dos perfiles sin permiso recibieran 200 en GET (esperado 403); ambos casos detectaron la regresión. Guard restaurado y diff del producto vacío.
+- Determinismo/aislamiento: sufijos aleatorios para usuarios/roles/documentos; la fixture de entorno repone la SQLite del worker antes de cada caso. Sin dependencia de `reference_users` (el setup de `app` ya lo siembra). xdist con cuatro workers pasó.
+- Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Commit `86149459` (`test: refuerza permisos de remision en inventario`). Sin cambios al producto.
