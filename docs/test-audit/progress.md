@@ -845,7 +845,7 @@
 | `tests/test_journal_advance_import_functional.py` | 6 | audited; REPLACE 3, REMOVE 3 duplicadas; 6→3; final 3 passed; archivo + normalización relacionada 20 passed; mutación de booleano detectada; linters OK; commit `0a845269` |
 | `tests/test_journal_approval_missing_matrix.py` | R2R/aprobaciones de diario | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed con xdist; KEEP ambos perfiles (admin y writer); mutación de nivel 0 detectada; checks OK; sin cambios al archivo. |
 | `tests/test_journal_boolean_advance_import.py` | R2R/importación: coerción de `is_advance` | 17 | 14 | 0 | 0 | 3 | 0 | 2 | 16 | audited | Baseline 17 passed; final 16; con flujo CSV relacionado 19 passed; alias yes mutado/detectado; linters OK; commit `037ef1a9`. |
-| `tests/test_journal_edit_currency_snapshot.py` | 7 | pending |
+| `tests/test_journal_edit_currency_snapshot.py` | 7 | audited; KEEP 2, REFACTOR 5; 7→7; final 7 passed; junto con tres contratos de tasa por línea: 14 passed; mutación de tasa obsoleta detectada; black/ruff/flake8/mypy/pydocstyle/pylint OK; commit `ad2bc09a` |
 | `tests/test_journal_historical_line_rates.py` | 3 | pending |
 | `tests/test_journal_import_existing_lines_1397.py` | 3 | pending |
 | `tests/test_journal_line_currency_active.py` | 2 | pending |
@@ -5921,3 +5921,16 @@
 - Mutation check: eliminar `yes` y `sí` del conjunto de alias reconocidos hizo fallar el caso `yes`; la mutación se restauró byte a byte. El valor ambiguo continúa cubierto también por el flujo CSV relacionado.
 - Calidad/paralelismo: no hay estado compartido y el lote relacionado pasó con `pytest -n auto`. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Sin cambios productivos.
 - Commit de prueba: `037ef1a9` (`test: conserva aliases booleanos importados`, `Refs: #1197`).
+
+
+### Revisión individual: `tests/test_journal_edit_currency_snapshot.py`
+
+- Módulo: R2R/diarios manuales; al editar borradores, conservar o actualizar correctamente el snapshot de monedas y tasa (#1818).
+- Dependencias: app compartida o aislada, fixtures de diario contable, `update_journal_draft` y dos solicitudes HTTP reales; SQLAlchemy/SQLite y referencias únicas; sin mocks. Se evita depender de metadatos ORM internos y se consulta el usuario dentro del contexto de aplicación.
+- Línea base: 7 passed en 14.28 s con xdist. Final: 7 passed en 11.99 s; el archivo junto con `test_journal_line_currency_active.py`, `test_journal_historical_line_rates.py` y `test_journal_multibook_line_rates_1164.py`: 14 passed en 18.10 s.
+- Clasificación: KEEP 2 escenarios de cambio y persistencia de tasa explícita; REFACTOR 5 para recargar el objeto persistido, exigir referencia actualizada observable, verificar base monetaria tras cambiar moneda y evitar confiar en objeto ORM detached. Conteo 7→7.
+- Contratos: omitir base/tasa conserva los datos anteriores; tasa explícita para el mismo par actualiza; al cambiar par, tasa vieja se descarta y una nueva tasa explícita se acepta; cambiar compañía selecciona su base; endpoints HTTP guardan y vuelven a mostrar el snapshot persistido. Las assertions de referencia evitan falso éxito por redirect ante error o no-op.
+- Recalculo independiente: 100 USD × 36.5 NIO/USD = 3,650 NIO; 100 × 37.25 = 3,725 NIO; 100 EUR × 40 NIO/EUR = 4,000 NIO. Débito y crédito son iguales en cada escenario; para base y transacción NIO, 100=100 sin conversión. El archivo comprueba cabeceras de borrador, no contabilización de GL.
+- Mutation check: al quitar la comparación que identifica la tasa enviada igual a la tasa vieja, el test de cambio USD→NIO falló al observar `36.5` en vez de `None`. Código productivo restaurado byte a byte; `git diff --exit-code -- cacao_accounting` limpio.
+- Paralelismo/calidad: las pruebas individuales y relacionadas se ejecutaron con `pytest -n auto`; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Sin cambios de código productivo ni configuración.
+- Commit de prueba: `ad2bc09a` (`test: audita tasa de diarios`, `Refs: #1818`).
