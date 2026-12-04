@@ -33,31 +33,6 @@ from cacao_accounting.database import (
 )
 
 
-@pytest.fixture(autouse=True)
-def cuentas_operativas(app, entorno_contable):
-    """Asegura cuentas hoja activas y restaura su estado al terminar."""
-    del entorno_contable
-    with app.app_context():
-        cuentas = list(
-            database.session.execute(
-                select(Accounts).where(Accounts.entity == "cacao", Accounts.code.in_(["1101", "4101"]))
-            ).scalars()
-        )
-        estado = [(cuenta.id, cuenta.active, cuenta.enabled) for cuenta in cuentas]
-        for cuenta in cuentas:
-            cuenta.active = True
-            cuenta.enabled = True
-        database.session.commit()
-    yield
-    with app.app_context():
-        for cuenta_id, activa, habilitada in estado:
-            cuenta = database.session.get(Accounts, cuenta_id)
-            if cuenta is not None:
-                cuenta.active = activa
-                cuenta.enabled = habilitada
-        database.session.commit()
-
-
 def _payload() -> dict[str, object]:
     """Comprobante balanceado en moneda local con las cuentas del escenario."""
     return {
@@ -149,12 +124,32 @@ def test_posteo_rechaza_cuenta_inexistente_en_linea_legacy(app, entorno_contable
             .scalars()
             .first()
         )
+        detalles_antes = [
+            (detalle.id, detalle.order, detalle.account, detalle.value, detalle.currency_id, detalle.exchange_rate)
+            for detalle in database.session.execute(
+                select(ComprobanteContableDetalle)
+                .where(ComprobanteContableDetalle.transaction_id == journal_id)
+                .order_by(ComprobanteContableDetalle.order)
+            ).scalars()
+        ]
         linea.account = "NO-SUCH-DEBIT"
         database.session.flush()
 
         with pytest.raises((JournalValidationError, PostingError), match="no existe para la compa"):
             submit_journal(journal_id, user_id=actor_id)
 
+        journal = database.session.get(ComprobanteContable, journal_id)
+        assert journal is not None
+        assert journal.status == JOURNAL_STATUS_DRAFT
+        detalles_despues = [
+            (detalle.id, detalle.order, detalle.account, detalle.value, detalle.currency_id, detalle.exchange_rate)
+            for detalle in database.session.execute(
+                select(ComprobanteContableDetalle)
+                .where(ComprobanteContableDetalle.transaction_id == journal_id)
+                .order_by(ComprobanteContableDetalle.order)
+            ).scalars()
+        ]
+        assert detalles_despues == detalles_antes
         assert database.session.execute(select(GLEntry).where(GLEntry.voucher_id == journal_id)).scalars().all() == []
         database.session.rollback()
 
@@ -256,6 +251,14 @@ def test_posteo_revalida_la_cuenta_despues_de_crear_el_borrador(app, entorno_con
         actor_id = _actor_id()
         journal = create_journal_draft(_payload(), user_id=actor_id, assign_identifier=False)
         journal_id = journal.id
+        detalles_antes = [
+            (detalle.id, detalle.order, detalle.account, detalle.value, detalle.currency_id, detalle.exchange_rate)
+            for detalle in database.session.execute(
+                select(ComprobanteContableDetalle)
+                .where(ComprobanteContableDetalle.transaction_id == journal_id)
+                .order_by(ComprobanteContableDetalle.order)
+            ).scalars()
+        ]
         cuenta = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1101")).scalar_one()
         anterior = cuenta.active
         try:
@@ -268,4 +271,16 @@ def test_posteo_revalida_la_cuenta_despues_de_crear_el_borrador(app, entorno_con
             cuenta.active = anterior
             database.session.rollback()
 
+        journal = database.session.get(ComprobanteContable, journal_id)
+        assert journal is not None
+        assert journal.status == JOURNAL_STATUS_DRAFT
+        detalles_despues = [
+            (detalle.id, detalle.order, detalle.account, detalle.value, detalle.currency_id, detalle.exchange_rate)
+            for detalle in database.session.execute(
+                select(ComprobanteContableDetalle)
+                .where(ComprobanteContableDetalle.transaction_id == journal_id)
+                .order_by(ComprobanteContableDetalle.order)
+            ).scalars()
+        ]
+        assert detalles_despues == detalles_antes
         assert database.session.execute(select(GLEntry).where(GLEntry.voucher_id == journal_id)).scalars().all() == []
