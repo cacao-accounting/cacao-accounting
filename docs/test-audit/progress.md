@@ -834,7 +834,7 @@
 | `tests/test_item_edit_company_scope.py` | 17 | audited; KEEP 14, REFACTOR 3; 17→17; final 17 passed; mutation de feedback de factor inválido detectada; linters OK; commit `ac0977ec` |
 | `tests/test_item_form_commercial_uoms.py` | 1 | audited; REFACTOR 1; 1→1; final 1 passed; mutation de choices comerciales detectada; linters OK; commit `c3b6794a` |
 | `tests/test_item_image_permission.py` | 5 | audited; KEEP 1, REFACTOR 2, REMOVE 2 débiles/redundantes; 5→3; final 3 passed; mutación del guard ACL detectada; linters OK; commit `a9560bed` |
-| `tests/test_item_operational_uom_conversion.py` | 8 | pending |
+| `tests/test_item_operational_uom_conversion.py` | 10 | audited; REFACTOR 8, ADD 2 casos parametrizados; 8→10; final 10 passed; mutación de validación al editar detectada; linters OK; test commit `TBD` |
 | `tests/test_item_price_duplicate_criteria.py` | 2 | pending |
 | `tests/test_item_price_nonnegative.py` | 16 | pending |
 | `tests/test_item_price_quick_edit_concurrency.py` | 8 | pending |
@@ -5775,3 +5775,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Pylint requirió supresión para argumentos fixture de pytest y de demasiadas variables locales en el caso que verifica dos roles y persistencia; no afecta producción.
 - Hallazgos: ninguno; no se detectaron cálculos financieros. Ningún cambio productivo.
 - Commit de prueba: `a9560bed` (`test: valida permisos y efectos de imagen`, `Refs: #1301`).
+
+
+### Revisión individual: `tests/test_item_operational_uom_conversion.py`
+
+- Módulo: I2F/UOM (#1737). Las UOM de compra/venta distintas de la base requieren una conversión persistida; los documentos históricos conservan sus cantidades y factores.
+- Dependencias: fixture local `item_uom_scenario`, Flask app/SQLite `:memory:` aislada por caso, catálogo EA/BOX; servicios públicos `create_item_with_uoms` y `update_item_with_uoms`; sin mocks.
+- Línea base: 8 passed en 10.95 s con `pytest -n auto`. Final: 10 passed en 13.82 s con `pytest -n auto`.
+- Clasificación: REFACTOR los 8 casos iniciales para comprobar estado persistido/no persistencia parcial en lugar de limitarse a objetos transitorios o a la excepción. ADD dos escenarios parametrizados de edición: compra BOX y venta BOX sin conversión (8→10 nodos de prueba).
+- Contratos: rechazo de alta inválida sin artículo parcial; alta válida persiste ambas UOM operativas y factor 12; EA/base no requiere fila de conversión; UOM omitidas se resuelven a la base al crear/editar; UOM base vacía se rechaza sin persistencia; la edición inválida no altera UOM ni conversiones; documentos históricos bloquean cambios de factor y conservan datos de línea.
+- Cálculo independiente: la línea histórica registra 1 BOX × 12 EA/BOX = 12 EA. La tasa de 10 y el importe 10 corresponden a una unidad comercial BOX (1 × 10), por lo que no se debe multiplicar el importe por el factor de unidades. No se detectaron expectativas numéricas incorrectas.
+- Mutation check: se retiró temporalmente la llamada a `validate_item_operational_uoms` únicamente dentro de `update_item_with_uoms`; ambos casos añadidos fallaron con `DID NOT RAISE`. Servicio productivo restaurado byte a byte; no se modificó código productivo.
+- Paralelismo/aislamiento: cada escenario usa su propia app y engine SQLite; verificado mediante xdist, sin estado compartido.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Sin cambios de fixtures compartidas ni workflows.
+- Commit de prueba: `fc89283e` (`test: valida conversión UOM operativa`, `Refs: #1737`).
