@@ -745,8 +745,8 @@
 | `tests/test_fiscal_year_range_concurrency.py` | R2R: concurrencia de rangos fiscales por compañía | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 4 | audited | Baseline4 passed en9.24 s; final4 passed en12.49 s con SQLite/xdist. Se afirman rangos persistidos para compañías diferentes y para el ganador de ediciones solapadas. Mutation que elimina el lock dejó crear ambos años y el caso falló. Todos los linters pasan; Pylint10/10. |
 | `tests/test_fiscal_year_reversed_range.py` | R2R: rechazos de rangos fiscales inválidos y solapados | 5 | 3 | 2 | 0 | 0 | 0 | 0 | 5 | audited | Baseline5 passed en10.55 s; final5 passed en14.22 s. Dos pruebas de alta/edición invertidas ahora usan IDs únicos y cleanup `finally`, evitando contaminación si falla una assertion. Todos los linters pasan; Pylint10/10. |
 | `tests/test_flow_evidence_append_only.py` | Document Flow/R2R: inmutabilidad de evidencia y transiciones operativas | 40 | 36 | 4 | 0 | 0 | 0 | 0 | 40 | audited | Baseline40 passed en20.44 s; final40 passed en30.48 s; relacionados `test_structural_integrity_guards.py` + archivo:130 passed. Los36 casos de matriz mantienen protección ORM/Core/SQL textual × update/delete × 3 tablas × Desktop/Cloud. Cuatro escenarios parametrizados fortalecen caches derivados (recepción2/factura5, entrega2/factura1) y transiciones autorizadas, verificando persistencia tras rechazo. Se recalculó el significado 2-way: received_qty=ordenada5; no se detectó discrepancia. Black/mypy/Ruff/Flake8/pydocstyle/Pylint10/10 pasan. Cambios de prueba sin core. |
-| `tests/test_flow_evidence_postgresql_runtime_role.py` | 1 | pending |
-| `tests/test_form_line_indexes.py` | 3 | pending |
+| `tests/test_flow_evidence_postgresql_runtime_role.py` | PostgreSQL Cloud: privilegios mínimos del rol runtime | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline: 1 skipped en7.94 s; faltan las URLs `CACAO_TEST_PG_OWNER_URL` y `CACAO_TEST_PG_RUNTIME_URL`. Contrato y SQL contrastados con `docs/cloud/internal-controls.md`; Black/mypy/Ruff/Flake8/Pylint10/10/pydocstyle pasan. La limitación del entorno PostgreSQL se registra sin bloquear avance, pero el probe requiere ejecución en CI PostgreSQL con roles aislados. Sin cambio ni commit de prueba. |
+| `tests/test_form_line_indexes.py` | Formularios: extracción de índices y líneas en grillas con huecos | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline3 passed en10.13 s; final3 passed en10.69 s. Conserva Request.form real, ausencia de familia y el resultado funcional de `form_line_items` para un hueco; se elimina assertion duplicada de `form_line_indexes` en el caso explícito. Contrato de índices numéricos, aliases únicos y filas vacías. Linters completos OK. |
 | `tests/test_generated_identifier_scope.py` | 6 | pending |
 | `tests/test_gl_bank_candidate_lock_concurrency.py` | 1 | pending |
 | `tests/test_gl_interperiod_reversal_scope.py` | 4 | pending |
@@ -4640,4 +4640,28 @@
 - Mutation: la matriz de escritura directa comprueba que los tres canales de persistencia no eluden la protección de evidencia y que el rollback deja cifras originales. No se aplicó una mutación temporal adicional al listener global.
 - Aislamiento: app y base SQLite únicas por caso; nombres de documento e ítem llevan UUID; teardown de sesión/engine; ejecución con xdist completada tanto en línea base como después.
 - Calidad: Black, mypy, Ruff, Flake8, pydocstyle y Pylint10/10 pasan. Las desactivaciones Pylint están limitadas al archivo y documentan las convenciones de inyección/parametrización de fixtures pytest y la construcción realista de la semilla.
-- Commit: pendiente de crear.
+- Commit: `c257d6ad` (`test: audit append-only flow evidence`).
+
+
+### Revisión individual: `tests/test_flow_evidence_postgresql_runtime_role.py`
+
+- Módulo: Cloud/PostgreSQL; permisos efectivos del rol runtime sobre las seis tablas de evidencia append-only.
+- Dependencias: dos URLs PostgreSQL configuradas por entorno, base aislada con prefijo `cacao_test_`, una identidad owner para introspección y una identidad runtime para probar SQL real. No usa mocks ni SQLite para simular privilegios PostgreSQL.
+- Línea base/validación: `.venv/bin/python -m pytest -n auto tests/test_flow_evidence_postgresql_runtime_role.py -q` — 1 skipped en7.94 s porque no se configuraron las URLs. La ejecución de privilegios reales está pendiente de entorno PostgreSQL con ambos roles; no se declara validada funcionalmente contra PostgreSQL.
+- KEEP (1): prueba sobre las seis tablas exige identidad distinta del owner, no superuser, ausencia de membresía del owner, ausencia de `CREATE` en schema, lectura/inserción permitidas, UPDATE/DELETE/TRUNCATE denegados con SQLSTATE42501 y UPDATE de `status` permitido. Los probes usan `WHERE FALSE`/SAVEPOINT para no alterar filas y distinguir permiso denegado de otros fallos SQL.
+- Contrato contrastado: coincide con `docs/cloud/internal-controls.md`: rol runtime separado del owner, GRANT de lectura/inserción, UPDATE solo para `status`, y sin borrar o truncar. La restricción de prefijo y misma base impide ejecutar accidentalmente sobre una base no aislada.
+- Cálculos: no aplica; prueba de privilegios/persistencia.
+- Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
+- Resultado: auditado estáticamente; ejecución real aplazada por entorno ausente según la política de Tier1. No se modificó la prueba y no se creó commit vacío.
+
+
+### Revisión individual: `tests/test_form_line_indexes.py`
+
+- Módulo: formularios de líneas para validadores de compras/ventas e inventario.
+- Dependencias: parser puro `form_line_indexes` y `form_line_items`; un escenario usa `request.form` real de Flask/Werkzeug, y otro usa un `Mapping` explícito. No toca base de datos ni tiene efectos globales.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_form_line_indexes.py -q` — 3 passed en10.13 s. Validación posterior: mismo comando — 3 passed en10.69 s.
+- KEEP (2): índice `0` vacío no trunca filas `1`/`2`, y el alias numérico `01` no duplica índice1 en un formulario real; cuando la familia no aparece, no se inventan filas desde campos ajenos. REFACTOR (1): el caso explícito ahora verifica solo la salida de `form_line_items` en Mapping con hueco/valor vacío/alias, en vez de afirmar también el helper de índices interno.
+- Contrato: suffixes numéricos producen índices únicos ordenados; filas vacías no pasan como líneas de negocio; huecos no interrumpen filas posteriores. No verifica cálculos contables ni montos.
+- Aislamiento: cada request context es local; sin estado compartido, orden ni filesystem.
+- Linters: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
+- Commit: se creará con el registro actualizado tras confirmar los checks.
