@@ -844,7 +844,7 @@
 | `tests/test_journal_account_status.py` | 11 | audited; KEEP 9, REFACTOR 2; 11→11; final 11 passed; relacionados 18 passed; mutaciones de guardas de alta/posteo detectadas; linters OK; commit `b02314f3` |
 | `tests/test_journal_advance_import_functional.py` | 6 | audited; REPLACE 3, REMOVE 3 duplicadas; 6→3; final 3 passed; archivo + normalización relacionada 20 passed; mutación de booleano detectada; linters OK; commit `0a845269` |
 | `tests/test_journal_approval_missing_matrix.py` | R2R/aprobaciones de diario | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed con xdist; KEEP ambos perfiles (admin y writer); mutación de nivel 0 detectada; checks OK; sin cambios al archivo. |
-| `tests/test_journal_boolean_advance_import.py` | 17 | pending |
+| `tests/test_journal_boolean_advance_import.py` | R2R/importación: coerción de `is_advance` | 17 | 14 | 0 | 0 | 3 | 0 | 2 | 16 | audited | Baseline 17 passed; final 16; con flujo CSV relacionado 19 passed; alias yes mutado/detectado; linters OK; commit `037ef1a9`. |
 | `tests/test_journal_edit_currency_snapshot.py` | 7 | pending |
 | `tests/test_journal_historical_line_rates.py` | 3 | pending |
 | `tests/test_journal_import_existing_lines_1397.py` | 3 | pending |
@@ -5908,3 +5908,16 @@
 - Mutation check: cambiar temporalmente el guard `req_level == 0` en `ApprovalEngine.request_approval` para generar solicitud sin regla hizo fallar el caso `writer` en el mensaje de rechazo; el motor se restauró byte a byte. La comprobación adicional del estado, solicitud y GL se mantiene después del assertion de mensaje.
 - Determinismo/calidad: configuración se restablece, referencias son UUID y xdist pasa. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Sin cambios productivos ni de test.
 - Commit de código: ninguno; el resultado se registra en el commit documental de la auditoría.
+
+
+### Revisión individual: `tests/test_journal_boolean_advance_import.py`
+
+- Módulo: R2R/importación; representación inequívoca del flag `is_advance` (#1197).
+- Dependencias: función de dominio `coerce_boolean`, sin fixtures, base de datos, archivos o mocks. La persistencia/normalización en la ruta completa CSV ya queda verificada por `test_journal_advance_import_functional.py`.
+- Línea base: 17 passed en 8.08 s. Final: 16 casos de este archivo; junto con el flujo real CSV, 19 passed en 15.28 s con xdist.
+- Clasificación: KEEP 14 casos preexistentes de coerción (13 valores inequívocos más uno desconocido); REMOVE 3 pruebas que invocaban `_normalize_line` directamente para `false`, `true` y error, comportamientos ahora comprobados por ImportService sobre CSV y persistencia; ADD 2 alias `yes`/`sí`, que el docstring de `coerce_boolean` declara válidos y faltaban en la tabla. Conteo total 17→16.
+- Contratos: booleanos nativos, strings `true/false`, `1/0`, `yes/no`, `si/sí`, `on/off`, vacío y ausencia se interpretan conforme a su semántica; un texto ambiguo se rechaza. La prueba parametrizada verifica el valor devuelto, no solo tipo/existencia.
+- Cálculos: no aplica; no hay montos ni conversión contable en esta unidad.
+- Mutation check: eliminar `yes` y `sí` del conjunto de alias reconocidos hizo fallar el caso `yes`; la mutación se restauró byte a byte. El valor ambiguo continúa cubierto también por el flujo CSV relacionado.
+- Calidad/paralelismo: no hay estado compartido y el lote relacionado pasó con `pytest -n auto`. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Sin cambios productivos.
+- Commit de prueba: `037ef1a9` (`test: conserva aliases booleanos importados`, `Refs: #1197`).
