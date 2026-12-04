@@ -832,7 +832,7 @@
 | `tests/test_item_delete_award_usage.py` | 2 | audited; KEEP 1, REFACTOR 1; 2→2; final 2 passed, related restrictive-delete 1 passed; behavioral mutation detected; linters OK; commit `98690eb8` |
 | `tests/test_item_detail_company_scope.py` | 6 | audited; KEEP 5, REFACTOR 1; 6→6; final 6 passed, relacionado de edición 17 passed; mutaciones de cuenta ajena y proveedor extranjero detectadas; linters OK; commit `99168dda` |
 | `tests/test_item_edit_company_scope.py` | 17 | audited; KEEP 14, REFACTOR 3; 17→17; final 17 passed; mutation de feedback de factor inválido detectada; linters OK; commit `ac0977ec` |
-| `tests/test_item_form_commercial_uoms.py` | 1 | pending |
+| `tests/test_item_form_commercial_uoms.py` | 1 | audited; REFACTOR 1; 1→1; final 1 passed; mutation de choices comerciales detectada; linters OK; commit `c3b6794a` |
 | `tests/test_item_image_permission.py` | 5 | pending |
 | `tests/test_item_operational_uom_conversion.py` | 8 | pending |
 | `tests/test_item_price_duplicate_criteria.py` | 2 | pending |
@@ -5747,3 +5747,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Pylint requiere supresión acotada para fixtures pytest inyectadas y el factory con muchos registros; no se reestructuró la fixture porque el arreglo de entidades/cuentas es el contexto legible del escenario.
 - Riesgo/nota: el test del filtro de tipo en el Smart Select inspecciona el fragmento renderizado asociado al campo `stock_adjustment_account_id`; se conserva porque el POST aceptado por sí solo no demuestra que el formulario ofrezca esa opción al usuario. No se detectaron defectos del producto.
 - Commit de prueba: `ac0977ec` (`test: verifica errores de edición de artículo`, `Refs: #1737`).
+
+
+### Revisión individual: `tests/test_item_form_commercial_uoms.py`
+
+- Módulo: Cloud/I2F, alta de ítem con UOM operativas de compra y venta (#1747). El POST debe aceptar las unidades comerciales registradas junto con la conversión al maestro.
+- Dependencias: `entorno_contable` siembra empresa `cacao`, moneda y cuentas; `authenticated_client("admin")` atraviesa el formulario/ruta real. UOM, centro de costo e ítem tienen códigos/nombres con UUID para aislar mutaciones sobre la DB SQLite del worker. Sin mocks.
+- Línea base: 1 passed en 8.39 s; final 1 passed en 7.62 s y, después de mutation, restauración y repetición, 1 passed en 8.05 s con xdist.
+- Clasificación: REFACTOR único caso, 1→1. Se eliminó `del entorno_contable` y se usa su aplicación como contexto. Las cuentas ya no se localizan mediante códigos de plan contable (`4101`, `5101`, `5201`); se consultan por su tipo funcional bajo la compañía del escenario. Se conserva la inserción HTTP y la lectura persistida.
+- Contrato y cálculos: el alta guarda `default_uom=base`, `purchase_uom=comercial`, `sale_uom=comercial` y una conversión de 12 comercial por unidad base. El factor `12` se compara exactamente con el almacenado; no se verifica una conversión monetaria ni un saldo contable.
+- Mutation check: al quitar temporalmente la carga de choices `purchase_uom` y `sale_uom` de la ruta de alta, WTForms rechazó el payload y la prueba falló porque no se completó el redirect. Código productivo restaurado byte a byte.
+- Determinismo/limpieza: códigos aleatorios UUID, dependencias de seed explícitas y limpieza `finally` elimina conversión, cuentas de ítem, artículo, UOM y centro antes del siguiente caso en el worker.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. No se cambiaron fixtures globales.
+- Hallazgos: ninguno; el comportamiento validado y su resultado esperado son coherentes.
+- Commit de prueba: `c3b6794a` (`test: desacopla UOM comercial de códigos de cuenta`, `Refs: #1747`).
