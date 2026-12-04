@@ -68,6 +68,9 @@ def test_duplicar_solicitud_compra_conserva_descripcion_y_bodega(app, entorno_co
         copia = database.session.execute(
             database.select(PurchaseRequest).filter_by(remarks=f"PR-DUP-{suffix}", docstatus=0)
         ).scalar_one()
+        assert copia.id != origen_id
+        assert respuesta.location and str(copia.id) in respuesta.location
+        assert database.session.get(PurchaseRequest, origen_id).docstatus == 1
         linea = database.session.execute(
             database.select(PurchaseRequestItem).filter_by(purchase_request_id=copia.id)
         ).scalar_one()
@@ -114,6 +117,9 @@ def test_duplicar_pedido_venta_conserva_descripcion_y_bodega(app, entorno_contab
         copia = database.session.execute(
             database.select(SalesRequest).filter_by(remarks=f"SR-DUP-{suffix}", docstatus=0)
         ).scalar_one()
+        assert copia.id != origen_id
+        assert respuesta.location and str(copia.id) in respuesta.location
+        assert database.session.get(SalesRequest, origen_id).docstatus == 1
         linea = database.session.execute(database.select(SalesRequestItem).filter_by(sales_request_id=copia.id)).scalar_one()
         assert linea.description == "Especificación de venta"
         assert linea.warehouse == "BOD01"
@@ -159,6 +165,9 @@ def test_duplicar_cotizacion_proveedor_conserva_descripcion_y_bodega(app, entorn
         copia = database.session.execute(
             database.select(SupplierQuotation).filter_by(remarks=f"SQ-DUP-{suffix}", docstatus=0)
         ).scalar_one()
+        assert copia.id != origen_id
+        assert respuesta.location and str(copia.id) in respuesta.location
+        assert database.session.get(SupplierQuotation, origen_id).docstatus == 1
         linea = database.session.execute(
             database.select(SupplierQuotationItem).filter_by(supplier_quotation_id=copia.id)
         ).scalar_one()
@@ -206,6 +215,9 @@ def test_duplicar_solicitud_cotizacion_conserva_descripcion_y_bodega(app, entorn
         copia = database.session.execute(
             database.select(PurchaseQuotation).filter_by(remarks=f"RFQ-DUP-{suffix}", docstatus=0)
         ).scalar_one()
+        assert copia.id != origen_id
+        assert respuesta.location and str(copia.id) in respuesta.location
+        assert database.session.get(PurchaseQuotation, origen_id).docstatus == 1
         linea = database.session.execute(
             database.select(PurchaseQuotationItem).filter_by(purchase_quotation_id=copia.id)
         ).scalar_one()

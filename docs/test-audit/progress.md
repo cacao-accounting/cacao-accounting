@@ -689,7 +689,7 @@
 | `tests/test_document_versioning.py` | 6 | audited | KEEP 2; REFACTOR 4 assertions de rechazo para verificar flash de conflicto además de la redirección; una edición obsoleta no puede pasar solo por devolver 302. Baseline 6 passed, final 6 passed/9.53 s; mutación del guard detectada; grupo con optimistic locking DocBase 12 passed; checks OK. Commit `409e4022`.
 | `tests/test_drilldown_period_http.py` | 1 | audited | REFACTOR fixture de GL a pares balanceados y elimina borrado manual de evidencia append-only, usando el snapshot autouse. Baseline 1 passed/9.37 s; final 1 passed/8.81 s; mutación al límite final detectada; checks OK. Commit `4f45c289`.
 | `tests/test_drilldown_period_scope.py` (eliminado) | 2 | audited | REMOVE 2 verificaciones directas del helper privado `_build_drill_down_url`: el rango ya queda cubierto en HTML/HTTP y el período individual se valida en rutas funcionales. Baseline 2 passed/8.05 s; relacionados tras eliminar: 10 passed/11.75 s; checks lint/tipos OK salvo pylint no instalado; sin cambios de producto.
-| `tests/test_duplicate_line_metadata.py` | 4 | pending |
+| `tests/test_duplicate_line_metadata.py` | O2C/S2P: duplicación de solicitudes y cotizaciones | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/10.20 s; archivo más pruebas de roles relacionadas 24 passed/21.73 s. Refuerza identidad/destino de copia, estado del origen y descripción/bodega. Mutación que omitió descripción detectada y revertida; diff productivo limpio. Black/Ruff/Flake8/mypy/pydocstyle pasan; pylint no instalado.
 | `tests/test_duplicate_payment_transfer.py` | 1 | pending |
 | `tests/test_ecommerce_catalog.py` | 11 | pending |
 | `tests/test_email_queue_durability.py` | 4 | pending |
@@ -3989,3 +3989,15 @@
 - Validación posterior: `.venv/bin/python -m pytest -n auto tests/test_drilldown_period_http.py tests/test_financial_report_period_validation.py -q` — 10 passed en 11.75 s. Lint/tipos completos de `cacao_accounting/`: Black, Ruff, Flake8, mypy y pydocstyle pasan; pylint no está instalado. No se modificó producto.
 - Justificación: los asserts aislados del helper privado no comprobaban que el usuario recibiera el enlace ni que el destino aplicara el filtro; sobreviven pruebas de comportamiento para los contratos de navegación y período.
 - Commit de eliminación y registro: pendiente (`Refs: #1939`).
+
+### Revisión individual: `tests/test_duplicate_line_metadata.py`
+
+- Módulo: O2C/S2P; duplicación HTTP de Purchase Request, Sales Request, Supplier Quotation y Purchase Quotation/RFQ.
+- Dependencias/fixtures: `app`, `entorno_contable`, `authenticated_client`; modelos reales de cabecera/línea y rutas Flask de compras y ventas. Cuatro pruebas independientes cubren cuatro operaciones públicas distintas.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_duplicate_line_metadata.py -q` — 4 passed en 10.20 s.
+- Clasificación REFACTOR (4): se conservan los cuatro contratos distintos de descripción y bodega; cada caso ahora demuestra que la copia tiene identidad nueva, queda como borrador enlazado por la redirección y el origen conserva `docstatus=1`. No se consolidan porque cada ruta del flujo puede omitir metadatos de forma independiente.
+- Datos/cálculos: cada línea fuente usa cantidad 1, precio 10 y total 10; el test verifica metadatos textuales y de ubicación, no recalcula totales, así que no presenta un resultado financiero esperado.
+- Mutation check: sustituir la copia de descripción por `None` en el handler de Purchase Request hace fallar el test por `None != "Especificación de compra"`; restauración inmediata comprobada, sin diff productivo.
+- Validación posterior: archivo con `test_sales_request_customer_role.py` y `test_sales_customer_role_writers.py`: 24 passed en 21.73 s con xdist. Black, Ruff, Flake8, mypy y pydocstyle pasan para el archivo; pylint no está instalado.
+- Hallazgos: ninguna expectativa incorrecta; no se modificó producto.
+- Commit del test y registro: pendiente.
