@@ -856,7 +856,7 @@
 | `tests/test_journal_reversal_period_guidance.py` | 1 | audited |
 | `tests/test_kardex_opening_balance.py` | 4 | audited |
 | `tests/test_kpi_snapshot_ledger_scope.py` | 6 | audited |
-| `tests/test_landed_cost_cancel_approval_2386.py` | 1 | pending |
+| `tests/test_landed_cost_cancel_approval_2386.py` | 1 | audited |
 | `tests/test_landed_cost_cancel_layer_origin_1211.py` | 3 | pending |
 | `tests/test_landed_cost_draft_edit.py` | 6 | pending |
 | `tests/test_landed_cost_forward_attribution_2317.py` | 4 | pending |
@@ -6041,6 +6041,17 @@
 - Mutation check: retirar el filtro de libro en `_gl_totals` hizo que el KPI sumara 150 (en lugar de 100); falló la regresión multilibro. `reportes/analytics.py` se restauró byte a byte, sin diff de producto.
 - Calidad/paralelismo: archivo y lote relacionado pasan con `pytest -n auto`; Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint 10/10 con la supresión limitada a `redefined-outer-name`, aviso conocido por inyección de fixtures pytest.
 - Commit: `511b23b8` (`test: valida aislamiento de libros en KPI`, Refs: #1130).
+
+### Revisión individual: `tests/test_landed_cost_cancel_approval_2386.py`
+
+- Módulo: S2P/I2F/R2R, cancelación aprobada de Landed Cost (#2386).
+- Dependencias: entorno aislado de compras, `ApprovalEngine` real, GL, `StockBin`, SVL, Stock Ledger, asignación y relación documental persistidos; el caso recorre solicitud y aprobación y no parchea el dispatcher.
+- Línea base: 1 passed en 9.76 s. Final: archivo + cancelación por capa/origen + Landed Cost propio de factura, 5 passed en 18.77 s.
+- Clasificación: REFACTOR 1; consolidada la verificación de efectos en helpers de evidencia GL, valuación y relación para mejorar diagnóstico. Se sustituyó un source_id sintético por la factura real y se comprobaron importes exactos; conteo 1→1.
+- Contratos/cálculo independientes: capitalización original NIO10 deja inventario 10 unidades/NIO110 (tasa 11); cancelar el mismo día añade contraajuste −NIO10 y devuelve stock a 10/NIO100/tasa10, sin cambiar cantidad. Dos líneas GL originales (débito inventario 10, crédito puente 10) permanecen lápidas y reciben reversos opuestos por la misma cuenta/libro y fecha. Capa original y asignación se conservan; la nueva capa y Stock Ledger reflejan −10; la relación de la factura real cambia a `reverted`, mientras la factura sigue posteada.
+- Mutation check: cambiar el contraajuste de `−remaining` a `+remaining` hizo fallar la comprobación de la capa reversa y saldo esperado; código productivo restaurado byte a byte, sin diff de producto.
+- Calidad: xdist pasa; Black, Ruff, Flake8, mypy, pydocstyle y Pylint (10/10 con supresión limitada al warning de fixtures pytest) pasan.
+- Commit: `03c945de` (`test: verifica cancelación contable de landed cost`, Refs: #2386).
 
 ### Entregas de issues durante la auditoría
 
