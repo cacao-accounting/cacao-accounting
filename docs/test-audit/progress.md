@@ -694,7 +694,7 @@
 | `tests/test_ecommerce_catalog.py` | eCommerce/O2C/I2F: catálogo, grupos, precios y disponibilidad por compañía | 11 | 8 | 3 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed/9.85 s; final 11 passed/9.04 s tras restaurar mutación. Elimina solapamiento de setup entre escenarios de grupos, verifica membresía del mismo SKU por tenant y tasa cambiaria ausente. Cálculos: 100/36,50→2,7397 USD; 24−6=18 UND; factor 12→1,5 cajas disponibles. Mutación de sentido de tasa detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_email_queue_durability.py` | CTM/API: persistencia e entrega parcial de cola de correos | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/8.99 s; tras cambios y restaurar mutación, el archivo con dos suites de retry O2C: 11 passed/12.27 s. Aserciones de fallo SMTP identifican destinatario en el resultado; commits/estado observados desde sesión nueva. Mutación quitando commit previo a SMTP detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_email_queue_identifier_validation.py` | Seguridad/API: prevenir inyección de líneas con ID de cola hostil | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 6 | audited | Baseline 6 passed/9.88 s; final 6 passed/10.87 s. Conserva LF, CRLF, NUL, traversal, vacío y longitud excesiva; elimina assertion genérica de ausencia de cualquier newline en logs, mantiene rechazo explícito del marcador malicioso. Mutación que quitó el guard falla por mensaje de validación distinto. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
-| `tests/test_entity_crud_validation.py` | 11 | pending |
+| `tests/test_entity_crud_validation.py` | R2R/admin: identidad y lifecycle HTTP de entidades en Desktop/Cloud | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed/12.44 s; tras mutaciones restauradas y con validación de desactivación relacionada: 16 passed/13.80 s (4 advertencias de longitud JWT preexistentes). KEEP 11; prueba identidad, atomicidad visible del rechazo y bloqueo Cloud. Mutación de persistencia correcta detectada; bypass interno fue absorbido por fallback de integridad manteniendo contrato. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado; sin cambios al archivo/producto y sin commit.
 | `tests/test_entity_edit_deactivation.py` | 5 | pending |
 | `tests/test_entity_set_default_missing.py` | 3 | pending |
 | `tests/test_exchange_rate_duplicate_edit.py` | 10 | pending |
@@ -4051,3 +4051,14 @@
 - Validación posterior: archivo completo 6 passed en 10.87 s con xdist. Black, Ruff, Flake8, mypy y pydocstyle pasan; pylint no está instalado.
 - Hallazgos: no se requieren cambios productivos. El patrón actual limita a caracteres seguros ASCII y longitudes 1–64, lo cual bloquea las entradas de control cubiertas; esta prueba no certifica que cada ID sea un ULID canónico. El contrato demostrado es rechazo de cargas de log maliciosas, y la aceptación de IDs generados por la aplicación queda cubierta por entrega normal.
 - Commit del test y registro: pendiente (`Refs: #2249`).
+
+### Revisión individual: `tests/test_entity_crud_validation.py`
+
+- Módulos: R2R/admin; unicidad de identidad fiscal y razón social, actualización de entidad y restricción de borrado Cloud.
+- Dependencias/fixtures: 11 casos HTTP con app SQLite `StaticPool` propia por test, tres entidades reales A/B/C, usuario administrador con permiso limitado a A, y modo Cloud para los dos rechazos de eliminación. No usa mocks.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_entity_crud_validation.py -q` — 11 passed en 12.44 s.
+- Clasificación KEEP (11): conflictos por identificador o razón social y dos entidades distintas; vacíos y espacios; actualización válida persistida; 404; rechazo Cloud con fila intacta; ausencia del botón de borrado Cloud. Los rechazos verifican texto de dominio y que los campos de A no cambiaron. Los casos son distintos y no se consolidan.
+- Cálculos: no aplica.
+- Mutation checks: preservar el `tax_id` anterior en vez de guardar el enviado hizo fallar la prueba de edición válida. Al neutralizar temporalmente el precheck de duplicidad, el fallback de `IntegrityError` mantuvo el mismo error/estado y la prueba siguió pasando, como se espera de una assertion de contrato que tolera una refactorización interna. Ambas mutaciones fueron restauradas; diff productivo limpio.
+- Validación posterior: archivo más `test_entity_edit_deactivation.py`: 16 passed en 13.80 s, con cuatro advertencias JWT por llave de prueba de 19 bytes; no fallos. Black/Ruff/Flake8/mypy/pydocstyle pasan; pylint no instalado.
+- Hallazgos: prueba adecuada y sin reducción de cobertura. Sin cambios al test ni al producto; no se creó commit vacío.
