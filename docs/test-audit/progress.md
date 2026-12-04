@@ -816,7 +816,7 @@
 | `tests/test_inventory_batch_posted_date_1413.py` | 2 | audited |
 | `tests/test_inventory_delivery_permissions.py` | 5 | audited; KEEP 1, REFACTOR 4; 5→5; archivo 5 passed, relacionados 14 passed; mutación temporal del guard detectada; commit `62966505` |
 | `tests/test_inventory_item_category_list.py` | 1 | audited; KEEP 1; archivo 1 passed; mutación de presentación detectada; sin cambios de prueba |
-| `tests/test_inventory_master_duplicate_codes.py` | 6 | pending |
+| `tests/test_inventory_master_duplicate_codes.py` | 6 | audited; KEEP 4, REFACTOR 2, ADD 2 casos de campo ausente; 6→8; archivo 8 passed; mutación de DataRequired detectada; commit `88c57d18` |
 | `tests/test_inventory_pending_deliveries.py` | 2 | pending |
 | `tests/test_inventory_stock_entry_company_scope.py` | 10 | pending |
 | `tests/test_inventory_transfers_base_uom_1038.py` | 1 | pending |
@@ -5540,3 +5540,17 @@
 - Validación: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No hay cambios de prueba, helpers o fixtures; no se crea commit de prueba vacío.
 - Conteo: KEEP 1, REFACTOR/MERGE/REMOVE/REPLACE/ADD 0; 1→1.
 - Registro de auditoría: commit documental separado, asociado a esta revisión.
+
+### Revisión individual: `tests/test_inventory_master_duplicate_codes.py`
+
+- Módulo: Inventario/maestros; validación de UOM y bodega, alta válida, manejo de códigos duplicados y configuración de cuenta por compañía.
+- Dependencias: app SQLite compartida por worker con snapshot restaurado por caso; admin autenticado; `inventory_account`, `inventory_master_cleanup` y `duplicate_inventory_codes` crean datos con códigos UUID y los limpian al final. Rutas POST de UOM y bodega; persistencia observada con SQLAlchemy.
+- Línea base: 6 passed en 17.92 s. Final: 8 passed en 11.26 s.
+- Clasificación: KEEP (4) las altas válidas y conflictos duplicados de UOM/bodega. REFACTOR (2) los dos rechazos por campos requeridos, parametrizados individualmente por `code` y `name`; ADD (2) escenarios que dejan válido el campo contrario, para que su fallo no oculte una validación rota. Conteo 6→8.
+- Contratos: código/nombre requeridos con mensaje “Este campo es obligatorio.” y sin persistencia; UOM válida conserva código/nombre; bodega válida persiste compañía y relación de cuenta activa; duplicados devuelven error de dominio “El código ya está en uso.”, preservan la fila preexistente y no dejan configuración parcial.
+- Mutation check: se cambió temporalmente el validador `DataRequired` de `FormularioUOM.name` a `Optional`; el caso `name` omitido devolvió 302 y el test falló donde esperaba la respuesta de validación 200. Se restauró `DataRequired`; diff de `cacao_accounting/inventario/forms.py` vacío.
+- Cálculos: no hay importes ni cantidades financieras. Fixtures crean/limpian únicamente maestros y su configuración; UUID y snapshot por worker conservan aislamiento paralelo.
+- Calidad: después de formatear y añadir supresión específica para `redefined-outer-name` de fixtures pytest, Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. El archivo completo se volvió a ejecutar después del experimento de mutación.
+- Sin defecto productivo identificado; el cambio se limita a mejorar el test de required-field.
+- Commit de prueba: `88c57d18` (`test: valida campos requeridos en maestros`, `Refs: #1739`).
+- Registro documental: commit separado de la prueba.
