@@ -879,7 +879,7 @@
 | `tests/test_line_import_schema_localization_1574.py` | 1 | audited; KEEP labels en inglés y aliases español/inglés estables; REMOVE `entorno_contable` no usado; ADD docstring faltante; 1→1; final 1 passed, con localization de diarios 2 passed; mutación de labels de columna detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `2a8f4212` |
 | `tests/test_line_import_xlsx_archive_contract.py` | 10 | audited; KEEP 6 contratos HTTP de OOXML válido/dañado, hojas ambiguas y cleanup; REMOVE 4 llamadas privadas duplicadas por esos endpoints; REFACTOR éxito exige filas canónicas exactas y errores de fallo/copia; 10→6; final 6 passed, relacionados incremental/cierre 10 passed; mutación de hoja detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `b20c8bba` |
 | `tests/test_line_import_xlsx_incremental.py` | 8 | audited; KEEP 4 límites de consumo/fila y endpoint disperso; REFACTOR 4 casos de dimensión declarada, columnas excesivas, columna sin encabezado y huecos moderados a endpoint público con XLSX real; 8→8; final 8 passed, relacionados 16 passed; dos mutaciones de límite detectadas; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `33ae258e` |
-| `tests/test_line_import_xlsx_workbook_close.py` | 2 | pending |
+| `tests/test_line_import_xlsx_workbook_close.py` | 2 | audited; REFACTOR 2 escenarios a endpoint público con filas/errores observables y registro del cierre real del workbook; 2→2; final 2 passed, lote XLSX relacionado 16 passed; mutación al omitir close detectada en ambos caminos; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `f6ac8f76` |
 | `tests/test_list_empty_states.py` | 13 | pending |
 | `tests/test_lockout_timezone_comparison.py` | 5 | pending |
 | `tests/test_login_flash_categories.py` | 1 | pending |
@@ -6313,3 +6313,13 @@
 - Mutation checks: aumentar temporalmente el límite de filas físicas de 5.000 a 7.000 hizo fallar `test_lector_acota_filas_fisicas_dispersas` al aceptar la fila 6.002; retirar temporalmente la guarda de 500 filas hizo fallar `test_lector_deja_de_consumir_al_llegar_al_limite` al devolver 1.450 filas. El código productivo se restauró en ambos casos y quedó sin diff.
 - Validación final: los tres archivos incremental, contrato OOXML y cierre de workbook pasan juntos con `pytest -n auto` — 16 passed en 9.48 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan; `git diff --check` limpio.
 - Sin modificaciones productivas, workflow, fixtures globales, política de coverage o dependencias. Commit de pruebas: `33ae258e` (`test: audita lectura XLSX incremental`, Refs: #1206 #1373 #2385); commit documental pendiente de registrar en historial de git.
+
+### Revisión individual: `tests/test_line_import_xlsx_workbook_close.py`
+
+- Módulo: importación XLSX de líneas; liberación del recurso del workbook en lectura válida y rechazo estructural (#1603).
+- Dependencias: endpoint autenticado `/api/line-import/parse-xlsx`, XLSX real en memoria, carpeta temporal aislada por test y wrapper transparente del método `close` real de openpyxl para observar su ejecución; sin base compartida.
+- Línea base: 2 passed en 7.22 s bajo `pytest -n auto` antes de cambios.
+- Clasificación: REFACTOR ambos escenarios para recorrer el endpoint público en lugar de llamar directamente `_xlsx_rows` y examinar el campo privado `Workbook._archive.fp`. El wrapper invoca el cierre real y registra el estado; así se conserva la detección del recurso abierto sin acoplar la prueba a la estructura interna de openpyxl. El caso válido comprueba además la fila canónica exacta; el rechazo por encabezado comprueba `valid=False`, ninguna fila y el único campo requerido ausente `account`. Conteo 2→2.
+- Mutation check: omitir temporalmente `workbook.close()` en la rutina productiva hizo fallar ambos casos porque el wrapper confirmó que el recurso permanecía sin cerrar. Código productivo restaurado y sin diff.
+- Validación final: archivo — 2 passed en 7.58 s; lote incremental/OOXML/cierre — 16 passed en 11.90 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
+- Cálculos: no aplica. Sin cambios productivos, workflow, fixtures compartidas, coverage o dependencias. Commit de pruebas: `f6ac8f76` (`test: verifica cierre del lector XLSX`, Refs: #1603); commit documental pendiente.
