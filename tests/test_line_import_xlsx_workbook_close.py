@@ -5,66 +5,82 @@
 
 from __future__ import annotations
 
-import os
+import io
+import tempfile
 
 import openpyxl
 import pytest
 
 from cacao_accounting.api import line_import
-from cacao_accounting.api.line_import_registry import LineImportSchemaRegistry
 
 
-def _crear_xlsx(path, encabezados):
-    """Crea un XLSX mínimo con los encabezados indicados."""
+def _crear_xlsx(encabezados: list[str]) -> bytes:
+    """Crea un XLSX mínimo en memoria con los encabezados indicados."""
     libro = openpyxl.Workbook()
     hoja = libro.active
     hoja.append(encabezados)
     if "Cuenta" in encabezados:
         hoja.append(["1101", "Caja", "100", "0"])
-    libro.save(path)
+    buffer = io.BytesIO()
+    libro.save(buffer)
     libro.close()
+    return buffer.getvalue()
 
 
 @pytest.fixture
-def libros_abiertos(monkeypatch):
-    """Registra cada libro abierto por el lector para inspeccionar su cierre."""
-    abiertos = []
-    original = line_import.load_workbook
+def cierres_de_workbook(monkeypatch):
+    """Registra el cierre real de cada workbook abierto por la ruta pública."""
+    estados = []
+    abrir = line_import.load_workbook
 
-    def load_workbook_registrado(*args, **kwargs):
-        libro = original(*args, **kwargs)
-        abiertos.append(libro)
+    def abrir_y_registrar(*args, **kwargs):
+        libro = abrir(*args, **kwargs)
+        cerrar = libro.close
+        estado = {"cerrado": False}
+
+        def cerrar_y_registrar():
+            cerrar()
+            estado["cerrado"] = True
+
+        libro.close = cerrar_y_registrar
+        estados.append(estado)
         return libro
 
-    monkeypatch.setattr(line_import, "load_workbook", load_workbook_registrado)
-    return abiertos
+    monkeypatch.setattr(line_import, "load_workbook", abrir_y_registrar)
+    return estados
 
 
-def test_cierra_el_libro_tras_leer_un_archivo_valido(tmp_path, libros_abiertos):
-    """El descriptor se libera y el temporal se puede borrar en Windows."""
-    ruta = tmp_path / "lineas.xlsx"
-    _crear_xlsx(ruta, ["Cuenta", "Descripción", "Debe", "Haber"])
-    schema = LineImportSchemaRegistry.get_schema("journal_entry")
+def test_endpoint_cierra_workbook_tras_lectura_valida(tmp_path, cierres_de_workbook, monkeypatch, authenticated_client):
+    """Una importación válida devuelve filas y libera el recurso del libro."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    response = authenticated_client("admin").post(
+        "/api/line-import/parse-xlsx",
+        data={
+            "doctype": "journal_entry",
+            "file": (io.BytesIO(_crear_xlsx(["Cuenta", "Descripción", "Debe", "Haber"])), "lineas.xlsx"),
+        },
+        content_type="multipart/form-data",
+    )
 
-    filas, errores = line_import._xlsx_rows(str(ruta), schema)
-
-    assert errores == []
-    assert filas[0]["account"] == "1101"
-    assert len(libros_abiertos) == 1
-    assert libros_abiertos[0]._archive.fp is None
-    os.unlink(ruta)
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert payload["valid"] is True
+    assert payload["rows"] == [{"_excel_row": 2, "account": "1101", "description": "Caja", "debit": "100", "credit": "0"}]
+    assert [state["cerrado"] for state in cierres_de_workbook] == [True]
 
 
-def test_cierra_el_libro_cuando_faltan_columnas(tmp_path, libros_abiertos):
-    """Una salida temprana por error estructural también cierra el libro."""
-    ruta = tmp_path / "incompleto.xlsx"
-    _crear_xlsx(ruta, ["Descripción"])
-    schema = LineImportSchemaRegistry.get_schema("journal_entry")
+def test_endpoint_cierra_workbook_tras_error_estructural(tmp_path, cierres_de_workbook, monkeypatch, authenticated_client):
+    """El rechazo temprano de encabezados también libera el recurso del libro."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    response = authenticated_client("admin").post(
+        "/api/line-import/parse-xlsx",
+        data={"doctype": "journal_entry", "file": (io.BytesIO(_crear_xlsx(["Descripción"])), "incompleto.xlsx")},
+        content_type="multipart/form-data",
+    )
 
-    filas, errores = line_import._xlsx_rows(str(ruta), schema)
-
-    assert filas == []
-    assert errores
-    assert len(libros_abiertos) == 1
-    assert libros_abiertos[0]._archive.fp is None
-    os.unlink(ruta)
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert payload["valid"] is False
+    assert payload["rows"] == []
+    assert {error["field"] for error in payload["errors"]} == {"account"}
+    assert [state["cerrado"] for state in cierres_de_workbook] == [True]
