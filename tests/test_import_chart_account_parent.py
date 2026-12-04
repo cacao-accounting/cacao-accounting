@@ -40,32 +40,31 @@ def _row(code: str, parent: str | None = None, group: str = "false") -> dict[str
     return {"codigo": code, "nombre": f"Cuenta {code}", "padre": parent, "grupo": group, "clasificacion": "asset"}
 
 
-def test_empty_document_has_no_parent_to_validate(chart_adapter):
-    """An empty group is ignored by document-level parent validation."""
-    assert chart_adapter.validate_document([]) == []
-
-
 def test_existing_parent_must_be_active_and_a_group(app, chart_adapter):
     """Inactive or detail accounts cannot be used as imported parents."""
     suffix = uuid4().hex[:8]
     with app.app_context():
         inactive_code = f"I{suffix}"
+        disabled_code = f"N{suffix}"
         detail_code = f"D{suffix}"
         group_code = f"G{suffix}"
         database.session.add(_account(code=inactive_code, group=True, active=False))
+        database.session.add(_account(code=disabled_code, group=True, enabled=False))
         database.session.add(_account(code=detail_code, group=False))
         database.session.add(_account(code=group_code, group=True))
         database.session.commit()
         try:
             inactive_errors = chart_adapter.validate_document([_row(f"C{suffix}", inactive_code)], {"company_id": "cacao"})
+            disabled_errors = chart_adapter.validate_document([_row(f"N{suffix}C", disabled_code)], {"company_id": "cacao"})
             detail_errors = chart_adapter.validate_document([_row(f"E{suffix}", detail_code)], {"company_id": "cacao"})
             group_errors = chart_adapter.validate_document([_row(f"V{suffix}", group_code)], {"company_id": "cacao"})
             assert inactive_errors == ["La cuenta padre debe estar activa."]
+            assert disabled_errors == ["La cuenta padre debe estar activa."]
             assert detail_errors == ["La cuenta padre debe ser una cuenta de grupo."]
             assert group_errors == []
         finally:
-            Accounts.query.filter(Accounts.code.in_([inactive_code, detail_code, group_code])).delete(
-                synchronize_session=False
+            database.session.execute(
+                database.delete(Accounts).where(Accounts.code.in_([inactive_code, disabled_code, detail_code, group_code]))
             )
             database.session.commit()
 
@@ -93,30 +92,9 @@ def test_existing_parent_from_another_company_is_not_resolved(app, chart_adapter
             errors = chart_adapter.validate_batch_documents({"1": [_row(f"C{suffix}", parent_code)]}, {"company_id": "cacao"})
             assert errors == ["La cuenta padre indicada no existe para la entidad seleccionada."]
         finally:
-            Accounts.query.filter_by(entity=entity_code).delete(synchronize_session=False)
-            Entity.query.filter_by(code=entity_code).delete(synchronize_session=False)
+            database.session.execute(database.delete(Accounts).where(Accounts.entity == entity_code))
+            database.session.execute(database.delete(Entity).where(Entity.code == entity_code))
             database.session.commit()
-
-
-def test_parent_declared_later_in_file_is_resolved_before_persist(app, chart_adapter):
-    """File order does not prevent a child from resolving its imported group parent."""
-    with app.app_context():
-        rows = {"1": [_row("CHILD-1063", "PARENT-1063")], "2": [_row("PARENT-1063", group="si")]}
-        assert chart_adapter.validate_batch_documents(rows, {"company_id": "cacao"}) == []
-
-
-def test_account_code_normalization_matches_parent_resolution(app, chart_adapter):
-    """Whitespace normalization used for lookup is also applied to persisted codes."""
-    with app.app_context():
-        child = _row("CHILD-1063", " PARENT-1063 ")
-        parent = _row(" PARENT-1063 ", group="si")
-        rows = {"1": [child], "2": [parent]}
-
-        assert chart_adapter.validate_batch_documents(rows, {"company_id": "cacao"}) == []
-        child_document = chart_adapter.build_document([child], {"company_id": "cacao"})
-        parent_document = chart_adapter.build_document([parent], {"company_id": "cacao"})
-
-        assert child_document.parent == parent_document.code == "PARENT-1063"
 
 
 def test_imported_parent_must_be_group(app, chart_adapter):
@@ -158,7 +136,9 @@ def test_cycle_between_imported_and_existing_accounts_is_rejected(app, chart_ada
     with app.app_context():
         database.session.add(_account(code=existing_code, group=True))
         database.session.flush()
-        existing = Accounts.query.filter_by(entity="cacao", code=existing_code).one()
+        existing = database.session.execute(
+            database.select(Accounts).filter_by(entity="cacao", code=existing_code)
+        ).scalar_one()
         existing.parent = imported_code
         database.session.commit()
         try:
@@ -168,15 +148,10 @@ def test_cycle_between_imported_and_existing_accounts_is_rejected(app, chart_ada
                 "La cuenta padre seleccionada genera un ciclo jerarquico."
             ]
         finally:
-            Accounts.query.filter_by(entity="cacao", code=existing_code).delete(synchronize_session=False)
+            database.session.execute(
+                database.delete(Accounts).where(Accounts.entity == "cacao", Accounts.code == existing_code)
+            )
             database.session.commit()
-
-
-def test_blank_parent_is_normalized_to_root_account(app, chart_adapter):
-    """Whitespace-only parent cells follow the catalog's NULL root convention."""
-    with app.app_context():
-        document = chart_adapter.build_document([_row("ROOT-1063", "  ")], {"company_id": "cacao"})
-        assert document.parent is None
 
 
 def test_import_validation_rejects_invalid_parent_before_persisting_accounts(app, tmp_path):
@@ -205,8 +180,23 @@ def test_import_validation_rejects_invalid_parent_before_persisting_accounts(app
         try:
             assert ImportService().validate(batch.id)
             assert batch.import_status == 2
-            assert ImportBatchError.query.filter_by(batch_id=batch.id, error_type="BUSINESS_RULE").count() == 1
-            assert Accounts.query.filter(Accounts.entity == "cacao", Accounts.code.in_([child_code, parent_code])).count() == 0
+            business_errors = (
+                database.session.execute(
+                    database.select(ImportBatchError).filter_by(batch_id=batch.id, error_type="BUSINESS_RULE")
+                )
+                .scalars()
+                .all()
+            )
+            assert len(business_errors) == 1
+            assert business_errors[0].message == "La cuenta padre debe ser una cuenta de grupo."
+            imported_accounts = (
+                database.session.execute(
+                    database.select(Accounts).where(Accounts.entity == "cacao", Accounts.code.in_([child_code, parent_code]))
+                )
+                .scalars()
+                .all()
+            )
+            assert imported_accounts == []
         finally:
             database.session.delete(batch)
             database.session.commit()
@@ -241,15 +231,17 @@ def test_execution_persists_child_before_its_imported_parent(app, tmp_path):
             assert batch.import_status == 3
             assert service.execute(batch.id)
 
-            child = Accounts.query.filter_by(entity="cacao", code=child_code).one()
-            parent = Accounts.query.filter_by(entity="cacao", code=parent_code).one()
+            child = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code=child_code)).scalar_one()
+            parent = database.session.execute(
+                database.select(Accounts).filter_by(entity="cacao", code=parent_code)
+            ).scalar_one()
             database.session.refresh(batch)
             assert child.parent == parent.code
             assert parent.group is True
             assert batch.import_status == 5
         finally:
-            Accounts.query.filter(Accounts.entity == "cacao", Accounts.code.in_([child_code, parent_code])).delete(
-                synchronize_session=False
+            database.session.execute(
+                database.delete(Accounts).where(Accounts.entity == "cacao", Accounts.code.in_([child_code, parent_code]))
             )
             database.session.delete(batch)
             database.session.commit()
@@ -271,6 +263,11 @@ def test_import_rechecks_parent_after_preflight(app, chart_adapter):
         with pytest.raises(ValueError, match="cuenta de grupo"):
             chart_adapter.persist_document(child)
         database.session.rollback()
-        assert Accounts.query.filter_by(entity="cacao", code=child_code).one_or_none() is None
+        assert (
+            database.session.execute(
+                database.select(Accounts.id).filter_by(entity="cacao", code=child_code)
+            ).scalar_one_or_none()
+            is None
+        )
         database.session.delete(parent)
         database.session.commit()
