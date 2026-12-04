@@ -868,7 +868,7 @@
 | `tests/test_landed_cost_stock_ledger_1726.py` | 2 | audited; REFACTOR posting mediante servicio público; REMOVE cancelación duplicada cubierta por aprobación real; 2→1; archivo final 1 passed, relacionados 12 passed; mutación que omite SLE detectada; linters completos OK; commit `c863af27` |
 | `tests/test_landed_cost_weight_volume.py` | 13 | audited; REFACTOR casos de proporciones para distinguir peso/volumen; MERGE persistencia dimensional en prueba del contexto; REMOVE bandera de template; 13→11; final 11 passed, relacionados 31 passed; mutación peso↔volumen detectada; linters completos OK; commit `f5956582` |
 | `tests/test_last_admin_concurrency.py` | 3 | audited; REFACTOR carrera a dos POST autenticados y resultado exacto; REMOVE 2 checks de SQL compilado con motor ficticio; 3→1; final 1 passed, junto a invariant 10 passed; mutación del guard detectada; linters completos OK; commit `670cf8c3` |
-| `tests/test_last_admin_invariant.py` | 9 | pending |
+| `tests/test_last_admin_invariant.py` | 9 | audited; REFACTOR 4 pruebas de transición/concurrencia y deadlock a rutas HTTP; REMOVE 2 pruebas directas redundantes con endpoints; 9→7; final 7 passed, junto al archivo de concurrencia 8 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `5878c288` |
 | `tests/test_late_receipt_reclassification.py` | 9 | pending |
 | `tests/test_ledger_cancellation_monotonic.py` | 31 | pending |
 | `tests/test_ledger_mapping_rule_concurrency.py` | 4 | pending |
@@ -6176,6 +6176,17 @@
 - Calidad/paralelismo: archivo y relacionados pasan bajo xdist; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. La evidencia externa de PostgreSQL/MySQL depende de la ejecución de los jobs del workflow de bases de datos; solo se afirma la corrida local SQLite.
 - Cálculos: no aplica. Sin cambios productivos ni de workflows.
 - Commit: `670cf8c3` (`test: valida toggle concurrente de admins`, Refs: #1767).
+
+### Revisión individual: `tests/test_last_admin_invariant.py`
+
+- Módulo: Administración/RBAC, conservación de al menos un admin por clasificación o rol y rechazo íntegro de transiciones (#1767/#2231).
+- Dependencias: fixture SQLite temporal aislada, dos usuarios con cuentas/roles reales, clientes Flask autenticados y barreras determinísticas; sin mocks salvo inyección de OperationalError en los dos escenarios de deadlock.
+- Línea base: 9 passed en 12.42 s. Final: 7 passed en 13.56 s; ambos archivos de invariantes y concurrencia juntos, 8 passed en 18.47 s.
+- Clasificación: REMOVE dos verificaciones directas de helpers duplicadas por las pruebas HTTP de rechazo. REFACTOR las dos carreras desde helpers privados a POST simultáneos de edición y roles; REFACTOR deadlocks de unidad a operación HTTP y estado persistido. Se mantiene el toggle, edición y rechazo individual por rol. Conteo 9→7.
+- Contratos: la carrera de degradación y la carrera de revocación producen exactamente un éxito y un rechazo, conservando un administrador; un deadlock de lock o commit devuelve rechazo funcional y preserva estado. El conteo de admin incluye el nombre contractual exacto del rol `admin` y clasificación histórica.
+- Mutation check: al omitir temporalmente la validación de último admin en edición, la carrera permitió `ok, ok` en vez de `ok, rejected`; la aserción falló. `admin/services.py` fue restaurado y `git diff --exit-code` verificó que el producto no cambió.
+- Determinismo/calidad: barrera tras autenticar y fijar lectura inicial; identificadores compatibles con el límite público de usuario (15 caracteres). xdist pasó. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 (Pylint con exclusión de la advertencia estándar de nombres de fixtures pytest). Sin cálculos monetarios.
+- Commit: `5878c288` (`test: valida invariantes admin por rutas reales`, Refs: #1767).
 
 ### Entregas de issues durante la auditoría
 
