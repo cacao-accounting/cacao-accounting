@@ -750,7 +750,7 @@
 | `tests/test_generated_identifier_scope.py` | Numeración: unicidad de folios por compañía, tipo y claves globales | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | audited | Baseline6 passed en10.07 s; final6 passed en12.17 s. Cubre folios iguales entre compañías, rechazo dentro de compañía/tipo aunque cambie la serie, separación por tipo, unicidad global interna y generación concurrente por compañías. El caso sin índice parcial conserva el fallback de unicidad del servicio; es simulación en SQLite y no sustituye backend MySQL real. Renombres Pylint (unicode local y convenciones pytest); checks completos OK. Commit `cf98459e`. |
 | `tests/test_gl_bank_candidate_lock_concurrency.py` | CTM/R2R: posteo GL espera lock de conciliación bancaria | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline SQLite: 1 skipped (requiere DB externa); baseline PostgreSQL real: 1 passed, aunque el test ocultaba excepción de datos inválidos. Tras refactor, PostgreSQL1 passed en18.98 s y checks completos pasan. Se reemplazó sleep con señal SQL de intento de lock, ahora propaga errores del worker, incluye fecha obligatoria y confirma dos líneas GL persistidas con debe/haber1. Commit `75f0bc5c`. |
 | `tests/test_gl_interperiod_reversal_scope.py` | R2R: alcance de anulaciones y reversiones GL en reportes | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline4 passed en12.05 s; final4 passed en10.32 s; grupo con analytics, conciliación bancaria y forecast9 passed en16.42 s. Todas las fixtures de ledger ahora son contrapartida doble; inversión de la reversa de gasto corregida de débito10/+10 a crédito10/−10 y presupuesto público lo confirma. Se reemplazaron accesos a queries privados por reportes públicos y se afirma diferencia de balanza0 en mayo/junio. Black/mypy/Ruff/Flake8/Pylint10/10/pydocstyle OK; sin cambios al producto. Commit `f6c00f57`. |
-| `tests/test_gl_legacy_removed.py` | 5 | pending |
+| `tests/test_gl_legacy_removed.py` | GL manual: retiro de rutas legacy y comprobantes HTTP canónicos | 5 | 2 | 2 | 0 | 1 | 0 | 0 | 4 | audited | Línea base 5 passed; final 4 passed. Eliminada comprobación redundante de 200; el formulario expone su payload y el comprobante publicado aparece en la lista. Black/mypy/Ruff/Flake8/Pylint10/pydocstyle pasan; commit pendiente. |
 | `tests/test_heroku_buildpack_contract.py` | 8 | pending |
 | `tests/test_hierarchy_attribute_refresh.py` | 3 | pending |
 | `tests/test_home_company_periods_scope.py` | 2 | pending |
@@ -4704,3 +4704,17 @@
 - Aislamiento: datos contables y períodos por fixture por caso/worker; IDs temporales únicos para centro y presupuesto; el ledger íntegro queda equilibrado; sin filesystem, sleeps ni orden.
 - Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. No hubo mutation testing adicional.
 - Commit: `f6c00f57` (`test: audit interperiod reversal reporting`).
+
+
+### Revisión individual: `tests/test_gl_legacy_removed.py`
+
+- Módulo: R2R, superficie de comprobantes manuales; cubre el retiro de rutas GL sin contrato operativo y la ruta HTTP canónica de comprobantes.
+- Dependencias: fixture local `contabilidad_admin` con SQLite en memoria para login y acceso, además de `app`, `entorno_contable` y `authenticated_client` para crear/postear un comprobante contra el ledger; consultas de lectura verifican estado y líneas GL persistidas.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_gl_legacy_removed.py -q` — 5 passed, 4 advertencias JWT por clave de prueba corta, en13.57 s. Resultado final tras refactor: 4 passed, 3 advertencias iguales, en16.50 s.
+- KEEP (2): rutas legacy `/accounting/gl/list` y `/accounting/gl/new` devuelven 404 tras login; preservan el contrato de que no se ofrece una pantalla GL manual muerta. El caso end-to-end crea el comprobante vía POST, persiste en borrador, lo somete y confirma estado `submitted`, dos líneas y publicación en el libro primario.
+- REFACTOR (2): la disponibilidad del formulario nuevo dejó de limitarse al código HTTP: verifica el formulario y su campo `journal_payload`. El GET del listado se integró al escenario de posteo, donde verifica que la referencia del comprobante recién publicado está visible. Se quitó la parametrización redundante de dos checks HTTP 200; se eliminó 1 caso neto.
+- Cálculos: el asiento de NIO100 tiene débito100 a cuenta1101 y crédito100 a cuenta4101; debe=haber=100. La prueba verifica el payload y las líneas creadas/publicadas, sin inferir el resultado desde el servicio. No aplica cálculo fiscal ni conversión de moneda (moneda origen/destino NIO y tasa1).
+- Aislamiento: la prueba del flujo canónico usa el app/DB de test y una referencia con UUID; la fixture SQLite local elimina sesión y dispone el engine en teardown. No depende del orden ni de datos creados por otros tests.
+- Mutation: no se ejecutó mutación deliberada. Las assertions funcionales fallarían si el formulario pierde el campo de envío, el listado omite el documento, el posteo no cambia estado, o faltan/son mal asignadas las líneas GL.
+- Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Pylint documenta la inyección pytest `redefined-outer-name`; fixture de inicialización declarada mediante `usefixtures`.
+- Commit: pendiente.
