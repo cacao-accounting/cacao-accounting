@@ -653,7 +653,7 @@
 | `tests/test_detail_email_modal_once.py` | 1 | audited |
 | `tests/test_dev_info_admin_role.py` | 6 | audited |
 | `tests/test_dev_page_active_role_required.py` | 3 | audited |
-| `tests/test_dimension_type_inactive_creation.py` | 2 | pending |
+| `tests/test_dimension_type_inactive_creation.py` | 2 | audited |
 | `tests/test_dimension_value_resolution_1340.py` | 6 | pending |
 | `tests/test_dimension_value_uniqueness_1340.py` | 18 | pending |
 | `tests/test_dimension_values_inactive_type_1339.py` | 4 | pending |
@@ -3637,3 +3637,13 @@
 - Mutation testing temporal que ignoró `tiene_rol(...)` hizo fallar el acceso de asignación activa (403 frente a 200); restaurado inmediatamente con diff de producto vacío. Cálculos: no aplica.
 - Determinismo/aislamiento: IDs UUID, test app por worker y snapshot DB restaurado antes/después de cada prueba. Pytest-xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambios productivos.
 - Sin commit de pruebas; la auditoría sin cambios se registra en el commit de progreso.
+
+### Revisión individual: `tests/test_dimension_type_inactive_creation.py`
+
+- Módulo: R2R/dimensiones analíticas; alta de tipos con checkbox «Activo» desmarcado o marcado (#1720).
+- Dependencias/componentes: fixture `app` con base SQLite aislada, usuario admin, módulo admin habilitado, POST de formulario y consulta del tipo persistido.
+- Resultado previo: 2 passed en 9.55 s. Resultado posterior del archivo junto con `test_dimension_values_inactive_type_1339.py`: 6 passed en 10.18 s.
+- REFACTOR dos cuerpos de prueba en una prueba parametrizada con los dos casos intactos: campo omitido por checkbox desmarcado → `is_active=False`; campo `on` → `is_active=True`. Ambas verifican la persistencia y la redirección de la operación.
+- Regla: semántica de formularios HTML para checkbox (desmarcado no envía el campo); no hay cálculo numérico. Mutación temporal fijando siempre `is_active=True` hizo fallar el caso omitido (True persistido frente a False esperado); código productivo restaurado con diff vacío.
+- Determinismo: nombres UUID y DB transaccional aislada por prueba; xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambio productivo.
+- Commit: `bcc7b8a8` (`test: parametriza checkbox de dimensión`, `Refs: 1720`).
