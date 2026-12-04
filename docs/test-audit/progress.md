@@ -693,7 +693,7 @@
 | `tests/test_duplicate_payment_transfer.py` | CTM: alertas de cobro duplicado frente a transferencias internas | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed/7.76 s; final con 2 suites de transferencias relacionadas: 7 passed/11.88 s. Se comprueba que un cobro similar real emite warning y que transferencia no añade otro. Mutación quitando el guard detectada; restauración verificada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_ecommerce_catalog.py` | eCommerce/O2C/I2F: catálogo, grupos, precios y disponibilidad por compañía | 11 | 8 | 3 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed/9.85 s; final 11 passed/9.04 s tras restaurar mutación. Elimina solapamiento de setup entre escenarios de grupos, verifica membresía del mismo SKU por tenant y tasa cambiaria ausente. Cálculos: 100/36,50→2,7397 USD; 24−6=18 UND; factor 12→1,5 cajas disponibles. Mutación de sentido de tasa detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_email_queue_durability.py` | CTM/API: persistencia e entrega parcial de cola de correos | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/8.99 s; tras cambios y restaurar mutación, el archivo con dos suites de retry O2C: 11 passed/12.27 s. Aserciones de fallo SMTP identifican destinatario en el resultado; commits/estado observados desde sesión nueva. Mutación quitando commit previo a SMTP detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
-| `tests/test_email_queue_identifier_validation.py` | 6 | pending |
+| `tests/test_email_queue_identifier_validation.py` | Seguridad/API: prevenir inyección de líneas con ID de cola hostil | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 6 | audited | Baseline 6 passed/9.88 s; final 6 passed/10.87 s. Conserva LF, CRLF, NUL, traversal, vacío y longitud excesiva; elimina assertion genérica de ausencia de cualquier newline en logs, mantiene rechazo explícito del marcador malicioso. Mutación que quitó el guard falla por mensaje de validación distinto. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_entity_crud_validation.py` | 11 | pending |
 | `tests/test_entity_edit_deactivation.py` | 5 | pending |
 | `tests/test_entity_set_default_missing.py` | 3 | pending |
@@ -4038,3 +4038,16 @@
 - Determinismo: cada instancia usa una ruta SQLite temporal distinta; SMTP no abre conexiones de red.
 - Hallazgos: no se identificaron defectos del producto ni cambios productivos.
 - Commit del test y registro: pendiente (`Refs: #1958`).
+
+### Revisión individual: `tests/test_email_queue_identifier_validation.py`
+
+- Módulo: API/seguridad de notificaciones; validar el ID de cola hostil antes de consulta o registro en logs (#2249).
+- Dependencias/fixtures: prueba el servicio real `deliver_email_queue_item`; `caplog` captura el logger del módulo y el contexto app SQLite aislado proviene del autouse común. No sustituye el guard ni la consulta.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_email_queue_identifier_validation.py -q` — 6 passed en 9.88 s.
+- Clasificación REFACTOR (6 casos parametrizados mantenidos): LF con texto de falsificación, CRLF, NUL, traversal, vacío y exceso de longitud. Se conserva `FORGED` no aparezca en el logger y se retira `"\\n" not in caplog.text`, que prohibía cualquier newline de cualquier registro y no aislaba el riesgo de inyección.
+- Comportamiento normal relacionado: `test_email_queue_durability.py` y las dos pruebas O2C de entrega/reintento ejecutaron con éxito 11 casos; la entrega fallida produce error por destinatario y mantiene el estado persistido.
+- Cálculos: no aplica.
+- Mutation check: al retirar temporalmente el guard, la entrada LF llegó a consulta y terminó con “El registro de correo no existe” en vez del error de identificador; el `pytest.raises(..., match="identificador")` falló. Guard restaurado de inmediato y diff productivo limpio.
+- Validación posterior: archivo completo 6 passed en 10.87 s con xdist. Black, Ruff, Flake8, mypy y pydocstyle pasan; pylint no está instalado.
+- Hallazgos: no se requieren cambios productivos. El patrón actual limita a caracteres seguros ASCII y longitudes 1–64, lo cual bloquea las entradas de control cubiertas; esta prueba no certifica que cada ID sea un ULID canónico. El contrato demostrado es rechazo de cargas de log maliciosas, y la aceptación de IDs generados por la aplicación queda cubierta por entrega normal.
+- Commit del test y registro: pendiente (`Refs: #2249`).

@@ -30,4 +30,3 @@ def test_rechaza_identificadores_fuera_del_formato(queue_id: str, caplog: pytest
             deliver_email_queue_item(queue_id, retry=False)
 
     assert "FORGED" not in caplog.text
-    assert "\n" not in caplog.text
