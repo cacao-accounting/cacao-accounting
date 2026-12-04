@@ -5135,7 +5135,7 @@
 - Tasa ausente: sin USD/NIO ni NIO/USD histórica y sin tasa de línea, el test acepta rechazo en validación o al enviar el borrador; en ambos caminos exige evidencia del error cambiario y ausencia de GL parcial. La rama posterior a borrador verifica el voucher específico `AS-2287-NR`.
 - Aislamiento: cada caso usa `entorno_contable_aislado`, archivos por `tmp_path` y referencias únicas; `_setup_two_books_usd` solo muta la base de cada test.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. No hubo cambios productivos ni mutation testing individual.
-- Conteo: REFACTOR 4; un caso con dos motivos independientes se dividió para hacer fallos diagnosticables; 4→5 instancias. Sin eliminación de contratos ni nuevas reglas. Commit asociado pendiente.
+- Conteo: REFACTOR 4; un caso con dos motivos independientes se dividió para hacer fallos diagnosticables; 4→5 instancias. Sin eliminación de contratos ni nuevas reglas. Commit: `7ee9c21a`.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
