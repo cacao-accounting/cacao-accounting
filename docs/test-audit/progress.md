@@ -853,7 +853,7 @@
 | `tests/test_journal_multibook_line_rates_1164.py` | 2 | audited; REFACTOR 2; 2→2; final 2 passed; con contratos de FX relacionados 14 passed; mutación de tasa explícita de línea detectada; linters completos OK; commit `feb7e892` |
 | `tests/test_journal_posting_without_gl_entries.py` | 2 | audited; KEEP 2; 2→2; baseline 2 passed, final con contratos de diario/reversión 17 passed; mutación del guard de cero entradas detectada; linters completos OK; sin cambios al test |
 | `tests/test_journal_reversal_inactive_account.py` | 3 | pending |
-| `tests/test_journal_reversal_period_guidance.py` | 1 | pending |
+| `tests/test_journal_reversal_period_guidance.py` | 1 | audited |
 | `tests/test_kardex_opening_balance.py` | 4 | pending |
 | `tests/test_kpi_snapshot_ledger_scope.py` | 6 | pending |
 | `tests/test_landed_cost_cancel_approval_2386.py` | 1 | pending |
@@ -6007,3 +6007,22 @@
 - Mutation check: retirar temporalmente la guarda `if not entries` permitió que `submit_journal` siguiera y el caso legacy no generara `JournalValidationError`; el test falló. `posting_service.py` restaurado byte a byte, sin diff de producción.
 - Paralelismo/calidad: pruebas y relacionados pasan con xdist; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambio de test, producto o configuración.
 - Commit: ninguno para el archivo; auditoría registrada solamente en documentación.
+
+
+### Revisión individual: `tests/test_journal_reversal_period_guidance.py`
+
+- Módulo: R2R/reversiones; orientar al usuario según períodos contables personalizados, incluso cuando el corte ocurre dentro del mismo mes (#761).
+- Dependencias: `entorno_contable_aislado`, `create_journal_draft`/`submit_journal`, GET real del comprobante y Node integrado para ejecutar el JavaScript de la página renderizada. Sin mocks de la lógica de período.
+- Línea base: 1 passed en 11.10 s. Final: 1 passed; con reversión por cuenta inactiva y rechazo de posteo sin GL, 6 passed en 17.35 s.
+- Clasificación: REFACTOR 1. Reemplazadas seis assertions de nombres/fragmentos internos del template por la ejecución del script renderizado y verificación de los mensajes visibles del mismo período y del período distinto. Conteo 1→1.
+- Contrato/cálculo: rango original 1–15 mayo y segundo rango 16–31 mayo; 10 de mayo y 20 de mayo pertenecen a períodos diferentes aunque comparten mes. No hay cálculo monetario.
+- Mutation check: sustituir el rango inclusivo por comparación solo de año-mes hizo que la fecha 20 de mayo se clasificara como mismo período; la regresión falló en el mensaje esperado. Template restaurado byte a byte, sin diff productivo.
+- Paralelismo/calidad: xdist pasa. Black, Ruff, Flake8, mypy, pydocstyle y Pylint (10/10) pasan para el test; sin cambios al producto/configuración.
+- Commit: `5bff5681` (`test: ejecuta guía de reversión por período`, Refs: #761).
+
+### Entregas de issues durante la auditoría
+
+- #2532: commit `94921227`; la UI espera compañía antes de cargar documentos fuente; `npm test` 225 passed. Comentario de entrega y transición a `fix-proposed` registrados en GitHub.
+- #2533: commit `bb7e57cf`; la ficha de factura muestra referencias documentales legibles/enlazadas y oculta referencias de otra compañía; prueba nueva 1 passed y lote relacionado 48 passed. Workflow lint (Black, Ruff, Flake8, mypy, pydocstyle) pasó; Pylint del módulo productivo reporta incidencias previas del archivo. Comentario y transición a `fix-proposed` registrados.
+- #2438: fix productivo upstream `0080d714` ya integrado; commit `7eedb830` agrega posting HTTP real de recepción y factura para verificar caches derivados y AP; prueba nueva 1 passed y lote relacionado 48 passed. No se encontró un defecto residual reproducible tras el fix. Comentario y transición a `fix-proposed` registrados.
+- Los commits son locales; no se hizo push. CI de GitHub para estos commits no está confirmado.
