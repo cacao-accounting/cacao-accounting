@@ -814,7 +814,7 @@
 | `tests/test_inventory_batch_company_scope.py` | 2 | audited |
 | `tests/test_inventory_batch_creation_race.py` | 1 | audited |
 | `tests/test_inventory_batch_posted_date_1413.py` | 2 | audited |
-| `tests/test_inventory_delivery_permissions.py` | 5 | pending |
+| `tests/test_inventory_delivery_permissions.py` | 5 | audited; KEEP 1, REFACTOR 4; 5→5; archivo 5 passed, relacionados 14 passed; mutación temporal del guard detectada; commit `62966505` |
 | `tests/test_inventory_item_category_list.py` | 1 | pending |
 | `tests/test_inventory_master_duplicate_codes.py` | 6 | pending |
 | `tests/test_inventory_pending_deliveries.py` | 2 | pending |
@@ -5514,3 +5514,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
 - Conteo: KEEP 0, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
 - Commit: `0d05cd0a` (`test: limpia evidencia al validar fecha de lote`).
+
+### Revisión individual: `tests/test_inventory_delivery_permissions.py`
+
+- Módulo: Inventario/O2C; usuario de almacén con permiso de crear entregas sin permiso de lectura de Ventas, además de aislamiento por compañía (#1332/#2052).
+- Dependencias: fixture SQLite en memoria por caso, usuario autenticado, compañías Alpha/Beta, pedido y línea de venta, terceros, artículo, bodega y período; clientes de prueba Flask y persistencia observable de DeliveryNote/DeliveryNoteItem/StockLedgerEntry.
+- Línea base: 5 passed en 14.23 s.
+- Clasificación: KEEP (1), REFACTOR (4); 5→5. La proyección del API ahora comprueba `pricing_redacted`; la respuesta del formulario comprueba ausencia observable del nombre, tarifa y total de la fuente en lugar de acoplarse al nombre de una clave JSON privada; la creación manual afirma rate e importe; el rechazo entre compañías comprueba ausencia de efectos persistidos.
+- Contratos/cálculos: el endpoint logístico solo devuelve artículo/cantidad/UOM y omite precios e identidad comercial de la fuente; una entrega autorizada desde pedido conserva cliente, pedido e importe. En NIO, 5 × 12.50 = 62.50; en captura manual, 2 × 7.00 = 14.00. El POST Beta desde usuario solo autorizado para Alpha devuelve 403 y no persiste nota, línea ni movimiento de stock.
+- Mutation check: se retiró temporalmente `exige_acceso_compania("inventory", company, "crear")`; el caso Beta falló porque obtuvo 200 en vez de 403. El guard se restauró inmediatamente y `git diff --exit-code -- cacao_accounting/ventas/routes.py` confirmó producto sin cambios.
+- Validación final: archivo 5 passed en 14.47 s y nuevamente 5 passed en 14.03 s tras restaurar mutación; con `test_delivery_note_inventory_authorization.py` y `test_document_flow_delivery_note_lines.py`, 14 passed en 18.06 s. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. IDs de fixture deterministas aislados por app/SQLite; xdist activo.
+- Hallazgos: no se detectó defecto de producto. Sin eliminación ni cambio de cantidad de pruebas. No se requiere modificar producción.
+- Conteo: KEEP 1, REFACTOR 4, MERGE/REMOVE/REPLACE/ADD 0; 5→5.
+- Commit de prueba: `62966505` (`test: valida permisos de entregas de inventario`, `Refs: #1332, #2052`).
+- Registro en commit documental separado de la prueba: este commit.
