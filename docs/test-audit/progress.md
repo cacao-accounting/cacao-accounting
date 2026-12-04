@@ -635,7 +635,7 @@
 | `tests/test_database_url_parts.py` | Configuración/deploy: composición segura de URL PostgreSQL | 3 | 1 | 1 | 0 | 0 | 1 | 0 | 3 | audited | Baseline 3 passed; final tras refactor y restaurar mutación: 3 passed. KEEP contrato de caracteres reservados codificados y parseables. REFACTOR comprobación Compose para inspeccionar YAML parseado, no cadenas en source. REPLACE prueba directa del helper privado por importación aislada de la configuración pública, con CACAO_DB_* y asserts del URL resultante. Mutación que interpoló password cruda falló al parsear puerto; código restaurado. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `41971849`. |
 | `tests/test_db_version_postgres_uri.py` | Persistencia: query de versión según dialecto real | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final con database URI logging 5 passed. KEEP dos casos PostgreSQL (dialectos `postgresql`/`postgres`) que seleccionan VERSION() sin consultar SQLite. REFACTOR fixture SQLite para devolver una versión SQLite y no el falso valor PostgreSQL que hacía la prueba sintética. Mutación que seleccionó dialecto desde URI PostgreSQL ambigua falló al no ejecutar sqlite_version. Producto restaurado; Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `8fa801c2`. |
 | `tests/test_dead_code_contract.py` | 88 | audited |
-| `tests/test_dead_gettext_fallbacks_1119.py` | 7 | pending |
+| `tests/test_dead_gettext_fallbacks_1119.py` | 7 | audited |
 | `tests/test_debit_note_pagination_endpoint.py` | 1 | pending |
 | `tests/test_decimal_input_coercion.py` | 22 | pending |
 | `tests/test_default_accounts_configured_count.py` | 1 | pending |
@@ -3442,3 +3442,13 @@
 - Linters: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint no está instalado en `.venv`.
 - Determinismo: casos sin estado mutable compartido; xdist final con cuatro workers pasó. Sin cambios de fixtures.
 - Commit: `ea7be1c1` (`test: elimina asercion vacia de query_tools`).
+
+### Revisión individual: `tests/test_dead_gettext_fallbacks_1119.py`
+
+- Módulo: internacionalización; wrapper local muerto/recursivo y traducción fuera de contexto Flask.
+- Dependencias/componentes: imports de seis módulos afectados por #1119 y helper central `cacao_accounting.i18n._`.
+- Resultado previo/final: 7 passed en 10.14 s con `pytest -n auto`. Pruebas relacionadas de traducciones de reportes/cierre y este archivo: 34 passed en 13.20 s.
+- KEEP los seis casos parametrizados que preservan la decisión explícita de retirar wrappers locales no consumidos y recursivos en #1119. KEEP la comprobación observable de que `_("Periodo contable")` devuelve la cadena de entrada fuera de un request/app context.
+- Cálculos: no aplica. La expectativa de identidad se verificó directamente como comportamiento de fallback sin contexto; no se comparó con salida del producto mediante una segunda ruta.
+- Producto y tests sin cambios. Sin mutación: estas pruebas protegen exclusivamente la decisión de retiro y fallback central; el fallo de reintroducir un wrapper se demuestra directamente con la guarda de ausencia. No hay riesgo de concurrencia: importaciones estables y sin estado mutable compartido.
+- Linters/commit: no requeridos al no haber cambios de código; se registra como auditado sin commit de test.
