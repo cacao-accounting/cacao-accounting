@@ -866,7 +866,7 @@
 | `tests/test_landed_cost_proforma_balance.py` | 7 | audited; REFACTOR 6 aserciones y rutas de error; KEEP 1; 7→7; relacionados de valuación y Stock Ledger 10 passed; mutación de importe detectada; linters OK; commit `d386a298` |
 | `tests/test_landed_cost_rounding_nonnegative_1759.py` | 2 | audited; REFACTOR 1 expectativa de desempate no contractual; 2→2; archivo y relacionados 17 passed; mutación de asignación residual detectada; linters completos OK; commit `164e3764` |
 | `tests/test_landed_cost_stock_ledger_1726.py` | 2 | audited; REFACTOR posting mediante servicio público; REMOVE cancelación duplicada cubierta por aprobación real; 2→1; archivo final 1 passed, relacionados 12 passed; mutación que omite SLE detectada; linters completos OK; commit `c863af27` |
-| `tests/test_landed_cost_weight_volume.py` | 13 | pending |
+| `tests/test_landed_cost_weight_volume.py` | 13 | audited; REFACTOR casos de proporciones para distinguir peso/volumen; MERGE persistencia dimensional en prueba del contexto; REMOVE bandera de template; 13→11; final 11 passed, relacionados 31 passed; mutación peso↔volumen detectada; linters completos OK; commit `f5956582` |
 | `tests/test_last_admin_concurrency.py` | 3 | pending |
 | `tests/test_last_admin_invariant.py` | 9 | pending |
 | `tests/test_late_receipt_reclassification.py` | 9 | pending |
@@ -6152,6 +6152,18 @@
 - Mutation check: retirar el bloque que persiste el SLE y sus valores por libro hizo que el test encontrara cero movimientos para el voucher (`len(movimientos)==1`); el código productivo fue restaurado y `git diff --exit-code` confirmó que no cambió.
 - Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. El refactor mantiene UUID por escenario y consultas acotadas por compañía/voucher para evitar colisiones y contaminación.
 - Commit: `c863af27` (`test: valida posting landed cost en SLE`, Refs: #1726).
+
+### Revisión individual: `tests/test_landed_cost_weight_volume.py`
+
+- Módulo: S2P/I2F, reglas de prorrateo por peso/volumen, validación de dimensiones y contexto de Landed Cost (#1758).
+- Dependencias: `LandedCostEngine`, builder real de contexto, persistencia SQLite aislada y parser de formulario bajo request context; el caso de traducción de error a `PostingError` aísla solamente el orquestador fallido.
+- Línea base: 13 passed en 12.09 s. Final: archivo 11 passed en 18.00 s; archivo y validaciones de alta/formulario relacionadas 31 passed en 27.90 s (4 avisos JWT preexistentes del fixture Cloud).
+- Clasificación: REFACTOR 2 métodos de prorrateo con datos cruzados para que peso y volumen produzcan proporciones distintas; MERGE la comprobación de persistencia explícita/default de dimensiones en la prueba que construye contexto real; REMOVE la assertion de `enableDimensions` del HTML, que solo congelaba una bandera interna. Conteo 13→11.
+- Cálculos independientes: línea A/B con base NIO10 cada una y flete NIO100. Peso 2:3 distribuye 40/60 y deja costos finales 50/70; volumen 1:4 distribuye 20/80 y deja 30/90; ambos totales son NIO120. El escenario de contexto conserva peso explícito2/valor de catálogo3 y volumen explícito1/valor de catálogo4, ambos en UOM UND.
+- Contratos retenidos: rechazo de bases dimensionales vacías, valores no finitos/ilegibles, cargos inválidos y mezcla de unidades; el rechazo por unidades mixtas revierte las líneas parciales. Persistencia y builder deben recuperar tanto dimensiones de línea como defaults de catálogo.
+- Mutation check: sustituir el cálculo `by_volume` por peso hizo fallar el caso parametrizado y el caso integrado del builder (50/70 en lugar de 30/90). Motor restaurado byte a byte y `git diff --exit-code` confirmó Core limpio.
+- Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. La latencia final fue mayor que el baseline de una sola ejecución, por lo que no se atribuye mejora de rendimiento.
+- Commit: `f5956582` (`test: distingue prorrateos de peso y volumen`, Refs: #1758).
 
 ### Entregas de issues durante la auditoría
 
