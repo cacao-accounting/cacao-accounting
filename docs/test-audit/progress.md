@@ -699,7 +699,7 @@
 | `tests/test_entity_set_default_missing.py` | R2R/admin: entidad predeterminada | 3 | 1 | 1 | 0 | 1 | 0 | 0 | 2 | audited | Baseline 3 passed; posterior y relacionadas 13 passed. Se elimina un 404 duplicado frente a rutas CRUD y se verifica que un 404 no altere `(id, default, status)`. Mutación de transición de estado detectada. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no se ejecutó para esta fila. Commit `44f7b23f`; Refs: #1787/#1770. |
 | `tests/test_exchange_rate_duplicate_edit.py` | CTM/multimoneda: unicidad y protección de tasas históricas | 10 | 9 | 1 | 0 | 0 | 0 | 0 | 10 | audited | Baseline 9 passed/1 skip en SQLite; final 10 passed con PostgreSQL real, relacionado de formularios 11 passed/1 skip en xdist. Mantiene 9 contratos de altas/ediciones, conflicto, historial GL/revaluación y éxito; REFACTOR concurrencia para observar bloqueo funcional mediante `pg_stat_activity`, no inspeccionar texto SQL. Fixtures GL balanceadas: 1 USD × 37 NIO/USD = 37 NIO por cada lado. Mutación quitando lock detectada: la actualización tras esperar devolvió 302 de éxito en vez de rechazar la tasa ya usada; fuente restaurada. Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint ejecutado con 6 hallazgos preexistentes del archivo (resultado base 9.73/10 y actual 9.79/10); commit `4e0585d5`; Refs #1763/#546. |
 | `tests/test_exchange_rate_form_preserved.py` | CTM/API: conservar valores tras rechazo de formulario de tasa | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.67 s; posterior 2 passed/9.40 s; junto al archivo de altas/edición 11 passed/1 skip. Añade error de dominio, snapshot exacto sin persistencia en alta, tasa/fecha en GET y POST, y persistencia completa sin borrado manual (snapshot SQLite por worker). Mutación que omitió el valor del campo detectada. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan. Commit pendiente; Refs #1956. |
-| `tests/test_exchange_rate_import_errors.py` | 2 | pending |
+| `tests/test_exchange_rate_import_errors.py` | CTM/importaciones: errores de decodificación CSV | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.09 s; final con formulario relacionado 4 passed/11.54 s. Mantiene error de dominio del parser y refuerza la ruta con snapshot exacto de filas (count ya era débil ante mutaciones in-place); usa `usefixtures` para evitar argumento-fixture sin usar. Mutación del handler Unicode hizo fallar ambos casos. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan (10/10). Commit pendiente; Refs #1765. |
 | `tests/test_exchange_rate_list_precision.py` | 1 | pending |
 | `tests/test_exchange_revaluation_cancellation_contract.py` | 2 | pending |
 | `tests/test_exchange_revaluation_historical_balance.py` | 1 | pending |
@@ -4109,4 +4109,16 @@
 - Mutation check: vaciar el valor renderizado de `origin` hizo fallar el test de alta rechazada; template restaurado byte por byte y diff productivo limpio.
 - Validación posterior: archivo 2 passed en 9.40 s; grupo con `tests/test_exchange_rate_duplicate_edit.py`: 11 passed, 1 omitida (solo la prueba PostgreSQL condicionada, ejecutada y pasada por separado en la auditoría anterior). Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan; score Pylint 10/10.
 - Hallazgos: ambas pruebas protegen escenarios complementarios; ninguna expectativa incorrecta. Sin cambios persistentes al producto.
-- Commit: pendiente (`Refs: #1956`).
+- Commit: `6efe681a` (`test: conserva campos de tasas rechazadas`; `Refs: #1956`).
+
+### Revisión individual: `tests/test_exchange_rate_import_errors.py`
+
+- Módulo: CTM/importaciones; rechazar bytes CSV con codificación distinta de UTF-8 y convertir el fallo de parser en error de dominio visible, sin escribir tasas.
+- Dependencias: servicio de importación real; ruta Flask multipart con `authenticated_client`; fixture `entorno_contable` aplicada con `usefixtures` sobre SQLite aislada por worker.
+- Línea base: 2 pruebas, 2 passed en 10.09 s con xdist.
+- Clasificación: KEEP el test de parser: `b"\xff\xfe\x00"` es una secuencia no decodificable por UTF-8 y exige `ExchangeRateImportError` con indicación UTF-8. REFACTOR el caso de endpoint: además del estado y mensaje, compara identidad, par, importe y fecha de todas las tasas antes/después; count igual por sí solo no detectaría una edición in-place. Se conservan ambos contratos (excepción de dominio y feedback HTTP), no son redundantes.
+- Recalculo: no aplica; el contenido no puede aportar ninguna tasa válida.
+- Mutation check: cambiar temporalmente el handler de `UnicodeDecodeError` por otro tipo hizo fallar ambos tests (el parser escapó excepción técnica y el endpoint no renderizó el feedback esperado). Servicio restaurado byte por byte; diff productivo limpio.
+- Validación posterior: archivo 2 passed; junto a `test_exchange_rate_form_preserved.py`, 4 passed en 11.54 s con xdist. Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan; Pylint 10/10.
+- Hallazgos: no se detectó defecto ni expectativa incorrecta. Sin modificaciones persistentes al producto.
+- Commit: pendiente (`Refs: #1765`).
