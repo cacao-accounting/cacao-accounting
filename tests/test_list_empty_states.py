@@ -11,6 +11,7 @@ Los mensajes se copian de cada plantilla para no inventar literales.
 
 from __future__ import annotations
 
+import re
 from uuid import uuid4
 
 import pytest
@@ -38,6 +39,110 @@ def _busqueda_vacia() -> str:
     return f"SIN-RESULTADOS-{uuid4().hex[:12]}"
 
 
+def _tiene_enlace_a_pagina(html: str, ruta: str) -> bool:
+    """Confirma que el enlace de página dos usa el listado solicitado."""
+    enlaces = re.findall(r'<a\b[^>]*href="([^"]+)"', html)
+    return any(ruta in enlace and "page=2" in enlace for enlace in enlaces)
+
+
+def _sembrar_notas_pago(app) -> tuple[list[str], str, set[str], set[str]]:
+    """Crea once notas de débito y crédito para probar dos páginas."""
+    from datetime import date
+
+    from cacao_accounting.database import PaymentEntry, database
+
+    ids: list[str] = []
+    debitos: set[str] = set()
+    creditos: set[str] = set()
+    sufijo = uuid4().hex[:8]
+    with app.app_context():
+        for index in range(11):
+            debit = PaymentEntry(
+                company="cacao",
+                payment_type="debit_note",
+                document_no=f"ND-PAG-{sufijo}-{index:02d}",
+                party_name="Cliente",
+                posting_date=date(2026, 5, 15),
+                paid_amount=1,
+            )
+            credit = PaymentEntry(
+                company="cacao",
+                payment_type="credit_note",
+                document_no=f"NC-PAG-{sufijo}-{index:02d}",
+                party_name="Cliente",
+                posting_date=date(2026, 5, 15),
+                paid_amount=1,
+            )
+            database.session.add_all([debit, credit])
+            database.session.flush()
+            ids.extend([debit.id, credit.id])
+            debitos.add(debit.document_no)
+            creditos.add(credit.document_no)
+        database.session.commit()
+    return ids, sufijo, debitos, creditos
+
+
+def _paginas_de_listado(client, ruta: str, busqueda: str) -> list[str]:
+    """Obtiene la primera y segunda páginas de una búsqueda aislada."""
+    respuestas = [
+        client.get(f"{ruta}?search={busqueda}"),
+        client.get(f"{ruta}?search={busqueda}&page=2"),
+    ]
+    assert all(response.status_code == 200 for response in respuestas)
+    return [response.get_data(as_text=True).replace("&amp;", "&") for response in respuestas]
+
+
+def _afirmar_distribucion_de_paginas(paginas: list[str], incluidas: set[str], excluidas: set[str]) -> None:
+    """Verifica diez documentos en página uno, uno en página dos y sin mezcla."""
+    coincidencias = [{numero for numero in incluidas if numero in pagina} for pagina in paginas]
+    assert len(coincidencias[0]) == 10
+    assert len(coincidencias[1]) == 1
+    assert coincidencias[0].isdisjoint(coincidencias[1])
+    assert coincidencias[0] | coincidencias[1] == incluidas
+    assert all(not any(numero in pagina for numero in excluidas) for pagina in paginas)
+
+
+def _sembrar_devoluciones(app) -> tuple[list[str], str]:
+    """Crea once documentos de devolución para probar la paginación O2C."""
+    from datetime import date
+    from decimal import Decimal
+
+    from cacao_accounting.database import SalesInvoice, database
+
+    ids: list[str] = []
+    sufijo = uuid4().hex[:8]
+    with app.app_context():
+        for indice in range(11):
+            factura = SalesInvoice(
+                company="cacao",
+                posting_date=date(2026, 5, 15),
+                docstatus=1,
+                document_type="sales_return",
+                document_no=f"DEV-PAG-{sufijo}-{indice:02d}",
+                customer_name="Cliente devolución",
+                transaction_currency="NIO",
+                base_currency="NIO",
+                exchange_rate=Decimal("1"),
+                grand_total=Decimal("1"),
+                total=Decimal("1"),
+                outstanding_amount=Decimal("0"),
+            )
+            database.session.add(factura)
+            database.session.flush()
+            ids.append(factura.id)
+        database.session.commit()
+    return ids, sufijo
+
+
+def _eliminar_registros(app, modelo, ids: list[str]) -> None:
+    """Elimina las filas temporales creadas por un escenario de listado."""
+    from cacao_accounting.database import database
+
+    with app.app_context():
+        database.session.execute(database.delete(modelo).where(modelo.id.in_(ids)))
+        database.session.commit()
+
+
 @pytest.mark.parametrize(("ruta", "mensaje"), LISTADOS)
 def test_listado_vacio_muestra_estado_traducido_y_sin_paginacion_imposible(authenticated_client, ruta, mensaje):
     """La búsqueda sin coincidencias muestra el estado vacío de la plantilla."""
@@ -61,99 +166,38 @@ def test_nota_debito_y_devolucion_conservan_su_tipo_documental(authenticated_cli
     assert "document_type=sales_return" in devolucion
 
 
-def test_paginacion_de_notas_conserva_su_endpoint(app, entorno_contable, authenticated_client):
+def test_paginacion_de_notas_conserva_su_endpoint(app, authenticated_client):
     """#2047: la página siguiente de notas no apunta al listado de devoluciones."""
-    from datetime import date
+    from cacao_accounting.database import PaymentEntry
 
-    from cacao_accounting.database import PaymentEntry, database
-
-    ids: list[str] = []
-    with app.app_context():
-        for index in range(11):
-            debito = PaymentEntry(
-                company="cacao",
-                payment_type="debit_note",
-                document_no=f"ND-PAG-{uuid4().hex[:8]}-{index}",
-                party_name="Cliente",
-                posting_date=date(2026, 5, 15),
-                paid_amount=1,
-            )
-            credito = PaymentEntry(
-                company="cacao",
-                payment_type="credit_note",
-                document_no=f"NC-PAG-{uuid4().hex[:8]}-{index}",
-                party_name="Cliente",
-                posting_date=date(2026, 5, 15),
-                paid_amount=1,
-            )
-            database.session.add_all([debito, credito])
-            database.session.flush()
-            ids.extend([debito.id, credito.id])
-        database.session.commit()
+    ids, sufijo, debit_numbers, credit_numbers = _sembrar_notas_pago(app)
 
     try:
         client = authenticated_client("admin")
-        debito = client.get("/cash_management/payment/debit-note/list").get_data(as_text=True).replace("&amp;", "&")
-        credito = client.get("/cash_management/payment/credit-note/list").get_data(as_text=True).replace("&amp;", "&")
-
-        assert "/cash_management/payment/debit-note/list?page=2" in debito
-        assert "/cash_management/payment/credit-note/list?page=2" in credito
-        assert "/cash_management/payment/credit-note/list" not in debito
+        debit_bodies = _paginas_de_listado(client, "/cash_management/payment/debit-note/list", f"ND-PAG-{sufijo}")
+        credit_bodies = _paginas_de_listado(client, "/cash_management/payment/credit-note/list", f"NC-PAG-{sufijo}")
+        assert _tiene_enlace_a_pagina(debit_bodies[0], "/cash_management/payment/debit-note/list")
+        assert _tiene_enlace_a_pagina(credit_bodies[0], "/cash_management/payment/credit-note/list")
+        _afirmar_distribucion_de_paginas(debit_bodies, debit_numbers, credit_numbers)
+        _afirmar_distribucion_de_paginas(credit_bodies, credit_numbers, debit_numbers)
     finally:
-        with app.app_context():
-            database.session.execute(database.delete(PaymentEntry).where(PaymentEntry.id.in_(ids)))
-            database.session.commit()
+        _eliminar_registros(app, PaymentEntry, ids)
 
 
-def test_paginacion_de_devoluciones_de_venta_conserva_su_endpoint(app, entorno_contable, authenticated_client):
+def test_paginacion_de_devoluciones_de_venta_conserva_su_endpoint(app, authenticated_client):
     """#2047: la segunda página de devoluciones O2C usa su propio listado."""
-    from datetime import date
-    from decimal import Decimal
+    from cacao_accounting.database import SalesInvoice
 
-    from cacao_accounting.database import SalesInvoice, database
-
-    sufijo = uuid4().hex[:8]
-    ids: list[str] = []
-    with app.app_context():
-        for indice in range(11):
-            factura = SalesInvoice(
-                company="cacao",
-                posting_date=date(2026, 5, 15),
-                docstatus=1,
-                document_type="sales_return",
-                document_no=f"DEV-PAG-{sufijo}-{indice:02d}",
-                customer_name="Cliente devolución",
-                transaction_currency="NIO",
-                base_currency="NIO",
-                exchange_rate=Decimal("1"),
-                grand_total=Decimal("1"),
-                total=Decimal("1"),
-                outstanding_amount=Decimal("0"),
-            )
-            database.session.add(factura)
-            database.session.flush()
-            ids.append(factura.id)
-        database.session.commit()
+    ids, sufijo = _sembrar_devoluciones(app)
 
     try:
         client = authenticated_client("admin")
-        primera = client.get(f"/sales/sales-invoice/return/list?search=DEV-PAG-{sufijo}")
-        segunda = client.get(f"/sales/sales-invoice/return/list?search=DEV-PAG-{sufijo}&page=2")
-
-        assert primera.status_code == 200
-        assert segunda.status_code == 200
-        cuerpo_primera = primera.get_data(as_text=True).replace("&amp;", "&")
-        cuerpo_segunda = segunda.get_data(as_text=True)
-        assert "page=2" in cuerpo_primera
-        assert "/sales/sales-invoice/debit-note/list" not in cuerpo_primera
-        paginas = [
-            {indice for indice in range(11) if f"DEV-PAG-{sufijo}-{indice:02d}" in cuerpo}
-            for cuerpo in (cuerpo_primera, cuerpo_segunda)
-        ]
+        pagina_html = _paginas_de_listado(client, "/sales/sales-invoice/return/list", f"DEV-PAG-{sufijo}")
+        assert _tiene_enlace_a_pagina(pagina_html[0], "/sales/sales-invoice/return/list")
+        assert "/sales/sales-invoice/debit-note/list" not in pagina_html[0]
+        paginas = [{indice for indice in range(11) if f"DEV-PAG-{sufijo}-{indice:02d}" in cuerpo} for cuerpo in pagina_html]
         assert len(paginas[0]) == 10
         assert len(paginas[1]) == 1
         assert paginas[0].isdisjoint(paginas[1])
     finally:
-        with app.app_context():
-            database.session.execute(database.delete(SalesInvoice).where(SalesInvoice.id.in_(ids)))
-            database.session.commit()
+        _eliminar_registros(app, SalesInvoice, ids)
