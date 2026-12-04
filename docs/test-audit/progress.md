@@ -652,7 +652,7 @@
 | `tests/test_desktop_smoke_company_scope_routes.py` | 2 | audited |
 | `tests/test_detail_email_modal_once.py` | 1 | audited |
 | `tests/test_dev_info_admin_role.py` | 6 | audited |
-| `tests/test_dev_page_active_role_required.py` | 3 | pending |
+| `tests/test_dev_page_active_role_required.py` | 3 | audited |
 | `tests/test_dimension_type_inactive_creation.py` | 2 | pending |
 | `tests/test_dimension_value_resolution_1340.py` | 6 | pending |
 | `tests/test_dimension_value_uniqueness_1340.py` | 18 | pending |
@@ -3627,3 +3627,13 @@
 - Contrato: autenticación no concede por sí sola acceso a información técnica del sistema; usuario system sin rol admin recibe 403. Mutation testing temporal eliminando la denegación produjo 200 y la prueba falló; código productivo restaurado, sin diff.
 - Cálculos: no aplica. Determinismo: app/db aisladas y user ID UUID. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin modificaciones productivas.
 - Commit: `4cb1affa` (`test: elimina casos redundantes de /info`, `Refs: 1641`).
+
+### Revisión individual: `tests/test_dev_page_active_role_required.py`
+
+- Módulo: Seguridad/RBAC; concesión por vínculo activo, bypass administrativo y aliases de información de desarrollo.
+- Dependencias/componentes: fixture `app` transaccional de pytest, usuarios y RolesUser persistidos, cliente autenticado y misma vista Flask expuesta por `/info`, `/dev` y `/development`.
+- Resultado previo: 3 passed en 9.37 s. Validación posterior con `test_dev_info_admin_role.py`: 4 passed en 10.39 s.
+- KEEP los tres contratos diferenciados: el vínculo admin activo concede `/info`; clasificación admin conserva acceso sin depender de asignación; vínculo revocado produce 403 en los tres aliases, lo cual también prueba que la ruta no expone información con 404 ni 200. No son redundantes entre sí aunque usen la misma vista.
+- Mutation testing temporal que ignoró `tiene_rol(...)` hizo fallar el acceso de asignación activa (403 frente a 200); restaurado inmediatamente con diff de producto vacío. Cálculos: no aplica.
+- Determinismo/aislamiento: IDs UUID, test app por worker y snapshot DB restaurado antes/después de cada prueba. Pytest-xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambios productivos.
+- Sin commit de pruebas; la auditoría sin cambios se registra en el commit de progreso.
