@@ -13,8 +13,8 @@ from cacao_accounting.database import Project, Unit, database
 from cacao_accounting.database.helpers import update_hierarchy_attributes
 
 
-def test_actualizacion_jerarquica_relee_hijos_con_lock(app, entorno_contable, monkeypatch):
-    """El recorrido posterior no reutiliza una lectura ordinaria de hijos."""
+def test_actualizacion_jerarquica_incluye_hijos_agregados_tras_cache(app, entorno_contable):
+    """La propagación incluye hijos agregados tras haber cacheado la colección."""
     del entorno_contable
     sufijo = uuid4().hex[:6]
     with app.app_context():
@@ -22,24 +22,17 @@ def test_actualizacion_jerarquica_relee_hijos_con_lock(app, entorno_contable, mo
         database.session.add(raiz)
         database.session.flush()
         update_hierarchy_attributes(raiz)
+        assert raiz.children == []
+
         hijo = Unit(entity="cacao", code=f"HI{sufijo}", name="Hijo", enabled=True, parent_id=raiz.id)
         database.session.add(hijo)
         database.session.flush()
 
-        capturados: list[object] = []
-        original = database.session.execute
-
-        def tracking(statement, *args, **kwargs):
-            capturados.append(statement)
-            return original(statement, *args, **kwargs)
-
-        monkeypatch.setattr(database.session, "execute", tracking)
         update_hierarchy_attributes(raiz)
 
         database.session.refresh(hijo)
         assert hijo.level == 1
-        assert hijo.path == f"{raiz.path} / Hijo"
-        assert any(getattr(statement, "_for_update_arg", None) is not None for statement in capturados)
+        assert hijo.path == "Raíz / Hijo"
 
 
 @pytest.mark.parametrize(("model", "prefix"), [(Unit, "U"), (Project, "P")])
@@ -67,5 +60,6 @@ def test_actualizacion_jerarquica_profunda_no_usa_recursion(app, entorno_contabl
         update_hierarchy_attributes(nodos[0])
 
         database.session.refresh(nodos[-1])
+        expected_path = " / ".join(f"N{nivel}" for nivel in range(1050))
         assert nodos[-1].level == 1049
-        assert nodos[-1].path.endswith("/ N1049")
+        assert nodos[-1].path == expected_path

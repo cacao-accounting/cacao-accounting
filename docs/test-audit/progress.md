@@ -752,7 +752,7 @@
 | `tests/test_gl_interperiod_reversal_scope.py` | R2R: alcance de anulaciones y reversiones GL en reportes | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline4 passed en12.05 s; final4 passed en10.32 s; grupo con analytics, conciliación bancaria y forecast9 passed en16.42 s. Todas las fixtures de ledger ahora son contrapartida doble; inversión de la reversa de gasto corregida de débito10/+10 a crédito10/−10 y presupuesto público lo confirma. Se reemplazaron accesos a queries privados por reportes públicos y se afirma diferencia de balanza0 en mayo/junio. Black/mypy/Ruff/Flake8/Pylint10/10/pydocstyle OK; sin cambios al producto. Commit `f6c00f57`. |
 | `tests/test_gl_legacy_removed.py` | GL manual: retiro de rutas legacy y comprobantes HTTP canónicos | 5 | 2 | 2 | 0 | 1 | 0 | 0 | 4 | audited | Línea base 5 passed; final 4 passed. Eliminada comprobación redundante de 200; el formulario expone su payload y el comprobante publicado aparece en la lista. Black/mypy/Ruff/Flake8/Pylint10/pydocstyle pasan; commit `382d13f3`. |
 | `tests/test_heroku_buildpack_contract.py` | Despliegue Heroku: artefactos de buildpack y configuración | 8 | 6 | 2 | 0 | 0 | 0 | 1 | 9 | audited | Baseline 8 passed; final 9 passed, también 11 junto con el contrato PostgreSQL/Compose. Hook `post_compile` ahora se ejecuta con `pip` de prueba y compila los catálogos en `tmp_path`; se comprueba abortar al fallar pip. TOML leído semánticamente; checks completos pasan; commit `10830758`. |
-| `tests/test_hierarchy_attribute_refresh.py` | 3 | pending |
+| `tests/test_hierarchy_attribute_refresh.py` | R2R: recálculo observable de atributos de jerarquía | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed/16.76 s; final 3 passed/23.72 s. Quitada aserción sobre `_for_update_arg`; el caso fuerza relación `children` cacheada y verifica nivel/ruta tras agregar un hijo; casos profundos Unit/Project verifican path completo de 1.050 nodos. Checks completos pasan; commit pendiente. |
 | `tests/test_home_company_periods_scope.py` | 2 | pending |
 | `tests/test_i2f_uom_editing.py` | 8 | pending |
 | `tests/test_import_account_hierarchy_concurrency.py` | 1 | pending |
@@ -4733,3 +4733,16 @@
 - Mutation: el fallo controlado del stub `pip` ejercita directamente la rama fail-fast. No se modificó el hook ni código de producto.
 - Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
 - Commit: `10830758` (`test: exercise Heroku post compile hook`).
+
+
+### Revisión individual: `tests/test_hierarchy_attribute_refresh.py`
+
+- Módulo: R2R; cálculo persistido de `level`/`path` para jerarquías de unidades y proyectos (#2188/#1578).
+- Dependencias: SQLite de fixture `app` + `entorno_contable`, modelos Unit/Project y helper compartido de propagación. La fila UUID evita colisiones; la base/sesión vive en fixture por test.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_hierarchy_attribute_refresh.py -q` — 3 passed en16.76 s. Final — 3 passed en23.72 s.
+- REFACTOR (3): el caso de propagación ya no inspecciona atributo privado SQLAlchemy `_for_update_arg`: carga antes `raiz.children` vacío, agrega un hijo después y verifica nivel1/ruta `Raíz / Hijo`, demostrando que la propagación observa al hijo pese a colección ORM obsoleta. Los casos parametrizados de Unit y Project conservan profundidad1050 (sobre el límite usual de recursión de Python), nivel1049 y ahora comparan toda la ruta contra el join independiente `N0 / ... / N1049`, no solo el sufijo.
+- Contrato: tras modificación de jerarquía, todos los descendientes reflejan nivel y ruta completa correctos; la implementación iterativa no falla por profundidad. La regresión multitransacción PostgreSQL/MySQL permanece además en `test_r2r_unit_hierarchy_concurrency.py`; no se alteró ni se afirmó ejecutar ese backend en esta validación.
+- Cálculos: no aplica monetariamente; `level` esperado es profundidad desde cero (1050 nodos → último nivel1049) y `path` concatena cada nombre ancestral exactamente una vez.
+- Mutation: no se introdujo mutación deliberada. La caché ORM previa permitiría detectar restaurar el recorrido mediante la colección almacenada; ruta exacta detecta omisiones, duplicados y nombres incorrectos, y profundidad detecta restauración de recursión.
+- Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
+- Commit: pendiente.
