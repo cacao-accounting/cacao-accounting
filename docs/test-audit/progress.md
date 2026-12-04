@@ -664,7 +664,7 @@
 | `tests/test_document_flow_close_line_scope.py` | O2C: autorización y cierre de saldo documental | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | Baseline 9 passed; final con persistencia relacionada 11 passed; mutación que omitió guardia de pertenencia detectada; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios necesarios. |
 | `tests/test_document_flow_close_persistence.py` | O2C: persistencia de cierre documental | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed; final con alcance/persistencia relacionados 11 passed; dos líneas verifican cierre puntual versus masivo; mutación de commit detectada; black/ruff/flake8/mypy/pydocstyle OK. Commit `9db2bb7a` (`Refs: 1466`). |
 | `tests/test_document_flow_delivery_note_lines.py` | O2C/RBAC: lectura de líneas de entrega | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final 3 passed, relacionados 47 passed; asserts confirman línea real/cantidad y 403; mutación de autorización detectada; black/ruff/flake8/mypy/pydocstyle OK. |
-| `tests/test_document_flow_journal_entry_rejected_1516.py` | 2 | pending |
+| `tests/test_document_flow_journal_entry_rejected_1516.py` | O2C/R2R: exclusión del destino contable genérico | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed; mutación de guardia detecta cabecera parcial; black/ruff/flake8/mypy/pydocstyle OK. Sin cambios; verificación vinculada a #1516. |
 | `tests/test_document_flow_read_access.py` | O2C/RBAC: lectura de fuentes y autorización de destinos | 39 | 33 | 6 | 0 | 0 | 0 | 0 | 39 | audited | Baseline 39 passed; final relacionado 47 passed; positivos verifican fila exacta, filtro de fuentes evita resultado vacío y proyección prueba campos de precio presentes/ocultos; mutación de ACL de selector detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_flow_related_zero_total.py` | 2 | pending |
 | `tests/test_document_flow_target_base_qty.py` | 1 | pending |
@@ -3756,6 +3756,17 @@
 - Mutation check: bypass temporal del filtro de fuentes por módulo hizo fallar `test_source_document_picker_filters_sales_for_cash_only_user` al volver visible `SO-CACAO`; API restaurada y diff productivo limpio. Los asserts de contenido también rechazan resultados vacíos y mock sin campos comerciales.
 - Validación posterior: archivo y relacionados `test_document_flow_delivery_note_lines.py`, `test_inventory_delivery_permissions.py` — 47 passed en 44.51 s (39 avisos HMAC). Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Xdist usa un app/SQLite en memoria por caso.
 - Sin defectos productivos. Commit `17996592` (`test: refuerza contratos de lectura documental`, `Refs: 1515, 2056, 2171`).
+
+### Revisión individual: `tests/test_document_flow_journal_entry_rejected_1516.py`
+
+- Módulo: O2C/R2R; el constructor genérico de flujos operativos no acepta `journal_entry`; la creación contable debe usar su servicio canónico.
+- Dependencias: fixture `app`/`entorno_contable`, sesión SQLite aislada, origen de factura real para el endpoint; conteo de cabeceras/detalles contables y relaciones antes/después.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_flow_journal_entry_rejected_1516.py -q` — 2 passed en 8.38 s.
+- Clasificación: KEEP ambos casos. La prueba directa exige que el destino se rechace como error 400 antes de resolver la fuente inexistente (un 404 sería un falso éxito); la prueba API da una factura/línea válidas, exige HTTP 400 y que no aparezcan cabecera, detalles ni relaciones.
+- Cálculos: no se prueba cálculo contable. La fixture contiene una factura de 1 línea × 100 = 100 únicamente para atravesar guardas de origen; el resultado esperado es rechazo antes de cualquier efecto.
+- Mutation check: al retirar temporalmente la guardia `target_type == journal_entry`, ambas pruebas fallaron. El servicio llegó a insertar una cabecera contable huérfana (conteo pasó de `(0,0,0)` a `(1,0,0)`); mutación restaurada y fuente productiva limpia.
+- Validación final: 2 passed en 8.01 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Sin dependencias de orden ni estado compartido.
+- Sin cambios productivos ni de pruebas; sin commit vacío. Evidencia de auditoría en el commit documental siguiente. Refs: #1516.
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
