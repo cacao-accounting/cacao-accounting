@@ -859,7 +859,7 @@
 | `tests/test_landed_cost_cancel_approval_2386.py` | 1 | audited |
 | `tests/test_landed_cost_cancel_layer_origin_1211.py` | 3 | audited; REPLACE 3 llamadas al helper privado por 4 escenarios del servicio público; 3→4; final 4 passed; mutación de coincidencia de capa detectada; linters completos OK; commit `c635733b` |
 | `tests/test_landed_cost_draft_edit.py` | 6 | audited; REMOVE 2 llamadas duplicadas al servicio privado; REFACTOR 2 contratos hacia HTTP y persistencia; KEEP 2; 6→4; final 4 passed, con validación de alta relacionada 16 passed; mutación de total detectada; linters completos OK; commit `ab733fe0` |
-| `tests/test_landed_cost_forward_attribution_2317.py` | 4 | pending |
+| `tests/test_landed_cost_forward_attribution_2317.py` | 4 | audited; REFACTOR 4 cálculos: cola fija derivada independientemente en lugar de generarla con helper productivo; 4→4; relacionados de cancelación 9 passed; mutación de signo detectada; linters completos OK; commit `7a9e8705` |
 | `tests/test_landed_cost_functional_valuation.py` | 1 | pending |
 | `tests/test_landed_cost_import_items_form_1435.py` | 2 | pending |
 | `tests/test_landed_cost_list_link.py` | 1 | pending |
@@ -6074,6 +6074,17 @@
 - Mutation check: quitar el cargo del total persistido produjo NIO200 en lugar de NIO220 y falló la prueba HTTP. `compras/services.py` se restauró byte a byte, sin diff.
 - Calidad/paralelismo: xdist pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint 10/10 con supresión únicamente de `redefined-outer-name` (fixtures pytest). Sin cambios al producto/configuración.
 - Commit: `ab733fe0` (`test: valida edición de landed cost por HTTP`, Refs: #1752).
+
+### Revisión individual: `tests/test_landed_cost_forward_attribution_2317.py`
+
+- Módulo: I2F, atribución del Landed Cost consumido en capas FIFO y promedio móvil (#2317).
+- Dependencias: pruebas puras del cálculo de consumo; sin base de datos, fixtures globales o mocks.
+- Línea base: 4 passed en 10.67 s. Final: este archivo y dos regresiones de cancelación relacionadas, 9 passed en 13.85 s.
+- Clasificación: REFACTOR 4. Se conserva la cobertura de consumo FIFO parcial/total, promedio móvil y salida sin costo capitalizado, pero la cola de entrada ahora se declara con valores explícitos y no se construye ejecutando `_process_valuation_layer`. Conteo 4→4.
+- Cálculos independientes: costo base 10×NIO10=NIO100; Landed Cost NIO50 sobre 10 unidades deja tasa NIO15. Consumir 4 unidades cuesta NIO60 y atribuye 4/10×NIO50=NIO20; consumir 10 cuesta NIO150 y atribuye NIO50. Promedio móvil produce NIO60/NIO20 para cuatro unidades. Sin costo adicional, la tasa sigue NIO10 y no se atribuye Landed Cost.
+- Mutation check: cambiar la acumulación FIFO de suma a resta devolvió −NIO60 y falló la aserción del costo parcial. `posting_service.py` se restauró byte a byte, sin diff.
+- Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios al producto/configuración.
+- Commit: `7a9e8705` (`test: desacopla atribución landed cost`, Refs: #2317).
 
 ### Entregas de issues durante la auditoría
 
