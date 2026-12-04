@@ -829,7 +829,7 @@
 | `tests/test_inventory_valuation_invalid_company.py` | 3 | audited; REFACTOR 3; 3→3; final 3 passed, relacionados 5 passed/1 skipped; validación de compañía mutada y detectada; linters OK; commit `1ca566ae` |
 | `tests/test_item_category_search_value.py` | 1 | audited; REFACTOR 1; 1→1; final 1 passed; mutación name-for-ID detectada; linters OK; commit `18ec3400` |
 | `tests/test_item_default_uom_request_lines_1847.py` | 3 | audited; REFACTOR 3; 3→3; final 3 passed, relacionado 5 passed; mutation de guardas de servicio y ORM detectada; linters OK; commit `5ee9c35b` |
-| `tests/test_item_delete_award_usage.py` | 2 | pending |
+| `tests/test_item_delete_award_usage.py` | 2 | audited; KEEP 1, REFACTOR 1; 2→2; final 2 passed, related restrictive-delete 1 passed; behavioral mutation detected; linters OK; commit `98690eb8` |
 | `tests/test_item_detail_company_scope.py` | 6 | pending |
 | `tests/test_item_edit_company_scope.py` | 17 | pending |
 | `tests/test_item_form_commercial_uoms.py` | 1 | pending |
@@ -5705,3 +5705,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` limpio.
 - Hallazgos: ninguno; los tres casos siguen siendo distintos por el tipo de documento y la superficie ORM de persistencia. Sin eliminaciones ni modificaciones al producto.
 - Commit de prueba: `5ee9c35b` (`test: conserva UOM tras rechazo documental`, `Refs: #1847`).
+
+
+### Revisión individual: `tests/test_item_delete_award_usage.py`
+
+- Módulo: I2F/S2P; no borrar físicamente un artículo que ya está referenciado por una adjudicación (#2184). La prueba comprueba además la política transversal de RESTRICT para referencias a ítem y bodega.
+- Dependencias: `entorno_contable_aislado` crea app/SQLite exclusiva; el test persiste un artículo no inventariable y una línea de adjudicación. No usa mocks. El test relacionado `test_restrictive_delete_guards.py` prueba rechazos reales de borrado de artículo y bodega por referencias persistidas.
+- Línea base: 2 passed en 8.19 s; el test de inspección de metadata emitía `SAWarning` al recorrer `metadata.sorted_tables` por un ciclo entre tablas de caja chica. Final: 2 passed en 8.43 s, sin esa advertencia; test relacionado 1 passed en 8.29 s.
+- Clasificación: REFACTOR el caso de adjudicación; KEEP el invariante de FK restrictivas. Conteo 2→2. El caso de adjudicación verifica que la conexión SQLite realmente tiene `foreign_keys=OFF`, espera el error de dominio del guard de artículo y confirma tras rollback que artículo y línea de adjudicación siguen presentes. La conexión vive en engine aislado y el pragma se restaura/verifica antes de teardown. El invariante ahora itera `metadata.tables.values()`, sin ordenamiento topológico ajeno al contrato ni warning de ciclos; exige que cada columna de referencia `item_code`, `warehouse` o `warehouse_code` tenga FK RESTRICT/NO ACTION.
+- Contratos y cálculos: la adjudicación persistida no permite el borrado físico del ítem aun sin enforcement de FK SQLite, y el rechazo no elimina la evidencia. El test transversal mantiene la garantía de integridad referencial restrictiva en todas las tablas declaradas. En el fixture `qty=1`, `rate=10`, `amount=10` (1×10); no se verifican cálculos de producto ni se detectaron expectativas numéricas incorrectas.
+- Mutation check: retirar únicamente `PurchaseQuotationAwardItem` del scanner específico sobrevivió porque el scanner genérico de FK también protege la misma referencia; esto confirma que la garantía observable no depende de una sola ruta interna. Retirar temporalmente ambas guardas del borrado permitió el DELETE con FK desactivadas y produjo `DID NOT RAISE`; la prueba lo detectó. Código productivo restaurado byte a byte.
+- Determinismo: identificadores únicos, base aislada por caso y estado SQLite confirmado explícitamente; compatible con xdist.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` limpio.
+- Hallazgos: no se identifican defectos del producto. Se mantiene el invariante de metadata porque cubre transversalmente el contrato de integridad referencial; se eliminó únicamente la dependencia del ordenamiento de tablas.
+- Commit de prueba: `98690eb8` (`test: protege adjudicación contra borrado de ítem`, `Refs: #2184`).
