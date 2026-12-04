@@ -51,6 +51,7 @@ def test_official_template_is_accepted_by_header_validation(language):
     adapter = _adapter()
     canonical = canonical_columns(adapter.localized_columns(language), adapter.columns)
 
+    # pylint: disable=protected-access  # Aísla el contrato de columnas del lector/DB.
     errors = ImportService()._collect_header_errors("batch-test", canonical, adapter)
 
     assert [error for error in errors if error.error_type == "PROHIBITED_COLUMN"] == []
@@ -60,6 +61,10 @@ def test_serie_reservada_sigue_prohibida_sin_columna_de_serial():
     """Fuera de la plantilla con serial, `serie` no se vuelve un alias permitido."""
     adapter = SimpleNamespace(columns=["company_id"], required_columns=[], column_aliases={})
 
+    # pylint: disable=protected-access  # Verifica el diagnóstico exacto de columna prohibida.
     errors = ImportService()._collect_header_errors("batch-test", ["serie"], adapter)
 
-    assert any(error.error_type == "PROHIBITED_COLUMN" for error in errors)
+    prohibited = [error for error in errors if error.error_type == "PROHIBITED_COLUMN"]
+    assert len(prohibited) == 1
+    assert prohibited[0].field_name == "serie"
+    assert prohibited[0].message == "Columna prohibida detectada: serie"
