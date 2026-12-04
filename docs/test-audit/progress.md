@@ -804,7 +804,7 @@
 | `tests/test_import_unsupported_record_type.py` | 7 | audited |
 | `tests/test_import_validation_translations.py` | 1 | audited |
 | `tests/test_import_worker_commit_lease.py` | 2 | audited |
-| `tests/test_import_zero_exchange_rate_1382.py` | 4 | pending |
+| `tests/test_import_zero_exchange_rate_1382.py` | 4 | audited |
 | `tests/test_incoterm_catalog_policy.py` | 3 | pending |
 | `tests/test_incoterm_form_render.py` | 1 | pending |
 | `tests/test_initial_credentials.py` | 17 | pending |
@@ -5399,3 +5399,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios productivos.
 - Conteo: KEEP 0, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
 - Commit: `de381566` (`test: fija reloj del lease concurrente`).
+
+### Revisión individual: `tests/test_import_zero_exchange_rate_1382.py`
+
+- Módulo: importación de órdenes de compra; una tasa cero declarada no se trata como campo omitido ni activa silenciosamente el histórico.
+- Dependencias: adaptador registrado en Imports, app/DB compartida del worker y `entorno_contable` (tasa USD→NIO de 36.50 para 2026-05-01).
+- Línea base: 4 passed en 10.02 s. Final: 4 passed en 9.94 s.
+- REFACTOR (3 instancias): los tres escenarios de tasa cero ahora exigen el mensaje de dominio exacto; se quitó una comprobación estructural de tipo de adaptador. Se documentó la supresión Pylint local para el helper protegido que esta unidad prueba.
+- KEEP (1): sin tasa explícita se conserva la conversión histórica USD→NIO de 36.50; la fecha del documento es 2026-05-10 y la fixture provee la tasa del 2026-05-01.
+- Contrato/cálculos: tanto alias `tipo_cambio` como `exchange_rate` rechazan valor numérico 0; cero explícito prevalece sobre un valor alterno positivo en el campo secundario. No se recalcula importe monetario.
+- Paralelismo: no se crea estado propio; ejecución con xdist pasó. Sin cambios de producto.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
+- Conteo: KEEP 1, REFACTOR 3, MERGE/REMOVE/REPLACE/ADD 0; 4→4.
+- Commit: `dfebd0d1` (`test: precisa rechazo de tasa cero importada`).
