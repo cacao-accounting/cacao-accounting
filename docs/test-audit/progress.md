@@ -721,7 +721,7 @@
 | `tests/test_financial_report_grouping.py` | R2R: agrupación del detalle de movimientos GL | 4 | 2 | 2 | 0 | 0 | 0 | 0 | 4 | audited | A/B/A conserva 2 bloques, orden y subtotales; esperado 10+5=15.00, B=7.00; continuación redondea subtotal completo 2.0098 NIO a 2.01. Baseline 4 passed/10.00 s; final 4 passed/9.32 s; relacionados (grouping, export y saldos iniciales) 39 passed/13.43 s. Mutación de agrupación consecutiva detectada por 2 pruebas. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan; commit: `test: verifica subtotales de agrupacion GL` (`Refs: #2189`). |
 | `tests/test_financial_report_hierarchy_template.py` | R2R: árbol y drilldown de reportes | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/7.85 s; final 2 passed/8.23 s; junto con agrupación GL 6 passed/9.64 s. Quitada assertion superficial de ruta del script; se conserva sección/enlace y aislamiento de árbol entre grupos. Mutación que asigna ambos grupos a `group-0` hizo fallar conteo de scopes. Linters black/ruff/flake8/mypy/pydocstyle/pylint pasan; commit: `test: protege scopes del arbol financiero` (`Refs: #2195 #2196`). |
 | `tests/test_financial_report_ledger_validation.py` | R2R/RBAC: alcance y selección del ledger en reportes | 15 | 9 | 6 | 0 | 0 | 0 | 0 | 15 | audited | Baseline 15 passed/11.35 s; final 15 passed/11.72 s; con validación de período 24 passed/11.51 s. Rechazo 400 y selección por código/ID/default con moneda observada. Mutación omitiendo validación de entrada: los 3 casos multiempresa detectaron HTTP 200. Una mutación de un predicado aislado sobrevivió por otra defensa del servicio. Black/Ruff/Flake8/mypy/pydocstyle/Pylint pasan 10/10; commit `test: valida alcance de ledger en reportes` (`Refs: #2194`). |
-| `tests/test_financial_report_period_validation.py` | 9 | pending |
+| `tests/test_financial_report_period_validation.py` | R2R: período contable para reportes GL | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | audited | 9 passed en línea base/13.29 s; junto con validación ledger 24 passed/11.51 s. Inexistente y ajeno rechazados en tres rutas; período válido por ID/nombre aceptado. Al omitir temporalmente `_validate_requested_period`, los seis rechazos devolvieron 200 y fallaron. Sin cambios de prueba/producto; se registra auditoría en commit docs `docs: registra auditoria de periodos` (`Refs: #1248`). |
 | `tests/test_financial_report_section_labels.py` | 4 | pending |
 | `tests/test_fiscal_closing_cancel_permission.py` | 4 | pending |
 | `tests/test_fiscal_engine_country_filter.py` | 5 | pending |
@@ -4365,3 +4365,16 @@
 - Validación/calidad: archivo 15 passed; junto con validación de período 24 passed. Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan; calificación Pylint 10/10.
 - Hallazgos: no se encontraron defectos del producto. El intento de assertion sobre la descripción textual se descartó porque la página HTTP pública no la expone.
 - Commit: `test: valida alcance de ledger en reportes` (`Refs: #2194`).
+
+
+### Revisión individual: `tests/test_financial_report_period_validation.py`
+
+- Módulo: R2R, asociación de filtros temporales de reportes financieros con períodos contables de la compañía solicitada (issue #1248).
+- Dependencias: cliente autenticado, las tres rutas de reporte financiero y fixture `foreign_period`. Esta crea una compañía/período de UUID por caso, confirma su inserción para que la petición HTTP lo vea y elimina ambas filas al finalizar; los workers tienen DB SQLite independiente y el reset autouse vuelve a la plantilla base.
+- Línea base: 9 casos, 9 passed en 13.29 s con xdist. Resultado combinado con la auditoría de ledger: 24 passed en 11.51 s. No se modificó el archivo; la línea base cubre el estado final.
+- KEEP (9): tres reportes rechazan el nombre de un período inexistente; tres rechazan ID de período existente en otra compañía; tres aceptan un período perteneciente a cacao tanto por ID como por nombre. Son validaciones de integración por ruta, no tests de existencia de atributos ni de implementación. Fixture de período extranjero usa UUID para evitar colisiones y cleanup reversible del dato de prueba.
+- Cálculos: no aplican importes contables. El período fijo de entorno va del 1 al 31 de mayo de 2026; aquí se prueba únicamente la pertenencia/forma de resolver el filtro, mientras que el detalle y apertura/saldos temporales se verifica en `test_trial_balance_opening_balance.py`.
+- Mutation check: un retorno prematuro temporal en `_validate_requested_period` hizo que los seis casos de período inexistente/ajeno devolvieran HTTP 200 en vez de 400; las seis instancias fallaron. Código restaurado y `git diff --exit-code -- cacao_accounting/reportes/helpers.py` pasó.
+- Calidad: sin cambios de prueba no se necesitó lint específico. La ejecución xdist y corrida relacionada pasan; no se alteraron fixtures globales ni configuración.
+- Hallazgos: no se detectó defecto; no se encontró motivo para modificar pruebas o producto.
+- Commit de registro: `docs: registra auditoria de periodos` (`Refs: #1248`).
