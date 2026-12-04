@@ -769,7 +769,7 @@
 | `tests/test_import_csv_fallback_delimiters.py` | 22 | audited |
 | `tests/test_import_date_normalization.py` | 21 | audited |
 | `tests/test_import_document_row_validation.py` | 4 | audited |
-| `tests/test_import_duplicate_headers_1479.py` | 1 | pending |
+| `tests/test_import_duplicate_headers_1479.py` | 2 | in-progress |
 | `tests/test_import_empty_cells_normalized.py` | 2 | pending |
 | `tests/test_import_empty_file_rejected.py` | 3 | pending |
 | `tests/test_import_excel_native_dates_consumer.py` | 2 | pending |
@@ -4974,3 +4974,15 @@
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
 - Clasificación/counts: REFACTOR 4; sin pruebas nuevas/eliminadas/consolidadas, cardinalidad 4→4. Sin modificación productiva.
 - Commit asociado: `c133d4ec` (`test: valida filas importadas de inventario`; Refs: #1198).
+
+### Revisión individual en progreso: `tests/test_import_duplicate_headers_1479.py`
+
+- Módulo: R2R/importación de presupuestos; no perder datos si un archivo tabular repite un encabezado (#1479).
+- Dependencias/contratos: `BudgetImportService.parse_file()` público, parser CSV con `DictReader`, parser XLSX con openpyxl y validador de cabeceras común a formatos matriciales.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_duplicate_headers_1479.py -q` — 1 passed en 8.80 s.
+- REFACTOR/ADD en curso: se reemplazó la llamada directa a `_matrix_to_dicts` sobre `BudgetImportService.__new__` por el parser público y un archivo XLSX real; se agregó CSV parametrizado. Duplicados se espera que produzcan `BudgetError` en ambos formatos. Contra el código anterior, XLSX pasó y CSV falló con `DID NOT RAISE`, 1 failed/1 passed en 8.40 s.
+- Defecto demostrado: CSV de entrada `Cuenta,Centro de Costo,Enero,Enero` con valores `6000,MAIN,100,` devolvía `Enero=''`, perdiendo el `100` sin rechazo. Causa: CSV usa `DictReader` y no pasa por `_matrix_to_dicts`/`_validate_duplicate_headers`. El historial de #1479 documenta expresamente el contrato de rechazo de duplicados en importación de presupuestos; la cobertura anterior solo ejercía ruta matricial XLSX.
+- Corrección local mínima: `_parse_csv` invoca `_validate_duplicate_headers` sobre `DictReader.fieldnames` antes de iterar. El archivo pasa 2/2; suite relacionada (`test_import_duplicate_headers_1479`, `test_budget_import_empty_and_bom`, `test_r2r_budget_import_owner_scope`) 10 passed/15.93 s.
+- Calidad del código corregido: Black, mypy, Ruff, Flake8, pydocstyle y Complexipy≤20 pasan; Pylint completo en `budget_import_service.py` señala reglas preexistentes fuera del cambio (`_parse_csv` list comprehension, firmas/locals de métodos largos, test directo de helper protegido), rating 9.77. Pylint test-only 10/10 y Pylint `--errors-only --disable=import-error` para ambos pasa. No se modificaron esos sitios ajenos.
+- Cálculos independientes: no hay cálculo contable. El `100` es dato que se perdía por colisión de la clave `Enero`, no resultado de cálculo.
+- Estado: producto corregido en árbol local y pruebas relacionadas verdes; commits de regresión y producto pendientes. No cambiar a audited hasta registrar ambos commits y resultados.

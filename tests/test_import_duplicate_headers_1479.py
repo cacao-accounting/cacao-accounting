@@ -5,19 +5,26 @@
 
 from __future__ import annotations
 
+from io import BytesIO
+
 import pytest
+from openpyxl import Workbook
 
 from cacao_accounting.contabilidad.budget_import_service import BudgetError, BudgetImportService
 
 
-def test_budget_import_rejects_duplicate_headers_1479():
-    """Presupuesto no debe sobrescribir silenciosamente columnas duplicadas."""
-    service = BudgetImportService.__new__(BudgetImportService)
+@pytest.mark.parametrize("extension", ["csv", "xlsx"])
+def test_budget_import_rejects_duplicate_headers_1479(extension):
+    """Presupuesto no debe sobrescribir columnas duplicadas en formatos soportados."""
+    if extension == "csv":
+        content = b"Cuenta,Centro de Costo,Enero,Enero\n6000,MAIN,100,\n"
+    else:
+        workbook = Workbook()
+        workbook.active.append(["Cuenta", "Centro de Costo", "Enero", "Enero"])
+        workbook.active.append(["6000", "MAIN", "100", ""])
+        stream = BytesIO()
+        workbook.save(stream)
+        content = stream.getvalue()
 
     with pytest.raises(BudgetError, match="Encabezados duplicados"):
-        service._matrix_to_dicts(
-            [
-                ["Cuenta", "Centro de Costo", "Enero", "Enero"],
-                ["6000", "MAIN", "100", ""],
-            ]
-        )
+        BudgetImportService().parse_file(f"presupuesto.{extension}", content)
