@@ -862,7 +862,7 @@
 | `tests/test_landed_cost_forward_attribution_2317.py` | 4 | audited; REFACTOR 4 cálculos: cola fija derivada independientemente en lugar de generarla con helper productivo; 4→4; relacionados de cancelación 9 passed; mutación de signo detectada; linters completos OK; commit `7a9e8705` |
 | `tests/test_landed_cost_functional_valuation.py` | 1 | audited; REFACTOR 1: contrasta conversión USD/NIO en bin, SVL, Stock Ledger y allocation; 1→1; final 1 passed; con proforma relacionada 8 passed; mutación de omitir conversión detectada; linters completos OK; commit `194f6cbe` |
 | `tests/test_landed_cost_import_items_form_1435.py` | 2 | audited; REPLACE 2 tests sintéticos con 1 POST HTTP real y evidencia documental; 2→1; con formulario y validaciones relacionadas 21 passed; mutación de parser detectada; linters completos OK; commit `64abce7e` |
-| `tests/test_landed_cost_list_link.py` | 1 | pending |
+| `tests/test_landed_cost_list_link.py` | 1 | audited; REFACTOR 1: valida que etiqueta y href pertenezcan al mismo enlace; final 1 passed; mutación a destino incorrecto detectada; linters completos OK; commit `a4ed241a` |
 | `tests/test_landed_cost_proforma_balance.py` | 7 | pending |
 | `tests/test_landed_cost_rounding_nonnegative_1759.py` | 2 | pending |
 | `tests/test_landed_cost_stock_ledger_1726.py` | 2 | pending |
@@ -6107,6 +6107,17 @@
 - Mutation check: desactivar la rama que acepta claves de grilla sin prefijo `item_` dejó el documento sin línea; la prueba falló al consultar la línea persistida. `compras/services.py` se restauró byte a byte y quedó sin diff.
 - Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 con supresión únicamente de `redefined-outer-name`. El lote emitió cuatro avisos preexistentes de longitud de clave JWT en el fixture Cloud. Sin cambio a producto/configuración.
 - Commit: `64abce7e` (`test: valida alta de líneas landed cost`, Refs: #1435).
+
+### Revisión individual: `tests/test_landed_cost_list_link.py`
+
+- Módulo: S2P, navegación desde el listado de costos de importación (#2147).
+- Dependencias: factura y Landed Cost persistidos en SQLite de prueba; listado HTTP con usuario autenticado; parser HTML estándar, sin mocks.
+- Línea base: 1 passed en 10.18 s. Final: 1 passed en 8.63 s.
+- Clasificación: REFACTOR 1. En lugar de comprobar por separado que la página contiene el número y la ruta, el test parsea anchors y exige que el texto de documento corresponda al `href` de su mismo enlace. Conteo 1→1.
+- Contrato: cada fila de Landed Cost dirige al detalle del registro mostrado. No aplica cálculo contable.
+- Mutation check: cambiar el destino a la ruta del listado eliminó la pareja etiqueta/detalle esperada y el test falló. Template restaurado byte a byte, sin diff.
+- Calidad/paralelismo: xdist pasó; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios al producto/configuración.
+- Commit: `a4ed241a` (`test: verifica enlace de detalle landed cost`, Refs: #2147).
 
 ### Entregas de issues durante la auditoría
 
