@@ -9,9 +9,11 @@ errores `SYSTEM_TIMEOUT`; la actualización condicional decide un único dueño.
 
 from __future__ import annotations
 
+# pylint: disable=redefined-outer-name,protected-access
+
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from threading import Barrier
+from threading import Barrier, Lock
 from uuid import uuid4
 
 import pytest
@@ -63,7 +65,7 @@ def import_recovery_scenario(tmp_path):
             record_type="journal_entry",
             source_format="csv",
             import_status=4,
-            started_at=datetime.now() - timedelta(hours=5),
+            started_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=5),
         )
         database.session.add(batch)
         database.session.commit()
@@ -79,39 +81,46 @@ def import_recovery_scenario(tmp_path):
 def _sync_expired_read(monkeypatch) -> None:
     """Pause both recoveries after reading the expired batch list."""
     barrier = Barrier(WORKERS)
+    initial_reads = 0
+    reads_lock = Lock()
     original = recovery._expired_batch_ids
 
     def synchronized(timeout_limit):
+        nonlocal initial_reads
         batch_ids = original(timeout_limit)
-        barrier.wait(timeout=20)
+        with reads_lock:
+            synchronize_initial_race = initial_reads < WORKERS
+            initial_reads += 1
+        if synchronize_initial_race:
+            barrier.wait(timeout=20)
         return batch_ids
 
     monkeypatch.setattr(recovery, "_expired_batch_ids", synchronized)
 
 
-def _run_recoveries(app) -> list[int]:
-    """Run one recovery per worker and return the recovered counts."""
-
-    def recover() -> int:
-        with app.app_context():
-            try:
-                return recovery.recover_crashed_batches()
-            finally:
-                database.session.remove()
-
-    with ThreadPoolExecutor(max_workers=WORKERS) as workers:
-        return list(workers.map(lambda _: recover(), range(WORKERS)))
-
-
-def _retry_locked(callable_, attempts: int = 5):
-    """Retry a SQLite write that hits the transient database lock."""
-    for _ in range(attempts):
+def _recover_once(app) -> int:
+    """Run one recovery with a thread-local app context and session."""
+    with app.app_context():
         try:
-            return callable_()
-        except OperationalError as exc:  # pragma: no cover - depends on scheduler
-            if "locked" not in str(exc).lower():
-                raise
-    return callable_()
+            return recovery.recover_crashed_batches()
+        finally:
+            database.session.remove()
+
+
+def _run_recoveries(app) -> list[int]:
+    """Run two simultaneous recoveries, retrying only a lock-failed worker."""
+    with ThreadPoolExecutor(max_workers=WORKERS) as workers:
+        futures = [workers.submit(_recover_once, app) for _ in range(WORKERS)]
+        results: list[int | None] = []
+        for future in futures:
+            try:
+                results.append(future.result())
+            except OperationalError as exc:  # pragma: no cover - depends on scheduler
+                if "locked" not in str(exc).lower():
+                    raise
+                results.append(None)
+
+    return [_recover_once(app) if result is None else result for result in results]
 
 
 def _errors_for(app, batch_id: str) -> list[ImportBatchError]:
@@ -125,7 +134,7 @@ def test_concurrent_recovery_creates_a_single_timeout_error(import_recovery_scen
     app, ids = import_recovery_scenario
     _sync_expired_read(monkeypatch)
 
-    results = _retry_locked(lambda: _run_recoveries(app))
+    results = _run_recoveries(app)
 
     assert sorted(results) == [0, 1]
     errors = _errors_for(app, ids["batch"])
