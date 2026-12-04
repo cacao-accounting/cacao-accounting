@@ -800,7 +800,7 @@
 | `tests/test_import_source_line_relations.py` | 16 | audited |
 | `tests/test_import_supplier_validation.py` | 6 | audited |
 | `tests/test_import_template_locale_isolation.py` | 8 | audited |
-| `tests/test_import_template_serial_column.py` | 5 | pending |
+| `tests/test_import_template_serial_column.py` | 5 | audited |
 | `tests/test_import_unsupported_record_type.py` | 7 | pending |
 | `tests/test_import_validation_translations.py` | 1 | pending |
 | `tests/test_import_worker_commit_lease.py` | 2 | pending |
@@ -5346,3 +5346,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Los skips Desktop están condicionados por `CACAO_ACCOUNTING_DESKTOP` y documentados en la prueba; no se añadieron exclusiones.
 - Conteo: KEEP 7, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 8→8.
 - Commit: `f612eb81` (`test: verifica contenido de plantilla ODS`).
+
+### Revisión individual: `tests/test_import_template_serial_column.py`
+
+- Módulo: importación; contrato de cabeceras de serie de artículo frente a serie de numeración (#1061).
+- Dependencias: adaptador transaccional ligero, normalizador de cabeceras localizadas y `ImportService`; sin DB ni archivos.
+- Línea base: 5 passed en 8.77 s. Final junto con prueba de generación/locale relacionada: 13 passed en 17.69 s.
+- KEEP (4): en español/inglés, la cabecera visible canonicaliza a `numero_serie` y no a `serie`; las cabeceras de plantilla no producen errores `PROHIBITED_COLUMN`.
+- REFACTOR (1): escenario `serie` reservada fuera del esquema de seriales ahora exige un único diagnóstico prohibido con `field_name="serie"` y mensaje esperado exacto; ya no acepta cualquier error prohibido como sustituto.
+- Contrato: un template de ítem serializado se puede reimportar conservando la identidad de columna; la palabra reservada sola sigue rechazada cuando el adaptador no declara soporte de serie. Sin cálculo financiero.
+- Alcance interno: usa `_collect_header_errors` para probar de forma unitaria la regla de columna, evitando montar lector/archivo/DB. Se documenta la supresión Pylint local por ser la función enfocada de la prueba.
+- Paralelismo: no hay estado mutable global ni dependencia entre locales; xdist pasó con archivos relacionados.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios productivos.
+- Conteo: KEEP 4, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 5→5.
+- Commit: `15392c3a` (`test: precisa diagnóstico de serie importada`).
