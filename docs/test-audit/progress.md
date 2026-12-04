@@ -774,7 +774,7 @@
 | `tests/test_import_empty_file_rejected.py` | 3 | audited |
 | `tests/test_import_excel_native_dates_consumer.py` | 2 | audited |
 | `tests/test_import_expired_batch_receipt.py` | 3 | audited |
-| `tests/test_import_finalize_respects_recovery.py` | 11 | pending |
+| `tests/test_import_finalize_respects_recovery.py` | 11 | audited |
 | `tests/test_import_form_csrf.py` | 8 | pending |
 | `tests/test_import_header_consistency.py` | 19 | pending |
 | `tests/test_import_header_consistency_mixed_rows.py` | 2 | pending |
@@ -5042,3 +5042,15 @@
 - Aislamiento: archivos CSV bajo `tmp_path`, referencias/lotes con UUID, datos de compañía proporcionados por fixture aislada. No se comparte estado entre pruebas ni workers.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. No hay cambios productivos.
 - Conteo: 4→3; REMOVE 1 prueba de helper redundante; REFACTOR 3 casos E2E; sin altas ni consolidaciones adicionales. Commit de auditoría asociado abajo.
+
+### Revisión individual: `tests/test_import_finalize_respects_recovery.py`
+
+- Módulo: importaciones; recuperación de workers, cancelación, finalización atómica e idempotencia de estados (#1032, #1203).
+- Línea base: 11 passed en 11.25 s. Final: 11 passed en 13.06 s con `pytest -n auto`.
+- REFACTOR (3 áreas): el caso secuencial recovery→finalizador ahora llama la API pública `recover_crashed_batches()`, verifica su resultado y la evidencia `SYSTEM_TIMEOUT`; los controles de finalización preparan `total_rows` coherentes con sus recuentos, y el caso de parada entre documentos comprueba también el contador persistido. Los dos métodos de adapter simulado documentan sus roles y los argumentos de interfaz no usados llevan prefijo `_`.
+- KEEP (8): controles de finalización en 5/6, carreras de recovery y cancelación justo antes del UPDATE, cancelación de lectura vacía, cancelación solo con worker activo, contadores tras cancelación después de un documento, y parada del segundo documento cuando recovery toma el lote. En estas carreras el seam interno controla el instante del interleaving; los assertions verifican estado, flags, contadores y evidencia persistidos, no el orden de helpers como contrato.
+- Mutación: retirar temporalmente el predicado de propiedad `import_status == 4` del UPDATE del finalizador hizo que el lote recuperado terminara en estado 5; la prueba falló esperando 7. Restauré el producto y `git diff --exit-code -- cacao_accounting/imports/services/import_service.py` pasó; la suite del archivo pasó después.
+- Integridad/contadores: las pruebas de orquestación usan conteos de documentos, no cálculos monetarios. Sus ejemplos de filas son marcadores de persistencia/control, no se afirman como asientos contables.
+- Aislamiento/determinismo: cada test usa archivo SQLite bajo `tmp_path` y dispone engine/session al terminar. Los vencimientos se fijan con un margen de 5h frente al umbral de 4h, sin sleeps; los interleavings se fuerzan mediante monkeypatch y se restauran.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, `pylint --errors-only --disable=import-error` y diff-check pasan. Pylint completo devuelve exit 4 por 15 advertencias `protected-access`: se acceden internals de worker/recovery para provocar límites concurrentes determinísticamente; cada test comprueba después el efecto persistido. No hay advertencias Pylint de argumentos/helpers sin usar tras el refactor.
+- Conteo: KEEP 8, REFACTOR 3; 11→11, sin altas, eliminaciones o consolidaciones. Sin modificaciones productivas. Commit de auditoría asociado abajo.

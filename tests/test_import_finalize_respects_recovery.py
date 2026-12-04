@@ -76,17 +76,16 @@ def test_finalize_no_sobrescribe_estado_de_recovery(tmp_path):
         batch_id = _batch(app)
         with app.app_context():
             batch = database.session.get(ImportBatch, batch_id)
-            # Interleaving: recovery reclama el lote vencido y lo marca fallido.
-            assert recovery._claim_expired_batch(batch_id, datetime.now()) is True
-            database.session.commit()
+            # Recovery must claim the expired batch and persist its timeout evidence.
+            assert recovery.recover_crashed_batches() == 1
 
             ImportService()._finalize_execution(batch, batch_id, success_count=10, error_count=0)
             database.session.expire_all()
             final = database.session.get(ImportBatch, batch_id)
             assert final.import_status == 7
-            assert final.success_rows != 10
+            assert final.success_rows == 0
             errores = database.session.execute(database.select(ImportBatchError).filter_by(batch_id=batch_id)).scalars().all()
-            assert errores == []
+            assert [error.error_type for error in errores] == ["SYSTEM_TIMEOUT"]
     finally:
         with app.app_context():
             database.session.remove()
@@ -100,6 +99,8 @@ def test_finalize_completa_cuando_el_worker_sigue_dueno(tmp_path):
         batch_id = _batch(app)
         with app.app_context():
             batch = database.session.get(ImportBatch, batch_id)
+            batch.total_rows = 3
+            database.session.commit()
             ImportService()._finalize_execution(batch, batch_id, success_count=3, error_count=0)
             database.session.expire_all()
             final = database.session.get(ImportBatch, batch_id)
@@ -118,6 +119,8 @@ def test_finalize_marca_parcial_si_hay_errores(tmp_path):
         batch_id = _batch(app)
         with app.app_context():
             batch = database.session.get(ImportBatch, batch_id)
+            batch.total_rows = 3
+            database.session.commit()
             ImportService()._finalize_execution(batch, batch_id, success_count=2, error_count=1)
             database.session.expire_all()
             final = database.session.get(ImportBatch, batch_id)
@@ -142,6 +145,8 @@ def test_finalize_conserva_estado_si_recovery_gana_entre_lectura_y_update(tmp_pa
         batch_id = _batch(app)
         with app.app_context():
             batch = database.session.get(ImportBatch, batch_id)
+            batch.total_rows = 10
+            database.session.commit()
             service = ImportService()
             original_execute = database.session.execute
             notified: dict[str, bool] = {"done": False}
@@ -185,6 +190,8 @@ def test_finalize_resuelve_cancelacion_llegada_entre_lectura_y_update(tmp_path, 
         batch_id = _batch(app)
         with app.app_context():
             batch = database.session.get(ImportBatch, batch_id)
+            batch.total_rows = 5
+            database.session.commit()
             service = ImportService()
             original_execute = database.session.execute
             notified: dict[str, bool] = {"done": False}
@@ -401,6 +408,8 @@ def test_worker_se_detiene_cuando_recovery_reclama_entre_documentos(tmp_path, mo
         batch_id = _batch(app)
         with app.app_context():
             batch = database.session.get(ImportBatch, batch_id)
+            batch.total_rows = 2
+            database.session.commit()
             service = ImportService()
             processed: list[str] = []
             original_update_progress = service._update_batch_progress
@@ -422,10 +431,12 @@ def test_worker_se_detiene_cuando_recovery_reclama_entre_documentos(tmp_path, mo
             monkeypatch.setattr(service, "_update_batch_progress", update_progress_then_recover)
 
             class _Adapter:
-                def build_document(self, rows, context):
+                def build_document(self, rows, _context):
+                    """Wrap rows as a test document for service orchestration."""
                     return {"rows": list(rows)}
 
-                def persist_document(self, document):
+                def persist_document(self, _document):
+                    """Record the attempted document before recovery takes over."""
                     processed.append("doc")
 
             docs = {"doc_1": [{"row": 1}], "doc_2": [{"row": 2}]}
@@ -435,9 +446,12 @@ def test_worker_se_detiene_cuando_recovery_reclama_entre_documentos(tmp_path, mo
 
             assert processed == ["doc"]
             assert success == 1
+            assert error == 0
             assert recovery_triggered is True
             database.session.expire_all()
-            assert database.session.get(ImportBatch, batch_id).import_status == 7
+            final = database.session.get(ImportBatch, batch_id)
+            assert final.import_status == 7
+            assert final.success_rows == 1
     finally:
         with app.app_context():
             database.session.remove()
