@@ -808,7 +808,7 @@
 | `tests/test_import_zero_exchange_rate_1382.py` | 4 | audited |
 | `tests/test_incoterm_catalog_policy.py` | 3 | audited |
 | `tests/test_incoterm_form_render.py` | 1 | audited |
-| `tests/test_initial_credentials.py` | 17 | pending |
+| `tests/test_initial_credentials.py` | 17 | audited |
 | `tests/test_inline_translation_tojson_1859.py` | 1 | pending |
 | `tests/test_internal_control_sql_detection.py` | 13 | pending |
 | `tests/test_inventory_batch_company_scope.py` | 2 | pending |
@@ -5438,3 +5438,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
 - Conteo: KEEP 0, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 1→1.
 - Commit: `cf84863f` (`test: aísla opciones de Incoterm en formularios`).
+
+### Revisión individual: `tests/test_initial_credentials.py`
+
+- Módulo: CLI/bootstrap; resolución de credenciales por entorno, aliases, marcadores de test y ejecución de checks DB en CI.
+- Dependencias: `resolver_credenciales_iniciales`, CLI Click (`version`) y `monkeypatch` de entorno; sin DB ni servicios externos.
+- Línea base: 17 passed en 11.05 s. Final: 17 passed en 11.56 s.
+- KEEP (6 casos): cuatro combinaciones ENV/FLASK_ENV y `dev`/`development`; carveout de credenciales para check DB de CI; `CACAO_TEST=0` con CLI explícitamente dev.
+- REFACTOR (10 casos): ausencia de credenciales fuera de dev, credenciales predeterminadas configuradas en producción/testing, test marker, flags DB sin CI y CLI que no sobrescribe entornos ahora comparan el mensaje de error esperado, evitando que cualquier `ValueError` dé falso positivo. El escenario CLI dev además comprueba que FLASK_ENV queda establecido.
+- REPLACE (1): comprobación directa de `_entorno_actual()` se sustituyó por invocar `version` con `ENV=prod` y verificar `FLASK_ENV=production`, un efecto observable de la CLI.
+- Contratos: defaults solo con dev explícito; credenciales por aliases explícitos; marker/test y entorno prod impiden weak defaults; excepción limitada a `CI + CACAO_TEST + CHECK_DATABASE` sin entorno configurado; `--env dev` no debilita prod/testing. Sin cálculos financieros.
+- Determinismo: cada escenario limpia los marcadores relevantes y monkeypatch revierte variables; xdist pasó. Sin cambios productivos.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
+- Conteo: KEEP 6, REFACTOR 10, MERGE/REMOVE 0, REPLACE 1, ADD 0; 17→17.
+- Commit: `5a1774b5` (`test: exige causa precisa al bloquear credenciales`).
