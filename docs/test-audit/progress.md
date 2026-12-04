@@ -793,7 +793,7 @@
 | `tests/test_import_recovery_atomic_claim.py` | 3 | audited |
 | `tests/test_import_recovery_missing_started_at.py` | 2 | audited |
 | `tests/test_import_recovery_utc_cutoff.py` | 1 | audited |
-| `tests/test_import_required_whitespace.py` | 3 | pending |
+| `tests/test_import_required_whitespace.py` | 3 | audited |
 | `tests/test_import_serial_validation.py` | 9 | pending |
 | `tests/test_import_smart_select_invalidation.py` | 3 | pending |
 | `tests/test_import_source_line_relations.py` | 16 | pending |
@@ -5266,3 +5266,15 @@
 - Aislamiento/paralelo: reloj fijo y DB por prueba; no depende del huso horario de ejecución ni de datos de otros tests. Grupo relacionado xdist pasa.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios productivos ni mutation testing manual; el lote de 19:00 es el control que detecta corte mal calculado.
 - Conteo: KEEP 1, REFACTOR de fixture/assertions; 1→1. Commit: `5ef70aa2`.
+
+### Revisión individual: `tests/test_import_required_whitespace.py`
+
+- Módulo: importación del catálogo contable; campos obligatorios con valores nulos, vacíos o solo whitespace (#1052).
+- Dependencias: únicamente `ChartOfAccountsAdapter`; no requiere DB, filesystem, mocks ni fixtures.
+- Línea base: 3 passed en 7.74 s. Final: 3 passed en 8.20 s con xdist.
+- REFACTOR (2): los dos escenarios negativos ahora son una familia parametrizada con IDs explícitos (`solo-espacios`, `vacios-y-espacios`) y exigen exactamente los tres errores de campo faltante, no fragmentos ni conteo. KEEP (1): fila con código/nombre/clasificación válidos no genera errores.
+- Contrato: espacios ordinarios y tabulación se consideran faltantes; combinaciones de `None`, cadena vacía y espacios producen el mismo resultado por cada campo obligatorio. No verifica estructuras privadas ni persistencia.
+- Cálculos: no aplica.
+- Paralelismo: adaptadores nuevos en cada llamada y solo datos inmutables; no existe estado compartido.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios productivos ni mutation testing manual; mutar el trim o eliminar un required field invalida la lista exacta.
+- Conteo: KEEP 1, REFACTOR 2; 3 casos iniciales→3 casos parametrizados/finales (dos funciones negativas consolidadas en una familia; sin pérdida de escenario). Commit: `70685b36`.
