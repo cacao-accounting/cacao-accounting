@@ -751,7 +751,7 @@
 | `tests/test_gl_bank_candidate_lock_concurrency.py` | CTM/R2R: posteo GL espera lock de conciliación bancaria | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline SQLite: 1 skipped (requiere DB externa); baseline PostgreSQL real: 1 passed, aunque el test ocultaba excepción de datos inválidos. Tras refactor, PostgreSQL1 passed en18.98 s y checks completos pasan. Se reemplazó sleep con señal SQL de intento de lock, ahora propaga errores del worker, incluye fecha obligatoria y confirma dos líneas GL persistidas con debe/haber1. Commit `75f0bc5c`. |
 | `tests/test_gl_interperiod_reversal_scope.py` | R2R: alcance de anulaciones y reversiones GL en reportes | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline4 passed en12.05 s; final4 passed en10.32 s; grupo con analytics, conciliación bancaria y forecast9 passed en16.42 s. Todas las fixtures de ledger ahora son contrapartida doble; inversión de la reversa de gasto corregida de débito10/+10 a crédito10/−10 y presupuesto público lo confirma. Se reemplazaron accesos a queries privados por reportes públicos y se afirma diferencia de balanza0 en mayo/junio. Black/mypy/Ruff/Flake8/Pylint10/10/pydocstyle OK; sin cambios al producto. Commit `f6c00f57`. |
 | `tests/test_gl_legacy_removed.py` | GL manual: retiro de rutas legacy y comprobantes HTTP canónicos | 5 | 2 | 2 | 0 | 1 | 0 | 0 | 4 | audited | Línea base 5 passed; final 4 passed. Eliminada comprobación redundante de 200; el formulario expone su payload y el comprobante publicado aparece en la lista. Black/mypy/Ruff/Flake8/Pylint10/pydocstyle pasan; commit `382d13f3`. |
-| `tests/test_heroku_buildpack_contract.py` | 8 | pending |
+| `tests/test_heroku_buildpack_contract.py` | Despliegue Heroku: artefactos de buildpack y configuración | 8 | 6 | 2 | 0 | 0 | 0 | 1 | 9 | audited | Baseline 8 passed; final 9 passed, también 11 junto con el contrato PostgreSQL/Compose. Hook `post_compile` ahora se ejecuta con `pip` de prueba y compila los catálogos en `tmp_path`; se comprueba abortar al fallar pip. TOML leído semánticamente; checks completos pasan; commit pendiente. |
 | `tests/test_hierarchy_attribute_refresh.py` | 3 | pending |
 | `tests/test_home_company_periods_scope.py` | 2 | pending |
 | `tests/test_i2f_uom_editing.py` | 8 | pending |
@@ -4718,3 +4718,18 @@
 - Mutation: no se ejecutó mutación deliberada. Las assertions funcionales fallarían si el formulario pierde el campo de envío, el listado omite el documento, el posteo no cambia estado, o faltan/son mal asignadas las líneas GL.
 - Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Pylint documenta la inyección pytest `redefined-outer-name`; fixture de inicialización declarada mediante `usefixtures`.
 - Commit: `382d13f3` (`test: strengthen manual journal route contract`).
+
+
+### Revisión individual: `tests/test_heroku_buildpack_contract.py`
+
+- Módulo: despliegue Cloud; contratos externos del Procfile, Aptfile, manifiesto Heroku, requisitos del buildpack y hook de compilación.
+- Dependencias: configuración pública versionada y ejecución del `bin/post_compile` real en `tmp_path`; `pip` se sustituye únicamente por un stub que registra argumentos o falla con código7, mientras `python` es el del mismo venv que pytest. Los `.po` reales se copian al área temporal para compilar sin alterar el checkout.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_heroku_buildpack_contract.py -q` — 8 passed en11.81 s. Final: 9 passed en10.78 s. Grupo con `tests/test_deploy_postgres_driver.py`: 11 passed en14.10 s.
+- KEEP (6): proceso web/release; versión declarada compatible; dependencias del sistema requeridas por PDF/MIME/PostgreSQL; orden y variables requeridas en app.json; inclusión de dependencias base y Cloud en `requirements.txt`; exclusión de `uv.lock` del slug. Estos archivos son interfaces de despliegue consumidas por buildpacks/Heroku, no detalles privados del Python backend. Configuraciones JSON y TOML se interpretan con parsers.
+- REFACTOR (2): `post_compile` ya no se valida buscando cadenas en su código: se ejecuta, registra `pip install --no-cache-dir --no-input .` y verifica los `.mo` compilados a partir de catálogos reales. El contrato de fail-fast se prueba haciendo fallar `pip` y confirmando que el build devuelve el error y no intenta compilar. El TOML de `pyproject.toml` se valida semánticamente con `tomllib`, sin comparación de texto fuente.
+- ADD (1): caso independiente de fallo de instalación para proteger que un slug no continúe con dependencias incompletas.
+- Cálculos: no hay importes contables. La cobertura de dependencias confirma que los requisitos base son subconjunto del paquete Cloud; los extras declarados son psycopg, PyMySQL, Flask-Limiter, flask-caching y redis.
+- Aislamiento/xdist: stubs, logs y directorio de traducciones son exclusivos por `tmp_path`/worker; no instala dependencias ni escribe en el repositorio. El intérprete de Python se fija al ejecutable de pytest.
+- Mutation: el fallo controlado del stub `pip` ejercita directamente la rama fail-fast. No se modificó el hook ni código de producto.
+- Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan.
+- Commit: pendiente.
