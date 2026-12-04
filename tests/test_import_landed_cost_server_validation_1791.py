@@ -14,6 +14,7 @@ from sqlalchemy import inspect, select
 
 from cacao_accounting.database import (
     Accounts,
+    AuditTrail,
     Entity,
     ImportLandedCost,
     ImportLandedCostCharge,
@@ -91,6 +92,7 @@ def _assert_sin_evidencia(env, invoice_id: str):
         )
         assert database.session.execute(select(ImportLandedCostItem)).scalars().all() == []
         assert database.session.execute(select(ImportLandedCostCharge)).scalars().all() == []
+        assert database.session.execute(select(AuditTrail).filter_by(document_type="import_landed_cost")).scalars().all() == []
 
 
 def test_cantidad_cero_devuelve_error_controlado(entorno_contable_aislado):
