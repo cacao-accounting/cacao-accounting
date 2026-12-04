@@ -760,7 +760,7 @@
 | `tests/test_import_batch_resumable_checkpoints_1062.py` | Importaciones: recuperación durable e identidad de fuente del lote | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline 2 passed/10.05 s; final 2 passed/11.17 s. La fuente modificada ahora conserva el esquema del CSV para alcanzar el rechazo por fingerprint; se verifica error de dominio, evidencia checkpoint intacta, fuente sin reemplazar y ausencia del nuevo tercero. Reanudación confirma dos checkpoints únicos con fingerprint original y sin duplicar el primer tercero. Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan; commit `35925a9f`. |
 | `tests/test_import_batch_revalidation_1393.py` | Importaciones: revalidación, reemplazo y carrera entre upload/validación | 5 | 3 | 1 | 1 | 0 | 0 | 0 | 4 | audited | Baseline 5 passed/11.27 s; final archivo + CSRF 12 passed/18.39 s. Retirada inspección de cadenas del template y el GET real verifica acciones upload/validate en estados2 y7; conserva carreras determinísticas en ambas órdenes; upload confirma reset del lote y archivo de error anterior no-current. Linters completos pasan; Pylint10/10; commit `28470590`. |
 | `tests/test_import_batch_started_at_lifecycle.py` | Importaciones: ciclo de vida de started_at en validar, ejecutar y recovery | 4 | 0 | 3 | 0 | 1 | 0 | 0 | 3 | audited | Baseline 4 passed/10.88 s; final 3 passed/11.06 s; relacionados recovery/checkpoints 7 passed/17.76 s. Happy path confirma tercero solo tras execute; validar conserva éxito en cero y no persiste. Error de validación se archiva al revalidar; lote vencido hace recovery→revalidación conservando SYSTEM_TIMEOUT histórico. Retirado test que solo comprobaba aislamiento del factory SQLite. Linters completos, Pylint10/10; commit `36ecf20e`. |
-| `tests/test_import_blank_batch_optional.py` | 3 | pending |
+| `tests/test_import_blank_batch_optional.py` | S2P/I2F: lote opcional en blanco y enlace de lotes existentes al importar recepciones | 3 | 0 | 1 | 0 | 1 | 1 | 1 | 2 | audited | Baseline 3 passed/13.00 s; final archivo + vencimiento de lotes 6 passed/20.86 s. Eliminadas llamadas directas al helper privado; el import real comprueba `batch_id=None` con campo vacío y referencia al Batch correcto con espacios. Cantidad2×NIO10=NIO20 confirmado en línea y cabecera. Checks completos, Pylint10/10; commit `3876f495`. |
 | `tests/test_import_chart_account_parent.py` | 13 | pending |
 | `tests/test_import_chart_accounts_currency.py` | 5 | pending |
 | `tests/test_import_chart_accounts_currency_validation.py` | 12 | pending |
@@ -4845,3 +4845,18 @@
 - Mutation: no se ejecutó mutación deliberada. La verificación de persistencia separa validación de ejecución y el retiro de la marca `started_at` se observa en transiciones reales; otros archivos de recovery cubren de manera específica cutoff e idempotencia concurrente.
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Se desactivó localmente `redefined-outer-name` en las funciones de test porque pytest inyecta explícitamente la fixture propia `isolated_app`.
 - Commit: `36ecf20e` (`test: audita ciclo de vida de lotes`; Refs: #1528).
+
+
+### Revisión individual: `tests/test_import_blank_batch_optional.py`
+
+- Módulo: S2P/I2F, importación de recepciones con lote opcional o lote del maestro existente (#1675).
+- Dependencias: `ImportService` y `PurchaseReceiptAdapter` reales mediante CSV; fixture `entorno_contable_aislado` crea proveedor, artículo, UOM y bodega; filas/maestro lote únicos, `tmp_path`, modelos de receipt e ImportBatchError.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_blank_batch_optional.py -q` — 3 passed en 13.00 s. Final: este archivo junto a `test_import_expired_batch_receipt.py` — 6 passed en 20.86 s.
+- REMOVE (1): la prueba del valor vacío llamaba `_resolve_batch_id` con `"   "`, `""` y `None`; el CSV integrado ya prueba el campo en blanco real y comprueba la línea persistida sin lote.
+- REPLACE (1): la llamada directa privada para resolver un número válido se sustituye por una importación completa con un Batch preexistente. El caso compara el ID persistido, y así detecta pérdida del vínculo o asociación a un lote incorrecto.
+- REFACTOR/ADD (1 función → 2 casos): la importación existente se parametriza con campo en blanco y lote válido rodeado por espacios. Ambos casos verifican validación, ejecución, documento draft y una sola línea; se comprueba que el caso vacío no produce error de lote. Se añaden assertions numéricas independientemente calculadas para ambos escenarios.
+- Cálculo independiente: 2 unidades × precio NIO10 por unidad = NIO20, sin impuesto configurado y con moneda/tasa NIO/1 de fixture; la cabecera y línea quedan en NIO20, y la recepción importada sigue en draft (`docstatus=0`), sin asumir posting al ledger o movimiento de stock.
+- Aislamiento/xdist: nombres/refs incluyen UUID corto; CSV separado en `tmp_path`; fixture de entorno restaura DB por prueba; no hay cleanup de Batch manual que pueda violar la integridad referencial. Casos relacionados de vencimiento pasan bajo `pytest -n auto`.
+- Mutation: no se ejecutó. Los resultados persistidos detectarían perder normalización del espacio, omitir el vínculo al maestro, crear un batch para campo vacío o alterar la cantidad/tarifa.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Sin cambios de código productivo.
+- Commit: `3876f495` (`test: valida lotes en recepciones importadas`; Refs: #1675).
