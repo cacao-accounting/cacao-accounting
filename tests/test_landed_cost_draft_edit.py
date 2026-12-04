@@ -17,8 +17,8 @@ from decimal import Decimal
 import pytest
 
 from cacao_accounting import create_app
-from cacao_accounting.compras import services as compras_services
 from cacao_accounting.config import configuracion
+from cacao_accounting.document_flow.service import create_document_relation
 from cacao_accounting.database import (
     CacaoConfig,
     Currency,
@@ -164,7 +164,25 @@ def landed_cost_edit_scenario():
             )
         )
         database.session.flush()
-        compras_services._link_landed_cost_to_invoice(registro, factura.id, "cacao")
+        factura_linea = database.session.execute(
+            database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=factura.id)
+        ).scalar_one()
+        landed_linea = database.session.execute(
+            database.select(ImportLandedCostItem).filter_by(import_landed_cost_id=registro.id)
+        ).scalar_one()
+        create_document_relation(
+            source_type="purchase_invoice",
+            source_id=factura.id,
+            source_item_id=factura_linea.id,
+            target_type="import_landed_cost",
+            target_id=registro.id,
+            target_item_id=landed_linea.id,
+            qty=Decimal("1"),
+            qty_in_base_uom=Decimal("1"),
+            uom="UND",
+            rate=Decimal("100"),
+            amount=Decimal("100"),
+        )
         database.session.commit()
         landed_id = registro.id
         landed_version = registro.version
@@ -183,63 +201,9 @@ def _client(application):
     return client
 
 
-def test_edicion_actualiza_el_mismo_documento_sin_duplicar(landed_cost_edit_scenario, monkeypatch):
-    """El POST de edición no crea otro documento y conserva la identidad."""
+def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scenario):
+    """La ruta revierte relaciones anteriores y enlaza las líneas actualizadas."""
     application, ids = landed_cost_edit_scenario
-    monkeypatch.setattr(compras_services, "exige_acceso_compania", lambda *_a, **_k: None)
-    form = {
-        "version": str(ids["version"]),
-        "company": "cacao",
-        "posting_date": FECHA.isoformat(),
-        "allocation_method": "by_quantity",
-        "remarks": "Editado",
-        "item_item_code_0": "ART01",
-        "item_item_name_0": "Articulo importado",
-        "item_qty_0": "1",
-        "item_uom_0": "UND",
-        "item_rate_0": "100",
-        "item_amount_0": "100",
-        "charge_concept_0": "Flete",
-        "charge_type_0": "charge",
-        "charge_amount_0": "15",
-    }
-    with application.test_request_context(f"/buying/import-landed-cost/{ids['landed']}/edit", method="POST", data=form):
-        registro = database.session.get(ImportLandedCost, ids["landed"])
-        response = compras_services._update_import_landed_cost_from_request(registro)
-
-    assert response is not None
-    with application.app_context():
-        documentos = database.session.execute(database.select(ImportLandedCost)).scalars().all()
-        assert len(documentos) == 1
-        actualizado = documentos[0]
-        assert actualizado.id == ids["landed"]
-        assert actualizado.allocation_method == "by_quantity"
-        assert actualizado.remarks == "Editado"
-
-
-def test_edicion_rechaza_documento_aprobado(landed_cost_edit_scenario, monkeypatch):
-    """Un documento aprobado no se edita."""
-    application, ids = landed_cost_edit_scenario
-    monkeypatch.setattr(compras_services, "exige_acceso_compania", lambda *_a, **_k: None)
-    with application.app_context():
-        registro = database.session.get(ImportLandedCost, ids["landed"])
-        registro.docstatus = 1
-        database.session.commit()
-
-    form = {"company": "cacao", "posting_date": FECHA.isoformat(), "allocation_method": "by_value"}
-    with application.test_request_context(f"/buying/import-landed-cost/{ids['landed']}/edit", method="POST", data=form):
-        registro = database.session.get(ImportLandedCost, ids["landed"])
-        response = compras_services._update_import_landed_cost_from_request(registro)
-
-    assert response is None
-    with application.app_context():
-        assert database.session.get(ImportLandedCost, ids["landed"]).docstatus == 1
-
-
-def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scenario, monkeypatch):
-    """Las relaciones activas de la factura apuntan a las líneas recreadas."""
-    application, ids = landed_cost_edit_scenario
-    monkeypatch.setattr(compras_services, "exige_acceso_compania", lambda *_a, **_k: None)
     with application.app_context():
         anterior = database.session.execute(
             database.select(ImportLandedCostItem).filter_by(import_landed_cost_id=ids["landed"])
@@ -273,11 +237,8 @@ def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scen
         "charge_type_0": "charge",
         "charge_amount_0": "20",
     }
-    with application.test_request_context(f"/buying/import-landed-cost/{ids['landed']}/edit", method="POST", data=form):
-        registro = database.session.get(ImportLandedCost, ids["landed"])
-        response = compras_services._update_import_landed_cost_from_request(registro)
-
-    assert response is not None
+    response = _client(application).post(f"/buying/import-landed-cost/{ids['landed']}/edit", data=form)
+    assert response.status_code == 302
     with application.app_context():
         nuevas = (
             database.session.execute(database.select(ImportLandedCostItem).filter_by(import_landed_cost_id=ids["landed"]))
@@ -286,17 +247,18 @@ def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scen
         )
         relaciones = (
             database.session.execute(
-                database.select(DocumentRelation).filter_by(
-                    target_type="import_landed_cost", target_id=ids["landed"], status="active"
-                )
+                database.select(DocumentRelation).filter_by(target_type="import_landed_cost", target_id=ids["landed"])
             )
             .scalars()
             .all()
         )
         nuevas_ids = {item.id for item in nuevas}
-        assert relaciones
-        assert {rel.target_item_id for rel in relaciones} <= nuevas_ids
-        assert all(rel.target_item_id != anterior_id for rel in relaciones)
+        relaciones_activas = [relation for relation in relaciones if relation.status == "active"]
+        relaciones_revertidas = [relation for relation in relaciones if relation.status == "reverted"]
+        assert relaciones_activas
+        assert {rel.target_item_id for rel in relaciones_activas} == nuevas_ids
+        assert all(rel.target_item_id != anterior_id for rel in relaciones_activas)
+        assert any(rel.target_item_id == anterior_id for rel in relaciones_revertidas)
         assert sum(item.qty for item in nuevas) == Decimal("2")
 
 
@@ -312,13 +274,13 @@ def test_edicion_http_actualiza_el_mismo_documento(landed_cost_edit_scenario):
         "remarks": "Editado por HTTP",
         "item_item_code_0": "ART01",
         "item_item_name_0": "Articulo importado",
-        "item_qty_0": "1",
+        "item_qty_0": "2",
         "item_uom_0": "UND",
         "item_rate_0": "100",
-        "item_amount_0": "100",
+        "item_amount_0": "200",
         "charge_concept_0": "Flete",
         "charge_type_0": "charge",
-        "charge_amount_0": "15",
+        "charge_amount_0": "20",
     }
 
     response = client.post(f"/buying/import-landed-cost/{ids['landed']}/edit", data=form)
@@ -331,6 +293,21 @@ def test_edicion_http_actualiza_el_mismo_documento(landed_cost_edit_scenario):
         assert actualizado.id == ids["landed"]
         assert actualizado.allocation_method == "by_quantity"
         assert actualizado.remarks == "Editado por HTTP"
+        linea = database.session.execute(
+            database.select(ImportLandedCostItem).filter_by(import_landed_cost_id=ids["landed"])
+        ).scalar_one()
+        cargo = database.session.execute(
+            database.select(ImportLandedCostCharge).filter_by(import_landed_cost_id=ids["landed"])
+        ).scalar_one()
+        assert (linea.qty, linea.rate, linea.amount, linea.base_amount) == (
+            Decimal("2"),
+            Decimal("100"),
+            Decimal("200"),
+            Decimal("200"),
+        )
+        assert (cargo.amount, cargo.base_amount) == (Decimal("20"), Decimal("20"))
+        assert actualizado.grand_total == Decimal("220")
+        assert actualizado.total_inventory_value == Decimal("220")
 
 
 def test_edicion_http_rechaza_documento_aprobado(landed_cost_edit_scenario):
