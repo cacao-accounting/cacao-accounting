@@ -812,7 +812,7 @@
 | `tests/test_inline_translation_tojson_1859.py` | 3 | audited |
 | `tests/test_internal_control_sql_detection.py` | 13 | audited |
 | `tests/test_inventory_batch_company_scope.py` | 2 | audited |
-| `tests/test_inventory_batch_creation_race.py` | 1 | pending |
+| `tests/test_inventory_batch_creation_race.py` | 1 | audited |
 | `tests/test_inventory_batch_posted_date_1413.py` | 2 | pending |
 | `tests/test_inventory_delivery_permissions.py` | 5 | pending |
 | `tests/test_inventory_item_category_list.py` | 1 | pending |
@@ -5490,3 +5490,15 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado; el saldo esperado exacto detecta omisión de filtro de compañía.
 - Conteo: KEEP 1, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
 - Commit: `10b9d7d5` (`test: comprueba saldos visibles por compañía`).
+
+### Revisión individual: `tests/test_inventory_batch_creation_race.py`
+
+- Módulo: Inventario/atomicidad; carrera entre dos creaciones simultáneas del mismo lote para el mismo ítem (#2173).
+- Dependencias: SQLite de archivo por test, dos workers de hilo con sesiones reales y `Barrier` tras validación para garantizar que ambos ven la clave disponible.
+- Línea base: 1 passed en 7.47 s. Final junto con control de aislamiento de lotes: 3 passed en 11.01 s (2 casos relacionados de carrera/scope más el test de control company-scope).
+- REFACTOR (1): el resultado de cada worker ahora conserva el error de dominio exacto y la consulta posterior al rollback; se comprueba que el perdedor puede seguir usando su sesión y ve el único lote ganador. El conteo final ya consulta `Batch` directamente, sin obtener el modelo desde el módulo de servicio. Engine cleanup se registra en finalizer.
+- Contrato: de dos solicitudes concurrentes, exactamente una crea; la perdedora recibe `El lote 'LOTE-RACE' ya existe...`, puede consultar DB y la persistencia termina con una sola fila.
+- Cálculos: no monetarios. Aislamiento/xdist: filename bajo `tmp_path`, sufijo UUID para item/company, sesiones removidas por hilo, barrera con timeout y engine finalizer. Sin cambios productivos.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado; omitir el manejo IntegrityError debería propagar error al executor y fallar el test.
+- Conteo: KEEP 0, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 1→1.
+- Commit: `0f270038` (`test: verifica conflicto de carrera de lote`).
