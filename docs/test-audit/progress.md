@@ -787,7 +787,7 @@
 | `tests/test_import_journal_unknown_accounts.py` | 6 | audited |
 | `tests/test_import_landed_cost_creation_event.py` | 2 | audited |
 | `tests/test_import_landed_cost_server_validation_1791.py` | 12 | audited |
-| `tests/test_import_negative_rates.py` | 6 | pending |
+| `tests/test_import_negative_rates.py` | 6 | audited |
 | `tests/test_import_non_finite_validation.py` | 14 | pending |
 | `tests/test_import_party_consistency_1535.py` | 2 | pending |
 | `tests/test_import_recovery_atomic_claim.py` | 3 | pending |
@@ -5193,3 +5193,14 @@
 - Cálculos independientes: no se afirma el prorrateo del cargo ni valuación de inventario; la línea de 100 y cargo 10 solo establecen payload válido. La verificación `UND`/`100` y `Flete`/`10` tras rechazo es preservación del borrador, no un cálculo del motor.
 - Validación: archivo 12 passed; relacionados 14 passed. Black, Ruff, Flake8, mypy, pydocstyle y Pylint (10/10) enfocados pasan; `git diff --check` pasa. No se modificó código productivo. Sin mutation testing específico.
 - Conteo: KEEP 12, REFACTOR en helper compartido; 12→12. Commit: `556d11b4`.
+
+### Revisión individual: `tests/test_import_negative_rates.py`
+
+- Módulo: importación de compras; rechazo de precios negativos, catálogo de moneda y conversión en moneda funcional (#1064).
+- Dependencias: fixture `negative_rate_scenario` crea una app y base SQLite en memoria por caso, con moneda NIO y compañía alpha. La nueva comprobación de contrato usa `PurchaseRequestAdapter` y agrega UOM/artículo dentro de la misma base aislada.
+- Línea base: 6 passed en 9.02 s con xdist. Final: 6 passed en 14.27 s; suite relacionada de tasa cero, no finitos y moneda de origen: 26 passed en 14.28 s.
+- REFACTOR (6): los precios negativos de adaptador genérico y de orden de compra verifican el mensaje de dominio exacto. Los rechazos de moneda inactiva/inexistente comparan el texto exacto correspondiente. La prueba de moneda funcional dejó de invocar `_currency_and_rate` y ahora usa `build_document` del adaptador funcional; confirma moneda transaccional/base NIO, tasa resultante 1 y línea por 1, pese a tasa declarada 99.
+- Cálculo independiente: conversión NIO→NIO es identidad; la tasa efectiva contractual es 1, de modo que precio/cantidad 1 produce importe 1. Los valores negativos `-0.01` y `-1` están por debajo del límite permitido de cero; no se verifica otra operación financiera.
+- Aislamiento/paralelo: cada prueba recibe app y SQLite en memoria propios, sin datos compartidos; UUID limita colisión de nombres fiscales. xdist pasa.
+- Calidad: archivo 6 passed; relacionados 26 passed. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 enfocados pasan; `git diff --check` pasa. Sin cambios productivos. Sin mutation testing manual; la igualdad de tasa se afirma contra el resultado público del adaptador.
+- Conteo: REFACTOR 6; 6→6. Commit: `63864abd`.
