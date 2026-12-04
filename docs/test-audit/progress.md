@@ -785,7 +785,7 @@
 | `tests/test_import_journal_line_rates_balance.py` | 5 | audited |
 | `tests/test_import_journal_multibook_publication.py` | 4 | audited |
 | `tests/test_import_journal_unknown_accounts.py` | 6 | audited |
-| `tests/test_import_landed_cost_creation_event.py` | 2 | pending |
+| `tests/test_import_landed_cost_creation_event.py` | 2 | audited |
 | `tests/test_import_landed_cost_server_validation_1791.py` | 12 | pending |
 | `tests/test_import_negative_rates.py` | 6 | pending |
 | `tests/test_import_non_finite_validation.py` | 14 | pending |
@@ -5170,3 +5170,15 @@
 - Cálculos independientes: la tasa 1 frente a 36.5 y las monedas NIO/USD son entradas divergentes para comprobar consistencia; no son importes calculados ni se afirma una conversión cambiaria.
 - Validación: archivo 2 passed; Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. No se modificó código productivo. Sin mutation testing particular; la lógica de consistencia compartida tuvo mutación detectada en el archivo relacionado.
 - Conteo: KEEP 2; 2→2. Commit: `c5f875da`.
+
+### Revisión individual: `tests/test_import_landed_cost_creation_event.py`
+
+- Módulo: compras / Landed Cost; persistencia atómica del documento y su evidencia de auditoría (#1751).
+- Dependencias: `entorno_contable_aislado`, cliente Flask local, factura de compra aprobada, período fiscal de octubre 2026 y usuario admin seed. No hay fixtures globales mutables.
+- Línea base: 2 passed en 8.84 s. Final: 2 passed en 8.46 s mediante `pytest -n auto`.
+- REFACTOR (2): el caso exitoso pasó de la app/cliente de worker compartidos a una app SQLite exclusiva. Ahora comprueba vínculo con la factura, compañía y fecha, y verifica el único evento `created` con el ID, número, compañía y actor esperados.
+- REFACTOR (1): en el caso de fallo de `log_create`, se reemplazó `ROLLBACK` SQL envuelto en `except Exception` por `Connection.rollback()`, que limpia la transacción sin silenciar errores arbitrarios. El caso confirma desde sesión nueva que el documento y su evento no persisten.
+- Cálculos independientes: no hay importes ni asignaciones de costo en este escenario; se audita el contrato de creación/auditoría, no el prorrateo de Landed Cost.
+- Aislamiento: las dos pruebas usan bases/app independientes por prueba; la prueba posterior a excepción limpia la sesión y la transacción SQLite antes de consultar persistencia. El archivo pasa con xdist.
+- Validación: archivo 2 passed; Black, Ruff, Flake8, mypy, pydocstyle y Pylint (10/10) enfocados al archivo pasan. Controles de workflow sobre `cacao_accounting/` pasan: Flake8, Ruff, pydocstyle, mypy (262 archivos), Black (262 archivos), Complexipy (límite 20) y Bandit. `git diff --check` pasa.
+- Conteo: REFACTOR 2; 2→2. No se alteró código productivo. Sin mutation testing individual. Commit: `7020fcf6`.
