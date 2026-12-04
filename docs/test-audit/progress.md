@@ -876,7 +876,7 @@
 | `tests/test_line_import_description_destination_1670.py` | 5 | audited; REPLACE 2 introspecciones del registry por 5 contratos del endpoint público de esquema; REFACTOR 3 POST para validar resultado completo/description; 5→8 casos parametrizados; final 8 passed, con localización de esquemas 10 passed y persistencia de descripción 8 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `3b21fb0b` |
 | `tests/test_line_import_item_uom_compatibility.py` | 2 | audited; REFACTOR ambos POST para payload canónico y asserts completos; UUID UOM más amplio; 2→2; final 2 passed, junto a políticas UOM relacionadas 9 passed; mutación que omite conversión detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `456cd802` |
 | `tests/test_line_import_schema_localization.py` | 1 | audited; KEEP contrato público labels en inglés y aliases estables; REMOVE fixture `entorno_contable` no utilizada; 1→1; final 1 passed, con localización #1574 2 passed; mutación de traducción detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `8daa8dee` |
-| `tests/test_line_import_schema_localization_1574.py` | 1 | pending |
+| `tests/test_line_import_schema_localization_1574.py` | 1 | audited; KEEP labels en inglés y aliases español/inglés estables; REMOVE `entorno_contable` no usado; ADD docstring faltante; 1→1; final 1 passed, con localization de diarios 2 passed; mutación de labels de columna detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `2a8f4212` |
 | `tests/test_line_import_xlsx_archive_contract.py` | 10 | pending |
 | `tests/test_line_import_xlsx_incremental.py` | 8 | pending |
 | `tests/test_line_import_xlsx_workbook_close.py` | 2 | pending |
@@ -6277,3 +6277,14 @@
 - Validación final: archivo — 1 passed en 7.91 s; junto con el contrato de solicitud de venta de #1574 — 2 passed en 8.34 s.
 - Cálculos: no aplica. Calidad/paralelismo: xdist; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios productivos, workflows, fixtures comunes o coverage.
 - Commit de pruebas: `8daa8dee` (`test: verifica traducción del esquema de diarios`, Refs: #1666); commit documental pendiente de registrar en historial de git.
+
+### Revisión individual: `tests/test_line_import_schema_localization_1574.py`
+
+- Módulo: API pública de importación de líneas, localización de etiquetas de solicitud de venta (#1574).
+- Dependencias: usuario admin con idioma persistido temporalmente en inglés y GET `/api/line-import/schema?doctype=sales_request`. El valor anterior se restaura en `finally`; no requiere escenario contable.
+- Línea base: 1 passed en 7.29 s bajo `pytest -n auto`.
+- Clasificación: KEEP traducción del nombre de esquema y labels de `item_code`/`delivery_date`, junto a aliases de producto españoles y `item` inglés que deben permanecer estables. REMOVE `entorno_contable`, que no es leído y solo prepara datos; ADD docstring de prueba para cumplir calidad documental. Conteo 1→1.
+- Mutation check: omitir temporalmente la traducción de `columns` dejó el label fuente `Artículo` donde el contrato inglés requiere `Item`; falló la assertion. Producto restaurado sin diff.
+- Validación final: archivo — 1 passed en 6.90 s; junto con el test de localización de diario #1666 — 2 passed en 7.60 s.
+- Cálculos: no aplica. Calidad/paralelismo: xdist; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios productivos, workflow, fixture global o cobertura.
+- Commit de pruebas: `2a8f4212` (`test: valida traducción del schema de ventas`, Refs: #1574); commit documental pendiente de registrar en historial de git.
