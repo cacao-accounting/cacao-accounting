@@ -798,7 +798,7 @@
 | `tests/test_import_smart_select_invalidation.py` | 3 | audited |
 | `tests/test_import_source_line_relations.py` | 16 | audited |
 | `tests/test_import_supplier_validation.py` | 6 | audited |
-| `tests/test_import_template_locale_isolation.py` | 8 | pending |
+| `tests/test_import_template_locale_isolation.py` | 8 | audited |
 | `tests/test_import_template_serial_column.py` | 5 | pending |
 | `tests/test_import_unsupported_record_type.py` | 7 | pending |
 | `tests/test_import_validation_translations.py` | 1 | pending |
@@ -5332,3 +5332,16 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios productivos.
 - Conteo: KEEP 0, REFACTOR 6, MERGE/REMOVE/REPLACE/ADD 0; 6→6.
 - Commit: `7166ec72` (`test: precisa elegibilidad de proveedor importado`).
+
+### Revisión individual: `tests/test_import_template_locale_isolation.py`
+
+- Módulo: importaciones; idioma por petición, descarga de plantillas CSV/XLSX/ODS sin archivos temporales compartidos (#1678).
+- Dependencias: app autenticada, módulo Imports habilitado de forma temporal y restaurado en `finally`, fixture de instancia temporal; `openpyxl` para leer XLSX. ODS se inspecciona con `zipfile` de Python.
+- Línea base: 8 passed en 8.87 s. Final del archivo: 8 passed en 8.40 s; junto con `tests/test_import_template_serial_column.py`: 13 passed en 9.64 s.
+- REFACTOR (1): caso parametrizado de entregas binarias ahora verifica que `content.xml` del ODS contiene el encabezado esperado; antes solo verificaba firma ZIP y un paquete sin contenido podía pasar. La rama XLSX conserva la lectura de workbook y chequeo de A1. Se hizo explícito el valor del idioma en el closure por iteración; la fixture se aliasó para evitar colisión Pylint con el nombre inyectado. Las exclusiones de lint para accesos protegidos y propagación de errores de threads explican las seams de concurrencia.
+- KEEP (7): CSV devuelve encabezados por locale y no deja archivos en instancia; descargar con `instance_path` inexistente funciona; workbook XLSX conserva MIME/attachment/cabecera; dos hebras concurrentes reciben contenido independiente; estado de módulo ausente/deshabilitado/habilitado se restaura al fallar el contexto.
+- Contratos/cálculos: cambio de idioma afecta las columnas; archivos descargables tienen MIME, attachment y contenido; la generación concurrente no comparte payload; el módulo Imports vuelve a su presencia/estado previo. Sin cálculos financieros.
+- Paralelismo: la ruta estática se verifica con xdist; la prueba de carrera interna usa `Barrier`, timeout acotado y estado por hebra. Identidad de idioma capturada por closure; no hay disco compartido.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Los skips Desktop están condicionados por `CACAO_ACCOUNTING_DESKTOP` y documentados en la prueba; no se añadieron exclusiones.
+- Conteo: KEEP 7, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 8→8.
+- Commit: `f612eb81` (`test: verifica contenido de plantilla ODS`).
