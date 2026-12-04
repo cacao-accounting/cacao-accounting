@@ -796,7 +796,7 @@
 | `tests/test_import_required_whitespace.py` | 3 | audited |
 | `tests/test_import_serial_validation.py` | 9 | audited |
 | `tests/test_import_smart_select_invalidation.py` | 3 | audited |
-| `tests/test_import_source_line_relations.py` | 16 | pending |
+| `tests/test_import_source_line_relations.py` | 16 | audited |
 | `tests/test_import_supplier_validation.py` | 6 | pending |
 | `tests/test_import_template_locale_isolation.py` | 8 | pending |
 | `tests/test_import_template_serial_column.py` | 5 | pending |
@@ -5305,3 +5305,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado. Sin cambios al código productivo.
 - Conteo: KEEP 2, REFACTOR 1, MERGE/REMOVE/REPLACE/ADD 0; 3→3.
 - Commit: `19994c80` (`test: asegura limpieza tras invalidar selector`).
+
+### Revisión individual: `tests/test_import_source_line_relations.py`
+
+- Módulo: importaciones S2P; identificación de línea de origen, capacidad pendiente, seguridad al persistir y `DocumentRelation`.
+- Dependencias: `entorno_contable` para base de datos y tercero/artículo/proveedor; dos escenarios de orden usan base SQLite aislada. Casos crean órdenes, líneas, recepciones, relaciones y lotes.
+- Línea base: 16 passed en 11.20 s. Final: 16 passed en 12.30 s; con `tests/test_purchase_order_source_capacity_1333.py` y `tests/test_receipt_quantities_against_po.py`: 18 passed en 16.67 s.
+- REFACTOR (15): diagnósticos de validación ahora comprueban frases completas; datos negativos de tercero/artículo son válidos en sí mismos para no pasar por errores de elegibilidad o existencia; verificaciones de resultados válidos expresan ausencia de errores; regex de aborto durante persistencia delimita el mensaje completo. El caso de cantidades inválidas describe que la prevalidación por fila rechaza la entrada y el agregador la omite sin fallar. Se eliminó la dependencia de parámetros de helper que solo transportaban la fixture; la fixture queda declarada en cada caso para sembrar el contexto. Se conservó como seam la recolección interna de errores del lote porque el contrato del caso exige observar los `ImportBatchError` persistidos.
+- KEEP (1): persistencia de la recepción conserva la relación con los IDs exactos de orden y líneas, verificando cantidad comercial y cantidad base.
+- Contratos/cálculos: fila sin `linea_origen_id` rechazada; ID perteneciente a otro documento o una referencia ambigua rechazada; cantidad excesiva rechazada tanto dentro de un documento como al combinar documentos; relaciones activas a recepciones draft no consumen capacidad; solo documentos fuente aprobados, de la compañía/tercero correctos y del artículo correspondiente son aceptados; posteo falla cerrado si cambia la identidad entre preflight y persistencia; compras desde solicitud conservan vínculo opcional o explícito. Cálculo independiente: línea fuente de 5 UND; 3+3=6 UND excede por 1; consumo draft de 4 UND se excluye y deja 5 UND disponibles para la solicitud de 3 UND.
+- Hallazgo de calidad: las assertions por fragmentos no distinguían los diagnósticos pretendidos de errores extra; los escenarios ahora aíslan las condiciones de negocio para las reglas de tercero y artículo. No se modificó código productivo.
+- Paralelismo: sufijos UUID para artículos/terceros agregados; las filas financieras conservan contexto de compañía explícito. xdist pasó en archivo y en grupo relacionado.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Mutation testing manual no ejecutado.
+- Conteo: KEEP 1, REFACTOR 15, MERGE/REMOVE/REPLACE/ADD 0; 16→16.
+- Commit: `6723bb9f` (`test: endurece relaciones de línea origen`).
