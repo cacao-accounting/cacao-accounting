@@ -784,7 +784,7 @@
 | `tests/test_import_journal_line_currency_headers.py` | 5 | audited |
 | `tests/test_import_journal_line_rates_balance.py` | 5 | audited |
 | `tests/test_import_journal_multibook_publication.py` | 4 | audited |
-| `tests/test_import_journal_unknown_accounts.py` | 6 | pending |
+| `tests/test_import_journal_unknown_accounts.py` | 6 | audited |
 | `tests/test_import_landed_cost_creation_event.py` | 2 | pending |
 | `tests/test_import_landed_cost_server_validation_1791.py` | 12 | pending |
 | `tests/test_import_negative_rates.py` | 6 | pending |
@@ -5136,6 +5136,17 @@
 - Aislamiento: cada caso usa `entorno_contable_aislado`, archivos por `tmp_path` y referencias únicas; `_setup_two_books_usd` solo muta la base de cada test.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. No hubo cambios productivos ni mutation testing individual.
 - Conteo: REFACTOR 4; un caso con dos motivos independientes se dividió para hacer fallos diagnosticables; 4→5 instancias. Sin eliminación de contratos ni nuevas reglas. Commit: `7ee9c21a`.
+
+### Revisión individual: `tests/test_import_journal_unknown_accounts.py`
+
+- Módulo: contabilidad; prechequeo de existencia, vigencia y pertenencia de cuentas al diario importado (#1672).
+- Línea base: 6 passed en 10.09 s. Final: 4 passed en 9.56 s; junto con la prueba de importación end-to-end de cuenta inexistente y la matriz de estado de cuentas: 18 passed en 18.31 s.
+- REMOVE (2): el caso de cuenta inexistente y el control de cuenta existente duplicaban el archivo anterior, que realiza importación CSV real para ambas situaciones y verifica cuentas, valores y estado del borrador.
+- REFACTOR (4): validaciones de `active=False` y `enabled=False` ahora ejecutan en `entorno_contable_aislado` y comparan el error completo. El caso de cuenta extranjera también compara el mensaje exacto tanto al recibir código como ID de otra compañía.
+- Aislamiento: eliminada fixture autouse que cambiaba y luego hacía rollback de cuentas en la base compartida; las cuatro variantes ahora crean su propio entorno. La cuenta ajena usa código basado en UUID.
+- Cálculos: las filas válidas/desechadas conservan 100 débito y 100 crédito en NIO; no hay cálculo monetario ni asiento esperado que recalcular, el contrato es únicamente resolución/alcance de cuenta.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios productivos ni mutation testing específico.
+- Conteo: REFACTOR 4, REMOVE 2; 6→4. Sin altas ni consolidaciones. Commit asociado pendiente.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 

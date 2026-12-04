@@ -9,23 +9,8 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
 from cacao_accounting.database import Accounts, Entity, database
-
-ERROR_CUENTA = "La cuenta 9999 no existe en la compania cacao."
-
-
-@pytest.fixture(autouse=True)
-def cuentas_activas(app, entorno_contable):
-    """Los controles positivos usan cuentas operativas sin alterar el fixture."""
-    with app.app_context():
-        for cuenta in database.session.execute(
-            database.select(Accounts).filter(Accounts.code.in_(["1101", "4101"]))
-        ).scalars():
-            cuenta.active = cuenta.enabled = True
-        database.session.flush()
-        yield
-        database.session.rollback()
+from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
 
 
 def _filas(debito: str, credito: str) -> list[dict[str, str]]:
@@ -51,38 +36,17 @@ def _filas(debito: str, credito: str) -> list[dict[str, str]]:
     ]
 
 
-def test_cuenta_inexistente_se_rechaza_en_la_importacion(app, entorno_contable):
-    """Un comprobante balanceado con códigos desconocidos no pasa el prechequeo."""
-    del entorno_contable
-    with app.app_context():
-        errores = JournalEntryAdapter().validate_document(_filas("9999", "8888"), {"company_id": "cacao"})
-
-    assert errores == [ERROR_CUENTA]
-
-
-def test_cuentas_existentes_siguen_aceptandose(app, entorno_contable):
-    """Los códigos válidos del catálogo mantienen el flujo sin cambios."""
-    del entorno_contable
-    with app.app_context():
-        errores = JournalEntryAdapter().validate_document(_filas("1101", "4101"), {"company_id": "cacao"})
-
-    assert errores == []
-
-
 @pytest.mark.parametrize("campo", ["active", "enabled"])
-def test_cuenta_desactivada_se_rechaza(app, entorno_contable, campo):
+def test_cuenta_desactivada_se_rechaza(entorno_contable_aislado, campo):
     """Una cuenta de la compañía debe estar activa y habilitada."""
+    app = entorno_contable_aislado.app
     with app.app_context():
         cuenta = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1101")).scalar_one()
-        anterior = getattr(cuenta, campo)
-        try:
-            setattr(cuenta, campo, False)
-            database.session.flush()
-            errores = JournalEntryAdapter().validate_document(_filas("1101", "4101"), {"company_id": "cacao"})
-            assert any("activa y habilitada" in error for error in errores)
-        finally:
-            setattr(cuenta, campo, anterior)
-            database.session.rollback()
+        setattr(cuenta, campo, False)
+        database.session.flush()
+        errores = JournalEntryAdapter().validate_document(_filas("1101", "4101"), {"company_id": "cacao"})
+
+    assert errores == ["La cuenta contable debe estar activa y habilitada."]
 
 
 def _cuenta_ajena() -> Accounts:
@@ -122,5 +86,4 @@ def test_cuenta_ajena_se_rechaza_en_la_importacion(entorno_contable_aislado, for
         valor = ajena.code if forma == "codigo" else ajena.id
         errores = JournalEntryAdapter().validate_document(_filas(valor, "4101"), {"company_id": "cacao"})
 
-    assert len(errores) == 1
-    assert "no existe en la compania cacao" in errores[0]
+    assert errores == [f"La cuenta {valor} no existe en la compania cacao."]
