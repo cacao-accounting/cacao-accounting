@@ -651,7 +651,7 @@
 | `tests/test_deploy_postgres_driver.py` | Despliegue/DB Tier 1: URI psycopg, credenciales y healthcheck Compose (#1851) | 3 | 0 | 2 | 0 | 1 | 0 | 0 | 2 | audited | Baseline 3 passed/8.17 s; final 2 passed/11.69 s; grupo driver + URL + buildpack 13 passed/13.29 s. REFACTOR salida de configuración en subprocess y YAML parseado; KEEP dialecto psycopg, password seguro, credencial requerida y healthcheck con variables/resolución service_healthy. REMOVE lectura textual de requirements, cubierta por contrato buildpack y conexión del job PostgreSQL. Mutaciones de driver y healthcheck fueron detectadas. Checks OK; commit `dbcf4839`. |
 | `tests/test_desktop_smoke_company_scope_routes.py` | 2 | audited |
 | `tests/test_detail_email_modal_once.py` | 1 | audited |
-| `tests/test_dev_info_admin_role.py` | 6 | pending |
+| `tests/test_dev_info_admin_role.py` | 6 | audited |
 | `tests/test_dev_page_active_role_required.py` | 3 | pending |
 | `tests/test_dimension_type_inactive_creation.py` | 2 | pending |
 | `tests/test_dimension_value_resolution_1340.py` | 6 | pending |
@@ -3617,3 +3617,13 @@
 - KEEP la prueba integrada: confirma que el detalle renderiza una sola instancia del modal y su etiqueta accesible y que el menú declara su fuente de acciones en el encabezado. Esos IDs son targets consumidos por Bootstrap y el selector conecta los controles clonables del encabezado con el menú. No se afirma que el test client ejecute JavaScript de navegador; la ejecución runtime del macro script no queda cubierta por este test.
 - Cálculos: no aplica. Sin defecto conocido. No se realizó mutation testing; este contrato de markup no afecta cálculos ni asientos.
 - Determinismo/validación: factura identificada por UUID y sesión DB aislada por fixtures. Pytest-xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambios de código, no hay commit de pruebas; evidencia registrada en este commit de progreso.
+
+### Revisión individual: `tests/test_dev_info_admin_role.py`
+
+- Módulo: Seguridad/RBAC de diagnóstico; acceso a `/info` y aliases de la página de desarrollo.
+- Dependencias/componentes: aplicación Flask cloud con SQLite aislada, usuario autenticado de clasificación `system`, sesión Flask-Login y vista de diagnóstico.
+- Resultado previo: 6 passed en 11.98 s. Resultado posterior: 1 prueba conservada + `tests/test_dev_page_active_role_required.py` relacionado, 4 passed en 11.96 s bajo pytest-xdist.
+- KEEP el caso de usuario sin rol ni clasificación administrativa. REMOVE cinco casos solapados: alta/revocación del rol ya se valida desde el test relacionado, incluidos los tres aliases; acceso por clasificación `admin` también está cubierto allí. Simplificada la fixture para sembrar solo el usuario necesario, quitando role, link revocado, usuario admin y moneda no usados.
+- Contrato: autenticación no concede por sí sola acceso a información técnica del sistema; usuario system sin rol admin recibe 403. Mutation testing temporal eliminando la denegación produjo 200 y la prueba falló; código productivo restaurado, sin diff.
+- Cálculos: no aplica. Determinismo: app/db aisladas y user ID UUID. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin modificaciones productivas.
+- Commit: `4cb1affa` (`test: elimina casos redundantes de /info`, `Refs: 1641`).
