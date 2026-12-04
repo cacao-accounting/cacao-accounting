@@ -3607,4 +3607,4 @@
 - KEEP el smoke que valida la disponibilidad (HTTP 200) de los cuatro listados Desktop afectados por las guardas de módulo/compañía. Aquí el status es el contrato de acceso/ruta, no una afirmación de que los datos del listado sean correctos. REFACTOR el selector para exigir exactamente el único usuario sembrado: detecta tanto ausencia del usuario local como filtrado indebido o filtración de otro usuario.
 - Cálculos: no aplica. Mutación: no realizada en este archivo; la protección específica es que Desktop resuelve catálogo sin grants Cloud, mientras el contrato de aislamiento Cloud se valida en `test_search_select_user_company_scope.py`.
 - Determinismo/validación: DB SQLite en memoria y sufijos UUID por escenario, teardown de sesión/engine; las ejecuciones relacionadas usaron pytest-xdist con cuatro workers. Black, Ruff, Flake8, mypy y pydocstyle pasan. Sin cambios productivos.
-- Commit de test: `925242c1` (`test: limita directorio local en Desktop`).
+- Commit de test: `41dad64a` (`test: limita directorio local en Desktop`).
