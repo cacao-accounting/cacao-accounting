@@ -880,7 +880,7 @@
 | `tests/test_line_import_xlsx_archive_contract.py` | 10 | audited; KEEP 6 contratos HTTP de OOXML válido/dañado, hojas ambiguas y cleanup; REMOVE 4 llamadas privadas duplicadas por esos endpoints; REFACTOR éxito exige filas canónicas exactas y errores de fallo/copia; 10→6; final 6 passed, relacionados incremental/cierre 10 passed; mutación de hoja detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `b20c8bba` |
 | `tests/test_line_import_xlsx_incremental.py` | 8 | audited; KEEP 4 límites de consumo/fila y endpoint disperso; REFACTOR 4 casos de dimensión declarada, columnas excesivas, columna sin encabezado y huecos moderados a endpoint público con XLSX real; 8→8; final 8 passed, relacionados 16 passed; dos mutaciones de límite detectadas; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `33ae258e` |
 | `tests/test_line_import_xlsx_workbook_close.py` | 2 | audited; REFACTOR 2 escenarios a endpoint público con filas/errores observables y registro del cierre real del workbook; 2→2; final 2 passed, lote XLSX relacionado 16 passed; mutación al omitir close detectada en ambos caminos; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `f6ac8f76` |
-| `tests/test_list_empty_states.py` | 13 | pending |
+| `tests/test_list_empty_states.py` | 13 | audited; KEEP 11 (10 mensajes por listado y tipo de documento de nota/devolución); REFACTOR 2 paginaciones con documentos reales, distribución 10+1, aislamiento por tipo y href de página 2; 13→13; final 13 passed; mutación de endpoint detectada tras endurecer parseo de enlaces; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `2a057ca1` |
 | `tests/test_lockout_timezone_comparison.py` | 5 | pending |
 | `tests/test_login_flash_categories.py` | 1 | pending |
 | `tests/test_login_invalid_hash.py` | 3 | pending |
@@ -6323,3 +6323,14 @@
 - Mutation check: omitir temporalmente `workbook.close()` en la rutina productiva hizo fallar ambos casos porque el wrapper confirmó que el recurso permanecía sin cerrar. Código productivo restaurado y sin diff.
 - Validación final: archivo — 2 passed en 7.58 s; lote incremental/OOXML/cierre — 16 passed en 11.90 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10.
 - Cálculos: no aplica. Sin cambios productivos, workflow, fixtures compartidas, coverage o dependencias. Commit de pruebas: `f6ac8f76` (`test: verifica cierre del lector XLSX`, Refs: #1603); commit documental pendiente.
+
+### Revisión individual: `tests/test_list_empty_states.py`
+
+- Módulo: interfaz de listados O2C, inventario y bancos: estados sin resultados, tipos documentales y navegación paginada (#2046/#2047/#2048/#2049).
+- Dependencias: endpoints Flask autenticados, base SQLite de pruebas por worker, UUID por escenario y limpieza `finally` de filas sembradas; sin archivos o puertos compartidos.
+- Línea base: 13 passed en 11.03 s bajo `pytest -n auto` antes de cambios.
+- Clasificación: KEEP los diez casos parametrizados de mensajes para clientes, lotes, bodegas y listados de ventas (mensaje funcional localizado y ausencia de “Página 1 de 0”); KEEP el contrato de `document_type` distinto para nota de débito y devolución en el template compartido; REFACTOR ambas paginaciones para sembrar once notas/devoluciones propias, consultar por término único y verificar que los once documentos aparecen una sola vez en dos páginas (10+1), sin mezcla entre tipos. Se verifica además que el enlace HTML `href` de página 2 usa el endpoint correspondiente. Conteo 13→13.
+- Hallazgo de falsos positivos: las dos pruebas de paginación existentes solo buscaban el fragmento `page=2` y rutas en todo el HTML; una mutación del destino sobrevivió. La assertion ahora examina enlaces `<a href>` individuales y comprueba los documentos sembrados en ambas páginas. Con el endpoint de nota de débito mutado temporalmente para usar el endpoint de crédito, falló el check del enlace.
+- Cálculos: no aplica. Los `PaymentEntry` de fixtures llevan importe 1 únicamente para persistir una fila con datos mínimos; no se valida ni deriva saldo o contabilización. En la devolución el importe 1 y tasa 1 son datos mínimos no comparados como resultado financiero.
+- Validación final: `.venv/bin/python -m pytest -n auto tests/test_list_empty_states.py -q` — 13 passed en 14.51 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Se quitó la fixture `entorno_contable` no utilizada; app/fixture de usuario bastaron y los escenarios continuaron pasando.
+- Sin modificaciones productivas, workflow, fixtures globales, coverage o dependencias. Commit de pruebas: `2a057ca1` (`test: fortalece contratos de listados vacíos`, Refs: #2046 #2047 #2048 #2049); commit documental pendiente.
