@@ -6,11 +6,12 @@
 from __future__ import annotations
 
 import os
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from threading import Event
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -31,7 +32,7 @@ def _database_uri(tmp_path) -> str:
     return uri
 
 
-def test_import_waits_for_parent_demotion_and_rejects_child(tmp_path):
+def test_import_waits_for_parent_demotion_and_rejects_child(tmp_path):  # pylint: disable=too-many-locals,too-many-statements
     """A second transaction must observe a committed demotion before import."""
     app = create_app(
         {
@@ -45,20 +46,20 @@ def test_import_waits_for_parent_demotion_and_rejects_child(tmp_path):
     )
     sufijo = uuid4().hex[:6].upper()
     company = f"AC-{sufijo}"
+    currency_code = sufijo[:3]
     parent_code = f"PARENT-{sufijo}"
     child_code = f"CHILD-{sufijo}"
     with app.app_context():
         database.create_all()
-        if database.session.execute(database.select(Currency).filter_by(code="NIO")).scalar_one_or_none() is None:
-            database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True))
-            database.session.flush()
+        database.session.add(Currency(code=currency_code, name="Test", decimals=2, active=True))
+        database.session.flush()
         database.session.add(
             Entity(
                 code=company,
                 name="Cacao",
                 company_name=f"Cacao {company} SA",
                 tax_id=f"J-{company}",
-                currency="NIO",
+                currency=currency_code,
                 enabled=True,
             )
         )
@@ -68,7 +69,7 @@ def test_import_waits_for_parent_demotion_and_rejects_child(tmp_path):
 
     demoted = Event()
     release = Event()
-    started = Event()
+    lock_attempted = Event()
 
     def demote_parent():
         with app.app_context():
@@ -89,7 +90,6 @@ def test_import_waits_for_parent_demotion_and_rejects_child(tmp_path):
         with app.app_context():
             try:
                 child = Accounts(entity=company, code=child_code, name="Hija", parent=parent_code, group=False)
-                started.set()
                 ChartOfAccountsAdapter().persist_document(child)
                 database.session.commit()
                 return "created"
@@ -99,16 +99,27 @@ def test_import_waits_for_parent_demotion_and_rejects_child(tmp_path):
             finally:
                 database.session.remove()
 
+    with app.app_context():
+        engine = database.engine
+
+    def observe_lock_attempt(_connection, _cursor, statement, _parameters, _context, _executemany):
+        normalized = statement.strip().lower()
+        if normalized == "begin immediate" or (normalized.startswith("insert") and "default_scope_lock" in normalized):
+            lock_attempted.set()
+
+    listener_installed = False
     try:
         with ThreadPoolExecutor(max_workers=2) as workers:
             first = workers.submit(demote_parent)
             assert demoted.wait(timeout=10)
+            event.listen(engine, "before_cursor_execute", observe_lock_attempt)
+            listener_installed = True
             second = workers.submit(import_child)
-            assert started.wait(timeout=10)
+            assert lock_attempted.wait(timeout=10), "the import did not attempt to acquire the hierarchy lock"
             try:
                 second.result(timeout=0.5)
                 finished_early = True
-            except TimeoutError:
+            except FutureTimeoutError:
                 finished_early = False
             release.set()
             first.result(timeout=10)
@@ -129,6 +140,13 @@ def test_import_waits_for_parent_demotion_and_rejects_child(tmp_path):
             )
     finally:
         release.set()
+        if listener_installed:
+            event.remove(engine, "before_cursor_execute", observe_lock_attempt)
         with app.app_context():
+            database.session.rollback()
+            database.session.execute(database.delete(Accounts).filter_by(entity=company))
+            database.session.execute(database.delete(Entity).filter_by(code=company))
+            database.session.execute(database.delete(Currency).filter_by(code=currency_code))
+            database.session.commit()
             database.session.remove()
             database.engine.dispose()
