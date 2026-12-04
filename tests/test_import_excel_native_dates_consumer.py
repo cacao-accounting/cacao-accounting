@@ -43,13 +43,15 @@ class _LibroXlsFalso:
     """Libro XLS mínimo que expone una fecha nativa con el datemode indicado."""
 
     def __init__(self, datemode: int):
+        """Create a workbook using the supplied Excel date system."""
         self.datemode = datemode
 
     def sheet_by_index(self, _index: int):
+        """Return the simulated first worksheet."""
         return _HojaXlsFalsa(self.datemode)
 
     def release_resources(self) -> None:
-        pass
+        """Match xlrd workbook cleanup without owning external resources."""
 
 
 class _HojaXlsFalsa:
@@ -59,15 +61,18 @@ class _HojaXlsFalsa:
     ncols = 2
 
     def __init__(self, datemode: int):
+        """Prepare a header and one row containing a native date serial."""
         self._filas = [
             ("fecha", "monto"),
             (xldate_from_date_tuple((2026, 5, 15), datemode), 100),
         ]
 
     def cell_value(self, row: int, col: int):
+        """Return the value stored at the requested cell coordinates."""
         return self._filas[row][col]
 
     def cell_type(self, row: int, col: int) -> int:
+        """Return the xlrd type matching the simulated cell value."""
         if row == 0:
             return xlrd.XL_CELL_TEXT
         return xlrd.XL_CELL_DATE if col == 0 else xlrd.XL_CELL_NUMBER
@@ -122,7 +127,7 @@ def test_importacion_xlsx_con_fecha_nativa_valida_y_ejecuta(entorno_contable_ais
         lote = database.session.get(ImportBatch, lote_id)
         assert lote.import_status == 3
         errores = database.session.execute(select(ImportBatchError).filter_by(batch_id=lote_id)).scalars().all()
-        assert not any("fecha" in (error.message or "").lower() for error in errores)
+        assert not errores
 
         assert servicio.execute(lote_id) is True
         database.session.expire_all()

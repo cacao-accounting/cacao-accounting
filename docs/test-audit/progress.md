@@ -772,7 +772,7 @@
 | `tests/test_import_duplicate_headers_1479.py` | 2 | audited |
 | `tests/test_import_empty_cells_normalized.py` | 2 | audited |
 | `tests/test_import_empty_file_rejected.py` | 3 | audited |
-| `tests/test_import_excel_native_dates_consumer.py` | 2 | pending |
+| `tests/test_import_excel_native_dates_consumer.py` | 2 | audited |
 | `tests/test_import_expired_batch_receipt.py` | 4 | pending |
 | `tests/test_import_finalize_respects_recovery.py` | 11 | pending |
 | `tests/test_import_form_csrf.py` | 8 | pending |
@@ -5018,3 +5018,15 @@
 - Aislamiento: cada caso usa SQLite en memoria, archivos únicos bajo `tmp_path` y entidad con sufijo UUID; `monkeypatch` restaura `CSVReader.read`. La secuencia de dos lecturas se fuerza de forma determinística, sin sleeps ni estado compartido entre workers.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. No hubo cambio productivo.
 - Conteo: KEEP 1, REFACTOR 2; 3→3, sin eliminaciones/consolidaciones/adiciones. Commit de progreso asociado abajo.
+
+### Revisión individual: `tests/test_import_excel_native_dates_consumer.py`
+
+- Módulo: lectores XLS/XLSX e importación R2R de comprobante contable con fechas nativas (#1201, #1291).
+- Línea base: 2 passed en 11.27 s. Final: `.venv/bin/python -m pytest -n auto tests/test_import_excel_native_dates_consumer.py -q` — 2 passed en 11.79 s.
+- KEEP (1): la fecha nativa XLSX se valida y se ejecuta por `ImportService`; el lote llega a estado 3 antes de ejecución y 5 después, y el comprobante persistido contiene `date(2026, 5, 15)`.
+- REFACTOR (1): la verificación de validación ahora exige `errores == []`, en vez de aceptar errores arbitrarios mientras no mencionen “fecha”. Se añadieron docstrings a los métodos del workbook/worksheet simulado que modelan la interfaz usada por xlrd.
+- Contrato/cálculo: un mismo día en XLSX y XLS con ambos datemode de Excel se normaliza al 2026-05-15 y llega intacto al consumidor. Recalculo independiente por diferencia de fechas: 2026-05-15 menos la época Excel 1899-12-30 = serial 46.157; menos la época 1904-01-01 = serial 44.695. Diferencia 1.462 días; ambos seriales representan el mismo día. El archivo XLS usa interfaces simuladas para aislar la lógica del lector y no probar xlrd; XLSX usa un workbook real.
+- Contabilidad: el asiento importado de preparación tiene débitos 100 NIO y créditos 100 NIO, igualdad comprobada conceptualmente; el caso protege la fecha, no el cálculo monetario ni la clasificación de cuentas.
+- Aislamiento/mocks: los XLSX/XLS se escriben bajo `tmp_path`; lote y referencia aislados por fixture/UUID. Se simulan las estructuras externas de xlrd y se usa `monkeypatch`, que restaura los atributos al finalizar. La prueba de consumidor utiliza la fixture de entorno contable existente.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambio productivo.
+- Conteo: KEEP 1, REFACTOR 1; 2→2, sin adiciones/eliminaciones/consolidaciones. Commit de progreso asociado abajo.
