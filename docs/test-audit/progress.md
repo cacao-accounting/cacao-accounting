@@ -792,7 +792,7 @@
 | `tests/test_import_party_consistency_1535.py` | 2 | audited |
 | `tests/test_import_recovery_atomic_claim.py` | 3 | audited |
 | `tests/test_import_recovery_missing_started_at.py` | 2 | audited |
-| `tests/test_import_recovery_utc_cutoff.py` | 1 | pending |
+| `tests/test_import_recovery_utc_cutoff.py` | 1 | audited |
 | `tests/test_import_required_whitespace.py` | 3 | pending |
 | `tests/test_import_serial_validation.py` | 9 | pending |
 | `tests/test_import_smart_select_invalidation.py` | 3 | pending |
@@ -5254,3 +5254,15 @@
 - Paralelismo: bases aisladas, ninguna dependencia con orden ni datos compartidos; grupo xdist pasa.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; `git diff --check` pasa. Sin modificaciones productivas ni mutation testing manual; el test detecta cualquier llamada a `persist_document` y estado no terminal.
 - Conteo: KEEP 2, REFACTOR 2; 2→2. Commit: `7cc04ed7`.
+
+### Revisión individual: `tests/test_import_recovery_utc_cutoff.py`
+
+- Módulo: importaciones; recuperación de lote según antigüedad calculada en UTC (#1671).
+- Dependencias: fixture `entorno_contable_aislado`; reloj sustituido por subclase determinística que representa 2026-11-01 21:00 UTC y 15:00 local.
+- Línea base: 1 passed en 7.67 s. Final: 1 passed en 9.63 s; junto con los otros dos archivos de recuperación relacionados: 6 passed en 12.00 s.
+- KEEP (1): con el reloj fijado, 16:00 UTC es anterior al corte de cuatro horas 17:00 y debe recuperarse; 19:00 UTC es reciente y debe permanecer en estado 4.
+- REFACTOR: la prueba ahora usa base/app SQLite aislada y deja de crear moneda/compañía estática en la app compartida. Se comprueba además que el lote vencido termina en estado 7 con `started_at=None`.
+- Cálculo independiente: 21:00 UTC − 4 h = 17:00 UTC; 16:00 < 17:00 (vence) y 19:00 > 17:00 (sigue activo). Un corte erróneo basado en 15:00 local sería 11:00 y dejaría sin recuperar incluso el lote vencido de 16:00, haciendo fallar el conteo esperado de uno.
+- Aislamiento/paralelo: reloj fijo y DB por prueba; no depende del huso horario de ejecución ni de datos de otros tests. Grupo relacionado xdist pasa.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios productivos ni mutation testing manual; el lote de 19:00 es el control que detecta corte mal calculado.
+- Conteo: KEEP 1, REFACTOR de fixture/assertions; 1→1. Commit: `5ef70aa2`.
