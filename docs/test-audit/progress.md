@@ -869,7 +869,7 @@
 | `tests/test_landed_cost_weight_volume.py` | 13 | audited; REFACTOR casos de proporciones para distinguir peso/volumen; MERGE persistencia dimensional en prueba del contexto; REMOVE bandera de template; 13→11; final 11 passed, relacionados 31 passed; mutación peso↔volumen detectada; linters completos OK; commit `f5956582` |
 | `tests/test_last_admin_concurrency.py` | 3 | audited; REFACTOR carrera a dos POST autenticados y resultado exacto; REMOVE 2 checks de SQL compilado con motor ficticio; 3→1; final 1 passed, junto a invariant 10 passed; mutación del guard detectada; linters completos OK; commit `670cf8c3` |
 | `tests/test_last_admin_invariant.py` | 9 | audited; REFACTOR 4 pruebas de transición/concurrencia y deadlock a rutas HTTP; REMOVE 2 pruebas directas redundantes con endpoints; 9→7; final 7 passed, junto al archivo de concurrencia 8 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `5878c288` |
-| `tests/test_late_receipt_reclassification.py` | 9 | pending |
+| `tests/test_late_receipt_reclassification.py` | 9 | audited; KEEP los escenarios de atribución por artículo, asignación candidata, fallback, cancelación y tope; REFACTOR entradas unitarias con recepción actual separada; MERGE 1 escenario temporal sintético en el ciclo de posting real; expectativa GL independiente explícita; 9→8; final 8 passed, con los dos archivos de asignación 14 passed; mutación temporal detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `152218a2` |
 | `tests/test_ledger_cancellation_monotonic.py` | 31 | pending |
 | `tests/test_ledger_mapping_rule_concurrency.py` | 4 | pending |
 | `tests/test_line_import_company_scalar.py` | 4 | pending |
@@ -6187,6 +6187,17 @@
 - Mutation check: al omitir temporalmente la validación de último admin en edición, la carrera permitió `ok, ok` en vez de `ok, rejected`; la aserción falló. `admin/services.py` fue restaurado y `git diff --exit-code` verificó que el producto no cambió.
 - Determinismo/calidad: barrera tras autenticar y fijar lectura inicial; identificadores compatibles con el límite público de usuario (15 caracteres). xdist pasó. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 (Pylint con exclusión de la advertencia estándar de nombres de fixtures pytest). Sin cálculos monetarios.
 - Commit: `5878c288` (`test: valida invariantes admin por rutas reales`, Refs: #1767).
+
+### Revisión individual: `tests/test_late_receipt_reclassification.py`
+
+- Módulo: S2P/R2R, reclasificación de factura 2-way por artículo, asignaciones y fecha de contabilización (#2127/#2277).
+- Dependencias: fixtures contables SQLite aisladas o por worker, modelos de factura/recepción/asignación, builder y posteo reales; casos críticos end-to-end recorren approval y GL en todos los libros activos.
+- Línea base: 9 passed en 14.05 s. Final: 8 passed en 14.75 s; con `test_purchase_invoice_receipt_allocation.py` y `test_purchase_invoice_receipt_line_link_1426.py`, 14 passed en 16.40 s.
+- Clasificación: KEEP atribución distinta por artículo, suma de asignaciones activas, exclusión de canceladas/otras facturas, tope no negativo, fallback legacy y ausencia de fallback ante evidencia activa no candidata. REFACTOR escenarios helper para usar un documento actual separado de la lista histórica, y fixtures contables declaradas vía `usefixtures`. MERGE un ciclo temporal sintético con el ciclo real que publica I1/R1/I2/R2 y una asignación tardía; el segundo ejercita el mismo corte temporal con GL persistido. Conteo 9→8.
+- Cálculos independientes: residual por artículo 100−50=50 y 200−100=100; asignaciones candidatas A20+30=50, B100 activa y B40 cancelada no suma; factura ajena20/80 deja residual80 usando solo20 candidata; asignación300 se limita al pendiente100 y deja cero. En el ciclo real, factura NIO100 menos créditos previos NIO50 deja NIO50, dos créditos50 concilian con débito100 en cada ledger. En el temporal, I1+I2 suman NIO200; R1 solo reclasifica NIO100 de I1 ya contabilizada antes de R1, por lo que R2 conserva NIO100. Débitos y créditos por libro suman NIO200. El fallback sin evidencia activa aplica 100−60=40; una asignación activa no candidata conserva100 sin fallback.
+- Mutation check: incluir la asignación de I2 (fecha posterior a R1) en la reclasificación histórica hizo que el cálculo devolviera cero en lugar de NIO100; la expectativa explícita falló aunque el GL ya posteado seguía registrando NIO100. `document_builders.py` se restauró y no tiene diff.
+- Determinismo/calidad: UUID por escenario; fixtures aisladas; xdist pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint 10/10 al excluir complejidad de los helpers de seed y la advertencia estándar de fixtures pytest; no quedan advertencias de argumentos o iteración.
+- Sin cambios productivos. Commit: `152218a2` (`test: consolida reclasificación tardía en GL real`, Refs: #2127 #2277).
 
 ### Entregas de issues durante la auditoría
 
