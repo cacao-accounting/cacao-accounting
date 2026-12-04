@@ -782,7 +782,7 @@
 | `tests/test_import_journal_error_i18n.py` | 6 | audited |
 | `tests/test_import_journal_invalid_accounts.py` | 3 | audited |
 | `tests/test_import_journal_line_currency_headers.py` | 5 | audited |
-| `tests/test_import_journal_line_rates_balance.py` | 5 | pending |
+| `tests/test_import_journal_line_rates_balance.py` | 5 | audited |
 | `tests/test_import_journal_multibook_publication.py` | 4 | pending |
 | `tests/test_import_journal_unknown_accounts.py` | 6 | pending |
 | `tests/test_import_landed_cost_creation_event.py` | 2 | pending |
@@ -5113,6 +5113,17 @@
 - La tasa textual no numérica se comprueba por rechazo de negocio; no se protege el texto interno del error de conversión. No hay cambios al código productivo.
 - Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan.
 - Conteo: REFACTOR 4, REMOVE 1; 5→4. Sin altas ni consolidaciones. Commit: `aa5855f7`.
+
+### Revisión individual: `tests/test_import_journal_line_rates_balance.py`
+
+- Módulo: contabilidad; validación de asientos multimoneda, fallback de tasa y manejo fail-closed (#1673).
+- Línea base: 5 passed en 9.28 s. Final: 3 passed en 8.74 s; en conjunto con `test_import_journal_line_currency_headers.py`, 7 passed en 11.58 s.
+- REMOVE (2): los dos casos directos de aceptación/rechazo con tasas explícitas repetían el mismo contrato y datos (100 USD × 36 frente a 3.600 NIO) que el flujo CSV real, incluyendo el rechazo por 3.500 NIO, ya verificado en el archivo anterior.
+- REFACTOR (3): los casos restantes usan `entorno_contable_aislado` y ya no mutan cuentas compartidas. El fallo simulado del validador exige el mensaje fail-closed completo; la línea con tasa ausente usa ahora EUR, para el que no existe tasa en el fixture, y comprueba el error explícito de tasa faltante.
+- Cálculo independiente: el fallback de cabecera 36 convierte 100 USD a 3.600 NIO, que se compensa con crédito de 3.600 NIO. Para EUR sin tasa, el cálculo no puede determinar un equivalente; el caso usa nominales iguales (100/100), de modo que sustituir silenciosamente tasa ausente por 1 aceptaría incorrectamente el comprobante.
+- Mutation: sustituir temporalmente el error de tasa ausente por tasa 1 permitió que el asiento EUR 100 / NIO 100 se validara; la prueba falló esperando el error concreto. Restauré `posting_service.py`; `git diff --exit-code` confirmó que no queda modificación productiva.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. Sin cambios al producto.
+- Conteo: KEEP 0, REFACTOR 3, REMOVE 2; 5→3. Sin altas ni consolidaciones. Commit asociado pendiente.
 
 ### Revisión individual: `tests/test_import_item_eligibility.py`
 
