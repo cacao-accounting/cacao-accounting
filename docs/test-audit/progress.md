@@ -873,7 +873,7 @@
 | `tests/test_ledger_cancellation_monotonic.py` | 31 | audited; KEEP las transiciones bloqueadas en GL/ARAP/Stock; REFACTOR matriz a los cuatro modelos `is_cancelled` y errores de dominio precisos; REMOVE introspección de listeners; ADD 8 casos de reactivación ORM False/0 y 24 rechazos de borrado ORM/Core/SQL textual; 31→72; archivo 72 passed, junto al matrix de valoración por libro 80 passed; mutación de borrado ORM detectada; checks completos OK; commit `dc1927cf` |
 | `tests/test_ledger_mapping_rule_concurrency.py` | 4 | audited; KEEP 4 contratos de carrera y alcance; REFACTOR datos de semilla únicos y limpieza ante fallos; 4→4; SQLite 2 passed/2 skipped, PostgreSQL real 3 passed/1 skipped; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `4005557c` |
 | `tests/test_line_import_company_scalar.py` | 4 | audited; KEEP 4 tipos inválidos; REFACTOR assertion a contrato JSON/campo error y REMOVE fixture `app` redundante con `authenticated_client`; 4→4; final 4 passed, con QA de mensajes 12 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `99a76574` |
-| `tests/test_line_import_description_destination_1670.py` | 5 | pending |
+| `tests/test_line_import_description_destination_1670.py` | 5 | audited; REPLACE 2 introspecciones del registry por 5 contratos del endpoint público de esquema; REFACTOR 3 POST para validar resultado completo/description; 5→8 casos parametrizados; final 8 passed, con localización de esquemas 10 passed y persistencia de descripción 8 passed; mutación del guard detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `3b21fb0b` |
 | `tests/test_line_import_item_uom_compatibility.py` | 2 | pending |
 | `tests/test_line_import_schema_localization.py` | 1 | pending |
 | `tests/test_line_import_schema_localization_1574.py` | 1 | pending |
@@ -6242,3 +6242,15 @@
 - Validación final: archivo — 4 passed en 9.30 s; con `test_qa3_missing_msgids.py` — 12 passed en 9.63 s. Sin cálculos contables.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; xdist conservado. No se modificó producto, workflow ni cobertura.
 - Commit: tests `99a76574` (`test: valida payload de empresa en importación`, Refs: #1966); commit documental pendiente de registrar en historial de git.
+
+### Revisión individual: `tests/test_line_import_description_destination_1670.py`
+
+- Módulo: importación de líneas, contrato de schema y rechazo de descripción sin destino en `stock_entry` (#1670).
+- Dependencias: API pública GET `/api/line-import/schema`, POST `/api/line-import/validate`, usuario admin y fixture contable para líneas con artículo/UOM reales. Persistencia final se cubre de forma relacionada en `test_document_line_description_import_2351.py`; esta prueba verifica schema/validación, no afirma por sí sola que el POST de validación persista documentos.
+- Línea base: 5 passed en 10.03 s bajo `pytest -n auto`.
+- Clasificación: REPLACE dos inspecciones directas de `LineImportSchemaRegistry` por cinco casos GET autenticados del contrato público: `stock_entry` omite descripción; purchase order/request y sales order/invoice la declaran. REFACTOR rechazo `stock_entry` para exigir `valid=False`, filas vacías y un único error `description`; los dos controles positivos requieren `valid=True` y una fila validada; sales order además conserva exactamente el valor. Conteo 5→8 casos parametrizados/ejecutados.
+- Falso positivo corregido: el caso `sales_order` previo usaba `qty` en el JSON de validación y omitía `rate`, requerido por su esquema. Solo comprobaba la ausencia de error de descripción, así que pasaba aunque el endpoint rechazara la línea por `quantity`. El payload ahora usa `quantity` canónico y `rate=10.00`, y debe ser aceptado íntegramente.
+- Mutation check: retirar temporalmente la guarda que rechaza `description` cuando no existe columna/destino hizo que el endpoint devolviera `valid=True`; falló la assertion de rechazo. El archivo productivo fue restaurado y no quedó modificado.
+- Validación final: archivo — 8 passed en 10.79 s; con los dos archivos de localización del schema — 10 passed en 11.20 s; con las pruebas de persistencia del mapeo de descripción (#2351) — 8 passed en 11.20 s.
+- Cálculos: no aplica. Calidad/paralelismo: xdist preservado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Sin cambios productivos, workflow, fixtures globales o coverage.
+- Commit de pruebas: `3b21fb0b` (`test: valida destino de descripción en importaciones`, Refs: #1670); commit documental pendiente de registrar en historial de git.
