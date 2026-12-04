@@ -766,7 +766,7 @@
 | `tests/test_import_chart_accounts_currency_validation.py` | 12 | audited |
 | `tests/test_import_chart_accounts_domains.py` | 4 | audited |
 | `tests/test_import_corrupt_reader_recovery.py` | 4 | audited |
-| `tests/test_import_csv_fallback_delimiters.py` | 22 | pending |
+| `tests/test_import_csv_fallback_delimiters.py` | 22 | audited |
 | `tests/test_import_date_normalization.py` | 21 | pending |
 | `tests/test_import_document_row_validation.py` | 4 | pending |
 | `tests/test_import_duplicate_headers_1479.py` | 1 | pending |
@@ -4933,3 +4933,17 @@
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
 - Clasificación/counts: KEEP 4, REFACTOR 1 ajuste de fixture; 4 pruebas antes/después, sin altas/eliminaciones/consolidaciones.
 - Commit asociado: `4926cdf0` (`test: aclara recuperación de importación corrupta`; Refs: #1031).
+
+### Revisión individual: `tests/test_import_csv_fallback_delimiters.py`
+
+- Módulo: importaciones; contrato de paridad entre fallback de MIME y CSVReader para delimitadores y reglas de comillas (#1662, #2268).
+- Dependencias: CSVReader y parser real, sample/dialect helpers, dos puntos de entrada MIME en test request context, `FileStorage`, `tmp_path`. No DB ni servicios externos; `python-magic` se reemplaza explícitamente por ausencia para recorrer el fallback autorizado.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_csv_fallback_delimiters.py -q` — 22 passed en 11.92 s. Final tras auditoría — 22 passed en 12.18 s.
+- KEEP (22): las parejas para coma/semicolon/tab y comillas verifican consistencia de contrato entre fallback de carga y lector. Casos distintos cubren TSV, una columna, tabs citadas y no citadas (incluyendo tras cierre, cita literal, `skipinitialspace`, campos consecutivos y siguiente fila), muestra tardía (>2048), UTF-8 multibyte/corte 8192 bytes, BOM, CR/LF/CRLF y contenido completo fuera de la ventana MIME. Muestras sintéticas representan entradas reales reproducibles; no hacen aserciones sobre la implementación del scanner.
+- REFACTOR (2 escenarios de carga): nombres dejaron de sugerir que ejecutaban el endpoint HTTP cuando invocan la validación MIME dentro de un request context; ahora el nombre indica fallback+lector. Se verificó adicionalmente que el stream de `FileStorage` vuelve al offset cero para aceptación y rechazo, condición necesaria para que la ruta pueda persistir/leer el archivo completo.
+- Cálculos: no hay aritmética contable. Números en CSV son contenido de fixtures, no resultados financieros.
+- Aislamiento/xdist: cada archivo se crea en `tmp_path`; FileStorage y monkeypatch viven en la prueba; no hay estado DB ni mutable entre casos. `pytest -n auto` pasó.
+- Mutation: no ejecutada. Casos independientes cubren errores de delimitador/tamaño/muestra y divergencia de fallback frente al lector; exactitud de filas prueba que el parser no confunde tabs citadas con separadores.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan. Los dos usos del helper privado de MIME tienen supresión Pylint `protected-access` en la línea de assertion; se mantienen para aislar la rama fallback bajo request context sin incorporar autenticación/DB que no es el objeto de estos tests.
+- Clasificación/counts: KEEP 22; REFACTOR 2 escenarios (sin consolidaciones ni cambios de cardinalidad); 22 pruebas antes/después.
+- Commit asociado: `9a265538` (`test: valida paridad de delimitadores CSV`; Refs: #1662).
