@@ -846,7 +846,7 @@
 | `tests/test_journal_approval_missing_matrix.py` | R2R/aprobaciones de diario | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed con xdist; KEEP ambos perfiles (admin y writer); mutación de nivel 0 detectada; checks OK; sin cambios al archivo. |
 | `tests/test_journal_boolean_advance_import.py` | R2R/importación: coerción de `is_advance` | 17 | 14 | 0 | 0 | 3 | 0 | 2 | 16 | audited | Baseline 17 passed; final 16; con flujo CSV relacionado 19 passed; alias yes mutado/detectado; linters OK; commit `037ef1a9`. |
 | `tests/test_journal_edit_currency_snapshot.py` | 7 | audited; KEEP 2, REFACTOR 5; 7→7; final 7 passed; junto con tres contratos de tasa por línea: 14 passed; mutación de tasa obsoleta detectada; black/ruff/flake8/mypy/pydocstyle/pylint OK; commit `ad2bc09a` |
-| `tests/test_journal_historical_line_rates.py` | 3 | pending |
+| `tests/test_journal_historical_line_rates.py` | 3 | audited; REFACTOR 2, REPLACE 1; 3→3; final 3 passed; junto con tasa de cabecera, moneda de líneas e importación de líneas existentes: 15 passed; mutación de fecha detectada por posteo y API; linters completos OK; commit `5e383598` |
 | `tests/test_journal_import_existing_lines_1397.py` | 3 | pending |
 | `tests/test_journal_line_currency_active.py` | 2 | pending |
 | `tests/test_journal_line_order_validation.py` | 9 | pending |
@@ -5934,3 +5934,15 @@
 - Mutation check: al quitar la comparación que identifica la tasa enviada igual a la tasa vieja, el test de cambio USD→NIO falló al observar `36.5` en vez de `None`. Código productivo restaurado byte a byte; `git diff --exit-code -- cacao_accounting` limpio.
 - Paralelismo/calidad: las pruebas individuales y relacionadas se ejecutaron con `pytest -n auto`; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Sin cambios de código productivo ni configuración.
 - Commit de prueba: `ad2bc09a` (`test: audita tasa de diarios`, `Refs: #1818`).
+
+
+### Revisión individual: `tests/test_journal_historical_line_rates.py`
+
+- Módulo: R2R/diario manual e importación de líneas; seleccionar tipo de cambio vigente a la fecha contable y bloquear conversiones ausentes.
+- Dependencias: app y `entorno_contable`, catálogo real de monedas/tasas, servicio de diario y ledger; para importación, cliente autenticado y POST real a `/api/line-import/validate`. Sin mocks. Referencia de diario generada con UUID.
+- Línea base: 3 passed en 9.68 s. Final: 3 passed en 9.46 s; lote junto con `test_journal_edit_currency_snapshot.py`, `test_journal_line_currency_active.py` y `test_journal_import_existing_lines_1397.py`: 15 passed en 17.00 s con xdist.
+- Clasificación: REFACTOR 2 (asiento posteado ahora verifica cuenta, lado, importe, moneda original, moneda de compañía y tasa; rechazo sin conversión verifica que los conjuntos persistidos de comprobantes, detalles y GL no cambien); REPLACE 1 (sustituido llamado directo a `_validate_complete_journal_import` por el contrato HTTP público). Conteo 3→3.
+- Contratos/cálculos independientes: el 15 de mayo, 100 USD × 36.50 NIO/USD = 3,650 NIO debitados a 1101; 3,650 NIO se acreditan a 4101. La tasa futura del 20 de mayo es 40, de modo que usarla produciría 4,000 NIO y rompería el balance. El error por moneda EUT sin conversión no debe persistir ningún comprobante, línea ni GL. El endpoint acepta el mismo asiento con la fecha del comprobante; la expectativa no usa la función interna llamada por la ruta.
+- Mutation check: eliminar temporalmente `ExchangeRate.date <= posting_date` hizo fallar tanto el posteo (desbalance) como la respuesta de validación de API; el rechazo se debió a tomar tasa 40 futura en lugar de 36.50. Código productivo restaurado byte a byte; `git diff --exit-code -- cacao_accounting` pasó.
+- Paralelismo/calidad: validación final individual y relacionada con `pytest -n auto`; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto ni configuración.
+- Commit de prueba: `5e383598` (`test: audita tasas históricas de línea`).
