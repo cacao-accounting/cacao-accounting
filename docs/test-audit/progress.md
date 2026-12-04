@@ -672,7 +672,7 @@
 | `tests/test_document_lang_locale.py` | UI/I18N: atributo de idioma efectivo del documento | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed; parser HTML verifica `lang` semántico sin formato literal; mutación de locale del perfil detectada; black/ruff/flake8/mypy/pydocstyle OK. |
 | `tests/test_document_line_description_import_2351.py` | O2C/S2P: persistencia de descripción de línea | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 7 | audited | Baseline 7 passed; final 7 passed; mutación que descartó descripción en Sales Order detectada; black/ruff/flake8/mypy/pydocstyle OK. Commit `bea6e86e` (`Refs: 2351`). |
 | `tests/test_document_relation_concurrency.py` | O2C: concurrencia de consumo de relación documental | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | audited | Baseline 2 passed; final 1 passed; carrera tiene señal de inicio y espera bloqueada explícitas; eliminada prueba de llamadas a helper privado; mutación de ambos locks detectada; black/ruff/flake8/mypy/pydocstyle OK. |
-| `tests/test_document_relation_party_scope_1496.py` | 3 | pending |
+| `tests/test_document_relation_party_scope_1496.py` | S2P/document flow: aislamiento de proveedor en relaciones y respuestas RFQ (#1496) | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed/8.85 s; final 3 passed/10.26 s; lote de relaciones, concurrency, scope O2C y devoluciones S2P 22 passed/16.07 s. Reemplaza invocación de helper privado por alta real de Supplier Quotation desde RFQ: proveedor diferente no persiste, proveedor correcto crea y se consulta. Mutación de la validación permitió el POST y fue detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; Pylint no instalado; test commit `6be7963d`. |
 | `tests/test_document_status_multiple_approvals.py` | 2 | pending |
 | `tests/test_document_status_pending_cancellation.py` | 2 | pending |
 | `tests/test_document_subtype_creation_and_lists.py` | 4 | pending |
@@ -3833,6 +3833,17 @@
 - Mutation checks: omitir únicamente el lock por línea no alteró el resultado porque el lock documental aún serializó el caso; eso confirmó que el test no debe presentar protección de una granularidad interna específica. Al omitir ambos locks, la carrera terminó antes de liberar la primera y falló la assertion de espera. Código productivo restaurado y diff limpio.
 - Validación posterior: 1 passed en 9.85 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. Eventos y `ThreadPoolExecutor` explícitos; sin sleeps, base temporal única, compatible con xdist.
 - Sin defecto de producto. Commit `39eac5ac` (`test: endurece carrera de relaciones`).
+
+### Revisión individual: `tests/test_document_relation_party_scope_1496.py`
+
+- Módulo: S2P/document flow; las relaciones entre orden y recepción y la respuesta de proveedor a una RFQ deben conservar el mismo tercero (#1496).
+- Dependencias: `entorno_contable_aislado` (SQLite por test), entidades Party/CompanyParty y documentos persistidos; el caso RFQ ejecuta el handler de creación bajo un request context Flask autenticado como admin y consulta después SupplierQuotation persistida.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_document_relation_party_scope_1496.py -q` — 3 passed en 8.85 s.
+- Clasificación KEEP 2: orden → recepción con proveedor distinto se rechaza sin relaciones y con mismo proveedor se crea una relación activa con los IDs esperados. REFACTOR 1: el caso RFQ llamaba directamente `_validate_supplier_quotation_supplier` y se sustituyó por el flujo de creación que lo consume; una respuesta con proveedor diferente devuelve rechazo con mensaje de dominio, no deja SupplierQuotation, y el proveedor de origen sí crea una respuesta persistida asociada a esa RFQ.
+- Validación independiente: contrato de identidad del tercero, no cálculo financiero. La cotización de fixture usa cantidad 1 y precio 10 solo para cumplir el formulario y validar el camino de persistencia; no se infiere contrato monetario de esos importes.
+- Mutation check: se desactivó temporalmente la condición de igualdad de proveedor en el validador. El POST creó y devolvió la respuesta (302) en vez del rechazo esperado, y la prueba falló por ese resultado. Código productivo restaurado; `git diff -- cacao_accounting/compras/services.py` vacío.
+- Validación final: archivo 3 passed en 10.26 s; junto con los casos de cierre documental, concurrencia, aislamiento de partes en O2C y proveedor de devolución S2P, 22 passed en 16.07 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado. Datos y DB aislados, ejecución xdist verificada.
+- Sin hallazgo ni cambio productivo. Commit `6be7963d` (`test: valida proveedor en respuesta de RFQ`, `Refs: 1496`).
 
 
 ### Revisión individual: `tests/test_document_alias_subtype_access.py`
