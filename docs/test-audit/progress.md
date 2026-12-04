@@ -771,7 +771,7 @@
 | `tests/test_import_document_row_validation.py` | 4 | audited |
 | `tests/test_import_duplicate_headers_1479.py` | 2 | audited |
 | `tests/test_import_empty_cells_normalized.py` | 2 | audited |
-| `tests/test_import_empty_file_rejected.py` | 3 | pending |
+| `tests/test_import_empty_file_rejected.py` | 3 | audited |
 | `tests/test_import_excel_native_dates_consumer.py` | 2 | pending |
 | `tests/test_import_expired_batch_receipt.py` | 4 | pending |
 | `tests/test_import_finalize_respects_recovery.py` | 11 | pending |
@@ -5006,3 +5006,15 @@
 - Clasificación: KEEP 2, sin refactor, merge, eliminación, reemplazo ni adición. Sin modificación del producto. No se requirieron pruebas relacionadas dado que no cambiaron código ni fixtures compartidas.
 - Paralelismo/calidad: `pytest -n auto` pasó. Black (127), Ruff, Flake8, mypy, pydocstyle y Pylint (10/10) pasan.
 - Commit de cambios en la prueba: ninguno; no se necesitó refactor. La fila de inventario y esta evidencia se registran en el commit de progreso.
+
+### Revisión individual: `tests/test_import_empty_file_rejected.py`
+
+- Módulo: servicio de importación de documentos; rechazo de archivo sin filas y protección frente a cambio de fuente entre execute y worker (#1065, #1200).
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_empty_file_rejected.py -q` — 3 passed en 12.36 s. Final: 3 passed en 11.54 s.
+- KEEP (1): validar el CSV con solo encabezados deja el lote en estado 7, limpia `started_at` y persiste únicamente el error `NO_DATA_ROWS`.
+- REFACTOR (2): el lote legado en estado ejecutable vacío afirma `FATAL_ERROR` y mensaje exactos; el test de carrera afirma estado 7, cero filas exitosas/procesadas y exactamente el error esperado. El refactor de seam parchea `CSVReader.read` real con `monkeypatch` para reemplazar el archivo entre las dos lecturas; ya no asigna `_get_reader` privado ni reemplaza el reader por una clase sintética. Renombré la fixture para evitar colisión y documenté las dos supresiones Pylint `redefined-outer-name` requeridas por inyección de fixtures pytest.
+- Mutación: al retirar temporalmente el guard `if not table.rows` del worker, el test de carrera falló porque el lote acabó en estado 5 en vez de 7. Restauré el código productivo y `git diff --exit-code -- cacao_accounting/imports/services/import_service.py` confirmó que no quedó modificación.
+- Cálculos/side effects: la cabecera describe un asiento balanceado con débitos 100 y créditos 100, pero ninguna fila debe procesarse tras quedar vacío el archivo; no se usa ese importe como resultado esperado. La prueba verifica el resultado de fallo y contadores en cero.
+- Aislamiento: cada caso usa SQLite en memoria, archivos únicos bajo `tmp_path` y entidad con sufijo UUID; `monkeypatch` restaura `CSVReader.read`. La secuencia de dos lecturas se fuerza de forma determinística, sin sleeps ni estado compartido entre workers.
+- Calidad: Black (127), Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y diff-check pasan. No hubo cambio productivo.
+- Conteo: KEEP 1, REFACTOR 2; 3→3, sin eliminaciones/consolidaciones/adiciones. Commit de progreso asociado abajo.
