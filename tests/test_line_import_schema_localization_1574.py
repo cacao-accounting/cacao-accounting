@@ -6,7 +6,8 @@ from __future__ import annotations
 from cacao_accounting.database import User, database
 
 
-def test_sales_request_schema_localizes_labels_and_keeps_aliases(app, entorno_contable, authenticated_client):
+def test_sales_request_schema_localizes_labels_and_keeps_aliases(app, authenticated_client):
+    """Localiza etiquetas inglesas sin alterar aliases usados al importar."""
     with app.app_context():
         admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
         previous_language = admin.language
