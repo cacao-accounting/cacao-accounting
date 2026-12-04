@@ -847,7 +847,7 @@
 | `tests/test_journal_boolean_advance_import.py` | R2R/importación: coerción de `is_advance` | 17 | 14 | 0 | 0 | 3 | 0 | 2 | 16 | audited | Baseline 17 passed; final 16; con flujo CSV relacionado 19 passed; alias yes mutado/detectado; linters OK; commit `037ef1a9`. |
 | `tests/test_journal_edit_currency_snapshot.py` | 7 | audited; KEEP 2, REFACTOR 5; 7→7; final 7 passed; junto con tres contratos de tasa por línea: 14 passed; mutación de tasa obsoleta detectada; black/ruff/flake8/mypy/pydocstyle/pylint OK; commit `ad2bc09a` |
 | `tests/test_journal_historical_line_rates.py` | 3 | audited; REFACTOR 2, REPLACE 1; 3→3; final 3 passed; junto con tasa de cabecera, moneda de líneas e importación de líneas existentes: 15 passed; mutación de fecha detectada por posteo y API; linters completos OK; commit `5e383598` |
-| `tests/test_journal_import_existing_lines_1397.py` | 3 | pending |
+| `tests/test_journal_import_existing_lines_1397.py` | 3 | audited; REPLACE 2 verificaciones por API pública, REFACTOR 1 snapshot JS; 3→3; final 3 passed; junto con tasas históricas/cabecera y moneda activa: 15 passed; mutación de omitir líneas existentes detectada; linters completos OK; commit `17431d4d` |
 | `tests/test_journal_line_currency_active.py` | 2 | pending |
 | `tests/test_journal_line_order_validation.py` | 9 | pending |
 | `tests/test_journal_multibook_line_rates_1164.py` | 2 | pending |
@@ -5946,3 +5946,15 @@
 - Mutation check: eliminar temporalmente `ExchangeRate.date <= posting_date` hizo fallar tanto el posteo (desbalance) como la respuesta de validación de API; el rechazo se debió a tomar tasa 40 futura en lugar de 36.50. Código productivo restaurado byte a byte; `git diff --exit-code -- cacao_accounting` pasó.
 - Paralelismo/calidad: validación final individual y relacionada con `pytest -n auto`; Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin cambios de producto ni configuración.
 - Commit de prueba: `5e383598` (`test: audita tasas históricas de línea`).
+
+
+### Revisión individual: `tests/test_journal_import_existing_lines_1397.py`
+
+- Módulo: R2R/UI e API de importación de detalle en comprobantes manuales (#1397).
+- Dependencias: cliente autenticado, `entorno_contable` para catálogo de cuentas, endpoint `/api/line-import/validate` real y Node para ejecutar el snapshot de `transaction-form.js`; no mocks ni acceso a helpers privados. La prueba frontend construye un formulario con línea existente y fila importada y serializa el payload que la UI enviaría.
+- Línea base: 3 passed en 8.38 s. Final: 3 passed en 8.71 s; lote con este archivo, tasas históricas, snapshot monetario de cabecera y moneda activa: 15 passed en 14.41 s.
+- Clasificación: REPLACE 2 llamadas directas a `_validate_complete_journal_import` por casos HTTP autenticados: balance combinado aceptado y desbalance combinado rechazado. REFACTOR 1 lectura de cadenas de fuente a ejecución Node de `importValidationSnapshot`, con assertions del contrato serializado. Conteo 3→3.
+- Contratos/cálculos: débito existente de 100 NIO y crédito importado 100 NIO: total débito=crédito=100. Crédito importado de 50 deja diferencia de 50 NIO y el endpoint devuelve error `voucher`, sin filas aceptadas. Snapshot del navegador contiene compañía/moneda, línea existente (cuenta, debe, haber, moneda y defaults) y fila nueva. No hay FX ni otra fórmula.
+- Mutation check: excluir temporalmente `existing_lines` del conjunto balanceado hizo fallar el caso HTTP válido, que recibió `valid=false`; se restauró `line_import.py` byte a byte y el diff productivo quedó limpio.
+- Paralelismo/calidad: lote final pasa con xdist. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. No se cambió producción ni config.
+- Commit de prueba: `17431d4d` (`test: audita importación de líneas de diarios`, `Refs: #1397`).
