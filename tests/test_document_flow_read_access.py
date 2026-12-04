@@ -246,8 +246,8 @@ def test_document_flow_credit_sources_require_sales_permission(document_flow_app
     source_id = ids["credit_note"] if source_type == "sales_credit_note" else ids["sales_return"]
     response = client.get(f"/api/document-flow/items?target_type=payment_entry&source={source_type}:{source_id}")
     assert response.status_code == 403
-    assert b"NC-CACAO" not in response.data
-    assert b"DEV-CACAO" not in response.data
+    private_document_no = "NC-CACAO" if source_type == "sales_credit_note" else "DEV-CACAO"
+    assert private_document_no.encode() not in response.data
 
 
 def test_document_flow_items_returns_lines_for_authorized_sales_source(document_flow_app):
@@ -257,17 +257,30 @@ def test_document_flow_items_returns_lines_for_authorized_sales_source(document_
     response = client.get(f"/api/document-flow/items?target_type=sales_order&source=sales_request:{ids['request']}")
     assert response.status_code == 200
     rows = response.get_json()["items"]
-    assert any(row.get("item_code") == "ITEM-PRIVADO" for row in rows)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["source_type"] == "sales_request"
+    assert row["source_id"] == ids["request"]
+    assert row["source_item_id"] == ids["request_line"]
+    assert row["item_code"] == "ITEM-PRIVADO"
+    assert row["uom"] == "Unidad"
+    assert Decimal(str(row["pending_qty"])) == Decimal("5")
+    assert Decimal(str(row["amount"])) == Decimal("50")
 
 
-def test_source_document_picker_filters_sales_for_cash_only_user(document_flow_app):
+def test_source_document_picker_filters_sales_for_cash_only_user(document_flow_app, monkeypatch):
     """El selector de fuentes no anuncia órdenes que el rol de caja no puede leer."""
     _, client, _ = document_flow_app
+    api_module = import_module("cacao_accounting.api")
+    monkeypatch.setattr(
+        api_module,
+        "list_source_documents",
+        lambda **_kwargs: [{"source_type": "sales_order", "company": "cacao", "document_no": "SO-CACAO"}],
+    )
     _login(client, "tesorero")
     response = client.get("/api/document-flow/source-documents?target_document_type=payment_entry&company=cacao")
     assert response.status_code == 200
-    source_documents = response.get_json()["source_documents"]
-    assert all(row.get("source_type") != "sales_order" for row in source_documents)
+    assert response.get_json()["source_documents"] == []
 
 
 def test_source_document_picker_hides_sales_credit_notes_from_cash_only_user(document_flow_app, monkeypatch):
@@ -346,7 +359,11 @@ def test_pending_lines_accepts_alternative_read_module(document_flow_app, monkey
     _, client, _ = document_flow_app
     api_module = import_module("cacao_accounting.api")
     monkeypatch.setattr(api_module, "get_document", lambda *_args: SimpleNamespace(company="cacao"))
-    monkeypatch.setattr(api_module, "get_pending_lines", lambda **_kwargs: [{"item_code": "ITEM-AUTORIZADO"}])
+    monkeypatch.setattr(
+        api_module,
+        "get_pending_lines",
+        lambda **_kwargs: [{"item_code": "ITEM-AUTORIZADO", "rate": "999", "amount": "8991"}],
+    )
     _login(client, username)
     response = client.get(
         "/api/document-flow/pending-lines"
@@ -358,6 +375,9 @@ def test_pending_lines_accepts_alternative_read_module(document_flow_app, monkey
     if target_type == "purchase_receipt":
         assert "rate" not in item
         assert "amount" not in item
+    else:
+        assert item["rate"] == "999"
+        assert item["amount"] == "8991"
 
 
 def test_pending_lines_rejects_source_without_verifiable_company(document_flow_app, monkeypatch):
