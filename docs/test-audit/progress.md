@@ -767,7 +767,7 @@
 | `tests/test_import_chart_accounts_domains.py` | 4 | audited |
 | `tests/test_import_corrupt_reader_recovery.py` | 4 | audited |
 | `tests/test_import_csv_fallback_delimiters.py` | 22 | audited |
-| `tests/test_import_date_normalization.py` | 21 | pending |
+| `tests/test_import_date_normalization.py` | 21 | audited |
 | `tests/test_import_document_row_validation.py` | 4 | pending |
 | `tests/test_import_duplicate_headers_1479.py` | 1 | pending |
 | `tests/test_import_empty_cells_normalized.py` | 2 | pending |
@@ -4947,3 +4947,17 @@
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan. Los dos usos del helper privado de MIME tienen supresión Pylint `protected-access` en la línea de assertion; se mantienen para aislar la rama fallback bajo request context sin incorporar autenticación/DB que no es el objeto de estos tests.
 - Clasificación/counts: KEEP 22; REFACTOR 2 escenarios (sin consolidaciones ni cambios de cardinalidad); 22 pruebas antes/después.
 - Commit asociado: `9a265538` (`test: valida paridad de delimitadores CSV`; Refs: #1662).
+
+### Revisión individual: `tests/test_import_date_normalization.py`
+
+- Módulo: importaciones R2R/CTM; normalización común de fechas XLS/XLSX/texto, validación de cabeceras y rechazo antes de ejecutar documentos inválidos (#1055, #1529, #1374).
+- Dependencias: `parse_import_date`, adaptadores de asiento, extracto bancario y documentos de transacción; fixture crea app/SQLite aislada, moneda NIO y entidad alpha. No realiza posting ni persiste documentos importados.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_date_normalization.py -q` — 21 passed en 14.00 s. Final: 21 passed en 12.98 s. Relacionados: normalización más consumer XLSX, lectores XLS/XLSX, fin de período bancario y fechas ambiguas de banco — 56 passed en 20.15 s.
+- KEEP (15): seis representaciones válidas normalizadas a `date`; seis inválidas controladas por `ValueError`; formatos equivalentes en una cabecera y el constructor de extracto preservan la fecha sin hora; serial fuera de rango se controla con ValueError. El serial 46152 se recalculó con la época Excel 1899-12-30 y suma 2026-05-10.
+- REFACTOR (6): conflicto de cabecera, fecha inválida de journal/PO y fecha numérica gigante exigen mensajes funcionales concretos. Test del `datetime` de journal dejó de invocar `_validate_period` privado y usa `validate_document` con dos líneas balanceadas (Débitos10=Créditos10); el resultado exacto es que 2026-05-10 cae en un período que no existe/cerrado, demostrando que el parser llegó al control de período. Caso transaccional con datetime ahora exige que no aparezca el mensaje exacto de fecha malformada.
+- Contrato/cálculos: ISO date/datetime, tipo `datetime`, serial int/float de Excel se normalizan al día esperado; el parser rechaza texto vacío/malformado y serial no positivo/fuera de rango. La fila de journal de ejemplo está balanceada 10/10, pero prueba validación de fecha, no posting. No hay expectativas de cantidad monetaria/cambio de moneda.
+- Aislamiento/xdist: app y DB memory por fixture con teardown, entidad/IDs UUID, no se usa estado de fecha actual; `pytest -n auto` pasó tanto individual como conjunto relacionado.
+- Mutation: no ejecutada; los errores exactos y normalizaciones concretas detectan rechazo de datetimes/seriales admitidos, aceptación de fechas inválidas y conflictos entre fechas equivalentes.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
+- Clasificación/counts: KEEP 15, REFACTOR 6; 21 pruebas antes/después, sin altas/eliminaciones/consolidaciones. Sin cambios al producto.
+- Commit asociado: `d4281e7b` (`test: endurece contratos de fechas importadas`; Refs: #1055, #1529).
