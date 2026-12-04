@@ -887,7 +887,7 @@
 | `tests/test_logout_csrf.py` | 1 | audited; REFACTOR token HTML por parser de atributos y estado de sesión por ruta protegida `/app`; parametriza POST+CSRF para `/logout`, `/exit`, `/salir`; 1→3 escenarios; final 3 passed; mutación que habilita GET detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `b8e03486` |
 | `tests/test_manual_journal_reversal_atomicity.py` | 4 | audited |
 | `tests/test_manual_journal_reversal_concurrency.py` | 1 | audited |
-| `tests/test_manual_journal_reversal_gl.py` | 2 | pending |
+| `tests/test_manual_journal_reversal_gl.py` | 2 | audited; REFACTOR 2 pruebas: verifica importes exactos y equilibrio por ledger NIO/USD y reemplaza balance agregado entre monedas; 2→2; archivo 2 passed (baseline 2 passed), grupo de cinco reversión 11 passed; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; sin mutation testing |
 | `tests/test_manual_journal_selected_books.py` | 3 | pending |
 | `tests/test_matching_config_enum_validation.py` | 31 | pending |
 | `tests/test_matching_config_hydration.py` | 23 | pending |
@@ -6404,3 +6404,15 @@
 - Mutation testing: no ejecutado en esta auditoría; el resultado concurrente se contrasta contra IDs/estados/transiciones persistidos en vez de contar respuestas simuladas. El caso ya falla si ambas llamadas crean, ambas rechazan, falta un documento/transición, el segundo reintento pisa el primero o se contabiliza un borrador.
 - Validación relacionada: los cinco archivos de reversión manual/GL/periodo — 11 passed en 18.80 s bajo xdist, 4 workers. Black, mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan; `git diff --check` limpio.
 - Sin cambios productivos, workflow, fixtures comunes, política de coverage o dependencias. Commit de pruebas: `56b39b0a` (`test: refuerza carrera de reversión manual`).
+
+
+### Revisión individual: `tests/test_manual_journal_reversal_gl.py`
+
+- Módulo: R2R, reversión de asientos manuales multilibro/multimoneda y rechazo fuera de período. Componentes: servicio público de diarios, posteo GL y persistencia observada mediante consultas a ledger. Fixture: `entorno_contable`, compañía y libros aislados; no se modificaron fixtures compartidas.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_manual_journal_reversal_gl.py` — 2 passed en 13.94 s. Resultado final tras refactor: 2 passed en 12.16 s. El grupo de cinco pruebas de reversión manual/GL/período terminó con 11 passed en 19.21 s bajo 4 workers.
+- Clasificación: REFACTOR `test_reversion_manual_enlaza_cada_linea_gl_de_origen`: conserva la validación de identidad de línea y rechazos por importe, libro, cuenta, dimensión y posteo inválido; divide preparación/validación en helpers con propósito funcional. REFACTOR `test_asiento_manual_sin_periodo_no_se_contabiliza`: conserva el rechazo de diario balanceado fuera de período y comprueba estado `draft` y ausencia de GL. Conteo 2→2.
+- Recalculo contable independiente: para DEFAULT_BOOK, NIO 60/40/100 USD × 36.50 NIO/USD = débitos 2,190.00 y 1,460.00, crédito 3,650.00; para NIIF en USD, débitos 60.00 y 40.00, crédito 100.00. Cada ledger balancea por separado. Las líneas de reversión son las inversiones exactas por cuenta y ledger, conservando la tasa histórica de las líneas fuente; la tasa de junio 37.50 no se usa para reescribir importes históricos. Esto evita que sumar monedas distintas permita que un desbalance se oculte.
+- Hallazgo de calidad: la assertion anterior sumaba débitos menos créditos entre ledgers NIO y USD; ese agregado es dimensionalmente inválido y podía ocultar un error por libro. Se reemplazó por importes independientes por ledger y vínculo de cada línea con la línea fuente. Los rechazos confirman el borrador y la ausencia de GL parcial.
+- Mutation testing: no ejecutado en este archivo; el balance agregado anterior tenía un defecto de assertion demostrado por análisis dimensional, ahora cubierto por importes exactos por libro. No se cambió producto.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` limpio. Sin cambios productivos, workflows, dependencias ni configuración de xdist.
+- Commit de pruebas: `5fe0ce94` (`test: verifica reversas por ledger`).
