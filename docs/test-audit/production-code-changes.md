@@ -54,4 +54,4 @@ Al comparar la referencia local inicial `832344a0` con HEAD, las modificaciones 
 - **Corrección mínima:** `_parse_csv()` ahora pasa `reader.fieldnames` a `_validate_duplicate_headers()` antes de iterar `DictReader`; conserva el parser existente para filas y evita cambios en normalización de valores.
 - **Evidencia:** regresión esperada ejecutada antes del cambio: CSV falló con `DID NOT RAISE`, XLSX pasó. Tras el cambio, ambos casos pasan y el mensaje de dominio `Encabezados duplicados` se exige.
 - **Validaciones:** archivo regresión 2 passed; con `test_budget_import_empty_and_bom.py` y `test_r2r_budget_import_owner_scope.py`, 10 passed. Black, mypy, Ruff, Flake8, pydocstyle y Complexipy≤20 pasan. Pylint sobre módulo existente reporta advertencias preexistentes fuera de la línea cambiada; `--errors-only --disable=import-error` pasa; test file Pylint 10/10.
-- **Commits:** regresión `6f816788` (`test: valida duplicados CSV y XLSX`); fix productivo pendiente.
+- **Commits:** regresión `6f816788` (`test: valida duplicados CSV y XLSX`); fix productivo `c8723ae7` (`fix: rechaza encabezados CSV duplicados`; Refs: #1479).

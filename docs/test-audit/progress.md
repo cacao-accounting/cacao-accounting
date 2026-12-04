@@ -769,7 +769,7 @@
 | `tests/test_import_csv_fallback_delimiters.py` | 22 | audited |
 | `tests/test_import_date_normalization.py` | 21 | audited |
 | `tests/test_import_document_row_validation.py` | 4 | audited |
-| `tests/test_import_duplicate_headers_1479.py` | 2 | in-progress |
+| `tests/test_import_duplicate_headers_1479.py` | 2 | audited |
 | `tests/test_import_empty_cells_normalized.py` | 2 | pending |
 | `tests/test_import_empty_file_rejected.py` | 3 | pending |
 | `tests/test_import_excel_native_dates_consumer.py` | 2 | pending |
@@ -4975,7 +4975,7 @@
 - Clasificación/counts: REFACTOR 4; sin pruebas nuevas/eliminadas/consolidadas, cardinalidad 4→4. Sin modificación productiva.
 - Commit asociado: `c133d4ec` (`test: valida filas importadas de inventario`; Refs: #1198).
 
-### Revisión individual en progreso: `tests/test_import_duplicate_headers_1479.py`
+### Revisión individual: `tests/test_import_duplicate_headers_1479.py`
 
 - Módulo: R2R/importación de presupuestos; no perder datos si un archivo tabular repite un encabezado (#1479).
 - Dependencias/contratos: `BudgetImportService.parse_file()` público, parser CSV con `DictReader`, parser XLSX con openpyxl y validador de cabeceras común a formatos matriciales.
@@ -4985,4 +4985,6 @@
 - Corrección local mínima: `_parse_csv` invoca `_validate_duplicate_headers` sobre `DictReader.fieldnames` antes de iterar. El archivo pasa 2/2; suite relacionada (`test_import_duplicate_headers_1479`, `test_budget_import_empty_and_bom`, `test_r2r_budget_import_owner_scope`) 10 passed/15.93 s.
 - Calidad del código corregido: Black, mypy, Ruff, Flake8, pydocstyle y Complexipy≤20 pasan; Pylint completo en `budget_import_service.py` señala reglas preexistentes fuera del cambio (`_parse_csv` list comprehension, firmas/locals de métodos largos, test directo de helper protegido), rating 9.77. Pylint test-only 10/10 y Pylint `--errors-only --disable=import-error` para ambos pasa. No se modificaron esos sitios ajenos.
 - Cálculos independientes: no hay cálculo contable. El `100` es dato que se perdía por colisión de la clave `Enero`, no resultado de cálculo.
-- Estado: producto corregido en árbol local y pruebas relacionadas verdes; commits de regresión y producto pendientes. No cambiar a audited hasta registrar ambos commits y resultados.
+- Resultado final: 2 casos paramétricos pasan; no hay dependencias del orden y xdist ejecutó bien. La pérdida de cobertura del comportamiento estructural no aplica, ya que se conserva el escenario XLSX y se añade CSV, donde se comprobó una brecha real.
+- Clasificación/counts: KEEP 1 contrato original de rechazo XLSX, REFACTOR 1 vía de entrada para verificar parse_file público, ADD 1 escenario CSV por la brecha demostrada; 1 prueba inicial, 2 instancias finales. Sin eliminaciones ni consolidaciones.
+- Commits: prueba `6f816788` (`test: valida duplicados CSV y XLSX`); corrección productiva mínima `c8723ae7` (`fix: rechaza encabezados CSV duplicados`). Evidencia productiva registrada en `production-code-changes.md`.
