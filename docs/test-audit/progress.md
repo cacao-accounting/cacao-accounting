@@ -636,7 +636,7 @@
 | `tests/test_db_version_postgres_uri.py` | Persistencia: query de versión según dialecto real | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 3 | audited | Baseline 3 passed; final con database URI logging 5 passed. KEEP dos casos PostgreSQL (dialectos `postgresql`/`postgres`) que seleccionan VERSION() sin consultar SQLite. REFACTOR fixture SQLite para devolver una versión SQLite y no el falso valor PostgreSQL que hacía la prueba sintética. Mutación que seleccionó dialecto desde URI PostgreSQL ambigua falló al no ejecutar sqlite_version. Producto restaurado; Black/Ruff/Flake8/mypy/pydocstyle pasan; Pylint no instalado. Commit `8fa801c2`. |
 | `tests/test_dead_code_contract.py` | 88 | audited |
 | `tests/test_dead_gettext_fallbacks_1119.py` | 7 | audited |
-| `tests/test_debit_note_pagination_endpoint.py` | 1 | pending |
+| `tests/test_debit_note_pagination_endpoint.py` | 1 | audited |
 | `tests/test_decimal_input_coercion.py` | 22 | pending |
 | `tests/test_default_accounts_configured_count.py` | 1 | pending |
 | `tests/test_default_accounts_delete_guard.py` | 14 | pending |
@@ -3452,3 +3452,15 @@
 - Cálculos: no aplica. La expectativa de identidad se verificó directamente como comportamiento de fallback sin contexto; no se comparó con salida del producto mediante una segunda ruta.
 - Producto y tests sin cambios. Sin mutación: estas pruebas protegen exclusivamente la decisión de retiro y fallback central; el fallo de reintroducir un wrapper se demuestra directamente con la guarda de ausencia. No hay riesgo de concurrencia: importaciones estables y sin estado mutable compartido.
 - Linters/commit: no requeridos al no haber cambios de código; se registra como auditado sin commit de test.
+
+### Revisión individual: `tests/test_debit_note_pagination_endpoint.py`
+
+- Módulo: O2C; listado, paginación y estado de aprobación de notas de débito.
+- Dependencias/componentes: Flask client autenticado, sesión del worker, `SalesInvoice` y `ApprovalRequest`; contrato del issue #2050 confirmado y aceptado en QA.
+- Resultado previo: 1 passed en 10.33 s. Resultado posterior al cambio y restauración de mutación: 1 passed en 9.89 s. Relacionados de etiqueta y estado por subtipo: 16 passed en 20.90 s.
+- REFACTOR el caso para solicitar efectivamente ambas páginas y comprobar que una fila de la página adicional conserva la nota y el badge `Pendiente de Aprobación`; antes solo comprobaba el enlace a la segunda página y que alguna fila de la primera tuviera estado. Conserva la comprobación del enlace público hacia notas de débito y no hacia devoluciones.
+- Retiró la limpieza manual que borraba las facturas de prueba y solicitudes de aprobación; el fixture autouse reconstruye el estado de SQLite al comenzar cada prueba. No se generaron movimientos GL/AR ni se borran filas de evidencia del producto.
+- Cálculos: no aplica. Los importes sembrados (`10` por documento) solo habilitan una página adicional; no son expectativas financieras verificadas.
+- Mutation testing: fijar temporalmente en la plantilla el paginador al endpoint de devoluciones hizo fallar la assertion del enlace. El producto fue restaurado de inmediato y `git diff -- cacao_accounting` quedó vacío. Cambiar el argumento `list_endpoint` del contexto no alteró el HTML porque la plantilla usa `request.endpoint`, evitando acoplamiento con ese parámetro interno.
+- Determinismo/linters: sufijo UUID evita colisiones; xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no está instalado.
+- Commit: `06cb43b8` (`test: cubre nota de debito en pagina dos`).
