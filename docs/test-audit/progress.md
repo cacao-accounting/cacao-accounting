@@ -823,7 +823,7 @@
 | `tests/test_inventory_transfers_effective_warehouse.py` | 2 | audited; REFACTOR 2; 2→2; archivo 2 passed, grupo de reportes 5 passed; mutación de prioridad detectada; commit `814651f3` |
 | `tests/test_inventory_transfers_report_scope.py` | 2 | audited; KEEP 1, REMOVE 1 redundante; 2→1; final 1 passed, grupo relacionado 4 passed; mutation de alcance detectada; commit `be30580a` |
 | `tests/test_inventory_turnover_idle_stock_1129.py` | 3 | audited; KEEP 2, REFACTOR 1; 3→3; archivo 3 passed, histórico relacionado 4 passed; mutación de ratio detectada; commit `02a72bad` |
-| `tests/test_inventory_uom_factor_validation.py` | 19 | pending |
+| `tests/test_inventory_uom_factor_validation.py` | 19 | audited; KEEP 19; 19→19; final 19 passed; doble mutación de guardas detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint OK; commit `6a8fec52` |
 | `tests/test_inventory_uom_read_permissions.py` | 3 | pending |
 | `tests/test_inventory_valuation_invalid_company.py` | 3 | pending |
 | `tests/test_item_category_search_value.py` | 1 | pending |
@@ -5634,3 +5634,18 @@
 - Mutation check: se cambió temporalmente el ratio de `outgoing_qty / average_stock` a `outgoing_qty`; el test ponderado falló con 10 en vez de `10/(190/31)`. Se restauró el servicio byte a byte y `git diff --exit-code -- cacao_accounting/reportes/services.py` pasó.
 - Validación final: archivo y `tests/test_stock_cancellation_historical_cutoff.py`: 4 passed en 11.46 s con xdist. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. Sin defectos de producto; no se modifica código productivo.
 - Commit de prueba: `02a72bad` (`test: verifica ratio ponderado de inventario`, `Refs: #1129, #1246`).
+
+
+### Revisión individual: `tests/test_inventory_uom_factor_validation.py`
+
+- Módulo: Inventario/UOM; validación de configuración, parseo de formulario, escritura de artículo y conversiones directa/inversa (#1072, #1174, #1034; issues cerrados como `fixed`).
+- Dependencias: fixture `catalogo_uom` crea una app Flask y SQLite en memoria aislada por caso, empresa/moneda/UOM/artículo; servicios de configuración y conversión reales. Los escenarios de conversiones heredadas insertan una fila directamente para representar datos que el alta actual habría rechazado.
+- Línea base: 19 passed en 11.26 s con `pytest -n auto`; final 19 passed en 14.66 s. No hay cambios de casos/assertions; se añadió solo una supresión Pylint específica para el nombre pytest de la fixture inyectada, y se comprobó Pylint 10/10.
+- Clasificación individual: KEEP los 19 casos recogidos. Las tres familias parametrizadas de factores no finitos validan servicio, parser y ausencia de persistencia, respectivamente; las conversiones directas/inversas para datos almacenados inválidos y el positivo finito prueban contratos separados. Se conservan cero/negativo, Infinity/NaN, precisión no representable y ambos extremos admitidos. No hay consolidaciones funcionalmente equivalentes.
+- Cálculos auditados: 2 CAJA×12 UND/CAJA=24 UND; 24 UND÷12 UND/CAJA=2 CAJA; 3 CAJA×12=36 UND. Factor mínimo de Numeric(20,9): 0.000000001; máximo representable: 99999999999.999999999 (11 dígitos enteros y 9 decimales). 0.0000000001 tiene 10 decimales y se rechaza. No hay cálculos monetarios. Los límites máximos/mínimos se comprueban en validación; este archivo no pretende probar persistencia Numeric en PostgreSQL/MySQL.
+- Assertions y atomicidad: errores se tipan como `InventoryServiceError`; el escritor debe rechazar el factor antes de dejar artículo o conversión en la sesión tras rollback. El positivo valida salida exacta en ambas direcciones y normalización a UOM base. No se encontraron expectativas incorrectas.
+- Mutation testing: al retirar solo la guarda de finitud del factor, los 19 casos pasan porque la validación del resultado todavía evita devolver Infinity; al retirar solo la guarda del resultado, pasan porque la guarda del factor rechaza el registro Infinity. Esto es independencia de la implementación y no un falso positivo contractual: la prueba demuestra el rechazo observable. Al retirar ambas guardas, `test_conversion_persistida_no_finita_falla_de_forma_controlada` falló con `DID NOT RAISE`, mostrando que Infinity se habría devuelto. Restauré el código fuente byte a byte y `git diff --exit-code -- cacao_accounting/inventario/service.py` confirmó ausencia de cambios productivos.
+- Determinismo: cada caso crea y dispone su propia app/engine SQLite; el archivo pasó con xdist. Sin estados globales compartidos ni dependencia de orden.
+- Validación final: 19 passed; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10; diff productivo limpio. Se corrigió una advertencia real de Pylint sobre el fixture inyectado usando supresión local del archivo.
+- Hallazgos: no se identificaron defectos de producto. No se eliminaron ni agregaron pruebas.
+- Commit de prueba: `6a8fec52` (`test: aclara fixture pytest para Pylint`, `Refs: #1072, #1174, #1034`).
