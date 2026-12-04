@@ -763,7 +763,7 @@
 | `tests/test_import_blank_batch_optional.py` | S2P/I2F: lote opcional en blanco y enlace de lotes existentes al importar recepciones | 3 | 0 | 1 | 0 | 1 | 1 | 1 | 2 | audited | Baseline 3 passed/13.00 s; final archivo + vencimiento de lotes 6 passed/20.86 s. Eliminadas llamadas directas al helper privado; el import real comprueba `batch_id=None` con campo vacío y referencia al Batch correcto con espacios. Cantidad2×NIO10=NIO20 confirmado en línea y cabecera. Checks completos, Pylint10/10; commit `3876f495`. |
 | `tests/test_import_chart_account_parent.py` | Importaciones/R2R: referencias, ciclos y persistencia del árbol de cuentas | 13 | 3 | 6 | 3 | 1 | 0 | 0 | 9 | audited | Baseline 13 passed/9.79 s; final archivo + validación de dominios 13 passed/16.42 s (9 de este archivo). Se consolidaron normalización, padre fuera de orden y raíz vacía en CSV E2E; se retiró test vacío; se reforzó padre existente deshabilitado y error/persistencia exactos en rechazo. Sin cálculos financieros. Linters completos, Pylint10/10; commit `b2244f65`. |
 | `tests/test_import_chart_accounts_currency.py` | R2R/importación de catálogo: normalización y persistencia de moneda de cuenta | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed/11.09 s; final junto con `test_import_chart_accounts_currency_validation.py`: 17 passed/16.74 s (5 del archivo auditado). Conserva `None`/vacío/espacios→None, moneda activa trim y persistencia SQL NULL; no hay redundancia: las pruebas de validación relacionadas no verifican el valor normalizado al construir ni persistir. Sin cambio de tests/producto. Linters completos, Pylint10/10; commit de progreso `0008f443`. |
-| `tests/test_import_chart_accounts_currency_validation.py` | 12 | pending |
+| `tests/test_import_chart_accounts_currency_validation.py` | 12 | audited |
 | `tests/test_import_chart_accounts_domains.py` | 4 | pending |
 | `tests/test_import_corrupt_reader_recovery.py` | 4 | pending |
 | `tests/test_import_csv_fallback_delimiters.py` | 22 | pending |
@@ -4891,3 +4891,17 @@
 - Mutation: no aplicada. Los casos detectan mantener cadena vacía/espacios como código, perder trim de una moneda válida o guardar string vacío en vez de NULL.
 - Calidad: Black (127), mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. No se modificaron pruebas ni código productivo.
 - Commit de progreso: `0008f443` (`docs: registra auditoría de moneda importada`; Refs: #1676). No hubo commit del archivo de pruebas.
+
+### Revisión individual: `tests/test_import_chart_accounts_currency_validation.py`
+
+- Módulo: R2R/importación de catálogo y reportes; validación de moneda, normalización de clasificación y tratamiento de alias históricos (#1676, #1668).
+- Dependencias: `ChartOfAccountsAdapter` e `ImportService` reales, modelos Accounts/Currency/ImportBatch/ImportBatchError/GLEntry/Book, reportes financieros y búsqueda de cuentas; CSV exclusivo por `tmp_path`, sufijos UUID y fixtures `app`/`entorno_contable`.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_import_chart_accounts_currency_validation.py -q` — 12 passed en 12.08 s. Final junto al archivo de moneda relacionado — 17 passed en 11.93 s (12 casos de este archivo).
+- REFACTOR: validación para moneda inválida/inactiva ahora exige el mensaje y tipo de regla de negocio exactos y cero cuenta persistida. Cambio entre preflight y ejecución se prueba por ImportService completo; la revalidación detecta la moneda inactiva, conserva `import_status=2`, `success_rows=0`, registra `BUSINESS_RULE` exacto y no persiste la cuenta. Normalización de tres clasificaciones ahora se comprueba en DB; reporte de alias históricos comprueba importes y totales; filtro de búsqueda exige exactamente las dos cuentas de activo y excluye pasivo. Se hizo explícito `usefixtures` para el entorno y se eliminaron warnings de Pylint, sin desactivar checks salvo `too-many-locals` localizado en el escenario de reporte.
+- Cálculo independiente: journal balanceado con débito a Caja NIO10 y crédito a Ventas NIO10; Assets=10, Income=10, net profit=10, equity=10 y diferencia del balance=0. Moneda NIO, tasa 1; no hay cálculo de conversión. No se modificó el producto.
+- Hallazgo de auditoría: una expectativa temporal de status 6 era incorrecta. La inspección y ejecución confirmaron que el preflight de ejecución vuelve a clasificar la moneda desactivada como `BUSINESS_RULE` y transiciona correctamente el lote a status 2; se corrigió únicamente la prueba.
+- Aislamiento/xdist: códigos identificadores con UUID, archivos CSV en `tmp_path`, limpieza de cuentas y asientos creados; ejecución paralela de los 17 casos relacionados exitosa.
+- Mutation: no aplicada. Las assertions exactas detectan que se acepte una moneda desactivada, se persista la cuenta pese al rechazo, cambie la normalización/clasificación, se pierda una fila de reporte o se incluya pasivo en filtro activo.
+- Calidad: Black (127), mypy, Ruff, Flake8, Pylint 10/10 y pydocstyle pasan.
+- Clasificación/counts: KEEP 4 ejemplos de normalización opcional/activa; REFACTOR 8 ejemplos restantes. Total 12 antes y después; no se eliminaron ni agregaron pruebas.
+- Commit asociado: `7d04e35c` (`test: refuerza contratos de moneda contable`; Refs: #1676).
