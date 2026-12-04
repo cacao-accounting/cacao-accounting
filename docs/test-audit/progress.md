@@ -833,7 +833,7 @@
 | `tests/test_item_detail_company_scope.py` | 6 | audited; KEEP 5, REFACTOR 1; 6→6; final 6 passed, relacionado de edición 17 passed; mutaciones de cuenta ajena y proveedor extranjero detectadas; linters OK; commit `99168dda` |
 | `tests/test_item_edit_company_scope.py` | 17 | audited; KEEP 14, REFACTOR 3; 17→17; final 17 passed; mutation de feedback de factor inválido detectada; linters OK; commit `ac0977ec` |
 | `tests/test_item_form_commercial_uoms.py` | 1 | audited; REFACTOR 1; 1→1; final 1 passed; mutation de choices comerciales detectada; linters OK; commit `c3b6794a` |
-| `tests/test_item_image_permission.py` | 5 | pending |
+| `tests/test_item_image_permission.py` | 5 | audited; KEEP 1, REFACTOR 2, REMOVE 2 débiles/redundantes; 5→3; final 3 passed; mutación del guard ACL detectada; linters OK; commit `a9560bed` |
 | `tests/test_item_operational_uom_conversion.py` | 8 | pending |
 | `tests/test_item_price_duplicate_criteria.py` | 2 | pending |
 | `tests/test_item_price_nonnegative.py` | 16 | pending |
@@ -5761,3 +5761,17 @@
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. No se cambiaron fixtures globales.
 - Hallazgos: ninguno; el comportamiento validado y su resultado esperado son coherentes.
 - Commit de prueba: `c3b6794a` (`test: desacopla UOM comercial de códigos de cuenta`, `Refs: #1747`).
+
+
+### Revisión individual: `tests/test_item_image_permission.py`
+
+- Módulo: Cloud/I2F/RBAC y almacenamiento de archivos (#1301, #1376); las imágenes son del artículo global, requieren permiso `inventory.consultar` para GET y `inventory.editar` para POST/delete, independientemente de grants de compañía.
+- Dependencias: fixture crea app Cloud y SQLite en memoria por caso, `tmp_path` exclusivo para uploads, ítem, roles con permisos diferenciados y usuarios con/sin grants. Requests reales al API y bytes PNG válidos; no hay mocks.
+- Línea base: 5 passed en 10.98 s. Final: 3 passed en 9.68 s, 10.48 s y repetición final 9.90 s con `pytest -n auto`.
+- Clasificación: REFACTOR prueba de lectura sin permiso y prueba de mutaciones denegadas; KEEP escenario global de lectura/edición sin grants, que sube, sirve, elimina y confirma 404 posterior. REMOVE `test_item_image_editor_passes_the_permission_guard` (solo afirmaba `status != 403` con carga vacía y sin imagen, permitiendo 400/500) y `test_item_image_reader_passes_the_read_guard` (404 con archivo inexistente, duplicado por el flujo global). Conteo 5→3.
+- Contratos: usuario sin `consultar` recibe 403 al leer una imagen real. Usuario sin `editar` y usuario solo lector no pueden subir una imagen válida ni borrar la existente; después de cada intento se conserva `Item.image_path`, el adjunto (`FileAttachment.id`/`file_id`) y los bytes visibles para el lector. Permiso global válido permite acceso incluso sin asignación de compañía.
+- Mutation check: se deshabilitó temporalmente la comprobación del permiso en `_require_inventory_image_access`; la prueba de GET devolvió 200 en lugar de 403 y la de carga sin permiso recibió 200, ambas fallaron. Código productivo restaurado byte a byte.
+- Determinismo: base SQLite y almacenamiento bajo `tmp_path` por caso; aplicación/engine se destruyen al terminar; xdist validado.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10. Pylint requirió supresión para argumentos fixture de pytest y de demasiadas variables locales en el caso que verifica dos roles y persistencia; no afecta producción.
+- Hallazgos: ninguno; no se detectaron cálculos financieros. Ningún cambio productivo.
+- Commit de prueba: `a9560bed` (`test: valida permisos y efectos de imagen`, `Refs: #1301`).
