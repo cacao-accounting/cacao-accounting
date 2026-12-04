@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+# pylint: disable=redefined-outer-name
+
 import pytest
 from sqlalchemy.pool import StaticPool
 
@@ -43,8 +45,9 @@ def test_sin_catalogo_no_hay_opciones_ni_se_acepta_incoterm(incoterm_app):
     """Sin catálogo se rechaza el código en lugar de reactivar la lista estática."""
     with incoterm_app.app_context():
         assert incoterm_options() == []
-        with pytest.raises(ValueError, match="no está disponible"):
+        with pytest.raises(ValueError) as error:
             validate_incoterm({"incoterm_code": "EXW"})
+        assert str(error.value) == "El Incoterm EXW (2020) no está disponible."
 
 
 def test_catalogo_solo_inactivo_no_habilita_el_codigo(incoterm_app):
@@ -54,8 +57,9 @@ def test_catalogo_solo_inactivo_no_habilita_el_codigo(incoterm_app):
         database.session.commit()
 
         assert incoterm_options() == []
-        with pytest.raises(ValueError, match="no está disponible"):
+        with pytest.raises(ValueError) as error:
             validate_incoterm({"incoterm_code": "EXW"})
+        assert str(error.value) == "El Incoterm EXW (2020) no está disponible."
 
 
 def test_solo_los_activos_del_catalogo_estan_disponibles(incoterm_app):
@@ -72,5 +76,6 @@ def test_solo_los_activos_del_catalogo_estan_disponibles(incoterm_app):
         opciones = incoterm_options()
         assert [opcion["code"] for opcion in opciones] == ["FOB"]
         validate_incoterm({"incoterm_code": "FOB"})
-        with pytest.raises(ValueError, match="no está disponible"):
+        with pytest.raises(ValueError) as error:
             validate_incoterm({"incoterm_code": "EXW"})
+        assert str(error.value) == "El Incoterm EXW (2020) no está disponible."
