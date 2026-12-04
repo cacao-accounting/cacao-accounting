@@ -17,7 +17,7 @@
 - Tras el hallazgo de acceso de libros Cloud: `.venv/bin/python -m pytest -n auto` — 5.627 passed, 61 skipped, 213 warnings, 18:36; 4 workers. El conteo menor refleja eliminaciones/consolidaciones de pruebas en la auditoría ya realizada; no se midió coverage.
 - Tras la auditoría del grupo de revaluación (HEAD `53381ce5`, fix de caché incorporado): `.venv/bin/python -m pytest -n auto` — 5.566 passed, 61 skipped, 207 warnings, 22:01; 5.627 casos, 4 workers, exit 0. Sin fallos. CI remoto para este HEAD y una corrida final con worker-count alternativo siguen pendientes.
 - Repetición completa durante esta etapa (HEAD `b2c6fdc2`, tras incorporar localmente `0080d714` y las auditorías de importaciones/Incoterms): `.venv/bin/python -m pytest -n auto -q` — 5.554 passed, 61 skipped, 208 warnings en 24:05; 5.615 casos, código de salida 0. La advertencia de `PytestUnraisableExceptionWarning`/`KeyboardInterrupt` mencionada en la corrida previa no se reprodujo. CI de GitHub para este HEAD sigue sin verificarse; no se hizo push.
-- La corrida final con workers alternativos y el CI remoto quedan pendientes al completar el inventario.
+- Tras la auditoría del alcance del reporte de traslados (HEAD `4151f109`, con `0080d714` en su historia): `.venv/bin/python -m pytest -n auto -q` — 5.557 passed, 61 skipped, 208 warnings, 23:37; 5.618 casos, exit 0. La corrida incluyó el test de alcance en edición antes de un cambio solo de formato; el archivo y sus tres relacionados volvieron a pasar después del formato. CI remoto y una corrida global con cantidad alternativa de workers siguen pendientes.
 
 ## Archivos auditados
 
@@ -821,7 +821,7 @@
 | `tests/test_inventory_stock_entry_company_scope.py` | 10 | audited; KEEP 7, REFACTOR 3; 10→10; archivo 10 passed, relacionados 17 passed; mutación de alcance HTTP detectada con ambos guards retirados; commit `2f3d354f` |
 | `tests/test_inventory_transfers_base_uom_1038.py` | 1 | audited; REFACTOR 1; 1→1; archivo 1 passed, reportes relacionados 5 passed; mutación de cantidad detectada; commit `10a3e662` |
 | `tests/test_inventory_transfers_effective_warehouse.py` | 2 | audited; REFACTOR 2; 2→2; archivo 2 passed, grupo de reportes 5 passed; mutación de prioridad detectada; commit `814651f3` |
-| `tests/test_inventory_transfers_report_scope.py` | 2 | pending |
+| `tests/test_inventory_transfers_report_scope.py` | 2 | audited; KEEP 1, REMOVE 1 redundante; 2→1; final 1 passed, grupo relacionado 4 passed; mutation de alcance detectada; commit `be30580a` |
 | `tests/test_inventory_turnover_idle_stock_1129.py` | 3 | pending |
 | `tests/test_inventory_uom_factor_validation.py` | 19 | pending |
 | `tests/test_inventory_uom_read_permissions.py` | 3 | pending |
@@ -5610,3 +5610,15 @@
 - Conteo: KEEP 0, REFACTOR 2, MERGE/REMOVE/REPLACE/ADD 0; 2→2.
 - Commit de prueba: `814651f3` (`test: filtra traslados por bodega efectiva`, `Refs: #1729`).
 - Registro documental: commit separado de la prueba.
+
+### Revisión individual: `tests/test_inventory_transfers_report_scope.py`
+
+- Módulo: R2R/Inventario; el reporte de traslados solo incluye movimientos contabilizados y limita filas a la compañía y artículo solicitados (#1118).
+- Dependencias: fixture `app` con SQLite restaurada por caso; se persisten UOM, artículo, tres estados de traslado (draft, submitted, cancelled), una segunda entidad y un traslado aprobado de esa compañía; consulta al servicio público `get_inventory_transfers`.
+- Línea base: `.venv/bin/python -m pytest -n auto -q tests/test_inventory_transfers_report_scope.py` — 2 passed en 9.91 s.
+- Clasificación individual: KEEP `test_reporte_excluye_transferencias_sin_contabilizar`, ampliada para afirmar el conjunto exacto de IDs de la compañía solicitada; REMOVE `test_reporte_etiqueta_la_cantidad_base_con_la_uom_base`, duplicada del contrato mejorado en `test_inventory_transfers_base_uom_1038.py`, que persiste explícitamente la conversión CAJA→UND factor 12. Conteo 2→1.
+- Contrato y cálculo: para Alpha, entre un borrador, una transferencia aprobada, una anulada y una aprobada de Beta, el reporte de Alpha/artículo contiene exactamente la transferencia aprobada de Alpha. Cantidad esperada: 10 unidades base de la única línea publicada; total 10. Estado de salida `submitted`. No se calcula ningún importe financiero.
+- Mutation check: se eliminó temporalmente del query `StockEntry.company == filters.company`; la prueba falló en `transfer_ids == {posted.id}` porque apareció el ID de Beta. El archivo productivo fue restaurado byte a byte y `git diff --exit-code -- cacao_accounting/reportes/services.py` pasó.
+- Validación: archivo 1 passed en 10.35 s; con `test_inventory_transfers_base_uom_1038.py` y `test_inventory_transfers_effective_warehouse.py`, 4 passed en 12.58 s. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasan. xdist permanece habilitado; la fixture aisla datos por caso.
+- Hallazgos: no se detectó defecto de producto. La reducción elimina únicamente un duplicado, mientras se conserva la cobertura distinta de estado y compañía.
+- Commit de prueba: `be30580a` (`test: acota traslados por compañía`, `Refs: #1118`).
