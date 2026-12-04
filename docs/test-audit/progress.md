@@ -736,7 +736,7 @@
 | `tests/test_fiscal_preview_company_scope.py` | RBAC: alcance de compañía en preview fiscal | 7 | 6 | 1 | 0 | 0 | 0 | 0 | 7 | audited | Línea base 7 passed; final 7 passed. El payload ahora usa `qty`/`rate` y el acceso autorizado comprueba subtotal/total100; mutación de guardia detectada por los cuatro casos extranjeros. Black, mypy, Ruff, Flake8 y pydocstyle OK; Pylint 9.38/10 por advertencias pytest fixture naming ya presentes. Commit pendiente. |
 | `tests/test_fiscal_preview_document_type_1437.py` | Fiscal: perfiles y payload de nota de crédito | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 8 | audited | 8 passed baseline en 11.50 s; sin cambios. Tres formularios exponen tipo documental real; tres perfiles confirman evento fiscal; preview5% sobre100=105 y descuento10% total90. Black, mypy, Ruff, Flake8 y pydocstyle OK; Pylint9.72 con dos fixture naming warnings. |
 | `tests/test_fiscal_preview_error_contract.py` | API: errores funcionales de preview fiscal | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed en 8.61 s; sin cambios. Aísla salida del motor para comprobar HTTP422 y preservación exacta del error. Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle OK. |
-| `tests/test_fiscal_settlement_flag_1275.py` | 4 | pending |
+| `tests/test_fiscal_settlement_flag_1275.py` | Settlement: impuesto fiscal que afecta el pago | 4 | 1 | 1 | 0 | 2 | 0 | 0 | 2 | audited | Final2 passed; junto con persistencia fiscal y motor contable relacionados,19 passed. Se añadió efectivo neto90 al escenario completo y se retiraron caso falso que no pasaba regla al motor y prueba privada de `_to_context` cubierta por E2E. Todos los linters pasan; Pylint10/10. |
 | `tests/test_fiscal_single_engine_1686.py` | 8 | pending |
 | `tests/test_fiscal_year_closing_classification_case.py` | 1 | pending |
 | `tests/test_fiscal_year_closing_company_scope.py` | 5 | pending |
@@ -4546,3 +4546,13 @@
 - KEEP (1): simula un cálculo parcial con error y afirma que el endpoint responde422, no reporta éxito, y conserva en JSON el error y resumen para que el cliente pueda mostrar el diagnóstico.
 - No calcula importes del producto; los importes de la respuesta simulada son datos de contexto, no expectativas matemáticas. No aplica cálculo independiente.
 - Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. Sin modificación productiva ni refactor de prueba.
+
+
+### Revisión individual: `tests/test_fiscal_settlement_flag_1275.py`
+
+- Módulo: settlement financiero; regla porcentual de tipo `tax` que se descuenta del efectivo únicamente cuando forma parte de la liquidación (#1275).
+- Dependencias: `SettlementEngine` real y `TaxRuleContext` inmutable; sin persistencia ni mocks. El flujo persistido/contextual de flag true y false está cubierto por `test_fiscal_persistence_single_engine_2432.py`.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_fiscal_settlement_flag_1275.py -q` — 4 passed en10.86 s. Final: 2 passed en9.84 s; los casos relacionados `test_fiscal_persistence_single_engine_2432.py` + `test_accounting_engine_dedicated.py`: 19 passed en14.78 s.
+- KEEP (1): regla fiscal marcada se incluye en liquidación completa y verifica la línea, su tipo/flag e impuesto. REFACTOR (1): liquidación parcial conserva impuesto y saldo y también verifica efectivo neto. REMOVE (2): el caso `affects_settlement=False` no incluía la regla en la entrada y solo reafirmaba el valor del objeto; la prueba directa de `_to_context` verificaba un helper privado, redundante con snapshot/copia/reconstrucción/orquestador E2E.
+- Recalculo independiente: completo base100 NIO, tasa10%=10 de impuesto y efectivo90; parcial 400/1000=40%, base aplicada400, tasa10%=40, efectivo360 y saldo abierto1000−400=600. Coincide con Decimal y saldos del motor.
+- Calidad: Black, mypy, Ruff, Flake8, Pylint10/10 y pydocstyle pasan. No se tocó producto. Los escenarios persistidos existentes siguen comprobando true y false mediante la orquestación de settlement.
