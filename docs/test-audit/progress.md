@@ -696,7 +696,7 @@
 | `tests/test_email_queue_identifier_validation.py` | Seguridad/API: prevenir inyección de líneas con ID de cola hostil | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 6 | audited | Baseline 6 passed/9.88 s; final 6 passed/10.87 s. Conserva LF, CRLF, NUL, traversal, vacío y longitud excesiva; elimina assertion genérica de ausencia de cualquier newline en logs, mantiene rechazo explícito del marcador malicioso. Mutación que quitó el guard falla por mensaje de validación distinto. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_entity_crud_validation.py` | R2R/admin: identidad y lifecycle HTTP de entidades en Desktop/Cloud | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed/12.44 s; tras mutaciones restauradas y con validación de desactivación relacionada: 16 passed/13.80 s (4 advertencias de longitud JWT preexistentes). KEEP 11; prueba identidad, atomicidad visible del rechazo y bloqueo Cloud. Mutación de persistencia correcta detectada; bypass interno fue absorbido por fallback de integridad manteniendo contrato. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado; sin cambios al archivo/producto y sin commit.
 | `tests/test_entity_edit_deactivation.py` | R2R/admin: impedir quedar sin entidad activa en Desktop | 5 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | audited | Baseline 5 passed/11.49 s con 4 advertencias por SECRET_KEY de 19 bytes; final 5 passed/12.05 s sin advertencias tras aumentar la clave del fixture. Grupo con edición/identidad 16 passed/13.85 s. Mutación de límite `<= 1` detectada. Mensajes EN del catálogo compilado conservados. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
-| `tests/test_entity_set_default_missing.py` | 3 | pending |
+| `tests/test_entity_set_default_missing.py` | 3 | audited |
 | `tests/test_exchange_rate_duplicate_edit.py` | 10 | pending |
 | `tests/test_exchange_rate_form_preserved.py` | 2 | pending |
 | `tests/test_exchange_rate_import_errors.py` | 2 | pending |
@@ -4074,3 +4074,15 @@
 - Validación posterior: archivo 5 passed en 12.05 s sin warnings; junto con `test_entity_crud_validation.py`, 16 passed en 13.85 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; pylint no instalado.
 - Hallazgos: ninguna regla incorrecta; no se modificó código productivo.
 - Commit del test y registro: pendiente (`Refs: #1771 #2231`).
+
+### Revisión individual: `tests/test_entity_set_default_missing.py`
+
+- Módulo: administración/R2R; predeterminación de entidad y coherencia entre sus indicadores persistidos y el lector funcional.
+- Dependencias: rutas Flask autenticadas, entidades SQLAlchemy reales y `obtener_entidad`; fixtures comunes `app`, `entorno_contable` y `authenticated_client`.
+- Línea base: 3 pruebas, 3 passed en 8.62 s mediante `pytest -n auto`.
+- Clasificación: KEEP 1 (`test_set_default_alinea_indicadores_y_lectores`) para transición, estado anterior/nuevo y lector funcional; REFACTOR 1 para el 404 de entidad inexistente, que ahora compara todos los `(id, default, status)` antes/después; REMOVE 1, el 404 de edición duplicaba el contrato ya cubierto por `test_entity_crud_validation.py::test_entidad_inexistente_responde_404`.
+- Cálculos: no aplica.
+- Mutation check: dejar sin cambiar `status` al quitar la predeterminación hizo fallar el caso de transición porque la entidad anterior permanecía en `default`; código de producto restaurado y diff productivo limpio.
+- Validación posterior: archivo y `tests/test_entity_crud_validation.py`: 13 passed en 12.64 s con xdist. Black, Ruff, Flake8, mypy y pydocstyle pasan; pylint no está instalado.
+- Hallazgos: sin defecto de producto. La reducción elimina solo duplicación de 404; se conserva la verificación de transición válida y la ausencia de mutación ante ID inválido.
+- Commit: pendiente (`Refs: #1787 #1770`).

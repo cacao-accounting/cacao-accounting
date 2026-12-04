@@ -9,33 +9,18 @@ from uuid import uuid4
 
 
 def test_set_default_inexistente_responde_404(app, entorno_contable, authenticated_client):
-    """Un ID desconocido no produce 500 ni cambia la entidad predeterminada."""
+    """Un ID desconocido no produce 500 ni cambia los marcadores de entidad."""
     from cacao_accounting.database import Entity, database
 
     with app.app_context():
-        antes = (
-            database.session.execute(database.select(Entity.code).filter_by(default=True).order_by(Entity.code))
-            .scalars()
-            .all()
-        )
+        antes = database.session.execute(database.select(Entity.id, Entity.default, Entity.status).order_by(Entity.id)).all()
 
     response = authenticated_client("admin").get("/accounting/entity/set_default/ENTIDAD-QUE-NO-EXISTE")
 
     assert response.status_code == 404
     with app.app_context():
-        despues = (
-            database.session.execute(database.select(Entity.code).filter_by(default=True).order_by(Entity.code))
-            .scalars()
-            .all()
-        )
+        despues = database.session.execute(database.select(Entity.id, Entity.default, Entity.status).order_by(Entity.id)).all()
         assert despues == antes
-
-
-def test_editar_entidad_inexistente_responde_404(app, entorno_contable, authenticated_client):
-    """La ruta de edición incluida en el alcance no responde 500."""
-    response = authenticated_client("admin").get("/accounting/entity/edit/ENTIDAD-QUE-NO-EXISTE")
-
-    assert response.status_code == 404
 
 
 def test_set_default_alinea_indicadores_y_lectores(app, entorno_contable, authenticated_client):
