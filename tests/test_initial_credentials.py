@@ -5,8 +5,11 @@ import os
 import pytest
 from click.testing import CliRunner
 
-from cacao_accounting.cli import _entorno_actual, linea_comandos
+from cacao_accounting.cli import linea_comandos
 from cacao_accounting.database.helpers import resolver_credenciales_iniciales
+
+MISSING_CREDENTIALS_ERROR = "CACAO_USER and CACAO_PSWD must be set in environment"
+DEFAULT_CREDENTIALS_ERROR = "Las credenciales predeterminadas CACAO no se permiten fuera de desarrollo."
 
 
 @pytest.mark.parametrize("environment_variable", ["ENV", "FLASK_ENV"])
@@ -30,22 +33,29 @@ def test_default_initial_credentials_are_rejected_outside_development(monkeypatc
     """Default administrator credentials cannot initialize non-development environments."""
     monkeypatch.delenv("FLASK_ENV", raising=False)
     monkeypatch.setenv("ENV", environment)
+    monkeypatch.delenv("CACAO_TEST", raising=False)
+    monkeypatch.delenv("CHECK_DATABASE", raising=False)
+    monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("CACAO_USER", raising=False)
     monkeypatch.delenv("CACAO_PSWD", raising=False)
     monkeypatch.delenv("ADMIN_USER", raising=False)
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         resolver_credenciales_iniciales()
+    assert str(error.value) == MISSING_CREDENTIALS_ERROR
 
 
-def test_cli_recognizes_short_production_environment_name(monkeypatch):
+def test_cli_configures_short_production_environment(monkeypatch):
     """The CLI recognizes the supported short production environment name."""
     monkeypatch.delenv("FLASK_ENV", raising=False)
     monkeypatch.setenv("ENV", "prod")
     monkeypatch.delenv("CACAO_TEST", raising=False)
 
-    assert _entorno_actual() == "production"
+    result = CliRunner().invoke(linea_comandos, ["version"])
+
+    assert result.exit_code == 0
+    assert os.environ["FLASK_ENV"] == "production"
 
 
 @pytest.mark.parametrize("environment", ["production", "testing"])
@@ -61,8 +71,9 @@ def test_explicit_default_credentials_are_rejected_outside_development(monkeypat
     monkeypatch.setenv("CHECK_DATABASE", "true")
     monkeypatch.setenv("CI", "true")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         resolver_credenciales_iniciales()
+    assert str(error.value) == DEFAULT_CREDENTIALS_ERROR
 
 
 def test_explicit_default_credentials_are_allowed_for_database_integration_tests(monkeypatch):
@@ -92,8 +103,9 @@ def test_engine_checks_outside_ci_still_reject_default_credentials(monkeypatch):
     monkeypatch.delenv("ADMIN_USER", raising=False)
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         resolver_credenciales_iniciales()
+    assert str(error.value) == DEFAULT_CREDENTIALS_ERROR
 
 
 def test_default_initial_credentials_are_rejected_for_cli_test_environment(monkeypatch):
@@ -105,8 +117,9 @@ def test_default_initial_credentials_are_rejected_for_cli_test_environment(monke
     monkeypatch.delenv("ADMIN_USER", raising=False)
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         resolver_credenciales_iniciales()
+    assert str(error.value) == MISSING_CREDENTIALS_ERROR
 
 
 def test_false_cli_test_marker_does_not_disable_development_credentials(monkeypatch):
@@ -140,8 +153,9 @@ def test_cli_default_environment_requires_explicit_development(monkeypatch):
 
     assert result.exit_code == 0
     assert "FLASK_ENV" not in os.environ
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         resolver_credenciales_iniciales()
+    assert str(error.value) == MISSING_CREDENTIALS_ERROR
 
 
 def test_explicit_cli_development_enables_initial_credentials(monkeypatch):
@@ -157,6 +171,7 @@ def test_explicit_cli_development_enables_initial_credentials(monkeypatch):
     result = CliRunner().invoke(linea_comandos, ["--env", "dev", "version"])
 
     assert result.exit_code == 0
+    assert os.environ["FLASK_ENV"] == "development"
     assert resolver_credenciales_iniciales() == ("cacao", "cacao")
 
 
@@ -175,5 +190,6 @@ def test_cli_development_option_does_not_override_other_environment(monkeypatch,
 
     assert result.exit_code == 0
     assert os.environ["FLASK_ENV"] == configured_environment
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         resolver_credenciales_iniciales()
+    assert str(error.value) == MISSING_CREDENTIALS_ERROR
