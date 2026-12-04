@@ -854,7 +854,7 @@
 | `tests/test_journal_posting_without_gl_entries.py` | 2 | audited; KEEP 2; 2→2; baseline 2 passed, final con contratos de diario/reversión 17 passed; mutación del guard de cero entradas detectada; linters completos OK; sin cambios al test |
 | `tests/test_journal_reversal_inactive_account.py` | 3 | pending |
 | `tests/test_journal_reversal_period_guidance.py` | 1 | audited |
-| `tests/test_kardex_opening_balance.py` | 4 | pending |
+| `tests/test_kardex_opening_balance.py` | 4 | audited |
 | `tests/test_kpi_snapshot_ledger_scope.py` | 6 | pending |
 | `tests/test_landed_cost_cancel_approval_2386.py` | 1 | pending |
 | `tests/test_landed_cost_cancel_layer_origin_1211.py` | 3 | pending |
@@ -6019,6 +6019,17 @@
 - Mutation check: sustituir el rango inclusivo por comparación solo de año-mes hizo que la fecha 20 de mayo se clasificara como mismo período; la regresión falló en el mensaje esperado. Template restaurado byte a byte, sin diff productivo.
 - Paralelismo/calidad: xdist pasa. Black, Ruff, Flake8, mypy, pydocstyle y Pylint (10/10) pasan para el test; sin cambios al producto/configuración.
 - Commit: `5bff5681` (`test: ejecuta guía de reversión por período`, Refs: #761).
+
+### Revisión individual: `tests/test_kardex_opening_balance.py`
+
+- Módulo: I2F/R2R, saldos históricos y apertura del Kardex (#1586, #1115).
+- Dependencias: fixture por test con SQLite `StaticPool`, modelo `StockLedgerEntry` real y servicio público `get_kardex`; sin mocks. La base se destruye en teardown y el archivo pasa con xdist.
+- Línea base: 4 passed en 11.63 s. Final: archivo + `test_stock_cancellation_historical_cutoff.py`, 5 passed en 16.20 s.
+- Clasificación: KEEP 4; REFACTOR 1 assertion para incluir el valor de apertura en el caso sin movimientos anteriores. Conteo 4→4.
+- Cálculo independiente: apertura 10 unidades/100 NIO; movimiento de enero +5/+60; saldo 15 unidades/160 NIO y entrada del período 5. La fila cancelada −3/−30 antes del corte no participa. Rango que termina el 1 de enero contiene solo 10/100, sin incluir el movimiento del 2 de enero. Selector de período de enero conserva el mismo saldo.
+- Mutation check: reemplazar la consulta de apertura por `{}` hizo fallar los tres escenarios con historia previa (cantidad calculada 5 frente a 15); el escenario sin historia permaneció válido. `reportes/services.py` restaurado byte a byte, sin diff productivo.
+- Calidad: Black, Ruff, Flake8, mypy y pydocstyle pasan. Pylint reporta patrones previos del archivo (helper con más argumentos y nombres de fixtures pytest); no se cambió el producto. Sin alteración de fixture/alcance para optimizar tiempo.
+- Commit: `f7171010` (`test: afirma valor de apertura del Kardex`, Refs: #1586, #1115).
 
 ### Entregas de issues durante la auditoría
 
