@@ -53,7 +53,8 @@ def _habilitar_cliente() -> None:
     database.session.commit()
 
 
-def _fila(item_code: str, cantidad: str, serie: str) -> dict[str, str]:
+def _fila(item_code: str, cantidad: str, serie: str, party_code: str = "CLI001") -> dict[str, str]:
+    party_id = database.session.execute(database.select(Party.id).filter_by(code=party_code)).scalar_one()
     return {
         "document_ref": f"DN-{uuid4().hex[:6]}",
         "fecha": "2026-05-15",
@@ -63,37 +64,40 @@ def _fila(item_code: str, cantidad: str, serie: str) -> dict[str, str]:
         "uom": "UND",
         "bodega": "BOD01",
         "numero_serie": serie,
-        "tercero": "CLI001",
+        "tercero": party_id,
         "moneda": "NIO",
     }
 
 
-def test_importacion_rechaza_cantidad_mayor_a_una_unidad_serializada(app, entorno_contable):
+def test_importacion_rechaza_cantidad_mayor_a_una_unidad_serializada(entorno_contable_aislado):
     """La prevalidación replica la regla de una unidad por serie."""
-    del entorno_contable
+    app = entorno_contable_aislado.app
     with app.app_context():
+        _habilitar_cliente()
         item_code = _item_serializado()
         errores = DeliveryNoteAdapter().validate_document(
             [_fila(item_code, "2", f"SERIE-{item_code}")], {"company_id": "cacao"}
         )
 
-        assert any("exactamente una unidad" in error for error in errores)
+        assert errores == [f"Cada linea del item serializado '{item_code}' debe mover exactamente una unidad."]
 
 
-def test_importacion_rechaza_serie_faltante(app, entorno_contable):
+def test_importacion_rechaza_serie_faltante(entorno_contable_aislado):
     """Un item controlado por serie no puede importarse sin número."""
-    del entorno_contable
+    app = entorno_contable_aislado.app
     with app.app_context():
+        _habilitar_cliente()
         item_code = _item_serializado()
         errores = DeliveryNoteAdapter().validate_document([_fila(item_code, "1", "")], {"company_id": "cacao"})
 
-        assert any("requiere numero de serie" in error for error in errores)
+        assert errores == [f"El item de inventario '{item_code}' requiere numero de serie."]
 
 
-def test_importacion_rechaza_serie_de_otro_articulo(app, entorno_contable):
+def test_importacion_rechaza_serie_de_otro_articulo(entorno_contable_aislado):
     """Una serie existente no puede reutilizarse en un artículo distinto."""
-    del entorno_contable
+    app = entorno_contable_aislado.app
     with app.app_context():
+        _habilitar_cliente()
         item_code = _item_serializado()
         serie = f"SERIE-{uuid4().hex[:8]}"
         otro_item = _item_serializado()
@@ -102,12 +106,12 @@ def test_importacion_rechaza_serie_de_otro_articulo(app, entorno_contable):
 
         errores = DeliveryNoteAdapter().validate_document([_fila(item_code, "1", serie)], {"company_id": "cacao"})
 
-        assert any("registrado para otro art" in error for error in errores)
+        assert errores == [f"El numero de serie '{serie}' ya esta registrado para otro articulo."]
 
 
-def test_borrador_serializado_exige_una_unidad(app, entorno_contable):
+def test_borrador_serializado_exige_una_unidad(entorno_contable_aislado):
     """La validación de borradores también rechaza cantidades distintas de uno."""
-    del entorno_contable
+    app = entorno_contable_aislado.app
     with app.app_context():
         item_code = _item_serializado()
         linea = SimpleNamespace(
@@ -117,32 +121,36 @@ def test_borrador_serializado_exige_una_unidad(app, entorno_contable):
             qty_in_base_uom=2,
         )
 
-        with pytest.raises(ValueError, match="exactamente una unidad"):
+        with pytest.raises(ValueError, match="Cada linea de un item serializado debe mover exactamente una unidad"):
             validate_batch_serial_draft([linea])
 
 
-def test_importacion_rechaza_serial_no_disponible_para_salida(app, entorno_contable):
+def test_importacion_rechaza_serial_no_disponible_para_salida(entorno_contable_aislado):
     """#1629 QA: salida no puede importar serial ya entregado."""
-    del entorno_contable
+    app = entorno_contable_aislado.app
     with app.app_context():
+        _habilitar_cliente()
         item_code = _item_serializado()
         serie = f"SERIE-{uuid4().hex[:8]}"
         database.session.add(SerialNumber(item_code=item_code, serial_no=serie, serial_status="delivered", warehouse="BOD01"))
         database.session.commit()
         errores = DeliveryNoteAdapter().validate_document([_fila(item_code, "1", serie)], {"company_id": "cacao"})
-        assert any("disponible para salida" in e for e in errores)
+        assert errores == ["El serial no esta disponible para salida."]
 
 
-def test_importacion_rechaza_serial_duplicado_en_documento(app, entorno_contable):
+def test_importacion_rechaza_serial_duplicado_en_documento(entorno_contable_aislado):
     """#1629 QA: detecta duplicado intra-documento antes de persistir."""
-    del entorno_contable
+    app = entorno_contable_aislado.app
     with app.app_context():
+        _habilitar_cliente()
         item_code = _item_serializado()
         serie = f"SERIE-{uuid4().hex[:8]}"
+        database.session.add(SerialNumber(item_code=item_code, serial_no=serie, serial_status="available", warehouse="BOD01"))
+        database.session.commit()
         filas = [_fila(item_code, "1", serie), _fila(item_code, "1", serie)]
         filas[1]["document_ref"] = filas[0]["document_ref"]
         errores = DeliveryNoteAdapter().validate_document(filas, {"company_id": "cacao"})
-        assert any("duplicado" in e.lower() for e in errores)
+        assert errores == [f"El numero de serie '{serie}' esta duplicado en el documento importado."]
 
 
 def test_recepcion_rechaza_serial_entregado_sin_devolucion(entorno_contable_aislado):
@@ -153,12 +161,11 @@ def test_recepcion_rechaza_serial_entregado_sin_devolucion(entorno_contable_aisl
         serie = f"SERIE-{uuid4().hex[:8]}"
         database.session.add(SerialNumber(item_code=item_code, serial_no=serie, serial_status="delivered", warehouse="BOD01"))
         database.session.commit()
-        fila = _fila(item_code, "1", serie)
-        fila["tercero"] = "PRV001"
+        fila = _fila(item_code, "1", serie, party_code="PRV001")
 
         errores = PurchaseReceiptAdapter().validate_document([fila], {"company_id": "cacao"})
 
-        assert any("solo puede cambiar de bodega" in error for error in errores)
+        assert errores == ["El serial ya existe y solo puede cambiar de bodega mediante una transferencia."]
 
 
 def test_recepcion_rechaza_serial_existente_sin_transferencia(entorno_contable_aislado):
@@ -170,13 +177,11 @@ def test_recepcion_rechaza_serial_existente_sin_transferencia(entorno_contable_a
         database.session.add(SerialNumber(item_code=item_code, serial_no=serie, serial_status="available", warehouse="BOD01"))
         database.session.commit()
         adapter = PurchaseReceiptAdapter()
-        assert adapter.config.serial_allow_transfer is False
-        fila = _fila(item_code, "1", serie)
-        fila["tercero"] = "PRV001"
+        fila = _fila(item_code, "1", serie, party_code="PRV001")
 
         errores = adapter.validate_document([fila], {"company_id": "cacao"})
 
-        assert any("transferencia" in error.lower() for error in errores)
+        assert errores == ["El serial ya existe y solo puede cambiar de bodega mediante una transferencia."]
 
 
 def test_importacion_convierte_uom_antes_de_validar_serial(entorno_contable_aislado):
@@ -198,4 +203,4 @@ def test_importacion_convierte_uom_antes_de_validar_serial(entorno_contable_aisl
 
         errores = DeliveryNoteAdapter().validate_document([fila], {"company_id": "cacao"})
 
-        assert not any("serial" in error.lower() for error in errores)
+        assert not errores
