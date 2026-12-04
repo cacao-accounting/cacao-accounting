@@ -840,7 +840,7 @@
 | `tests/test_item_price_quick_edit_concurrency.py` | 8 | audited; KEEP 5, REFACTOR 3; 8→8; final 8 passed; relacionados 24 passed; dos mutaciones de concurrencia detectadas; linters OK; commit `68c9a66b` |
 | `tests/test_item_price_uom_precedence.py` | 2 | audited; KEEP 2; 2→2; final 2 passed; mutaciones UOM/cantidad detectadas; linters OK; commit `c3f1e789` |
 | `tests/test_item_uom_base_frozen_1334.py` | 4 | audited; KEEP 0, REFACTOR 4, REMOVE 1 redundante; 5→4; final 4 passed; relacionado #1847: 7 passed; dos mutaciones detectadas; linters OK; commit `05b2e7c9` |
-| `tests/test_item_uom_inactive_policy.py` | 3 | pending |
+| `tests/test_item_uom_inactive_policy.py` | 3 | audited; KEEP 1, REFACTOR 2; 3→3; final 3 passed; relacionados 30 passed; mutaciones de política detectadas; linters OK; commit `20dad1e8` |
 | `tests/test_journal_account_status.py` | 11 | pending |
 | `tests/test_journal_advance_import_functional.py` | 6 | pending |
 | `tests/test_journal_approval_missing_matrix.py` | 2 | pending |
@@ -5855,3 +5855,17 @@
 - Determinismo: UOM/códigos únicos, fecha y `Decimal` fijos, fixture restaura base por prueba; xdist verificado.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron.
 - Commit: `05b2e7c9` (`test: protege evidencia de UOM histórica`, `Refs: #1334`).
+
+
+### Revisión individual: `tests/test_item_uom_inactive_policy.py`
+
+- Módulo: I2F/UOM; una alta no debe ofrecer ni aceptar UOM inactiva, pero una edición debe conservar una UOM histórica inactiva, rechazar otra unidad inactiva y aceptar una unidad activa (#1927).
+- Dependencias: `app`, cliente admin autenticado, artículo/UOM persistidos con códigos UUID; ruta de formulario y servicios públicos `create_item_with_uoms`/`update_item_with_uoms`; sin mocks.
+- Línea base: 3 passed en 10.37 s. Final: 3 passed en 10.78 s con xdist. Archivos relacionados (`test_item_operational_uom_conversion.py`, `test_item_edit_company_scope.py`): lote combinado de 30 passed en 20.77 s.
+- Clasificación: KEEP 1 (selector nuevo solo ofrece UOM activa); REFACTOR 2 (alta forzada comprueba que el artículo no queda persistido; edición ejecuta servicio real, conserva la inactiva histórica visible, rechaza otra inactiva sin mutar y permite transición a activa). Conteo 3→3.
+- Contratos: la baja lógica no rompe referencias existentes; la edición no puede crear nuevas referencias inactivas; los formularios y el servicio concuerdan. La búsqueda de persistencia usa `filter_by(code=...)` porque `Item.code` no es la clave primaria del ORM; el antiguo `session.get(Item, item_code)` era un falso positivo.
+- Cálculos: no aplica.
+- Mutation checks: quitar la excepción para UOM históricas inactivas hizo fallar la conservación; omitir la política de UOM inactiva permitió la creación forzada y falló el test de rechazo/no persistencia. Código productivo restaurado. En la primera mutación la excepción prematura evitó el cleanup local y produjo error de FK en teardown del caso; el xdist de worker restauró su base y la validación final limpia pasó sin errores.
+- Determinismo: UUID por escenario, fixture elimina UOM/artículo y restaura worker; ejecución xdist validada.
+- Calidad: Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron.
+- Commit: `20dad1e8` (`test: valida edición de UOM inactiva`, `Refs: #1927`).
