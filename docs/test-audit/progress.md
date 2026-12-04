@@ -4988,3 +4988,11 @@
 - Resultado final: 2 casos paramétricos pasan; no hay dependencias del orden y xdist ejecutó bien. La pérdida de cobertura del comportamiento estructural no aplica, ya que se conserva el escenario XLSX y se añade CSV, donde se comprobó una brecha real.
 - Clasificación/counts: KEEP 1 contrato original de rechazo XLSX, REFACTOR 1 vía de entrada para verificar parse_file público, ADD 1 escenario CSV por la brecha demostrada; 1 prueba inicial, 2 instancias finales. Sin eliminaciones ni consolidaciones.
 - Commits: prueba `6f816788` (`test: valida duplicados CSV y XLSX`); corrección productiva mínima `c8723ae7` (`fix: rechaza encabezados CSV duplicados`). Evidencia productiva registrada en `production-code-changes.md`.
+
+### Validación global posterior al fix de encabezados CSV
+
+- Comando: `.venv/bin/python -m pytest -n auto`.
+- Resultado: **5.559 passed, 61 skipped, 208 warnings; 1.462,64 s (24:22)**, exit code 0.
+- Alcance: suite unitaria completa, ejecutada después de `c8723ae7`; incluye las dos variantes CSV/XLSX del contrato #1479.
+- Incidencias: ningún test falló. Los warnings incluyen claves JWT de pruebas más cortas que la recomendación, usos de `Query.get()` legado y advertencias existentes de ordenamiento SQLAlchemy; no impidieron la corrida.
+- Validación local; no equivale a CI de GitHub. No se hizo push.
