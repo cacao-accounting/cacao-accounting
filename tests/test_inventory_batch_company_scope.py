@@ -4,9 +4,13 @@
 """Inventory batch routes expose only authorized companies' stock evidence."""
 
 from datetime import date
+from decimal import Decimal
+from html.parser import HTMLParser
 from uuid import uuid4
 
 import pytest
+
+# pylint: disable=redefined-outer-name
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -26,6 +30,35 @@ from cacao_accounting.database import (
     Warehouse,
     database,
 )
+
+
+class _TableRows(HTMLParser):
+    """Collect rendered table cell values for semantic assertions."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        del attrs
+        if tag == "tr":
+            self._row = []
+        elif tag in {"td", "th"} and self._row is not None:
+            self._cell = []
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in {"td", "th"} and self._row is not None and self._cell is not None:
+            self._row.append("".join(self._cell).strip())
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
 
 
 @pytest.fixture
@@ -206,11 +239,22 @@ def test_batch_routes_limit_lists_balances_and_movements_to_authorized_companies
     assert ids["beta_batch_no"] not in listing.get_data(as_text=True)
 
     detail = client.get(f"/inventory/batch/{ids['shared_batch']}")
-    detail_html = detail.get_data(as_text=True)
     assert detail.status_code == 200
+    detail_html = detail.get_data(as_text=True)
     assert ids["alpha_warehouse"] in detail_html
-    assert "5.000000000" in detail_html
     assert ids["beta_warehouse"] not in detail_html
     assert f"VOUCHER-BETA-SECRET-{ids['suffix']}" not in detail_html
+
+    tables = _TableRows()
+    tables.feed(detail_html)
+    balance_row = next(row for row in tables.rows if row and row[0] == ids["alpha_warehouse"])
+    movement_row = next(
+        row
+        for row in tables.rows
+        if len(row) == 5 and row[1] == ids["alpha_warehouse"] and f"VOUCHER-ALPHA-{ids['suffix']}" in row[2]
+    )
+    assert Decimal(balance_row[1]) == Decimal("5")
+    assert Decimal(balance_row[2]) == Decimal("50")
+    assert Decimal(movement_row[3]) == Decimal("5")
 
     assert client.get(f"/inventory/batch/{ids['beta_batch']}").status_code == 404
