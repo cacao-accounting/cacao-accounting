@@ -691,7 +691,7 @@
 | `tests/test_drilldown_period_scope.py` (eliminado) | 2 | audited | REMOVE 2 verificaciones directas del helper privado `_build_drill_down_url`: el rango ya queda cubierto en HTML/HTTP y el período individual se valida en rutas funcionales. Baseline 2 passed/8.05 s; relacionados tras eliminar: 10 passed/11.75 s; checks lint/tipos OK salvo pylint no instalado; sin cambios de producto.
 | `tests/test_duplicate_line_metadata.py` | O2C/S2P: duplicación de solicitudes y cotizaciones | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed/10.20 s; archivo más pruebas de roles relacionadas 24 passed/21.73 s. Refuerza identidad/destino de copia, estado del origen y descripción/bodega. Mutación que omitió descripción detectada y revertida; diff productivo limpio. Black/Ruff/Flake8/mypy/pydocstyle pasan; pylint no instalado.
 | `tests/test_duplicate_payment_transfer.py` | CTM: alertas de cobro duplicado frente a transferencias internas | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | audited | Baseline 1 passed/7.76 s; final con 2 suites de transferencias relacionadas: 7 passed/11.88 s. Se comprueba que un cobro similar real emite warning y que transferencia no añade otro. Mutación quitando el guard detectada; restauración verificada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
-| `tests/test_ecommerce_catalog.py` | 11 | pending |
+| `tests/test_ecommerce_catalog.py` | eCommerce/O2C/I2F: catálogo, grupos, precios y disponibilidad por compañía | 11 | 8 | 3 | 0 | 0 | 0 | 0 | 11 | audited | Baseline 11 passed/9.85 s; final 11 passed/9.04 s tras restaurar mutación. Elimina solapamiento de setup entre escenarios de grupos, verifica membresía del mismo SKU por tenant y tasa cambiaria ausente. Cálculos: 100/36,50→2,7397 USD; 24−6=18 UND; factor 12→1,5 cajas disponibles. Mutación de sentido de tasa detectada. Black/Ruff/Flake8/mypy/pydocstyle OK; pylint no instalado.
 | `tests/test_email_queue_durability.py` | 4 | pending |
 | `tests/test_email_queue_identifier_validation.py` | 6 | pending |
 | `tests/test_entity_crud_validation.py` | 11 | pending |
@@ -4013,3 +4013,15 @@
 - Validación posterior: `.venv/bin/python -m pytest -n auto tests/test_duplicate_payment_transfer.py tests/test_bank_internal_transfer_batch_reconcile_1303.py tests/test_bank_reconciliation_internal_transfer_multicurrency.py -q` — 7 passed en 11.88 s. Black, Ruff, Flake8, mypy y pydocstyle pasan; pylint no instalado.
 - Hallazgos: no se hallaron expectativas erróneas; no se modificó producto.
 - Commit del test y registro: pendiente (`Refs: #2083`).
+
+### Revisión individual: `tests/test_ecommerce_catalog.py`
+
+- Módulos: catálogo eCommerce, precios O2C y disponibilidad I2F; protección de alcance multiempresa.
+- Dependencias/fixtures: `entorno_contable` y registros SQLAlchemy reales (`Item`, propiedades, grupos, `PriceList`, `ItemPrice`, `ExchangeRate`, `StockBin`, UOM y bodegas). 11 pruebas existentes, sin dependencia de servicios externos.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_ecommerce_catalog.py -q` — 11 passed en 9.85 s.
+- Clasificación: KEEP 8 pruebas de lectura/búsqueda/paginación, grupos únicos, reemplazo y eliminación sin borrar SKU, propiedades, disponibilidad, scope, bodegas inactivas y entradas inválidas. REFACTOR 3: el rechazo de grupos incompletos/repetidos ahora distingue membresía exclusiva por compañía de la exclusividad por SKU; la prueba de código grupal confirma que el mismo código normalizado y hasta el mismo SKU permanecen aislados entre `cacao` y `alpha`; la prueba de precio incluye ausencia de tasa FX y exige el error de dominio.
+- Cálculos independientes: lista en NIO 100 convertida a USD usando tasa NIO→USD = 1/36,50 da 2,739726… y, a cuatro decimales, 2,7397; precio por volumen 95 aplica desde cantidad 10. Stock: 24 UND reales menos 6 reservadas da 18 UND disponibles; 12 UND por CAJA produce 2 reales, 0,5 reservadas y 1,5 disponibles. Sin tolerancias monetarias.
+- Mutation check: cambiar la conversión de multiplicar por la tasa a dividirla produjo 3650,0000 USD y falló frente a 2,7397; producto restaurado inmediatamente. El nuevo caso elimina ambos sentidos de tasa y confirma `price_currency_unavailable`.
+- Validación posterior: archivo completo 11 passed en 9.04 s. No hay otros archivos que importen este servicio. Black, Ruff, Flake8, mypy y pydocstyle pasan para el test; pylint no está instalado.
+- Hallazgos: no se hallaron resultados erróneos. Se eliminó duplicación del setup de aislamiento tenant que ya queda más directamente demostrado. Sin cambios productivos.
+- Commit del test y registro: pendiente.
