@@ -843,7 +843,7 @@
 | `tests/test_item_uom_inactive_policy.py` | 3 | audited; KEEP 1, REFACTOR 2; 3→3; final 3 passed; relacionados 30 passed; mutaciones de política detectadas; linters OK; commit `20dad1e8` |
 | `tests/test_journal_account_status.py` | 11 | audited; KEEP 9, REFACTOR 2; 11→11; final 11 passed; relacionados 18 passed; mutaciones de guardas de alta/posteo detectadas; linters OK; commit `b02314f3` |
 | `tests/test_journal_advance_import_functional.py` | 6 | audited; REPLACE 3, REMOVE 3 duplicadas; 6→3; final 3 passed; archivo + normalización relacionada 20 passed; mutación de booleano detectada; linters OK; commit `0a845269` |
-| `tests/test_journal_approval_missing_matrix.py` | 2 | pending |
+| `tests/test_journal_approval_missing_matrix.py` | R2R/aprobaciones de diario | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | audited | Baseline/final 2 passed con xdist; KEEP ambos perfiles (admin y writer); mutación de nivel 0 detectada; checks OK; sin cambios al archivo. |
 | `tests/test_journal_boolean_advance_import.py` | 17 | pending |
 | `tests/test_journal_edit_currency_snapshot.py` | 7 | pending |
 | `tests/test_journal_historical_line_rates.py` | 3 | pending |
@@ -5895,3 +5895,16 @@
 - Mutation check: cambiar temporalmente la coerción a `bool(raw_value)` hizo fallar el caso `false` al persistir `True` y permitió que `quizá` se validara, por lo que falló el rechazo; el control `true` permaneció pasando. `journal_service.py` se restauró byte a byte y no hay diff productivo.
 - Paralelismo/calidad: cada caso crea su propia app/base aislada y usa un archivo temporal/referencia única. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. No se modificó código productivo ni configuración.
 - Commit de prueba: `0a845269` (`test: valida anticipos por importación CSV`, `Refs: #1197`).
+
+
+### Revisión individual: `tests/test_journal_approval_missing_matrix.py`
+
+- Módulo: R2R/aprobaciones para envío de diarios manuales (#1749); motor cloud activo sin regla que cubra el comprobante.
+- Dependencias: app compartida restaurada por prueba, `entorno_contable`, usuarios de referencia admin/writer, cliente autenticado y filas ApprovalMatrix reales. La prueba crea un rol escritor temporal con permiso de aprobar, deshabilita las reglas vigentes y restaura rol/configuración/estado al final. `log_create` se aísla porque el contrato objeto es la transición de envío, no la evidencia de auditoría de la creación preliminar.
+- Línea base: 2 passed en 8.58 s. Final: 2 passed en 10.07 s con `pytest -n auto`. Sin cambios del archivo.
+- Clasificación: KEEP 2; no hay refactor, consolidación, eliminación ni alta. Admin y writer son perfiles distintos: el primero privilegia aprobación directa y el segundo tiene autorización de aprobación por rol, pero ninguno debe recibir un estado de aprobación inventado sin una regla.
+- Contrato/assertions: POST de envío redirige con mensaje de ausencia de regla (y sin mensaje de aprobado/pendiente), comprobante persistido sigue `draft`, no hay `ApprovalRequest` ni `GLEntry`; cleanup verifica restauración de reglas y elimina rol/diario temporal.
+- Recalculo independiente: el diario de prueba tiene débito 100 NIO y crédito 100 NIO, balanceado 100=100 en `DEFAULT_BOOK`; el resultado de rechazo es cero GL. No hay cálculo fiscal, FX ni actualización de saldo.
+- Mutation check: cambiar temporalmente el guard `req_level == 0` en `ApprovalEngine.request_approval` para generar solicitud sin regla hizo fallar el caso `writer` en el mensaje de rechazo; el motor se restauró byte a byte. La comprobación adicional del estado, solicitud y GL se mantiene después del assertion de mensaje.
+- Determinismo/calidad: configuración se restablece, referencias son UUID y xdist pasa. Black, Ruff, Flake8, mypy, pydocstyle, Pylint 10/10 y `git diff --check` pasaron. Sin cambios productivos ni de test.
+- Commit de código: ninguno; el resultado se registra en el commit documental de la auditoría.
