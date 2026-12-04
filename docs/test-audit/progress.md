@@ -644,7 +644,7 @@
 | `tests/test_delivery_customer_validation.py` | 7 | audited |
 | `tests/test_delivery_note_inventory_authorization.py` | 6 | audited |
 | `tests/test_delivery_note_period_picker_scope.py` | 3 | audited |
-| `tests/test_delivery_note_return_source_1802.py` | 4 | pending |
+| `tests/test_delivery_note_return_source_1802.py` | O2C/I2F/R2R: origen de devoluciones, inventario y GL (#1802) | 4 | 0 | 3 | 0 | 1 | 0 | 0 | 3 | audited | Baseline 4 passed/13.69 s; final 3 passed/11.66 s; `test_delivery_note_source_access.py` 2 passed/8.50 s. Eliminada llamada redundante a helpers privados; HTTP valida la capacidad contra la entrega origen. Aserta por cada uno de dos libros cuenta e importe exactos en debe/haber, y ausencia de SLE/SVL/GL/book entries al rechazar. Mutación de cuentas invertidas detectada; Black/Ruff/Flake8/mypy/pydocstyle pasan; producto restaurado. Commit `c9b5391a` (#1802). |
 | `tests/test_delivery_note_source_access.py` | 2 | pending |
 | `tests/test_demo_default_cost_center.py` | 9 | pending |
 | `tests/test_demo_exchange_rates_consistency.py` | 2 | pending |
@@ -3542,3 +3542,14 @@
 - Mutation testing: cambiar temporalmente el resolver para retornar la compañía única del primer módulo hizo fallar el caso disjunto (`cacao` en vez de `None`). Producto restaurado, diff vacío; suite de archivo y related pasaron.
 - Determinismo/aislamiento: SQLite propia por `tmp_path`; la prueba de unidad limita monkeypatch al caso y el fixture restaura la base compartida al iniciar pruebas. xdist con cuatro workers pasó. Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado.
 - Sin cambios de test o producto: auditado sin commit de test.
+
+### Revisión individual: `tests/test_delivery_note_return_source_1802.py`
+
+- Módulo: O2C/I2F/R2R; devoluciones ligadas a entrega origen y publicación multilibro (#1802).
+- Dependencias/componentes: submit HTTP autenticado; SalesOrder, DeliveryNote y DocumentRelation; Stock Ledger, valuation layers, StockBin, ledger-book entries y GL en dos libros activos.
+- Resultado previo: 4 passed en 13.69 s. Resultado final: 3 passed en 11.66 s. Archivo relacionado `test_delivery_note_source_access.py`: 2 passed en 8.50 s.
+- REMOVE la prueba directa que invocaba `_validate_delivery_note_submit_source` y `_validate_sales_source_link`; el flujo HTTP positivo y el rechazo de capacidad de devolución prueban observablemente que se valida contra la entrega origen (2 unidades), no contra la orden heredada (5). REFACTOR los tres casos HTTP restantes: el éxito comprueba cuentas y montos GL por libro; los rechazos por relación revertida y sobredevolución comprueban ausencia de SLE, valuation layer, GL y entradas book.
+- Cálculo independiente: costo inicial 5 unidades/50 = 10 por unidad; salida de 2 × 10 = 20 (SLE −2/−20 y por libro débito COGS 20/crédito inventario 20); devolución de 2 × 10 = 20 (SLE +2/+20 y por libro débito inventario 20/crédito COGS 20). Inventario final 5 unidades/50. La devolución inválida de 3 unidades excede las 2 entregadas y no produce evidencia ni altera el stock posterior a la salida (3/30).
+- Mutation testing: invertir cuentas de debe/haber en el posteo hizo fallar el flujo positivo en la aserción de débito de COGS; una versión inicial de la assertion que solo comprobaba el conjunto de cuentas no detectó esa mutación y fue reforzada para validar importes por cuenta, ambos lados en cero y exactamente dos libros. Mutación revertida inmediatamente; diff de código productivo vacío.
+- Aislamiento/validación: pytest-xdist con cuatro workers pasó; Black, Ruff, Flake8, mypy y pydocstyle pasan; Pylint no instalado. No se alteraron fixtures ni configuración compartida.
+- Commit de pruebas: `c9b5391a` (`test: fortalece contrato de devoluciones`, `Refs: 1802`). Sin cambios al producto.
