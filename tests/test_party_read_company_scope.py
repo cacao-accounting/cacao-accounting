@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
@@ -17,6 +19,43 @@ from cacao_accounting.config import configuracion
 from cacao_accounting.database import CompanyParty, Currency, Entity, Modules, Party, User, UserCompanyAccess, database
 
 PASSWORD = "party-read-scope-password"
+
+# Pytest injects the module-scoped application fixture by its declared name.
+# pylint: disable=redefined-outer-name
+
+
+class PartyReadCase(NamedTuple):
+    """Inputs for one customer or supplier read-scope contract."""
+
+    user_id: str
+    list_path: str
+    detail_path: str
+    shared_id_key: str
+    private_id_key: str
+    shared_name: str
+    private_name: str
+    private_code: str
+    doctype: str
+
+
+class PartyReadPermissionCase(NamedTuple):
+    """Inputs for a read surface that requires module permission."""
+
+    list_path: str
+    detail_path: str
+    party_id_key: str
+    doctype: str
+    search_value: str
+
+
+class PartyFormCase(NamedTuple):
+    """Inputs for a form validation response with company-selector scope."""
+
+    user_id: str
+    new_path: str
+    edit_path: str
+    party_id_key: str
+    scope_module: str
 
 
 @pytest.fixture(scope="module")
@@ -183,74 +222,59 @@ def _authenticated_client(app: Flask, user_id: str) -> FlaskClient:
 
 
 @pytest.mark.parametrize(
-    (
-        "user_id",
-        "list_path",
-        "detail_path",
-        "shared_id_key",
-        "private_id_key",
-        "shared_name",
-        "private_name",
-        "private_code",
-        "doctype",
-    ),
+    "case",
     [
-        (
-            "party_sales_reader",
-            "/sales/customer/list",
-            "/sales/customer/{party_id}",
-            "customer_shared",
-            "customer_private",
-            "Cliente Compartido",
-            "Cliente Privado",
-            "CUS-PRIVATE",
-            "customer",
+        pytest.param(
+            PartyReadCase(
+                user_id="party_sales_reader",
+                list_path="/sales/customer/list",
+                detail_path="/sales/customer/{party_id}",
+                shared_id_key="customer_shared",
+                private_id_key="customer_private",
+                shared_name="Cliente Compartido",
+                private_name="Cliente Privado",
+                private_code="CUS-PRIVATE",
+                doctype="customer",
+            ),
+            id="customer",
         ),
-        (
-            "party_purchase_reader",
-            "/buying/supplier/list",
-            "/buying/supplier/{party_id}",
-            "supplier_shared",
-            "supplier_private",
-            "Proveedor Compartido",
-            "Proveedor Privado",
-            "SUP-PRIVATE",
-            "supplier",
+        pytest.param(
+            PartyReadCase(
+                user_id="party_purchase_reader",
+                list_path="/buying/supplier/list",
+                detail_path="/buying/supplier/{party_id}",
+                shared_id_key="supplier_shared",
+                private_id_key="supplier_private",
+                shared_name="Proveedor Compartido",
+                private_name="Proveedor Privado",
+                private_code="SUP-PRIVATE",
+                doctype="supplier",
+            ),
+            id="supplier",
         ),
     ],
 )
-def test_party_list_and_detail_require_authorized_module_company(
-    party_read_scope_app,
-    user_id: str,
-    list_path: str,
-    detail_path: str,
-    shared_id_key: str,
-    private_id_key: str,
-    shared_name: str,
-    private_name: str,
-    private_code: str,
-    doctype: str,
-):
+def test_party_list_and_detail_require_authorized_module_company(party_read_scope_app, case: PartyReadCase):
     """Only module readers see parties linked to one of their authorized companies."""
     app, ids = party_read_scope_app
-    client = _authenticated_client(app, user_id)
+    client = _authenticated_client(app, case.user_id)
 
-    listing = client.get(list_path)
+    listing = client.get(case.list_path)
     assert listing.status_code == 200
-    assert shared_name in listing.get_data(as_text=True)
-    assert private_name not in listing.get_data(as_text=True)
+    assert case.shared_name in listing.get_data(as_text=True)
+    assert case.private_name not in listing.get_data(as_text=True)
 
-    searched_listing = client.get(f"{list_path}?search={private_code}")
+    searched_listing = client.get(f"{case.list_path}?search={case.private_code}")
     assert searched_listing.status_code == 200
-    assert private_name not in searched_listing.get_data(as_text=True)
+    assert case.private_name not in searched_listing.get_data(as_text=True)
 
-    suggestions = client.get(f"/api/search-select?doctype={doctype}&q={private_code}")
+    suggestions = client.get(f"/api/search-select?doctype={case.doctype}&q={case.private_code}")
     assert suggestions.status_code == 200
-    assert private_name not in suggestions.get_data(as_text=True)
+    assert case.private_name not in suggestions.get_data(as_text=True)
 
-    private_detail = client.get(detail_path.format(party_id=ids[private_id_key]))
+    private_detail = client.get(case.detail_path.format(party_id=ids[case.private_id_key]))
     assert private_detail.status_code == 403
-    shared_detail = client.get(detail_path.format(party_id=ids[shared_id_key]))
+    shared_detail = client.get(case.detail_path.format(party_id=ids[case.shared_id_key]))
     assert shared_detail.status_code == 200
 
 
@@ -278,39 +302,38 @@ def test_party_detail_context_omits_other_company_settings(
 
 
 @pytest.mark.parametrize(
-    ("list_path", "detail_path", "party_id_key", "doctype", "search_value"),
+    "case",
     [
-        (
-            "/sales/customer/list",
-            "/sales/customer/{party_id}",
-            "customer_shared",
-            "customer",
-            "Cliente",
+        pytest.param(
+            PartyReadPermissionCase(
+                list_path="/sales/customer/list",
+                detail_path="/sales/customer/{party_id}",
+                party_id_key="customer_shared",
+                doctype="customer",
+                search_value="Cliente",
+            ),
+            id="customer",
         ),
-        (
-            "/buying/supplier/list",
-            "/buying/supplier/{party_id}",
-            "supplier_shared",
-            "supplier",
-            "Proveedor",
+        pytest.param(
+            PartyReadPermissionCase(
+                list_path="/buying/supplier/list",
+                detail_path="/buying/supplier/{party_id}",
+                party_id_key="supplier_shared",
+                doctype="supplier",
+                search_value="Proveedor",
+            ),
+            id="supplier",
         ),
     ],
 )
-def test_party_read_without_module_permission_is_denied(
-    party_read_scope_app,
-    list_path: str,
-    detail_path: str,
-    party_id_key: str,
-    doctype: str,
-    search_value: str,
-):
+def test_party_read_without_module_permission_is_denied(party_read_scope_app, case: PartyReadPermissionCase):
     """A company grant without the sales/purchases read permission grants no party access."""
     app, ids = party_read_scope_app
     client = _authenticated_client(app, "party_no_access")
 
-    listing = client.get(list_path)
-    detail = client.get(detail_path.format(party_id=ids[party_id_key]))
-    suggestions = client.get(f"/api/search-select?doctype={doctype}&q={search_value}&company=cacao")
+    listing = client.get(case.list_path)
+    detail = client.get(case.detail_path.format(party_id=ids[case.party_id_key]))
+    suggestions = client.get(f"/api/search-select?doctype={case.doctype}&q={case.search_value}&company=cacao")
 
     assert listing.status_code == 403
     assert detail.status_code == 403
@@ -355,14 +378,14 @@ def test_party_relationship_mutations_require_edit_permission(party_read_scope_a
 
 
 @pytest.mark.parametrize(
-    ("user_id", "edit_path", "party_id_key"),
+    ("user_id", "edit_path", "party_id_key", "expected_name"),
     [
-        ("party_sales_editor", "/sales/customer/{party_id}/edit", "customer_shared"),
-        ("party_purchase_editor", "/buying/supplier/{party_id}/edit", "supplier_shared"),
+        ("party_sales_editor", "/sales/customer/{party_id}/edit", "customer_shared", "Cliente Compartido"),
+        ("party_purchase_editor", "/buying/supplier/{party_id}/edit", "supplier_shared", "Proveedor Compartido"),
     ],
 )
 def test_party_edit_form_scopes_company_rows_and_rejects_foreign_mutations(
-    party_read_scope_app, user_id: str, edit_path: str, party_id_key: str
+    party_read_scope_app, user_id: str, edit_path: str, party_id_key: str, expected_name: str
 ):
     """Editing displays only authorized settings and cannot rewrite other-company links."""
     app, ids = party_read_scope_app
@@ -381,7 +404,7 @@ def test_party_edit_form_scopes_company_rows_and_rejects_foreign_mutations(
     with app.app_context():
         party = database.session.get(Party, ids[party_id_key])
         assert party is not None
-        assert party.name in {"Cliente Compartido", "Proveedor Compartido"}
+        assert party.name == expected_name
 
 
 @pytest.mark.parametrize(
@@ -485,55 +508,54 @@ def test_cloud_admin_party_reads_require_explicit_company_grants(party_read_scop
 
 
 @pytest.mark.parametrize(
-    ("user_id", "new_path", "edit_path", "party_id_key", "scope_module"),
+    "case",
     [
-        (
-            "party_sales_editor_all",
-            "/sales/customer/new",
-            "/sales/customer/{party_id}/edit",
-            "customer_shared",
-            "sales",
+        pytest.param(
+            PartyFormCase(
+                user_id="party_sales_editor_all",
+                new_path="/sales/customer/new",
+                edit_path="/sales/customer/{party_id}/edit",
+                party_id_key="customer_shared",
+                scope_module="sales",
+            ),
+            id="customer",
         ),
-        (
-            "party_purchase_editor_all",
-            "/buying/supplier/new",
-            "/buying/supplier/{party_id}/edit",
-            "supplier_shared",
-            "purchases",
+        pytest.param(
+            PartyFormCase(
+                user_id="party_purchase_editor_all",
+                new_path="/buying/supplier/new",
+                edit_path="/buying/supplier/{party_id}/edit",
+                party_id_key="supplier_shared",
+                scope_module="purchases",
+            ),
+            id="supplier",
         ),
     ],
 )
-def test_party_form_validation_rerenders_keep_company_selector_scope(
-    party_read_scope_app,
-    user_id: str,
-    new_path: str,
-    edit_path: str,
-    party_id_key: str,
-    scope_module: str,
-):
+def test_party_form_validation_rerenders_keep_company_selector_scope(party_read_scope_app, case: PartyFormCase):
     """Validation errors rerender forms with their action-scoped company selector."""
     app, ids = party_read_scope_app
-    client = _authenticated_client(app, user_id)
+    client = _authenticated_client(app, case.user_id)
 
-    create_response = client.post(new_path, data={"company": "cacao", "name": " "})
+    create_response = client.post(case.new_path, data={"company": "cacao", "name": " "})
     assert create_response.status_code == 200
     create_body = create_response.get_data(as_text=True)
-    assert f'company_scope_module: "{scope_module}"' in create_body
+    assert f'company_scope_module: "{case.scope_module}"' in create_body
     assert 'company_scope_action: "crear"' in create_body
 
     update_response = client.post(
-        edit_path.format(party_id=ids[party_id_key]),
+        case.edit_path.format(party_id=ids[case.party_id_key]),
         data={"company": ["cacao", "secreta"], "name": " "},
     )
     assert update_response.status_code == 200
     update_body = update_response.get_data(as_text=True)
-    assert f'company_scope_module: "{scope_module}"' in update_body
+    assert f'company_scope_module: "{case.scope_module}"' in update_body
     assert 'company_scope_action: "editar"' in update_body
 
     with app.app_context():
-        party = database.session.get(Party, ids[party_id_key])
+        party = database.session.get(Party, ids[case.party_id_key])
         assert party is not None
-        assert party.name in {"Cliente Compartido", "Proveedor Compartido"}
+        assert party.name == ("Cliente Compartido" if case.scope_module == "sales" else "Proveedor Compartido")
 
 
 def test_generic_party_catalog_applies_module_and_company_scope(party_read_scope_app):
