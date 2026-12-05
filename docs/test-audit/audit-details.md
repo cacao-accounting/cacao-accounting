@@ -1106,7 +1106,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_invoice_duplicate_taxes.py` | 1 | audited; KEEP 1: duplicar una factura con plantilla de IVA 15% conserva 100/115 en el borrador, al enviar postea por libro 5201 100, 2105 15 y 2101 115, con débito=crédito=grand_total; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.86 por R0914 preexistente); sin cambios; Refs: #2099 |
 | `tests/test_purchase_invoice_edit_base_currency.py` | 5 | audited; KEEP 5: la edición refresca base_currency desde la compañía, el impuesto manual reconcilia total/AP/GL por libro, una moneda activa recalcula tasa y base, y moneda inactiva o sin tasa revierte sin mutar cabecera ni líneas; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.57 por W0621 preexistente); sin cambios; Refs: #1822 |
 | `tests/test_purchase_invoice_receipt_allocation.py` | 4 | audited; KEEP 4: dos recepciones de 6 asignan 6+4 a una factura de 10, la tercera recibe 0, la concurrencia no sobreasigna y la pausa antes del insert serializa 6/4; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1689 |
-| `tests/test_purchase_invoice_receipt_line_link_1426.py` | 2 | pending |
+| `tests/test_purchase_invoice_receipt_line_link_1426.py` | 2 | audited; KEEP 2: la asignación usa la línea de recepción enlazada (tarifa 20/importe 100) y no la primera del mismo artículo; la línea no vinculada queda pendiente; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.76 por R0914/R0915 preexistentes); sin cambios; Refs: #1426 |
 | `tests/test_purchase_invoice_supplier_active_1302.py` | 4 | pending |
 | `tests/test_purchase_line_zero_amount.py` | 5 | pending |
 | `tests/test_purchase_matching_pending_lines_1425.py` | 3 | pending |
@@ -8179,6 +8179,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la capacidad de la línea de factura es el límite; la asignación concurrente debe serializarse. Las pruebas verifican cantidades por allocation y el total activo.
 - Capacidad de detección: asignar 6+6 o permitir que la tercera reciba capacidad haría fallar los totales; sin serialización la pausa no bloquearía a la segunda. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en archivo o motor externo bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_invoice_receipt_line_link_1426.py`
+
+- Módulo: S2P / asignación factura-recepción, prioridad de la línea origen vinculada (#1426).
+- Línea base y final: 2 passed en 10.92 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Con dos líneas del mismo artículo a tarifas 10 y 20, la relación documental apunta a la segunda; la allocation consume la línea de 20 por importe 100 y la línea de 10 no queda consumida. La prueba verifica la allocation activa y el importe persistido.
+- Recálculo/contrato: la relación guardada en la captura debe prevalecer sobre la búsqueda por `item_code`; no se debe consumir otra línea con distinto costo/bodega. La segunda prueba confirma que la línea no vinculada sigue libre.
+- Capacidad de detección: elegir la primera línea por código produciría tarifa 10 e importe 50, y la línea enlazada no sería la asignada; las aserciones fallarían. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada en archivo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.76 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
