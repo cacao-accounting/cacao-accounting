@@ -6495,3 +6495,12 @@
 - Hallazgo/alcance: los render tests usan modelos transitorios con plantilla real bajo request context; no escriben en catálogos ni dependen de datos residuales. Las assertions comprueban etiquetas visibles y tolerancias mostradas (5 %, 2 Absoluto, 7 Absoluto), sin recalcular reglas contables ni impuestos.
 - La ejecución paralela conserva aislamiento por objetos locales sin DB mutable. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No se modificó producto, workflow, fixtures compartidas, dependencias o coverage; mutation testing no ejecutado para el cambio de parser.
 - Commit de pruebas: `6e69a936` (`test: desacopla contratos de tablas HTML`).
+
+### Revisión individual: `tests/test_admin_password_revokes_credentials.py`
+
+- Módulo: seguridad de credenciales y administración (#1355). Contrato: cambio administrativo de contraseña invalida la contraseña anterior, elimina el token API, activa la nueva contraseña y revoca sesiones browser ya iniciadas.
+- Línea base: 1 passed en 7.65 s con xdist. Final: 1 passed en 7.42 s con xdist.
+- Clasificación: REFACTOR el test para emitir una sesión válida antes del cambio y comprobar después que esa misma sesión redirige a `/login`; elimina assertion del contador interno `auth_version`. KEEP la verificación funcional de contraseña anterior/nueva y token API limpiado. Fixture admin usa alias pytest estable para evitar falsos positivos de lint.
+- Mutation testing: se dejó temporalmente `auth_version` sin incremento al cambiar clave. El caso falló porque la sesión previamente válida aún recibió HTTP 200 en `/app` en vez de redirect a login. Helper restaurado byte por byte, `git diff --quiet -- cacao_accounting` confirmó árbol productivo limpio y el test pasó restaurado.
+- No hay cálculos contables. El usuario objetivo tiene ID UUID y cleanup; sin estado compartido, xdist activo. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan.
+- Commit de pruebas: `fd4ce93d` (`test: verifica revocación efectiva de sesiones`).
