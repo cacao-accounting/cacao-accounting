@@ -124,6 +124,7 @@ def _validate(app, ids, locked: Event, release: Event | None = None) -> str:
     with app.app_context():
         try:
             offer = database.session.get(SupplierQuotation, ids["offer"])
+            assert offer is not None
             _validate_award_suppliers(ids["company"], [offer], {ids["offer_item"]: offer.id})
             if release is not None:
                 locked.set()
