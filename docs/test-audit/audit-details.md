@@ -898,7 +898,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_module_entrypoint_credentials.py` | 2 | audited |
 | `tests/test_monthly_close_pending_recurring_link_2414.py` | 1 | audited |
 | `tests/test_monthly_close_recurring_replay_1816.py` | 5 | audited; KEEP 5 con assertions reforzadas sobre replay, journals, fechas y líneas GL por cuenta; cálculos independientes: 100 NIO débito en 5101 y 100 NIO crédito en 1101; 5→5; baseline 5 passed y final 5 passed con xdist; tres mutaciones de replay, fechas y recuperación pending detectadas; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `2b14f5bb` (`Refs: #1816`, `#1149`) |
-| `tests/test_multicurrency_proforma_corrector.py` | 3 | pending |
+| `tests/test_multicurrency_proforma_corrector.py` | 3 | audited; KEEP 3; REFACTOR invocación del método privado a `AccountingMapper.map_to_proforma`; el escenario declara 2.73972602739726027397260274 USD × 36.5 NIO/USD = 100 NIO; los correctores de redondeo y anticipo conservan 100 NIO y su equivalente transaccional; el caso balanceado no agrega línea; 3→3; baseline 3 passed y final 3 passed; mutación de reescalado detectada en ambas ramas (2 failed); Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `8ec71922` (`Refs: #1817`) |
 | `tests/test_naming_series_edit_labels.py` | 2 | pending |
 | `tests/test_naming_series_idempotency.py` | 3 | pending |
 | `tests/test_naming_series_monthly_prefix.py` | 8 | pending |
