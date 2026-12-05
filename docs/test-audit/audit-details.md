@@ -6975,3 +6975,11 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada. Borrar el token anterior o sustituirlo tras fallo hace fallar la comparación exacta; no consumirlo o no emitir un token distinto tras éxito falla en las aserciones de rotación.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
 - Commit de pruebas: `f4644ebc` (`test: strengthen password reset delivery checks`), Refs: #2023.
+
+## Validación global por cambio productivo
+
+- Motivo: el commit productivo `025791e4` (`fix: permite conciliación 3-way en posteo`) incorporó una corrección al control append-only para permitir la evidencia de conciliación generada en el posteo autorizado; se amplió la prueba de flujo S2P a matching 2-way y 3-way con auto-reconcile.
+- Comando en HEAD `478e3066`: `.venv/bin/pytest -n auto` — 5.652 casos, 5.591 passed, 61 skipped, 201 warnings; exit 0; 22:38; 4 workers.
+- La suite no reportó fallos. Al cierre se emitieron dos `PytestUnraisableExceptionWarning` durante callbacks de weak references de SQLAlchemy/Python con `KeyboardInterrupt`, aunque pytest terminó con código 0; coincide con una advertencia histórica registrada y queda como riesgo de entorno/runtime a observar.
+- Esta es la validación global exigida por el cambio productivo. Los archivos auditados sin cambios productivos continúan validándose individualmente; no se ejecutará la suite completa por cada archivo.
+- CI de GitHub para `025791e4`/`478e3066`: no verificado; no se ha hecho push.
