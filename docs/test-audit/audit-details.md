@@ -1189,7 +1189,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_recurring_template_negative_amounts.py` | 7 | audited; REFACTOR 1: `del entorno_contable` donde solo siembra, Pylint 10/10. KEEP 7: débito o crédito negativo (incluidos ambos) se rechaza sin persistir, un par positivo balanceado sí se crea, y valores `abc`/`NaN`/`Infinity` lanzan error de negocio; baseline/final 7 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2161 |
 | `tests/test_recurring_template_project_scope.py` | 3 | audited; REFACTOR 1: `del entorno_contable` donde solo siembra. KEEP 3: el validador rechaza proyecto de otra compañía y acepta el propio o vacío; el POST ajeno vuelve al formulario con flash sin persistir; el POST propio persiste la plantilla y una línea con el proyecto; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.12 por W0621); commit local pendiente de push; Refs: #2159 |
 | `tests/test_recurring_template_select_clearing.py` | 1 | audited; KEEP 1: el formulario incluye los siete callbacks `onClear` que limpian compañía/libros, moneda y cuenta/dimensiones/tercero; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1632 |
-| `tests/test_reorder_alerts_threshold.py` | 4 | pending |
+| `tests/test_reorder_alerts_threshold.py` | 4 | audited; KEEP 4: `min_stock_qty` es el umbral canónico; con 5/10 y stock 8 alerta faltante 2, `reorder_level` solo no alerta, cantidad igual al mínimo alerta con faltante 0 y stock 12 sobre mínimo 10 no alerta; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1587 |
 | `tests/test_report_batch_company_evidence.py` | 3 | pending |
 | `tests/test_report_company_required.py` | 11 | pending |
 | `tests/test_report_item_qty_base_uom_1037.py` | 3 | pending |
@@ -9009,6 +9009,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: al limpiar un selector no deben quedar identificadores serializados de la selección anterior. La prueba consulta la ruta real.
 - Capacidad de detección: conservar valores ocultos enviaría dimensiones inválidas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: prueba HTTP de solo lectura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_reorder_alerts_threshold.py`
+
+- Módulo: I2F / alertas de reposición, umbral canónico (#1587).
+- Línea base y final: 4 passed en 10.53 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. Con `reorder_level=5`, `min_stock_qty=10` y stock 8, la alerta usa mínimo 10 y faltante 2; `reorder_level=20` sin mínimo no alerta; stock igual al mínimo alerta con faltante 0; stock 12 sobre mínimo 10 no alerta.
+- Recálculo/contrato: 10 - 8 = 2; 10 - 10 = 0; el campo legado no genera alertas. Las pruebas usan el reporte real y `StockBin`.
+- Capacidad de detección: seguir usando `reorder_level` ocultaría el caso 5/10/8 o generaría alertas falsas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
