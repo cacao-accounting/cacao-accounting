@@ -24,7 +24,6 @@ from cacao_accounting.database import (
     PaymentEntry,
     PaymentReference,
     PurchaseInvoice,
-    PurchaseOrder,
     User,
     database,
 )
@@ -74,18 +73,6 @@ def _preparar(app) -> dict[str, str]:
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
         previous_advance = defaults.supplier_advance_account_id
         defaults.supplier_advance_account_id = anticipo_id
-        orden = PurchaseOrder(
-            company="cacao",
-            posting_date=date(2026, 5, 15),
-            docstatus=1,
-            document_no=f"PO-1704-{uuid4().hex[:6]}",
-            supplier_id=supplier.id,
-            supplier_name=supplier.name,
-            transaction_currency="NIO",
-            base_currency="NIO",
-            exchange_rate=Decimal("1"),
-            grand_total=Decimal("25"),
-        )
         factura = PurchaseInvoice(
             company="cacao",
             posting_date=date(2026, 5, 15),
@@ -100,18 +87,17 @@ def _preparar(app) -> dict[str, str]:
             grand_total=Decimal("25"),
             outstanding_amount=Decimal("25"),
         )
-        database.session.add_all([orden, factura])
+        database.session.add(factura)
         database.session.commit()
         return {
             "banco": cuenta_bancaria.id,
-            "orden": orden.id,
             "factura": factura.id,
             "proveedor": supplier.id,
             "previous_advance": previous_advance,
         }
 
 
-def _pagar(client, ids: dict[str, str], *, advance: bool, amount: str, lines: list[dict]) -> None:
+def _pagar(client, ids: dict[str, str], *, advance: bool, amount: str) -> str:
     """Envía el formulario de pago por la ruta real."""
     payload = {
         "payment_type": "pay",
@@ -122,7 +108,7 @@ def _pagar(client, ids: dict[str, str], *, advance: bool, amount: str, lines: li
         "party_type": "supplier",
         "party_id": ids["proveedor"],
         "advance_mode": advance,
-        "lines": lines,
+        "lines": [],
     }
     response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(payload)})
     assert response.status_code == 302, response.get_data(as_text=True)
@@ -141,7 +127,8 @@ def _aprobar(app, payment_id: str) -> None:
         database.session.commit()
 
 
-def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, entorno_contable, authenticated_client):
+@pytest.mark.usefixtures("entorno_contable")
+def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, authenticated_client):
     """El flujo real conserva is_advance y permite la aplicación posterior."""
     ids = _preparar(app)
     client = authenticated_client("admin")
@@ -155,7 +142,6 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, entorno_cont
             ids,
             advance=True,
             amount="25",
-            lines=[],
         )
         with app.app_context():
             database.session.remove()
@@ -182,7 +168,15 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, entorno_cont
             assert referencia.payment_id == payment_id
             assert referencia.reference_id == ids["factura"]
             assert referencia.allocated_amount == Decimal("25")
+            assert referencia.payment_amount == Decimal("25")
+            assert referencia.payment_exchange_rate == Decimal("1")
+            # Factura de 25 NIO menos aplicación de 25 NIO = saldo cero.
+            assert referencia.outstanding_amount == Decimal("25")
+            assert referencia.outstanding_amount_after == Decimal("0")
             assert database.session.get(PaymentReference, referencia.id) is not None
+            factura = database.session.get(PurchaseInvoice, ids["factura"])
+            assert factura is not None
+            assert factura.outstanding_amount == Decimal("0")
     finally:
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
@@ -192,7 +186,8 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, entorno_cont
         app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
 
 
-def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(app, entorno_contable, authenticated_client):
+@pytest.mark.usefixtures("entorno_contable")
+def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(app, authenticated_client):
     """Control negativo: un pago normal no adquiere is_advance ni aplica después."""
     ids = _preparar(app)
     client = authenticated_client("admin")
@@ -201,7 +196,7 @@ def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(app, ento
     app.config["MODO_ESCRITORIO"] = False
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     try:
-        payment_id = _pagar(client, ids, advance=False, amount="10", lines=[])
+        payment_id = _pagar(client, ids, advance=False, amount="10")
         with app.app_context():
             database.session.remove()
             recargado = database.session.get(PaymentEntry, payment_id)
@@ -211,14 +206,18 @@ def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(app, ento
         _aprobar(app, payment_id)
         with app.app_context():
             database.session.remove()
-            with pytest.raises(ValueError):
+            with pytest.raises(ValueError, match="El pago no está marcado como anticipo"):
                 apply_advance_to_invoice(
                     payment_id,
                     ids["factura"],
                     Decimal("10"),
                     date(2026, 5, 20),
                 )
-                database.session.commit()
+            references = database.session.scalars(database.select(PaymentReference).filter_by(payment_id=payment_id)).all()
+            assert references == []
+            factura = database.session.get(PurchaseInvoice, ids["factura"])
+            assert factura is not None
+            assert factura.outstanding_amount == Decimal("25")
     finally:
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
