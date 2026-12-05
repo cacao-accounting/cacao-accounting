@@ -1057,7 +1057,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_admin_views_render.py` | 3 | audited; KEEP 3: la lista, el alta y la configuración de impresión renderizan sus controles reales (enlaces, cuerpo/estilos/CSRF y validación externa), no solo el layout; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1928 |
 | `tests/test_print_button_company_contract.py` | 1 | audited; KEEP 1: toda llamada a `document_print_button` en plantillas declara `company=` y evita el fallback que podría autorizar otra compañía; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2055 |
 | `tests/test_print_context_stable_order.py` | 4 | audited; KEEP 4: referencias de pago y líneas de orden se ordenan por creación y desempatan por id, con numeración 1..n estable; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.31 por W0613 preexistente); sin cambios; Refs: #2177 |
-| `tests/test_print_continuous_paper_2402.py` | 11 | pending |
+| `tests/test_print_continuous_paper_2402.py` | 11 | audited; KEEP 11: plantilla continua conserva modo en modelo/versión, HTML sin tamaño fijo ni PDF, validación sin WeasyPrint, preview HTML, PDF 409 y barra sin acción PDF; el ciclo admin conserva `is_fixed_size` y el selector está traducido; baseline/final 11 passed con xdist; seis linters OK (Pylint 9.77 por W0621/R0914 preexistentes); sin cambios; Refs: #2402 |
 | `tests/test_print_decimal_canonicalization.py` | 20 | pending |
 | `tests/test_print_document_type_validation.py` | 11 | pending |
 | `tests/test_print_i18n_contract.py` | 6 | pending |
@@ -7699,6 +7699,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el orden impreso no debe depender del orden incidental de la base. Las pruebas construyen ids `Z…`/`A…` en orden inverso para distinguir el desempate por id del orden de inserción.
 - Capacidad de detección: retirar `id.asc()` haría fallar los dos casos de empate; ordenar por índice o inserción haría fallar los casos de `created` distinto. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite aislada por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.31 pasan. Pylint conserva `W0613` por el fixture no usado. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_continuous_paper_2402.py`
+
+- Módulo: impresión, papel continuo global sin PDF ni tamaño de página fijo (#2402).
+- Línea base y final: 11 passed en 26.48 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 11. El modelo nace fijo y el snapshot guarda el modo continuo; el HTML conserva el CSS de 58 mm, no impone tamaño y excluye la exportación PDF; la validación continua no llama a WeasyPrint y funciona globalmente por doctype; la rama fija sigue rechazando tamaño inválido; `render_pdf` rechaza la plantilla continua; preview HTTP es HTML, PDF directo devuelve 409 y la barra del documento oculta PDF cuando la predeterminada es continua; el ciclo admin conserva `is_fixed_size` y el selector está traducido al inglés.
+- Recálculo/contrato: el modo continuo no debe convertirse silenciosamente en carta ni habilitar PDF. La prueba HTTP usa un documento y plantilla reales y limpia el log/plantilla al final.
+- Capacidad de detección: si una ruta ignorara `is_fixed_size`, el preview impondría tamaño o el PDF devolvería 200; si el formulario perdiera el checkbox, fallaría la aserción del campo y la traducción. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite aislada y limpieza de recursos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.77 pasan. Pylint conserva `W0621` y `R0914`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
