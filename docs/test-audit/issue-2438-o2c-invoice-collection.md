@@ -34,4 +34,8 @@ Después de aprobar las dos entregas (3 y 5 unidades), se intentó crear otra en
 
 En ambos intentos y modos se verificó que `delivered_qty` siguiera en 8, la reserva en cero, el stock en 2 unidades/NIO 100, y que los conteos globales de SLE y GL no cambiaran. Quedaron exactamente dos entregas posteadas para la orden.
 
-Refs: #2438 #2461
+## Venta cobrada en su totalidad
+
+Con el mismo snapshot productivo `2aaa8504` se facturaron las 5 unidades de la segunda entrega por NIO 400 y se aplicó un recibo de cliente por NIO 400, en Desktop y Cloud SQLite. La factura y el recibo quedaron posteados; `ARAPLedgerEntry.document_balance` y `outstanding_amount` quedaron en cero. La cuenta bancaria recibió débito NIO 400 en cada libro activo. Reenviar el submit del recibo devolvió HTTP 400 y no cambió los conteos de `PaymentEntry` ni `GLEntry` ni el saldo AR.
+
+Refs: #2438 #2461 #2462
