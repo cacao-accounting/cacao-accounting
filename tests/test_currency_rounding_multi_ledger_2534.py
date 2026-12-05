@@ -133,3 +133,50 @@ def test_material_book_imbalance_is_not_hidden_by_rounding(entorno_contable_aisl
         )
         with pytest.raises(PostingError, match="excede el residuo"):
             _rounding_entries_if_needed(entries, proforma, context, ledger)
+
+
+def test_quantized_balanced_book_does_not_require_rounding_account(entorno_contable_aislado):
+    """Sub-cent source precision that vanishes symmetrically needs no GL adjustment."""
+    env = entorno_contable_aislado
+    with env.app.app_context():
+        context = CalculationContext(
+            company_id="cacao",
+            document_type="purchase_invoice",
+            event_type="purchase_invoice_confirmed",
+            transaction_direction="purchase",
+            transaction_date=date(2026, 5, 15),
+            posting_date=date(2026, 5, 15),
+            party_type="supplier",
+            party_id="party-test",
+            currency="USD",
+            company_currency="USD",
+            references=AccountingReferences(custom_references={}),
+        )
+        ledger = LedgerContext(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            ledger_id=str(inspect(env.book_primary).identity[0]),
+            voucher_type="purchase_invoice",
+            voucher_id=uuid4().hex[:26],
+            document_no=None,
+            naming_series_id=None,
+            accounting_period_id=None,
+            fiscal_year_id=None,
+            transaction_currency="USD",
+            company_currency="USD",
+            document_base_currency="USD",
+            exchange_rate=Decimal("1"),
+            document_remarks=None,
+        )
+        proforma = JournalEntryProforma(
+            lines=[
+                JournalEntryLineProforma(account_id="expense", debit=Decimal("1.004")),
+                JournalEntryLineProforma(account_id="payable", credit=Decimal("1.004")),
+            ]
+        )
+        entries = [
+            GLEntry(debit=Decimal("1.00"), credit=Decimal("0")),
+            GLEntry(debit=Decimal("0"), credit=Decimal("1.00")),
+        ]
+
+        assert _rounding_entries_if_needed(entries, proforma, context, ledger) == []
