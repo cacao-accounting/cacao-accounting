@@ -1206,7 +1206,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_s2p_purchase_receipt_return_cross_uom.py` | 1 | audited; KEEP 1: devolver 24 UND de una recepción de 2 CAJA (24 UND, 1800) valora 75 por UND y 1800 total, la asignación conserva 24 y 1800, el GL debit/credit queda en 1800 y stock registra -24/-1800; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.68 por R0914); sin cambios; Refs: #2148 |
 | `tests/test_s2p_purchase_receipt_return_supplier_1755.py` | 4 | audited; REFACTOR 1: aserción de lista vacía, Pylint 10/10. KEEP 4: alta con proveedor ajeno no crea borrador, con el proveedor del origen lo crea con `is_return`, editar a proveedor ajeno o vacío conserva el proveedor original y avisa “compartir compañía y proveedor”; baseline/final 4 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #1755 |
 | `tests/test_s2p_purchase_receipt_source_scope.py` | 24 | audited; KEEP 24: el origen ajeno no expone datos (403), el autorizado precarga proveedor, inventario no ve precios y compras sí, la API de líneas pendientes redacta precios según permiso, el POST resuelve tarifas del origen ignorando valores manipulados, la devolución solo acepta la recepción original, fuentes incompatibles dan 400 sin persistir y la lista relacionada respeta inventario; baseline/final 24 passed con xdist; seis linters OK (Pylint 9.24 por W0621); sin cambios; Refs: #1332, #1411, #2148 |
-| `tests/test_sale_item_eligibility.py` | 21 | pending |
+| `tests/test_sale_item_eligibility.py` | 21 | audited; KEEP 21: los cinco documentos O2C rechazan artículos inactivos o sin rol de venta sin persistir cabecera/línea, aceptan el artículo activo y vendible, y una aprobación posterior rechaza el borrador si el artículo se deshabilitó, conservando `docstatus=0` y la línea; baseline/final 21 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2124 |
 | `tests/test_sales_audit_update_inventory.py` | 1 | pending |
 | `tests/test_sales_cancel_error_message_1801.py` | 3 | pending |
 | `tests/test_sales_cancellation_lock.py` | 3 | pending |
@@ -9179,6 +9179,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 125 × 2 = 250 y 75 × 1 = 75; el precio oculto no puede alterarse desde el cliente. Las pruebas combinan rutas, API y modelos reales.
 - Capacidad de detección: confiar en el precio del formulario o en el id de otra compañía permitiría sobrevalorar o filtrar datos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app SQLite en memoria; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.24 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sale_item_eligibility.py`
+
+- Módulo: O2C / elegibilidad de artículos para venta en todo el ciclo (#2124).
+- Línea base y final: 21 passed en 18.89 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 21. Solicitud, orden, cotización, nota de entrega y factura rechazan un artículo inactivo o sin `is_sale_item` sin persistir cabecera ni línea; el mismo alta con artículo activo y vendible redirige y persiste; al deshabilitar el artículo después de crear el borrador, la aprobación responde con el mensaje y deja `docstatus=0` y la línea intacta.
+- Recálculo/contrato: la elegibilidad se valida al crear y al aprobar; el rechazo de factura es una redirección controlada, no un 500. Las pruebas usan rutas y modelos reales.
+- Capacidad de detección: validar solo al crear permitiría aprobar artículos deshabilitados después. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: la prueba repara el estado compartido del worker (módulo, acceso, series) para no depender del orden; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
