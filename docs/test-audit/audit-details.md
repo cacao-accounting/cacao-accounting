@@ -923,7 +923,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_non_finite_totals_1544.py` | 2 | audited; REFACTOR 2→2; error de finitud específico y preservación de totales existentes; mutación detectada |
 | `tests/test_note_list_pagination_status_1792.py` | 5 | audited; REFACTOR fixture; KEEP 5 contratos; mutación de endpoint incorrecto detectada; final 5 passed |
 | `tests/test_num2words_apocope.py` | 26 | audited; KEEP 26; REFACTOR 2 importes de float a Decimal; mutación detectó 8 regresiones |
-| `tests/test_numeric_configuration_boundaries.py` | 13 | audited; KEEP 13; REFACTOR 2 pruebas de aprobación hacia POST real y matching con modo explícito; mutación de tolerancia detectada; final 13 passed; checks OK; commit `7dd28a0d` |
+| `tests/test_numeric_configuration_boundaries.py` | 13 | audited; KEEP 13; REFACTOR 2 pruebas de aprobación hacia POST real y matching con modo explícito; mutación de tolerancia detectada; final 13 passed; checks OK; commit `7dd28a0d`; seguimiento desktop: 5 passed, 8 skipped en `5fb5df02` |
 | `tests/test_o2c_credit_sale.py` | 3 | audited; KEEP 3; REFACTOR extracción de preparación/evidencia y cobertura de estado del reembolso; mutación de fecha detectada; final 3 passed; checks OK; commit `9a6078bf` |
 | `tests/test_o2c_edit_error_handling.py` | 9 | audited; KEEP 9; REFACTOR asserts de cantidad/tarifa/importe tras error; final 9 passed; checks OK; commit `64a52e98` |
 | `tests/test_o2c_invoice_notification_delivery.py` | 2 | audited; KEEP 2 y REFACTOR fallo dirigido a `AuditTrail(action="email_sent")`; 2→2; baseline 2 passed, final 2 passed con xdist; linters OK; commit `2016d642` |
@@ -2134,6 +2134,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 - Riesgo/ambigüedad: el cuerpo histórico de #1547 menciona cubrir notas de débito, pero la implementación y entrega/QA final describen solo notas de crédito. El tratamiento de una relación invoice_reversal sobre una nota de débito no está especificado; no inventé la regla ni cambié producto. Pedí criterio al usuario y registraré su decisión. Los siete casos actuales son sobre créditos/devoluciones y no demuestran contratos de nota de débito.
 - Calidad: Black, Ruff, Flake8, mypy, pydocstyle, suites relacionadas y git diff --check pasan. Pylint no está disponible; no se añadió dependencia. Sin cambios a código productivo, workflows ni coverage.
 - Commit de prueba `b54394cf` (`test: audit applied credit balance contracts`; `Refs: 1547, 1113`).
+- Seguimiento de auditoría: se agregó el límite de corte que faltaba, parametrizado para cancelación y reversión el mismo día del corte (2026-06-01 23:59 UTC). Una relación terminada ese día no aplica: factura 100 y nota −30. El helper `_relation` se simplificó a `ended_at` para mantener Pylint 10/10. Resultado final: 9 passed; mutación del inicio del corte al día del reporte detectada por los dos casos nuevos; fuente restaurada y diff productivo vacío. Commit `e4949c85` (`test: cubre fin de relación en fecha de corte`; `Refs: #1547`).
 
 ### Revisión individual: `tests/test_balance_confirmation_attempts.py`
 
@@ -6733,6 +6734,7 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: se retiró temporalmente `non_negative=True` del validador compartido de matching; la prueba falló con `DID NOT RAISE`. El módulo productivo se restauró byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `7dd28a0d` (`test: valida límites numéricos por contrato`, Refs: #1746, #2108).
+- Seguimiento CI desktop: la matriz de aprobación es una función Cloud y su ruta responde 403 con `CACAO_ACCOUNTING_DESKTOP=True`; las dos pruebas de reglas ahora se omiten en ese modo, igual que el resto de pruebas de la matriz. Cloud: 13 passed; desktop: 5 passed, 8 skipped. Commit `5fb5df02` (`test: omite matriz de aprobación en escritorio`).
 
 
 ### Revisión individual: `tests/test_o2c_credit_sale.py`

@@ -1,6 +1,5 @@
 | Archivo de pruebas sin auditar | Estado |
 |---|---|
-| `tests/test_balance_confirmation_applied_notes_1547.py` | pending |
 | `tests/test_breadcrumb_accessible_name.py` | pending |
 | `tests/test_budget_action_permissions.py` | pending |
 | `tests/test_budget_control_i18n.py` | pending |
@@ -35,6 +34,8 @@
 | `tests/test_currency_contract_complete.py` | pending |
 | `tests/test_currency_default_uniqueness.py` | pending |
 | `tests/test_currency_precision_formatting.py` | pending |
+| `tests/test_currency_precision_policy_2534.py` | pending |
+| `tests/test_currency_rounding_multi_ledger_2534.py` | pending |
 | `tests/test_payment_posting_revalidates_outstanding.py` | pending |
 | `tests/test_payment_reconciliation_negative_gain_loss_1403.py` | pending |
 | `tests/test_payment_target_allocation_contract.py` | pending |
@@ -151,6 +152,7 @@
 | `tests/test_purchase_reconciliation_matched_qty.py` | pending |
 | `tests/test_purchase_reconciliation_pending_cutoff.py` | pending |
 | `tests/test_purchase_reconciliation_replay_1363.py` | pending |
+| `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_purchase_request_cancelled_offer_close_1423.py` | pending |
 | `tests/test_purchase_request_partial_order_close.py` | pending |
 | `tests/test_purchase_return_cancelled_landed_cost_1727.py` | pending |
@@ -187,6 +189,7 @@
 | `tests/test_r2r_exchange_revaluation.py` | pending |
 | `tests/test_r2r_hierarchy_company_scope.py` | pending |
 | `tests/test_r2r_income_statement_cost_classification.py` | pending |
+| `tests/test_r2r_journal_http_reports_2438.py` | pending |
 | `tests/test_r2r_monthly_close_uniqueness.py` | pending |
 | `tests/test_r2r_unit_hierarchy_concurrency.py` | pending |
 | `tests/test_receipt_quantities_against_po.py` | pending |
