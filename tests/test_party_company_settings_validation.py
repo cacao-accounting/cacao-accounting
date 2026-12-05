@@ -150,6 +150,22 @@ def _tax_rule(company: str, **overrides) -> str:
     return rule.id
 
 
+def _assert_no_company_settings(party_id: str) -> None:
+    """A rejected configuration must not leave either shared settings row behind."""
+    assert (
+        database.session.execute(
+            database.select(CompanyParty).filter_by(party_id=party_id, company="cacao")
+        ).scalar_one_or_none()
+        is None
+    )
+    assert (
+        database.session.execute(
+            database.select(PartyAccount).filter_by(party_id=party_id, company="cacao")
+        ).scalar_one_or_none()
+        is None
+    )
+
+
 def test_plantilla_debe_estar_activa_y_corresponder_al_rol():
     """#2130: rechaza plantillas inactivas o del tipo opuesto al rol."""
     application, ids = _crear_app()
@@ -158,10 +174,12 @@ def test_plantilla_debe_estar_activa_y_corresponder_al_rol():
             compra = _tax_template("cacao", "buying", active=False)
             with pytest.raises(ValueError, match="no esta activa"):
                 upsert_party_company_settings(ids["party"], "supplier", "cacao", _params(tax_template_id=compra))
+            _assert_no_company_settings(ids["party"])
 
             venta = _tax_template("cacao", "selling")
             with pytest.raises(ValueError, match="no corresponde al tipo de tercero"):
                 upsert_party_company_settings(ids["party"], "supplier", "cacao", _params(tax_template_id=venta))
+            _assert_no_company_settings(ids["party"])
 
             compra_activa = _tax_template("cacao", "buying")
             upsert_party_company_settings(ids["party"], "supplier", "cacao", _params(tax_template_id=compra_activa))
@@ -182,12 +200,14 @@ def test_regla_de_proveedor_debe_ser_retencion_al_pagar():
             no_retencion = _tax_rule("cacao", tax_type="tax")
             with pytest.raises(ValueError, match="debe ser una retención"):
                 upsert_party_company_settings(ids["party"], "supplier", "cacao", _params(default_tax_rule_id=no_retencion))
+            _assert_no_company_settings(ids["party"])
 
             evento_incorrecto = _tax_rule("cacao", recognition_event="invoice")
             with pytest.raises(ValueError, match="debe reconocerse al pagar"):
                 upsert_party_company_settings(
                     ids["party"], "supplier", "cacao", _params(default_tax_rule_id=evento_incorrecto)
                 )
+            _assert_no_company_settings(ids["party"])
 
             valida = _tax_rule("cacao")
             upsert_party_company_settings(ids["party"], "supplier", "cacao", _params(default_tax_rule_id=valida))
@@ -250,6 +270,7 @@ def test_update_extended_explicito_permite_limpiar_campos():
             upsert_party_company_settings(ids["party"], "customer", "cacao", _params())
             config = database.session.execute(database.select(CompanyParty)).scalar_one()
             config.default_cost_center = "CC-1"
+            config.default_business_unit = "UND-1"
             config.block_overdue = True
             database.session.commit()
 
