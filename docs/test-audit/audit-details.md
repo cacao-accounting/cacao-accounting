@@ -1048,7 +1048,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_portal_print_scope.py` | 8 | audited; REFACTOR 4→2: elimina llamadas al método privado y verifica alcance por rutas públicas de cliente y proveedor; KEEP 6 (cliente propio/ajeno, revocación por tercero o vínculo en preview/PDF); baseline 10 passed, final 8 passed con xdist; mutar el guard interno inferior no cambia la ruta pública porque la autorización superior ya rechaza; seis linters OK (Pylint 9.25 por W0621 preexistente); commit `e0bbaab3`; Refs: #1562 |
 | `tests/test_portal_supplier_pagination.py` | 3 | audited; KEEP 3: el portal de proveedor muestra 101 como total, pagina 100+1 sin solaparse y excluye facturas de otra compañía o de otro proveedor; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2266 |
 | `tests/test_posted_document_append_only.py` | 38 | audited; KEEP 38: documentos posteados de inventario/pago/retención/impuestos rechazan update/delete por ORM, Core y SQL en Desktop y Cloud; solo se permite estado de anulación y una nueva referencia en anticipos; baseline/final 38 passed con xdist; seis linters OK (Pylint 9.63 por W0621 preexistente); sin cambios; flujo R2R/I2F/S2P append-only |
-| `tests/test_posting_currency_balance_memo_1042.py` | 6 | pending |
+| `tests/test_posting_currency_balance_memo_1042.py` | 6 | audited; KEEP 6: una nota de usuario no evita el rechazo por desbalance en moneda de transacción ni postea GL; la nota equilibrada sí postea en dos libros de distinta moneda; solo las líneas FX generadas llevan el marcador interno; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.64 por W0212/W0612 preexistentes); sin cambios; Refs: #1042 |
 | `tests/test_price_list_checkbox_flags.py` | 3 | pending |
 | `tests/test_price_list_lookup_contract.py` | 3 | pending |
 | `tests/test_price_list_reference_validation.py` | 3 | pending |
@@ -7599,6 +7599,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la evidencia original debe conservarse intacta (`remarks`, `qty`, importes fiscales) tras cada intento, y la única mutación permitida es el ciclo de vida (`status`, `docstatus`) o una nueva fila append-only. La parametrización cruza modelo × operación × canal × modo, cubriendo las vías reales de escritura.
 - Capacidad de detección: cualquier control que solo cubra el ORM dejaría pasar Core/SQL y fallarían los casos correspondientes; un control que bloqueara toda mutación impediría la anulación legítima. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada por fixture y por modo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.63 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_posting_currency_balance_memo_1042.py`
+
+- Módulo: contabilidad / posting, control de balance por moneda de transacción y marcador interno de diferencias cambiarias (#1042).
+- Línea base y final: 6 passed en 13.15 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 6. Dos notas de usuario (`Diferencia cambiaria` y `Exchange Difference`) no evitan el rechazo de un asiento equilibrado en NIO pero desbalanceado en USD, y el asiento queda en borrador sin GL; el mismo texto en un asiento realmente equilibrado postea 4 líneas en dos libros con monedas distintas. Las otras pruebas confirman que la línea FX generada por transferencia lleva el marcador interno, que una nota de usuario no lo recibe y que el orquestador marca solo las líneas generadas de ganancia/pérdida.
+- Recálculo/contrato: las líneas USD 100×2 y 50×4 no cuadran; el rechazo debe ocurrir por moneda de transacción, no por el texto. El marcador interno es un parámetro tipado del escritor, no una heurística sobre `remarks`. La prueba directa de helpers privados se conserva porque el marcador no es observable por la API pública y constituye la defensa contra la inyección vía memo.
+- Capacidad de detección: si la validación se saltara por el memo, el asiento se postearía y fallarían el estado draft y la ausencia de GL; si el marcador se derivara del texto, fallarían las dos pruebas de marcador. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada con libros primario y secundario; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.64 pasan. Pylint conserva `W0212` por el helper privado y `W0612` por ids de banco no usados. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
