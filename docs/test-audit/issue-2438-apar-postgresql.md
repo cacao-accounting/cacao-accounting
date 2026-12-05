@@ -47,3 +47,19 @@ motor en esos caminos. El recorrido usa rutas HTTP autenticadas y controles
 internos activos.
 
 Commit: `01beadd7` (`test: verifica transferencias I2F en PostgreSQL`).
+
+## Cobro parcial y anulación O2C
+
+La prueba `test_venta_credito_abono_parcial_y_anulacion_conservan_evidencia`
+ahora selecciona entre el fixture SQLite aislado y el esquema temporal
+PostgreSQL. En ambos caminos postea factura de crédito, aplica un cobro
+parcial, rechaza una fecha de cancelación distinta a la fecha contable y
+después cancela en fecha válida. Comprueba que el saldo de AR se reabra y que
+las filas GL/AR-AP originales no se borren ni reactiven.
+
+SQLite pasó (**1 passed**) y omitió su variante PostgreSQL cuando no se habilitó
+el motor (**1 skipped**). Con PostgreSQL habilitado pasaron ambos fixtures
+(**2 passed**: SQLite y PostgreSQL). La cancelación se prueba mediante el
+servicio autorizado, no por ruta HTTP.
+
+Commit: `9e12ee18` (`test: verifica anulación O2C en PostgreSQL`).
