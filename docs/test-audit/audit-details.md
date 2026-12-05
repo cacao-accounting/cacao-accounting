@@ -1195,7 +1195,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_report_item_qty_base_uom_1037.py` | 3 | audited; KEEP 3: ventas suman 10 UND + 1 CAJA (12 UND) = 22 en UOM base, una línea histórica sin base conserva 7 transaccionales y compras también suman 22; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1037 |
 | `tests/test_report_ledger_validation.py` | 3 | audited; REFACTOR 1: `del entorno_contable` donde solo siembra, Pylint 10/10. KEEP 3: un libro inexistente y uno de otra compañía responden 400, un libro propio activo se acepta; baseline/final 3 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2194 |
 | `tests/test_report_operational_headers_i18n.py` | 4 | audited; KEEP 4: los encabezados citados traducen a español/inglés, todo msgid tiene traducción inglesa, compras por proveedor y margen bruto usan etiquetas traducidas en ambos idiomas y las rutas reales no filtran “Supplier Id”/“Gross Margin” crudos; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1953 |
-| `tests/test_report_reconciliation_company_scope.py` | 1 | pending |
+| `tests/test_report_reconciliation_company_scope.py` | 1 | audited; KEEP 1: el diagnóstico de conciliación de alfa solo devuelve su partida huérfana y su transacción sin contexto, el reporte coincide y ninguna fila expone datos de beta; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #911 |
 | `tests/test_restrictive_delete_guards.py` | 1 | pending |
 | `tests/test_return_serial_source_1754.py` | 6 | pending |
 | `tests/test_role_permission_labels_i18n.py` | 2 | pending |
@@ -9069,6 +9069,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: los msgids son español y el catálogo inglés debe cubrirlos; la UI inglesa no debe filtrar español. Las pruebas usan `force_locale`, catálogo y rutas reales.
 - Capacidad de detección: un msgid sin traducción dejaría texto español en la UI inglesa. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app compartida con limpieza de idioma/factura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_report_reconciliation_company_scope.py`
+
+- Módulo: R2R / conciliación bancaria, aislamiento por compañía (#911).
+- Línea base y final: 1 passed en 7.51 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Para alfa, el helper devuelve `orphan_reconciliation_item/missing-alpha` y `reconciliation_item_missing_context/txn-alpha`; el reporte coincide y ninguna fila contiene “beta-secret”.
+- Recálculo/contrato: los diagnósticos deben usar la compañía de la conciliación padre y no filtrar partidas de otra empresa. La prueba usa modelos y reporte reales.
+- Capacidad de detección: consultar todas las conciliaciones expondría identificadores de beta. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
