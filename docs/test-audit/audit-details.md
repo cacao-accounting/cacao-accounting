@@ -1093,7 +1093,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_comparison_posts_concurrency.py` | 1 | audited; KEEP 1: POST reales concurrentes de cierre y adjudicación devuelven 302, dejan un award coherente (con o sin línea) y ninguna ronda parcial; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2293 |
 | `tests/test_purchase_comparison_request_currency_1942.py` | 3 | audited; REFACTOR 1: docstring y fixture no usado, Pylint 10/10; KEEP 3 (moneda original/funcional/TC y tasa histórica exacta o anterior); baseline/final 3 passed con xdist; seis linters OK; commit pendiente; Refs: #1942 |
 | `tests/test_purchase_credit_note_cancellation.py` | 1 | pending |
-| `tests/test_purchase_credit_note_edit_type.py` | 2 | pending |
+| `tests/test_purchase_credit_note_edit_type.py` | 2 | audited; KEEP 2: la edición de una nota physical_return o commercial_adjustment preselecciona el tipo persistido y no la primera opción; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.26 por W0613/W0621 preexistentes); sin cambios; Refs: #1790 |
 | `tests/test_purchase_credit_note_physical_return_http.py` | 4 | pending |
 | `tests/test_purchase_credit_note_physical_return_lock.py` | 1 | pending |
 | `tests/test_purchase_credit_note_physical_return_post_concurrency.py` | 1 | pending |
@@ -8049,6 +8049,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la anulación no borra evidencia; agrega asientos compensados en la misma fecha y libera la capacidad para una nueva nota. Se verifica la suma AP 0 y débito=crédito por libro.
 - Capacidad de detección: no liberar la asignación impediría la nota de 30; borrar o reescribir asientos haría fallar los conteos y la suma; un GL descuadrado fallaría la comparación por libro. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada y PostgreSQL bajo la matriz; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.66 pasan. Pylint conserva `R0913`/`R0914`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_credit_note_edit_type.py`
+
+- Módulo: S2P / notas de crédito de compra, preselección del tipo al editar un borrador (#1790).
+- Línea base y final: 2 passed en 8.77 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Con `physical_return` se marca esa opción y no `commercial_adjustment`; con `commercial_adjustment` ocurre lo inverso. La prueba parametriza ambos tipos y crea la nota con proveedor/vínculo reales.
+- Recálculo/contrato: la plantilla debe reflejar el tipo persistido, no la primera opción del selector. Las aserciones sobre `selected` cubren ambos lados para evitar un falso positivo por orden del HTML.
+- Capacidad de detección: ignorar el campo persistido o marcar siempre la primera opción haría fallar uno de los dos casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.26 pasan. Pylint conserva `W0613`/`W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
