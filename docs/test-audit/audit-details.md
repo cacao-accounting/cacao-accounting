@@ -7212,4 +7212,4 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Resultado independiente: factura y pago comienzan con 100 NIO; asignar 25 NIO deja 75 NIO pendientes en ambos. El escenario usa NIO→NIO a tasa 1, sin conversión ni diferencia cambiaria. Cada solicitud inválida debe conservar 100 NIO y no dejar conciliación, referencia ni evento de asignación.
 - Capacidad de detección: al omitir temporalmente el guard `Decimal.is_finite()`, los 12 casos no finitos fallaron y el caso finito pasó. La mutación se restauró dentro de `finally`; `git diff --exit-code -- cacao_accounting` confirmó fuente productiva limpia.
 - Calidad y aislamiento: fixture SQLite aislada por prueba y ejecución paralela; Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos.
-- Commit de pruebas: pendiente de crear (`Refs: #1469`).
+- Commit de pruebas: `ace32a89` (`test: amplía rechazo de importes no finitos`), Refs: #1469.
