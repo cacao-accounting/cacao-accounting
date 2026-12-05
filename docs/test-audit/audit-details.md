@@ -1069,7 +1069,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_return_url.py` | 9 | audited; REFACTOR 1: ordena imports para eliminar C0411/C0412; KEEP 9 (URLs externas, esquemas, barra invertida, control, vacío y ruta interna); baseline/final 9 passed con xdist; seis linters OK (Pylint 8.42 por W0621 preexistente); commit pendiente de push; Refs: #1923 |
 | `tests/test_print_template_css_security.py` | 15 | audited; REFACTOR 1: ordena imports para eliminar C0411; KEEP 15 (cierre de style, HTML activo, CDATA, revalidación de CSS persistido y contenido pasivo); baseline/final 15 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente de push; Refs: #1930 |
 | `tests/test_print_template_duplication.py` | 2 | audited; KEEP 2: duplicar dos veces genera `_copy` y `_copy_2` en borrador sin colisión, y crear con código repetido devuelve error controlado sin duplicar; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.59 por W0621 preexistente); sin cambios; Refs: #1929 |
-| `tests/test_print_template_global_uniqueness.py` | 9 | pending |
+| `tests/test_print_template_global_uniqueness.py` | 9 | audited; KEEP 9: el esquema rechaza dos globales iguales, compañía y global coexisten, el seed repetido actualiza sin duplicar, un fallo revierte el lote, la colisión recupera la ganadora y dos sesiones convergen en una; el índice compila en SQLite/PostgreSQL/MySQL; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.37 por W0621/W0212 preexistentes); sin cambios; Refs: #2131 |
 | `tests/test_print_template_security_probe.py` | 2 | pending |
 | `tests/test_print_template_versions_ui.py` | 3 | pending |
 | `tests/test_print_validation_uniqueness.py` | 4 | pending |
@@ -7809,6 +7809,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el código duplicado no debe provocar 500 ni sobrescribir; la segunda copia debe buscar un sufijo libre. La prueba verifica el conjunto exacto de códigos y el conteo antes/después.
 - Capacidad de detección: reutilizar `_copy` haría fallar el conjunto o el conteo; permitir la creación repetida dejaría dos filas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa `app` compartida y limpia plantillas, usuario y rol creado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.59 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_template_global_uniqueness.py`
+
+- Módulo: impresión, unicidad global de plantillas y siembra tolerante a carreras (#2131).
+- Línea base y final: 9 passed en 27.25 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 9. El esquema rechaza dos filas globales con mismo tipo/código; una plantilla de compañía coexiste con la global; dos siembras seguidas conservan la fila y actualizan versión/cuerpo/CSS; un fallo a mitad del lote revierte todas las inserciones; una lectura obsoleta recupera la fila ganadora y conserva la transacción externa; dos sesiones concurrentes convergen en una global; el índice único compila en SQLite, PostgreSQL y MySQL.
+- Recálculo/contrato: la unicidad global debe expresarse sin índices parciales privativos y la siembra debe ser idempotente y atómica. Las pruebas usan bases SQLite independientes y una barrera real para la carrera.
+- Capacidad de detección: retirar el índice, confirmar inserciones parciales o no recuperar la colisión haría fallar los casos correspondientes. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: bases temporales por aplicación y limpieza de engines; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.37 pasan. Pylint conserva `W0621` y `W0212` de los helpers privados de seed. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
