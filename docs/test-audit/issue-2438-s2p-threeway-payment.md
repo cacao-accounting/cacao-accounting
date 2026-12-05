@@ -53,5 +53,22 @@ Los dos modos dieron los mismos resultados:
 
 Este recorrido confirma una integración S2P de extremo a extremo en ambas
 instalaciones SQLite y no reprodujo un bloqueo con controles activos. Cloud es
-solo diagnóstico; queda pendiente la validación sobre PostgreSQL. El resultado
-no certifica #2456 ni cambia los estados de #2426.
+solo diagnóstico; la validación adicional sobre PostgreSQL se registra abajo.
+El resultado no certifica #2456 ni cambia los estados de #2426.
+
+## Posting 2-way/3-way en PostgreSQL
+
+La regresión `test_purchase_invoice_flow_posting_2438.py` se amplió para
+ejecutar el posting HTTP de facturas basadas en recepción con matching 2-way y
+3-way, con controles internos activos, en Desktop SQLite, Cloud diagnóstico
+SQLite y Cloud PostgreSQL 16. PostgreSQL usa un esquema aislado descartado al
+final de cada variante.
+
+Resultado: **6 passed** al ejecutar los tres entornos juntos; la corrida
+SQLite independiente dio **4 passed, 2 skipped** porque las variantes
+PostgreSQL requieren habilitación explícita. Black, Ruff, Flake8, mypy,
+Pylint errors-only, pydocstyle y `git diff --check` pasaron. No se reprodujo
+una incompatibilidad del motor en el posting ni en la persistencia de la
+conciliación 3-way.
+
+Commit: `bde180c0` (`test: prueba factura S2P en PostgreSQL`).
