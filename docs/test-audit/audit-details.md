@@ -1062,7 +1062,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_document_type_validation.py` | 11 | pending |
 | `tests/test_print_i18n_contract.py` | 6 | pending |
 | `tests/test_print_link_company.py` | 2 | pending |
-| `tests/test_print_payment_document_types.py` | 3 | pending |
+| `tests/test_print_payment_document_types.py` | 3 | audited; KEEP 3: transferencia interna, cobro y pago se resuelven a bank_transfer, cash_receipt y payment_entry, y los tres existen en el registro de impresión; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2131 |
 | `tests/test_print_pdf_page_settings.py` | 19 | pending |
 | `tests/test_print_pdf_resource_security.py` | 4 | pending |
 | `tests/test_print_purchase_sample_context_1844.py` | 9 | pending |
@@ -7619,6 +7619,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la ausencia de un checkbox no debe convertirse en `True`; la lista predeterminada no debe desplazarse por una lista inactiva. La verificación de `ItemPrice` vacío confirma que el rechazo no crea efectos laterales.
 - Capacidad de detección: un valor por defecto `True` haría fallar la lista de solo compras o la inactiva; aceptar una predeterminada inactiva haría fallar la segunda prueba. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria con `StaticPool`, datos por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_payment_document_types.py`
+
+- Módulo: impresión, resolución de tipos documentales de pago y presencia en el registro (#2131).
+- Línea base y final: 3 passed en 8.79 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. El caso parametrizado comprueba que `internal_transfer`, `receive` y `pay` se resuelven a `bank_transfer`, `cash_receipt` y `payment_entry`, y que cada tipo resultante existe en el registro de impresión.
+- Recálculo/contrato: un tipo de pago no puede apuntar a un documento imprimible inexistente. La doble aserción (mapeo y registro) cubre ambos lados del contrato. La función privada `_document_type` se usa como unidad bajo prueba porque el mapeo no tiene otro punto de entrada público directo.
+- Capacidad de detección: cambiar una entrada del mapeo o retirar un tipo del registro haría fallar la parametrización correspondiente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: prueba pura sin base de datos, segura en xdist; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`

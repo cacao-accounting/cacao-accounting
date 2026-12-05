@@ -17,7 +17,6 @@
 | `tests/test_print_document_type_validation.py` | pending |
 | `tests/test_print_i18n_contract.py` | pending |
 | `tests/test_print_link_company.py` | pending |
-| `tests/test_print_payment_document_types.py` | pending |
 | `tests/test_print_pdf_page_settings.py` | pending |
 | `tests/test_print_pdf_resource_security.py` | pending |
 | `tests/test_print_purchase_sample_context_1844.py` | pending |
