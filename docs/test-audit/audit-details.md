@@ -1135,7 +1135,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_reconciliation_matched_qty.py` | 8 | audited; KEEP 8: 2-way y 3-way sobre-facturados reportan las 5 asignadas, UOM omitida usa la base, un match fallido reporta 0 y borrar líneas fuente no elimina la evidencia de conciliación; baseline/final 8 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #1076, #1425 |
 | `tests/test_purchase_reconciliation_pending_cutoff.py` | 3 | audited; KEEP 3: conciliación, asignación factura-recepción y devolución con fecha posterior al corte no reducen el pendiente histórico (10/100); la devolución de 4 reduce desde su fecha a 6/60; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.72 por W0621 preexistente); sin cambios; Refs: #1075 |
 | `tests/test_purchase_reconciliation_replay_1363.py` | 1 | audited; KEEP 1: el replay deriva reconciled/partial/disputed/cancelled desde eventos de texto MATCH_* y conserva el tipo en `events`; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1363 |
-| `tests/test_purchase_request_cancelled_offer_close_1423.py` | 2 | pending |
+| `tests/test_purchase_request_cancelled_offer_close_1423.py` | 2 | audited; REFACTOR 1: marca línea no usada; KEEP 2 (una oferta cancelada no cubre ni cierra la solicitud; una orden que cubre acredita el cierre como “Orden de Compra directa”, no comparativo); baseline/final 2 passed con xdist; seis linters OK (Pylint 9.41 por W0621 preexistente); commit pendiente; Refs: #1423 |
 | `tests/test_purchase_request_partial_order_close.py` | 23 | pending |
 | `tests/test_purchase_return_cancelled_landed_cost_1727.py` | 2 | pending |
 | `tests/test_purchase_return_exhausted_layer_1133.py` | 2 | pending |
@@ -8470,6 +8470,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: mapear mal un evento daría un estado incorrecto; omitir el evento en el snapshot fallaría la segunda aserción. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_request_cancelled_offer_close_1423.py`
+
+- Módulo: S2P / solicitudes, oferta cancelada y motivos de cierre (#1423).
+- Línea base y final: 2 passed en 9.21 s con xdist.
+- Clasificación: REFACTOR 1. Se renombró a `_line_id` el desempaquetado no usado del primer caso (`W0612`). KEEP 2: una oferta con `docstatus=2` no aporta cobertura ni cierra la línea; con una orden de 10 sí se cierra y el motivo es “Orden de Compra directa”, no el comparativo anulado.
+- Recálculo/contrato: la cobertura debe provenir de relaciones vigentes; una oferta cancelada no puede acreditar el cierre. La prueba reproduce reversión de relaciones y refresco de cachés.
+- Capacidad de detección: contar la oferta cancelada cerraría la solicitud sin orden; atribuir el cierre al comparativo daría el motivo incorrecto. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.41 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #1423.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
