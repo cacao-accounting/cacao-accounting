@@ -9,7 +9,14 @@ el dashboard de Bancos apunta al asistente canónico.
 
 from __future__ import annotations
 
+import os
 
+import pytest
+
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+@pytest.mark.skipif(DESKTOP, reason="El asistente de importación está deshabilitado en modo Desktop.")
 def test_dashboard_enlaza_al_asistente_canonico(authenticated_client):
     """El tablero lleva al asistente que ofrece importación de extractos."""
     client = authenticated_client("admin")
