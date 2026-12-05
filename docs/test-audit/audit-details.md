@@ -989,7 +989,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_non_finite_http_1469.py` | 13 | audited |
 | `tests/test_payment_reconciliation_rate_availability.py` | 5 | audited; KEEP 4, REFACTOR 1, REMOVE 1; reemplaza el falso caso inverso por cotización EUR→NIO aislada y assertion exacta NIO→EUR (`1/40 = 0.025`); elimina la comprobación directa coincidente redundante, ya cubierta por divergencia declarada y API; baseline 6 passed, final 5 passed con xdist; mutación de inversión detectada; linters completos OK |
 | `tests/test_payment_reconciliation_reference_id_1456.py` | 1 | audited; REFACTOR 1 a endpoint HTTP público; REMOVE 1 validador privado redundante; comprueba `reference_id` del esquema sin partidas ARAP materializadas; baseline 2 passed, final 1 passed con xdist; mutación legacy detectada; linters completos OK; Refs: #1456 |
-| `tests/test_payment_reconciliation_replay_2347.py` | 3 | pending |
+| `tests/test_payment_reconciliation_replay_2347.py` | 2 | audited; REFACTOR 2, REMOVE 1 duplicado del planner; conserva caller estándar para replay idéntico y conflicto de mismo ID con monto cambiado; verifica una sola referencia y saldos coherentes (75 NIO/75 NIO); baseline 3 passed, final 2 passed con xdist; mutación de rama replay detectada; linters completos OK; Refs: #2347 #1836 |
 | `tests/test_payment_reconciliation_subtype.py` | 2 | pending |
 | `tests/test_payment_reconciliation_type_validation.py` | 1 | pending |
 | `tests/test_payment_reference_decimal_validation.py` | 5 | pending |
@@ -7233,3 +7233,14 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: ejecutar de nuevo la validación genérica de open item para `payment_reconciliation` hizo que el endpoint respondiera inválido; la prueba falló. Mutación restaurada; `git diff --exit-code -- cacao_accounting` confirmó producto intacto; repetición final: 1 passed.
 - Calidad y aislamiento: IDs documentales únicos y fixture SQLite restaurada por prueba/worker; Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. No se alteraron flujos, fixtures compartidas ni configuración de xdist.
 - Commit de pruebas: `f199f489` (`test: valida reference_id por endpoint`), Refs: #1456.
+
+### Revisión individual: `tests/test_payment_reconciliation_replay_2347.py`
+
+- Módulo: CTM/AP-AR, idempotencia del motor de asignación (#2347, #1836). La repetición con igual clave y contenido no crea otra aplicación; contenido distinto bajo la misma clave es un conflicto.
+- Línea base: 3 passed en 12.75 s con xdist. Resultado final tras la mutación/restauración: 2 passed en 9.86 s con xdist.
+- Clasificación: REMOVE el primer test que llamaba `_plan_reconciliation_allocation` y repetía el camino de replay probado por `_apply_standard_reconciliation_allocation`. REFACTOR el caso restante de replay para verificar línea económica exacta, una sola referencia y saldos sin cambio; REFACTOR el conflicto para comprobar que la evidencia persistida y el saldo documental continúan intactos.
+- Escenario/cálculo: la factura original de 100 NIO tiene 25 NIO aplicados y 75 NIO pendientes; el pago de 100 NIO tiene una referencia económica de 25 NIO y quedan 75 NIO disponibles. Se pasa ese remanente al caller; un replay igual debe conservar una sola referencia por 25 NIO y los saldos en 75. Solicitar 30 NIO bajo la clave persistida de 25 NIO debe fallar por contenido diferente.
+- Alcance: prueba el caller de asignación que consume el resultado del planner. No afirma que el endpoint HTTP acepte el replay: el guard público que rechaza duplicados HTTP se cubre separadamente en `test_payment_reconciliation_http_replay_2365.py`.
+- Capacidad de detección: al ignorar temporalmente `plan.replayed_lines`, el caller lanzó `DocumentFlowError` por ausencia de línea y la regresión falló. Mutación restaurada y `git diff --exit-code -- cacao_accounting/document_flow/payment.py` confirmó el archivo productivo auditado limpio; repetición final del archivo: 2 passed.
+- Calidad/aislamiento: fixture SQLite aislada por prueba; sin colisiones xdist. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Este commit no incluye código productivo. Al registrar, el árbol tiene cambios ajenos no staged en `cacao_accounting/internal_control_service.py` y `tests/test_payment_withholding_cancellation_1807.py`, que se preservan.
+- Commit de pruebas: `dc3f7f5b` (`test: refuerza replay de conciliación`), Refs: #2347 #1836.
