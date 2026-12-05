@@ -38,7 +38,7 @@ def _ods_bytes(rows: list[list[str]], repeat_first_data_cell: bool = False, repe
 
 
 def test_tasas_parsea_ods_real():
-    """El parser de tasas no invoca getAttributeNS y conserva la fila."""
+    """El parser conserva monedas, fecha y tasa del archivo ODS."""
     contenido = _ods_bytes(
         [
             ["Moneda Origen", "Moneda Destino", "Fecha", "Tasa"],
@@ -46,7 +46,7 @@ def test_tasas_parsea_ods_real():
         ]
     )
 
-    filas = ExchangeRateImportService()._parse_ods(contenido)
+    filas = ExchangeRateImportService().parse_file("rates.ods", contenido)
 
     assert filas == [{"Moneda Origen": "USD", "Moneda Destino": "NIO", "Fecha": "2026-05-15", "Tasa": "36.5"}]
 
@@ -60,13 +60,13 @@ def test_presupuesto_parsea_ods_real():
         ]
     )
 
-    filas = BudgetImportService()._parse_ods(contenido)
+    filas = BudgetImportService().parse_file("budget.ods", contenido)
 
     assert filas == [{"Cuenta": "1101", "Centro de Costo": "ADM", "Mayo 2026": "10"}]
 
 
 def test_presupuesto_parsea_celdas_repetidas_ods():
-    """La repetición de columnas usa getAttribute y replica el valor."""
+    """Una celda que ocupa varias columnas mantiene su valor al expandirse."""
     contenido = _ods_bytes(
         [
             ["Cuenta", "Descripción", "Mayo 2026"],
@@ -75,10 +75,9 @@ def test_presupuesto_parsea_celdas_repetidas_ods():
         repeat_first_data_cell=True,
     )
 
-    filas = BudgetImportService()._parse_ods(contenido)
+    filas = BudgetImportService().parse_file("budget.ods", contenido)
 
-    assert filas and filas[0]["Cuenta"] == "1101"
-    assert filas[0]["Descripción"] == "1101"
+    assert filas == [{"Cuenta": "1101", "Descripción": "1101", "Mayo 2026": "Caja"}]
 
 
 def test_presupuesto_rechaza_columnas_repetidas_excesivas():
@@ -93,7 +92,7 @@ def test_presupuesto_rechaza_columnas_repetidas_excesivas():
     )
 
     with pytest.raises(ImportReadLimitError):
-        BudgetImportService()._parse_ods(contenido)
+        BudgetImportService().parse_file("budget.ods", contenido)
 
 
 def test_tasas_rechaza_columnas_repetidas_excesivas():
@@ -108,39 +107,27 @@ def test_tasas_rechaza_columnas_repetidas_excesivas():
     )
 
     with pytest.raises(ImportReadLimitError):
-        ExchangeRateImportService()._parse_ods(contenido)
-
-
-def _ods_typed_bytes() -> bytes:
-    from odf.opendocument import OpenDocumentSpreadsheet
-    from odf.table import Table, TableCell, TableRow
-    from odf.text import P
-
-    doc = OpenDocumentSpreadsheet()
-    t = Table(name="T")
-    r1 = TableRow()
-    for h in ["Moneda Origen", "Moneda Destino", "Fecha", "Tasa"]:
-        c = TableCell(valuetype="string")
-        c.addElement(P(text=h))
-        r1.addElement(c)
-    t.addElement(r1)
-    r2 = TableRow()
-    for v in ["USD", "NIO"]:
-        c = TableCell(valuetype="string")
-        c.addElement(P(text=v))
-        r2.addElement(c)
-    r2.addElement(TableCell(valuetype="date", datevalue="2026-05-15"))
-    r2.addElement(TableCell(valuetype="float", value="36.5"))
-    t.addElement(r2)
-    doc.spreadsheet.addElement(t)
-    out = io.BytesIO()
-    doc.save(out)
-    return out.getvalue()
+        ExchangeRateImportService().parse_file("rates.ods", contenido)
 
 
 def test_tasas_parsea_ods_tipos_office_value():
     """#1625 QA: lee celdas tipadas sin text:p."""
-    filas = ExchangeRateImportService()._parse_ods(_ods_typed_bytes())
+    contenido = _ods_bytes_with(
+        ["Moneda Origen", "Moneda Destino", "Fecha", "Tasa"],
+        [
+            (
+                1,
+                [
+                    _typed_cell("string", "USD"),
+                    _typed_cell("string", "NIO"),
+                    _typed_cell("date", datevalue="2026-05-15"),
+                    _typed_cell("float", value="36.5"),
+                ],
+            ),
+        ],
+    )
+
+    filas = ExchangeRateImportService().parse_file("rates.ods", contenido)
     assert filas == [{"Moneda Origen": "USD", "Moneda Destino": "NIO", "Fecha": "2026-05-15", "Tasa": "36.5"}]
 
 
@@ -193,7 +180,7 @@ def test_tasas_expande_filas_repetidas():
         ],
     )
 
-    filas = ExchangeRateImportService()._parse_ods(contenido)
+    filas = ExchangeRateImportService().parse_file("rates.ods", contenido)
 
     assert len(filas) == 2
     assert all(fila["Fecha"] == "2026-05-15" and fila["Tasa"] == "36.5" for fila in filas)
@@ -215,7 +202,7 @@ def test_presupuesto_expande_filas_repetidas():
         ],
     )
 
-    filas = BudgetImportService()._parse_ods(contenido)
+    filas = BudgetImportService().parse_file("budget.ods", contenido)
 
     assert len(filas) == 3
     assert all(fila == {"Cuenta": "1101", "Centro de Costo": "ADM", "Mayo 2026": "10"} for fila in filas)
@@ -238,7 +225,7 @@ def test_tasas_prioriza_el_valor_tipado_sobre_el_texto_visible():
         ],
     )
 
-    filas = ExchangeRateImportService()._parse_ods(contenido)
+    filas = ExchangeRateImportService().parse_file("rates.ods", contenido)
 
     assert filas == [{"Moneda Origen": "USD", "Moneda Destino": "NIO", "Fecha": "2026-05-15", "Tasa": "36.5"}]
 
@@ -259,7 +246,7 @@ def test_presupuesto_prioriza_el_valor_tipado_sobre_el_texto_visible():
         ],
     )
 
-    filas = BudgetImportService()._parse_ods(contenido)
+    filas = BudgetImportService().parse_file("budget.ods", contenido)
 
     assert filas[0]["Mayo 2026"] == "1500"
 
@@ -281,7 +268,7 @@ def test_tasas_usa_el_texto_si_el_valor_tipado_es_invalido():
         ],
     )
 
-    filas = ExchangeRateImportService()._parse_ods(contenido)
+    filas = ExchangeRateImportService().parse_file("rates.ods", contenido)
 
     assert filas[0]["Fecha"] == "15/05/2026"
 
@@ -304,7 +291,7 @@ def test_tasas_rechaza_filas_repetidas_excesivas():
     )
 
     with pytest.raises(ImportReadLimitError):
-        ExchangeRateImportService()._parse_ods(contenido)
+        ExchangeRateImportService().parse_file("rates.ods", contenido)
 
 
 def test_presupuesto_rechaza_filas_repetidas_excesivas():
@@ -324,7 +311,7 @@ def test_presupuesto_rechaza_filas_repetidas_excesivas():
     )
 
     with pytest.raises(ImportReadLimitError):
-        BudgetImportService()._parse_ods(contenido)
+        BudgetImportService().parse_file("budget.ods", contenido)
 
 
 def test_presupuesto_rechaza_producto_de_celdas_excesivo():
@@ -341,4 +328,4 @@ def test_presupuesto_rechaza_producto_de_celdas_excesivo():
     )
 
     with pytest.raises(ImportReadLimitError):
-        BudgetImportService()._parse_ods(contenido)
+        BudgetImportService().parse_file("budget.ods", contenido)
