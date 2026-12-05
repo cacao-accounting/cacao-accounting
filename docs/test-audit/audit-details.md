@@ -907,7 +907,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_naming_series_sequence_condition.py` | 3 | audited; REFACTOR 3→3; flujo público verifica folios exactos y secuencias persistidas; mutación de condición detectada |
 | `tests/test_non_finite_http_1544.py` | 3 | audited; REFACTOR 3→3; HTTP exige rechazo visible y ausencia de persistencia; mutación del coercer detectada |
 | `tests/test_non_finite_totals_1544.py` | 2 | audited; REFACTOR 2→2; error de finitud específico y preservación de totales existentes; mutación detectada |
-| `tests/test_note_list_pagination_status_1792.py` | 5 | pending |
+| `tests/test_note_list_pagination_status_1792.py` | 5 | audited; REFACTOR fixture; KEEP 5 contratos; mutación de endpoint incorrecto detectada; final 5 passed |
 | `tests/test_num2words_apocope.py` | 26 | pending |
 | `tests/test_numeric_configuration_boundaries.py` | 13 | pending |
 | `tests/test_o2c_credit_sale.py` | 3 | pending |
@@ -6647,3 +6647,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: al omitir temporalmente `Decimal.is_finite()`, ambos casos fallaron con `decimal.InvalidOperation` en cuantización, en vez del error de validación exigido. `numbers.py` se restauró byte por byte y no quedó diff bajo `cacao_accounting/`.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; validación final con 4 workers. Sin cambios productivos.
 - Commit de pruebas: `31ebacb9` (`test: exige rechazo explícito de total infinito`, Refs: #1544).
+
+
+### Revisión individual: `tests/test_note_list_pagination_status_1792.py`
+
+- Módulo: listados de notas de débito/crédito y devoluciones de compras/ventas (Refs: #1792). Issue `fixed`; las notas de venta se incluyen en los comentarios del issue como extensión del defecto original.
+- Dependencias: `entorno_contable_aislado`, un `ApprovalRequest` persistido, renderizado de los templates reales en el contexto de cada URL y una estructura mínima de paginación. No sustituye la consulta de estado por un mock.
+- Línea base: 5 passed en 14.06 s con `pytest -n auto`. Final: 5 passed en 16.33 s con `pytest -n auto`.
+- Clasificación: KEEP 5 escenarios de endpoint/doctype; REFACTOR infraestructura de paginación a `SimpleNamespace` y retiro del atributo mal escrito no usado. 5→5.
+- Contratos: cada enlace “Siguiente” mantiene el path listado y `page=2`; la solicitud real de aprobación `Pending Approval` se muestra para el doctype correspondiente. Casos: débito/crédito de compra, débito/crédito de venta y devolución de venta. No hay cálculos monetarios.
+- Mutation check: se reemplazó temporalmente el endpoint dinámico de paginación de compras por el endpoint de nota de crédito; la variante de débito falló y las demás cuatro pasaron. El template se restauró byte por byte; el diff productivo quedó vacío.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; prueba final con 4 workers.
+- Commit de pruebas: `3666c54d` (`test: simplifica fixture de paginación`, Refs: #1792).
