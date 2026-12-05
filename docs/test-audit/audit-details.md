@@ -895,7 +895,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_matching_config_hydration.py` | 23 | audited |
 | `tests/test_matching_config_legacy_invalid.py` | 2 | audited |
 | `tests/test_migration_chain_roundtrip.py` | 1 | audited |
-| `tests/test_module_entrypoint_credentials.py` | 2 | pending |
+| `tests/test_module_entrypoint_credentials.py` | 2 | audited |
 | `tests/test_monthly_close_pending_recurring_link_2414.py` | 1 | pending |
 | `tests/test_monthly_close_recurring_replay_1816.py` | 5 | pending |
 | `tests/test_multicurrency_proforma_corrector.py` | 3 | pending |
@@ -6477,8 +6477,8 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | Indicador | Estado reconciliado |
 |---|---|
 | Archivos de prueba `tests/**/test_*.py` actuales | 947 |
-| Archivos de prueba auditados con registro verificable | 472 |
-| Archivos de prueba pendientes | 475 |
+| Archivos de prueba auditados con registro verificable | 473 |
+| Archivos de prueba pendientes | 474 |
 | Archivos retirados desde la línea base | 17 |
 | Archivos nuevos desde la línea base | 2 |
 | Inventario de prueba inicial | 962 archivos, 5.740 casos |
@@ -6514,7 +6514,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 
 | Prioridad | Archivo / alcance | Estado |
 |---|---|---|
-| Archivos unitarios | 947 actuales; 472 con registro verificable | 475 pendientes; continuar secuencialmente |
+| Archivos unitarios | 947 actuales; 473 con registro verificable | 474 pendientes; continuar secuencialmente |
 | Fixtures, configuración y workflows | `tests/conftest.py`, `pyproject.toml` y workflows de CI | `tests/conftest.py` pendiente; configuración y workflows revisados; xdist/aislamiento por worker revisados |
 | Última suite completa local | `.venv/bin/pytest -n auto`: 5.590 passed, 61 skipped, 207 warnings en 24:54 (antes de añadir un caso) |
 | Regla vigente de validación | Tras el cambio de política del usuario, no se ejecutan suites completas localmente sin cambios productivos; cambios recientes son solo pruebas |
@@ -6585,3 +6585,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: se agregó temporalmente una tabla funcional dentro de `upgrade()`; la prueba falló mostrando `audit_mutation_probe`. La migración se restauró byte por byte y el diff productivo quedó vacío.
 - Determinismo/calidad: `tmp_path` evita colisiones en xdist. Black, Ruff, Flake8, pydocstyle y mypy pasan; Pylint 10/10. Sin cálculos contables ni cambios productivos.
 - Commit de prueba: `850d1c1f` (`test: refuerza baseline dummy de Alembic`, Refs: #1898).
+
+
+### Revisión individual: `tests/test_module_entrypoint_credentials.py`
+
+- Módulo: seguridad de bootstrap/credenciales iniciales del entrypoint (#1602).
+- Dependencias: fixture por prueba crea una app Cloud y SQLite en memoria aislada; inicialización real, consulta de usuario y `validar_acceso`; no usa mocks para sustituir el bootstrap.
+- Línea base: 2 passed en 32.04 s. Final tras la refactorización: 2 passed en 31.69 s con `pytest -n auto`. Una revisión intermedia encontró dos decoradores de fixture duplicados; se corrigió antes de la validación final.
+- Clasificación: KEEP el rechazo en producción sin credenciales y ausencia de usuario; REFACTOR el caso positivo para comprobar autenticación efectiva con la contraseña configurada, rechazo de la contraseña default y ausencia de usuario `cacao`; conteo 2→2. Se renombró la función de fixture conservando su nombre pytest para evitar una advertencia Pylint.
+- Contrato: el entrypoint no inicia con credenciales implícitas en producción; cuando se configuran, inicializa el usuario correcto con el secreto indicado. La prueba verifica el resultado funcional de autenticación y no el estado del hash.
+- Mutation check: se sustituyó temporalmente `passwd=cacao_passwd` por la credencial default en el entrypoint; el caso positivo falló al autenticar con la contraseña configurada. El archivo productivo se restauró byte por byte y el diff de `cacao_accounting/` quedó vacío.
+- Determinismo/calidad: app/base por prueba, variables de entorno fijadas con `monkeypatch`; Black, Ruff, Flake8, pydocstyle y mypy pasan; Pylint 10/10. Sin cálculos contables ni cambios productivos.
+- Commit de prueba: `f16cb0d4` (`test: valida credenciales del entrypoint`, Refs: #1602).
