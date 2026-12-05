@@ -930,7 +930,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_party_attachment_company_scope.py` | 9 | audited; refuerza la identidad admin y la ausencia de efectos del borrado denegado; mutación de tercero inactivo detectada; final 9 passed; checks OK; commit `0e33e489`; Refs: #1284 |
 | `tests/test_party_company_settings_dependent_filters.py` | 1 | audited; REMOVE 1 inspección literal del template (1→0): solo buscaba fragmentos fuente y no ejecutaba la interacción; `npm test` del cambio de filtro y `test_party_company_settings_validation.py` pasan; el rechazo server-side protege contra persistir opciones extranjeras; test commit `617d57d2`; Refs: #1632 |
 | `tests/test_party_company_settings_validation.py` | 11 | audited; KEEP 8, REFACTOR 3: ambos rechazos fiscales verifican que no queden filas `CompanyParty`/`PartyAccount`; el caso de limpieza parte de campos realmente configurados; final 11 passed; mutación de validación de plantilla detectada; checks completos OK; commit `77201224`; Refs: #2130 #1725 |
-| `tests/test_party_contact_email_validation.py` | 5 | pending |
+| `tests/test_party_contact_email_validation.py` | 5 | audited; KEEP 4, REFACTOR 1 para probar `Example.COM`→`example.com`; baseline 5 passed y final 5 passed; mutación quitando normalización detectada; checks completos OK; commit `13a66eb2`; Refs: #2202 |
 | `tests/test_party_control_account_1300.py` | 29 | pending |
 | `tests/test_party_detail_anchor_contract.py` | 2 | pending |
 | `tests/test_party_dual_role_preserves_customer_preferences.py` | 4 | pending |
@@ -6938,3 +6938,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: desactivé temporalmente la validación de estado de plantilla; el test falló porque la plantilla inactiva dejó de lanzar `ValueError`. Restauré `party_settings.py`, comprobé diff productivo limpio y repetí el archivo.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit: `77201224` (`test: verifica atomicidad de ajustes de terceros`, Refs: #2130 #1725).
+
+
+### Revisión individual: `tests/test_party_contact_email_validation.py`
+
+- Módulo: validación de correo opcional de contactos de clientes y proveedores (#2202).
+- Dependencias: app/usuario autenticado y SQLite aislado del fixture `app`; Party/CompanyParty/Contact/PartyContact reales; sin mocks ni servicios externos.
+- Línea base: 5 passed en 11.68 s con `pytest -n auto`. Final: 5 passed en 12.78 s con 4 workers.
+- KEEP cuatro escenarios: correo inválido al crear cliente y proveedor produce redirect controlado, mensaje y cero contactos; correo vacío crea contacto con `email=None`; edición inválida conserva el correo previo. REFACTOR el caso de correo válido para enviar un dominio no canónico `Example.COM` y exigir `example.com` persistido, conforme a la normalización aceptada para el servicio. Conteo 5→5.
+- Cálculo/expectativa independiente: no hay cálculos financieros. La expectativa del dominio en minúsculas es explícita y está respaldada por el contrato normalizador aceptado en #2202; el input y valor esperado difieren deliberadamente.
+- Mutation check: reemplacé temporalmente el resultado normalizado por el texto de entrada validado. La prueba falló al encontrar `@Example.COM` en lugar de `@example.com`. Restauré `party_management.py`, verifiqué diff productivo limpio y repetí el archivo.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. La supresión Pylint se limita a nombres de fixtures usados como argumentos pytest. Sin cambios productivos.
+- Commit: `13a66eb2` (`test: valida normalización de email de contacto`, Refs: #2202).
