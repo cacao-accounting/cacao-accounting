@@ -62,13 +62,21 @@ La regresión O2C compara explícitamente el saldo ledger directo de una nota no
 
 Verificación local: `test_purchase_receipt_return_posting.py`, `test_purchase_credit_note_cancellation.py`, `test_arap_aging_signed_credits_1585.py`, `test_balance_confirmation_applied_notes_1547.py`, `test_o2c_credit_sale.py` y `test_payment_reference_requires_relation.py`: 41 pruebas pasaron. Black, Ruff, Flake8, mypy y complexipy (máximo 20) también pasaron sobre el código contable; PostgreSQL Cloud queda pendiente.
 
+### AR/AP: cancelación de anticipos con neteo automático
+
+La cancelación de un anticipo aplicado reabría el saldo de la factura en AR/AP, pero dejaba vigente el comprobante GL automático «Neteo de anticipo contra factura». La reproducción con factura y anticipo posteados mostró CxC activa en cero en lugar de NIO 3,650 por libro luego de cancelar; la misma ruta podía dejar un saldo residual en la cuenta de anticipos. El defecto se debía a que el neteo era un comprobante contable independiente sin relación documental con el pago, por lo que el gancho de cancelación del pago no podía encontrarlo ni revertirlo.
+
+Se añadió una relación `payment_entry → journal_entry` de tipo `advance_settlement` para cada neteo automático. Al cancelar un pago, el flujo recupera los comprobantes relacionados y usa el servicio de anulación de comprobantes para conservar la evidencia original, añadir reversas GL y cancelar la relación. Cada neteo se anula en su fecha original; el pago conserva la fecha efectiva de su propia transición. No se duplica GL para la aplicación AP/AR.
+
+Las regresiones cubren anticipo de cliente parcial y total en libros múltiples, anticipo de proveedor parcial, saldo abierto y saldo cacheado después de la cancelación, reversión de la cuenta de anticipo, estado de la relación y permanencia de las filas GL originales. También se extendió la prueba que crea un anticipo de proveedor por ruta HTTP y luego cancela el pago mediante el servicio autorizado, verificando factura y ledger append-only. Verificación local: los cuatro módulos de pruebas de anticipos/asignación sumaron 27 pruebas pasadas; Black, Ruff, Flake8, mypy y complexipy pasaron en los archivos productivos editados. Se mantiene pendiente validar PostgreSQL Cloud.
+
 ## Correcciones locales relacionadas con #2438
 
 El historial local contiene los fixes ya propuestos para las dos incompatibilidades originales: actualización legítima de caches derivados y nueva evidencia append-only de conciliación 3-way al postear una factura. También existe el arreglo CTM para configurar moneda de la cuenta GL bancaria desde la UI. Los detalles, pruebas y commits se conservan en los comentarios de #2438 y los documentos de auditoría enlazados arriba; no se declara #2438 aceptado ni cerrado.
 
 ## Pendiente de la auditoría
 
-- Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (anticipos y reversiones).
+- Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (anticipos y reversiones), incluidos cortes históricos y reversión en período distinto.
 - Recorrer devoluciones de cliente y reembolso, anticipo de proveedor y aplicación, compras de servicios sin stock, y movimientos de inventario/valoración no cubiertos por los recorridos ya ejecutados.
 - Mantener la limitación de PostgreSQL Cloud como pendiente de entorno; los resultados Cloud SQLite son diagnósticos.
 - No modificar las etiquetas/estados de escenarios #2426 ni presentar estas pruebas como PASS de certificación.

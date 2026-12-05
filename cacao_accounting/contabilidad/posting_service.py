@@ -6118,6 +6118,8 @@ def _cancel_document(
     token = _LEDGER_CANCELLATION_ACTIVE.set((voucher_type, voucher_id))
     try:
         with database.session.begin_nested():
+            if isinstance(document, PaymentEntry):
+                _cancel_payment_advance_settlements(document, cancellation_context)
             _record_cancellation_transition(document, cancellation_context)
             document.docstatus = 2
             document.cancelled_at = database.func.now()
@@ -6152,6 +6154,32 @@ def _cancel_document(
             return result
     finally:
         _LEDGER_CANCELLATION_ACTIVE.reset(token)
+
+
+def _cancel_payment_advance_settlements(payment: PaymentEntry, context: Any) -> None:
+    """Reverse automatic GL settlements linked to a cancelled advance payment."""
+    from cacao_accounting.database import ComprobanteContable, DocumentRelation
+    from cacao_accounting.contabilidad.journal_service import cancel_submitted_journal
+
+    relations = database.session.scalars(
+        select(DocumentRelation).where(
+            DocumentRelation.source_type == "payment_entry",
+            DocumentRelation.source_id == str(payment.id),
+            DocumentRelation.target_type == "journal_entry",
+            DocumentRelation.relation_type == "advance_settlement",
+            DocumentRelation.status == "active",
+        )
+    ).all()
+    for relation in relations:
+        journal = database.session.get(ComprobanteContable, relation.target_id, with_for_update=True)
+        if journal is None or journal.status != "submitted":
+            continue
+        cancel_submitted_journal(
+            str(journal.id),
+            user_id=context.actor_user_id,
+            reason=f"Cancelación del anticipo {payment.document_no or payment.id}",
+            commit=False,
+        )
 
 
 def _validate_arap_gl_transition(document: Any, *, as_of_date: Any = None) -> None:

@@ -1917,6 +1917,20 @@ def _post_advance_settlement_journal(
     post_comprobante_contable(journal, ledger_code=[book.code for book in books] or None)  # type: ignore[misc]
     journal.status = "submitted"
     database.session.add(journal)
+    from cacao_accounting.document_flow.service import create_document_relation
+
+    create_document_relation(
+        source_type="payment_entry",
+        source_id=str(payment.id),
+        source_item_id=None,
+        target_type="journal_entry",
+        target_id=str(journal.id),
+        target_item_id=None,
+        qty=Decimal("1"),
+        rate=amount,
+        amount=amount,
+        relation_type="advance_settlement",
+    )
 
 
 def _document_total_for_allocation(document: Any) -> Decimal:

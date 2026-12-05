@@ -14,12 +14,14 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting.approval_engine import approved_execution
-from cacao_accounting.contabilidad.posting_service import submit_document
+from cacao_accounting.contabilidad.posting_service import cancel_document, submit_document
 from cacao_accounting.database import (
+    ARAPLedgerEntry,
     Accounts,
     Bank,
     BankAccount,
     CompanyDefaultAccount,
+    GLEntry,
     Party,
     PaymentEntry,
     PaymentReference,
@@ -128,6 +130,16 @@ def _aprobar(app, payment_id: str) -> None:
         database.session.commit()
 
 
+def _cancelar(app, payment_id: str) -> None:
+    """Cancela el anticipo contabilizado con la autorización de auditoría."""
+    with app.test_request_context("/"):
+        pago = database.session.get(PaymentEntry, payment_id)
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(pago, actor.id):
+            cancel_document(pago, reason="Prueba de cancelación de anticipo", actor_user_id=actor.id)
+        database.session.commit()
+
+
 @pytest.mark.usefixtures("entorno_contable")
 def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, authenticated_client):
     """El flujo real conserva is_advance y permite la aplicación posterior."""
@@ -179,6 +191,39 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, authenticate
             factura = database.session.get(PurchaseInvoice, ids["factura"])
             assert factura is not None
             assert factura.outstanding_amount == Decimal("0")
+
+            original_arap_ids = set(
+                database.session.scalars(
+                    database.select(ARAPLedgerEntry.id).where(ARAPLedgerEntry.document_id.in_([payment_id, ids["factura"]]))
+                ).all()
+            )
+            original_gl_ids = set(
+                database.session.scalars(
+                    database.select(GLEntry.id).where(GLEntry.voucher_id.in_([payment_id, ids["factura"]]))
+                ).all()
+            )
+            assert original_arap_ids
+            assert original_gl_ids
+
+        _cancelar(app, payment_id)
+        with app.app_context():
+            database.session.remove()
+            pago_cancelado = database.session.get(PaymentEntry, payment_id)
+            factura = database.session.get(PurchaseInvoice, ids["factura"])
+            assert pago_cancelado is not None and pago_cancelado.docstatus == 2
+            assert factura is not None and factura.outstanding_amount == Decimal("25")
+
+            current_arap = database.session.scalars(
+                database.select(ARAPLedgerEntry).where(ARAPLedgerEntry.document_id.in_([payment_id, ids["factura"]]))
+            ).all()
+            current_gl = database.session.scalars(
+                database.select(GLEntry).where(GLEntry.voucher_id.in_([payment_id, ids["factura"]]))
+            ).all()
+            assert original_arap_ids <= {entry.id for entry in current_arap}
+            assert original_gl_ids <= {entry.id for entry in current_gl}
+            assert len(current_arap) > len(original_arap_ids)
+            assert len(current_gl) > len(original_gl_ids)
+            assert all(entry.is_reversal or entry.is_cancelled for entry in current_gl if entry.id not in original_gl_ids)
     finally:
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()

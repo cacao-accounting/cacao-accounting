@@ -11,6 +11,8 @@ from uuid import uuid4
 
 import pytest
 
+from cacao_accounting.approval_engine import approved_execution
+from cacao_accounting.contabilidad.posting_service import cancel_document
 from cacao_accounting.database import (
     AccountingPeriod,
     ARAPLedgerEntry,
@@ -24,12 +26,13 @@ from cacao_accounting.database import (
     Party,
     PaymentEntry,
     PaymentReference,
+    PurchaseInvoice,
     SalesInvoice,
     User,
     database,
 )
 from cacao_accounting.document_flow import payment as payment_module
-from cacao_accounting.document_flow.payment import apply_advance_to_invoice
+from cacao_accounting.document_flow.payment import apply_advance_to_invoice, compute_outstanding_amount
 from cacao_accounting.document_flow.service import DocumentFlowError
 from cacao_accounting.internal_control_service import audit_actor
 
@@ -147,6 +150,109 @@ def _prepare_usd_invoice_and_nio_advance() -> tuple[SalesInvoice, PaymentEntry, 
     return invoice, payment, advance_account.id, books, receivable.id
 
 
+def _prepare_purchase_invoice_and_advance() -> tuple[PurchaseInvoice, PaymentEntry, str, list[Book], str]:
+    """Create a posted AP invoice and supplier advance in every active book."""
+    suffix = uuid4().hex[:8]
+    defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+    payable = database.session.get(Accounts, defaults.default_payable)
+    supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+    admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+    fiscal_year = database.session.execute(database.select(FiscalYear).filter_by(id="FY2026")).scalar_one()
+    period = database.session.execute(database.select(AccountingPeriod).filter_by(id="P2026-05")).scalar_one()
+    books = database.session.scalars(
+        database.select(Book)
+        .where(Book.entity == "cacao", Book.status == "activo")
+        .order_by(Book.is_primary.desc(), Book.code)
+    ).all()
+    advance = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1201")).scalar_one_or_none()
+    if advance is None:
+        advance = Accounts(
+            entity="cacao",
+            code="1201",
+            name="Anticipos a proveedores",
+            classification="asset",
+            account_type="supplier_advance",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(advance)
+        database.session.flush()
+    expense = database.session.get(Accounts, defaults.default_expense)
+    bank = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+    defaults.supplier_advance_account_id = advance.id
+    defaults.apply_advances_automatically = True
+
+    invoice = PurchaseInvoice(
+        company="cacao",
+        supplier_id=supplier.id,
+        supplier_name=supplier.name,
+        document_type="purchase_invoice",
+        document_no=f"PI-ADV-{suffix}",
+        posting_date=date(2026, 5, 15),
+        docstatus=1,
+        grand_total=Decimal("100"),
+        outstanding_amount=Decimal("100"),
+        base_grand_total=Decimal("100"),
+        base_outstanding_amount=Decimal("100"),
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+    )
+    payment = PaymentEntry(
+        company="cacao",
+        payment_type="pay",
+        party_type="supplier",
+        party_id=supplier.id,
+        posting_date=date(2026, 5, 15),
+        paid_amount=Decimal("100"),
+        received_amount=Decimal("100"),
+        currency="NIO",
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+        docstatus=1,
+        is_advance=True,
+        document_no=f"ADV-AP-{suffix}",
+        created_by=admin.id,
+    )
+    database.session.add_all([invoice, payment])
+    database.session.flush()
+    for book in books:
+        source_entries = [
+            (payable, Decimal("0"), Decimal("100"), "purchase_invoice", invoice.id),
+            (expense, Decimal("100"), Decimal("0"), "purchase_invoice", invoice.id),
+            (advance, Decimal("100"), Decimal("0"), "payment_entry", payment.id),
+            (bank, Decimal("0"), Decimal("100"), "payment_entry", payment.id),
+        ]
+        for account, debit, credit, voucher_type, voucher_id in source_entries:
+            database.session.add(
+                GLEntry(
+                    posting_date=date(2026, 5, 15),
+                    company="cacao",
+                    ledger_id=book.id,
+                    account_id=account.id,
+                    account_code=account.code,
+                    debit=debit,
+                    credit=credit,
+                    debit_in_account_currency=debit,
+                    credit_in_account_currency=credit,
+                    account_currency="NIO",
+                    company_currency="NIO",
+                    exchange_rate=Decimal("1"),
+                    party_type="supplier" if account in (payable, advance) else None,
+                    party_id=supplier.id if account in (payable, advance) else None,
+                    is_advance=voucher_type == "payment_entry",
+                    voucher_type=voucher_type,
+                    voucher_id=voucher_id,
+                    fiscal_year_id=fiscal_year.id,
+                    accounting_period_id=period.id,
+                )
+            )
+    database.session.commit()
+    return invoice, payment, advance.id, books, payable.id
+
+
 def test_neteo_multimoneda_publica_lineas_gl_exactas_por_libro(entorno_contable_aislado):
     """A USD 100 invoice and NIO 3650 advance settle at NIO 3650 per book."""
     app = entorno_contable_aislado.app
@@ -188,6 +294,158 @@ def test_neteo_multimoneda_publica_lineas_gl_exactas_por_libro(entorno_contable_
             assert (debit.debit, debit.credit) == (Decimal("3650"), Decimal("0"))
             assert (credit.debit, credit.credit) == (Decimal("0"), Decimal("3650"))
             assert sum((entry.debit - entry.credit for entry in book_lines), Decimal("0")) == Decimal("0")
+
+
+@pytest.mark.parametrize(("allocated", "book_value"), [(Decimal("40"), Decimal("1460")), (Decimal("100"), Decimal("3650"))])
+def test_cancelar_anticipo_aplicado_reconcilia_gl_y_reabre_factura(entorno_contable_aislado, allocated, book_value):
+    """Canceling an applied advance must reverse its settlement journal too."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        invoice, payment, advance_account_id, books, receivable_id = _prepare_usd_invoice_and_nio_advance()
+        actor = database.session.get(User, payment.created_by)
+        assert actor is not None
+        with audit_actor(actor.id, actor.name):
+            apply_advance_to_invoice(
+                payment.id,
+                invoice.id,
+                allocated,
+                date(2026, 5, 20),
+                exchange_rate=Decimal("36.5"),
+            )
+        database.session.flush()
+        original_payment_entries = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.voucher_type == "payment_entry",
+                GLEntry.voucher_id == payment.id,
+            )
+        ).all()
+        settlement = database.session.execute(
+            database.select(ComprobanteContable).filter_by(memo="Neteo de anticipo contra factura")
+        ).scalar_one()
+        settlement_entries_before = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.voucher_type == "journal_entry",
+                GLEntry.voucher_id == settlement.id,
+            )
+        ).all()
+        assert len(settlement_entries_before) == 2 * len(books)
+        for book in books:
+            book_settlement = [entry for entry in settlement_entries_before if entry.ledger_id == book.id]
+            assert sum((entry.debit for entry in book_settlement), Decimal("0")) == book_value
+            assert sum((entry.credit for entry in book_settlement), Decimal("0")) == book_value
+        assert compute_outstanding_amount(invoice) == Decimal("100") - allocated
+
+        with audit_actor(actor.id, actor.name), approved_execution(payment, actor.id):
+            cancel_document(payment, reason="Cancelación de prueba", actor_user_id=actor.id)
+
+        active_receivable_entries = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.company == "cacao",
+                GLEntry.account_id == receivable_id,
+                GLEntry.is_reversal.is_(False),
+                GLEntry.is_cancelled.is_(False),
+            )
+        ).all()
+        for book in books:
+            open_receivable = sum(
+                (entry.debit - entry.credit for entry in active_receivable_entries if entry.ledger_id == book.id), Decimal("0")
+            )
+            assert open_receivable == Decimal("3650")
+
+        assert compute_outstanding_amount(invoice) == Decimal("100")
+        assert invoice.outstanding_amount == Decimal("100")
+
+        advance_entries = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.company == "cacao",
+                GLEntry.account_id == advance_account_id,
+                GLEntry.ledger_id.in_([book.id for book in books]),
+                GLEntry.is_reversal.is_(False),
+                GLEntry.is_cancelled.is_(False),
+            )
+        ).all()
+        for book in books:
+            book_balance = sum(
+                (entry.debit - entry.credit for entry in advance_entries if entry.ledger_id == book.id), Decimal("0")
+            )
+            assert book_balance == Decimal("0"), [
+                (entry.voucher_type, entry.debit, entry.credit, entry.is_cancelled, entry.is_reversal)
+                for entry in advance_entries
+                if entry.ledger_id == book.id
+            ]
+        settlement_after = database.session.get(ComprobanteContable, settlement.id)
+        assert settlement_after is not None and settlement_after.status == "cancelled"
+        settlement_entries_after = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.voucher_type == "journal_entry",
+                GLEntry.voucher_id == settlement.id,
+            )
+        ).all()
+        assert len(settlement_entries_after) == 2 * len(settlement_entries_before)
+        assert all(entry.is_cancelled for entry in settlement_entries_before)
+        assert all(
+            entry.is_reversal
+            for entry in settlement_entries_after
+            if entry.id not in {row.id for row in settlement_entries_before}
+        )
+        settlement_relation = database.session.execute(
+            database.select(DocumentRelation).where(
+                DocumentRelation.source_type == "payment_entry",
+                DocumentRelation.source_id == payment.id,
+                DocumentRelation.target_type == "journal_entry",
+                DocumentRelation.target_id == settlement.id,
+                DocumentRelation.relation_type == "advance_settlement",
+            )
+        ).scalar_one()
+        assert settlement_relation.status == "reverted"
+        assert original_payment_entries
+
+
+def test_cancelar_anticipo_proveedor_revierte_el_neteo_ap(entorno_contable_aislado):
+    """The payable side restores AP and clears the supplier advance on cancellation."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        invoice, payment, advance_id, books, payable_id = _prepare_purchase_invoice_and_advance()
+        actor = database.session.get(User, payment.created_by)
+        assert actor is not None
+        with audit_actor(actor.id, actor.name):
+            apply_advance_to_invoice(payment.id, invoice.id, Decimal("40"), date(2026, 5, 20))
+        settlement = database.session.execute(
+            database.select(ComprobanteContable).filter_by(memo="Neteo de anticipo contra factura")
+        ).scalar_one()
+        assert settlement.status == "submitted"
+
+        with audit_actor(actor.id, actor.name), approved_execution(payment, actor.id):
+            cancel_document(payment, reason="Cancelación de prueba AP", actor_user_id=actor.id)
+
+        active_payable_entries = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.company == "cacao",
+                GLEntry.account_id == payable_id,
+                GLEntry.is_reversal.is_(False),
+                GLEntry.is_cancelled.is_(False),
+            )
+        ).all()
+        active_advance_entries = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.company == "cacao",
+                GLEntry.account_id == advance_id,
+                GLEntry.is_reversal.is_(False),
+                GLEntry.is_cancelled.is_(False),
+            )
+        ).all()
+        for book in books:
+            payable_balance = sum(
+                (entry.credit - entry.debit for entry in active_payable_entries if entry.ledger_id == book.id), Decimal("0")
+            )
+            advance_balance = sum(
+                (entry.debit - entry.credit for entry in active_advance_entries if entry.ledger_id == book.id), Decimal("0")
+            )
+            assert payable_balance == Decimal("100")
+            assert advance_balance == Decimal("0")
+        assert compute_outstanding_amount(invoice) == Decimal("100")
+        assert invoice.outstanding_amount == Decimal("100")
+        assert database.session.get(ComprobanteContable, settlement.id).status == "cancelled"
 
 
 def test_neteo_multimoneda_sin_tasa_no_deja_evidencia(entorno_contable_aislado):
