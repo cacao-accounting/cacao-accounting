@@ -108,4 +108,4 @@ def test_get_details_no_falla_por_modulo_inexistente(documents_tool_scenario):
                 document_type="sales_invoice",
                 document_id=ids["invoice"],
             )
-        assert excinfo.value.code != ErrorCode.MODULE_DISABLED, "El módulo 'documents' no debe evaluarse"
+        assert excinfo.value.code == ErrorCode.PERMISSION_DENIED, "El rechazo debe venir del ACL del módulo dueño"
