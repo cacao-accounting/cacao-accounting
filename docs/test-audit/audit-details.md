@@ -966,7 +966,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_payment_posting_lock_concurrency.py` | 1 | pending |
 | `tests/test_payment_posting_revalidates_outstanding.py` | 9 | pending |
 | `tests/test_payment_preload_company_scope.py` | 3 | audited; KEEP 3: acceso extranjero y usuario sin permiso responden 403 sin filtrar número/importe; miembro autorizado recibe el documento; baseline/final 3 passed con xdist; sin cambios ni commit de pruebas |
-| `tests/test_payment_reconciliation_candidates_scope.py` | 3 | pending |
+| `tests/test_payment_reconciliation_candidates_scope.py` | 3 | audited; REFACTOR 3: reemplaza la respuesta vacía por candidato de pago/tercero con opening AR; respuesta autorizada compara todo el JSON e importe `987.6500`; usuario solo Sales recibe 403 sin datos de pago; compañía Beta ajena recibe 403 y no expone su candidato; baseline 3 passed/9.69 s, final 3 passed/15.97 s con xdist; seis checks OK; commit `7f7d1d73`; Refs: #1104 |
 | `tests/test_payment_reconciliation_http_replay_2365.py` | 2 | pending |
 | `tests/test_payment_reconciliation_import_accumulated.py` | 9 | pending |
 | `tests/test_payment_reconciliation_import_party_scope.py` | 3 | pending |
@@ -7110,6 +7110,21 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada; omitir el chequeo de compañía hace que el escenario Alpha ya no cumpla el 403 y que la información marcada sea accesible.
 - Linters: sin cambios al archivo; no se ejecutaron linters en esta revisión.
 - Commit: no requerido; se conservaron las pruebas existentes.
+
+
+### Revisión individual: `tests/test_payment_reconciliation_candidates_scope.py`
+
+- Módulo: CTM/RBAC, API de candidatos para conciliación de pagos y saldos AR/AP (#1104).
+- Dependencias: fixture de app/SQLite en memoria, usuarios y roles reales, terceros y pagos Alpha/Beta identificables, entradas opening del AR ledger y endpoint JSON autenticado.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_reconciliation_candidates_scope.py` — 3 passed en 9.69 s. Durante la refactorización, la primera expectativa numérica como JSON number falló: la respuesta preserva Decimal exacto como string. Tras corregir la expectativa al contrato serializado `"987.6500"`, resultado final 3 passed en 15.97 s con cuatro workers.
+- Clasificación: REFACTOR 3. El caso positivo ya no acepta dos listas vacías; verifica el pago real candidato y cada campo público. Los rechazos ahora también aseguran que número de documento, ID/nombre del tercero e importe no aparecen en la respuesta.
+- Contratos: Sales sin permiso de Caja obtiene 403 para candidatos Alpha sin revelar datos; Sales+Caja en Alpha recibe la lista exacta del pago abierto; el mismo usuario no puede leer candidatos de Beta fuera de su acceso de compañía.
+- Cálculo independiente: el pago recibido es 987.65 NIO y su apertura AR es −987.65. Sin asignaciones ni movimientos de cierre, el pendiente disponible es |−987.65| = 987.65 NIO. `ARAPLedgerEntry` Numeric(20,4) se serializa conservando escala como `"987.6500"`; la expectativa procede de la entrada ledger sembrada, no de una segunda llamada al cálculo.
+- Límite de aislamiento: `UserCompanyAccess` es un scope común a módulos y el chequeo de Ventas también se ejecuta después del chequeo de Caja. Por ello, el caso Beta demuestra el 403/no-leak observable, pero no distingue por sí solo una omisión aislada del control de compañía de Caja: Ventas también impediría el acceso. El caso Sales-sin-Caja sí detecta omitir la autorización de módulo Caja. No se inventa una granularidad por módulo que el modelo RBAC no ofrece.
+- Aislamiento: app/DB y usuario UUID por fixture; datos Alpha/Beta independientes; no usa DB compartida. xdist con cuatro workers pasa.
+- Mutación: no ejecutada. Las assertions están orientadas a detectar datos expuestos y cambios del payload autorizado; no se afirma un resultado de mutation testing.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan.
+- Commit de pruebas: `7f7d1d73` (`test: verify payment candidate access scope`), Refs: #1104.
 
 ### Revisión individual: `tests/test_payment_exchange_rate_date_bind.py`
 
