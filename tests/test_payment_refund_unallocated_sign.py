@@ -21,6 +21,7 @@ from cacao_accounting.database import (
     Party,
     PaymentEntry,
     PaymentReference,
+    PurchaseInvoice,
     database,
 )
 from cacao_accounting.document_flow.payment import compute_payment_unallocated_amount
@@ -42,8 +43,8 @@ def _payment(payment_type: str, party_type: str, amount: Decimal) -> PaymentEntr
         party_type=party_type,
         party_id=party_id,
         posting_date=FECHA,
-        paid_amount=amount,
-        received_amount=amount,
+        paid_amount=amount if payment_type == "pay" else Decimal("0"),
+        received_amount=amount if payment_type == "receive" else Decimal("0"),
         currency="NIO",
         transaction_currency="NIO",
         base_currency="NIO",
@@ -74,6 +75,46 @@ def _payment(payment_type: str, party_type: str, amount: Decimal) -> PaymentEntr
     return payment
 
 
+def _purchase_credit_note(payment: PaymentEntry, document_no: str) -> PurchaseInvoice:
+    """Crea una nota de crédito de proveedor abierta por 100 NIO."""
+    note = PurchaseInvoice(
+        company="cacao",
+        supplier_id=payment.party_id,
+        supplier_name="Proveedor Principal SA",
+        document_type="purchase_credit_note",
+        document_no=document_no,
+        posting_date=FECHA,
+        docstatus=1,
+        is_return=True,
+        total=Decimal("100"),
+        grand_total=Decimal("100"),
+        base_total=Decimal("100"),
+        base_grand_total=Decimal("100"),
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+    )
+    database.session.add(note)
+    database.session.flush()
+    database.session.add(
+        ARAPLedgerEntry(
+            company="cacao",
+            ledger_type="AP",
+            party_type="supplier",
+            party_id=payment.party_id,
+            document_type="purchase_credit_note",
+            document_id=str(note.id),
+            document_no=document_no,
+            posting_date=FECHA,
+            event_type="opening",
+            currency="NIO",
+            document_amount=Decimal("-100"),
+        )
+    )
+    database.session.flush()
+    return note
+
+
 @pytest.mark.parametrize(
     ("payment_type", "party_type"),
     [
@@ -100,10 +141,11 @@ def test_reembolso_descuenta_referencias_pendientes(entorno_contable_aislado):
     app = entorno_contable_aislado.app
     with app.app_context():
         payment = _payment("receive", "supplier", Decimal("100"))
+        note = _purchase_credit_note(payment, "CN-1143-PARTIAL")
         reference = PaymentReference(
             payment_id=payment.id,
             reference_type="purchase_credit_note",
-            reference_id="CN-1143",
+            reference_id=str(note.id),
             allocated_amount=Decimal("40"),
             payment_amount=Decimal("40"),
             party_type="supplier",
@@ -115,7 +157,7 @@ def test_reembolso_descuenta_referencias_pendientes(entorno_contable_aislado):
         database.session.add(
             DocumentRelation(
                 source_type="purchase_credit_note",
-                source_id="CN-1143",
+                source_id=str(note.id),
                 target_type="payment_entry",
                 target_id=str(payment.id),
                 target_item_id=str(reference.id),
@@ -128,6 +170,7 @@ def test_reembolso_descuenta_referencias_pendientes(entorno_contable_aislado):
         )
 
         assert compute_payment_unallocated_amount(payment) == Decimal("60")
+        assert ARAPLedgerEntry.document_balance("purchase_credit_note", str(note.id)) == Decimal("-100")
 
 
 def test_reembolso_cancelado_no_tiene_remanente(entorno_contable_aislado):
@@ -143,46 +186,12 @@ def test_reembolso_cancelado_no_tiene_remanente(entorno_contable_aislado):
 
 def test_reembolso_de_proveedor_se_aplica_a_nota_de_credito(entorno_contable_aislado):
     """El reembolso conserva 100 disponibles y la conciliación puede asignarlos."""
-    from cacao_accounting.database import PurchaseInvoice
     from cacao_accounting.document_flow.payment import apply_payment_reconciliation
 
     app = entorno_contable_aislado.app
     with app.app_context():
         payment = _payment("receive", "supplier", Decimal("100"))
-        note = PurchaseInvoice(
-            company="cacao",
-            supplier_id=payment.party_id,
-            supplier_name="Proveedor Principal SA",
-            document_type="purchase_credit_note",
-            document_no="CN-1143",
-            posting_date=FECHA,
-            docstatus=1,
-            is_return=True,
-            total=Decimal("100"),
-            grand_total=Decimal("100"),
-            base_total=Decimal("100"),
-            base_grand_total=Decimal("100"),
-            transaction_currency="NIO",
-            base_currency="NIO",
-            exchange_rate=Decimal("1"),
-        )
-        database.session.add(note)
-        database.session.flush()
-        database.session.add(
-            ARAPLedgerEntry(
-                company="cacao",
-                ledger_type="AP",
-                party_type="supplier",
-                party_id=payment.party_id,
-                document_type="purchase_credit_note",
-                document_id=str(note.id),
-                document_no="CN-1143",
-                posting_date=FECHA,
-                event_type="opening",
-                currency="NIO",
-                document_amount=Decimal("-100"),
-            )
-        )
+        note = _purchase_credit_note(payment, "CN-1143")
         database.session.commit()
 
         apply_payment_reconciliation(
@@ -203,9 +212,21 @@ def test_reembolso_de_proveedor_se_aplica_a_nota_de_credito(entorno_contable_ais
         database.session.commit()
 
         assert compute_payment_unallocated_amount(payment) == Decimal("0")
-        assert (
-            database.session.execute(
-                select(PaymentReference.id).filter_by(payment_id=payment.id, reference_id=note.id)
-            ).scalar_one_or_none()
-            is not None
-        )
+        assert ARAPLedgerEntry.document_balance("payment_entry", str(payment.id)) == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("purchase_credit_note", str(note.id)) == Decimal("0")
+        reference = database.session.execute(
+            select(PaymentReference).filter_by(payment_id=payment.id, reference_id=note.id)
+        ).scalar_one()
+        assert reference.allocated_amount == Decimal("100")
+        assert reference.payment_amount == Decimal("100")
+        relation = database.session.execute(
+            select(DocumentRelation).filter_by(
+                source_type="purchase_credit_note",
+                source_id=str(note.id),
+                target_type="payment_entry",
+                target_id=str(payment.id),
+                target_item_id=str(reference.id),
+                status="active",
+            )
+        ).scalar_one()
+        assert relation.amount == Decimal("100")
