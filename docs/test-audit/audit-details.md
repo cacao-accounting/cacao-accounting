@@ -976,7 +976,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_list_pagination.py` | 3 | audited; REFACTOR 3: paginación de transferencias y notas de débito/crédito preserva endpoint, búsqueda y compañía; asserts confirman que el registro de segunda página no aparece en primera y que primera página no se repite en la segunda. Baseline 3 passed/11.24 s, final 3 passed/11.46 s con xdist; seis linters OK; commit `10b42264`; Refs: #2042 |
 | `tests/test_payment_numbering_config_empty_fields.py` | 3 | audited; KEEP 3: valores de formulario vacíos o en blanco usan configuración de cuenta/tipo; valores explícitos del usuario conservan precedencia. Baseline y final 3 passed con xdist (11.34 s); seis linters OK; sin cambios; Refs: #2181 |
 | `tests/test_payment_pending_cancellation_1638.py` | 2 | audited; KEEP 2 contratos: pago con solicitud `Pending Cancellation` muestra estado y omite acción de anular; pago sin solicitud conserva la acción. Baseline/final 2 passed/10.64 s con xdist; seis linters OK; sin cambios; Refs: #1638 |
-| `tests/test_payment_pending_reference_relation.py` | 4 | pending |
+| `tests/test_payment_pending_reference_relation.py` | 4 | audited; KEEP 4 contratos: relación revertida, referencia legacy huérfana y orden de venta no consumen el efectivo AR/AP; relación activa por 30 reduce remanente 100→70. Fixture corregida a pago de cliente `paid=0`, `received=100`; baseline 4 passed/11.17 s, final 4 passed/15.49 s con xdist; seis linters OK; commit `d12f8a32`; Refs: #1404 |
 | `tests/test_payment_posting_lock_concurrency.py` | 1 | pending |
 | `tests/test_payment_posting_revalidates_outstanding.py` | 9 | pending |
 | `tests/test_payment_preload_company_scope.py` | 3 | audited; KEEP 3: acceso extranjero y usuario sin permiso responden 403 sin filtrar número/importe; miembro autorizado recibe el documento; baseline/final 3 passed con xdist; sin cambios ni commit de pruebas |
@@ -7345,3 +7345,12 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Cálculos: no aplica.
 - Aislamiento: datos de pago identificados con UUID y fixture de entorno contable; sin dependencias del orden.
 - Linters: Black, Ruff, Flake8, mypy, Pylint `-E` y pydocstyle pasan. Sin cambios al archivo ni al código productivo.
+
+### Revisión individual: `tests/test_payment_pending_reference_relation.py`
+
+- Módulo: CTM / AR y saldo no aplicado de pagos (#1404).
+- Línea base: 4 passed en 11.17 s con xdist. Resultado final: 4 passed en 15.49 s con xdist.
+- Clasificación: KEEP 4 estados distintos de relación. Una asignación activa de 30 reduce el remanente de 100 a 70; relación revertida, referencia huérfana y referencia a orden de venta conservan 100 disponibles.
+- Cálculo independiente: apertura AR del cobro = −100; para pago recibido la orientación convierte la apertura a 100 disponibles. Solo la asignación activa aplicable consume 30; saldo restante = 100 − 30 = 70. Se corrigió el dato incoherente del fixture para que un cobro refleje `paid_amount=0`, `received_amount=100`.
+- Linters: Black, Ruff, Flake8, mypy, Pylint `-E` y pydocstyle pasan. Sin cambios al código productivo.
+- Commit de pruebas: `d12f8a32` (`test: corrige fixture de pago recibido`), Refs: #1404.
