@@ -205,6 +205,9 @@ def test_edicion_con_error_de_totales_responde_controlado_y_conserva_lineas(
         linea = database.session.get(especificacion.lineas, linea_id)
         assert linea is not None
         assert linea.item_code == "ART01"
+        assert Decimal(str(linea.qty)) == Decimal("2")
+        assert Decimal(str(linea.rate)) == Decimal("10")
+        assert Decimal(str(linea.amount)) == Decimal("20")
 
 
 def test_edicion_orden_venta_persiste_linea_despues_de_hueco(entorno_contable, authenticated_client):
@@ -270,4 +273,8 @@ def test_edicion_orden_venta_persiste_linea_despues_de_hueco(entorno_contable, a
             .all()
         )
         assert [line.item_code for line in items] == sorted(["ART01", item_code])
-        assert sum((line.qty for line in items), Decimal("0")) == Decimal("5.0000")
+        lines_by_item = {line.item_code: line for line in items}
+        assert Decimal(str(lines_by_item["ART01"].qty)) == Decimal("2")
+        assert Decimal(str(lines_by_item["ART01"].amount)) == Decimal("20")
+        assert Decimal(str(lines_by_item[item_code].qty)) == Decimal("3")
+        assert Decimal(str(lines_by_item[item_code].amount)) == Decimal("15")
