@@ -6,7 +6,7 @@
 
 **Objetivo activo:** identificar y resolver bloqueos funcionales reproducibles en los flujos integrados de Cacao Accounting.
 
-**Código productivo de los recorridos recientes:** snapshot `2aaa8504`; los commits posteriores inspeccionados hasta preparar esta bitácora no cambiaron `cacao_accounting/` y fueron de pruebas/documentación.
+**Código productivo de los recorridos recientes:** snapshot `49c99a17`; `6a7fb1ad` y los cambios locales de esta actualización solo modifican pruebas/documentación.
 
 ## Método y límites
 
@@ -74,6 +74,14 @@ Se añadió una relación `payment_entry → journal_entry` de tipo `advance_set
 
 Las regresiones cubren anticipo de cliente parcial y total en libros múltiples, anticipo de proveedor parcial, saldo abierto y saldo cacheado después de la cancelación, reversión de la cuenta de anticipo, estado de la relación y permanencia de las filas GL originales. También se extendió la prueba que crea un anticipo de proveedor por ruta HTTP y luego cancela el pago mediante el servicio autorizado, verificando factura y ledger append-only. Verificación local: los cuatro módulos de pruebas de anticipos/asignación sumaron 27 pruebas pasadas; Black, Ruff, Flake8, mypy, pydocstyle y complexipy (máximo 20) pasaron en los archivos productivos editados. Pylint completo termina con avisos estructurales en módulos existentes y funciones de prueba extensas (código 28); `pylint --errors-only` no encuentra errores. El workflow de lint de CI no ejecuta Pylint. Se mantiene pendiente validar PostgreSQL Cloud.
 
+### S2P: factura de servicio y costo de importación por HTTP
+
+Con controles internos habilitados, se creó y posteó por rutas HTTP una factura de servicio sin OC/recepción bajo una configuración explícita 2-way que permite ese camino. AP quedó en NIO 250 y el gasto/pasivo se registró balanceado por cada libro activo, sin SLE ni capa de valoración. No se encontró bloqueo al completar el camino con la configuración permitida.
+
+También se extendió el recorrido HTTP de alta de costo de importación para publicarlo. Un cargo capitalizable de NIO 20 sobre dos unidades disponibles dejó la cantidad en 2, elevó el valor del bin de NIO 200 a 220, creó el movimiento de valor cero cantidad y una capa de NIO 20, persistió valoración por cada libro y generó GL balanceado por libro. Las primeras ejecuciones encontraron setup incompleto en el escenario sintético (línea fuente sin bodega y compañía sin cuentas puente/inventario por bodega); una vez configuradas esas dependencias, la ruta concluyó. Esto no se clasifica como defecto de producto.
+
+Verificación conjunta: `test_purchase_service_invoice_flow_2438.py`, `test_landed_cost_import_items_form_1435.py`, `test_purchase_receipt_return_posting.py`, `test_cancel_purchase_invoice_own_landed_cost.py`, `test_landed_cost_cancel_layer_origin_1211.py`, `test_import_landed_cost_server_validation_1791.py` y `test_import_landed_cost_creation_event.py`: **28 passed**. Black, Ruff, Flake8, mypy, pydocstyle y complexipy (máximo 20) pasaron para los dos archivos de prueba editados; `git diff --check` pasó. El caso de costo de importación se ejercita por HTTP; la anulación y los consumos siguen cubiertos por pruebas existentes del servicio.
+
 ## Correcciones locales relacionadas con #2438
 
 El historial local contiene los fixes ya propuestos para las dos incompatibilidades originales: actualización legítima de caches derivados y nueva evidencia append-only de conciliación 3-way al postear una factura. También existe el arreglo CTM para configurar moneda de la cuenta GL bancaria desde la UI. Los detalles, pruebas y commits se conservan en los comentarios de #2438 y los documentos de auditoría enlazados arriba; no se declara #2438 aceptado ni cerrado.
@@ -81,7 +89,7 @@ El historial local contiene los fixes ya propuestos para las dos incompatibilida
 ## Pendiente de la auditoría
 
 - Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (anticipos y reversiones), incluidos cortes históricos y reversión en período distinto.
-- Recorrer compras de servicios sin stock y movimientos de inventario/valoración no cubiertos por los recorridos ya ejecutados; ampliar el reembolso O2C a ruta HTTP si el recorrido operativo descubre una incompatibilidad de composición.
+- Recorrer movimientos de inventario/valoración adicionales que aún no estén cubiertos por rutas integradas; ampliar el reembolso O2C a ruta HTTP si el recorrido operativo descubre una incompatibilidad de composición.
 - Mantener la limitación de PostgreSQL Cloud como pendiente de entorno; los resultados Cloud SQLite son diagnósticos.
 - No modificar las etiquetas/estados de escenarios #2426 ni presentar estas pruebas como PASS de certificación.
 

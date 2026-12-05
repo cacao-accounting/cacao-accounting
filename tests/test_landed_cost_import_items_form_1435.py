@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 William José Moreno Reyes
 
-"""#1435: el formulario compartido persiste líneas de Landed Cost."""
+"""#2438: crear y postear landed cost por rutas HTTP reconcilia stock y GL."""
 
 from __future__ import annotations
 
@@ -9,15 +9,26 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from cacao_accounting.database import (
+    Accounts,
+    Book,
+    CompanyDefaultAccount,
     DocumentRelation,
+    GLEntry,
     ImportLandedCost,
     ImportLandedCostItem,
     Item,
     PurchaseInvoice,
     PurchaseInvoiceItem,
+    StockBin,
+    StockLedgerBookEntry,
+    StockLedgerEntry,
+    StockValuationLayer,
     User,
     Warehouse,
+    WarehouseCompanyAccount,
     database,
 )
 
@@ -38,6 +49,39 @@ def _seed_source_invoice(app) -> dict[str, str]:
             is_stock_item=True,
             default_uom="UND",
         )
+        warehouse = database.session.execute(database.select(Warehouse).filter_by(company="cacao")).scalar_one()
+        inventory_account = database.session.execute(
+            database.select(Accounts).filter_by(entity="cacao", code="1109")
+        ).scalar_one()
+        bridge_account = Accounts(
+            entity="cacao",
+            code=f"LCB{suffix}",
+            name="Puente de landed cost",
+            classification="liability",
+            account_type=None,
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        database.session.add(bridge_account)
+        database.session.flush()
+        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.bridge_account_id = bridge_account.id
+        warehouse_account = database.session.execute(
+            database.select(WarehouseCompanyAccount).filter_by(company="cacao", warehouse_code=warehouse.code)
+        ).scalar_one_or_none()
+        if warehouse_account is None:
+            database.session.add(
+                WarehouseCompanyAccount(
+                    company="cacao",
+                    warehouse_code=warehouse.code,
+                    inventory_account_id=inventory_account.id,
+                    is_active=True,
+                )
+            )
+        else:
+            warehouse_account.inventory_account_id = inventory_account.id
+            warehouse_account.is_active = True
         invoice = PurchaseInvoice(
             company="cacao",
             document_type="purchase_invoice",
@@ -60,7 +104,20 @@ def _seed_source_invoice(app) -> dict[str, str]:
             rate=Decimal("100"),
             amount=Decimal("200"),
         )
-        database.session.add(source_line)
+        source_line.warehouse = warehouse.code
+        database.session.add_all(
+            [
+                source_line,
+                StockBin(
+                    company="cacao",
+                    item_code=item_code,
+                    warehouse=warehouse.code,
+                    actual_qty=Decimal("2"),
+                    stock_value=Decimal("200"),
+                    valuation_rate=Decimal("100"),
+                ),
+            ]
+        )
         database.session.commit()
         return {
             "item_code": item_code,
@@ -74,16 +131,8 @@ def _seed_source_invoice(app) -> dict[str, str]:
         }
 
 
-def test_alta_http_persiste_linea_de_grilla_compartida_1435(entorno_contable_aislado):
-    """El POST crea la línea y relación documental desde las claves compartidas de la grilla."""
-    app = entorno_contable_aislado.app
-    seed = _seed_source_invoice(app)
-
-    client = app.test_client()
-    with client.session_transaction() as session:
-        session["_user_id"] = seed["admin_id"]
-        session["_fresh"] = True
-
+def _create_landed_cost_draft(client, seed: dict[str, str]) -> str:
+    """Create a landed cost through the real HTTP form and verify its source link."""
     response = client.post(
         "/buying/import-landed-cost/new",
         data={
@@ -97,11 +146,14 @@ def test_alta_http_persiste_linea_de_grilla_compartida_1435(entorno_contable_ais
             "uom_0": "UND",
             "rate_0": "10.00",
             "warehouse_0": seed["warehouse_code"],
+            "charge_concept_0": "Flete",
+            "charge_type_0": "charge",
+            "charge_amount_0": "20",
         },
     )
 
     assert response.status_code == 302
-    with app.app_context():
+    with client.application.app_context():
         landed_cost = database.session.execute(
             database.select(ImportLandedCost).filter_by(purchase_invoice_id=seed["invoice_id"])
         ).scalar_one()
@@ -133,3 +185,53 @@ def test_alta_http_persiste_linea_de_grilla_compartida_1435(entorno_contable_ais
             Decimal("2"),
             Decimal("2"),
         )
+        return str(landed_cost.id)
+
+
+def _assert_landed_cost_posted(app, landed_cost_id: str, item_code: str, warehouse_code: str) -> None:
+    """Verify capitalized stock value and balanced book evidence after posting."""
+    with app.app_context():
+        landed_cost = database.session.get(ImportLandedCost, landed_cost_id)
+        assert landed_cost is not None and landed_cost.docstatus == 1
+        stock_bin = database.session.execute(
+            select(StockBin).filter_by(company="cacao", item_code=item_code, warehouse=warehouse_code)
+        ).scalar_one()
+        assert stock_bin.actual_qty == Decimal("2")
+        assert stock_bin.stock_value == Decimal("220")
+        movement = database.session.execute(
+            select(StockLedgerEntry).filter_by(voucher_type="import_landed_cost", voucher_id=landed_cost_id)
+        ).scalar_one()
+        assert movement.qty_change == Decimal("0")
+        assert movement.stock_value_difference == Decimal("20")
+        layer = database.session.execute(
+            select(StockValuationLayer).filter_by(voucher_type="import_landed_cost", voucher_id=landed_cost_id)
+        ).scalar_one()
+        assert layer.stock_value_difference == Decimal("20")
+        active_books = database.session.scalars(select(Book).filter_by(entity="cacao", status="activo")).all()
+        book_rows = database.session.scalars(select(StockLedgerBookEntry).filter_by(stock_ledger_entry_id=movement.id)).all()
+        assert len(book_rows) == len(active_books)
+        assert {row.book_amount for row in book_rows} == {Decimal("20")}
+        gl_entries = database.session.scalars(
+            select(GLEntry).filter_by(voucher_type="import_landed_cost", voucher_id=landed_cost_id)
+        ).all()
+        assert len(gl_entries) == 2 * len(active_books)
+        for book in active_books:
+            book_entries = [entry for entry in gl_entries if entry.ledger_id == book.id]
+            assert len(book_entries) == 2
+            assert sum((entry.debit for entry in book_entries), Decimal("0")) == Decimal("20")
+            assert sum((entry.credit for entry in book_entries), Decimal("0")) == Decimal("20")
+
+
+def test_alta_y_posteo_http_de_landed_cost_reconcilia_stock_y_gl(entorno_contable_aislado):
+    """HTTP submission capitalizes the charge without changing stock quantity."""
+    app = entorno_contable_aislado.app
+    seed = _seed_source_invoice(app)
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = seed["admin_id"]
+        session["_fresh"] = True
+
+    landed_cost_id = _create_landed_cost_draft(client, seed)
+    response = client.post(f"/buying/import-landed-cost/{landed_cost_id}/submit", follow_redirects=True)
+    assert response.status_code == 200
+    _assert_landed_cost_posted(app, landed_cost_id, seed["item_code"], seed["warehouse_code"])
