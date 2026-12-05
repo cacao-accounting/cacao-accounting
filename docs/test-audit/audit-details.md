@@ -1071,7 +1071,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_template_duplication.py` | 2 | audited; KEEP 2: duplicar dos veces genera `_copy` y `_copy_2` en borrador sin colisión, y crear con código repetido devuelve error controlado sin duplicar; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.59 por W0621 preexistente); sin cambios; Refs: #1929 |
 | `tests/test_print_template_global_uniqueness.py` | 9 | audited; KEEP 9: el esquema rechaza dos globales iguales, compañía y global coexisten, el seed repetido actualiza sin duplicar, un fallo revierte el lote, la colisión recupera la ganadora y dos sesiones convergen en una; el índice compila en SQLite/PostgreSQL/MySQL; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.37 por W0621/W0212 preexistentes); sin cambios; Refs: #2131 |
 | `tests/test_print_template_security_probe.py` | 2 | audited; KEEP 2: el validador analiza la salida renderizada y detecta un `<script>` oculto con expresiones Jinja vacías; el contenido inerte sigue válido; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2131 |
-| `tests/test_print_template_versions_ui.py` | 3 | pending |
+| `tests/test_print_template_versions_ui.py` | 3 | audited; KEEP 3: el listado enlaza el historial, la ruta renderiza versiones, fechas, notas, tamaño y orientación, y un usuario sin rol administrativo recibe 403; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1931 |
 | `tests/test_print_validation_uniqueness.py` | 4 | pending |
 | `tests/test_prior_payment_net_1440.py` | 1 | pending |
 | `tests/test_profile_length_validation.py` | 20 | pending |
@@ -7829,6 +7829,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: validar solo el texto fuente permitiría ocultar tags activos; el contrato es analizar el HTML resultante. La prueba positiva evita rechazar interpolaciones legítimas.
 - Capacidad de detección: validar antes del render dejaría pasar el escape de Jinja; un validador demasiado estricto rechazaría el contenido inerte. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: pruebas puras sin base de datos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_template_versions_ui.py`
+
+- Módulo: administración de impresión, historial de versiones de plantillas bajo RBAC (#1931).
+- Línea base y final: 3 passed en 9.83 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. El listado incluye el enlace a `/versions`; la ruta muestra el título, las dos notas de cambio y los valores `a4`/`landscape` de la versión publicada; un usuario `writer` sin rol administrativo recibe 403.
+- Recálculo/contrato: la ruta existía pero no estaba enlazada ni renderizada; el contrato es exponerla desde la lista, mostrar los snapshots y respetar el rol. La prueba usa versiones con datos distintos para verificar que se renderiza el historial real.
+- Capacidad de detección: retirar el enlace, no renderizar las versiones o permitir el acceso a `writer` haría fallar el caso correspondiente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y el cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
