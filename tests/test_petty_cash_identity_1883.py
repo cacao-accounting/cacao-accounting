@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""#1883: listas de caja chica, vales y gastos identifican compa??a y fondo."""
+"""#1883: listas de caja chica, vales y gastos identifican compañía y fondo."""
 
 from __future__ import annotations
 
@@ -57,8 +57,8 @@ def multiempresa():
         database.session.add_all(
             [
                 Modules(module="cash", default=False, enabled=True),
-                Currency(code="NIO", name="C?rdoba", decimals=2, active=True, default=True),
-                Currency(code="USD", name="D?lar", decimals=2, active=True, default=False),
+                Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True),
+                Currency(code="USD", name="Dólar", decimals=2, active=True, default=False),
                 Entity(
                     code="cacao",
                     name="Cacao",
@@ -166,7 +166,7 @@ def test_lista_cajas_identifica_compania(multiempresa):
     resp = client.get("/cash_management/petty-cash/list")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    assert "Compa??a" in body or "Compa" in body
+    assert "Compañía" in body
     assert "Fondo cacao" in body and "Fondo delta" in body
     assert "<td>cacao</td>" in body and "<td>delta</td>" in body
     assert "NIO" in body and "USD" in body
@@ -192,4 +192,5 @@ def test_lista_gastos_identifica_fondo_con_compania(multiempresa):
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
     assert "Fondo cacao (cacao)" in body and "Fondo delta (delta)" in body
+    assert "<td>cacao</td>" in body and "<td>delta</td>" in body
     assert ids["fondos"]["cacao"] not in body and ids["fondos"]["delta"] not in body
