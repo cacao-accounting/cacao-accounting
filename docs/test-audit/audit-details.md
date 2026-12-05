@@ -1034,7 +1034,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_replenish_selector.py` | 2 | audited; KEEP 2: plantilla usa selector y la lista HTTP solo ofrece cuentas activas de la compañía, excluyendo inactivas y ajenas; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.61 por R0914/W0613 preexistentes); sin cambios; Refs: #1946 |
 | `tests/test_petty_cash_replenishment_append_only_link.py` | 25 | audited; REFACTOR 1: el corte histórico usa solo el total público y se retira el helper privado; KEEP 24 (vínculo append-only, liberación tras cancelación, bloqueo de update/delete por ORM/Core/SQL en ambos modos, rollback y concurrencia); baseline/final 25 passed con xdist; mutación del corte detectada; seis linters OK (Pylint 9.32 por W0621/R0917/C1803 preexistentes); commit `4cc39b81`; Refs: #1987 |
 | `tests/test_petty_cash_replenishment_approval.py` | 23 | audited; KEEP 23: autorización y separación de aprobador, liquidación de vale con GL balanceado, cancelación con reversión append-only, bloqueos y rollbacks, cursores SQLite y carreras de serie/fondo/ajuste; baseline/final 23 passed con xdist; seis linters OK (Pylint 9.53 por W0621/W0212/R0914/R0915 preexistentes); sin cambios; sin issue único (flujo CTM) |
-| `tests/test_petty_cash_replenishment_hydration.py` | 3 | pending |
+| `tests/test_petty_cash_replenishment_hydration.py` | 3 | audited; KEEP 3: con query params hidrata compañía, fondo, moneda y gastos pendientes; sin params deja controles vacíos; no lista gastos anulados; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #2033 |
 | `tests/test_petty_cash_replenishment_labels.py` | 3 | pending |
 | `tests/test_petty_cash_status_i18n.py` | 3 | pending |
 | `tests/test_petty_cash_toggle_open_voucher_1498.py` | 4 | pending |
@@ -7459,6 +7459,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 75 NIO debitados al gasto y acreditados a caja chica; la cancelación deja el saldo en 0 y una reversión de 75 espejo; la conciliación con contado 90 y esperado 100 ajusta 10 NIO (débito gasto, crédito caja); el saldo al 31/10 sigue siendo -75 y al 15/11 es 0. Los conteos de filas verifican idempotencia: un gasto, un comprobante, dos líneas GL, un solo reembolso.
 - Capacidad de detección: las aserciones sobre snapshots de GL, estados persistidos, conteos y montos detectarían reescrituras, duplicados o transiciones no autorizadas; los casos SQLite de cursor comprueban que una transacción fallida no deje la conexión bloqueada. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en archivo temporal por prueba; los casos PostgreSQL/MySQL quedan condicionados a `CHECK_DATABASE` y se omiten localmente, limitación de entorno documentada. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.53 pasan; Pylint conserva `W0621`, `W0212`, `R0914` y `R0915` preexistentes. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_replenishment_hydration.py`
+
+- Módulo: CTM / caja chica, hidratación del formulario de nueva reposición desde la lista (#2033).
+- Línea base y final: 3 passed en 11.30 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Con `petty_cash_id` y `company` en la URL el formulario abre con la compañía y el fondo resueltos, la moneda NIO en `pc_currency` y el gasto pendiente visible; sin query params los mismos controles quedan vacíos; un gasto anulado (`docstatus=2`) no se ofrece.
+- Recálculo/contrato: no hay cifras derivadas; el contrato es que el formulario use el mismo gasto disponible que el servicio y no muestre importes ni documentos anulados. La ausencia del gasto anulado distingue el filtro real de una simple lista completa.
+- Capacidad de detección: las expresiones sobre `initialValue`/`initialLabel` y la búsqueda del gasto anulado detectarían una hidratación incompleta o un filtro de disponibilidad relajado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0621` por el nombre del fixture, patrón preexistente. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
