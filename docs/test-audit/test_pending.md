@@ -1,5 +1,6 @@
 | Archivo de pruebas sin auditar | Estado |
 |---|---|
+| `tests/test_ctm_transfer_reconciliation_2438.py` | pending |
 | `tests/test_currency_precision_policy_2534.py` | pending |
 | `tests/test_currency_rounding_multi_ledger_2534.py` | pending |
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
