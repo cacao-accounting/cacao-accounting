@@ -48,6 +48,14 @@ Se reprodujo en ambos modos una diferencia que requiere investigación antes de 
 
 La inspección de `compute_outstanding_amount()` confirma que la consulta del saldo operativo de la factura descuenta notas activas enlazadas, pero `ARAPLedgerEntry.document_balance()` solo suma los asientos identificados con el documento consultado. El posting conserva la nota de crédito como documento separado y la asignación `PurchaseCreditNoteAllocation` como evidencia de línea. El intento HTTP de pagar NIO 150 contra el saldo operativo relacionado de NIO 100 fue rechazado; los conteos de `PaymentEntry` y `GLEntry` no cambiaron. El neto de ledger de la factura y la nota fue NIO 100, igual al saldo operativo de la factura. La diferencia entre la consulta de ledger aislada por factura y el saldo operativo relacionado no bloqueó la operación. No se modificó código; se mantiene documentada para revisar la presentación de saldos por documento en la auditoría general.
 
+### O2C: reembolso de nota de crédito — bloqueo reproducido
+
+En Desktop SQLite se creó por HTTP una factura dedicada de NIO 40 sin vínculo a entrega y se posteó. La nota de crédito ligada se creó y posteó por HTTP, pero el validador de precio limitó su importe a NIO 10 (la línea quedó en 0,25 × NIO 40). La factura original tenía `outstanding_amount` NIO 40 antes de la nota; tras postearla, el caché operativo quedó en NIO 20 mientras el ledger de la factura fuente permaneció NIO 40.
+
+La nota tiene tipo `sales_credit_note`, `grand_total=10`, `outstanding_amount=10` y saldo ledger firmado −NIO 10. El post HTTP para crear un reembolso a esa nota llegó a `_reference_outstanding()` con el documento correcto (ID y número de la nota, `document_type=sales_credit_note`, `docstatus=1`, `grand_total=10`, caché NIO 10, flujo `sales_credit_note`), pero el helper devolvió NIO 0. El POST fue rechazado con «El documento … no tiene saldo pendiente (Saldo: 0.0000)» y no creó el reembolso. La traza muestra dos `DocumentRelation` activas de NIO 10 para la nota: una relación de línea `sales_invoice → sales_invoice` (`return`) y otra `sales_invoice → sales_credit_note` (`invoice_reversal`). `_compute_applied_credit_amount()` suma ambas relaciones dirigidas a la nota como créditos aplicados, por lo que su total excede el saldo ledger de la nota y el saldo disponible se normaliza a cero.
+
+Este es un bloqueo funcional reproducible en el reembolso O2C y requiere corrección antes de cerrar este recorrido. No se cambió código todavía. No se ejecutó la cancelación del reembolso porque no se pudo crear el pago.
+
 ## Correcciones locales relacionadas con #2438
 
 El historial local contiene los fixes ya propuestos para las dos incompatibilidades originales: actualización legítima de caches derivados y nueva evidencia append-only de conciliación 3-way al postear una factura. También existe el arreglo CTM para configurar moneda de la cuenta GL bancaria desde la UI. Los detalles, pruebas y commits se conservan en los comentarios de #2438 y los documentos de auditoría enlazados arriba; no se declara #2438 aceptado ni cerrado.
@@ -55,6 +63,7 @@ El historial local contiene los fixes ya propuestos para las dos incompatibilida
 ## Pendiente de la auditoría
 
 - Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (notas, anticipos, aplicaciones y reversiones).
+- Corregir y verificar el reembolso O2C descrito arriba, incluyendo cancelación, restauración de saldos y evidencia GL append-only.
 - Recorrer devoluciones de cliente y reembolso, anticipo de proveedor y aplicación, compras de servicios sin stock, y movimientos de inventario/valoración no cubiertos por los recorridos ya ejecutados.
 - Mantener la limitación de PostgreSQL Cloud como pendiente de entorno; los resultados Cloud SQLite son diagnósticos.
 - No modificar las etiquetas/estados de escenarios #2426 ni presentar estas pruebas como PASS de certificación.
