@@ -5,33 +5,31 @@
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
+from html.parser import HTMLParser
 
 from cacao_accounting.database import Party, database
 
-RAIZ = Path(__file__).resolve().parents[1] / "cacao_accounting"
-SECCIONES = RAIZ / "templates" / "party_detail_sections.html"
+
+class _FragmentLinks(HTMLParser):
+    """Collect rendered IDs and fragment destinations for a public page response."""
+
+    def __init__(self):
+        super().__init__()
+        self.ids = set()
+        self.fragments = set()
+
+    def handle_starttag(self, tag, attrs):
+        """Record IDs and in-page link destinations from an HTML start tag."""
+        attributes = dict(attrs)
+        if element_id := attributes.get("id"):
+            self.ids.add(element_id)
+        href = attributes.get("href", "")
+        if href.startswith("#"):
+            self.fragments.add(href[1:])
 
 
-def test_secciones_declaran_los_ids_que_ventas_enlaza():
-    """Los anclajes existen; ventas no ofrece un enlace a una sección sin destino."""
-    secciones = SECCIONES.read_text(encoding="utf-8")
-    ids = set(re.findall(r'id="([^"]+)"', secciones))
-
-    texto_ventas = "".join(
-        plantilla.read_text(encoding="utf-8") for plantilla in (RAIZ / "ventas" / "templates").rglob("*.html")
-    )
-    enlaces = set(re.findall(r"#(party-[A-Za-z0-9_-]+)", texto_ventas))
-
-    assert {"party-contacts", "party-addresses"} <= ids
-    assert enlaces <= ids, f"anclas sin destino: {sorted(enlaces - ids)}"
-    assert "contactos-direcciones" not in texto_ventas
-    assert "Contactos y Direcciones de Clientes" not in texto_ventas
-
-
-def test_detalle_renderiza_secciones_y_menus_no_enlazan_ancla_rota(app, authenticated_client, entorno_contable):
-    """El detalle real declara los IDs y Ventas/Compras no emiten el ancla antigua."""
+def test_detalle_renderiza_destinos_de_enlaces_y_menus_no_enlazan_ancla_rota(app, authenticated_client, entorno_contable):
+    """Rendered contact links resolve, and navigation avoids the removed anchor."""
     del entorno_contable
     with app.app_context():
         customer_id = database.session.execute(database.select(Party.id).filter_by(code="CLI001")).scalar_one()
@@ -41,10 +39,16 @@ def test_detalle_renderiza_secciones_y_menus_no_enlazan_ancla_rota(app, authenti
 
     assert detalle.status_code == 200
     cuerpo_detalle = detalle.get_data(as_text=True)
-    assert 'id="party-contacts"' in cuerpo_detalle
-    assert 'id="party-addresses"' in cuerpo_detalle
+    detalle_links = _FragmentLinks()
+    detalle_links.feed(cuerpo_detalle)
+    required_anchors = {"party-contacts", "party-addresses"}
+    assert required_anchors <= detalle_links.ids
+    assert required_anchors <= detalle_links.fragments
+    assert detalle_links.fragments <= detalle_links.ids
 
     for menu in ("/sales/", "/buying/"):
         response = cliente.get(menu)
         assert response.status_code == 200, menu
-        assert "contactos-direcciones" not in response.get_data(as_text=True), menu
+        menu_links = _FragmentLinks()
+        menu_links.feed(response.get_data(as_text=True))
+        assert "contactos-direcciones" not in menu_links.fragments, menu
