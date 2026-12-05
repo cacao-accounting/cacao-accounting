@@ -1173,7 +1173,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_r2r_income_statement_cost_classification.py` | 21 | audited; KEEP 21: catálogos base/NIIF/US GAAP marcan costo, la normalización da prioridad al tipo de costo, ingreso 1000/costo 400/gasto 100 producen utilidad bruta 600 y neta 500, margen/KPIs/dashboard comparten la sección, clasificaciones legadas siguen como costo y el presupuesto conserva el debe; baseline/final 21 passed con xdist; seis linters OK (Pylint 9.06 por W0212/W0621); sin cambios; Refs: #2191 |
 | `tests/test_r2r_monthly_close_uniqueness.py` | 17 | audited; KEEP 17 (10 passed, 7 skipped PostgreSQL): dos cierres concurrentes comparten una corrida, período cerrado no adquiere corrida, reintento y finalización no se bloquean en orden inverso, pasos de cierre se serializan con la finalización en ambos órdenes y un rollback no escribe evidencia sobre una corrida cerrada; baseline/final 10 passed + 7 skipped con xdist; seis linters OK (Pylint 9.60 por R0915/R0914/R1711/W0621); sin cambios; Refs: #1828, #1910 |
 | `tests/test_r2r_unit_hierarchy_concurrency.py` | 4 | audited; KEEP 4 (1 passed, 3 skipped PostgreSQL/MySQL): dos traslados concurrentes no forman ciclo, las anclas de compañía se bloquean antes que los nodos, MySQL REPEATABLE READ refresca descendientes tras el snapshot y la enumeración de descendientes bloquea con FOR UPDATE; baseline/final 1 passed + 3 skipped con xdist; seis linters OK (Pylint 9.67 por R0914/R0915); sin cambios; Refs: #2188 |
-| `tests/test_receipt_quantities_against_po.py` | 1 | pending |
+| `tests/test_receipt_quantities_against_po.py` | 1 | audited; KEEP 1: dos recepciones aprobadas de 6 sobre una línea de OC de 10 superan lo ordenado y la segunda es rechazada con “Sobre-recepción”; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2098 |
 | `tests/test_reconciliation_item_legacy_context.py` | 7 | pending |
 | `tests/test_reconciliation_matrix_selected_book.py` | 4 | pending |
 | `tests/test_recurring_journal_form_submit.py` | 2 | pending |
@@ -8849,6 +8849,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la validación y la escritura deben serializarse por compañía; `get_descendant_ids(..., for_update=True)` debe emitir locks y el resultado debe excluir los nodos consultados. Las pruebas usan servicios y SQL reales.
 - Capacidad de detección: validar antes del commit ajeno permitiría formar un ciclo; enumerar sin lock dejaría pasar padres que se mueven concurrentemente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: motores externos bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.67 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_receipt_quantities_against_po.py`
+
+- Módulo: S2P / recepciones contra orden de compra, sobre-recepción (#2098).
+- Línea base y final: 1 passed en 9.63 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Con una línea de OC de 10 y dos recepciones aprobadas de 6 cada una, la validación de la segunda lanza `ValueError("Sobre-recepción...")`.
+- Recálculo/contrato: 6 + 6 = 12 > 10; la suma de relaciones activas no puede exceder lo ordenado. La prueba usa modelos y el servicio real.
+- Capacidad de detección: validar cada recepción aislada sin sumar las relaciones activas aceptaría 12 sobre 10. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
