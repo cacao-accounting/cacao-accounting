@@ -177,6 +177,10 @@ Esta política fue aprobada por la persona responsable durante la investigación
 
 - **Desktop** es la base operativa: una empresa, un usuario y SQLite. No asume Redis ni WeasyPrint. **Cloud** añade
   multiusuario, multiempresa y servicios opcionales; el sistema no debe fallar por falta de caché.
+- **Importaciones masivas en Desktop**: por su uso de bajo volumen, Desktop no requiere un flujo de trabajo de
+  importación masiva. El asistente de lotes no es criterio de aceptación para Desktop; los recorridos de ese modo
+  deben usar las operaciones individuales disponibles y no afirmar que un adaptador de importación equivale a una
+  ruta de captura manual.
 - **Esquema**: las bases de desarrollo se consideran descartables. Los cambios recientes usan `create_all` o
   suplencia idempotente; cuando existe migración incremental (p. ej. hash v2), es idempotente.
 - **SQLite/FK (#1630)**: antes de Alpha no hay instalaciones que preservar; las bases locales previas a activar
