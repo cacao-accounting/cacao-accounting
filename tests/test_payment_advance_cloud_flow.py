@@ -22,6 +22,8 @@ from cacao_accounting.database import (
     BankAccount,
     CompanyParty,
     CompanyDefaultAccount,
+    ComprobanteContable,
+    DocumentRelation,
     GLEntry,
     Item,
     Party,
@@ -99,7 +101,9 @@ def _preparar(app) -> dict[str, str]:
         anticipo_id = _crear_cuenta_anticipo()
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
         previous_advance = defaults.supplier_advance_account_id
+        previous_auto_apply = defaults.apply_advances_automatically
         defaults.supplier_advance_account_id = anticipo_id
+        defaults.apply_advances_automatically = True
         actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
         item = Item(
             code=f"ADV-SVC-{uuid4().hex[:8]}",
@@ -154,7 +158,9 @@ def _preparar(app) -> dict[str, str]:
             "banco": cuenta_bancaria.id,
             "factura": factura.id,
             "proveedor": supplier.id,
+            "advance_account": anticipo_id,
             "previous_advance": previous_advance,
+            "previous_auto_apply": previous_auto_apply,
         }
 
 
@@ -242,13 +248,15 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(request, environm
             assert aprobado is not None
             assert aprobado.docstatus == 1
             assert aprobado.is_advance is True
+            actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
 
-            referencia = apply_advance_to_invoice(
-                payment_id,
-                ids["factura"],
-                Decimal("25"),
-                date(2026, 5, 20),
-            )
+            with audit_actor(actor.id, actor.name), approved_execution(aprobado, actor.id):
+                referencia = apply_advance_to_invoice(
+                    payment_id,
+                    ids["factura"],
+                    Decimal("25"),
+                    date(2026, 5, 20),
+                )
             database.session.commit()
             assert referencia.payment_id == payment_id
             assert referencia.reference_id == ids["factura"]
@@ -275,6 +283,22 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(request, environm
             )
             assert original_arap_ids
             assert original_gl_ids
+            settlement_relation = database.session.execute(
+                database.select(DocumentRelation).filter_by(
+                    source_type="payment_entry",
+                    source_id=payment_id,
+                    target_type="journal_entry",
+                    relation_type="advance_settlement",
+                    status="active",
+                )
+            ).scalar_one()
+            settlement = database.session.get(ComprobanteContable, settlement_relation.target_id)
+            assert settlement is not None and settlement.status == "submitted"
+            original_settlement_gl = database.session.scalars(
+                database.select(GLEntry).filter_by(voucher_type="journal_entry", voucher_id=settlement.id)
+            ).all()
+            original_settlement_ids = {entry.id for entry in original_settlement_gl}
+            assert original_settlement_ids
 
         _cancelar(client, payment_id)
         with app.app_context():
@@ -283,6 +307,7 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(request, environm
             factura = database.session.get(PurchaseInvoice, ids["factura"])
             assert pago_cancelado is not None and pago_cancelado.docstatus == 2
             assert factura is not None and factura.outstanding_amount == Decimal("25")
+            assert ARAPLedgerEntry.document_balance("purchase_invoice", ids["factura"]) == Decimal("25")
 
             current_arap = database.session.scalars(
                 database.select(ARAPLedgerEntry).where(ARAPLedgerEntry.document_id.in_([payment_id, ids["factura"]]))
@@ -295,10 +320,56 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(request, environm
             assert len(current_arap) > len(original_arap_ids)
             assert len(current_gl) > len(original_gl_ids)
             assert all(entry.is_reversal or entry.is_cancelled for entry in current_gl if entry.id not in original_gl_ids)
+            cancelled_settlement = database.session.get(ComprobanteContable, settlement.id)
+            assert cancelled_settlement is not None and cancelled_settlement.status == "cancelled"
+            cancelled_relation = database.session.execute(
+                database.select(DocumentRelation).filter_by(
+                    source_type="payment_entry",
+                    source_id=payment_id,
+                    target_type="journal_entry",
+                    target_id=settlement.id,
+                    relation_type="advance_settlement",
+                )
+            ).scalar_one()
+            assert cancelled_relation.status == "reverted"
+            current_settlement_gl = database.session.scalars(
+                database.select(GLEntry).filter_by(voucher_type="journal_entry", voucher_id=settlement.id)
+            ).all()
+            assert original_settlement_ids <= {entry.id for entry in current_settlement_gl}
+            assert len(current_settlement_gl) == 2 * len(original_settlement_ids)
+            original_settlement_after_cancel = [
+                entry for entry in current_settlement_gl if entry.id in original_settlement_ids
+            ]
+            assert all(entry.is_cancelled for entry in original_settlement_after_cancel)
+            settlement_reversals = [entry for entry in current_settlement_gl if entry.id not in original_settlement_ids]
+            assert all(entry.is_reversal for entry in settlement_reversals)
+            settlement_ledger_ids = {entry.ledger_id for entry in original_settlement_gl}
+            assert {entry.ledger_id for entry in settlement_reversals} == settlement_ledger_ids
+            for ledger_id in settlement_ledger_ids:
+                ledger_rows = [entry for entry in settlement_reversals if entry.ledger_id == ledger_id]
+                assert sum((entry.debit for entry in ledger_rows), Decimal("0")) == sum(
+                    (entry.credit for entry in ledger_rows), Decimal("0")
+                )
+            active_advance_gl = database.session.scalars(
+                database.select(GLEntry).filter_by(
+                    company="cacao",
+                    account_id=ids["advance_account"],
+                    is_cancelled=False,
+                )
+            ).all()
+            active_advance_ledger_ids = {entry.ledger_id for entry in active_advance_gl}
+            assert active_advance_ledger_ids == settlement_ledger_ids
+            for ledger_id in active_advance_ledger_ids:
+                balance = sum(
+                    (entry.debit - entry.credit for entry in active_advance_gl if entry.ledger_id == ledger_id),
+                    Decimal("0"),
+                )
+                assert balance == Decimal("0")
     finally:
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
             defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
             database.session.commit()
         app.config["MODO_ESCRITORIO"] = original_mode
         app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
@@ -346,6 +417,7 @@ def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(request, 
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
             defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
             database.session.commit()
         app.config["MODO_ESCRITORIO"] = original_mode
         app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls

@@ -1880,7 +1880,7 @@ def _post_advance_settlement_journal(
         date=allocation_date,
         reference=payment.document_no or payment.id,
         memo="Neteo de anticipo contra factura",
-        status="submitted",
+        status="draft",
         voucher_type="journal_entry",
         book_codes=json.dumps([book.code for book in books]) if books else None,
         transaction_currency=payment.transaction_currency or invoice.transaction_currency,
@@ -1914,7 +1914,10 @@ def _post_advance_settlement_journal(
         exchange_gain_account_id=exchange_gain_account_id,
         exchange_loss_account_id=exchange_loss_account_id,
     )
-    post_comprobante_contable(journal, ledger_code=[book.code for book in books] or None)  # type: ignore[misc]
+    from cacao_accounting.approval_engine import approved_child_execution
+
+    with approved_child_execution(payment, journal, "journal_entry"):
+        post_comprobante_contable(journal, ledger_code=[book.code for book in books] or None)  # type: ignore[misc]
     journal.status = "submitted"
     database.session.add(journal)
     from cacao_accounting.document_flow.service import create_document_relation
