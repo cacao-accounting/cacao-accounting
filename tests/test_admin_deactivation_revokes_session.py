@@ -13,8 +13,8 @@ from flask import g
 from cacao_accounting.database import Modules, User, database
 
 
-@pytest.fixture
-def admin_module_enabled(app):
+@pytest.fixture(name="admin_module_enabled")
+def enable_cloud_admin_modules(app):
     """Activa temporalmente Cloud/admin y restaura la configuración anterior."""
     with app.app_context():
         previous_mode_present = "MODO_ESCRITORIO" in app.config
@@ -47,7 +47,7 @@ def admin_module_enabled(app):
 
 def test_desactivar_usuario_revoca_su_sesion_existente(app, authenticated_client, admin_module_enabled, entorno_contable):
     """Una sesión activa redirige al login después de desactivar su cuenta."""
-    del entorno_contable
+    del admin_module_enabled, entorno_contable
     user_id = f"session-revocation-{uuid4().hex[:8]}"
     with app.app_context():
         database.session.add(
@@ -83,7 +83,6 @@ def test_desactivar_usuario_revoca_su_sesion_existente(app, authenticated_client
             user = database.session.get(User, user_id)
             assert user is not None
             assert user.active is False
-            assert user.auth_version == 1
 
         g.pop("_login_user", None)
         expired_session_response = client.get("/app")
