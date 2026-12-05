@@ -1025,7 +1025,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_overdraft_1188.py` | 6 | audited; KEEP 4, ADD 2 frontera: faltante exacto al límite se autoriza y fondo con límite cero rechaza; saldo disponible 0, faltante 40/50/60; baseline 4 passed, final 6 passed con xdist; mutación `>`→`>=` detectada; seis linters OK (Pylint 9.09 por W0621 de fixture preexistente); commit `ffda9252`; Refs: #1188 |
 | `tests/test_petty_cash_reconciliation_confirm_recalculates.py` | 2 | audited; REFACTOR 2: elimina helper privado y verifica recálculo por rechazo sin explicación y cifras finales 70/30; baseline/final 2 passed con xdist; mutación que conserva expected_cash detectada; seis linters OK; commit `2e3ce883`; Refs: #1230 |
 | `tests/test_petty_cash_reconciliation_currency.py` | 6 | audited; REFACTOR 2: elimina helper privado y verifica conversión/bloqueo por creación pública; conserva 4 contratos HTTP de lista, detalle y POST sin tasa o sin moneda de libro; 365 NIO→10 USD, esperado 0; baseline/final 6 passed con xdist; mutación de conversión detectada por 5 casos; seis linters OK; commit `2fae4ad0`; Refs: #1886 |
-| `tests/test_petty_cash_reconciliation_currency_selector.py` | 4 | pending |
+| `tests/test_petty_cash_reconciliation_currency_selector.py` | 4 | audited; KEEP 4: selector muestra moneda funcional si el fondo no define, conserva la explícita, persiste la mostrada y la usa en edición; baseline/final 4 passed con xdist; seis linters OK; sin cambios; Refs: #2341 |
 | `tests/test_petty_cash_reconciliation_form_state.py` | 2 | pending |
 | `tests/test_petty_cash_reconciliation_identity.py` | 3 | pending |
 | `tests/test_petty_cash_reconciliation_race.py` | 4 | pending |
@@ -7370,6 +7370,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: sustituir la conversión por el saldo crudo hizo fallar 5 de los 6 casos (conversión, lista, detalle, bloqueo sin tasa y POST sin tasa); la mutación se restauró y la fuente productiva quedó limpia.
 - Calidad/paralelismo: SQLite aislada por prueba con limpieza de fondos, cuentas, vales y GL; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `2fae4ad0` (`test: verifica moneda por contrato público`), Refs: #1886.
+
+### Revisión individual: `tests/test_petty_cash_reconciliation_currency_selector.py`
+
+- Módulo: CTM / caja chica, selector y edición de conciliación con moneda efectiva del fondo (#2341).
+- Línea base y final: 4 passed en 10.18 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. Un fondo sin moneda explícita se etiqueta con la moneda funcional de la compañía y nunca con `None`; un fondo con USD conserva USD y no muestra la funcional; el POST persiste la misma moneda que muestra el selector; la pantalla de edición muestra la moneda persistida en el campo de solo lectura y en la etiqueta del efectivo contado.
+- Recálculo/contrato: la moneda efectiva es la del fondo si existe y, en su defecto, la funcional de la entidad; no hay importes que recalcular. La prueba compara la etiqueta visible con la columna `transaction_currency` persistida, cerrando la coherencia vista-servicio.
+- Capacidad de detección: las aserciones de ausencia de `(None)` y de la moneda funcional en un fondo USD detectarían un selector que ignore la moneda explícita o que no resuelva el valor por defecto. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite aislada con limpieza de fondos, cuentas, vales y conciliaciones; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
