@@ -102,6 +102,7 @@ def _cleanup_templates(codes: list[str]) -> None:
 )
 def test_invalid_line_shape_is_rejected(app, entorno_contable, amounts):
     """Una línea con ambos lados positivos o sin importe no puede aprobarse."""
+    del entorno_contable
     code = f"LB{uuid4().hex[:6].upper()}"
     with app.app_context():
         cargo, abono, admin = _accounts()
@@ -123,6 +124,7 @@ def test_invalid_line_shape_is_rejected(app, entorno_contable, amounts):
 
 def test_legacy_invalid_template_cannot_be_approved(app, entorno_contable):
     """Una plantilla histórica con ambos lados positivos no se aprueba (#1492)."""
+    del entorno_contable
     code = f"LI{uuid4().hex[:6].upper()}"
     try:
         with app.app_context():
@@ -146,6 +148,7 @@ def test_legacy_invalid_template_cannot_be_approved(app, entorno_contable):
 
 def test_legacy_invalid_template_cannot_be_applied(app, entorno_contable):
     """Una plantilla ya aprobada se revalida antes de generar el comprobante (#1492)."""
+    del entorno_contable
     code = f"LA{uuid4().hex[:6].upper()}"
     try:
         with app.app_context():
@@ -182,6 +185,7 @@ def test_legacy_invalid_template_cannot_be_applied(app, entorno_contable):
 
 def test_balanced_lines_preserve_the_generated_journal(app, entorno_contable):
     """El comprobante generado conserva débito y crédito de cada línea (#1492)."""
+    del entorno_contable
     code = f"AP{uuid4().hex[:6].upper()}"
     try:
         with app.app_context():
@@ -212,6 +216,7 @@ def test_balanced_lines_preserve_the_generated_journal(app, entorno_contable):
 @pytest.mark.parametrize("frequency", ["weekly", "daily"])
 def test_unsupported_frequency_is_rejected_on_creation(app, entorno_contable, frequency):
     """Solo se persisten plantillas mensuales (#1493)."""
+    del entorno_contable
     code = f"FR{uuid4().hex[:6].upper()}"
     with app.app_context():
         _, _, admin = _accounts()
@@ -226,6 +231,7 @@ def test_unsupported_frequency_is_rejected_on_creation(app, entorno_contable, fr
 
 def test_legacy_non_monthly_template_cannot_be_applied(app, entorno_contable):
     """Una fila histórica semanal o diaria no se aplica desde el cierre (#1493)."""
+    del entorno_contable
     code = f"LG{uuid4().hex[:6].upper()}"
     try:
         with app.app_context():
