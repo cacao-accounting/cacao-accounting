@@ -1163,7 +1163,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_query_tools_open_documents_balance.py` | 5 | audited; KEEP 5: AR omite liquidadas y pagina por saldo (60/100), AP omite liquidadas y ambos incluyen facturas con status NULL por saldo real; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1127 |
 | `tests/test_query_tools_trial_balance_opening_1341.py` | 2 | audited; KEEP 2: la balanza incluye apertura 100, movimiento 20 y cierre 120 (y apertura -30), y excluye asientos posteriores al corte; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.78 por R0913 preexistente); sin cambios; Refs: #1341 |
 | `tests/test_query_unapplied_excludes_draft_1126.py` | 1 | audited; KEEP 1: un pago borrador no aparece en no aplicados; solo el posteado con saldo abierto entra y `total_items` es 1; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1126 |
-| `tests/test_r2r17_ledger_balance_exact_647.py` | 3 | pending |
+| `tests/test_r2r17_ledger_balance_exact_647.py` | 3 | audited; REFACTOR 1: agrega copyright y docstrings, Pylint 10/10; KEEP 3 (proforma y GL rechazan 10.00 vs 9.99; 10.00 vs 10.00 se acepta); baseline/final 3 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #647 |
 | `tests/test_r2r_budget_import_owner_scope.py` | 3 | pending |
 | `tests/test_r2r_budget_line_integrity.py` | 3 | pending |
 | `tests/test_r2r_cash_flow_statement.py` | 2 | pending |
@@ -8750,6 +8750,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: incluir borradores mostraría el documento y elevaría el total a 2. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_r2r17_ledger_balance_exact_647.py`
+
+- Módulo: R2R / GL, igualdad exacta de partida doble (#647).
+- Línea base y final: 3 passed en 7.72 s con xdist.
+- Clasificación: REFACTOR 1. Se agregó la línea de copyright y docstrings a los tres casos, dejando Pylint en 10/10. KEEP 3: la proforma con 10.0000 vs 9.9999 no balancea; el GL rechaza 10.00 vs 9.99 con `PostingError`; 10.00 vs 10.00 se acepta.
+- Recálculo/contrato: la diferencia de un centavo no es tolerancia válida; la igualdad debe ser exacta por libro. Las pruebas usan `_is_balanced` y `_assert_ledger_balances` reales.
+- Capacidad de detección: aceptar 9.99 permitiría asientos descuadrados; el caso positivo evita un rechazo indiscriminado. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: pruebas puras salvo objetos GL en memoria; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #647.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
