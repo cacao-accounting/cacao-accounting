@@ -927,7 +927,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_otp_attempts_persistence.py` | 3 | audited; KEEP 3; verifica persistencia del límite, estado consumido, destino HTTP, cookie segura y limpieza de sesión; elimina constante sin uso y amplía SECRET_KEY de prueba; 3→3; baseline 3 passed con 1 warning, final 3 passed sin warning con xdist; mutación de redirect(Response) detectada; checks OK; commit `b8acc9f2` |
 | `tests/test_outstanding_historical_cutoff.py` | 2 | audited |
 | `tests/test_paginated_result_validation.py` | 13 | audited |
-| `tests/test_party_attachment_company_scope.py` | 9 | pending |
+| `tests/test_party_attachment_company_scope.py` | 9 | audited; refuerza la identidad admin y la ausencia de efectos del borrado denegado; mutación de tercero inactivo detectada; final 9 passed; checks OK; commit `0e33e489`; Refs: #1284 |
 | `tests/test_party_company_settings_dependent_filters.py` | 1 | pending |
 | `tests/test_party_company_settings_validation.py` | 11 | pending |
 | `tests/test_party_contact_email_validation.py` | 5 | pending |
@@ -6901,3 +6901,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: relajé temporalmente el límite de `page_size` de `< 1` a `< 0`; el caso `page_size=0` dejó de lanzar `ValueError` y falló su assertion. Restauré `pagination.py`, confirmé `git diff --exit-code -- cacao_accounting` y ejecuté de nuevo las 13 pruebas.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: ninguno (no se requirieron modificaciones); issue #1904 está cerrado y etiquetado `fixed`.
+
+
+### Revisión individual: `tests/test_party_attachment_company_scope.py`
+
+- Módulo: autorización Cloud de adjuntos de terceros por compañía, con listado, descarga, carga y borrado (#1284).
+- Dependencias: app Flask Cloud y SQLite en memoria por prueba; compañías Alpha/Beta, terceros compartidos, exclusivos e inactivos, roles reales de lectura/edición/ventas y clientes HTTP autenticados. No usa mocks ni servicios externos.
+- Línea base: 9 passed en 11.77 s con `pytest -n auto`. Final: 9 passed en 14.79 s con 4 workers.
+- KEEP 7 escenarios y REFACTOR 2. La fixture ahora agrupa Parties, archivos y roles por propósito, reduciendo variables locales sin compartir estado. El usuario denominado admin ahora tiene realmente `classification="admin"`; antes era un usuario ordinario, así que no protegía la excepción administrativa que afirmaba el test. El test de borrado conserva la respuesta 403 y ahora comprueba que persisten el vínculo `FileAttachment` y el registro `File`. 9→9.
+- Contratos cubiertos: lectura por compañía activa con permiso del módulo; rechazo sin compañía autorizada, vínculo de compañía inactivo o tercero inactivo; permisos de ventas separados de compras; comprobación de autorización antes de descarga; edición requerida para cargar o borrar. Las respuestas 404 de usuarios autorizados en descarga corresponden a la ruta de archivo físico ausente en este fixture y se distinguen del 403 por autorización.
+- Mutation check: desactivé temporalmente la denegación para Party inactivo. El caso del administrador auténtico devolvió 200 en vez de 403 y falló. Restauré `api/__init__.py`, confirmé `git diff --exit-code -- cacao_accounting` y repetí el archivo completo.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. `redefined-outer-name` queda deshabilitado para argumentos pytest que intencionalmente usan el nombre de fixture. Sin cambios productivos.
+- Commit: `0e33e489` (`test: refuerza alcance de adjuntos por compañía`, Refs: #1284).
