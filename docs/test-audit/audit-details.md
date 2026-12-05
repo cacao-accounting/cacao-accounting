@@ -896,7 +896,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_matching_config_legacy_invalid.py` | 2 | audited |
 | `tests/test_migration_chain_roundtrip.py` | 1 | audited |
 | `tests/test_module_entrypoint_credentials.py` | 2 | audited |
-| `tests/test_monthly_close_pending_recurring_link_2414.py` | 1 | pending |
+| `tests/test_monthly_close_pending_recurring_link_2414.py` | 1 | audited |
 | `tests/test_monthly_close_recurring_replay_1816.py` | 5 | pending |
 | `tests/test_multicurrency_proforma_corrector.py` | 3 | pending |
 | `tests/test_naming_series_edit_labels.py` | 2 | pending |
@@ -6477,8 +6477,8 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | Indicador | Estado reconciliado |
 |---|---|
 | Archivos de prueba `tests/**/test_*.py` actuales | 947 |
-| Archivos de prueba auditados con registro verificable | 473 |
-| Archivos de prueba pendientes | 474 |
+| Archivos de prueba auditados con registro verificable | 474 |
+| Archivos de prueba pendientes | 473 |
 | Archivos retirados desde la línea base | 17 |
 | Archivos nuevos desde la línea base | 2 |
 | Inventario de prueba inicial | 962 archivos, 5.740 casos |
@@ -6514,7 +6514,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 
 | Prioridad | Archivo / alcance | Estado |
 |---|---|---|
-| Archivos unitarios | 947 actuales; 473 con registro verificable | 474 pendientes; continuar secuencialmente |
+| Archivos unitarios | 947 actuales; 474 con registro verificable | 473 pendientes; continuar secuencialmente |
 | Fixtures, configuración y workflows | `tests/conftest.py`, `pyproject.toml` y workflows de CI | `tests/conftest.py` pendiente; configuración y workflows revisados; xdist/aislamiento por worker revisados |
 | Última suite completa local | `.venv/bin/pytest -n auto`: 5.590 passed, 61 skipped, 207 warnings en 24:54 (antes de añadir un caso) |
 | Regla vigente de validación | Tras el cambio de política del usuario, no se ejecutan suites completas localmente sin cambios productivos; cambios recientes son solo pruebas |
@@ -6597,3 +6597,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: se sustituyó temporalmente `passwd=cacao_passwd` por la credencial default en el entrypoint; el caso positivo falló al autenticar con la contraseña configurada. El archivo productivo se restauró byte por byte y el diff de `cacao_accounting/` quedó vacío.
 - Determinismo/calidad: app/base por prueba, variables de entorno fijadas con `monkeypatch`; Black, Ruff, Flake8, pydocstyle y mypy pasan; Pylint 10/10. Sin cálculos contables ni cambios productivos.
 - Commit de prueba: `f16cb0d4` (`test: valida credenciales del entrypoint`, Refs: #1602).
+
+
+### Revisión individual: `tests/test_monthly_close_pending_recurring_link_2414.py`
+
+- Módulo: R2R/cierre mensual; una aplicación recurrente `pending` da acceso al diario asociado (#2414, cierre de #1152).
+- Dependencias: `entorno_contable_aislado`, registros SQLAlchemy reales y GET HTTP autenticado del asistente; un identificador UUID evita colisiones xdist.
+- Línea base: 1 passed en 10.06 s. Final: 1 passed en 10.33 s, con `pytest -n auto`.
+- Clasificación: REFACTOR 1→1. Se sustituyeron búsquedas de subcadenas HTML por un parser de anclas de la biblioteca estándar que verifica en conjunto el destino del enlace y la etiqueta visible `Pendiente`.
+- Contrato: para una aplicación pendiente que conserva `journal_id`, el asistente presenta un enlace navegable al comprobante. El estado permanece distinto de `applied`; las transiciones de reintento y GL se cubren aparte en `test_monthly_close_recurring_replay_1816.py`.
+- Cálculos: no aplica. No se cambió ni la consulta de pendientes ni el template/producto.
+- Mutation check: transformar temporalmente el enlace en un `<span>` sin destino hizo fallar el test en la aserción semántica; la plantilla se restauró byte por byte y no quedó diff en `cacao_accounting/`.
+- Calidad/paralelismo: Black, Ruff, Flake8, pydocstyle y mypy pasan; Pylint 10/10. Sin cambios de infraestructura o datos compartidos.
+- Commit de prueba: `a551fc0f` (`test: valida enlace de diario pendiente`, Refs: #2414).
