@@ -1032,7 +1032,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_replenish_concurrency.py` | 3 | audited; REFACTOR 1: captura solo `ValueError` para no enmascarar errores de motor; KEEP 2 (reserva única del gasto y una sola nota de débito con GL balanceado); caso de bloqueo `FOR UPDATE` omitido en SQLite por requerir PostgreSQL/MySQL; baseline/final 2 passed, 1 skipped con xdist; seis linters OK (Pylint 9.58 por avisos preexistentes); commit `4bff6a42`; Refs: #1093, #1094 |
 | `tests/test_petty_cash_replenish_multicurrency_1270.py` | 2 | audited; REFACTOR 2: agrega pago USD 10, línea bancaria 10 USD y base 360 NIO; sin tasa exige ausencia de pago y solicitud aún aprobada; baseline/final 2 passed con xdist; mutación de importe detectada (saldo 12.960); seis linters OK; commit `66858a5d`; Refs: #1270 |
 | `tests/test_petty_cash_replenish_selector.py` | 2 | audited; KEEP 2: plantilla usa selector y la lista HTTP solo ofrece cuentas activas de la compañía, excluyendo inactivas y ajenas; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.61 por R0914/W0613 preexistentes); sin cambios; Refs: #1946 |
-| `tests/test_petty_cash_replenishment_append_only_link.py` | 25 | pending |
+| `tests/test_petty_cash_replenishment_append_only_link.py` | 25 | audited; REFACTOR 1: el corte histórico usa solo el total público y se retira el helper privado; KEEP 24 (vínculo append-only, liberación tras cancelación, bloqueo de update/delete por ORM/Core/SQL en ambos modos, rollback y concurrencia); baseline/final 25 passed con xdist; mutación del corte detectada; seis linters OK (Pylint 9.32 por W0621/R0917/C1803 preexistentes); commit `4cc39b81`; Refs: #1987 |
 | `tests/test_petty_cash_replenishment_approval.py` | 23 | pending |
 | `tests/test_petty_cash_replenishment_hydration.py` | 3 | pending |
 | `tests/test_petty_cash_replenishment_labels.py` | 3 | pending |
@@ -7440,6 +7440,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: las aserciones de presencia del `value` activo y ausencia de los `value` inactivo y ajeno fallarían si el filtro de compañía o de actividad se relajara. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite aislada con limpieza de reposición, fondo, cuentas, banco y entidad; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.61 pasan. Pylint conserva `R0914` y `W0613` preexistentes. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_replenishment_append_only_link.py`
+
+- Módulo: CTM / caja chica, vínculo append-only entre reposiciones y gastos, corte histórico y concurrencia (#1232, #1987).
+- Línea base y final: 25 passed en 11.82 s con xdist.
+- Clasificación: REFACTOR 1. El caso `test_corte_anterior_conserva_el_gasto_como_pendiente` verificaba `pending_expenses` mediante el helper privado `_petty_cash_reconciliation_derived_values` y creaba un libro auxiliar solo para sostenerlo; ese valor es exactamente `petty_cash_pending_replenishment_total(fund, corte)`, ya afirmado en el mismo caso. Se retiró la lectura privada y el libro. KEEP los otros 24 casos: vínculo sin mutar el gasto, liberación tras cancelación de borrador, transición limitada, vínculos legacy, rollback ante fallo de inserción, rechazo de inserción/actualización/borrado por ORM, Core y SQL en ambos modos, concurrencia y cortes de gasto y vale.
+- Recálculo/contrato: 85 NIO reservados el 2026-10-20 no se descuentan de un corte 2026-10-19 (siguen pendientes), sí se descuentan desde el 20 y no se pueden reservar dos veces. Un vale de 45 NIO entregado el 18 sigue abierto al corte 19 y se cierra al liquidarse el 20. Una reposición fechada antes del gasto no crea solicitud ni vínculo.
+- Capacidad de detección: eliminar el filtro de fecha de `_petty_cash_expense_reserved` hizo fallar `test_corte_anterior_conserva_el_gasto_como_pendiente` con total 0 en lugar de 85; la mutación se restauró y la fuente productiva quedó limpia.
+- Calidad/paralelismo: SQLite en archivo temporal por prueba con `drop` implícito, sin compartir estado entre workers; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.32 pasan. Pylint conserva `W0621`, `R0917` y `C1803` preexistentes. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `4cc39b81` (`test: elimina helper privado en reposición append-only`), Refs: #1987.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
