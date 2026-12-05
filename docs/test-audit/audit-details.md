@@ -988,7 +988,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_negative_gain_loss_1403.py` | 3 | pending |
 | `tests/test_payment_reconciliation_non_finite_http_1469.py` | 13 | audited |
 | `tests/test_payment_reconciliation_rate_availability.py` | 5 | audited; KEEP 4, REFACTOR 1, REMOVE 1; reemplaza el falso caso inverso por cotización EUR→NIO aislada y assertion exacta NIO→EUR (`1/40 = 0.025`); elimina la comprobación directa coincidente redundante, ya cubierta por divergencia declarada y API; baseline 6 passed, final 5 passed con xdist; mutación de inversión detectada; linters completos OK |
-| `tests/test_payment_reconciliation_reference_id_1456.py` | 2 | pending |
+| `tests/test_payment_reconciliation_reference_id_1456.py` | 1 | audited; REFACTOR 1 a endpoint HTTP público; REMOVE 1 validador privado redundante; comprueba `reference_id` del esquema sin partidas ARAP materializadas; baseline 2 passed, final 1 passed con xdist; mutación legacy detectada; linters completos OK; Refs: #1456 |
 | `tests/test_payment_reconciliation_replay_2347.py` | 3 | pending |
 | `tests/test_payment_reconciliation_subtype.py` | 2 | pending |
 | `tests/test_payment_reconciliation_type_validation.py` | 1 | pending |
@@ -7223,3 +7223,13 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: al sustituir temporalmente el recíproco por la tasa inversa sin convertir, el caso produjo 40 en vez de 0.025 y falló. Mutación restaurada; `git diff --exit-code -- cacao_accounting` confirmó fuente productiva limpia; archivo repetido con xdist: 5 passed.
 - Calidad y aislamiento: el fixture restaura SQLite a la base semilla antes de cada caso; Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios a producción, fixtures compartidas o xdist.
 - Commit de pruebas: `376c4f45` (`test: corrige prueba de tasa inversa`).
+
+### Revisión individual: `tests/test_payment_reconciliation_reference_id_1456.py`
+
+- Módulo: importación y prevalidación de conciliación AR. El esquema `payment_reconciliation` acepta `reference_id` y no requiere un open item AR/AP materializado para validar una fila con factura y pago aprobados del mismo tercero y compañía (#1456).
+- Línea base: 2 passed en 9.81 s con xdist. Resultado final: 1 passed en 9.53 s con xdist.
+- Clasificación: REFACTOR el caso que antes llamaba `_validate_import_row()` directamente; ahora envía el mismo contrato mediante `POST /api/line-import/validate`, autenticado, con contexto de compañía/tercero. Verifica HTTP 200, respuesta válida, ausencia de errores y la fila normalizada con IDs exactos. REMOVE la prueba hermana de `_validate_payment_reconciliation_row()`: duplicaba validación parcial y no ejercitaba el endpoint ni la causa raíz.
+- Estado del escenario: se verifica antes de la llamada que no existen `ARAPLedgerEntry` para la factura ni el pago; ambos documentos aprobados y el tercero vinculado a la compañía son datos de entrada. La validación es previa al posting, por lo que no se espera contabilización ni aplicación de saldo.
+- Capacidad de detección: ejecutar de nuevo la validación genérica de open item para `payment_reconciliation` hizo que el endpoint respondiera inválido; la prueba falló. Mutación restaurada; `git diff --exit-code -- cacao_accounting` confirmó producto intacto; repetición final: 1 passed.
+- Calidad y aislamiento: IDs documentales únicos y fixture SQLite restaurada por prueba/worker; Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. No se alteraron flujos, fixtures compartidas ni configuración de xdist.
+- Commit de pruebas: `f199f489` (`test: valida reference_id por endpoint`), Refs: #1456.
