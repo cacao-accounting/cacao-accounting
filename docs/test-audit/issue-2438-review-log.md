@@ -40,11 +40,13 @@ Cloud importó dos filas por el asistente HTTP. En Desktop `/imports/new` respon
 
 Evidencia: [transferencia y conciliación bilateral CTM](issue-2438-ctm-transfer-reconciliation.md), commit `871276eb`. No se encontró una ruta independiente para desconciliar y mantener vigente el pago; la reversión probada fue la cancelación del documento.
 
-### S2P: devolución física y nota de crédito — hallazgo pendiente
+### S2P: devolución física y nota de crédito — discrepancia reproducida, contrato pendiente
 
-En Cloud SQLite, después de la compra anterior, una devolución física de 2 unidades y NIO 100, seguida de nota de crédito física por HTTP, redujo el stock de 2/NIO 100 a 0/NIO 0. Cancelar la nota de crédito y luego la devolución restauró el stock y el AP neto; la asignación de crédito físico fue única y quedó cancelada.
+En Desktop y Cloud SQLite, después de la compra anterior, una devolución física de 2 unidades y NIO 100, seguida de nota de crédito física por HTTP, redujo el stock de 2/NIO 100 a 0/NIO 0. Cancelar la nota de crédito y luego la devolución restauró el stock y el AP neto; la asignación de crédito físico fue única y quedó cancelada.
 
-Se observó una diferencia que requiere investigación antes de considerar el camino validado: tras registrar la devolución, el `outstanding_amount` cacheado de la factura original fue NIO 100, mientras `ARAPLedgerEntry.document_balance("purchase_invoice", factura_original)` fue NIO 200 y el saldo de la nota de crédito fue −NIO 100. El neto documental fue NIO 100. La prueba posterior a la cancelación restauró el caché/ledger de la factura original a NIO 200 y el saldo de la nota a cero. La asignación física de crédito fue única. Aún falta repetir esta transición en Desktop y determinar si el cacheado por factura está diseñado para incluir la asignación física o si contradice el subledger por documento. No se modificó código.
+Se reprodujo en ambos modos una diferencia que requiere investigación antes de considerar el camino validado: tras registrar la devolución, el `outstanding_amount` cacheado de la factura original fue NIO 100, mientras `ARAPLedgerEntry.document_balance("purchase_invoice", factura_original)` fue NIO 200 y el saldo de la nota de crédito fue −NIO 100. El neto de los dos documentos fue NIO 100. La cancelación restauró el caché/ledger de la factura original a NIO 200, el saldo de la nota a cero y el stock a 2/NIO 100.
+
+La inspección de `compute_outstanding_amount()` confirma que la consulta del saldo de la factura descuenta notas activas enlazadas, pero `ARAPLedgerEntry.document_balance()` solo suma los asientos identificados con el documento consultado. El posting conserva la nota de crédito como documento separado y la asignación `PurchaseCreditNoteAllocation` como evidencia de línea; por tanto, el saldo neto de proveedor sí reconcilia en este caso, aunque el caché por factura no coincide con el ledger de esa misma factura. Falta verificar cómo esta diferencia afecta la selección y el límite de un pago posterior y definir si la conciliación requerida es por documento o por conjunto relacionado. No se modificó código ni se clasificó todavía como defecto.
 
 ## Correcciones locales relacionadas con #2438
 
@@ -52,8 +54,8 @@ El historial local contiene los fixes ya propuestos para las dos incompatibilida
 
 ## Pendiente de la auditoría
 
-- Repetir en Desktop la devolución física S2P y reconciliar el saldo por documento, `outstanding_amount`, AR/AP ledger, relaciones y GL antes/después de cancelar.
-- Investigar el desacuerdo observado entre el caché de la factura original y su saldo documental después de aplicar la nota física; no implementar un cambio hasta entender qué documento debe reflejar el crédito y confirmar el contrato.
+- Verificar cómo un pago posterior usa el saldo discrepante de la factura fuente después de aplicar una nota física, incluyendo el límite permitido y la reconciliación del saldo neto del proveedor.
+- Aclarar el contrato de saldo por documento para factura fuente y nota de crédito enlazada; no implementar un cambio hasta entender qué documento debe reflejar el crédito.
 - Recorrer devoluciones de cliente y reembolso, anticipo de proveedor y aplicación, compras de servicios sin stock, y movimientos de inventario/valoración no cubiertos por los recorridos ya ejecutados.
 - Mantener la limitación de PostgreSQL Cloud como pendiente de entorno; los resultados Cloud SQLite son diagnósticos.
 - No modificar las etiquetas/estados de escenarios #2426 ni presentar estas pruebas como PASS de certificación.
