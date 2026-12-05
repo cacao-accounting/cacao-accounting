@@ -1098,7 +1098,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_credit_note_physical_return_lock.py` | 1 | audited; KEEP 1 (skipped local por requerir PostgreSQL): la lectura bloqueante espera la cancelación de la devolución y rechaza la nota; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.82 por W0718 preexistente); sin cambios; Refs: #2355 |
 | `tests/test_purchase_credit_note_physical_return_post_concurrency.py` | 1 | audited; KEEP 1 (skipped local por requerir PostgreSQL): el POST HTTP completo espera el lock de la devolución cancelada, rechaza la nota y no deja asignaciones ni GL; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.71 por R0914/R0915/W0718 preexistentes); sin cambios; Refs: #2355 |
 | `tests/test_purchase_credit_note_source_line.py` | 5 | audited; KEEP 5: la relación documental desambigua la línea exacta con código repetido, una relación revertida/ajena no desambigua y se rechaza, una sola línea conserva el flujo y la capacidad se limita a la línea enlazada; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1424 |
-| `tests/test_purchase_credit_note_source_links.py` | 9 | pending |
+| `tests/test_purchase_credit_note_source_links.py` | 9 | audited; KEEP 9: una recepción u orden ajena no se combina con la factura origen; la nota válida hereda moneda/enlaces; la edición bloquea compañía/moneda, rechaza EUR y enlaces ajenos sin mutar y recalcula la tasa USD; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.41 por W0621 preexistente); sin cambios; Refs: #1223 |
 | `tests/test_purchase_draft_pending_approval_1804.py` | 12 | pending |
 | `tests/test_purchase_foreign_contact_link.py` | 4 | pending |
 | `tests/test_purchase_form_decimal_validation.py` | 27 | pending |
@@ -8099,6 +8099,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la relación guardada al capturar la nota debe prevalecer sobre la búsqueda por código; la asignación no puede exceder el importe de la línea enlazada. Las pruebas verifican id de línea, importe y errores.
 - Capacidad de detección: ignorar la relación asignaría la primera línea; aceptar una relación ajena o tomar capacidad de otra línea haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada `entorno_contable_aislado`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_credit_note_source_links.py`
+
+- Módulo: S2P / nota de crédito, enlaces y moneda heredados de la factura origen (#1223).
+- Línea base y final: 9 passed en 13.57 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 9. Una recepción ajena (misma o distinta moneda) y una orden ajena se rechazan sin crear nota; la nota válida usa la moneda y los enlaces de la factura; la edición fija compañía/moneda, rechaza EUR y enlaces ajenos sin mutar borrador, y una edición USD recalcula `base_grand_total=730` y conserva una sola línea activa.
+- Recálculo/contrato: la nota debe seguir el flujo documental de la factura, no fuentes independientes; la edición no puede cambiar la moneda origen ni los enlaces. USD 20 × 36.5 = 730.
+- Capacidad de detección: aceptar una fuente ajena o permitir EUR cambiaría los enlaces/moneda y fallaría las aserciones; una edición parcial dejaría `remarks` o líneas mutadas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.41 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
