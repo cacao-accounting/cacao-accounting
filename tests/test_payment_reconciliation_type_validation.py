@@ -9,17 +9,17 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
-from cacao_accounting.api.line_import import _validate_payment_reconciliation_row
-from cacao_accounting.database import Party, PaymentEntry, SalesInvoice, database
+from cacao_accounting.database import CompanyParty, Party, PaymentEntry, SalesInvoice, database
 
 
-def test_prevalidacion_rechaza_pago_pay_contra_factura_venta(app, entorno_contable):
-    """Un pago `pay` no puede aplicarse a una cuenta por cobrar."""
+def test_api_prevalidacion_rechaza_pago_pay_contra_factura_venta(app, authenticated_client):
+    """El API rechaza un pago de salida contra una factura por cobrar."""
     suffix = uuid4().hex[:8]
     with app.app_context():
         cliente = Party(code=f"TIPO-{suffix}", name="Cliente tipo", is_customer=True, is_active=True)
         database.session.add(cliente)
         database.session.flush()
+        database.session.add(CompanyParty(company="cacao", party_id=cliente.id, is_active=True))
         factura = SalesInvoice(
             company="cacao",
             posting_date=date(2026, 5, 15),
@@ -50,23 +50,31 @@ def test_prevalidacion_rechaza_pago_pay_contra_factura_venta(app, entorno_contab
         database.session.commit()
         factura_id, pago_id, cliente_id = factura.id, pago.id, cliente.id
 
-    errors: list[dict] = []
-    _validate_payment_reconciliation_row(
-        {
-            "payment_id": pago_id,
-            "reference_type": "sales_invoice",
-            "reference_id": factura_id,
-            "allocated_amount": "10",
+    response = authenticated_client("admin").post(
+        "/api/line-import/validate",
+        json={
+            "doctype": "payment_reconciliation",
+            "context": {
+                "company_id": "cacao",
+                "allocation_date": "2026-05-15",
+                "filters": {"party_type": "customer", "party_id": cliente_id},
+            },
+            "rows": [
+                {
+                    "payment_id": pago_id,
+                    "reference_type": "sales_invoice",
+                    "reference_id": factura_id,
+                    "allocated_amount": "10",
+                }
+            ],
         },
-        1,
-        "cacao",
-        errors,
-        party_type="customer",
-        party_id=cliente_id,
     )
 
+    assert response.status_code == 200, response.get_data(as_text=True)
+    result = response.get_json()
+    assert result["valid"] is False
+    assert result["rows"] == []
     assert any(
-        error.get("field") == "payment_id"
-        and error.get("message") == "El tipo de pago no coincide con el documento de referencia."
-        for error in errors
+        error["field"] == "payment_id" and error["message"] == "El tipo de pago no coincide con el documento de referencia."
+        for error in result["errors"]
     )
