@@ -1152,7 +1152,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchases_supplier_group_link.py` | 1 | audited; KEEP 1: un configurador de Compras sin admin no ve el enlace de grupos de proveedores ni “Tipos de Proveedor” en `/buying/`; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.66 por W0613 preexistente); sin cambios; Refs: #2144 |
 | `tests/test_qa3_missing_msgids.py` | 8 | audited; KEEP 8: los msgid de compañía, plantilla duplicada, duplicado independiente, booleano, UOM, placeholder de presupuesto y estado terminal tienen traducción inglesa; una entrada ausente se devuelve cruda; baseline/final 8 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1966, #1929, #2377, #1197, #1927, #1780, #1702 |
 | `tests/test_query_inventory_inert_dates_1131.py` | 4 | audited; KEEP 4: el esquema público de lotes/series no declara `date_from`/`date_to` y el handler no los acepta, evitando filtros inertes; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1131 |
-| `tests/test_query_tool_audit_redaction.py` | 1 | pending |
+| `tests/test_query_tool_audit_redaction.py` | 1 | audited; KEEP 1: la auditoría persiste `***` para api_key/password/secret/token anidados en listas y no conserva ninguno de los cinco secretos; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.70 por R0914/W0621 preexistentes); sin cambios; Refs: #1131 |
 | `tests/test_query_tool_redaction_nested_lists.py` | 2 | pending |
 | `tests/test_query_tool_schema_isolation.py` | 4 | pending |
 | `tests/test_query_tools_audit_module.py` | 1 | pending |
@@ -8639,6 +8639,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: no debe anunciarse un filtro temporal que se descarta; el caller directo no debe poder pasar argumentos ignorados. La prueba parametriza ambas herramientas.
 - Capacidad de detección: reintroducir los parámetros inexistentes o su declaración en el esquema haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: prueba estática sin base de datos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_query_tool_audit_redaction.py`
+
+- Módulo: query tools / auditoría, redacción de secretos en parámetros anidados.
+- Línea base y final: 1 passed en 8.31 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Un filtro en lista con `api_key`, `password`, `nested.secret`, `tokens[].token` y `access_token` se persiste con `***` en todos los niveles; ninguno de los cinco valores aparece en `after_json`. La prueba usa SQLite aislado o esquema PostgreSQL bajo `CHECK_DATABASE`.
+- Recálculo/contrato: la evidencia debe conservar estructura y claves del filtro, pero nunca los valores sensibles. Se comprueba el JSON persistido completo, no solo el objeto en memoria.
+- Capacidad de detección: no redactar listas anidadas dejaría los secretos en la auditoría. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada con limpieza de esquema/engine; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.70 pasan. Pylint conserva `R0914`/`W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`

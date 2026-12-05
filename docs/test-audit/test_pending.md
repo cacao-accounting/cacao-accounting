@@ -10,7 +10,6 @@
 | `tests/test_payment_discount_precision_2534.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
-| `tests/test_query_tool_audit_redaction.py` | pending |
 | `tests/test_query_tool_redaction_nested_lists.py` | pending |
 | `tests/test_query_tool_schema_isolation.py` | pending |
 | `tests/test_query_tools_audit_module.py` | pending |
