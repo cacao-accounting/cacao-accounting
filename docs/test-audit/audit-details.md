@@ -920,7 +920,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_ods_reader_covered_cells_1475.py` | 1 | audited; KEEP 1; corrige codificación UTF-8 del copyright; 1→1; baseline y final 1 passed con xdist; mutación de celda cubierta detectada; checks OK; commit `d25628cc` |
 | `tests/test_ods_reader_repeated_rows_1396.py` | 1 | audited; KEEP 1 sin cambios; 1 passed antes y después con xdist; mutación de repetición detectada; checks OK; sin commit de prueba |
 | `tests/test_operational_report_headers_i18n.py` | 2 | audited; KEEP 2; REFACTOR inglés de desigualdad/permisivo a `Posting Date` exacto; 2→2; baseline 2 passed, final 2 passed con xdist; mutación de Babel detectada; checks OK; commit `be03460c` |
-| `tests/test_operational_report_http_i18n.py` | 2 | pending |
+| `tests/test_operational_report_http_i18n.py` | 2 | audited; KEEP 2; aserciones de idioma exactas y monto visible; fixture declarada con `usefixtures`; 2→2; baseline 2 passed, final 2 passed con xdist; checks OK; commit `8bacea34` |
 | `tests/test_operational_report_period_selector.py` | 5 | pending |
 | `tests/test_optimistic_locking_docbase.py` | 12 | pending |
 | `tests/test_otp_atomic_verification.py` | 2 | pending |
@@ -6816,3 +6816,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: quité temporalmente la aplicación de Babel sobre la etiqueta; la prueba inglesa devolvió el español y falló contra el resultado independiente `Posting Date`. Restauré `helpers.py`, confirmé `git diff --exit-code -- cacao_accounting` y ejecuté el archivo completo tras restaurar.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `be03460c` (`test: valida etiqueta de fecha en inglés`, Refs: #1953).
+
+
+### Revisión individual: `tests/test_operational_report_http_i18n.py`
+
+- Módulo: etiquetas del reporte operativo de ventas por cliente renderizadas por la ruta HTTP (#1953).
+- Dependencias: fixture Flask `app`, `authenticated_client`, usuario de referencia y una factura posteada mínima; SQLite por worker, sin mocks ni servicios externos.
+- Línea base: 2 passed en 9.05 s con `pytest -n auto`. Final: 2 passed en 10.48 s con 4 workers.
+- KEEP los dos locales y sus encabezados visibles: español `Cliente`/`Importe`; inglés `Customer`/`Amount`. REFACTOR los argumentos de fixture a `pytest.mark.usefixtures` donde solo se requiere su preparación, y añade la comprobación del importe visible `50.00` en ambos idiomas. 2→2.
+- Cálculo independiente: una factura posteada con `base_grand_total=50.00`, moneda base NIO y sin devolución aporta 50.00 al reporte; al ser el único documento de prueba en el período, el importe esperado no depende del motor de reportes.
+- Aserciones de contrato: el HTML contiene las etiquetas localizadas y el importe, y no expone `customer_id` ni la clave técnica `amount` como encabezados.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: `8bacea34` (`test: audita reporte operativo HTTP`, Refs: #1953).
