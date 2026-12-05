@@ -10,7 +10,6 @@
 | `tests/test_payment_discount_precision_2534.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
-| `tests/test_query_tools_documents_module.py` | pending |
 | `tests/test_query_tools_open_documents_balance.py` | pending |
 | `tests/test_query_tools_trial_balance_opening_1341.py` | pending |
 | `tests/test_query_unapplied_excludes_draft_1126.py` | pending |

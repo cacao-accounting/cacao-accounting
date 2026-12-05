@@ -1159,7 +1159,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_query_tools_banking_purchase_scope.py` | 5 | audited; KEEP 5: banca solo ve pendientes de compras con `payables.reports.read` y módulo activo; el default del servicio es fail-closed y `include_purchase_pending=True` los incluye (75); baseline/final 5 passed con xdist; seis linters OK (Pylint 9.23 por W0621 preexistente); sin cambios; Refs: #1254 |
 | `tests/test_query_tools_company_enabled.py` | 4 | audited; KEEP 4: una compañía deshabilitada se rechaza aunque esté en la allowlist o sea service principal; el listado solo muestra habilitadas con allowlist y con contexto global; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.20 por W0621 preexistente); sin cambios; Refs: #1338 |
 | `tests/test_query_tools_document_acl.py` | 13 | audited; REFACTOR 1: tres expectativas de importe pasan de cadena a Decimal (123.45, 50, 100, 0), eliminando el acoplamiento a 4/8 decimales; KEEP 13 contratos de ACL por módulo/compañía, flujo, líneas, estados y relaciones; baseline 3 failed/10 passed, final 13 passed con xdist; seis linters OK (Pylint 9.26 por W0621 preexistente); commit local pendiente de push; Refs: #2252, #2253 |
-| `tests/test_query_tools_documents_module.py` | 1 | pending |
+| `tests/test_query_tools_documents_module.py` | 1 | audited; REFACTOR 1: exige `PERMISSION_DENIED` exacto en vez de solo “no MODULE_DISABLED”, demostrando el ACL por módulo dueño; KEEP 1 contrato de get_details; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.73 por W0621 preexistente); commit local pendiente de push; Refs: #2252 |
 | `tests/test_query_tools_open_documents_balance.py` | 5 | pending |
 | `tests/test_query_tools_trial_balance_opening_1341.py` | 2 | pending |
 | `tests/test_query_unapplied_excludes_draft_1126.py` | 1 | pending |
@@ -8709,6 +8709,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 123.45 se mantiene con otra escala; 2 × 50 = 100; una relación de pago con importe 0 se muestra como 0 y el `None` se conserva. El ACL no se altera.
 - Capacidad de detección: un importe real distinto (por ejemplo 123.46) seguiría fallando la comparación Decimal; omitir el ACL devolvería documentos no autorizados. No se ejecutó mutación nueva porque el cambio fue de escala.
 - Calidad/paralelismo: app SQLite aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.26 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2252.
+
+### Revisión individual: `tests/test_query_tools_documents_module.py`
+
+- Módulo: query tools / documentos, ACL por módulo dueño y módulo `documents` inexistente (#2252).
+- Línea base y final: 1 passed en 7.57 s con xdist.
+- Clasificación: REFACTOR 1. La aserción original solo exigía `code != MODULE_DISABLED`, por lo que cualquier otro error pasaba. Se sustituyó por `code == PERMISSION_DENIED`, que es el rechazo real observado: el ACL se evalúa contra el módulo dueño (`sales`) y la falta de rol produce permiso denegado, no un módulo inexistente.
+- Recálculo/contrato: `get_document_details` no debe autenticar contra `documents`; con permiso de reporte pero sin el rol/módulo que concede acceso, el código correcto es `PERMISSION_DENIED`. La prueba conserva la factura y la compañía reales.
+- Capacidad de detección: reintroducir la autenticación contra `documents` devolvería `MODULE_DISABLED` y fallaría; un error distinto de permiso también fallaría. No se ejecutó mutación nueva porque el cambio fue de aserción.
+- Calidad/paralelismo: app SQLite aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.73 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2252.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
