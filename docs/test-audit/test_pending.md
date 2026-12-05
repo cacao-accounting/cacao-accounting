@@ -12,7 +12,6 @@
 | `tests/test_purchase_invoice_two_way_auto_2438.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_r2r_journal_http_reports_2438.py` | pending |
-| `tests/test_s2p_purchase_order_period_scope.py` | pending |
 | `tests/test_s2p_purchase_receipt_return_cross_uom.py` | pending |
 | `tests/test_s2p_purchase_receipt_return_supplier_1755.py` | pending |
 | `tests/test_s2p_purchase_receipt_source_scope.py` | pending |

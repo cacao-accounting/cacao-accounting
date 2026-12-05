@@ -1202,7 +1202,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_s2p_awarded_supplier_display.py` | 1 | audited; KEEP 1: la vista de ofertas muestra el nombre histórico y el del tercero, oculta proveedores de otra solicitud/compañía, enlaza “Ver” a cada cotización, no expone ids crudos y no muestra adjudicaciones ajenas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.69 por R0915); sin cambios; Refs: #1754 |
 | `tests/test_s2p_dual_role_supplier_invoice.py` | 1 | audited; KEEP 1: guardar y quitar la configuración de cliente de un tercero dual conserva su operación S2P y las cuentas AR/AP; la factura de compra por 2×125 queda en 250 con outstanding 250 y el guardado de proveedor no pisa la cuenta por cobrar; baseline/final 1 passed con xdist en SQLite y 1 passed en PostgreSQL con esquema aislado; seis linters OK (Pylint 9.77); sin cambios; Refs: #1828 |
 | `tests/test_s2p_import_landed_cost_form.py` | 8 | audited; REFACTOR 1: agrega cabecera SPDX. KEEP 8: compañía/fecha se renderizan una vez y se conservan tras POST inválido (incluso sobre query obsoleta), la factura fuente propia se muestra y la ajena responde 403 sin metadatos, sin login redirige, y una factura ausente/blanca no crea documento, líneas ni cargos; baseline/final 8 passed con xdist; seis linters OK (Pylint 9.66 por W0621); commit local pendiente de push; Refs: #1760 |
-| `tests/test_s2p_purchase_order_period_scope.py` | 10 | pending |
+| `tests/test_s2p_purchase_order_period_scope.py` | 10 | audited; REFACTOR 1: elimina reimport de `User`. KEEP 10: el selector une compañías de Compras+Inventario, un rango ambiguo sin compañía da 400, la consulta se limita a la compañía autorizada, listados de OC/recepciones respetan período y alcance, el selector de período funciona para Inventario y rechaza sin alcance, y el admin Cloud solo ve concesiones; baseline/final 10 passed con xdist; seis linters OK (Pylint 9.03 por W0621); commit local pendiente de push; Refs: #2142 |
 | `tests/test_s2p_purchase_receipt_return_cross_uom.py` | 1 | pending |
 | `tests/test_s2p_purchase_receipt_return_supplier_1755.py` | 4 | pending |
 | `tests/test_s2p_purchase_receipt_source_scope.py` | 24 | pending |
@@ -9140,6 +9140,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: un POST inválido podría volver a la query o perder datos; una factura ajena podría filtrar proveedor. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app SQLite en memoria por escenario; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.66 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1760.
+
+### Revisión individual: `tests/test_s2p_purchase_order_period_scope.py`
+
+- Módulo: S2P / órdenes y recepciones, alcance combinado Compras+Inventario (#2142).
+- Línea base y final: 10 passed en 18.96 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se eliminó un reimport local de `User` (`W0404`). KEEP 10: el selector une compañías; un rango ambiguo sin compañía responde 400; con solo Inventario/Beta la consulta excluye Alfa; los listados de OC y recepciones filtran por período y compañía; el selector de período funciona sin permiso de Contabilidad y devuelve 403 sin alcance; el admin Cloud solo ve Beta por concesión.
+- Recálculo/contrato: la unión de módulos no debe colapsar al primero; la compañía explícita es obligatoria si los módulos apuntan a empresas distintas. Las pruebas combinan helpers y rutas reales.
+- Capacidad de detección: limitar a la compañía de Compras ocultaría OC de Inventario; elegir una compañía en silencio filtraría datos. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app aislada con permisos reales; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.03 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2142.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
