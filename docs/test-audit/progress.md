@@ -6486,3 +6486,12 @@
 - Mutation testing: se quitó temporalmente la validación de rango en `_save_email_settings`; los casos 0 y 70000 fallaron porque el error específico no apareció. Servicio restaurado byte por byte, `git diff --quiet -- cacao_accounting` confirmó sin cambios productivos y archivo restaurado pasó.
 - Fixtures: SMTP previo y el estado del módulo admin se restauran tras cada caso; no se modificaron helpers comunes. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. Sin cambios productivos, workflow o dependencias.
 - Commit de pruebas: `9fcad541` (`test: cubre límites de configuración SMTP`).
+
+### Revisión individual: `tests/test_admin_label_tables_render.py`
+
+- Módulo: presentación administrativa de catálogos y configuración, issues #2065/#2067. Los contratos protegidos son los textos visibles en español para estado activo/inactivo, booleanos de listas y tipos de tolerancia de compras/ventas.
+- Línea base: 4 passed en 7.99 s con xdist. Final: 4 passed en 8.28 s con xdist.
+- Clasificación: REFACTOR los helpers de regex que dependían de `<tr>`/`<td>` y etiquetas/markup exactos para leer texto de celdas de la primera tabla con `HTMLParser`. KEEP los cuatro escenarios y los valores user-facing exactos. Conteo 4→4.
+- Hallazgo/alcance: los render tests usan modelos transitorios con plantilla real bajo request context; no escriben en catálogos ni dependen de datos residuales. Las assertions comprueban etiquetas visibles y tolerancias mostradas (5 %, 2 Absoluto, 7 Absoluto), sin recalcular reglas contables ni impuestos.
+- La ejecución paralela conserva aislamiento por objetos locales sin DB mutable. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No se modificó producto, workflow, fixtures compartidas, dependencias o coverage; mutation testing no ejecutado para el cambio de parser.
+- Commit de pruebas: `6e69a936` (`test: desacopla contratos de tablas HTML`).
