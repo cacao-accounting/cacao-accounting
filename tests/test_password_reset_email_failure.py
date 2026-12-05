@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+# pylint: disable=redefined-outer-name  # pytest inyecta la fixture por argumento.
+
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -34,6 +36,7 @@ def escenario_reset():
         }
     )
     user_id = f"reset-{uuid4().hex[:6]}"
+    previous_token = "previo-" + uuid4().hex
     with app.app_context():
         database.create_all()
         database.session.add(
@@ -51,13 +54,13 @@ def escenario_reset():
         database.session.add(
             PasswordResetToken(
                 user_id=user_id,
-                token="previo-" + uuid4().hex,
+                token=previous_token,
                 expires_at=datetime.now(timezone.utc) + timedelta(hours=2),
                 consumed=False,
             )
         )
         database.session.commit()
-    yield app, user_id
+    yield app, user_id, previous_token
     with app.app_context():
         database.session.remove()
         database.engine.dispose()
@@ -72,7 +75,7 @@ def test_fallo_de_correo_conserva_el_token_previo(escenario_reset, monkeypatch):
     """No se consume el enlace anterior ni queda un token nuevo inaccesible."""
     from cacao_accounting.auth import device_verification
 
-    app, user_id = escenario_reset
+    app, user_id, previous_token = escenario_reset
     monkeypatch.setattr(device_verification, "enviar_token_recuperacion_email", lambda user, token: False)
 
     response = app.test_client().post("/auth/forgot-password", data={"email": EMAIL})
@@ -80,12 +83,13 @@ def test_fallo_de_correo_conserva_el_token_previo(escenario_reset, monkeypatch):
     assert response.status_code == 302
     tokens = _tokens(app, user_id)
     assert len(tokens) == 1
+    assert tokens[0].token == previous_token
     assert tokens[0].consumed is False
 
 
 def test_falta_clave_estable_presenta_error_danger_en_recuperacion(escenario_reset):
     """La pantalla de recuperación conserva y presenta la categoría de error."""
-    app, _user_id = escenario_reset
+    app, _user_id, _previous_token = escenario_reset
     app.config["AUTH_TOKEN_KEY_STABLE"] = False
     client = app.test_client()
 
@@ -102,7 +106,7 @@ def test_envio_exitoso_consume_el_previo_y_crea_uno_nuevo(escenario_reset, monke
     """Control positivo: con entrega aceptada se renueva el token."""
     from cacao_accounting.auth import device_verification
 
-    app, user_id = escenario_reset
+    app, user_id, previous_token = escenario_reset
     monkeypatch.setattr(device_verification, "enviar_token_recuperacion_email", lambda user, token: True)
 
     response = app.test_client().post("/auth/forgot-password", data={"email": EMAIL})
@@ -110,4 +114,8 @@ def test_envio_exitoso_consume_el_previo_y_crea_uno_nuevo(escenario_reset, monke
     assert response.status_code == 302
     tokens = _tokens(app, user_id)
     assert len(tokens) == 2
-    assert sorted(token.consumed for token in tokens) == [False, True]
+    stored_tokens = {token.token: token for token in tokens}
+    assert set(stored_tokens) != {previous_token}
+    assert stored_tokens[previous_token].consumed is True
+    assert sum(not token.consumed for token in tokens) == 1
+    assert next(token for token in tokens if token.token != previous_token).consumed is False
