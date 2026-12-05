@@ -953,7 +953,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_password_reset_token_concurrency.py` | 2 | pending |
 | `tests/test_payment_advance_cloud_flow.py` | 2 | audited; test final 2 passed con xdist; cubre flag presente/ausente en rutas y saldo aplicado exacto; commit `9cfe0cb0`; Refs: #1704 |
 | `tests/test_payment_advance_flag.py` | 2 | audited; MERGE 1, REPLACE 1; eliminado: ambos casos sobre objeto transitorio privado quedan cubiertos por el flujo bancario persistido; ausencia de `advance_mode` se verifica en pago normal; baseline 2 passed; related 2 passed; commit `9cfe0cb0`; Refs: #1704 |
-| `tests/test_payment_cancellation_historical_cutoff.py` | 1 | pending |
+| `tests/test_payment_cancellation_historical_cutoff.py` | 1 | audited; REFACTOR 1: reemplaza `_process_payment_entries` privado por `get_bank_movement_detail`; 100 NIO se incluye/salda en fecha 15 y se excluye en corte 20; baseline 1 passed, final 1 passed con xdist; checks completos OK; commit `ba31739b`; Refs: #1122 |
 | `tests/test_payment_draft_outstanding_1102.py` | 2 | pending |
 | `tests/test_payment_exchange_rate_date_bind.py` | 4 | pending |
 | `tests/test_payment_gl_account_validation.py` | 5 | pending |
@@ -7034,3 +7034,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Aislamiento: usa el fixture del app worker, restaurado por fixture autouse; el dato no depende del orden. Revalidado con xdist.
 - Linters: los seis checks se ejecutaron sobre el archivo relacionado y pasan; Pylint 10/10, mypy limpio.
 - Commit: `9cfe0cb0` (`test: integra flag de anticipo al flujo bancario`), Refs: #1704.
+
+### Revisión individual: `tests/test_payment_cancellation_historical_cutoff.py`
+
+- Módulo: CTM/reportes, detalle de movimientos bancarios con cancelación efectiva (#1122).
+- Dependencias: `entorno_contable_aislado`; Bank, BankAccount, PaymentEntry y DocumentTransition persistidos; reporte de servicio público `get_bank_movement_detail`.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_cancellation_historical_cutoff.py` — 1 passed en 8.57 s. Resultado final: mismo comando — 1 passed en 12.91 s con 4 workers.
+- Clasificación: REFACTOR 1. Dejó de llamar `_process_payment_entries` y ahora verifica el contrato observable del reporte bancario filtrado a la cuenta correspondiente.
+- Contratos: pago recibido de 100 NIO con fecha 10 de mayo y transición de anulación efectiva del 20 de mayo aparece en el corte al 15, y deja de aparecer al corte del 20; se comprueban fila, importe, saldo y totales.
+- Cálculo independiente: saldo inicial del rango = 0; ingreso reportable antes de fecha efectiva = 100; saldo al corte 15 = 0 + 100 = 100 NIO. En fecha efectiva de cancelación el movimiento se excluye, ingreso = 0 y saldo final = 0 NIO.
+- Aislamiento: base SQLite aislada; bank account identificada por ID creada en el test; filtro por cuenta evita contaminación de movimientos ajenos. xdist pasó con cuatro workers.
+- Mutación: no ejecutada. Invertir el límite temporal hace fallar presencia/ausencia de la fila; alterar importe o saldo rompe las igualdades explícitas.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
+- Commit de pruebas: `ba31739b` (`test: audit historical bank cancellation cutoff`), Refs: #1122.
