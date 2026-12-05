@@ -51,6 +51,7 @@ def _company(app) -> None:
 
 def test_libro_inexistente_se_rechaza(app, entorno_contable):
     """Un código que no existe responde 400, no un reporte vacío."""
+    del entorno_contable
     _company(app)
     with app.test_request_context("/"):
         with app.app_context():
@@ -66,6 +67,7 @@ def test_libro_inexistente_se_rechaza(app, entorno_contable):
 
 def test_libro_de_otra_compania_se_rechaza(app, entorno_contable):
     """Un libro de otra compañía responde 400."""
+    del entorno_contable
     _company(app)
     with app.test_request_context("/"):
         with app.app_context():
@@ -81,6 +83,7 @@ def test_libro_de_otra_compania_se_rechaza(app, entorno_contable):
 
 def test_libro_propio_activo_se_acepta(app, entorno_contable):
     """Control positivo: un libro activo de la compañía pasa la validación."""
+    del entorno_contable
     _company(app)
     with app.test_request_context("/"):
         with app.app_context():
