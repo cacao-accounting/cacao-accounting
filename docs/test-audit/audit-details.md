@@ -20,9 +20,9 @@
 - Tras la auditoría del alcance del reporte de traslados (HEAD `4151f109`, con `0080d714` en su historia): `.venv/bin/python -m pytest -n auto -q` — 5.557 passed, 61 skipped, 208 warnings, 23:37; 5.618 casos, exit 0. La corrida incluyó el test de alcance en edición antes de un cambio solo de formato; el archivo y sus tres relacionados volvieron a pasar después del formato. CI remoto y una corrida global con cantidad alternativa de workers siguen pendientes.
 - En HEAD `e55865a7` (`0080d714` es ancestro): `.venv/bin/python -m pytest -n auto -q` — 5.557 passed, 61 skipped, 208 warnings, 20:25; exit 0. Al terminar se emitió `PytestUnraisableExceptionWarning` desde el callback de garbage collection de SQLAlchemy con `KeyboardInterrupt`, aunque la corrida cerró con código 0. La suite no reportó fallos. CI remoto y una corrida global con cantidad alternativa de workers siguen pendientes.
 
-## Resumen de clasificación estructurada (28 archivos)
+## Resumen de clasificación estructurada (29 archivos)
 
-La tabla contiene la clasificación tabular detallada de 28 archivos; las demás auditorías completas están registradas en las secciones individuales siguientes. El estado global vigente figura en la tabla de reconciliación al inicio.
+La tabla contiene la clasificación tabular detallada de 29 archivos; las demás auditorías completas están registradas en las secciones individuales siguientes. El estado global vigente figura en la tabla de reconciliación al inicio.
 
 | Archivo | Módulo | Inicial | KEEP | REFACTOR | MERGE | REMOVE | REPLACE | ADD | Final | Estado | Evidencia/nota |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
@@ -54,6 +54,20 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_admin_checkbox_state.py` | Admin: estado de impuestos y plantillas fiscales | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | audited | Baseline 4 passed; final relacionado 18 passed; black/ruff/flake8 OK. Cleanup ahora corre en teardown garantizado; una mutación que activaba el impuesto omitido fue detectada; commit `6af9af1a`. |
 | `tests/test_admin_company_access_recovery_2321.py` | RBAC Cloud: recuperación de acceso por compañía | 7 | 2 | 3 | 0 | 2 | 0 | 1 | 6 | audited | Baseline 6 passed, 1 skipped; final 5 passed, 1 skipped; relacionados 16 passed, 1 skipped; black/ruff/flake8 OK. Se verifica no-admin autenticado, mensajes HTTP es/en, cleanup y carreras reales; commit `2e6ed2b0` (`Refs: 2321`). |
 | `tests/test_admin_csrf_forms.py` | Admin: protección CSRF en configuración | 6 | 0 | 3 | 0 | 3 | 0 | 0 | 3 | audited | Baseline 6 passed; final junto con CSRF de listas/precios 25 passed; black/ruff/flake8 OK. Consolidó GET de token con POST, comprobó cero efectos sin token y estado persistido con token; commit `ec2cfebe` (`Refs: 1950`). |
+| `tests/test_sales_document_flow_cache_posting.py` | O2C: posting directo, caches y stock | 4 | 0 | 4 | 0 | 0 | 0 | 2 | 6 | audited | Baseline 4 passed; final 6 passed con xdist; stock esperado 4/40 o 3/30; mutaciones detectadas; checks del test OK; commit regresión `f446bdf6`. |
+
+### Revisión individual: `tests/test_sales_document_flow_cache_posting.py`
+
+| Elemento | Evidencia |
+|---|---|
+| Módulo y contrato | O2C/Document Flow: el posting HTTP directo mantiene `delivered_qty` y `billed_qty` alineados con relaciones activas; una factura con entrega automática registra cada línea facturada una sola vez. |
+| Componentes y dependencias | `ventas_entrega_submit`, `ventas_factura_venta_submit`, `submit_document`, refresh de Document Flow; `entorno_contable_aislado`, autenticación admin y SQLite aislada. |
+| Conteo y clasificación | Baseline 4 escenarios (Desktop/Cloud para entrega y factura con inventario); REFACTOR 4 con helper y assertions de valor; ADD 2 para factura sin inventario; final 6. |
+| Resultado previo/posterior | Baseline: 4 passed en 16.48 s. Final: 6 passed en 24.20 s; repetición posterior a restaurar mutaciones: 6 passed en 24.20 s. La suite global de `f446bdf6` pasó antes de agregar estos dos casos y no hubo cambios productivos después. |
+| Cálculo independiente | Entrega directa: stock inicial 5×NIO10=NIO50; salida de 1 deja 4 unidades/NIO40 y SLE −1/NIO−10. Factura automática: 2×NIO10=NIO20; stock 5→3, NIO50→NIO30 y SLE −2/NIO−20. Rutas directa e indirecta apuntan a la misma línea de factura; el cache correcto suma 2, no 4. Sin inventario: orden 3, factura 2, `billed_qty=2`, `delivered_qty=0`, stock 5/NIO50. Moneda NIO, tasa 1. |
+| Hallazgo y mutaciones | Omitir refresh de posting directo dejó caches en 0; las cuatro variantes originales fallaron. Quitar solo el refresh de factura sin inventario causó 2 fallos (`billed_qty=0`). Reemplazar la deduplicación por suma dio 2 fallos (`billed_qty=4`, esperado 2). Mutaciones restauradas; sin diff productivo pendiente. |
+| Calidad y ejecución | Archivo final: 6 passed con xdist; Black, Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasaron. Suite global de `f446bdf6`: 5.587 passed, 61 skipped, 201 warnings, exit 0. |
+| Commits y limitaciones | Fix/regresión `1ddc35bf`; refresh de entrega automática y deduplicación `f446bdf6`; commit de auditoría pendiente. No se hizo push y CI de GitHub para `f446bdf6` no está verificado. Refs: #2438. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 

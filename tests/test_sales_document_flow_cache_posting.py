@@ -211,11 +211,13 @@ def test_posteo_http_de_entrega_refresca_cantidad_entregada(entorno_contable_ais
         assert relation.qty_in_base_uom == Decimal("1")
         assert order_line is not None and order_line.delivered_qty == Decimal("1")
         assert stock.actual_qty == Decimal("4")
+        assert stock.stock_value == Decimal("40")
         assert len(stock_entries) == 1
         assert stock_entries[0].qty_change == Decimal("-1")
+        assert stock_entries[0].stock_value_difference == Decimal("-10")
 
 
-def _preparar_factura_y_orden(entorno, suffix: str) -> tuple[str, str]:
+def _preparar_factura_y_orden(entorno, suffix: str, *, update_inventory: bool = True) -> tuple[str, str]:
     """Prepare posted source evidence and a draft inventory invoice."""
     with entorno.app.app_context():
         customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
@@ -285,7 +287,7 @@ def _preparar_factura_y_orden(entorno, suffix: str) -> tuple[str, str]:
             base_grand_total=Decimal("20"),
             outstanding_amount=Decimal("20"),
             base_outstanding_amount=Decimal("20"),
-            update_inventory=True,
+            update_inventory=update_inventory,
         )
         database.session.add_all([order_line, invoice])
         database.session.flush()
@@ -361,14 +363,55 @@ def test_posteo_http_de_factura_refresca_cantidad_facturada(entorno_contable_ais
     with app.app_context():
         order_line = database.session.get(SalesOrderItem, order_line_id)
         invoice = database.session.get(SalesInvoice, invoice_id)
+        assert invoice is not None and invoice.docstatus == 1
         delivery = database.session.execute(
             database.select(DeliveryNote).filter_by(sales_order_id=invoice.sales_order_id)
         ).scalar_one()
         stock = database.session.execute(
             database.select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
         ).scalar_one()
-        assert invoice is not None and invoice.docstatus == 1
+        stock_entries = database.session.execute(
+            database.select(StockLedgerEntry).filter_by(voucher_type="delivery_note", voucher_id=delivery.id)
+        ).scalars()
         assert delivery.docstatus == 1
         assert order_line is not None and order_line.delivered_qty == Decimal("2")
         assert order_line.billed_qty == Decimal("2")
         assert stock.actual_qty == Decimal("3")
+        assert stock.stock_value == Decimal("30")
+        assert [(entry.qty_change, entry.stock_value_difference) for entry in stock_entries] == [
+            (Decimal("-2"), Decimal("-20"))
+        ]
+
+
+@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud"])
+def test_posteo_http_de_factura_sin_inventario_refresca_facturacion(entorno_contable_aislado, desktop_mode):
+    """El posteo directo de factura actualiza billed_qty sin depender de una entrega."""
+    app = entorno_contable_aislado.app
+    app.config["MODO_ESCRITORIO"] = desktop_mode
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    invoice_id, order_line_id = _preparar_factura_y_orden(
+        entorno_contable_aislado,
+        uuid4().hex[:8].upper(),
+        update_inventory=False,
+    )
+
+    response = _cliente(entorno_contable_aislado).post(f"/sales/sales-invoice/{invoice_id}/submit", follow_redirects=True)
+
+    assert response.status_code == 200
+    assert "Factura de venta aprobada y contabilizada." in response.get_data(as_text=True)
+    with app.app_context():
+        invoice = database.session.get(SalesInvoice, invoice_id)
+        order_line = database.session.get(SalesOrderItem, order_line_id)
+        assert invoice is not None and invoice.docstatus == 1
+        deliveries = database.session.execute(
+            database.select(DeliveryNote).filter_by(sales_order_id=invoice.sales_order_id)
+        ).scalars()
+        stock = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
+        ).scalar_one()
+
+        assert not list(deliveries)
+        assert order_line is not None and order_line.billed_qty == Decimal("2")
+        assert order_line.delivered_qty == Decimal("0")
+        assert stock.actual_qty == Decimal("5")
+        assert stock.stock_value == Decimal("50")

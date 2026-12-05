@@ -44,6 +44,20 @@ Al comparar la referencia local inicial `832344a0` con HEAD, las modificaciones 
 - Validación adicional de la ruta end-to-end: la regresión de recepción y factura contra documentos fuente posteados pasó con `pytest -n auto` (1 passed); el lote de 48 pruebas de compra/trazabilidad también pasó. Recalculo: 2 unidades recibidas de 5 dejan `received_qty=2`; facturar esas 2 deja `billed_qty=2` y el saldo AP de la factura es 2 × 10 = 20 NIO. El documento de origen conserva 5 unidades y la relación recepción-factura queda activa.
 - Commit asociado: `28d2c6f7` (`fix: desbloquea caches operativos`, Refs: 2438), cherry-pick firmado del upstream `0080d714`.
 
+### Extensión al posting directo O2C y entrega automática
+
+- Archivos productivos adicionales: `cacao_accounting/ventas/routes.py`, `cacao_accounting/ventas/services.py` y `cacao_accounting/document_flow/service.py`.
+- Contrato incumplido: el envío directo de una entrega o factura, sin aprobación intermedia, debe refrescar los caches de sus fuentes; crear una entrega desde factura debe actualizar delivered/billed una sola vez por línea de factura.
+- Prueba de regresión: `tests/test_sales_document_flow_cache_posting.py`; rutas HTTP reales con controles internos habilitados, Desktop/Cloud y persistencia SQLite aislada.
+- Datos y resultado anterior: la orden de venta tiene 5 unidades en el caso de entrega y 3 en el caso de factura; los posting HTTP daban éxito, pero al omitir refresh los caches observables quedaban en 0. Al sumar las rutas directa e indirecta, una factura de 2 unidades producía `billed_qty=4`.
+- Resultado correcto independiente: envío de 1 unidad de stock inicial 5 deja 4; factura automática de 2 deja 3. Con valoración FIFO a NIO10, stock inicial NIO50 queda NIO40 o NIO30 y SLE registra −NIO10 o −NIO20. La factura está vinculada directamente a la orden y por la entrega generada, pero representa las mismas 2 unidades; por tanto `billed_qty=2`. Una factura sin inventario de 2 unidades contra orden de 3 deja billed=2, delivered=0 y stock intacto en 5/NIO50.
+- Evidencia reproducible: la mutación que quitó ambas llamadas de refresh hizo fallar las cuatro variantes originales; al quitar solo el refresh de factura, fallaron ambos casos sin inventario; al cambiar la deduplicación por suma, los dos casos con entrega automática devolvieron 4 en vez de 2. Restauradas las mutaciones, el archivo pasó 6 casos con xdist.
+- Causa raíz: las rutas de envío directo ejecutaban `submit_document` sin llamar al refresco de la fuente; la factura con inventario generaba además una entrega cuyo camino indirecto podía repetir una línea ya contabilizada por relación directa.
+- Corrección mínima: los endpoints directos refrescan la relación del documento posteado; el servicio refresca la entrega recién creada; la propagación de billed agrupa cantidades por línea destino y deduplica la misma línea observada por relación directa e intermedia.
+- Justificación: sin estos cambios los saldos operativos derivados no reflejan el flujo publicado, y el doble camino puede inflar capacidad/cantidades de facturación. No se reescriben cantidades de evidencia ni importes del ledger.
+- Validaciones: archivo relacionado 6 passed; suite completa `.venv/bin/python -m pytest -n auto` en HEAD `f446bdf6`: 5.587 passed, 61 skipped, 201 warnings, 27:02, 4 workers, exit 0. El test recibió dos casos adicionales después de esa corrida; el código productivo no cambió. Black, Ruff, Flake8, mypy, pydocstyle y Complexipy≤20 pasaron sobre los archivos productivos; Pylint reportó advertencias en los módulos productivos, mientras el test obtuvo 10/10.
+- Commits productivos: `1ddc35bf` (`fix: refresca caches al postear ventas`) y `f446bdf6` (`fix: corrige caches de entrega automatica`), Refs: #2438. CI GitHub de esos commits aún no verificado; no se hizo push.
+
 ## Presupuesto: encabezados duplicados omitidos en CSV (#1479)
 
 - **Archivo:** `cacao_accounting/contabilidad/budget_import_service.py`.
