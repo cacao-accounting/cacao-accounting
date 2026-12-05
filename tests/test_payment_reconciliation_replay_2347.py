@@ -1,18 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#2347: un replay idéntico de conciliación no indexa un plan vacío.
-
-El planner devuelve ``lines=()`` cuando la clave y la huella ya están
-persistidas. El caller de pagos debe tratar ese caso como idempotente y no
-volver a aplicar la referencia ni consumir efectivo disponible.
-"""
+"""#2347: el replay de una asignación no duplica evidencia económica."""
 
 from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from cacao_accounting.contabilidad.arap_allocation import (
     AllocationLine,
@@ -50,7 +45,7 @@ def _scenario(amount: str = "25") -> tuple[str, str, str, str]:
         base_currency="NIO",
         exchange_rate=Decimal("1"),
         grand_total=Decimal("100"),
-        outstanding_amount=Decimal("100"),
+        outstanding_amount=Decimal("100") - Decimal(amount),
         docstatus=1,
     )
     database.session.add(invoice)
@@ -112,34 +107,21 @@ def _plan(payment_id: str, invoice_id: str, allocated: str):
         document=invoice,
         flow_source_type="sales_invoice",
         document_id=invoice_id,
-        outstanding=Decimal("100"),
+        outstanding=Decimal("75"),
         allocated=Decimal(allocated),
-        available=Decimal("100"),
+        available=Decimal("75"),
         allocation_date=FECHA,
     )
 
 
-def test_replay_identico_devuelve_la_linea_sin_plan_nuevo(entorno_contable_aislado):
-    """La misma clave y contenido no provoca IndexError ni una segunda línea."""
-    app = entorno_contable_aislado.app
-    with app.app_context():
-        payment_id, invoice_id, _key, _customer_id = _scenario()
-
-        line, replayed = _plan(payment_id, invoice_id, "25")
-
-        assert replayed is True
-        assert line.document_amount == Decimal("25")
-        assert line.source_amount == Decimal("25")
-        assert database.session.execute(select(func.count(PaymentReference.id))).scalar_one() == 1
-
-
 def test_apply_standard_no_duplica_evidencia_en_replay(entorno_contable_aislado):
-    """El replay idéntico no vuelve a persistir la referencia ni GL."""
+    """Un replay idéntico conserva la asignación ya persistida y sus saldos."""
     app = entorno_contable_aislado.app
     with app.app_context():
         payment_id, invoice_id, _key, customer_id = _scenario()
         payment = database.session.get(PaymentEntry, payment_id)
         invoice = database.session.get(SalesInvoice, invoice_id)
+        assert payment is not None and invoice is not None
         values = _ReconciliationLineValues(
             payment_id=payment_id,
             document_id=invoice_id,
@@ -156,7 +138,7 @@ def test_apply_standard_no_duplica_evidencia_en_replay(entorno_contable_aislado)
             discount=Decimal("0"),
             gain_loss=Decimal("0"),
             difference=Decimal("0"),
-            outstanding=Decimal("100"),
+            outstanding=Decimal("75"),
         )
 
         line, replayed = _apply_standard_reconciliation_allocation(
@@ -168,14 +150,21 @@ def test_apply_standard_no_duplica_evidencia_en_replay(entorno_contable_aislado)
             company="cacao",
             party_type="customer",
             party_id=customer_id,
-            available=Decimal("100"),
-            outstanding=Decimal("100"),
+            available=Decimal("75"),
+            outstanding=Decimal("75"),
             reconciliation_id="rec-2347",
         )
 
         assert replayed is True
-        assert line.idempotency_key.startswith(payment_id)
-        assert database.session.execute(select(func.count(PaymentReference.id))).scalar_one() == 1
+        assert line.document_id == invoice_id
+        assert line.document_type == "sales_invoice"
+        assert line.document_amount == Decimal("25")
+        assert line.source_amount == Decimal("25")
+        references = database.session.execute(select(PaymentReference)).scalars().all()
+        assert len(references) == 1
+        assert references[0].payment_amount == Decimal("25")
+        assert payment.received_amount - references[0].payment_amount == Decimal("75")
+        assert invoice.outstanding_amount == Decimal("75")
 
 
 def test_misma_clave_con_distribucion_distinta_se_rechaza(entorno_contable_aislado):
@@ -183,8 +172,13 @@ def test_misma_clave_con_distribucion_distinta_se_rechaza(entorno_contable_aisla
     app = entorno_contable_aislado.app
     with app.app_context():
         payment_id, invoice_id, _key, _customer_id = _scenario(amount="25")
+        invoice = database.session.get(SalesInvoice, invoice_id)
+        assert invoice is not None
 
         with pytest.raises(DocumentFlowError, match="otro contenido"):
             _plan(payment_id, invoice_id, "30")
 
-        assert database.session.execute(select(func.count(PaymentReference.id))).scalar_one() == 1
+        references = database.session.execute(select(PaymentReference)).scalars().all()
+        assert len(references) == 1
+        assert references[0].payment_amount == Decimal("25")
+        assert invoice.outstanding_amount == Decimal("75")
