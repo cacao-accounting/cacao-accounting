@@ -1162,7 +1162,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_query_tools_documents_module.py` | 1 | audited; REFACTOR 1: exige `PERMISSION_DENIED` exacto en vez de solo “no MODULE_DISABLED”, demostrando el ACL por módulo dueño; KEEP 1 contrato de get_details; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.73 por W0621 preexistente); commit local pendiente de push; Refs: #2252 |
 | `tests/test_query_tools_open_documents_balance.py` | 5 | audited; KEEP 5: AR omite liquidadas y pagina por saldo (60/100), AP omite liquidadas y ambos incluyen facturas con status NULL por saldo real; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1127 |
 | `tests/test_query_tools_trial_balance_opening_1341.py` | 2 | audited; KEEP 2: la balanza incluye apertura 100, movimiento 20 y cierre 120 (y apertura -30), y excluye asientos posteriores al corte; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.78 por R0913 preexistente); sin cambios; Refs: #1341 |
-| `tests/test_query_unapplied_excludes_draft_1126.py` | 1 | pending |
+| `tests/test_query_unapplied_excludes_draft_1126.py` | 1 | audited; KEEP 1: un pago borrador no aparece en no aplicados; solo el posteado con saldo abierto entra y `total_items` es 1; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1126 |
 | `tests/test_r2r17_ledger_balance_exact_647.py` | 3 | pending |
 | `tests/test_r2r_budget_import_owner_scope.py` | 3 | pending |
 | `tests/test_r2r_budget_line_integrity.py` | 3 | pending |
@@ -8739,6 +8739,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: apertura = actividad anterior al rango; cierre = apertura + movimiento del rango; el corte excluye fechas posteriores. Las cifras se comparan como Decimal.
 - Capacidad de detección: ignorar la apertura daría 0/20; incluir junio daría 170 o una fila extra. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.78 pasan. Pylint conserva `R0913`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_query_unapplied_excludes_draft_1126.py`
+
+- Módulo: query tools / pagos, exclusión de borradores del saldo no aplicado (#1126).
+- Línea base y final: 1 passed en 7.26 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Con un pago `docstatus=0` de 100 y uno `docstatus=1` de 200, solo el posteado aparece; el borrador no está en `items` y `total_items` es 1. La prueba usa el handler real y contexto de servicio.
+- Recálculo/contrato: el saldo no aplicado solo considera pagos contabilizados; un borrador no es evidencia disponible. Se verifica el conteo de completitud.
+- Capacidad de detección: incluir borradores mostraría el documento y elevaría el total a 2. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
