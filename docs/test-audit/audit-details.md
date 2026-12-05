@@ -929,7 +929,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_paginated_result_validation.py` | 13 | audited |
 | `tests/test_party_attachment_company_scope.py` | 9 | audited; refuerza la identidad admin y la ausencia de efectos del borrado denegado; mutación de tercero inactivo detectada; final 9 passed; checks OK; commit `0e33e489`; Refs: #1284 |
 | `tests/test_party_company_settings_dependent_filters.py` | 1 | audited; REMOVE 1 inspección literal del template (1→0): solo buscaba fragmentos fuente y no ejecutaba la interacción; `npm test` del cambio de filtro y `test_party_company_settings_validation.py` pasan; el rechazo server-side protege contra persistir opciones extranjeras; test commit `617d57d2`; Refs: #1632 |
-| `tests/test_party_company_settings_validation.py` | 11 | pending |
+| `tests/test_party_company_settings_validation.py` | 11 | audited; KEEP 8, REFACTOR 3: ambos rechazos fiscales verifican que no queden filas `CompanyParty`/`PartyAccount`; el caso de limpieza parte de campos realmente configurados; final 11 passed; mutación de validación de plantilla detectada; checks completos OK; commit `77201224`; Refs: #2130 #1725 |
 | `tests/test_party_contact_email_validation.py` | 5 | pending |
 | `tests/test_party_control_account_1300.py` | 29 | pending |
 | `tests/test_party_detail_anchor_contract.py` | 2 | pending |
@@ -6925,3 +6925,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Riesgo residual: la asociación dinámica específica entre los cuatro selectores de este template y el componente genérico no se ejecuta en una prueba de navegador; el test eliminado tampoco ejercitaba esa interacción. Se conserva el contrato de seguridad en backend, mientras el test genérico cubre el comportamiento del selector.
 - Validación: la prueba relacionada JSDOM pasó 1/1; la prueba de validación de configuración por compañía pasó 11/11 con xdist. Sin cambios productivos.
 - Commit: `617d57d2` (`test: elimina inspección literal del template`, Refs: #1632).
+
+
+### Revisión individual: `tests/test_party_company_settings_validation.py`
+
+- Módulo: validación y persistencia de configuración AR/AP y fiscal por compañía (#2130, #1725).
+- Dependencias: aplicación Cloud y SQLite `StaticPool` aislados por prueba; entidades, cuentas, tax rules/templates, PartyAccount y CompanyParty reales; no hay mocks.
+- Línea base: 11 passed en 11.84 s con `pytest -n auto`. Final: 11 passed en 13.21 s con 4 workers.
+- KEEP 8 contratos y REFACTOR 3. Los rechazos de plantilla inactiva/rol contrario y regla de proveedor inválida ahora comprueban que no queden filas de configuración `CompanyParty` ni `PartyAccount`. El caso de `update_extended=True` configura centro, unidad de negocio y bloqueo antes de probar la limpieza explícita. Conteo 11→11.
+- Contratos: rol y estado de plantillas fiscales; regla de proveedor solo como retención reconocida al pagar; la regla de cliente conserva su regla de venta; actualizaciones básicas conservan campos extendidos; actualización explícita los limpia; cada rol conserva su cuenta AR/AP opuesta; solo vínculos activos autorizan/filtran; POST vacío limpia configuración fiscal y campo omitido la conserva.
+- Cálculos independientes: no hay cálculos monetarios, cantidades ni asientos; las reglas de aplicabilidad fiscal se contrastan con el contrato del consumidor citado por el issue #2130 (retención y evento de pago para proveedor).
+- Mutation check: desactivé temporalmente la validación de estado de plantilla; el test falló porque la plantilla inactiva dejó de lanzar `ValueError`. Restauré `party_settings.py`, comprobé diff productivo limpio y repetí el archivo.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit: `77201224` (`test: verifica atomicidad de ajustes de terceros`, Refs: #2130 #1725).
