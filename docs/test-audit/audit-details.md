@@ -1151,7 +1151,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_sourcing_unit_rate_1481.py` | 2 | audited; KEEP 2: 1 CASE a 100 equivale a 10/UND y es más barato que 20/UND sin override; el award conserva UOM/importe de la oferta y una oferta sin cantidad base se rechaza; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1481 |
 | `tests/test_purchases_supplier_group_link.py` | 1 | audited; KEEP 1: un configurador de Compras sin admin no ve el enlace de grupos de proveedores ni “Tipos de Proveedor” en `/buying/`; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.66 por W0613 preexistente); sin cambios; Refs: #2144 |
 | `tests/test_qa3_missing_msgids.py` | 8 | audited; KEEP 8: los msgid de compañía, plantilla duplicada, duplicado independiente, booleano, UOM, placeholder de presupuesto y estado terminal tienen traducción inglesa; una entrada ausente se devuelve cruda; baseline/final 8 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1966, #1929, #2377, #1197, #1927, #1780, #1702 |
-| `tests/test_query_inventory_inert_dates_1131.py` | 4 | pending |
+| `tests/test_query_inventory_inert_dates_1131.py` | 4 | audited; KEEP 4: el esquema público de lotes/series no declara `date_from`/`date_to` y el handler no los acepta, evitando filtros inertes; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1131 |
 | `tests/test_query_tool_audit_redaction.py` | 1 | pending |
 | `tests/test_query_tool_redaction_nested_lists.py` | 2 | pending |
 | `tests/test_query_tool_schema_isolation.py` | 4 | pending |
@@ -8629,6 +8629,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: cada cadena visible debe existir en `messages.mo` con su traducción exacta; una cadena ausente se devuelve cruda (control negativo del mecanismo). Las pruebas cargan el catálogo real, no un mock.
 - Capacidad de detección: eliminar una entrada o dejar un msgid sin traducir haría fallar la aserción correspondiente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: prueba de catálogo sin base de datos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_query_inventory_inert_dates_1131.py`
+
+- Módulo: query tools / inventario, retirada de fechas inertes en lotes y series (#1131).
+- Línea base y final: 4 passed en 11.49 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. El `parameters_schema` de `get_inventory_batches` y `get_inventory_serials` no declara `date_from`/`date_to`, y la firma del handler tampoco los acepta. Ambos son contratos públicos: el esquema que consume el caller y la firma invocable.
+- Recálculo/contrato: no debe anunciarse un filtro temporal que se descarta; el caller directo no debe poder pasar argumentos ignorados. La prueba parametriza ambas herramientas.
+- Capacidad de detección: reintroducir los parámetros inexistentes o su declaración en el esquema haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: prueba estática sin base de datos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
