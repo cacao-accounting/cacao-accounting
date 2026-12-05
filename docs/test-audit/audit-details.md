@@ -1075,7 +1075,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_validation_uniqueness.py` | 4 | audited; KEEP 4: el constraint rechaza dos validaciones del mismo documento, la carrera conserva una fila y su token, y el filtro datetime tolera sellos de texto y datetime; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.68 por W0621 preexistente); sin cambios; Refs: #2131 |
 | `tests/test_prior_payment_net_1440.py` | 1 | audited; KEEP 1: dos pagos previos de 40 y 30 se suman una sola vez (70, no 140) al prorratear, usando referencias y relaciones reales; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1440 |
 | `tests/test_profile_length_validation.py` | 20 | audited; KEEP 20: perfil, alta y edición rechazan nombre/nombre2/apellidos >80, correo >150 y teléfono >50; los límites exactos son válidos; el POST real no persiste un nombre de 81 y muestra el mensaje propio; baseline/final 20 passed con xdist; seis linters OK (Pylint 9.73 por C2401 preexistente); sin cambios; Refs: #1913 |
-| `tests/test_project_capitalization_atomicity.py` | 1 | pending |
+| `tests/test_project_capitalization_atomicity.py` | 1 | audited; KEEP 1: sin tasa USD la fuente multimoneda falla sin capitalización parcial ni GL nuevo, la fuente NIO capitaliza, y al restaurar tasas el reintento crea dos capitalizaciones NIO/USD balanceadas por libro; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.52 por C1803/R0915 preexistentes); sin cambios; Refs: #1784 |
 | `tests/test_project_capitalization_reversal_1774.py` | 3 | pending |
 | `tests/test_purchase_audit_snapshot.py` | 10 | pending |
 | `tests/test_purchase_award_base_currency_recommendation.py` | 5 | pending |
@@ -7869,6 +7869,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la validación debe ocurrir en el formulario, antes de PostgreSQL, y no reemplazarse por el mensaje genérico de WTForms. La prueba HTTP comprueba además que no se persiste el valor inválido.
 - Capacidad de detección: retirar un límite o usar solo el mensaje genérico haría fallar la parametrización o la aserción del texto traducido. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa `app` y el cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.73 pasan. Pylint conserva `C2401` por el nombre no ASCII de la constante. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_project_capitalization_atomicity.py`
+
+- Módulo: proyectos / capitalización multimoneda atómica y reintentable por fuente (#1784).
+- Línea base y final: 1 passed en 10.46 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. La fuente mixta tiene GL NIO+USD; al eliminar las tasas, `run_capitalization` capitaliza solo la fuente NIO (`successes=1`), reporta la mixta en `errors` y no crea capitalización ni GL parcial para ella. Al restaurar las tasas, el reintento crea dos capitalizaciones NIO/USD submitted para la mixta y mantiene una sola para la NIO; cada capitalización cuadra por libro activo.
+- Recálculo/contrato: una fuente no debe confirmarse parcialmente si falta una tasa; el reintento debe completar solo lo pendiente y no duplicar lo ya capitalizado. La prueba conserva el conteo GL original de la fuente fallida y verifica la moneda de cada capitalización.
+- Capacidad de detección: crear una capitalización parcial, duplicar la NIO en el reintento o dejar asientos descuadrados haría fallar las aserciones de conteo, estado y débito/crédito por libro. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada `entorno_contable_aislado` con período y libros propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.52 pasan. Pylint conserva `C1803` y `R0915`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
