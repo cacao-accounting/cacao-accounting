@@ -1145,7 +1145,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_rfq_supplier_role.py` | 14 | audited; KEEP 14: el alta/edición rechazan cliente/ID inexistente/proveedor no vigente sin mutar, aceptan proveedor o sin proveedor, conservan el borrador ante línea inválida y la lectura histórica sigue disponible; baseline/final 14 passed con xdist; seis linters OK (Pylint 9.53 por W0613 preexistente); sin cambios; Refs: #2136, #1947, #2319 |
 | `tests/test_purchase_sourcing_authorization.py` | 26 | audited; KEEP 26: solo rol activo autoriza (revocado/legacy no), admin conserva excepción, justificación en blanco no autoriza oferta única/no recomendada, cantidad se limita en UOM base y conserva UOM de oferta, cierre manual bloquea rondas/awards y colisiones se traducen a error de dominio; baseline/final 26 passed con xdist; seis linters OK (Pylint 9.28 por W0621 preexistente); sin cambios; Refs: #1422, #2136 |
 | `tests/test_purchase_sourcing_config_i18n.py` | 2 | audited; REFACTOR 1: usa `usefixtures` y define `anterior`, Pylint 10/10; KEEP 2 (mínimo no numérico y cero no persisten ni filtran `int()`; muestran mensajes traducibles); baseline/final 2 passed con xdist; seis linters OK; commit pendiente de push; Refs: #1996 |
-| `tests/test_purchase_sourcing_cta_permissions.py` | 16 | pending |
+| `tests/test_purchase_sourcing_cta_permissions.py` | 16 | audited; KEEP 16: lector no ve CTAs ni puede postear, admin sí; colocar órdenes exige crear, abrir ronda exige crear+autorizar y agregar oferta exige crear, tanto en RFQ como en comparativa de solicitud; baseline/final 16 passed con xdist; seis linters OK (Pylint 9.45 por W0613 preexistente); sin cambios; Refs: #2140 |
 | `tests/test_purchase_sourcing_offer_line_1482.py` | 3 | pending |
 | `tests/test_purchase_sourcing_rate_precision.py` | 1 | pending |
 | `tests/test_purchase_sourcing_unit_rate_1481.py` | 2 | pending |
@@ -8570,6 +8570,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar 0 o texto persistiría una configuración inválida; dejar el mensaje de Python filtraría el error. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1996.
+
+### Revisión individual: `tests/test_purchase_sourcing_cta_permissions.py`
+
+- Módulo: S2P / sourcing, visibilidad de CTAs y permisos de POST (#2140).
+- Línea base y final: 16 passed en 12.33 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 16. Un lector no ve “Adjudicar”, “Abrir ronda” ni “Colocar Órdenes” y el POST devuelve 403; el admin sí. Colocar órdenes depende de `create`; abrir ronda exige `create`+`approve`; agregar oferta a ronda abierta exige `create`. Se cubren RFQ y comparativa de solicitud.
+- Recálculo/contrato: la UI no debe ofrecer una acción que el POST rechazará; cada CTA mapea al permiso real. Las pruebas combinan HTML y POST para verificar visibilidad y ejecución.
+- Capacidad de detección: mostrar el CTA sin permiso o permitir el POST daría 200/302 donde se espera 403/ausencia. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.45 pasan. Pylint conserva `W0613`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
