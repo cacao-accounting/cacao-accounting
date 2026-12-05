@@ -1188,7 +1188,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_recurring_template_list_render.py` | 6 | audited; KEEP 6: el HTML no referencia `next_application_date` en ningún archivo, el listado responde 200 con la plantilla y sin el campo fantasma, lista y detalle traducen `monthly` a «Mensual», el historial usa colores por estado (pending/failed/reversed/applied), y `daily` se traduce «Daily» sin heredar «Journal»; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.45 por W0621); sin cambios; Refs: #2156, #2157, #2160 |
 | `tests/test_recurring_template_negative_amounts.py` | 7 | audited; REFACTOR 1: `del entorno_contable` donde solo siembra, Pylint 10/10. KEEP 7: débito o crédito negativo (incluidos ambos) se rechaza sin persistir, un par positivo balanceado sí se crea, y valores `abc`/`NaN`/`Infinity` lanzan error de negocio; baseline/final 7 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2161 |
 | `tests/test_recurring_template_project_scope.py` | 3 | audited; REFACTOR 1: `del entorno_contable` donde solo siembra. KEEP 3: el validador rechaza proyecto de otra compañía y acepta el propio o vacío; el POST ajeno vuelve al formulario con flash sin persistir; el POST propio persiste la plantilla y una línea con el proyecto; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.12 por W0621); commit local pendiente de push; Refs: #2159 |
-| `tests/test_recurring_template_select_clearing.py` | 1 | pending |
+| `tests/test_recurring_template_select_clearing.py` | 1 | audited; KEEP 1: el formulario incluye los siete callbacks `onClear` que limpian compañía/libros, moneda y cuenta/dimensiones/tercero; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1632 |
 | `tests/test_reorder_alerts_threshold.py` | 4 | pending |
 | `tests/test_report_batch_company_evidence.py` | 3 | pending |
 | `tests/test_report_company_required.py` | 11 | pending |
@@ -9000,6 +9000,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar un proyecto ajeno cruzaría compañías; persistir antes de validar dejaría basura. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.12 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2159.
+
+### Revisión individual: `tests/test_recurring_template_select_clearing.py`
+
+- Módulo: R2R / formulario recurrente, limpieza de valores derivados (#1632).
+- Línea base y final: 1 passed en 8.08 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. El HTML incluye los siete `onClear` que limpian `header.company` y recargan libros, `header.currency`, cuenta/etiqueta, centro de costo, unidad, proyecto y tercero.
+- Recálculo/contrato: al limpiar un selector no deben quedar identificadores serializados de la selección anterior. La prueba consulta la ruta real.
+- Capacidad de detección: conservar valores ocultos enviaría dimensiones inválidas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: prueba HTTP de solo lectura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
