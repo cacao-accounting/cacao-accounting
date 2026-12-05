@@ -1042,7 +1042,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_voucher_form_state.py` | 9 | audited; KEEP 9: POST inválido rehidrata compañía/fondo/moneda/dimensión sin persistir, edición válida de borrador y rechazo de entregado, limpieza de moneda y traducciones de edición; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #2035, #1485 |
 | `tests/test_petty_cash_voucher_naming_series.py` | 5 | audited; REFACTOR 1: la prueba sin serie crea serie y secuencia predeterminadas y exige su id y `DEF-00001`; KEEP 4 (serie elegida, serie ajena, gasto y reposición con serie ajena); baseline/final 5 passed con xdist; mutación de la preferencia default detectada; seis linters OK (Pylint 9.33 por W0621 preexistente); commit `5a86f468`; Refs: #1992 |
 | `tests/test_portal_access_alignment.py` | 6 | audited; KEEP 6: login y guard del portal aplican la misma elegibilidad Cloud; rol sin clasificación y customer sin asociaciones quedan fuera; customer/supplier válidos entran; idioma del usuario se respeta y Desktop mantiene el portal deshabilitado; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.43 por W0621 preexistente); sin cambios; Refs: #1920 |
-| `tests/test_portal_batch_serial_display.py` | 1 | pending |
+| `tests/test_portal_batch_serial_display.py` | 1 | audited; KEEP 1: el detalle autorizado muestra lote y serie, oculta el ULID del lote y no filtra la factura de otro cliente; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.82 por W0621 preexistente); sin cambios; Refs: #1960 |
 | `tests/test_portal_dashboard_truncation.py` | 3 | pending |
 | `tests/test_portal_party_revocation.py` | 15 | pending |
 | `tests/test_portal_print_scope.py` | 10 | pending |
@@ -7539,6 +7539,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: no hay cifras derivadas. El contrato es de autorización: login y guard deben coincidir, sin que un rol aislado o una clasificación sin asociación abran el portal. Los cuatro perfiles negativos/positivos cubren ambos lados de la regla.
 - Capacidad de detección: una discrepancia entre login y guard haría fallar la combinación de redirección y código HTTP; el caso Desktop detectaría una habilitación accidental del portal en modo escritorio. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con roles predeterminados y usuarios reales; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.43 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_portal_batch_serial_display.py`
+
+- Módulo: portal de clientes, presentación de lote y serie sin exponer el identificador interno ni datos de otro cliente (#1960).
+- Línea base y final: 1 passed en 8.04 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. El detalle de factura del cliente autenticado muestra `LOTE-PUB-*` y `SER-PUB-*`, no contiene el ULID del lote y no incluye el número de la factura de otro cliente.
+- Recálculo/contrato: no hay cifras derivadas. El contrato combina presentación legible (número de lote) y aislamiento de datos (solo la factura propia), verificando ambos en la misma respuesta HTTP.
+- Capacidad de detección: si la vista volviera a imprimir `batch.id` o mezclara facturas de otros clientes, fallarían las aserciones de ausencia del ULID y del número ajeno. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria con `StaticPool`, datos únicos por sufijo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.82 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
