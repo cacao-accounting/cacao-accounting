@@ -1180,7 +1180,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_recurring_journal_partial_failure_recovery.py` | 2 | audited; REFACTOR 1: docstrings y acentos, Pylint 10/10. KEEP 2: un reintento reutiliza la aplicación pendiente, somete el asiento draft y la marca `applied`; si el asiento quedó `cancelled`, el reintento exige revisión manual; baseline/final 2 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #1776 |
 | `tests/test_recurring_journal_retry_check_1776.py` | 2 | audited; KEEP 2: tras un lote con una plantilla válida y otra sin líneas, la válida queda aplicada con 2 líneas GL y `passed`, la fallida queda disponible para reintento (no se reenvía la buena), el reintento corregido aplica y el check pasa; el primer lote válido repetido dos veces deja una sola aplicación, asiento `submitted` y check `passed`; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.90 por R0914); sin cambios; Refs: #1776 |
 | `tests/test_recurring_modal_xif_template.py` | 1 | audited; KEEP 1: la plantilla conserva el modal condicional y todos los `x-if` están sobre `<template>`, sin `div.modal-content[x-if]`; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2162 |
-| `tests/test_recurring_partial_retry.py` | 1 | pending |
+| `tests/test_recurring_partial_retry.py` | 1 | audited; REFACTOR 1: copyright y docstring. KEEP 1: un lote con plantilla válida e inválida aplica una sola (2 líneas GL, 50 = 50) y reporta error; el reintento devuelve la misma aplicación sin duplicar comprobante ni GL; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.78 por R0914); commit local pendiente de push; Refs: #1776 |
 | `tests/test_recurring_period_identity_idempotency.py` | 4 | pending |
 | `tests/test_recurring_template_account_validation_1150.py` | 5 | pending |
 | `tests/test_recurring_template_company_filters.py` | 1 | pending |
@@ -8920,6 +8920,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: volver a un `div` con `x-if` dejaría el modal vacío. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: prueba de solo lectura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_recurring_partial_retry.py`
+
+- Módulo: R2R / planillas recurrentes, reintento parcial idempotente (#1776).
+- Línea base y final: 1 passed en 11.64 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se agregaron copyright y docstring. KEEP 1: un lote con una plantilla válida y otra sin líneas aplica solo la primera (`success == 1`, `errors` no vacío), deja 2 líneas GL balanceadas en 50 y el asiento `submitted`; el reintento devuelve la misma aplicación y no duplica comprobante ni líneas.
+- Recálculo/contrato: 50 débito = 50 crédito; una sola aplicación por período/plantilla. Las pruebas usan servicios y GL reales.
+- Capacidad de detección: duplicar en el reintento inflaría el asiento y el GL; ignorar el error ocultaría la plantilla inválida. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app aislada con período propio; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.78 pasan. Pylint conserva `R0914`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1776.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
