@@ -986,7 +986,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_import_party_scope.py` | 4 | audited; REFACTOR 3; reemplaza llamadas a helpers privados por API HTTP real; verifica filtro Bob contra pago/factura Alice, filtro Alice permitido, compatibilidad sin filtros y tipo inválido HTTP 400; baseline 3 passed/9.48 s, final 4 passed/12.39 s con xdist; mutación que omite contexto detectada; seis checks OK; commit `a6746430`; Refs: #1399 |
 | `tests/test_payment_reconciliation_import_rate.py` | 4 | audited; REFACTOR 3, REMOVE 1; reemplaza helper privado por API HTTP, prueba fecha histórica real y elimina lectura de cadena del template; 5→4; baseline 5 passed/14.13 s, final 4 passed/10.52 s con xdist; mutaciones de tasa declarada y fecha detectadas; seis checks OK; commit `b9779046`; Refs: #1099 |
 | `tests/test_payment_reconciliation_negative_gain_loss_1403.py` | 3 | pending |
-| `tests/test_payment_reconciliation_non_finite_http_1469.py` | 4 | pending |
+| `tests/test_payment_reconciliation_non_finite_http_1469.py` | 13 | audited |
 | `tests/test_payment_reconciliation_rate_availability.py` | 6 | pending |
 | `tests/test_payment_reconciliation_reference_id_1456.py` | 2 | pending |
 | `tests/test_payment_reconciliation_replay_2347.py` | 3 | pending |
@@ -7204,3 +7204,12 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation checks: devolver `declared_rate` en vez de `resolved_rate` causó fallos en ambos casos de tasa divergente; ignorar la fecha del request causó que la conversión del 30 de abril fuera aceptada. Ambas mutaciones se restauraron y `git diff --exit-code` confirmó fuentes productivas limpias; la repetición final pasó.
 - Linters: Black, Ruff, Flake8, mypy, Pylint (10/10), pydocstyle y `git diff --check` pasan.
 - Commit de pruebas: `b9779046` (`test: valida tasa histórica por API`), Refs: #1099.
+### Revisión individual: `tests/test_payment_reconciliation_non_finite_http_1469.py`
+
+- Módulo: CTM / conciliación de pagos AR. Contrato de #1469: importes no finitos de una solicitud HTTP se rechazan como validación antes de persistir; un decimal finito se aplica con saldos consistentes.
+- Línea base: 4 passed en 14.60 s con xdist. Resultado final: 13 passed en 18.64 s con xdist.
+- Clasificación: KEEP los tres valores no finitos de `allocated_amount` y el flujo finito existente; ADD nueve escenarios para `discount_amount`, `gain_loss_amount` y `difference_amount` con NaN, Infinity y -Infinity. La cobertura adicional deriva de las reproducciones adicionales documentadas en el issue, no de una meta de cantidad.
+- Resultado independiente: factura y pago comienzan con 100 NIO; asignar 25 NIO deja 75 NIO pendientes en ambos. El escenario usa NIO→NIO a tasa 1, sin conversión ni diferencia cambiaria. Cada solicitud inválida debe conservar 100 NIO y no dejar conciliación, referencia ni evento de asignación.
+- Capacidad de detección: al omitir temporalmente el guard `Decimal.is_finite()`, los 12 casos no finitos fallaron y el caso finito pasó. La mutación se restauró dentro de `finally`; `git diff --exit-code -- cacao_accounting` confirmó fuente productiva limpia.
+- Calidad y aislamiento: fixture SQLite aislada por prueba y ejecución paralela; Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos.
+- Commit de pruebas: pendiente de crear (`Refs: #1469`).
