@@ -316,7 +316,7 @@ def test_aprobacion_de_devolucion_desde_oc_valida_origen_y_cantidad(
             database.session.rollback()
             database.session.refresh(devolucion)
             assert devolucion.docstatus == 0
-            assert _asignaciones(devolucion) == []
+            assert not _asignaciones(devolucion)
             return
 
         _aprobar(devolucion, admin)
@@ -391,7 +391,7 @@ def test_devoluciones_secuenciales_respetan_allocations_previas(entorno_contable
         database.session.rollback()
         database.session.refresh(segunda)
         assert segunda.docstatus == 0
-        assert _asignaciones(segunda) == []
+        assert not _asignaciones(segunda)
         assert len(_asignaciones(primera)) == 1
 
 
@@ -499,7 +499,7 @@ def test_aprobacion_relee_origen_cancelado_en_otra_sesion(entorno_contable_aisla
         database.session.rollback()
         database.session.refresh(devolucion)
         assert devolucion.docstatus == 0
-        assert _asignaciones(devolucion) == []
+        assert not _asignaciones(devolucion)
 
 
 def test_conciliacion_relee_origen_cancelado_en_otra_sesion(entorno_contable_aislado) -> None:
@@ -518,7 +518,7 @@ def test_conciliacion_relee_origen_cancelado_en_otra_sesion(entorno_contable_ais
         with pytest.raises(PurchaseReconciliationError, match="recepción original debe estar aprobada"):
             create_purchase_receipt_return_allocations(devolucion.id)
         database.session.rollback()
-        assert _asignaciones(devolucion) == []
+        assert not _asignaciones(devolucion)
 
 
 def test_aprobacion_relee_allocations_canceladas_en_otra_sesion(entorno_contable_aislado) -> None:
@@ -542,4 +542,4 @@ def test_aprobacion_relee_allocations_canceladas_en_otra_sesion(entorno_contable
         assert allocation.status == "active"
 
         _validate_return_receipt_against_original(segunda)
-        assert _asignaciones(primera) == []
+        assert not _asignaciones(primera)
