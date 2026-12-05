@@ -1070,7 +1070,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_template_css_security.py` | 15 | audited; REFACTOR 1: ordena imports para eliminar C0411; KEEP 15 (cierre de style, HTML activo, CDATA, revalidación de CSS persistido y contenido pasivo); baseline/final 15 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente de push; Refs: #1930 |
 | `tests/test_print_template_duplication.py` | 2 | audited; KEEP 2: duplicar dos veces genera `_copy` y `_copy_2` en borrador sin colisión, y crear con código repetido devuelve error controlado sin duplicar; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.59 por W0621 preexistente); sin cambios; Refs: #1929 |
 | `tests/test_print_template_global_uniqueness.py` | 9 | audited; KEEP 9: el esquema rechaza dos globales iguales, compañía y global coexisten, el seed repetido actualiza sin duplicar, un fallo revierte el lote, la colisión recupera la ganadora y dos sesiones convergen en una; el índice compila en SQLite/PostgreSQL/MySQL; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.37 por W0621/W0212 preexistentes); sin cambios; Refs: #2131 |
-| `tests/test_print_template_security_probe.py` | 2 | pending |
+| `tests/test_print_template_security_probe.py` | 2 | audited; KEEP 2: el validador analiza la salida renderizada y detecta un `<script>` oculto con expresiones Jinja vacías; el contenido inerte sigue válido; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2131 |
 | `tests/test_print_template_versions_ui.py` | 3 | pending |
 | `tests/test_print_validation_uniqueness.py` | 4 | pending |
 | `tests/test_prior_payment_net_1440.py` | 1 | pending |
@@ -7819,6 +7819,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la unicidad global debe expresarse sin índices parciales privativos y la siembra debe ser idempotente y atómica. Las pruebas usan bases SQLite independientes y una barrera real para la carrera.
 - Capacidad de detección: retirar el índice, confirmar inserciones parciales o no recuperar la colisión haría fallar los casos correspondientes. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: bases temporales por aplicación y limpieza de engines; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.37 pasan. Pylint conserva `W0621` y `W0212` de los helpers privados de seed. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_template_security_probe.py`
+
+- Módulo: impresión, validación de seguridad sobre la salida renderizada de plantillas (#2131).
+- Línea base y final: 2 passed en 18.53 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Un `<script>` construido con expresiones Jinja vacías se detecta tras el render; una plantilla inerte con `{{ document_no }}` sigue siendo válida.
+- Recálculo/contrato: validar solo el texto fuente permitiría ocultar tags activos; el contrato es analizar el HTML resultante. La prueba positiva evita rechazar interpolaciones legítimas.
+- Capacidad de detección: validar antes del render dejaría pasar el escape de Jinja; un validador demasiado estricto rechazaría el contenido inerte. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: pruebas puras sin base de datos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
