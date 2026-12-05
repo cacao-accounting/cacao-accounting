@@ -919,7 +919,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_ods_import_parsers.py` | 14 | audited; KEEP 14; usa `parse_file` público, elimina helper ODS duplicado y hace exacta la expansión de celdas; 14→14; baseline 14 passed, final 14 passed con xdist; mutación de valores tipados detectada; checks OK; commit `f9b642e9` |
 | `tests/test_ods_reader_covered_cells_1475.py` | 1 | audited; KEEP 1; corrige codificación UTF-8 del copyright; 1→1; baseline y final 1 passed con xdist; mutación de celda cubierta detectada; checks OK; commit `d25628cc` |
 | `tests/test_ods_reader_repeated_rows_1396.py` | 1 | audited; KEEP 1 sin cambios; 1 passed antes y después con xdist; mutación de repetición detectada; checks OK; sin commit de prueba |
-| `tests/test_operational_report_headers_i18n.py` | 2 | pending |
+| `tests/test_operational_report_headers_i18n.py` | 2 | audited; KEEP 2; REFACTOR inglés de desigualdad/permisivo a `Posting Date` exacto; 2→2; baseline 2 passed, final 2 passed con xdist; mutación de Babel detectada; checks OK; commit `be03460c` |
 | `tests/test_operational_report_http_i18n.py` | 2 | pending |
 | `tests/test_operational_report_period_selector.py` | 5 | pending |
 | `tests/test_optimistic_locking_docbase.py` | 12 | pending |
@@ -6803,3 +6803,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: forcé temporalmente cada `row_repeat` a 1; la prueba falló al observar una sola fila en vez de tres. Restauré `ods_reader.py`, comprobé `git diff --exit-code -- cacao_accounting` y volví a ejecutar el archivo, que pasó.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. No hubo cambios en la prueba, por eso no se creó commit de código.
 - Commit de prueba: ninguno (no se requirieron modificaciones).
+
+
+### Revisión individual: `tests/test_operational_report_headers_i18n.py`
+
+- Módulo: etiqueta localizada de fecha de contabilización en encabezados operativos (#1953).
+- Dependencias: contexto Flask de la fixture `app` y selección explícita de locale `es`/`en` con Babel; sin base de datos ni mocks.
+- Línea base: 2 passed en 7.83 s con `pytest -n auto`. Final: 2 passed en 7.86 s con 4 workers.
+- KEEP ambos escenarios del mismo encabezado: español espera `Fecha de contabilización`; inglés espera ahora exactamente `Posting Date`. La aserción inglesa reemplaza la combinación permisiva “diferente de español y no vacía”, que aceptaba encabezados técnicamente incorrectos.
+- Contrato: la etiqueta visible para `posting_date` cambia con el locale. La prueba directa cubre esta etiqueta específica; `test_operational_report_http_i18n.py` comprueba en separado el render HTTP de etiquetas Cliente/Importe en ambos idiomas.
+- Validación independiente: no intervienen cálculos numéricos, monetarios ni contables.
+- Mutation check: quité temporalmente la aplicación de Babel sobre la etiqueta; la prueba inglesa devolvió el español y falló contra el resultado independiente `Posting Date`. Restauré `helpers.py`, confirmé `git diff --exit-code -- cacao_accounting` y ejecuté el archivo completo tras restaurar.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: `be03460c` (`test: valida etiqueta de fecha en inglés`, Refs: #1953).
