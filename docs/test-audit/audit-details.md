@@ -1091,7 +1091,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_comparison_list_multiple.py` | 8 | audited; KEEP 8: el listado muestra todas las comparativas, detalle y moneda; no ofrece filtro inoperante; un ValueError de creación no da 500; canceladas no son candidatas; tarifas/totales se etiquetan por moneda; baseline/final 8 passed con xdist; seis linters OK (Pylint 9.03 por R0914/W0613 preexistentes); sin cambios; Refs: #2141, #1942 |
 | `tests/test_purchase_comparison_order_lock.py` | 2 | audited; KEEP 2: crear órdenes bloquea el comparativo antes de validar y una instancia obsoleta se relee tras el lock; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.82 por W0613 preexistente); sin cambios; Refs: #2094 |
 | `tests/test_purchase_comparison_posts_concurrency.py` | 1 | audited; KEEP 1: POST reales concurrentes de cierre y adjudicación devuelven 302, dejan un award coherente (con o sin línea) y ninguna ronda parcial; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2293 |
-| `tests/test_purchase_comparison_request_currency_1942.py` | 3 | pending |
+| `tests/test_purchase_comparison_request_currency_1942.py` | 3 | audited; REFACTOR 1: docstring y fixture no usado, Pylint 10/10; KEEP 3 (moneda original/funcional/TC y tasa histórica exacta o anterior); baseline/final 3 passed con xdist; seis linters OK; commit pendiente; Refs: #1942 |
 | `tests/test_purchase_credit_note_cancellation.py` | 1 | pending |
 | `tests/test_purchase_credit_note_edit_type.py` | 2 | pending |
 | `tests/test_purchase_credit_note_physical_return_http.py` | 4 | pending |
@@ -8030,6 +8030,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: permitir dos awards, una ronda abierta o una línea inesperada en un cierre haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en archivo temporal o motor externo bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_comparison_request_currency_1942.py`
+
+- Módulo: S2P / comparativo, moneda original/funcional, tasa y equivalente en el comparativo de solicitud (#1942).
+- Línea base y final: 3 passed en 9.56 s con xdist.
+- Clasificación: REFACTOR 1. Se añadió el docstring del caso principal y se marcó `entorno_contable` como no usado; Pylint pasó de 9.69 a 10/10. KEEP 3: el detalle muestra `USD 5.00`, `NIO 182.50`, la tasa 36.5 y la moneda funcional; sin tasa en el documento, la conversión usa la fila histórica exacta o anterior e indica la fecha real consultada.
+- Recálculo/contrato: USD 5 × 36.5 = 182.50 NIO; la tasa mostrada debe ser la aplicada, no una tasa cero del documento. Las pruebas cubren el caso con tasa de documento y dos búsquedas históricas.
+- Capacidad de detección: mostrar el importe sin moneda, usar tasa 0 o no informar la fecha de la fila aplicada haría fallar las aserciones. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #1942.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
