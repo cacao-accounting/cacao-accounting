@@ -23,6 +23,7 @@ from cacao_accounting.database import (
     Bank,
     BankAccount,
     CompanyDefaultAccount,
+    Entity,
     GLEntry,
     PaymentEntry,
     database,
@@ -38,10 +39,10 @@ BANDERAS_INVALIDAS = {
 BANDERAS_VALIDAS = {"active": True, "enabled": True, "group": False}
 
 
-def _crear_cuenta_gl(sufijo: str, banderas: dict) -> str:
+def _crear_cuenta_gl(sufijo: str, banderas: dict, entity: str = "cacao") -> str:
     """Crea una cuenta contable bancaria con el estado operativo indicado."""
     cuenta = Accounts(
-        entity="cacao",
+        entity=entity,
         code=f"1102-{sufijo}",
         name=f"Bancos nota {sufijo}",
         classification="asset",
@@ -133,6 +134,41 @@ def test_nota_debito_acepta_cuenta_gl_activa_hoja_como_borrador(entorno_contable
         assert borrador.docstatus == 0
         gl_del_pago = database.session.query(GLEntry).filter_by(voucher_id=borrador.id, voucher_type="payment_entry")
         assert gl_del_pago.count() == 0
+        assert database.session.query(GLEntry).count() == gl_antes
+
+
+def test_nota_debito_rechaza_cuenta_gl_de_otra_compania(entorno_contable, authenticated_client):
+    """El POST no acepta una cuenta válida que pertenezca a otra compañía."""
+    app = entorno_contable.app
+    with app.app_context():
+        sufijo = uuid4().hex[:8]
+        otra_compania = f"otra-{sufijo}"
+        database.session.add(
+            Entity(
+                code=otra_compania,
+                name="Otra compañía",
+                company_name="Otra Compañía SA",
+                tax_id=f"TAX-{sufijo}",
+                currency="NIO",
+                enabled=True,
+            )
+        )
+        database.session.flush()
+        cuenta_gl_id = _crear_cuenta_gl(sufijo, BANDERAS_VALIDAS, entity=otra_compania)
+        cuenta_bancaria_id = _crear_cuenta_bancaria(sufijo, _crear_cuenta_gl(sufijo + "B", BANDERAS_VALIDAS))
+        database.session.commit()
+        pagos_antes = database.session.query(PaymentEntry).count()
+        gl_antes = database.session.query(GLEntry).count()
+
+    response = authenticated_client("admin").post(
+        "/cash_management/payment/debit-note/new",
+        data={"payment_payload": _cuerpo_nota(cuenta_bancaria_id, cuenta_gl_id)},
+    )
+
+    assert response.status_code == 200
+    assert "La cuenta GL del pago debe pertenecer a la compañía del documento." in response.get_data(as_text=True)
+    with app.app_context():
+        assert database.session.query(PaymentEntry).count() == pagos_antes
         assert database.session.query(GLEntry).count() == gl_antes
 
 
