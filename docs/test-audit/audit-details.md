@@ -909,7 +909,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_non_finite_totals_1544.py` | 2 | audited; REFACTOR 2→2; error de finitud específico y preservación de totales existentes; mutación detectada |
 | `tests/test_note_list_pagination_status_1792.py` | 5 | audited; REFACTOR fixture; KEEP 5 contratos; mutación de endpoint incorrecto detectada; final 5 passed |
 | `tests/test_num2words_apocope.py` | 26 | audited; KEEP 26; REFACTOR 2 importes de float a Decimal; mutación detectó 8 regresiones |
-| `tests/test_numeric_configuration_boundaries.py` | 13 | pending |
+| `tests/test_numeric_configuration_boundaries.py` | 13 | audited; KEEP 13; REFACTOR 2 pruebas de aprobación hacia POST real y matching con modo explícito; mutación de tolerancia detectada; final 13 passed; checks OK; commit `7dd28a0d` |
 | `tests/test_o2c_credit_sale.py` | 3 | pending |
 | `tests/test_o2c_edit_error_handling.py` | 9 | pending |
 | `tests/test_o2c_invoice_notification_delivery.py` | 2 | pending |
@@ -6671,3 +6671,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: apocopar siempre la unidad final (`if unidades == 1`) causó 8 fallos y 18 casos pasaron; la mutación se restauró byte por byte, y el diff productivo quedó vacío.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; final con 4 workers. No hubo cambios productivos.
 - Commit de pruebas: `dcf31b11` (`test: usa Decimal en regresión de apócope`, Refs: #1029).
+
+
+### Revisión individual: `tests/test_numeric_configuration_boundaries.py`
+
+- Módulo: validaciones de configuración de aprobación, matching de ventas y tarifa estándar de artículos; relacionado con [#1746](https://github.com/cacao-accounting/cacao-accounting/issues/1746) y [#2108](https://github.com/cacao-accounting/cacao-accounting/issues/2108).
+- Dependencias: SQLite del fixture contable, cliente autenticado para la matriz y servicios públicos de matching/inventario. Sin mocks ni estado compartido.
+- Línea base: 13 passed en 10.86 s con `pytest -n auto`. Final: 13 passed en 11.60 s con `pytest -n auto`.
+- Clasificación: KEEP 13 comportamientos. REFACTOR las dos pruebas de matriz: dejaron de llamar `_approval_rule_from_form` y ahora envían POST autenticado, verifican el mensaje de dominio y que no se persisten reglas; la ruta válida comprueba los límites guardados. El caso negativo de matching fuerza modo escritorio y restaura la configuración, para aislar la regla de tolerancia de la autorización de revisión. Se expresaron fixtures de preparación con `usefixtures`.
+- Validación independiente: rango `500 > 100` debe rechazarse; mínimos/máximos `-1` se rechazan; `Infinity` no es finito; `abc` no es numérico; niveles `0` y no entero incumplen `approval_level >= 1`. Los límites `0.1250` y `100.2500` son finitos, ordenados y se persisten como Decimal exactos. Tolerancia `-1` y tarifa estándar `-1`/`-0.01` se rechazan sin cambiar lo almacenado; tarifa cero es el límite permitido y no negativa. No se verifican cálculos contables ni fiscales.
+- Mutation check: se retiró temporalmente `non_negative=True` del validador compartido de matching; la prueba falló con `DID NOT RAISE`. El módulo productivo se restauró byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: `7dd28a0d` (`test: valida límites numéricos por contrato`, Refs: #1746, #2108).
