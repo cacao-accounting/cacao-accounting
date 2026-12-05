@@ -1046,7 +1046,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_portal_dashboard_truncation.py` | 3 | audited; KEEP 3: el dashboard muestra 101 como total real, ofrece página 2 y la segunda página expone la factura 101; las páginas no se solapan ni omiten con la misma fecha; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.58 por W0621 preexistente); sin cambios; Refs: #1564 |
 | `tests/test_portal_party_revocation.py` | 15 | audited; KEEP 15: desactivar tercero o vínculo revoca dashboard y documento histórico de cliente/proveedor, el rol admin no evade la revocación, el login no redirige a un portal que dará 403 y la evidencia permanece; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.15 por W0621 preexistente); sin cambios; Refs: #1919, #1920 |
 | `tests/test_portal_print_scope.py` | 8 | audited; REFACTOR 4→2: elimina llamadas al método privado y verifica alcance por rutas públicas de cliente y proveedor; KEEP 6 (cliente propio/ajeno, revocación por tercero o vínculo en preview/PDF); baseline 10 passed, final 8 passed con xdist; mutar el guard interno inferior no cambia la ruta pública porque la autorización superior ya rechaza; seis linters OK (Pylint 9.25 por W0621 preexistente); commit `e0bbaab3`; Refs: #1562 |
-| `tests/test_portal_supplier_pagination.py` | 3 | pending |
+| `tests/test_portal_supplier_pagination.py` | 3 | audited; KEEP 3: el portal de proveedor muestra 101 como total, pagina 100+1 sin solaparse y excluye facturas de otra compañía o de otro proveedor; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2266 |
 | `tests/test_posted_document_append_only.py` | 38 | pending |
 | `tests/test_posting_currency_balance_memo_1042.py` | 6 | pending |
 | `tests/test_price_list_checkbox_flags.py` | 3 | pending |
@@ -7580,6 +7580,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: quitar el guard interno de compañía de `_authorize_portal_document` no hizo fallar las rutas públicas porque `_authorize_registered_print_attempt` rechaza antes; no es un hueco funcional, sino una defensa redundante. Las rutas sí detectan cualquier relajación de la autorización superior, de la coincidencia de tercero o del estado activo.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con dos compañías y terceros compartidos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.25 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `e0bbaab3` (`test: verifica alcance de impresión por rutas`), Refs: #1562.
+
+### Revisión individual: `tests/test_portal_supplier_pagination.py`
+
+- Módulo: portal de proveedores, paginación de más de 100 facturas con alcance por compañía y tercero (#2266).
+- Línea base y final: 3 passed en 21.46 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. El dashboard muestra `101`, enlaza `page=2` y “Siguiente”; la segunda página contiene exactamente la factura restante y declara “Página 2 de 2”; los conjuntos de ids de ambas páginas son disjuntos y suman 101, sin incluir la factura de otra compañía ni la de otro proveedor de la misma compañía.
+- Recálculo/contrato: la paginación debe cubrir exactamente las 101 facturas propias y excluir las dos facturas fuera de alcance. La comprobación contra los ids consultados en base de datos es independiente de la plantilla y del orden.
+- Capacidad de detección: si el portal usara la consulta de clientes o no filtrara por proveedor/compañía, la unión no sería 101 o incluiría ids ajenos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con datos únicos por sufijo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
