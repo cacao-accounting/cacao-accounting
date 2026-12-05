@@ -924,7 +924,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_operational_report_period_selector.py` | 5 | audited; KEEP 5; exige causa de fecha parcial por status 400 y el ancla/valor/configuración de compañía del smart select; 5→5; baseline 5 passed, final 5 passed con xdist; mutación de ancla detectada; checks OK; commit `66f5ea2a` |
 | `tests/test_optimistic_locking_docbase.py` | 12 | audited; KEEP 12; MERGE guarda obsoleta PurchaseOrder al handler real; exige flash de conflicto y preservación de líneas/cargos con payload perdedor distinto; 12→12; baseline 12 passed, final 12 passed con xdist; mutación ORM detectada; checks OK; commit `4a225847` |
 | `tests/test_otp_atomic_verification.py` | 2 | audited; KEEP 2; REFACTOR retry por transacción fallida para no repetir éxitos del lote; verifica consumo y contador persistidos; 2→2; baseline 2 passed, 3 repeticiones finales 2 passed cada una, última tras mutación restaurada 2 passed con xdist; mutación detectada; checks OK; commit `af8ad5d5` |
-| `tests/test_otp_attempts_persistence.py` | 3 | pending |
+| `tests/test_otp_attempts_persistence.py` | 3 | audited; KEEP 3; verifica persistencia del límite, estado consumido, destino HTTP, cookie segura y limpieza de sesión; elimina constante sin uso y amplía SECRET_KEY de prueba; 3→3; baseline 3 passed con 1 warning, final 3 passed sin warning con xdist; mutación de redirect(Response) detectada; checks OK; commit `b8acc9f2` |
 | `tests/test_outstanding_historical_cutoff.py` | 2 | pending |
 | `tests/test_paginated_result_validation.py` | 13 | pending |
 | `tests/test_party_attachment_company_scope.py` | 9 | pending |
@@ -6865,3 +6865,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: retiré temporalmente `consumed=False` de la condición de reclamación. Cinco de seis concurrentes aceptaron el mismo código; la assertion de aceptación única falló (esperado 1, observado 5). Restauré el predicado y `git diff --exit-code -- cacao_accounting` confirmó que no hay cambios productivos; el archivo volvió a pasar.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; cada ejecución usó xdist con 4 workers. Sin cambios productivos.
 - Commit de pruebas: `af8ad5d5` (`test: estabiliza concurrencia de OTP`, Refs: #1696).
+
+
+### Revisión individual: `tests/test_otp_attempts_persistence.py`
+
+- Módulo: persistencia de intentos OTP y destino de login por el endpoint HTTP (#1762, #1917).
+- Dependencias: cliente Flask real, SQLite en memoria aislado por app de prueba, OTP emitido y guardado; rate limiter desactivado solo para poder completar los cinco intentos dentro de la prueba.
+- Línea base: 3 passed en 9.64 s con `pytest -n auto`, con un warning por clave JWT de prueba menor a 32 bytes. Final: 3 passed en 9.26 s con 4 workers y sin warnings.
+- KEEP los tres contratos HTTP: cada intento incorrecto persiste y muestra error; llegar a cinco consume el código y una sexta solicitud no cambia el contador; el código correcto completa la sesión y devuelve el destino de inicio junto con la cookie de dispositivo. REFACTOR el destino de `startswith('/')`/exclusión de texto a comparación con `url_for('cacao_app.pagina_inicio')`; verifica cookie `HttpOnly`/`SameSite=Lax`, sesión autenticada sin `otp_*` transitorios y estado OTP final consumido con un intento. Retira una constante de contraseña sin uso y amplía la clave estable para eliminar el warning. 3→3.
+- Cálculo independiente: cinco POST inválidos producen exactamente cinco incrementos y consumo; el sexto mantiene el contador en cinco. Una validación correcta produce `attempts=1` y `consumed=True`. No hay importes contables ni conversión financiera.
+- Mutation check #1917: envolví temporalmente la respuesta helper con `redirect(Response)`; el test observó `Location` codificado como `%3CResponse...` en lugar de la ruta generada para `cacao_app.pagina_inicio` y falló. Restauré el handler y `git diff --exit-code -- cacao_accounting` confirmó cero cambios productivos; el archivo completo pasó después.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: `b8acc9f2` (`test: refuerza el contrato HTTP de OTP`, Refs: #1762, #1917).
