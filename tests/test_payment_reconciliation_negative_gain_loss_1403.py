@@ -188,3 +188,26 @@ def test_route_rechaza_diferencias_negativas_sin_dejar_aplicacion_parcial(entorn
     assert response.status_code == 409
     assert "diferencia de cambio no puede ser negativa" in response.get_data(as_text=True)
     assert _snapshot(app, ids) == before
+
+
+def test_route_permite_conciliar_despues_de_rechazar_diferencia_negativa(entorno_contable_aislado):
+    """#1403: corregir la diferencia permite aplicar el pago completo tras el rechazo."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        ids = _escenario(app)
+    client = _client(app)
+
+    rechazo = _post(client, ids, {"gain_loss_amount": "-10"})
+
+    assert rechazo.status_code == 409
+    assert _snapshot(app, ids)["reconciliations"] == []
+
+    aplicacion = _post(client, ids, {})
+
+    assert aplicacion.status_code == 302
+    after = _snapshot(app, ids)
+    assert after["invoice_outstanding"] == Decimal("0")
+    assert after["payment_unallocated"] == Decimal("0")
+    assert [(row[1], row[2], row[3]) for row in after["references"]] == [(Decimal("100"), Decimal("0"), Decimal("0"))]
+    assert len(after["relations"]) == 1
+    assert [(row[1], row[2]) for row in after["reconciliations"]] == [("AR", FECHA)]
