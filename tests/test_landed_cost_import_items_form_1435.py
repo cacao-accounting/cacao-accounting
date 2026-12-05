@@ -9,6 +9,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from cacao_accounting.database import (
@@ -222,9 +223,12 @@ def _assert_landed_cost_posted(app, landed_cost_id: str, item_code: str, warehou
             assert sum((entry.credit for entry in book_entries), Decimal("0")) == Decimal("20")
 
 
-def test_alta_y_posteo_http_de_landed_cost_reconcilia_stock_y_gl(entorno_contable_aislado):
+@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud-sqlite"])
+def test_alta_y_posteo_http_de_landed_cost_reconcilia_stock_y_gl(entorno_contable_aislado, desktop_mode):
     """HTTP submission capitalizes the charge without changing stock quantity."""
     app = entorno_contable_aislado.app
+    app.config["MODO_ESCRITORIO"] = desktop_mode
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     seed = _seed_source_invoice(app)
     client = app.test_client()
     with client.session_transaction() as session:

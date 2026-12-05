@@ -8,6 +8,7 @@ from __future__ import annotations
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import inspect, select
 
 from cacao_accounting.database import (
@@ -25,10 +26,10 @@ from cacao_accounting.database import (
 )
 
 
-def _configure_service_purchase(env, suffix: str) -> dict[str, object]:
+def _configure_service_purchase(env, suffix: str, desktop_mode: bool) -> dict[str, object]:
     """Configure a permitted direct service invoice and return stable identifiers."""
     app = env.app
-    app.config["MODO_ESCRITORIO"] = False
+    app.config["MODO_ESCRITORIO"] = desktop_mode
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     book_ids = tuple(inspect(book).identity[0] for book in (env.book_primary, env.book_secondary))
     with app.app_context():
@@ -149,11 +150,12 @@ def _assert_service_invoice_posted(app, invoice_id: str, book_ids: tuple[str, ..
             ) == Decimal("250")
 
 
-def test_factura_de_servicio_se_postea_a_gasto_y_ap_sin_stock(entorno_contable_aislado):
+@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud-sqlite"])
+def test_factura_de_servicio_se_postea_a_gasto_y_ap_sin_stock(entorno_contable_aislado, desktop_mode):
     """The real purchase HTTP routes post a non-stock service invoice."""
     app = entorno_contable_aislado.app
     suffix = uuid4().hex[:8].upper()
-    seed = _configure_service_purchase(entorno_contable_aislado, suffix)
+    seed = _configure_service_purchase(entorno_contable_aislado, suffix, desktop_mode)
     client = _authenticated_client(app, str(seed["user_id"]), int(seed["auth_version"]))
     invoice_id = _post_service_invoice(client, suffix, seed)
     _assert_service_invoice_posted(app, invoice_id, seed["book_ids"])
