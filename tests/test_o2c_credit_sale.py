@@ -249,9 +249,14 @@ def _assert_cancelled_payment_reopens_invoice(scenario: _CreditSaleScenario, evi
     )
 
 
-def test_venta_credito_abono_parcial_y_anulacion_conservan_evidencia(entorno_contable_aislado):
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_venta_credito_abono_parcial_y_anulacion_conservan_evidencia(request, environment_fixture):
     """Anular un abono restaura cartera sin borrar ni reactivar evidencia."""
-    app = entorno_contable_aislado.app
+    app = request.getfixturevalue(environment_fixture).app
     scenario = _prepare_credit_sale_scenario(app)
     with app.app_context():
         evidence = _capture_cancellation_evidence(scenario)
