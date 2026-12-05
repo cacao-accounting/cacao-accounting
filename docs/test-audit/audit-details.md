@@ -1056,7 +1056,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_admin_fail_closed.py` | 5 | audited; KEEP 5: sin rol admin las 13 rutas de gestión de plantillas devuelven 403 y no crean filas; con admin activo la lista responde 200; un rol admin inactivo deniega lectura y mutaciones; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.44 por W0621 preexistente); sin cambios; fail-closed |
 | `tests/test_print_admin_views_render.py` | 3 | audited; KEEP 3: la lista, el alta y la configuración de impresión renderizan sus controles reales (enlaces, cuerpo/estilos/CSRF y validación externa), no solo el layout; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1928 |
 | `tests/test_print_button_company_contract.py` | 1 | audited; KEEP 1: toda llamada a `document_print_button` en plantillas declara `company=` y evita el fallback que podría autorizar otra compañía; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2055 |
-| `tests/test_print_context_stable_order.py` | 4 | pending |
+| `tests/test_print_context_stable_order.py` | 4 | audited; KEEP 4: referencias de pago y líneas de orden se ordenan por creación y desempatan por id, con numeración 1..n estable; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.31 por W0613 preexistente); sin cambios; Refs: #2177 |
 | `tests/test_print_continuous_paper_2402.py` | 11 | pending |
 | `tests/test_print_decimal_canonicalization.py` | 20 | pending |
 | `tests/test_print_document_type_validation.py` | 11 | pending |
@@ -7689,6 +7689,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: sin `company`, el fallback del usuario podría autorizar otra compañía. El escaneo es independiente de la implementación de la macro y cubre todas las plantillas del producto.
 - Capacidad de detección: agregar una llamada sin `company=` produce la lista `sin_compannia` y falla la aserción. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: prueba estática sin base de datos, segura en xdist; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_context_stable_order.py`
+
+- Módulo: impresión, orden estable de referencias de pago y líneas de orden de compra (#2177).
+- Línea base y final: 4 passed en 26.79 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. Con `created` distinto, referencias y líneas se imprimen de la más antigua a la más reciente; con `created` idéntico, el desempate por `id` produce un orden determinista independiente del orden de inserción o del índice, y la numeración de líneas es 1, 2.
+- Recálculo/contrato: el orden impreso no debe depender del orden incidental de la base. Las pruebas construyen ids `Z…`/`A…` en orden inverso para distinguir el desempate por id del orden de inserción.
+- Capacidad de detección: retirar `id.asc()` haría fallar los dos casos de empate; ordenar por índice o inserción haría fallar los casos de `created` distinto. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite aislada por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.31 pasan. Pylint conserva `W0613` por el fixture no usado. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
