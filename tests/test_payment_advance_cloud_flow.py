@@ -97,9 +97,9 @@ def _preparar(app) -> dict[str, str]:
         }
 
 
-def _pagar(client, ids: dict[str, str], *, advance: bool, amount: str) -> str:
+def _pagar(client, ids: dict[str, str], *, advance: bool | None, amount: str) -> str:
     """Envía el formulario de pago por la ruta real."""
-    payload = {
+    payload: dict[str, str | bool | list[dict[str, str]]] = {
         "payment_type": "pay",
         "company": "cacao",
         "bank_account_id": ids["banco"],
@@ -107,9 +107,10 @@ def _pagar(client, ids: dict[str, str], *, advance: bool, amount: str) -> str:
         "paid_amount": amount,
         "party_type": "supplier",
         "party_id": ids["proveedor"],
-        "advance_mode": advance,
         "lines": [],
     }
+    if advance is not None:
+        payload["advance_mode"] = advance
     response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(payload)})
     assert response.status_code == 302, response.get_data(as_text=True)
     match = re.search(r"/payment/([^/?#]+)", response.headers["Location"])
@@ -148,6 +149,7 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, authenticate
             recargado = database.session.get(PaymentEntry, payment_id)
             assert recargado is not None
             assert recargado.is_advance is True
+            assert recargado.unallocated_amount == Decimal("25")
             assert recargado.docstatus == 0
 
         _aprobar(app, payment_id)
@@ -196,12 +198,13 @@ def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(app, auth
     app.config["MODO_ESCRITORIO"] = False
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     try:
-        payment_id = _pagar(client, ids, advance=False, amount="10")
+        payment_id = _pagar(client, ids, advance=None, amount="10")
         with app.app_context():
             database.session.remove()
             recargado = database.session.get(PaymentEntry, payment_id)
             assert recargado is not None
             assert recargado.is_advance is False
+            assert recargado.unallocated_amount == Decimal("10")
 
         _aprobar(app, payment_id)
         with app.app_context():
