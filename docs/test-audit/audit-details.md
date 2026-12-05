@@ -923,7 +923,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_operational_report_http_i18n.py` | 2 | audited; KEEP 2; aserciones de idioma exactas y monto visible; fixture declarada con `usefixtures`; 2→2; baseline 2 passed, final 2 passed con xdist; checks OK; commit `8bacea34` |
 | `tests/test_operational_report_period_selector.py` | 5 | audited; KEEP 5; exige causa de fecha parcial por status 400 y el ancla/valor/configuración de compañía del smart select; 5→5; baseline 5 passed, final 5 passed con xdist; mutación de ancla detectada; checks OK; commit `66f5ea2a` |
 | `tests/test_optimistic_locking_docbase.py` | 12 | audited; KEEP 12; MERGE guarda obsoleta PurchaseOrder al handler real; exige flash de conflicto y preservación de líneas/cargos con payload perdedor distinto; 12→12; baseline 12 passed, final 12 passed con xdist; mutación ORM detectada; checks OK; commit `4a225847` |
-| `tests/test_otp_atomic_verification.py` | 2 | pending |
+| `tests/test_otp_atomic_verification.py` | 2 | audited; KEEP 2; REFACTOR retry por transacción fallida para no repetir éxitos del lote; verifica consumo y contador persistidos; 2→2; baseline 2 passed, 3 repeticiones finales 2 passed cada una, última tras mutación restaurada 2 passed con xdist; mutación detectada; checks OK; commit `af8ad5d5` |
 | `tests/test_otp_attempts_persistence.py` | 3 | pending |
 | `tests/test_outstanding_historical_cutoff.py` | 2 | pending |
 | `tests/test_paginated_result_validation.py` | 13 | pending |
@@ -6852,3 +6852,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: quité temporalmente `version_id_col` del mapper de `DocBase`; las cinco carreras parametrizadas fallaron. Cuatro reportaron un resultado/flash de éxito en vez del conflicto esperado; landed cost prosiguió hasta una validación de relación. Restauré el mapper, `git diff --exit-code -- cacao_accounting` confirmó cero cambios productivos y la suite del archivo pasó después de restaurar.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Las supresiones Pylint se limitan a las pruebas parametrizadas de carrera, que necesitan estado de sesión y acceso al handler en la ventana entre guard y commit.
 - Commit de pruebas: `4a225847` (`test: audita bloqueo optimista de DocBase`, Refs: #1680).
+
+
+### Revisión individual: `tests/test_otp_atomic_verification.py`
+
+- Módulo: validación OTP atómica y límite de intentos concurrentes (#1696).
+- Dependencias: app Flask con SQLite en archivo por prueba, seis threads/sesiones y barreras para hacer coincidir las validaciones después de leer; sin servicios externos.
+- Línea base: 2 passed en 8.89 s con `pytest -n auto`. Final: tres ejecuciones consecutivas del archivo con 2 passed cada una (7.98 s, 8.92 s, 8.98 s), y otra ejecución de 2 passed tras restaurar la mutación (9.06 s), todas con 4 workers.
+- KEEP ambos contratos críticos: el código correcto se acepta una sola vez; seis intentos incorrectos alcanzan `OTP_MAX_ATTEMPTS=5`, consumen el token y dejan inválido el código correcto. REFACTOR el tratamiento de `OperationalError` de SQLite para repetir únicamente las transacciones fallidas por lock y conservar los resultados ya confirmados del lote; un retry ya no descarta aceptaciones exitosas previas ni vuelve a ejecutar todo el grupo. La barrera de digest se aplica solo a la primera vuelta concurrente.
+- Verificación persistida: para el código correcto, exactamente una operación retorna `True`, las otras cinco `False`, `attempts=1` y `consumed=True`. Para códigos incorrectos, `attempts=5`, el OTP queda consumido y una validación posterior del código correcto no altera ese estado.
+- Cálculo independiente: seis solicitudes contra un OTP con máximo de cinco intentos permiten exactamente cinco incrementos condicionales; el sexto no incrementa porque el OTP ya está consumido. Una reclamación correcta incrementa una vez y consume; ninguna segunda solicitud puede aceptar el mismo token.
+- Mutation check: retiré temporalmente `consumed=False` de la condición de reclamación. Cinco de seis concurrentes aceptaron el mismo código; la assertion de aceptación única falló (esperado 1, observado 5). Restauré el predicado y `git diff --exit-code -- cacao_accounting` confirmó que no hay cambios productivos; el archivo volvió a pasar.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; cada ejecución usó xdist con 4 workers. Sin cambios productivos.
+- Commit de pruebas: `af8ad5d5` (`test: estabiliza concurrencia de OTP`, Refs: #1696).
