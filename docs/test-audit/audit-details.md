@@ -1090,7 +1090,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_comparison_line_identity.py` | 3 | audited; KEEP 3: la identidad artículo/UOM/bodega/descripción empareja solicitud 5 con oferta 8; cambiar cualquiera no empareja; el flujo de recomendaciones acepta la oferta mayor; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2141 |
 | `tests/test_purchase_comparison_list_multiple.py` | 8 | audited; KEEP 8: el listado muestra todas las comparativas, detalle y moneda; no ofrece filtro inoperante; un ValueError de creación no da 500; canceladas no son candidatas; tarifas/totales se etiquetan por moneda; baseline/final 8 passed con xdist; seis linters OK (Pylint 9.03 por R0914/W0613 preexistentes); sin cambios; Refs: #2141, #1942 |
 | `tests/test_purchase_comparison_order_lock.py` | 2 | audited; KEEP 2: crear órdenes bloquea el comparativo antes de validar y una instancia obsoleta se relee tras el lock; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.82 por W0613 preexistente); sin cambios; Refs: #2094 |
-| `tests/test_purchase_comparison_posts_concurrency.py` | 1 | pending |
+| `tests/test_purchase_comparison_posts_concurrency.py` | 1 | audited; KEEP 1: POST reales concurrentes de cierre y adjudicación devuelven 302, dejan un award coherente (con o sin línea) y ninguna ronda parcial; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2293 |
 | `tests/test_purchase_comparison_request_currency_1942.py` | 3 | pending |
 | `tests/test_purchase_credit_note_cancellation.py` | 1 | pending |
 | `tests/test_purchase_credit_note_edit_type.py` | 2 | pending |
@@ -8019,6 +8019,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: dos solicitudes no pueden pasar el estado y crear órdenes duplicadas; la foto del llamador no sustituye la relectura bloqueante. La prueba verifica la llamada al lock y el rechazo por estado.
 - Capacidad de detección: omitir el lock o confiar en la instancia obsoleta permitiría duplicar órdenes; la prueba fallaría en la llamada o en el `ValueError`. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite aislada en el segundo caso; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.82 pasan. Pylint conserva `W0613`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_comparison_posts_concurrency.py`
+
+- Módulo: S2P / comparativo, POST HTTP reales de cierre y adjudicación concurrentes (#2293).
+- Línea base y final: 1 passed en 8.14 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Dos POST reales con barrera devuelven 302, dejan exactamente un award; si el award quedó cerrado no tiene líneas, si quedó adjudicado tiene la línea seleccionada; todas las rondas quedan cerradas.
+- Recálculo/contrato: solo una transición puede registrar el resultado y ninguna ronda puede quedar abierta. La prueba usa el flujo HTTP completo con sesión autenticada y base SQLite de archivo.
+- Capacidad de detección: permitir dos awards, una ronda abierta o una línea inesperada en un cierre haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en archivo temporal o motor externo bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
