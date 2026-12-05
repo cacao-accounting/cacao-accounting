@@ -7,7 +7,6 @@
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
 | `tests/test_o2c_http_lifecycle_2438.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
-| `tests/test_purchase_draft_pending_approval_1804.py` | pending |
 | `tests/test_purchase_foreign_contact_link.py` | pending |
 | `tests/test_purchase_form_decimal_validation.py` | pending |
 | `tests/test_purchase_invoice_duplicate_scope.py` | pending |

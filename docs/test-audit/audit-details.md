@@ -1099,7 +1099,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_credit_note_physical_return_post_concurrency.py` | 1 | audited; KEEP 1 (skipped local por requerir PostgreSQL): el POST HTTP completo espera el lock de la devolución cancelada, rechaza la nota y no deja asignaciones ni GL; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.71 por R0914/R0915/W0718 preexistentes); sin cambios; Refs: #2355 |
 | `tests/test_purchase_credit_note_source_line.py` | 5 | audited; KEEP 5: la relación documental desambigua la línea exacta con código repetido, una relación revertida/ajena no desambigua y se rechaza, una sola línea conserva el flujo y la capacidad se limita a la línea enlazada; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1424 |
 | `tests/test_purchase_credit_note_source_links.py` | 9 | audited; KEEP 9: una recepción u orden ajena no se combina con la factura origen; la nota válida hereda moneda/enlaces; la edición bloquea compañía/moneda, rechaza EUR y enlaces ajenos sin mutar y recalcula la tasa USD; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.41 por W0621 preexistente); sin cambios; Refs: #1223 |
-| `tests/test_purchase_draft_pending_approval_1804.py` | 12 | pending |
+| `tests/test_purchase_draft_pending_approval_1804.py` | 12 | audited; REFACTOR 1: ordena imports, elimina C0411; KEEP 12 (GET/POST 409 sin mutar en tres doctypes y carreras edición/aprobación en dos órdenes); baseline/final 12 passed con xdist; seis linters OK (Pylint 9.55 por W0212/R0915 preexistentes); commit pendiente; Refs: #1804 |
 | `tests/test_purchase_foreign_contact_link.py` | 4 | pending |
 | `tests/test_purchase_form_decimal_validation.py` | 27 | pending |
 | `tests/test_purchase_invoice_duplicate_scope.py` | 4 | pending |
@@ -8110,6 +8110,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar una fuente ajena o permitir EUR cambiaría los enlaces/moneda y fallaría las aserciones; una edición parcial dejaría `remarks` o líneas mutadas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.41 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_draft_pending_approval_1804.py`
+
+- Módulo: S2P / aprobaciones, bloqueo de edición de documentos pendientes y serialización con la solicitud de aprobación (#1804).
+- Línea base y final: 12 passed en 16.41 s con xdist.
+- Clasificación: REFACTOR 1. Se movió `from conftest import ...` al bloque de dependencias de prueba para eliminar `C0411`; Pylint pasó de 9.48 a 9.55. KEEP 12: GET y POST devuelven 409 sin mutar `remarks`/`docstatus` en solicitud, RFQ y cotización; las carreras edición/aprobación en ambos órdenes dejan una sola solicitud, el snapshot coincide y el segundo actor espera el lock.
+- Recálculo/contrato: un documento pendiente no puede editarse; edición y aprobación comparten lock y no producen snapshots obsoletos. La prueba usa eventos y `_assert_approval_snapshot` para verificar consistencia.
+- Capacidad de detección: permitir la edición pendiente o no serializar la aprobación haría fallar los códigos 409 o el snapshot. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: SQLite aislada o motor externo bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.55 pasan. Pylint conserva `W0212`/`R0915`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #1804.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
