@@ -1194,7 +1194,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_report_company_required.py` | 11 | audited; KEEP 11: en Cloud la compañía es obligatoria incluso con una sola autorizada, una compañía ajena da 403 sin fallback, una desconocida da 400; en Desktop se resuelve la única autorizada pero varias exigen compañía; los cinco dashboards llevan `company=beta` y no `alpha`, incluidas las conciliaciones de compras; baseline/final 11 passed con xdist; seis linters OK (Pylint 9.20 por W0621); sin cambios; Refs: #911 |
 | `tests/test_report_item_qty_base_uom_1037.py` | 3 | audited; KEEP 3: ventas suman 10 UND + 1 CAJA (12 UND) = 22 en UOM base, una línea histórica sin base conserva 7 transaccionales y compras también suman 22; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1037 |
 | `tests/test_report_ledger_validation.py` | 3 | audited; REFACTOR 1: `del entorno_contable` donde solo siembra, Pylint 10/10. KEEP 3: un libro inexistente y uno de otra compañía responden 400, un libro propio activo se acepta; baseline/final 3 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2194 |
-| `tests/test_report_operational_headers_i18n.py` | 4 | pending |
+| `tests/test_report_operational_headers_i18n.py` | 4 | audited; KEEP 4: los encabezados citados traducen a español/inglés, todo msgid tiene traducción inglesa, compras por proveedor y margen bruto usan etiquetas traducidas en ambos idiomas y las rutas reales no filtran “Supplier Id”/“Gross Margin” crudos; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1953 |
 | `tests/test_report_reconciliation_company_scope.py` | 1 | pending |
 | `tests/test_restrictive_delete_guards.py` | 1 | pending |
 | `tests/test_return_serial_source_1754.py` | 6 | pending |
@@ -9060,6 +9060,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: devolver un reporte vacío ocultaría un libro mal seleccionado o un cruce de compañía. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2194.
+
+### Revisión individual: `tests/test_report_operational_headers_i18n.py`
+
+- Módulo: R2R / reportes operativos, i18n de encabezados (#1953).
+- Línea base y final: 4 passed en 9.82 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. `posting_date`/`item_name` muestran español e inglés; ningún msgid del mapa queda sin traducción inglesa; compras por proveedor y margen bruto cubren sus claves; las rutas reales muestran «Proveedor»/«Supplier» y «Margen Bruto»/«Gross Margin» sin etiquetas crudas.
+- Recálculo/contrato: los msgids son español y el catálogo inglés debe cubrirlos; la UI inglesa no debe filtrar español. Las pruebas usan `force_locale`, catálogo y rutas reales.
+- Capacidad de detección: un msgid sin traducción dejaría texto español en la UI inglesa. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app compartida con limpieza de idioma/factura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
