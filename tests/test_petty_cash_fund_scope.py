@@ -353,7 +353,9 @@ def test_reposicion_muestra_gastos_del_fondo_propio(caja_multicompania):
     response = client.get(f"/cash_management/petty-cash-replenishment/new?petty_cash_id={ids['alpha']}")
 
     assert response.status_code == 200
-    assert "Cafe alpha" in response.get_data(as_text=True)
+    cuerpo = response.get_data(as_text=True)
+    assert "Cafe alpha" in cuerpo
+    assert "Taxi beta SECRET" not in cuerpo
 
 
 def test_gasto_no_precarga_un_vale_de_otra_compania(caja_multicompania):
@@ -480,5 +482,6 @@ def test_servicio_de_gastos_devuelve_fondo_propio(caja_multicompania):
         login_user(database.session.get(User, "tesorera"))
         gastos = petty_cash_expenses_available_for_replenishment(ids["alpha"])
 
-    assert gastos
-    assert all(gasto.petty_cash_id == ids["alpha"] for gasto in gastos)
+    assert [(gasto.concept, gasto.amount, gasto.petty_cash_id) for gasto in gastos] == [
+        ("Cafe alpha", Decimal("10"), ids["alpha"])
+    ]
