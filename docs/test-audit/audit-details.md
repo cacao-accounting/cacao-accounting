@@ -1127,7 +1127,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_receipt_return_concurrency_database.py` | 1 | audited; KEEP 1 (skipped local; requiere motor externo y CHECK_DATABASE): dos devoluciones de 3 contra una recepción de 4 producen una asignada y una rechazada; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.73 por W0613/W0718 preexistentes); sin cambios; Refs: #2311 |
 | `tests/test_purchase_receipt_return_posting.py` | 7 | audited; REFACTOR 1: simplifica una aserción de dependencias vacías; KEEP 7 (cuenta puente obligatoria, devolución conserva capas/GL por libro, cancelaciones liberan dependencias y nota física bloquea); baseline/final 7 passed con xdist; seis linters OK (Pylint 9.74 por W0212/R0915 preexistentes); commit pendiente; Refs: #759, #2311 |
 | `tests/test_purchase_receipt_return_repeated_items_1521.py` | 2 | audited; REFACTOR 1: elimina una lectura duplicada de bodega; KEEP 2 (relación decide la línea exacta con artículo repetido y sin relación se rechaza por ambigüedad); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #1521 |
-| `tests/test_purchase_receipt_submit_lock.py` | 4 | pending |
+| `tests/test_purchase_receipt_submit_lock.py` | 4 | audited; KEEP 4 (2 passed, 2 skipped PostgreSQL/MySQL): el submit y la aprobación bloquean la orden antes de validar cantidades, dos recepciones de 6 contra 10 no aprueban 12 y MySQL relee el consumo confirmado tras el snapshot; baseline/final 2 passed + 2 skipped con xdist; seis linters OK (Pylint 9.62 por W0212/R0915 preexistentes); sin cambios; Refs: #2098 |
 | `tests/test_purchase_receipt_warehouse_required.py` | 2 | pending |
 | `tests/test_purchase_reconciliation_advance_approval_1567.py` | 2 | pending |
 | `tests/test_purchase_reconciliation_currency.py` | 1 | pending |
@@ -8390,6 +8390,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: elegir la primera línea sin relación o asignar la segunda por error haría fallar las aserciones. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #1521.
+
+### Revisión individual: `tests/test_purchase_receipt_submit_lock.py`
+
+- Módulo: S2P / aprobación de recepción, lock de la orden y cantidades concurrentes (#2098).
+- Línea base y final: 2 passed, 2 skipped en 8.65 s con xdist. Los skips son PostgreSQL/MySQL con `CHECK_DATABASE`, cubiertos por CI.
+- Clasificación: KEEP 4. El POST de submit y la validación final de aprobación llaman a `lock_document_flow_document("purchase_order", …)` antes de validar; dos recepciones de 6 contra una OC de 10 terminan `approved`/`rejected` y el total aprobado no supera 10; en MySQL la perdedora relee el consumo confirmado tras el lock y también se rechaza.
+- Recálculo/contrato: la orden es el punto de serialización; 6+6 no puede aprobarse sobre 10. Las pruebas verifican llamada al lock, resultado y total persistido.
+- Capacidad de detección: omitir el lock permitiría aprobar 12; confiar en el snapshot MySQL aceptaría la perdedora. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite local y motores externos bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0212`/`R0915`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
