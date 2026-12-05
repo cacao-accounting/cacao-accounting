@@ -995,7 +995,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reference_decimal_validation.py` | 5 | audited; KEEP 2 (descuento negativo, signo FX permitido); REFACTOR 1 para exigir errores concretos del campo y verificar que fallos numéricos no consumen la clave; baseline/final 5 passed con xdist; mutación al rechazo de descuento detectada; linters completos OK; Refs: #1831 |
 | `tests/test_payment_reference_direction_1227.py` | 5 | audited; REFACTOR matriz de factura/tercero a las 4 combinaciones AR/AP válidas e inválidas con importes coherentes; ADD POST de pago bancaria que verifica rechazo y ausencia de pago/referencia/relación/GL y saldo intacto; baseline 2 passed, final 5 passed con xdist; mutaciones de ambas guardas detectadas; linters completos OK; Refs: #1227 |
 | `tests/test_payment_reference_requires_relation.py` | 5 | audited; KEEP 4 escenarios de relación ausente/activa/destino equivocado/origen equivocado; REFACTOR datos del cobro a una sola dirección y refuerza posting: débito banco/crédito anticipo 40 NIO balanceado en cada libro activo, sin liquidar AR; baseline/final 5 passed con xdist; mutación de fallback huérfano detectada (saldo 60 vs 100); linters completos OK; Refs: #1304 |
-| `tests/test_payment_refund_unallocated_sign.py` | 7 | pending |
+| `tests/test_payment_refund_unallocated_sign.py` | 7 | audited; KEEP matriz de las cuatro direcciones pago/reembolso; REFACTOR importes de pago unidireccionales, crédito parcial con documento real y assertions de saldos de pago/documento/relation; baseline 7 passed, final 7 passed con xdist; mutación de signo detectada (2 casos); linters completos OK; Refs: #1143 |
 | `tests/test_payment_target_allocation_contract.py` | 3 | pending |
 | `tests/test_payment_target_http.py` | 9 | pending |
 | `tests/test_payment_tax_preview_stale_response_1513.py` | 1 | pending |
@@ -7297,3 +7297,14 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: reintroducir temporalmente un fallback que agrega PaymentReference sin DocumentRelation hizo fallar el test huérfano: cálculo observado 60.0000 frente a 100. Restauré inmediatamente `document_flow/payment.py`; su diff quedó limpio. El archivo completo volvió a pasar con xdist.
 - Calidad/aislamiento: escenarios SQLite aislados, sin dependencia de orden/worker. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos ni de fixtures compartidas.
 - Commit de pruebas: `c93737b7` (`test: concilia referencias huérfanas por libro`), Refs: #1304.
+
+
+### Revisión individual: `tests/test_payment_refund_unallocated_sign.py`
+
+- Módulo: CTM / subledger AR/AP, saldo no aplicado de pagos y reembolsos (#1143).
+- Línea base: 7 passed en 12.42 s con xdist. Resultado final: 7 passed en 12.34 s con xdist.
+- Clasificación: KEEP los cuatro escenarios de dirección (pago a proveedor, cobro a cliente, reembolso de proveedor y reembolso a cliente). REFACTOR los datos para que cada PaymentEntry tenga exclusivamente paid o received según su tipo; REFACTOR el crédito parcial para referenciar una nota de crédito real abierta; REFACTOR la conciliación completa para comprobar saldo de pago y documento, importe de referencia y relación activa. KEEP el caso de documento cancelado con remanente cero. No se cambió el número de casos.
+- Cálculo/regla independiente: pagos normales (supplier/pay y customer/receive) abren -100 y su signo de asignación produce +100 disponible; reembolsos (supplier/receive y customer/pay) abren +100 y también producen +100 disponible. Un crédito pendiente de 40 sobre un reembolso de 100 deja 60 disponibles. Al aplicar 100 a la nota de crédito de proveedor abierta en -100, tanto la nota como el pago quedan en saldo cero; la referencia y relación registran 100.
+- Capacidad de detección: invertí temporalmente el signo para la rama de proveedor; los casos `pay-supplier` y `receive-supplier` fallaron con remanente 0 en vez de 100. Restauré `document_flow/payment.py`; el diff quedó limpio y la suite del archivo volvió a pasar con xdist.
+- Calidad/aislamiento: SQLite aislada por caso, sin compartir datos. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos, fixtures compartidas ni workflows.
+- Commit de pruebas: `8a4dd836` (`test: valida signo de remanentes de pago`), Refs: #1143.
