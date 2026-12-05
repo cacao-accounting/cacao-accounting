@@ -1139,7 +1139,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_request_partial_order_close.py` | 23 | audited; REFACTOR 1: simplifica tres comparaciones de diccionario vacío; KEEP 23 (orden parcial/borrador no cierra, comparativo solo con orden completa, POST y locks, SC cerrada bloquea OC, cancelación reabre, dos SC y concurrencia); baseline/final 23 passed con xdist; seis linters OK (Pylint 9.31 por W0621/R0915 preexistentes); commit pendiente; Refs: #1606 |
 | `tests/test_purchase_return_cancelled_landed_cost_1727.py` | 2 | audited; KEEP 2: un landed cost anulado no se carga en la devolución (2 unidades cuestan 20, no 22) y uno vigente mantiene el prorrateo (22); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1727 |
 | `tests/test_purchase_return_exhausted_layer_1133.py` | 2 | audited; KEEP 2: una capa origen agotada rechaza la devolución sin tomar stock de otra recepción; el e2e con salida real y recepción B no deja SLE/GL y conserva el bin; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1133 |
-| `tests/test_purchase_return_invoice_landed_cost_1216.py` | 2 | pending |
+| `tests/test_purchase_return_invoice_landed_cost_1216.py` | 2 | audited; KEEP 2: un costo capitalizado purchase_invoice de 20 sobre 10 unidades suma 2/unidad en la devolución; una factura cancelada no infla el costo (0); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1216 |
 | `tests/test_purchase_return_partial_landed_cost_1218.py` | 2 | pending |
 | `tests/test_purchase_return_receipt_landed_cost_once_1219.py` | 1 | pending |
 | `tests/test_purchase_rfq_supplier_role.py` | 14 | pending |
@@ -8509,6 +8509,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la devolución solo puede consumir la capa de su recepción origen, no stock de otra; 10 entregadas agotan A y B no la sustituye. La prueba verifica docstatus, ausencia de evidencia y bin.
 - Capacidad de detección: consumir la capa de B permitiría una devolución sin origen disponible y alteraría el bin/SLE. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_return_invoice_landed_cost_1216.py`
+
+- Módulo: S2P / devoluciones y landed cost capitalizado en factura (#1216).
+- Línea base y final: 2 passed en 7.92 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Una allocation `purchase_invoice` de 20 sobre 10 unidades produce 2/unidad en la devolución; si la factura está cancelada (`docstatus=2`), el costo es 0. La prueba usa recepción, factura y allocation reales.
+- Recálculo/contrato: 20 / 10 = 2; solo facturas vigentes deben capitalizar el costo. La diferencia 2 vs 0 distingue la inclusión correcta del filtro de anulación.
+- Capacidad de detección: ignorar allocations de factura daría 0 en el primer caso; incluir canceladas daría 2 en el segundo. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`

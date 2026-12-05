@@ -9,7 +9,6 @@
 | `tests/test_o2c_http_lifecycle_2438.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
-| `tests/test_purchase_return_invoice_landed_cost_1216.py` | pending |
 | `tests/test_purchase_return_partial_landed_cost_1218.py` | pending |
 | `tests/test_purchase_return_receipt_landed_cost_once_1219.py` | pending |
 | `tests/test_purchase_rfq_supplier_role.py` | pending |
