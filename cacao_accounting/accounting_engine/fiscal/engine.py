@@ -484,7 +484,7 @@ class FiscalEngine:
                 raise ValueError(
                     _("El método de cálculo fiscal no está soportado: %(method)s.") % {"method": rule.calculation_method}
                 )
-            amounts[rule.rule_id] = amount.quantize(Decimal("0.0001"))
+            amounts[rule.rule_id] = amount
         return amounts
 
     def _calculate_amount(

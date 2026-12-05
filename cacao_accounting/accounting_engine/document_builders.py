@@ -287,6 +287,7 @@ def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapsh
         currency=_document_currency(document, company),
         company_currency=_company_currency(document, company),
         exchange_rate=_document_exchange_rate(document),
+        rounding_policy={"precision": _currency_decimals_for_context(_document_currency(document, company))},
         items=item_contexts,
         tax_rules=tax_rules,
         references=_build_references(
@@ -545,6 +546,7 @@ def _build_purchase_invoice_context(document: PurchaseInvoice, *, include_snapsh
         currency=_document_currency(document, company),
         company_currency=_company_currency(document, company),
         exchange_rate=_document_exchange_rate(document),
+        rounding_policy={"precision": _currency_decimals_for_context(_document_currency(document, company))},
         items=item_contexts,
         tax_rules=tax_rules,
         references=_build_references(
@@ -637,6 +639,7 @@ def _build_sales_invoice_context(document: SalesInvoice, *, include_snapshot: bo
         currency=_document_currency(document, company),
         company_currency=_company_currency(document, company),
         exchange_rate=_document_exchange_rate(document),
+        rounding_policy={"precision": _currency_decimals_for_context(_document_currency(document, company))},
         items=item_contexts,
         tax_rules=tax_rules,
         references=_build_references(
@@ -829,6 +832,7 @@ def _build_import_landed_cost_context(document: ImportLandedCost, *, include_sna
         currency=_document_currency(document, company),
         company_currency=_company_currency(document, company),
         exchange_rate=_document_exchange_rate(document),
+        rounding_policy={"precision": _currency_decimals_for_context(_document_currency(document, company))},
         items=item_contexts,
         tax_rules=tax_rules,
         accounting_policy={"allocation_method": allocation_method},
@@ -1994,6 +1998,16 @@ def _company_currency(document: Any, company: str) -> str:
 def _document_exchange_rate(document: Any) -> Decimal:
     """Resolve the document exchange rate."""
     return _decimal_value(getattr(document, "exchange_rate", None) or Decimal("1"))
+
+
+def _currency_decimals_for_context(currency: str) -> int:
+    """Return configured document precision for fiscal and settlement rounding."""
+    from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
+
+    try:
+        return currency_decimals(currency)
+    except CurrencyPrecisionError as exc:
+        raise CalculationContextBuilderError(_("La moneda del documento requiere precisión decimal configurada.")) from exc
 
 
 def _line_amount(line: Any) -> Decimal:

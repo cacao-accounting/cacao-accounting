@@ -266,5 +266,6 @@ process.stdout.write(JSON.stringify(form.mapLinesToPayload()[0]));
         linea = database.session.execute(database.select(SalesRequestItem).filter_by(sales_request_id=pedido.id)).scalar_one()
         assert Decimal(str(linea.qty)) == Decimal(payload["qty"]) == Decimal("1")
         assert Decimal(str(linea.rate)) == Decimal(payload["rate"]) == Decimal("123456789012.3456")
-        assert Decimal(str(linea.amount)) == Decimal(payload["amount"]) == Decimal("123456789012.3456")
-        assert Decimal(str(pedido.total)) == Decimal("123456789012.3456")
+        assert Decimal(payload["amount"]) == Decimal("123456789012.3456")
+        assert Decimal(str(linea.amount)) == Decimal("123456789012.35")
+        assert Decimal(str(pedido.total)) == Decimal("123456789012.35")

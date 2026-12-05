@@ -64,7 +64,7 @@ class LandedCostEngine:
         rounding_policy: Optional[Dict[str, Any]] = None,
     ) -> LandedCostResult:
         """Calculate inventory cost allocations."""
-        rounding_manager = RoundingManager(rounding_policy or {"precision": 4})
+        rounding_manager = RoundingManager(rounding_policy)
         warnings: List[str] = []
         errors: List[str] = []
 

@@ -9,15 +9,16 @@ from typing import List, Dict, Any
 from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.database import BankAccount, BankTransaction, database
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
 from cacao_accounting.imports.adapters.base import BaseImportAdapter
 from cacao_accounting.imports.readers.base import NumericCellValue
 from cacao_accounting.imports.utils.dates import parse_import_date
 from cacao_accounting.i18n import _
 from cacao_accounting.numbers import coerce_decimal
 
-# SQLite stores NUMERIC values through IEEE-754 floats; cap at 15 significant
-# digits so four decimal places survive identically on both Tier 1 databases.
-MAX_BANK_AMOUNT = Decimal("99999999999.9999")
+# SQLite NUMERIC affinity stores values through IEEE-754; cap at 15 significant
+# digits so supported 8-place currency amounts survive on both Tier 1 databases.
+MAX_BANK_AMOUNT = Decimal("9999999.99999999")
 
 
 def _text(value: Any, default: str = "") -> str:
@@ -74,20 +75,24 @@ class BankStatementAdapter(BaseImportAdapter):
         )
 
     @staticmethod
-    def _normalize_amount(amount: Decimal) -> Decimal | None:
-        """Valida el rango de Numeric(20, 4) y normaliza su escala."""
+    def _normalize_amount(amount: Decimal, currency: str) -> Decimal | None:
+        """Validate the exact SQLite-safe range and currency precision."""
         if abs(amount) > MAX_BANK_AMOUNT:
-            raise InvalidOperation(_("El monto bancario excede la precisión exacta de 11 dígitos enteros."))
-        return amount.quantize(Decimal("0.0001")) if amount != 0 else None
+            raise InvalidOperation(_("El monto bancario excede el rango exacto admitido."))
+        try:
+            quantum = Decimal(1).scaleb(-currency_decimals(currency))
+        except CurrencyPrecisionError as exc:
+            raise InvalidOperation(_("La moneda de la cuenta bancaria no tiene precisión configurada.")) from exc
+        return amount.quantize(quantum) if amount != 0 else None
 
     @staticmethod
-    def _numeric_cell_amount(value: NumericCellValue) -> Decimal | None:
+    def _numeric_cell_amount(value: NumericCellValue, currency: str) -> Decimal | None:
         """Convierte una celda numérica sin interpretar separadores de texto."""
-        amount = coerce_decimal(str(value), _("monto"), max_fractional_digits=4)
-        return BankStatementAdapter._normalize_amount(amount)
+        amount = coerce_decimal(str(value), _("monto"), max_fractional_digits=8)
+        return BankStatementAdapter._normalize_amount(amount, currency)
 
     @staticmethod
-    def _optional_amount(value: Any) -> Decimal | None:
+    def _optional_amount(value: Any, currency: str) -> Decimal | None:
         """Convierte una columna vacía o cero en un lado bancario ausente.
 
         Los importes con separadores ambiguos se rechazan en lugar de
@@ -99,7 +104,7 @@ class BankStatementAdapter(BaseImportAdapter):
         if value is None:
             return None
         if isinstance(value, NumericCellValue):
-            return BankStatementAdapter._numeric_cell_amount(value)
+            return BankStatementAdapter._numeric_cell_amount(value, currency)
         normalized = str(value).strip().replace(" ", "")
         if normalized == "":
             return None
@@ -121,8 +126,8 @@ class BankStatementAdapter(BaseImportAdapter):
             decimal_part = normalized.rsplit(".", 1)[1]
             if len(decimal_part) == 3:
                 raise InvalidOperation(_("Separador de miles ambiguo"))
-        amount = coerce_decimal(normalized, _("monto"), max_fractional_digits=4)
-        return BankStatementAdapter._normalize_amount(amount)
+        amount = coerce_decimal(normalized, _("monto"), max_fractional_digits=8)
+        return BankStatementAdapter._normalize_amount(amount, currency)
 
     def validate_row(self, row_data: Dict[str, Any]) -> List[str]:
         """Validate a single bank statement row."""
@@ -143,9 +148,9 @@ class BankStatementAdapter(BaseImportAdapter):
 
         amounts: dict[str, Decimal | None] = {}
         invalid_amount = False
-        for field in ("deposit", "withdrawal"):
+        for field in ("deposit", "withdrawal") if bank_account is not None else ():
             try:
-                amounts[field] = self._optional_amount(row_data.get(field))
+                amounts[field] = self._optional_amount(row_data.get(field), bank_account.currency)
             except (InvalidOperation, TypeError, ValueError) as exc:
                 amounts[field] = None
                 invalid_amount = True
@@ -210,11 +215,7 @@ class BankStatementAdapter(BaseImportAdapter):
                 posting_date = parse_import_date(posting_date, field="fecha bancaria")
             except ValueError as exc:
                 raise ValueError(_("Fecha bancaria inválida: %(date)s") % {"date": posting_date}) from exc
-            deposit = self._optional_amount(row.get("deposit"))
-            withdrawal = self._optional_amount(row.get("withdrawal"))
-            for field, amount in (("deposit", deposit), ("withdrawal", withdrawal)):
-                if amount is not None and amount < 0:
-                    raise ValueError(_("El monto bancario en columna '%(field)s' no puede ser negativo.") % {"field": field})
+            bank_account, deposit, withdrawal = self._bank_statement_amounts(row)
             reference_number = _text(row.get("reference_number") or row.get("reference"))
             if not reference_number and not fingerprint:
                 raise ValueError(
@@ -241,6 +242,18 @@ class BankStatementAdapter(BaseImportAdapter):
             if deposit is not None and withdrawal is not None:
                 raise ValueError(_("Una fila bancaria no puede contener depósito y retiro simultáneamente."))
         return transactions
+
+    def _bank_statement_amounts(self, row: Dict[str, Any]) -> tuple[BankAccount, Decimal | None, Decimal | None]:
+        """Resolve the account and validate row amounts in its configured currency."""
+        account_id = _text(row.get("bank_account_id"))
+        bank_account = database.session.get(BankAccount, account_id)
+        if bank_account is None:
+            raise ValueError(_("Cuenta bancaria no encontrada: %(account)s") % {"account": account_id})
+        amounts = {field: self._optional_amount(row.get(field), bank_account.currency) for field in ("deposit", "withdrawal")}
+        for field, amount in amounts.items():
+            if amount is not None and amount < 0:
+                raise ValueError(_("El monto bancario en columna '%(field)s' no puede ser negativo.") % {"field": field})
+        return bank_account, amounts["deposit"], amounts["withdrawal"]
 
     def persist_document(self, document: Any) -> None:
         """Persist bank transactions to the database."""
@@ -310,7 +323,7 @@ class BankStatementAdapter(BaseImportAdapter):
         if value is None or value == "":
             return ""
         try:
-            amount = coerce_decimal(value, _("monto"), max_fractional_digits=4)
+            amount = coerce_decimal(value, _("monto"), max_fractional_digits=8)
         except (TypeError, ValueError, ArithmeticError, InvalidOperation):
             return str(value)
         normalized = amount.normalize()

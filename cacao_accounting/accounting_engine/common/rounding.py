@@ -22,7 +22,7 @@ class RoundingManager:
         """Initialize with a rounding policy."""
         self.policy = policy or {}
         self.default_mode = self.MODES.get(self.policy.get("mode", "HALF_UP"), ROUND_HALF_UP)
-        self.default_precision = self.policy.get("precision", 2)
+        self.default_precision = self.policy.get("precision", 8)
         self.quantizer = Decimal("1." + "0" * self.default_precision) if self.default_precision > 0 else Decimal("1")
 
     def round(
@@ -34,6 +34,8 @@ class RoundingManager:
 
         target_mode = self.MODES.get(str(mode or context_policy.get("mode")), self.default_mode)
         target_precision = precision if precision is not None else context_policy.get("precision", self.default_precision)
+        if not isinstance(target_precision, int) or not 0 <= target_precision <= 8:
+            raise ValueError("rounding precision must be between 0 and 8")
 
         quantizer = Decimal("1." + "0" * target_precision) if target_precision > 0 else Decimal("1")
 

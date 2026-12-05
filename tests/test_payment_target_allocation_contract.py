@@ -104,10 +104,10 @@ def test_pago_destino_suma_importes_por_linea_y_persiste_contexto(entorno_contab
         )
         references_by_id = {reference.reference_id: reference for reference in references}
 
-        assert Decimal(str(payment.received_amount)) == Decimal("17.7397")
-        assert Decimal(str(payment.base_received_amount)) == Decimal("647.4991")
+        assert Decimal(str(payment.received_amount)) == Decimal("17.74")
+        assert Decimal(str(payment.base_received_amount)) == Decimal("647.51")
         assert Decimal(str(references_by_id[invoice_nio.id].allocated_amount)) == Decimal("100")
-        assert Decimal(str(references_by_id[invoice_nio.id].payment_amount)) == Decimal("2.7397")
+        assert Decimal(str(references_by_id[invoice_nio.id].payment_amount)) == Decimal("2.74")
         assert references_by_id[invoice_nio.id].reference_type == "sales_invoice"
         assert references_by_id[invoice_nio.id].flow_source_type == "sales_invoice"
         assert references_by_id[invoice_nio.id].reference_document_no == "V-NIO-1"
@@ -117,8 +117,8 @@ def test_pago_destino_suma_importes_por_linea_y_persiste_contexto(entorno_contab
         assert references_by_id[invoice_nio.id].company == COMPANIA
         assert references_by_id[invoice_nio.id].currency == "NIO"
         assert Decimal(str(references_by_id[invoice_nio.id].outstanding_amount_after)) == Decimal("0")
-        assert Decimal(str(references_by_id[invoice_usd.id].payment_amount)) == Decimal("10.0000")
-        assert Decimal(str(references_by_id[invoice_legacy.id].payment_amount)) == Decimal("5.0000")
+        assert Decimal(str(references_by_id[invoice_usd.id].payment_amount)) == Decimal("10.00")
+        assert Decimal(str(references_by_id[invoice_legacy.id].payment_amount)) == Decimal("5.00")
         assert references_by_id[invoice_legacy.id].company == COMPANIA
 
         assert get_payment_applications.handler is not None

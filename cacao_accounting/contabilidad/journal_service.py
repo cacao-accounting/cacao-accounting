@@ -1070,7 +1070,7 @@ def _validate_balanced_lines(data: JournalDraftInput, *, allow_inactive_accounts
             if line.book and line.book not in {book.id, book.code}:
                 continue
             effective_rate = _journal_line_rate_for_book(line, data, book)
-            total += _to_company_currency(line.debit - line.credit, effective_rate)
+            total += _to_company_currency(line.debit - line.credit, effective_rate, str(book.currency or ""))
         if total != 0:
             raise JournalValidationError(_("El comprobante contable no esta balanceado por libro."))
 

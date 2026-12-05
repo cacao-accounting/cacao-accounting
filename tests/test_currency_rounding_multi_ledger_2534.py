@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 William José Moreno Reyes
+
+"""Final GL quantization and book-currency rounding regressions for #2534."""
+
+from datetime import date
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import inspect, select
+
+from cacao_accounting.accounting_engine.common.context import (
+    AccountingReferences,
+    CalculationContext,
+    JournalEntryLineProforma,
+    JournalEntryProforma,
+)
+from cacao_accounting.accounting_engine.gl_posting_builder import _rounding_entries_if_needed
+from cacao_accounting.contabilidad.posting import PostingError
+from cacao_accounting.contabilidad.posting_service import LedgerContext
+from cacao_accounting.database import Accounts, Book, CompanyDefaultAccount, GLEntry, database
+
+
+@pytest.mark.parametrize(("direction", "rounding_side"), [("purchase", "credit"), ("sales", "debit")])
+def test_final_book_currency_residual_uses_rounding_account(entorno_contable_aislado, direction, rounding_side):
+    """A one-cent final book residue balances through the configured account."""
+    env = entorno_contable_aislado
+    book_id = str(env.book_secondary.id)
+    with env.app.app_context():
+        book = database.session.get(Book, book_id)
+        assert book is not None
+        book.currency = "USD"
+        rounding = Accounts(
+            entity="cacao",
+            code=f"RND{uuid4().hex[:6].upper()}",
+            name="Ajuste de redondeo",
+            classification="expense",
+            account_type="expense",
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        database.session.add(rounding)
+        defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.default_rounding_account_id = rounding.id
+        database.session.flush()
+        context = CalculationContext(
+            company_id="cacao",
+            document_type=f"{direction}_invoice",
+            event_type=f"{direction}_invoice_confirmed",
+            transaction_direction=direction,
+            transaction_date=date(2026, 5, 15),
+            posting_date=date(2026, 5, 15),
+            party_type="supplier" if direction == "purchase" else "customer",
+            party_id="party-test",
+            currency="NIO",
+            company_currency="NIO",
+            references=AccountingReferences(custom_references={"default_rounding_account_id": rounding.id}),
+        )
+        ledger = LedgerContext(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            ledger_id=book.id,
+            voucher_type=f"{direction}_invoice",
+            voucher_id=uuid4().hex[:26],
+            document_no="ROUNDING-TEST",
+            naming_series_id=None,
+            accounting_period_id=None,
+            fiscal_year_id=None,
+            transaction_currency="USD",
+            company_currency="USD",
+            document_base_currency="USD",
+            exchange_rate=Decimal("1"),
+            document_remarks=None,
+        )
+        proforma = JournalEntryProforma(
+            lines=[
+                JournalEntryLineProforma(account_id="first", debit=Decimal("1")),
+                JournalEntryLineProforma(account_id="second", credit=Decimal("1")),
+            ]
+        )
+        debit = direction == "purchase"
+        entries = [
+            GLEntry(debit=Decimal("1.00") if debit else Decimal("0.99"), credit=Decimal("0.99") if debit else Decimal("1.00")),
+        ]
+        result = _rounding_entries_if_needed(entries, proforma, context, ledger)
+        assert len(result) == 1
+        assert result[0].account_id == rounding.id
+        assert getattr(result[0], rounding_side) == Decimal("0.01")
+        assert result[0].company_currency == "USD"
+
+
+def test_material_book_imbalance_is_not_hidden_by_rounding(entorno_contable_aislado):
+    """A difference larger than the line rounding bound must still fail."""
+    env = entorno_contable_aislado
+    with env.app.app_context():
+        context = CalculationContext(
+            company_id="cacao",
+            document_type="purchase_invoice",
+            event_type="purchase_invoice_confirmed",
+            transaction_direction="purchase",
+            transaction_date=date(2026, 5, 15),
+            posting_date=date(2026, 5, 15),
+            party_type="supplier",
+            party_id="party-test",
+            currency="USD",
+            company_currency="USD",
+            references=AccountingReferences(custom_references={"default_rounding_account_id": "unused"}),
+        )
+        ledger = LedgerContext(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            ledger_id=str(inspect(env.book_primary).identity[0]),
+            voucher_type="purchase_invoice",
+            voucher_id=uuid4().hex[:26],
+            document_no=None,
+            naming_series_id=None,
+            accounting_period_id=None,
+            fiscal_year_id=None,
+            transaction_currency="USD",
+            company_currency="USD",
+            document_base_currency="USD",
+            exchange_rate=Decimal("1"),
+            document_remarks=None,
+        )
+        entries = [GLEntry(debit=Decimal("1.10"), credit=Decimal("0"))]
+        proforma = JournalEntryProforma(
+            lines=[
+                JournalEntryLineProforma(account_id="debit", debit=Decimal("1")),
+                JournalEntryLineProforma(account_id="credit", credit=Decimal("1")),
+            ]
+        )
+        with pytest.raises(PostingError, match="excede el residuo"):
+            _rounding_entries_if_needed(entries, proforma, context, ledger)

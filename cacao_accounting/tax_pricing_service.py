@@ -85,7 +85,7 @@ def calculate_taxes(document: Any, template_id: str) -> TaxCalculationResult:
             applies_to=applies_to,
             template_id=template_id,
             include_snapshot=False,
-            rounding_policy={"precision": 4},
+            rounding_policy={"precision": 8},
         )
     except FiscalResolutionError as exc:
         raise TaxPricingError(str(exc)) from exc

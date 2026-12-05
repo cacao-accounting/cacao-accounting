@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from cacao_accounting.contabilidad.default_accounts import DefaultAccountError, validate_gl_account_usage
+from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
 from cacao_accounting.database import (
     Accounts,
     AccountingPeriod,
@@ -51,6 +52,14 @@ EXCHANGE_REVALUATION_STATUS_NO_CHANGES = "completed_no_changes"
 
 class ExchangeRevaluationError(ValueError):
     """Error controlado del proceso de revalorizacion cambiaria."""
+
+
+def _quantize_currency(amount: Decimal, currency: str | None) -> Decimal:
+    """Quantize a final revaluation value to its destination currency."""
+    try:
+        return quantize_currency_amount(amount, currency)
+    except CurrencyPrecisionError as exc:
+        raise ExchangeRevaluationError(_("La moneda requiere una precisión decimal configurada.")) from exc
 
 
 @dataclass(frozen=True)
@@ -350,7 +359,7 @@ class ExchangeRevaluationService:
     def _converted_amount(self, amount: Decimal, origin: str, destination: str, period_end: date) -> Decimal:
         """Convierte un monto y bloquea la corrida si falta la tasa de cierre."""
         rate = self._closing_rate(origin, destination, period_end)
-        return (amount * rate).quantize(Decimal("0.0001"))
+        return _quantize_currency(amount * rate, destination)
 
     def void(
         self,
@@ -790,8 +799,8 @@ class ExchangeRevaluationService:
                 previous = self._current_ledger_balance(candidate, ledger)
                 if previous is None:
                     continue
-                revalued = (candidate.open_amount_original * rate).quantize(Decimal("0.0001"))
-                difference = (revalued - previous).quantize(Decimal("0.0001"))
+                revalued = _quantize_currency(candidate.open_amount_original * rate, ledger_currency)
+                difference = _quantize_currency(revalued - previous, ledger_currency)
                 drafts.append(
                     RevaluationLineDraft(
                         candidate=candidate,
@@ -947,7 +956,7 @@ class ExchangeRevaluationService:
         if original is None:
             return None
         revaluations = self._active_revaluation_balance(candidate, ledger)
-        return (original + revaluations).quantize(Decimal("0.0001"))
+        return _quantize_currency(original + revaluations, ledger.currency)
 
     def _source_gl_balance(self, candidate: RevaluationCandidate, ledger: Book) -> Decimal | None:
         """Valor en libros del documento en un libro, sin ajustes de revaluacion.
@@ -1004,7 +1013,7 @@ class ExchangeRevaluationService:
         balance = self._normal_balance(entries, candidate.normal_balance)
         if candidate.total_amount_original > 0 and candidate.open_amount_original < candidate.total_amount_original:
             proportion = candidate.open_amount_original / candidate.total_amount_original
-            return (balance * proportion).quantize(Decimal("0.0001"))
+            return _quantize_currency(balance * proportion, ledger.currency)
         return balance
 
     def _active_revaluation_balance(self, candidate: RevaluationCandidate, ledger: Book) -> Decimal:
@@ -1030,7 +1039,7 @@ class ExchangeRevaluationService:
             item_open = self._decimal(item.open_amount_original)
             proportion = min(candidate.open_amount_original / item_open, Decimal("1")) if item_open > 0 else Decimal("1")
             balance += item_balance * proportion
-        return balance.quantize(Decimal("0.0001"))
+        return _quantize_currency(balance, ledger.currency)
 
     def _normal_balance(self, entries: Sequence[GLEntry], normal_balance: str) -> Decimal:
         debit = sum((self._decimal(entry.debit) for entry in entries), Decimal("0"))
@@ -1075,7 +1084,7 @@ class ExchangeRevaluationService:
                 continue
             rate = self._closing_rate(source_currency, str(account.currency), entry.posting_date)
             balance += functional_amount * rate
-        return balance.quantize(Decimal("0.0001"))
+        return _quantize_currency(balance, account.currency)
 
     def _closing_rate(self, origin: str, destination: str, closing_date: date) -> Decimal:
         if origin == destination:

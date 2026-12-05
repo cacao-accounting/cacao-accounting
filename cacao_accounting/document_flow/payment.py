@@ -2063,13 +2063,16 @@ def _create_advance_settlement_lines(
     if not party_account or not advance_account:
         raise _document_flow_error(_("Las cuentas de anticipo y del tercero no son válidas para la compañía."))
 
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     for book in books:
-        party_value = _allocated_carrying_value(invoice, party_account_id, company, book, amount, allocation_date).quantize(
-            Decimal("0.0001")
+        party_value = quantize_currency_amount(
+            _allocated_carrying_value(invoice, party_account_id, company, book, amount, allocation_date), book.currency
         )
-        advance_value = _allocated_carrying_value(
-            payment, advance_account_id, company, book, payment_amount, allocation_date
-        ).quantize(Decimal("0.0001"))
+        advance_value = quantize_currency_amount(
+            _allocated_carrying_value(payment, advance_account_id, company, book, payment_amount, allocation_date),
+            book.currency,
+        )
         debit_account, debit_value, credit_account, credit_value = (
             (party_account, party_value, advance_account, advance_value)
             if is_purchase
@@ -2301,7 +2304,9 @@ def _apply_payment_target_line(
     outstanding = compute_outstanding_amount(invoice)
     _validate_payment_target_allocation(allocated, outstanding)
     _persist_payment_target_allocation(payment, reference_type, reference_id, invoice, allocated, outstanding, effective_rate)
-    return (allocated * effective_rate).quantize(Decimal("0.0001"))
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    return quantize_currency_amount(allocated * effective_rate, payment.currency)
 
 
 def _validate_payment_target_allocation(allocated: Decimal, outstanding: Decimal) -> None:
@@ -2322,13 +2327,16 @@ def _persist_payment_target_allocation(
     exchange_rate: Decimal = Decimal("1"),
 ) -> None:
     """Persist the payment reference and document relation for an allocation."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     document_currency = _document_transaction_currency(invoice) or getattr(payment, "currency", None)
     payment_currency = getattr(payment, "currency", None) or document_currency
-    payment_amount = (allocated * exchange_rate).quantize(Decimal("0.0001"))
+    base_currency = getattr(payment, "base_currency", None) or getattr(invoice, "base_currency", None) or document_currency
+    payment_amount = quantize_currency_amount(allocated * exchange_rate, payment_currency)
     document_rate = _document_exchange_rate(invoice)
     payment_rate = _document_exchange_rate(payment)
-    base_allocated_amount = (allocated * document_rate).quantize(Decimal("0.0001"))
-    base_payment_amount = (payment_amount * payment_rate).quantize(Decimal("0.0001"))
+    base_allocated_amount = quantize_currency_amount(allocated * document_rate, base_currency)
+    base_payment_amount = quantize_currency_amount(payment_amount * payment_rate, base_currency)
     reference = PaymentReference(
         payment_id=payment.id,
         reference_type=_payment_candidate_physical_type(reference_type),
@@ -2392,7 +2400,11 @@ def _persist_payment_target_allocation(
 
 def _update_payment_target_amounts(payment: PaymentEntry, total: Decimal) -> None:
     """Actualiza los importes del pago segun su direccion contable."""
-    base_total = total * (decimal_or_zero(payment.exchange_rate) or Decimal("1"))
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    total = quantize_currency_amount(total, payment.currency)
+    base_currency = payment.base_currency or payment.currency
+    base_total = quantize_currency_amount(total * (decimal_or_zero(payment.exchange_rate) or Decimal("1")), base_currency)
     if payment.payment_type == "pay":
         payment.paid_amount = total
         payment.base_paid_amount = base_total

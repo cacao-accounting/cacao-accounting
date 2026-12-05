@@ -18,7 +18,8 @@ from flask import Blueprint, flash, redirect, request, url_for
 from flask_login import current_user
 
 from cacao_accounting.exceptions import flash_error
-from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal, money_quantum
+from cacao_accounting.currency_precision import currency_decimals as configured_currency_decimals
+from cacao_accounting.numbers import coerce_decimal, money_quantum
 from cacao_accounting.default_scope import lock_default_scope
 
 from cacao_accounting.bancos.reconciliation_service import (
@@ -128,11 +129,10 @@ PAYMENT_TYPES = ("pay", "receive", "internal_transfer", "debit_note", "credit_no
 
 def currency_decimals(currency_code: str | None) -> int:
     """Devuelve los decimales configurados para una moneda, limitados a 8."""
-    code = str(currency_code or "")
-    currency = database.session.execute(database.select(Currency).filter_by(code=code)).scalar_one_or_none() if code else None
-    if currency is None or currency.decimals is None:
+    try:
+        return configured_currency_decimals(currency_code, default=2)
+    except ValueError:
         return 2
-    return max(0, min(int(currency.decimals), MAX_CURRENCY_DECIMALS))
 
 
 def _safe_bank_reconciliation_candidates(transaction: BankTransaction) -> list[Any]:
@@ -1588,7 +1588,7 @@ def _petty_cash_ledger_balance_in_fund_currency(
     if ledger_currency == fund_currency:
         return ledger_balance
     rate = _lookup_exchange_rate(ledger_currency, fund_currency, as_of_date or date.today())
-    return (ledger_balance * rate).quantize(money_quantum(ledger_balance))
+    return (ledger_balance * rate).quantize(money_quantum(currency_decimals(fund_currency)))
 
 
 def petty_cash_ledger_balance_in_fund_currency(petty_cash: PettyCashAccount, as_of_date: date | None = None) -> Decimal | None:
@@ -2197,7 +2197,7 @@ def replenish_petty_cash(
         base_currency=base_currency,
         exchange_rate=exchange_rate,
         paid_amount=bank_amount,
-        base_paid_amount=(bank_amount * exchange_rate).quantize(money_quantum(bank_amount)),
+        base_paid_amount=(bank_amount * exchange_rate).quantize(money_quantum(currency_decimals(base_currency))),
         unallocated_amount=bank_amount,
         paid_to_account_id=fund.account_id,
         posting_date=replenishment.request_date,
@@ -2779,7 +2779,7 @@ def _payment_reference_rate(
 def _payment_reference_currency_context(
     payment: PaymentEntry,
     document: Any,
-) -> tuple[str, str, date, Decimal, Decimal]:
+) -> tuple[str, str, str, date, Decimal, Decimal]:
     """Resuelve monedas, fecha de aplicación y tasas base de una referencia."""
     document_currency = str(
         getattr(document, "transaction_currency", None) or getattr(document, "currency", None) or payment.currency or ""
@@ -2804,7 +2804,7 @@ def _payment_reference_currency_context(
         getattr(payment, "exchange_rate", None),
         allocation_date,
     )
-    return document_currency, payment_currency, allocation_date, document_rate, payment_rate
+    return document_currency, payment_currency, company_currency, allocation_date, document_rate, payment_rate
 
 
 def _payment_reference_amount_context(
@@ -2812,10 +2812,15 @@ def _payment_reference_amount_context(
     allocated: Decimal,
     document_rate: Decimal,
     payment_rate: Decimal,
+    document_currency: str,
+    payment_currency: str,
+    base_currency: str,
 ) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]:
     """Calcula importes documentales, de pago y diferencias de cambio."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     discount_amount = coerce_decimal(
-        line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=4
+        line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8
     )
     gain_loss_amount = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
     difference_amount = coerce_decimal(line.get("difference_amount") or gain_loss_amount or "0", "diferencia")
@@ -2832,14 +2837,19 @@ def _payment_reference_amount_context(
         )
     if cross_rate <= 0:
         raise ValueError(_("La tasa de cambio de la referencia debe ser mayor que cero."))
-    cash_document_amount = allocated - discount_amount - gain_loss_amount
+    discount_amount = quantize_currency_amount(discount_amount, document_currency)
+    gain_loss_amount = quantize_currency_amount(gain_loss_amount, document_currency)
+    difference_amount = quantize_currency_amount(difference_amount, document_currency)
+    cash_document_amount = quantize_currency_amount(allocated - discount_amount - gain_loss_amount, document_currency)
     if cash_document_amount < 0:
         raise ValueError(_("Los ajustes no pueden superar el importe aplicado."))
-    payment_amount = (cash_document_amount * cross_rate).quantize(Decimal("0.0001"))
-    base_allocated_amount = (allocated * document_rate).quantize(Decimal("0.0001"))
-    base_payment_amount = (payment_amount * payment_rate).quantize(Decimal("0.0001"))
-    non_cash_base_amount = ((discount_amount + gain_loss_amount) * document_rate).quantize(Decimal("0.0001"))
-    fx_difference_amount = base_allocated_amount - non_cash_base_amount - base_payment_amount
+    payment_amount = quantize_currency_amount(cash_document_amount * cross_rate, payment_currency)
+    base_allocated_amount = quantize_currency_amount(allocated * document_rate, base_currency)
+    base_payment_amount = quantize_currency_amount(payment_amount * payment_rate, base_currency)
+    non_cash_base_amount = quantize_currency_amount((discount_amount + gain_loss_amount) * document_rate, base_currency)
+    fx_difference_amount = quantize_currency_amount(
+        base_allocated_amount - non_cash_base_amount - base_payment_amount, base_currency
+    )
     return (
         discount_amount,
         gain_loss_amount,
@@ -2864,9 +2874,14 @@ def _build_payment_reference(
     outstanding: Decimal,
 ) -> PaymentReference:
     """Construye la referencia persistible para una línea validada."""
-    document_currency, payment_currency, allocation_date, document_rate, payment_rate = _payment_reference_currency_context(
-        payment, document
-    )
+    (
+        document_currency,
+        payment_currency,
+        base_currency,
+        allocation_date,
+        document_rate,
+        payment_rate,
+    ) = _payment_reference_currency_context(payment, document)
     if document_rate <= 0 or payment_rate <= 0:
         raise ValueError(_("No existe una tasa de cambio positiva para aplicar el documento."))
     (
@@ -2878,7 +2893,9 @@ def _build_payment_reference(
         base_allocated_amount,
         base_payment_amount,
         fx_difference_amount,
-    ) = _payment_reference_amount_context(line, allocated, document_rate, payment_rate)
+    ) = _payment_reference_amount_context(
+        line, allocated, document_rate, payment_rate, document_currency, payment_currency, base_currency
+    )
     reference_date = _payment_reference_date(document)
     outstanding_after = outstanding - allocated
     physical_reference_type = _physical_reference_type(reference_type, flow_source_type)
@@ -2923,8 +2940,8 @@ def _validate_payment_reference_line(
     """Valida una línea de referencia y devuelve sus valores normalizados."""
     reference_type = line.get("reference_type", "")
     reference_id = line.get("reference_id", "")
-    allocated = coerce_decimal(line.get("allocated_amount", "0"), "monto asignado", max_fractional_digits=4)
-    discount = coerce_decimal(line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=4)
+    allocated = coerce_decimal(line.get("allocated_amount", "0"), "monto asignado", max_fractional_digits=8)
+    discount = coerce_decimal(line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8)
     gain_loss = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
     requested_flow_source_type = str(line.get("flow_source_type") or reference_type)
     reference_key = (_physical_reference_type(reference_type, requested_flow_source_type), reference_id)
@@ -3647,7 +3664,9 @@ def _apply_internal_transfer_amounts(
     target_currency = str(target_bank.currency)
     posting_date = payment.posting_date or _parse_payment_date(payload)
     transfer_rate = _internal_transfer_rate(source_currency, target_currency, payload, posting_date)
-    payment.received_amount = (amount * transfer_rate).quantize(Decimal("0.0001"))
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    payment.received_amount = quantize_currency_amount(amount * transfer_rate, target_currency)
     payment.base_received_amount = None
 
 
@@ -3860,13 +3879,18 @@ def _create_payment_entry(
 
 def _update_payment_amounts(payment: PaymentEntry, payment_type: str, amount: Decimal) -> None:
     """Update payment amounts based on payment type and exchange rate."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     rate = payment.exchange_rate if payment.exchange_rate else Decimal("1")
+    amount = quantize_currency_amount(amount, payment.currency)
+    base_currency = payment.base_currency or _payment_base_currency(payment.company)
+    base_amount = quantize_currency_amount(amount * rate, base_currency)
     if payment_type in ("pay", "debit_note", "internal_transfer"):
         payment.paid_amount = amount
-        payment.base_paid_amount = (amount * rate).quantize(Decimal("0.0001"))
+        payment.base_paid_amount = base_amount
     if payment_type in ("receive", "credit_note", "internal_transfer"):
         payment.received_amount = amount
-        payment.base_received_amount = (amount * rate).quantize(Decimal("0.0001"))
+        payment.base_received_amount = base_amount
 
 
 def _payment_identifier_context(payment: PaymentEntry, mode_of_payment: str) -> dict[str, str]:
@@ -3886,7 +3910,7 @@ def _validate_payment_reference_totals(
     """Validate the totals assigned to payment references."""
     allocated = ref_totals["allocated"]
     payment_amount = ref_totals.get("payment_amount", allocated)
-    if payment_amount > amount + withholding_total + Decimal("0.0001"):
+    if payment_amount > amount + withholding_total:
         raise ValueError(_("El monto aplicado no puede ser mayor al monto total del pago."))
 
 
