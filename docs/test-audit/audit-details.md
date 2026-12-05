@@ -1087,7 +1087,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_comparison_close_concurrency.py` | 2 | audited; KEEP 2: cierre manual y adjudicación se serializan y dejan un solo award; abrir ronda y adjudicar deja la ronda cerrada y un award; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.63 por W0718 preexistente); sin cambios; Refs: #2293 |
 | `tests/test_purchase_comparison_draft_place_orders.py` | 4 | audited; KEEP 4: comparativos draft, pending_authorization y used responden 302 sin órdenes ni cambio de estado; un reintento con órdenes existentes no duplica; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1605 |
 | `tests/test_purchase_comparison_error_vs_empty.py` | 5 | audited; REFACTOR 1: agrega docstrings a los casos HTTP; KEEP 5 (error de tasa vs solicitud vacía, guardado incompleto rechazado, finalización sin/con tasa); baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #2292 |
-| `tests/test_purchase_comparison_line_identity.py` | 3 | pending |
+| `tests/test_purchase_comparison_line_identity.py` | 3 | audited; KEEP 3: la identidad artículo/UOM/bodega/descripción empareja solicitud 5 con oferta 8; cambiar cualquiera no empareja; el flujo de recomendaciones acepta la oferta mayor; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2141 |
 | `tests/test_purchase_comparison_list_multiple.py` | 8 | pending |
 | `tests/test_purchase_comparison_order_lock.py` | 2 | pending |
 | `tests/test_purchase_comparison_posts_concurrency.py` | 1 | pending |
@@ -7990,6 +7990,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: mezclar ambos mensajes, persistir una finalización sin tasa o perder la selección previa haría fallar los casos. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #2292.
+
+### Revisión individual: `tests/test_purchase_comparison_line_identity.py`
+
+- Módulo: S2P / comparativo, identidad de línea sin cantidad y cobertura por oferta mayor (#2141).
+- Línea base y final: 3 passed en 20.74 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Una solicitud de 5 y una oferta de 8 se emparejan por artículo, UOM, bodega y descripción; cambiar cualquiera de esos campos rompe la cobertura; el flujo `purchase_request_comparison_recommendations` acepta la oferta de 8 y expone su línea/cantidad.
+- Recálculo/contrato: la cantidad no forma parte de la identidad comercial; la cobertura se decide por los cuatro campos y la recomendación conserva la línea real de la oferta. Las pruebas cubren la función unitaria y el flujo persistido.
+- Capacidad de detección: incluir `qty` en la identidad haría que 5≠8 y fallaría el emparejamiento; omitir un campo aceptaría una oferta distinta. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app SQLite en memoria y entidades propias; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
