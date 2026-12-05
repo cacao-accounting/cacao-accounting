@@ -12,7 +12,7 @@
 
 - Se usó la aplicación Flask oficial, `create_all()`, SQLite en archivos temporales persistentes mientras duró cada ejecución, sesiones HTTP autenticadas y `INTERNAL_CONTROLS_ENFORCE=True`.
 - Desktop y Cloud diagnóstico se ejecutaron en bases independientes. La instancia Cloud usó SQLite; esto no valida PostgreSQL.
-- Los documentos financieros posteados de los recorridos fueron creados por rutas HTTP. La excepción de entrada de extractos se indica en cada modo: Cloud usó el asistente HTTP; Desktop usó el adaptador público porque su asistente HTTP está deshabilitado.
+- Los recorridos que validan composición de formularios y rutas crean/postean documentos por HTTP. Los escenarios que aíslan invariantes de posting/reversa también invocan servicios públicos; esa diferencia se indica en cada resultado. Para extractos, Cloud usó el asistente HTTP y Desktop el adaptador público porque su asistente HTTP está deshabilitado.
 - No se usó `/root/env`, credenciales reales, una base real ni datos del cliente. Las bases temporales se eliminaron al terminar cada proceso.
 - La evidencia es diagnóstica. No cambia estados de certificación `needs-review`, no certifica #2426 ni sustituye la revisión independiente requerida.
 
