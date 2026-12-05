@@ -1027,7 +1027,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_reconciliation_currency.py` | 6 | audited; REFACTOR 2: elimina helper privado y verifica conversión/bloqueo por creación pública; conserva 4 contratos HTTP de lista, detalle y POST sin tasa o sin moneda de libro; 365 NIO→10 USD, esperado 0; baseline/final 6 passed con xdist; mutación de conversión detectada por 5 casos; seis linters OK; commit `2fae4ad0`; Refs: #1886 |
 | `tests/test_petty_cash_reconciliation_currency_selector.py` | 4 | audited; KEEP 4: selector muestra moneda funcional si el fondo no define, conserva la explícita, persiste la mostrada y la usa en edición; baseline/final 4 passed con xdist; seis linters OK; sin cambios; Refs: #2341 |
 | `tests/test_petty_cash_reconciliation_form_state.py` | 2 | audited; KEEP 2: edición y alta rechazadas conservan fecha, conteo, compañía, fondo y explicación sin alterar lo persistido; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.64 por W0621 preexistente); sin cambios; Refs: #1884 |
-| `tests/test_petty_cash_reconciliation_identity.py` | 3 | pending |
+| `tests/test_petty_cash_reconciliation_identity.py` | 3 | audited; KEEP 3: lista y edición identifican fondo, compañía y moneda sin exponer ULID; alta anuncia moneda y conserva el id como valor; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #1883 |
 | `tests/test_petty_cash_reconciliation_race.py` | 4 | pending |
 | `tests/test_petty_cash_replenish_concurrency.py` | 3 | pending |
 | `tests/test_petty_cash_replenish_multicurrency_1270.py` | 2 | pending |
@@ -7389,6 +7389,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: no hay cifras derivadas que recalcular; el contrato es que el formulario muestre la entrada rechazada y que el servicio no persista ni modifique el borrador. La fecha enviada 2026-05-20 difiere de la persistida 2026-05-15, lo que distingue claramente el estado del formulario del estado de la base.
 - Capacidad de detección: las aserciones sobre `value="-5"`, la fecha enviada y el fondo `selected` fallarían si la vista volviera a los valores persistidos; el conteo total 1 detectaría un alta parcial.
 - Calidad/paralelismo: SQLite aislada con limpieza de conciliación, fondo y cuenta; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.64 pasan. Pylint conserva `W0621` por el nombre del fixture en los parámetros, patrón preexistente. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_reconciliation_identity.py`
+
+- Módulo: CTM / caja chica, identidad visible de fondo, compañía y moneda en lista y formularios (#1883).
+- Línea base y final: 3 passed en 8.70 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. La lista muestra el nombre del fondo, la compañía `(cacao)` y la moneda NIO sin exponer el ULID técnico del fondo; la edición identifica el fondo y la moneda; el alta anuncia `Fondo Operativo Norte (NIO)` y conserva el id técnico como `value` del selector.
+- Recálculo/contrato: no hay cifras derivadas; el contrato es de presentación. La distinción entre el id técnico y la etiqueta visible se verifica en ambos sentidos: ausente en lista/edición y presente solo como valor del selector en el alta.
+- Capacidad de detección: las aserciones de nombre, compañía, moneda y ausencia del ULID fallarían si la vista volviera a mostrar el identificador o importes sin unidad monetaria. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0621` por el nombre del fixture, patrón preexistente. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
