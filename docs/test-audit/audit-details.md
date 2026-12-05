@@ -1156,7 +1156,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_query_tool_redaction_nested_lists.py` | 2 | audited; REFACTOR 1: agrega SPDX y docstrings, Pylint 10/10; KEEP 2 (serialización y persistencia redactan api_key/password/secret/token/access_token en listas anidadas); baseline/final 2 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2178, #2238 |
 | `tests/test_query_tool_schema_isolation.py` | 4 | audited; KEEP 4: tools sin response_schema no comparten diccionarios, el decorador copia esquemas, el registry entrega copias y register/list_tools no exponen los almacenados; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.76 por W0613 preexistente); sin cambios; Refs: #2179 |
 | `tests/test_query_tools_audit_module.py` | 1 | audited; KEEP 1: el resumen de auditoría funciona con permiso `audit.reports.read` y un módulo estándar activo, sin exigir un módulo `audit` inexistente; devuelve lista vacía y total 0; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1581 |
-| `tests/test_query_tools_banking_purchase_scope.py` | 5 | pending |
+| `tests/test_query_tools_banking_purchase_scope.py` | 5 | audited; KEEP 5: banca solo ve pendientes de compras con `payables.reports.read` y módulo activo; el default del servicio es fail-closed y `include_purchase_pending=True` los incluye (75); baseline/final 5 passed con xdist; seis linters OK (Pylint 9.23 por W0621 preexistente); sin cambios; Refs: #1254 |
 | `tests/test_query_tools_company_enabled.py` | 4 | pending |
 | `tests/test_query_tools_document_acl.py` | 13 | pending |
 | `tests/test_query_tools_documents_module.py` | 1 | pending |
@@ -8679,6 +8679,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la consulta de auditoría debe depender del permiso, no de un módulo `audit` que no existe en el registro. El resultado vacío es el comportamiento esperado sin actividad.
 - Capacidad de detección: exigir un módulo inexistente devolvería error de módulo deshabilitado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_query_tools_banking_purchase_scope.py`
+
+- Módulo: query tools / banca, alcance de pendientes de Compras en conciliación (#1254).
+- Línea base y final: 5 passed en 10.49 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. Un contexto solo `banking.reports.read` no recibe filas `purchase_reconciliation` ni total; con `payables.reports.read` recibe una fila y 75; con el módulo Compras deshabilitado vuelve a 0. El servicio `get_reconciliation_report` es fail-closed por defecto e incluye 75 solo con `include_purchase_pending=True`.
+- Recálculo/contrato: el permiso de banca no implica acceso a Compras; el módulo debe estar activo y el caller contable debe declarar la inclusión. Se verifican filas y total.
+- Capacidad de detección: mezclar pendientes sin permiso o confiar solo en el string de permiso haría visible la fila/75. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app SQLite aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.23 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
