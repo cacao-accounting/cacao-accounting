@@ -6709,3 +6709,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation testing: no ejecutado en este archivo; las assertions finales son exactas y el alcance del issue tiene otros casos de rollback. Sin hallazgos de producto ni cambios al core.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers.
 - Commit de pruebas: `64a52e98` (`test: refuerza errores de edición O2C`, Refs: #2126).
+
+
+### Revisión individual: `tests/test_o2c_invoice_notification_delivery.py`
+
+- Módulo: notificaciones O2C y persistencia de entrega de correo (#1958).
+- Dependencias: aplicación Cloud, factura real y cola EmailQueue en SQLite temporal; la carrera se sincroniza con `Event` y usa un SMTP falso. En motores externos la prueba requiere `CHECK_DATABASE=true` y una base dedicada.
+- Línea base: 2 passed en 10.26 s con `pytest -n auto`. Final: 2 passed en 11.27 s con 4 workers.
+- Clasificación: KEEP ambos contratos. REFACTOR la inyección de fallo: ahora detecta el commit con una entidad `AuditTrail(action="email_sent")` pendiente, sin depender del ordinal de los commits. La moneda de fixture deja de marcarse como predeterminada para evitar estado global incidental. 2→2.
+- Contratos: si el reintento gana la fila de cola, la solicitud inicial devuelve éxito y ocurre una sola entrega SMTP, con estado `sent`, dos intentos y una auditoría; si falla el commit posterior de auditoría, la respuesta es 500, pero la entrega confirmada permanece persistida y no queda una auditoría parcial.
+- Validación independiente: no hay cálculos contables, fiscales ni monetarios; los importes 100 son únicamente datos mínimos para crear la factura.
+- Mutation check: no ejecutado. No se modificó código productivo.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers.
+- Commit de pruebas: `2016d642` (`test: estabiliza auditoría de correo O2C`, Refs: #1958).
