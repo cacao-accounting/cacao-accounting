@@ -904,7 +904,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_naming_series_monthly_prefix.py` | 8 | audited; KEEP 8 casos de alta, edición y generación de folios por período; 8→8 sin cambios; baseline 8 passed y final 8 passed con xdist; cálculos independientes: `INV-2025-01-00001`/`INV-2026-01-00001` y variantes YY; claves mensuales esperadas `2025-01`/`2026-01`; mutación que omite el guard detectada en las 4 variantes inválidas; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; sin commit de pruebas (no hubo cambios), Refs: #1922 |
 | `tests/test_naming_series_pagination_company.py` | 1 | audited; REFACTOR aserciones dispersas por parseo del href para exigir `page=2` y `company=cacao` en el mismo enlace; 1→1; baseline 1 passed y final 1 passed; mutación que quita `extra_params` detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `75f13fa2` (`Refs: #2103`) |
 | `tests/test_naming_series_retroactive_period_1577.py` | 1 | audited; REFACTOR folios por sufijo a identificadores exactos y valida las tres filas append-only en `GeneratedIdentifierLog`; 1→1; baseline 1 passed y final 1 passed con xdist; recálculo: 2025-00001, 2024-00001, 2025-00002 con períodos 2025/2024/2025; mutación que comparte contador anual detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `36f69563` (`Refs: #1577`, `#1293`) |
-| `tests/test_naming_series_sequence_condition.py` | 3 | pending |
+| `tests/test_naming_series_sequence_condition.py` | 3 | audited; REFACTOR 3→3; flujo público verifica folios exactos y secuencias persistidas; mutación de condición detectada |
 | `tests/test_non_finite_http_1544.py` | 3 | pending |
 | `tests/test_non_finite_totals_1544.py` | 2 | pending |
 | `tests/test_note_list_pagination_status_1792.py` | 5 | pending |
@@ -6610,3 +6610,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: transformar temporalmente el enlace en un `<span>` sin destino hizo fallar el test en la aserción semántica; la plantilla se restauró byte por byte y no quedó diff en `cacao_accounting/`.
 - Calidad/paralelismo: Black, Ruff, Flake8, pydocstyle y mypy pasan; Pylint 10/10. Sin cambios de infraestructura o datos compartidos.
 - Commit de prueba: `a551fc0f` (`test: valida enlace de diario pendiente`, Refs: #2414).
+
+
+### Revisión individual: `tests/test_naming_series_sequence_condition.py`
+
+- Módulo: numeración de pagos, selección de secuencia por contexto y fallback (Refs: #2129).
+- Dependencias: `entorno_contable_aislado` (SQLite por prueba), `assign_document_identifier` y `GeneratedIdentifierLog`; sin mocks. La fixture crea una serie con condiciones para `bank_account_id` y un mapeo sin condición.
+- Línea base: 3 passed en 8.40 s con `pytest -n auto`. Final: 3 passed en 13.02 s con `pytest -n auto`.
+- Clasificación: REFACTOR 3→3. Los tres casos dejan de llamar a `_pick_sequence_id` privado y verifican folios asignados y evidencia persistida mediante el flujo público; el rechazo por serie sin mapeos comprueba que no se asigna ni registra folio.
+- Resultados independientes: secuencia A (0 + 1) produce `00001`; B (10 + 1) produce `00011`; fallback (0 + 1, luego +1) produce `00001` y `00002`. Los prefijos incluyen un sufijo aleatorio por prueba; el día 2026-05-15 cae en el período abierto de la fixture. No hay cálculos contables.
+- Hallazgo residual: al probar ambas secuencias empezando en cero bajo la misma serie, el segundo folio repitió el primero y el índice único de compañía/tipo/folio rechazó la operación. El contrato sobre folios duplicados entre secuencias condicionadas no está definido en #2129; la prueba usa valores actuales distintos para verificar la selección sin asumir una regla de negocio. Requiere definición funcional independiente, no se modificó producto.
+- Mutation check: ignorar temporalmente todas las condiciones hizo fallar el caso A/B al seleccionar B; la mutación se restauró byte por byte y `git diff --exit-code -- cacao_accounting/document_identifiers.py` confirmó producto sin cambios.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; final verificado con 4 workers.
+- Commit de pruebas: `e522017f` (`test: refuerza selección contextual de series`, Refs: #2129).
