@@ -854,7 +854,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_journal_line_order_validation.py` | 9 | audited; REPLACE 8 normalizer-direct cases with endpoint-parametrized contract; REFACTOR 1 endpoint case; 9→7; final 7 passed; lote de cuatro archivos relacionados 15 passed; mutación de coerción booleana detectada; linters completos OK; commit `4b5b16b0` |
 | `tests/test_journal_multibook_line_rates_1164.py` | 2 | audited; REFACTOR 2; 2→2; final 2 passed; con contratos de FX relacionados 14 passed; mutación de tasa explícita de línea detectada; linters completos OK; commit `feb7e892` |
 | `tests/test_journal_posting_without_gl_entries.py` | 2 | audited; KEEP 2; 2→2; baseline 2 passed, final con contratos de diario/reversión 17 passed; mutación del guard de cero entradas detectada; linters completos OK; sin cambios al test |
-| `tests/test_journal_reversal_inactive_account.py` | 3 | pending |
+| `tests/test_journal_reversal_inactive_account.py` | 3 | audited |
 | `tests/test_journal_reversal_period_guidance.py` | 1 | audited |
 | `tests/test_kardex_opening_balance.py` | 4 | audited |
 | `tests/test_kpi_snapshot_ledger_scope.py` | 6 | audited |
@@ -892,8 +892,8 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_manual_journal_reversal_gl.py` | 2 | audited; REFACTOR 2 pruebas: verifica importes exactos y equilibrio por ledger NIO/USD y reemplaza balance agregado entre monedas; 2→2; archivo 2 passed (baseline 2 passed), grupo de cinco reversión 11 passed; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; sin mutation testing |
 | `tests/test_manual_journal_selected_books.py` | 3 | audited; REFACTOR edición real de 2 libros a 1 y asserts GL por cuenta/importes; PARAMETRIZE selección None/vacía; REFACTOR rechazo inactivo exige no persistir borrador; 3→4; final 4 passed; mutación al ignorar selección detectada por 2 casos; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10 |
 | `tests/test_matching_config_enum_validation.py` | 31 | audited; REFACTOR assertions numéricas a errores específicos y verifica inmutabilidad también al ejecutar revisión; valida persistencia de enums aceptados en compras/ventas; ADD 2 combinaciones enum positivas de ventas; helper HTTP extraído por complejidad; 31→33; final 33 passed; relacionados hydration+legacy 25 passed; mutación del guard enum detectada por 6 casos; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit pendiente |
-| `tests/test_matching_config_hydration.py` | 23 | pending |
-| `tests/test_matching_config_legacy_invalid.py` | 2 | pending |
+| `tests/test_matching_config_hydration.py` | 23 | audited |
+| `tests/test_matching_config_legacy_invalid.py` | 2 | audited |
 | `tests/test_migration_chain_roundtrip.py` | 1 | pending |
 | `tests/test_module_entrypoint_credentials.py` | 2 | pending |
 | `tests/test_monthly_close_pending_recurring_link_2414.py` | 1 | pending |
@@ -6477,17 +6477,17 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | Indicador | Estado reconciliado |
 |---|---|
 | Archivos de prueba `tests/**/test_*.py` actuales | 947 |
-| Archivos de prueba auditados presentes | 947 |
-| Archivos de prueba pendientes | 0 |
+| Archivos de prueba auditados con registro verificable | 471 |
+| Archivos de prueba pendientes | 476 |
 | Archivos retirados desde la línea base | 17 |
 | Archivos nuevos desde la línea base | 2 |
 | Inventario de prueba inicial | 962 archivos, 5.740 casos |
-| Inventario actual | 947 archivos; corrida global final recopiló 5.651 casos |
+| Inventario actual | 947 archivos; última corrida global local recopiló 5.651 casos antes de añadir un caso de hidratación |
 | Infraestructura de pruebas | `tests/conftest.py`, `pyproject.toml`, `.github/workflows/{ci,python,databases,lint}.yml` revisados; no hay factories/helpers independientes |
 | Referencia inicial / CI | `832344a0`; CI success en remoto `6b5792c6` (solo difiere version metadata) |
-| HEAD actual al completar auditoría por archivo | `development` / `df2eb85c` |
+| Código de pruebas publicado | `development` / `06086990`; los commits recientes de bitácora son locales |
 | Código productivo | Defectos corregidos según `production-code-changes.md`; mutaciones temporales restauradas |
-| CI GitHub del HEAD actual | Pendiente; commits locales no publicados |
+| CI GitHub del HEAD actual | Run `47467728737` en ejecución para `06086990` |
 
 **Fuente de conteo:** inventario `tests/**/test_*.py` conciliado con registros individuales y tablas estructuradas de auditoría; los 17 archivos retirados y dos incorporados desde la línea base están documentados por separado.
 
@@ -6510,17 +6510,18 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_admin_reference_validation_2324.py` | Ya auditado en la sección individual existente; 7 casos, sin cambios requeridos | Solo se volvió a ejecutar su línea base: 7 passed en 9.06 s. No hubo edición ni commit para este archivo | Sigue `audited`; no contabilizar como nueva auditoría |
 | Los cinco archivos admin listados arriba | Ya tenían auditoría previa; sus entradas fueron repetidas al final | El contenido repetido se condensó aquí; los commits recientes sí hicieron mejoras y mantienen sus pruebas validadas | Una sola entrada detallada previa por archivo |
 
-### Siguiente punto de continuación
+### Estado pendiente de cierre
 
 | Prioridad | Archivo / alcance | Estado |
 |---|---|---|
-| Archivos unitarios | 947 actuales | `audited`; no quedan archivos pendientes |
-| Fixtures, configuración y workflows | `tests/conftest.py`, `pyproject.toml` y workflows de CI | Auditados; xdist usa SQLite aislada por worker y el DDL acelerado coincide con `metadata.create_all()` en 1.085 objetos |
-| Suite completa | `.venv/bin/pytest -n auto`: 5.590 passed, 61 skipped, 207 warnings en 24:54 |
-| Segunda ejecución / cobertura | Se canceló la segunda ejecución al actualizarse la política; cobertura final no medida |
-| Worker-count alternativo | Pendiente |
-| Informe final | Pendiente de completar tras verificación de GitHub CI |
-| CI GitHub final | Requiere publicación autorizada de commits | Pendiente |
+| Archivos unitarios | 947 actuales; 471 con registro verificable | 476 pendientes; continuar secuencialmente |
+| Fixtures, configuración y workflows | `tests/conftest.py`, `pyproject.toml` y workflows de CI | `tests/conftest.py` pendiente; configuración y workflows revisados; xdist/aislamiento por worker revisados |
+| Última suite completa local | `.venv/bin/pytest -n auto`: 5.590 passed, 61 skipped, 207 warnings en 24:54 (antes de añadir un caso) |
+| Regla vigente de validación | Tras el cambio de política del usuario, no se ejecutan suites completas localmente sin cambios productivos; cambios recientes son solo pruebas |
+| Segunda ejecución / cobertura | No ejecutada; cobertura final no medida |
+| Worker-count alternativo | No se ejecutará localmente mientras no cambie producto |
+| Informe final | Pendiente: auditar los 477 archivos restantes y completar verificaciones globales |
+| CI GitHub final | Run `47467728737` en curso; requiere confirmación terminal |
 
 ### Revisión individual: `tests/test_purchase_invoice_flow_posting_2438.py`
 
@@ -6546,4 +6547,29 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 - Mutation check: quitar temporalmente las dos comprobaciones de compañía en la ruta hizo fallar `[otra-compania]` al aparecer el enlace de la OC extranjera. La ruta productiva se restauró y `git diff --exit-code` confirmó ausencia de cambios. Los asserts separados también comprueban tanto orden como recepción.
 - Validación final: archivo parametrizado — 2 passed en 10.22 s; validación cruzada con `tests/test_purchase_invoice_flow_posting_2438.py` — 3 passed en 15.41 s.
 - Calidad/paralelismo: Black, Ruff y Flake8 pasan para el archivo; la configuración de pytest conserva xdist. Sin cambios productivos.
-- Commit: pendiente.
+- Commit de prueba: `df2eb85c`.
+
+### Reproducción de fallos CI en el job Desktop
+
+El run `47458648789` del HEAD remoto `b9aa41d1` presentó 5 fallos únicamente en `python / test (3.13, desktop)`. En ese mismo run, los jobs `python / test (3.13, full)`, `python / test (3.14, full)`, `databases / engines`, `databases / cache-isolation` y `lint` pasaron. Los cuatro archivos fallidos se ejecutaron individualmente con el entorno Desktop del workflow y luego en modo Cloud; los resultados confirman una diferencia de alcance entre modos.
+
+| Archivo / caso | Baseline Desktop | Contrato confirmado | Cambio de prueba | Validación final por archivo |
+|---|---|---|---|---|
+| `tests/test_approval_rule_precedence_2399.py::test_rangos_solapados_exigen_el_nivel_mas_alto` | 1 failed (`request_approval` devuelve `None`) | `ApprovalEngine.is_enabled()` retorna `False` en Desktop por diseño; la precedencia de rangos es Cloud-only | `skipif(DESKTOP)` solo sobre este escenario; los otros 6 casos siguen activos | Cloud: 7 passed; Desktop: 6 passed, 1 skipped; commit `b7b98259` |
+| `tests/test_arap_aging_signed_credits_1585.py::test_approved_linked_credit_reduces_aging_once` | 2 failed (supplier/customer; `handle_submission=False`) | Aprobación de nota vinculada no está habilitada en Desktop | `skipif(DESKTOP)` solo sobre los dos parámetros de aprobación | Cloud: 18 passed; Desktop: 16 passed, 2 skipped; commit `74dab3f4` |
+| `tests/test_bank_statement_import_legacy_redirect.py` | 1 failed (asistente responde 403) | `imports.before_request` deniega deliberadamente todas las rutas del asistente en Desktop | El flujo navegador al asistente se limita a Cloud | Cloud: 1 passed; Desktop: 1 skipped; commit `28890521` |
+| `tests/test_inline_translation_tojson_1859.py::test_balance_confirmation_detail_preserves_translated_confirm_text` | 1 failed (detalle responde 403) | `balance_confirmations.before_request` deniega deliberadamente la función en Desktop | Solo el caso que requiere renderizar el detalle se limita a Cloud; las pruebas de macros permanecen activas | Cloud: 3 passed; Desktop: 2 passed, 1 skipped; commit `6e50a44f` |
+| `tests/test_purchase_receipt_edit_currency.py::test_factura_desde_recepcion_hidrata_la_compania` | Caso nuevo | GET con `from_receipt` serializa `initialHeader.company` desde la recepción; el smart-select enlaza `header.company` | Se añadió regresión HTTP para la compañía de origen | Cloud: 5 passed; Desktop: 5 passed; commit `06086990` |
+
+Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente deshabilitado en Desktop; los contratos permanecen activos en Cloud. No se modificó código productivo para resolver estos fallos de CI. La validación local se limitó a los archivos editados.
+
+
+### Revisión individual: `tests/test_journal_reversal_inactive_account.py`
+
+- Módulo: R2R, reversión de un comprobante posteado que conserva la identidad contable de las líneas fuente (#1672).
+- Dependencias: `entorno_contable_aislado` crea una app/base SQLite por caso; usa diario, cuentas, monedas, período, libros y GL persistidos; no usa mocks.
+- Línea base y final: `.venv/bin/pytest -n auto tests/test_journal_reversal_inactive_account.py` — 3 passed antes (12.51 s) y 3 passed después (14.67 s). El archivo no requirió cambios.
+- Clasificación: KEEP 3. La primera prueba conserva GL original y valida reversión exacta por libro/cuenta aun con cuenta y moneda USD inactivas; la segunda rechaza sustituir USD fuente por EUR inactiva y comprueba que el borrador persiste sin cambios y sin GL; la tercera cubre una línea histórica sin `currency_id` usando la moneda de cabecera.
+- Recalculo independiente: la fixture define 36.50 NIO/USD; el débito de 100 USD equivale a 3,650 NIO en el libro primario. La contrapartida de 3,650 NIO mantiene el asiento balanceado. La reversión intercambia débito/haber exactamente en cada par libro-cuenta; el GL original conserva identidad, importes y lápida. En el caso legado, 100 USD × 36.50 = 3,650 NIO por lado.
+- Mutation checks: mutar la excepción de cuenta inactiva durante la creación de la reversa y mutar la excepción de moneda inactiva hicieron fallar la prueba del caso positivo. Una mutación inicial de la validación de edición sobrevivió porque ese caso no edita el borrador; se descartó como punto fuera del recorrido y no se contó como detección. Cada mutación se restauró; `git diff --exit-code -- cacao_accounting/contabilidad/journal_service.py` confirmó que producción quedó idéntica.
+- Calidad/paralelismo: Black, Ruff, Flake8, pydocstyle, mypy y Pylint 10/10 pasan para el archivo; la prueba usa xdist con cuatro workers. Sin cambios a pruebas ni a producto; no corresponde crear commit de prueba vacío.

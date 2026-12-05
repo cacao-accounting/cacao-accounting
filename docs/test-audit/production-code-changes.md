@@ -1,6 +1,6 @@
 # Modificaciones justificadas al código productivo
 
-Al comparar la referencia local inicial `832344a0` con HEAD, las modificaciones funcionales de producción quedan limitadas a los dos defectos reproducidos y documentados abajo. `version/__init__.py` también difiere porque la referencia GitHub verde inicial (`6b5792c6`) ya contenía la actualización de fecha `20261203`; no es una modificación funcional de esta auditoría.
+Al comparar la referencia local inicial `832344a0` con HEAD, las modificaciones funcionales de producción quedan limitadas a los defectos reproducidos y documentados abajo. `version/__init__.py` también difiere porque la referencia GitHub verde inicial (`6b5792c6`) ya contenía la actualización de fecha `20261203`; no es una modificación funcional de esta auditoría.
 
 ## Aislamiento de cuentas de control al contabilizar (#2018)
 
@@ -56,3 +56,21 @@ Al comparar la referencia local inicial `832344a0` con HEAD, las modificaciones 
 - **Evidencia:** regresión esperada ejecutada antes del cambio: CSV falló con `DID NOT RAISE`, XLSX pasó. Tras el cambio, ambos casos pasan y el mensaje de dominio `Encabezados duplicados` se exige.
 - **Validaciones:** archivo regresión 2 passed; con `test_budget_import_empty_and_bom.py` y `test_r2r_budget_import_owner_scope.py`, 10 passed. Black, mypy, Ruff, Flake8, pydocstyle y Complexipy≤20 pasan. Pylint sobre módulo existente reporta advertencias preexistentes fuera de la línea cambiada; `--errors-only --disable=import-error` pasa; test file Pylint 10/10.
 - **Commits:** regresión `6f816788` (`test: valida duplicados CSV y XLSX`); fix productivo `c8723ae7` (`fix: rechaza encabezados CSV duplicados`; Refs: #1479).
+
+## Espera de compañía en carga de documentos origen (#2532)
+
+- Archivo productivo modificado: `cacao_accounting/static/js/transaction-form.js`.
+- Contrato: no consultar documentos origen hasta que el formulario tenga una compañía; una vez establecida, enviar su código en la búsqueda.
+- Evidencia: al abrir el formulario sin compañía, el endpoint recibía `company=` y respondía 400. La prueba JavaScript `waits for a company before loading source documents` comprueba que no se hace esa consulta; al seleccionar `cacao`, exige una solicitud y la respuesta con `OC-2026-0001`.
+- Causa/corrección: el componente llamaba el endpoint con contexto vacío; ahora devuelve sin error y espera selección antes de continuar.
+- Verificación adicional del comentario de la persona usuaria: `tests/test_purchase_receipt_edit_currency.py::test_factura_desde_recepcion_hidrata_la_compania` envía GET con `from_receipt` y confirma que `transaction_config.initialHeader.company` coincide con `recepcion_origen.company` (`cacao`). El HTML conecta ese valor con `header.company`; en ambas ejecuciones locales del archivo (Cloud y Desktop), los cinco casos pasan. Esta continuación no modificó código productivo.
+- Validación del commit original: `npm test`, 225 passing. La prueba JavaScript original selecciona compañía en forma manual; la prueba HTTP agregada valida el contexto desde recepción.
+- Commit productivo: `94921227` (`fix: espera compañía para cargar documentos`, Refs: #2532). Commit de prueba HTTP: `06086990`.
+
+## Referencias de origen legibles en factura de compra (#2533)
+
+- Archivos productivos modificados: `cacao_accounting/compras/routes.py`, `cacao_accounting/compras/templates/compras/factura_compra.html` y `cacao_accounting/templates/macros.html`.
+- Contrato: la ficha de factura muestra números documentales legibles y enlaces a orden/recepción origen; no expone ni enlaza fuentes de otra compañía.
+- Pruebas: `tests/test_purchase_invoice_traceability_display_2533.py` conserva caso positivo de misma compañía y agrega el caso de referencias extranjeras. La mutación que retiró los filtros de compañía hizo fallar el caso extranjero al aparecer el enlace indebido.
+- Validación registrada: 2 passed con `pytest -n auto`; lote relacionado con posting S2P y evidencia append-only: 42 passed. No hay cálculos monetarios en este contrato.
+- Commits: productivo `bb7e57cf` (`fix: mejora trazabilidad de compras`, Refs: #2533); prueba `df2eb85c`.
