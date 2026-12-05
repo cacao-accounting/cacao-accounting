@@ -247,12 +247,21 @@ def test_factura_nio_con_tasa_historica_se_postea_en_libros_usd(request, environ
     _assert_foreign_book_invoice_posted(app, invoice_id, book_ids)
 
 
-def test_factura_multilinea_cuantiza_en_usd_y_registra_residuo_real(entorno_contable_sqlite_persistente):
+@pytest.mark.parametrize(
+    ("environment_fixture", "desktop_mode"),
+    [
+        ("entorno_contable_sqlite_persistente", True),
+        ("entorno_contable_sqlite_persistente", False),
+        ("entorno_contable_postgresql", False),
+    ],
+    ids=["desktop-sqlite", "cloud-sqlite-diagnostic", "cloud-postgresql"],
+)
+def test_factura_multilinea_cuantiza_en_usd_y_registra_residuo_real(request, environment_fixture, desktop_mode):
     """A real HTTP invoice posts a cent residual to the rounding account per book."""
-    env = entorno_contable_sqlite_persistente
+    env = request.getfixturevalue(environment_fixture)
     app = env.app
     suffix = uuid4().hex[:8].upper()
-    seed = _configure_service_purchase(env, suffix, False)
+    seed = _configure_service_purchase(env, suffix, desktop_mode)
     book_ids = tuple(seed["book_ids"])
     _configure_usd_books_and_rate(app, book_ids)
 
@@ -347,12 +356,21 @@ def test_factura_multilinea_cuantiza_en_usd_y_registra_residuo_real(entorno_cont
                 )
 
 
-def test_residuo_monetario_sin_cuenta_de_redondeo_no_deja_evidencia_parcial(entorno_contable_sqlite_persistente):
+@pytest.mark.parametrize(
+    ("environment_fixture", "desktop_mode"),
+    [
+        ("entorno_contable_sqlite_persistente", True),
+        ("entorno_contable_sqlite_persistente", False),
+        ("entorno_contable_postgresql", False),
+    ],
+    ids=["desktop-sqlite", "cloud-sqlite-diagnostic", "cloud-postgresql"],
+)
+def test_residuo_monetario_sin_cuenta_de_redondeo_no_deja_evidencia_parcial(request, environment_fixture, desktop_mode):
     """A missing rounding account blocks atomically when final quantization leaves a residue."""
-    env = entorno_contable_sqlite_persistente
+    env = request.getfixturevalue(environment_fixture)
     app = env.app
     suffix = uuid4().hex[:8].upper()
-    seed = _configure_service_purchase(env, suffix, False)
+    seed = _configure_service_purchase(env, suffix, desktop_mode)
     book_ids = tuple(seed["book_ids"])
     _configure_usd_books_and_rate(app, book_ids)
     amounts = ["968.33"] * 10 + ["977.33", "959.38"]
@@ -387,15 +405,24 @@ def test_residuo_monetario_sin_cuenta_de_redondeo_no_deja_evidencia_parcial(ento
         )
 
 
+@pytest.mark.parametrize(
+    ("environment_fixture", "desktop_mode"),
+    [
+        ("entorno_contable_sqlite_persistente", True),
+        ("entorno_contable_sqlite_persistente", False),
+        ("entorno_contable_postgresql", False),
+    ],
+    ids=["desktop-sqlite", "cloud-sqlite-diagnostic", "cloud-postgresql"],
+)
 @pytest.mark.parametrize(("decimals", "expected"), [(0, "123"), (2, "123.46"), (3, "123.457"), (8, "123.45678910")])
 def test_libro_multimoneda_publica_gl_y_ap_con_precision_de_su_moneda(
-    entorno_contable_sqlite_persistente, decimals: int, expected: str
+    request, environment_fixture, desktop_mode, decimals: int, expected: str
 ):
     """The authenticated S2P route quantizes GL and AP book values per target currency."""
-    env = entorno_contable_sqlite_persistente
+    env = request.getfixturevalue(environment_fixture)
     app = env.app
     suffix = uuid4().hex[:8].upper()
-    seed = _configure_service_purchase(env, suffix, False)
+    seed = _configure_service_purchase(env, suffix, desktop_mode)
     book_ids = tuple(seed["book_ids"])
     currency_code = f"D{decimals}X"
     exchange_rate = Decimal("1.234567891")
