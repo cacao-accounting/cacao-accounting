@@ -1203,7 +1203,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_s2p_dual_role_supplier_invoice.py` | 1 | audited; KEEP 1: guardar y quitar la configuración de cliente de un tercero dual conserva su operación S2P y las cuentas AR/AP; la factura de compra por 2×125 queda en 250 con outstanding 250 y el guardado de proveedor no pisa la cuenta por cobrar; baseline/final 1 passed con xdist en SQLite y 1 passed en PostgreSQL con esquema aislado; seis linters OK (Pylint 9.77); sin cambios; Refs: #1828 |
 | `tests/test_s2p_import_landed_cost_form.py` | 8 | audited; REFACTOR 1: agrega cabecera SPDX. KEEP 8: compañía/fecha se renderizan una vez y se conservan tras POST inválido (incluso sobre query obsoleta), la factura fuente propia se muestra y la ajena responde 403 sin metadatos, sin login redirige, y una factura ausente/blanca no crea documento, líneas ni cargos; baseline/final 8 passed con xdist; seis linters OK (Pylint 9.66 por W0621); commit local pendiente de push; Refs: #1760 |
 | `tests/test_s2p_purchase_order_period_scope.py` | 10 | audited; REFACTOR 1: elimina reimport de `User`. KEEP 10: el selector une compañías de Compras+Inventario, un rango ambiguo sin compañía da 400, la consulta se limita a la compañía autorizada, listados de OC/recepciones respetan período y alcance, el selector de período funciona para Inventario y rechaza sin alcance, y el admin Cloud solo ve concesiones; baseline/final 10 passed con xdist; seis linters OK (Pylint 9.03 por W0621); commit local pendiente de push; Refs: #2142 |
-| `tests/test_s2p_purchase_receipt_return_cross_uom.py` | 1 | pending |
+| `tests/test_s2p_purchase_receipt_return_cross_uom.py` | 1 | audited; KEEP 1: devolver 24 UND de una recepción de 2 CAJA (24 UND, 1800) valora 75 por UND y 1800 total, la asignación conserva 24 y 1800, el GL debit/credit queda en 1800 y stock registra -24/-1800; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.68 por R0914); sin cambios; Refs: #2148 |
 | `tests/test_s2p_purchase_receipt_return_supplier_1755.py` | 4 | pending |
 | `tests/test_s2p_purchase_receipt_source_scope.py` | 24 | pending |
 | `tests/test_sale_item_eligibility.py` | 21 | pending |
@@ -9150,6 +9150,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: limitar a la compañía de Compras ocultaría OC de Inventario; elegir una compañía en silencio filtraría datos. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app aislada con permisos reales; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.03 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2142.
+
+### Revisión individual: `tests/test_s2p_purchase_receipt_return_cross_uom.py`
+
+- Módulo: S2P / devolución de recepción cross-UOM (#2148).
+- Línea base y final: 1 passed en 12.79 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. La recepción original de 2 cajas (24 UND, 1800) se devuelve en 24 UND: la línea queda en 24/24, rate 75 y amount 1800; la asignación conserva 24 y 1800; el GL usa 1800 débito/crédito y el stock registra -24 y -1800.
+- Recálculo/contrato: 1800 / 24 = 75; la devolución debe valorar la cantidad base de la recepción, no la tasa de la caja. La prueba usa posteo y aprobación reales.
+- Capacidad de detección: valorar 24 UND con el rate de caja daría 21600 y descuadraría GL/stock. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.68 pasan. Pylint conserva `R0914`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
