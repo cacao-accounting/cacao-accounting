@@ -1185,7 +1185,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_recurring_template_account_validation_1150.py` | 5 | audited; KEEP 5: crear con cuenta nula/vacía/espacios falla antes de persistir; una plantilla legacy con cuenta vacía no avanza a aprobada ni aplicada y conserva estado y ausencia de aplicación; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1150 |
 | `tests/test_recurring_template_company_filters.py` | 1 | audited; KEEP 1: los seis selectores de cuenta y dimensiones observan `#company` y limpian sus modelos al cambiar de compañía; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1632 |
 | `tests/test_recurring_template_frequency_and_balance.py` | 9 | audited; REFACTOR 1: `del entorno_contable` donde solo siembra datos, Pylint 10/10. KEEP 9: una línea con ambos lados positivos o en cero no se crea, una plantilla legacy inválida no se aprueba ni aplica, las líneas balanceadas generan ±100, frecuencia weekly/daily se rechaza al crear y al aplicar una legacy, y cuatro plantillas mensuales se aplican en fechas distintas del mismo período; baseline/final 9 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #1492, #1493 |
-| `tests/test_recurring_template_list_render.py` | 6 | pending |
+| `tests/test_recurring_template_list_render.py` | 6 | audited; KEEP 6: el HTML no referencia `next_application_date` en ningún archivo, el listado responde 200 con la plantilla y sin el campo fantasma, lista y detalle traducen `monthly` a «Mensual», el historial usa colores por estado (pending/failed/reversed/applied), y `daily` se traduce «Daily» sin heredar «Journal»; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.45 por W0621); sin cambios; Refs: #2156, #2157, #2160 |
 | `tests/test_recurring_template_negative_amounts.py` | 7 | pending |
 | `tests/test_recurring_template_project_scope.py` | 3 | pending |
 | `tests/test_recurring_template_select_clearing.py` | 1 | pending |
@@ -8970,6 +8970,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar líneas con ambos lados duplicaría importes; aceptar frecuencias no mensuales rompería el cierre. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1492.
+
+### Revisión individual: `tests/test_recurring_template_list_render.py`
+
+- Módulo: R2R / listado e historial de plantillas recurrentes, render e i18n (#2156, #2157, #2160).
+- Línea base y final: 6 passed en 11.57 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 6. Ningún HTML del paquete referencia `next_application_date`; el listado responde 200 con la plantilla y sin el campo; lista y detalle muestran «Mensual» en lugar de `monthly`; el historial pinta `pending`/`failed`/`reversed`/`applied` con sus colores y etiquetas; en inglés `daily` se muestra «Daily» y no «Journal», y el formulario solo ofrece `monthly`.
+- Recálculo/contrato: el listado no debe romperse por una columna eliminada; cada estado conserva su presentación; la frecuencia se traduce sin colisión con «Journal». Las pruebas combinan HTML real y rutas HTTP.
+- Capacidad de detección: una referencia residual a la columna produciría 500; un color único ocultaría estados no aplicados. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.45 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
