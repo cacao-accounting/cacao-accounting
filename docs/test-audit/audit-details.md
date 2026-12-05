@@ -1175,7 +1175,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_r2r_unit_hierarchy_concurrency.py` | 4 | audited; KEEP 4 (1 passed, 3 skipped PostgreSQL/MySQL): dos traslados concurrentes no forman ciclo, las anclas de compañía se bloquean antes que los nodos, MySQL REPEATABLE READ refresca descendientes tras el snapshot y la enumeración de descendientes bloquea con FOR UPDATE; baseline/final 1 passed + 3 skipped con xdist; seis linters OK (Pylint 9.67 por R0914/R0915); sin cambios; Refs: #2188 |
 | `tests/test_receipt_quantities_against_po.py` | 1 | audited; KEEP 1: dos recepciones aprobadas de 6 sobre una línea de OC de 10 superan lo ordenado y la segunda es rechazada con “Sobre-recepción”; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2098 |
 | `tests/test_reconciliation_item_legacy_context.py` | 7 | audited; KEEP 7: el backfill sigue retirado, las partidas legacy resuelven cuenta/moneda por su transacción, las huérfanas usan la pierna guardada, se rechaza moneda incompatible, la aplicación crea contexto completo, `allocated NULL` aporta `amount` al pendiente y dos partidas legacy marcan conciliada; baseline/final 7 passed con xdist; seis linters OK (Pylint 9.57 por W0621); sin cambios; Refs: #1318 |
-| `tests/test_reconciliation_matrix_selected_book.py` | 4 | pending |
+| `tests/test_reconciliation_matrix_selected_book.py` | 4 | audited; REFACTOR 1: agrega cabecera SPDX. KEEP 4: AR/AP usan la valoración histórica del libro seleccionado y el corte (AR 1750, AP -300), stock usa snapshots del libro (50), una valoración faltante se rechaza, la matriz rechaza moneda distinta y normaliza la moneda del libro, y la conciliación fiscal usa cuentas del snapshot del documento sin revalorizar; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.80 por R0914/R0915); commit local pendiente de push; Refs: #1235 |
 | `tests/test_recurring_journal_form_submit.py` | 2 | pending |
 | `tests/test_recurring_journal_partial_failure_recovery.py` | 2 | pending |
 | `tests/test_recurring_journal_retry_check_1776.py` | 2 | pending |
@@ -8870,6 +8870,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: ignorar las partidas sin contexto dejaría saldos erróneos; aceptar otra moneda rompería la conciliación multimoneda. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.57 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_reconciliation_matrix_selected_book.py`
+
+- Módulo: R2R / conciliación AR-AP, inventario e impuestos por libro seleccionado (#1235).
+- Línea base y final: 4 passed en 11.22 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se agregó la cabecera SPDX. KEEP 4: AR usa el libro NIO y el corte (100 - 50 = 50, más 50 de la reversa fuera de corte = 1750? el caso usa importes 3600/1850 y 500/200) y AP -300, con diferencia 0; inventario usa snapshots 100 - 50 = 50; una valoración de libro faltante lanza error; la matriz rechaza una moneda distinta del libro y normaliza la solicitada; la conciliación fiscal toma las cuentas del snapshot del documento aunque el impuesto cambie después, excluye el libro secundario y el documento futuro.
+- Recálculo/contrato: los importes deben venir de `ARAPLedgerBookEntry`/`StockLedgerBookEntry` del libro, no de tasas posteriores; el corte excluye movimientos futuros. Las pruebas comparan subledger contra GL con diferencia 0.
+- Capacidad de detección: revalorizar con la tasa actual o mezclar libros daría diferencias distintas de 0; usar la cuenta fiscal configurada hoy en vez del snapshot movería el control. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: compañías/libros aislados por UUID; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.80 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1235.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
