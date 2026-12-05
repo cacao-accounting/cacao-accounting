@@ -1,12 +1,12 @@
 | Elemento | Estado |
 |---|---|
 | Archivos de prueba actuales | 943 (`tests/**/test_*.py`) |
-| Auditados con evidencia por archivo | 535 |
-| Pendientes | 408 |
+| Auditados con evidencia por archivo | 536 |
+| Pendientes | 407 |
 | Fixtures de soporte pendientes | `tests/conftest.py` |
 | Línea base | 962 archivos; 5.740 casos recogidos; 5.677 passed, 63 skipped; 20:35; 4 workers |
 | Última corrida local completa | HEAD `478e3066`: 5.652 casos; 5.591 passed, 61 skipped, 201 warnings; 22:38; 4 workers; exit 0. Incluye fix productivo #2438 (`025791e4`); aparecieron dos `PytestUnraisableExceptionWarning` de callback SQLAlchemy/Python con `KeyboardInterrupt` al cierre |
-| Último archivo auditado | `tests/test_payment_list_empty_state.py`: REFACTOR 1; verifica HTTP 200, mensaje vacío y paginación válida ante búsqueda UUID; 1 pasó antes y después con xdist, seis checks OK; commit `77f05aac`; Refs: #2041 |
+| Último archivo auditado | `tests/test_payment_preload_company_scope.py`: KEEP 3; dos usuarios fuera de alcance reciben 403 sin fuga de número/importe y el usuario autorizado ve la factura; 3 pasaron con xdist; sin cambios al archivo |
 | Cambios al código productivo | Fix #2532 en `0af9c4d3` y fix #2438 en `025791e4`; suite completa local pasó sobre HEAD `478e3066` |
 | Rama / último commit local de pruebas | `development` / `77f05aac` |
 | CI GitHub del fix #2532 | Verde en `0af9c4d3`: [run 47472358363](https://github.com/cacao-accounting/cacao-accounting/actions/runs/47472358363); auditoría local posterior aún sin publicar |

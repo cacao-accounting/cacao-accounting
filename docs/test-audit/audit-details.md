@@ -965,7 +965,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_payment_pending_reference_relation.py` | 4 | pending |
 | `tests/test_payment_posting_lock_concurrency.py` | 1 | pending |
 | `tests/test_payment_posting_revalidates_outstanding.py` | 9 | pending |
-| `tests/test_payment_preload_company_scope.py` | 3 | pending |
+| `tests/test_payment_preload_company_scope.py` | 3 | audited; KEEP 3: acceso extranjero y usuario sin permiso responden 403 sin filtrar número/importe; miembro autorizado recibe el documento; baseline/final 3 passed con xdist; sin cambios ni commit de pruebas |
 | `tests/test_payment_reconciliation_candidates_scope.py` | 3 | pending |
 | `tests/test_payment_reconciliation_http_replay_2365.py` | 2 | pending |
 | `tests/test_payment_reconciliation_import_accumulated.py` | 9 | pending |
@@ -7096,6 +7096,20 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada. Las assertions detectan no persistir la referencia, publicar prematuramente el saldo de 60, aceptar la tasa inválida o dejar una aplicación parcial.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
 - Commit de pruebas: `0c999b6d` (`test: strengthen draft payment balance contracts`), Refs: #1102.
+
+
+### Revisión individual: `tests/test_payment_preload_company_scope.py`
+
+- Módulo: CTM/RBAC, precarga de factura de compra al iniciar pago y aislamiento por compañía (#1511).
+- Dependencias: fixture propia con app Flask/SQLite en memoria, factura de Beta con número y total identificables, roles y accesos separados para usuarios Alpha/Beta y usuario Alpha sin permiso de Caja; endpoint GET real.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_preload_company_scope.py` — 3 passed en 10.30 s con cuatro workers. No se hicieron cambios; esta ejecución es también la validación final.
+- Clasificación: KEEP 3. Los dos rechazos distinguen usuario autorizado en otra compañía de usuario sin permiso de Caja; el caso positivo prueba que el acceso no está bloqueado globalmente.
+- Contrato: antes de renderizar una factura extranjera debe verificarse permiso de consulta en Caja para su compañía; ambos rechazos devuelven 403 y no exponen el número ni el importe; Beta autorizado recibe la factura.
+- Cálculos: no aplica lógica contable; 1,234.56 NIO es dato marcador usado para detectar exposición de información.
+- Aislamiento: cada prueba obtiene app, base de datos, usuario, compañía y rol con sufijo UUID; el teardown remueve sesión y engine. xdist con cuatro workers pasa.
+- Mutación: no ejecutada; omitir el chequeo de compañía hace que el escenario Alpha ya no cumpla el 403 y que la información marcada sea accesible.
+- Linters: sin cambios al archivo; no se ejecutaron linters en esta revisión.
+- Commit: no requerido; se conservaron las pruebas existentes.
 
 ### Revisión individual: `tests/test_payment_exchange_rate_date_bind.py`
 
