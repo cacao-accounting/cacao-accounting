@@ -6504,3 +6504,13 @@
 - Mutation testing: se dejó temporalmente `auth_version` sin incremento al cambiar clave. El caso falló porque la sesión previamente válida aún recibió HTTP 200 en `/app` en vez de redirect a login. Helper restaurado byte por byte, `git diff --quiet -- cacao_accounting` confirmó árbol productivo limpio y el test pasó restaurado.
 - No hay cálculos contables. El usuario objetivo tiene ID UUID y cleanup; sin estado compartido, xdist activo. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan.
 - Commit de pruebas: `fd4ce93d` (`test: verifica revocación efectiva de sesiones`).
+
+### Revisión individual: `tests/test_admin_price_forms_csrf.py`
+
+- Módulo: seguridad CSRF y precios/listas administrativas (#1743, #1687/#2284 en fixture). Contratos: cada formulario real debe enviar su propio token; token ausente rechaza sin efectos; edición rápida conserva campos no editables y detecta versiones obsoletas; el formulario completo permite criterios explícitos; precios/tarifas inválidos no se persisten.
+- Línea base: 22 passed en 11.26 s con xdist. Final: 22 passed en 12.01 s; junto con `test_admin_csrf_forms.py`: 25 passed en 12.45 s.
+- Clasificación: REFACTOR extracción de CSRF mediante regex para parsear semánticamente action, campos y token por formulario con `HTMLParser`/`TypedDict`; se selecciona un único formulario. REFACTOR tres rechazos sin token para verificar ausencia de lista/tarifa nueva y que una tarifa existente siga intacta. KEEP todos los 22 escenarios (seis valores inválidos de tarifa por operación, casos de token, escenarios stale/criterios, validez de formulario completo, versión ausente/inválida). No se agregaron escenarios ni removieron contratos.
+- Cálculos/valores: valores esperados exactos Decimal para tarifa 10→12.50/18.75/20/30 y cantidad mínima 0/2/5/7; fechas de vigencia comparadas como fechas fijadas explícitamente. No se usa cálculo duplicado para producir el esperado.
+- Aislamiento: código de prueba usa UUID; fixture habilita CSRF y módulo admin, crea filas propias y los revierte en `finally`, restaurando configuración previa incluso si el cliente falla. Fixture snapshot verifica que la restauración tuvo efecto.
+- Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No se alteró producto/workflow/dependencias. Mutation testing no ejecutado en este archivo; el rechazo por token ausente y los cambios de DB observables verifican los caminos principales.
+- Commit de pruebas: `29aa013d` (`test: verifica efectos de formularios CSRF`).
