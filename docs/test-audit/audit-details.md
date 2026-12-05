@@ -905,7 +905,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_naming_series_pagination_company.py` | 1 | audited; REFACTOR aserciones dispersas por parseo del href para exigir `page=2` y `company=cacao` en el mismo enlace; 1→1; baseline 1 passed y final 1 passed; mutación que quita `extra_params` detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `75f13fa2` (`Refs: #2103`) |
 | `tests/test_naming_series_retroactive_period_1577.py` | 1 | audited; REFACTOR folios por sufijo a identificadores exactos y valida las tres filas append-only en `GeneratedIdentifierLog`; 1→1; baseline 1 passed y final 1 passed con xdist; recálculo: 2025-00001, 2024-00001, 2025-00002 con períodos 2025/2024/2025; mutación que comparte contador anual detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `36f69563` (`Refs: #1577`, `#1293`) |
 | `tests/test_naming_series_sequence_condition.py` | 3 | audited; REFACTOR 3→3; flujo público verifica folios exactos y secuencias persistidas; mutación de condición detectada |
-| `tests/test_non_finite_http_1544.py` | 3 | pending |
+| `tests/test_non_finite_http_1544.py` | 3 | audited; REFACTOR 3→3; HTTP exige rechazo visible y ausencia de persistencia; mutación del coercer detectada |
 | `tests/test_non_finite_totals_1544.py` | 2 | pending |
 | `tests/test_note_list_pagination_status_1792.py` | 5 | pending |
 | `tests/test_num2words_apocope.py` | 26 | pending |
@@ -6623,3 +6623,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: ignorar temporalmente todas las condiciones hizo fallar el caso A/B al seleccionar B; la mutación se restauró byte por byte y `git diff --exit-code -- cacao_accounting/document_identifiers.py` confirmó producto sin cambios.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; final verificado con 4 workers.
 - Commit de pruebas: `e522017f` (`test: refuerza selección contextual de series`, Refs: #2129).
+
+
+### Revisión individual: `tests/test_non_finite_http_1544.py`
+
+- Módulo: límites HTTP de ventas y compras ante cantidades/tarifas no finitas (Refs: #1544). Issue #1544 consta como `fixed`; sus comentarios describen las regresiones de alta y validación visible.
+- Dependencias: `entorno_contable` y cliente autenticado por worker; POST real a `/sales/sales-request/new` y `/buying/purchase-order/new`; persistencia consultada en sesión de aplicación. Sin mocks.
+- Línea base: 3 passed en 10.97 s con `pytest -n auto`. Final: 3 passed en 10.12 s con `pytest -n auto`.
+- Clasificación: REFACTOR 3→3. Antes, `status_code in (200, 302)` y `status_code != 500` permitían falsos positivos como 403; ahora cada caso exige HTTP 200, mensaje que identifica la finitud y ausencia del documento marcado. Los marcadores incluyen UUID para aislar ejecuciones.
+- Contratos: ventas rechaza tarifa `Infinity`; compras rechaza tarifa `Infinity` y cantidad `NaN`; el cliente recibe validación y no queda solicitud/orden persistida. Sin cálculos financieros esperados; la entrada no finita debe rechazarse en la frontera.
+- Mutation check: deshabilitar temporalmente `coerce_decimal`'s `is_finite()` hizo fallar el POST de compra con `decimal.InvalidOperation` durante cuantización, antes de una respuesta HTTP controlada. `numbers.py` se restauró byte por byte; `git diff --exit-code -- cacao_accounting` quedó limpio.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; validación final con 4 workers. No se modificó código productivo.
+- Commit de pruebas: `3f55c0e7` (`test: valida rechazo HTTP de valores no finitos`, Refs: #1544).
