@@ -1061,7 +1061,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_decimal_canonicalization.py` | 20 | audited; REFACTOR 1: separa variables de limpieza para que mypy valide el archivo; KEEP 20 (misma cantidad con distinta escala, cero único, hashes legacy, recarga real y detección de cambio mínimo); baseline/final 20 passed con xdist; seis linters OK (Pylint 9.76 por R0914/R0915 preexistentes); commit `e784c956`; Refs: #2019 |
 | `tests/test_print_document_type_validation.py` | 11 | audited; KEEP 11: tipo no registrado responde 404 sin filtrar detalles y audita el intento; campos largos se truncan sin 500; plantilla legacy inválida da 404; solo se audita en compañías autorizadas y el alta manipulada no persiste; baseline/final 11 passed con xdist; seis linters OK (Pylint 9.74 por W0621/R0914 preexistentes); sin cambios; Refs: #1925, #2019 |
 | `tests/test_print_i18n_contract.py` | 6 | audited; KEEP 6: las etiquetas base usan msgid español, el catálogo inglés las traduce, las plantillas renderizan en ambos idiomas y ocultan estados desconocidos, la lista admin localiza fallbacks y el seed reemplaza plantillas de versión anterior; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1932 |
-| `tests/test_print_link_company.py` | 2 | pending |
+| `tests/test_print_link_company.py` | 2 | audited; KEEP 2: con compañía activa distinta, el detalle enlaza y el preview usa la compañía del documento; el PDF se genera con esa compañía o se omite si WeasyPrint no está disponible; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.38 por W0621 preexistente); sin cambios; Refs: #2055 |
 | `tests/test_print_payment_document_types.py` | 3 | audited; KEEP 3: transferencia interna, cobro y pago se resuelven a bank_transfer, cash_receipt y payment_entry, y los tres existen en el registro de impresión; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2131 |
 | `tests/test_print_pdf_page_settings.py` | 19 | pending |
 | `tests/test_print_pdf_resource_security.py` | 4 | pending |
@@ -7739,6 +7739,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: no hay cifras; el contrato es que ninguna etiqueta visible quede sin gettext, que los códigos técnicos no se filtren y que una actualización de seed reemplace cuerpos antiguos. La prueba del seed usa la constante `SEED_TEMPLATE_VERSION - 1` y refresca las filas para verificar la sustitución.
 - Capacidad de detección: una etiqueta sin `_()`, una traducción faltante, un estado crudo renderizado o un seed que no actualice dejarían fallos en los casos correspondientes. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa el fixture `app` y limpia las plantillas del seed; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_link_company.py`
+
+- Módulo: impresión, uso de la compañía del documento frente a la compañía activa (#2055).
+- Línea base y final: 2 passed en 24.91 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Un pedido de venta de `alpha` se abre desde un administrador con compañía activa distinta; el detalle incluye `company=alpha` y el preview muestra su número. El PDF se valida si WeasyPrint está disponible y se omite con razón explícita cuando faltan librerías nativas.
+- Recálculo/contrato: el enlace y el render deben usar la compañía del documento, no la activa. La prueba crea el acceso temporal a `alpha` y lo revierte al final.
+- Capacidad de detección: si la ruta usara la compañía activa, el detalle no incluiría `company=alpha` o el preview/PDF daría 403/404. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa fixtures compartidos con limpieza del acceso; el skip por PDF es condicional al entorno; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.38 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
