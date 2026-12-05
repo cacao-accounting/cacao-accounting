@@ -1113,7 +1113,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_note_duplicate_capacity_1821.py` | 2 | audited; KEEP 2: una nota en borrador no consume capacidad ni bloquea la factura; al aprobarla deja 60 y bloquea la anulación; duplicar crea una nota borrador con relación activa sin autodescontarse y permite validar 40 sobre 60; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.84 por R0913 preexistente); sin cambios; Refs: #1821 |
 | `tests/test_purchase_note_source_selector_1795.py` | 5 | audited; KEEP 5: el formulario sin origen ofrece el selector de facturas aprobadas, con `from_invoice` mantiene origen/grilla, solo se ofrecen aprobadas, el POST sin origen no crea la nota y una compañía inyectada no expone facturas ajenas; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1795 |
 | `tests/test_purchase_order_approval_supplier.py` | 15 | audited; KEEP 15: aprobar revalida proveedor/vínculo sin mutar solicitud ni acciones, rechazar sigue disponible; alta/edición HTTP rechazan proveedor inactivo, no-proveedor o sin vínculo sin persistir/cambiar la orden, con controles positivos; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.58 por W0621 preexistente); sin cambios; Refs: #1823, #2328 |
-| `tests/test_purchase_order_award_validation.py` | 40 | pending |
+| `tests/test_purchase_order_award_validation.py` | 40 | audited; REFACTOR 1: elimina reimport de `get_flashed_messages`; KEEP 40 (39 passed, 1 skipped MySQL): valida adjudicación por origen/proveedor/línea, cantidades, UOM/tarifa, uno o dos proveedores, órdenes parciales y concurrencia, edición y excepción de comparativo; baseline/final 39 passed + 1 skipped con xdist; seis linters OK (Pylint 9.24 por W0621/W0212 preexistentes); commit pendiente; Refs: #2135, #1544, #2328 |
 | `tests/test_purchase_order_import_tax_1059.py` | 6 | pending |
 | `tests/test_purchase_order_line_description.py` | 1 | pending |
 | `tests/test_purchase_order_service_status.py` | 3 | pending |
@@ -8250,6 +8250,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: omitir la revalidación aprobaría una orden inválida; no permitir rechazar dejaría solicitudes bloqueadas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa `app` y cliente autenticado con limpieza de terceros/órdenes; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.58 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_order_award_validation.py`
+
+- Módulo: S2P / órdenes de compra, validación de adjudicación, líneas, UOM/tarifa, concurrencia y excepción de comparativo (#2135, #1544, #2328).
+- Línea base y final: 39 passed, 1 skipped en 17.59 s con xdist. El skip es el caso MySQL REPEATABLE READ, cubierto por la matriz de CI.
+- Clasificación: REFACTOR 1. Se eliminó el import local redundante de `get_flashed_messages` (`W0404`), manteniendo el import de módulo. KEEP 40: la adjudicación debe coincidir en origen, proveedor y línea; se rechazan cantidades no positivas/no finitas, cambios de UOM/tarifa y excesos acumulados; órdenes parciales y concurrentes no superan el saldo; la edición conserva evidencia y permite modificar dentro de lo adjudicado; una orden generada sigue editable cuando el award pasa a `used`; la excepción de comparativo exige justificación no vacía y registra aprobador.
+- Recálculo/contrato: 5 BOX × 2 = 50 UND; los parciales 0.3+0.3 no crean dos órdenes cuando el saldo es 0.5. Las pruebas cubren servicio, POST y concurrencia.
+- Capacidad de detección: omitir la validación de proveedor/línea/UOM/tarifa o no serializar parciales crearía órdenes inválidas o duplicadas. No se ejecutó mutación nueva porque el cambio fue de imports.
+- Calidad/paralelismo: SQLite en archivo o motor externo bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.24 pasan. Pylint conserva `W0621`/`W0212`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #2135.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 

@@ -8,7 +8,6 @@
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
 | `tests/test_o2c_http_lifecycle_2438.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
-| `tests/test_purchase_order_award_validation.py` | pending |
 | `tests/test_purchase_order_import_tax_1059.py` | pending |
 | `tests/test_purchase_order_line_description.py` | pending |
 | `tests/test_purchase_order_service_status.py` | pending |
