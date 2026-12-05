@@ -9,6 +9,8 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.posting_service import cancel_document, submit_document
 from cacao_accounting.database import (
@@ -77,9 +79,14 @@ def _create_purchase_document(
     return document
 
 
-def test_cancelled_commercial_credit_note_releases_source_line_capacity(entorno_contable_aislado):
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_cancelled_commercial_credit_note_releases_source_line_capacity(request, environment_fixture):
     """A cancelled note keeps its evidence but no longer consumes invoice capacity."""
-    app = entorno_contable_aislado.app
+    app = request.getfixturevalue(environment_fixture).app
     with app.app_context():
         actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
         supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
