@@ -1181,7 +1181,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_recurring_journal_retry_check_1776.py` | 2 | audited; KEEP 2: tras un lote con una plantilla válida y otra sin líneas, la válida queda aplicada con 2 líneas GL y `passed`, la fallida queda disponible para reintento (no se reenvía la buena), el reintento corregido aplica y el check pasa; el primer lote válido repetido dos veces deja una sola aplicación, asiento `submitted` y check `passed`; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.90 por R0914); sin cambios; Refs: #1776 |
 | `tests/test_recurring_modal_xif_template.py` | 1 | audited; KEEP 1: la plantilla conserva el modal condicional y todos los `x-if` están sobre `<template>`, sin `div.modal-content[x-if]`; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2162 |
 | `tests/test_recurring_partial_retry.py` | 1 | audited; REFACTOR 1: copyright y docstring. KEEP 1: un lote con plantilla válida e inválida aplica una sola (2 líneas GL, 50 = 50) y reporta error; el reintento devuelve la misma aplicación sin duplicar comprobante ni GL; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.78 por R0914); commit local pendiente de push; Refs: #1776 |
-| `tests/test_recurring_period_identity_idempotency.py` | 4 | pending |
+| `tests/test_recurring_period_identity_idempotency.py` | 4 | audited; REFACTOR 1: corrige acentos en docstrings. KEEP 4: renombrar el período no duplica la aplicación y conserva el nombre original, el reintento idéntico devuelve la misma aplicación, un período inexistente falla sin aplicar y una plantilla revertida en el período lanza error de negocio; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #1815 |
 | `tests/test_recurring_template_account_validation_1150.py` | 5 | pending |
 | `tests/test_recurring_template_company_filters.py` | 1 | pending |
 | `tests/test_recurring_template_frequency_and_balance.py` | 9 | pending |
@@ -8930,6 +8930,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: duplicar en el reintento inflaría el asiento y el GL; ignorar el error ocultaría la plantilla inválida. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app aislada con período propio; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.78 pasan. Pylint conserva `R0914`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1776.
+
+### Revisión individual: `tests/test_recurring_period_identity_idempotency.py`
+
+- Módulo: R2R / planillas recurrentes, identidad de período e idempotencia (#1815, #1776).
+- Línea base y final: 4 passed en 14.90 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se corrigieron acentos en dos docstrings; no cambiaron aserciones. KEEP 4: renombrar el período no duplica la aplicación, que conserva el `accounting_period` original; el reintento idéntico devuelve la misma aplicación; un período inexistente falla cerrado sin aplicar; una plantilla revertida en el mismo período lanza “revertida” y no se reaplica.
+- Recálculo/contrato: la clave idempotente se basa en el período persistido, no en su nombre; revertir no libera la clave. Las pruebas usan servicios, GL y modelos reales.
+- Capacidad de detección: usar el nombre como clave duplicaría la aplicación al renombrar; reaplicar una revertida duplicaría el gasto. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app aislada con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1815.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 

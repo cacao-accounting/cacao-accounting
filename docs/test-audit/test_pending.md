@@ -12,7 +12,6 @@
 | `tests/test_purchase_invoice_two_way_auto_2438.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_r2r_journal_http_reports_2438.py` | pending |
-| `tests/test_recurring_period_identity_idempotency.py` | pending |
 | `tests/test_recurring_template_account_validation_1150.py` | pending |
 | `tests/test_recurring_template_company_filters.py` | pending |
 | `tests/test_recurring_template_frequency_and_balance.py` | pending |
