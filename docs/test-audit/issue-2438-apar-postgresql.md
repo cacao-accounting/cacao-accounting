@@ -79,3 +79,19 @@ ruta HTTP. No representa una UI de importación en Desktop; ese modo no requiere
 importaciones masivas según la decisión registrada en `SESSIONS.md`.
 
 Commit: `c33712c6` (`test: recorre conciliación CTM en PostgreSQL`).
+
+## Corte de Aging/subledger tras reversión AR
+
+`test_reversion_interperiodo_conserva_corte_aging_y_subledger` crea y postea
+una factura de venta real, la aplica parcialmente mediante un diario contable
+autorizado y revierte ese diario en el período siguiente. En cada corte
+compara Aging, subledger y `ARAPLedgerEntry.document_balance()`, además del
+saldo cacheado de la factura/open item. Comprueba también que el GL original
+permanece idéntico y que la reversa cuadra por libro.
+
+En SQLite y PostgreSQL pasaron ambas variantes (**2 passed** en cada corrida).
+El corte antes de la aplicación refleja 100; después de aplicar 40, 60; el
+corte previo a la reversión conserva 60; y el corte de la reversión restaura
+100. No se encontró discrepancia ni se duplicó evidencia GL.
+
+Commit: `9219381d` (`test: valida aging tras reversión AR`).
