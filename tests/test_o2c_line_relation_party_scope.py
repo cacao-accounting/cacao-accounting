@@ -7,6 +7,9 @@ La validación vive en `create_document_relation`, por lo que cubre tanto la
 creación manual por línea de Ventas como el endpoint genérico de destino.
 """
 
+# Fixture parameters intentionally use their pytest fixture names.
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 from datetime import date
@@ -57,7 +60,7 @@ def sales_relation_party_scenario():
         database.create_all()
         database.session.add_all(
             [
-                Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True),
+                Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=False),
                 Modules(module="sales", default=True, enabled=True),
                 Entity(
                     code="alpha",
@@ -191,11 +194,17 @@ def test_relation_between_same_customer_is_persisted(sales_relation_party_scenar
         relation = _create_relation(ids, "order_a", "order_a_item")
         database.session.commit()
         assert relation.source_id == ids["quotation"]
+        assert relation.source_item_id == ids["quotation_item"]
         assert relation.target_id == ids["order_a"]
+        assert relation.target_item_id == ids["order_a_item"]
+        assert relation.qty == Decimal("1")
+        assert relation.uom == "EA"
+        assert relation.rate == Decimal("10")
+        assert relation.amount == Decimal("10")
 
 
-def test_direct_relation_writes_validate_the_same_party(sales_relation_party_scenario):
-    """Las rutas directas reutilizan la guarda de tercero de las relaciones O2C."""
+def test_same_party_guard_accepts_matches_and_rejects_cross_party(sales_relation_party_scenario):
+    """La guarda común acepta el mismo cliente y rechaza clientes distintos."""
     app, ids = sales_relation_party_scenario
 
     with app.app_context():
