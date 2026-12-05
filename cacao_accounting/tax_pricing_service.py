@@ -16,7 +16,7 @@ from cacao_accounting.database import ItemPrice, database
 
 
 from cacao_accounting.i18n import _
-from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal
 
 
 class TaxPricingError(ValueError):
@@ -161,7 +161,7 @@ def resolve_item_price_record(
 def _is_valid_item_price(price: ItemPrice) -> bool:
     """Valida que el precio almacenado sea utilizable por el resolutor."""
     try:
-        coerce_decimal(price.price, "precio", non_negative=True, max_fractional_digits=4)
+        coerce_decimal(price.price, "precio", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
     except ValueError:
         return False
     return True

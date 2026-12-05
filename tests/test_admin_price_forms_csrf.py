@@ -292,6 +292,37 @@ def test_item_price_creation_form_sends_its_own_csrf_token(csrf_price_forms):
         database.session.commit()
 
 
+def test_item_price_form_accepts_eight_decimal_unit_price(csrf_price_forms):
+    """The price editor accepts the precision supported by ItemPrice storage."""
+    app, client, (item_code, price_list_id, _item_price_id) = csrf_price_forms
+    page = client.get("/settings/item-prices")
+    token = _form_token(page.get_data(as_text=True), marker_name="item_code")
+
+    response = client.post(
+        "/settings/item-prices",
+        data={
+            "price_list_id": price_list_id,
+            "item_code": item_code,
+            "price": "12.12345678",
+            "min_qty": "2",
+            "csrf_token": token,
+        },
+    )
+
+    assert response.status_code == 302
+    with app.app_context():
+        created = database.session.execute(
+            database.select(ItemPrice).filter_by(
+                item_code=item_code,
+                price_list_id=price_list_id,
+                min_qty=Decimal("2"),
+            )
+        ).scalar_one()
+        assert created.price == Decimal("12.12345678")
+        database.session.delete(created)
+        database.session.commit()
+
+
 def test_item_price_update_form_sends_its_own_csrf_token(csrf_price_forms):
     """La edición de tarifas usa el token del formulario de esa fila."""
     app, client, ids = csrf_price_forms

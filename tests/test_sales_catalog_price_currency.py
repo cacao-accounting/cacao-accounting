@@ -29,7 +29,7 @@ SIN_TASA = date(2026, 4, 30)
 URL_API = "/api/sales/catalog-price"
 
 
-def _sembrar_lista(entorno, *, currency: str | None) -> tuple[str, str]:
+def _sembrar_lista(entorno, *, currency: str | None, price: Decimal = Decimal("100")) -> tuple[str, str]:
     """Crea la lista de venta por defecto con un precio de 100 en la moneda indicada."""
     sufijo = uuid4().hex[:8]
     with entorno.app.app_context():
@@ -51,7 +51,7 @@ def _sembrar_lista(entorno, *, currency: str | None) -> tuple[str, str]:
                 item_code=item.code,
                 price_list_id=lista.id,
                 uom="UND",
-                price=Decimal("100"),
+                price=price,
             )
         )
         vinculo = database.session.execute(
@@ -97,12 +97,12 @@ def test_resolver_convierte_con_tasa_historica_y_respeta_misma_moneda(entorno_co
         directo = resolve_sales_catalog_price("cacao", customer_id, item_code, Decimal("1"), "UND", FECHA, "USD")
 
     assert convertido is not None
-    assert convertido.price == Decimal("3650.0000")
+    assert convertido.price == Decimal("3650.00000000")
     assert convertido.price_list_currency == "USD"
     assert convertido.transaction_currency == "NIO"
     assert convertido.exchange_rate == Decimal("36.50")
     assert directo is not None
-    assert directo.price == Decimal("100.0000")
+    assert directo.price == Decimal("100.00000000")
     assert directo.exchange_rate == Decimal("1")
 
 
@@ -115,7 +115,7 @@ def test_api_expone_precio_convertido_y_referencia_monetaria(entorno_contable_ai
     datos = respuesta.get_json()
 
     assert respuesta.status_code == 200
-    assert datos["price"] == "3650.0000"
+    assert Decimal(datos["price"]) == Decimal("3650")
     assert datos["price_list_currency"] == "USD"
     assert datos["transaction_currency"] == "NIO"
     assert Decimal(datos["exchange_rate"]) == Decimal("36.50")
@@ -153,6 +153,28 @@ def test_api_bloquea_lista_sin_moneda(entorno_contable_aislado):
 
     assert respuesta.status_code == 400
     assert "no tiene moneda configurada" in respuesta.get_json()["error"]
+
+
+def test_precio_unitario_mismo_currency_conserva_ocho_decimales(entorno_contable_aislado):
+    """A price list unit price retains stored precision until invoice line totals are computed."""
+    customer_id, item_code = _sembrar_lista(entorno_contable_aislado, currency="NIO", price=Decimal("1.12345678"))
+
+    with entorno_contable_aislado.app.app_context():
+        result = resolve_sales_catalog_price("cacao", customer_id, item_code, Decimal("1"), "UND", FECHA, "NIO")
+
+    assert result is not None
+    assert result.price == Decimal("1.12345678")
+
+
+def test_conversion_de_precio_unitario_conserva_precision_de_linea(entorno_contable_aislado):
+    """An FX-converted unit price is not rounded to four decimals before line extension."""
+    customer_id, item_code = _sembrar_lista(entorno_contable_aislado, currency="USD", price=Decimal("0.00000002"))
+
+    with entorno_contable_aislado.app.app_context():
+        result = resolve_sales_catalog_price("cacao", customer_id, item_code, Decimal("1"), "UND", FECHA, "NIO")
+
+    assert result is not None
+    assert result.price == Decimal("0.00000073")
 
 
 def test_guardado_rechaza_precio_origin_y_acepta_conversion(entorno_contable_aislado, monkeypatch):

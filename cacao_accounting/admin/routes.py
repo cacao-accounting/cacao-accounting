@@ -60,6 +60,7 @@ from cacao_accounting.database import (
 from cacao_accounting.dimension_identity import normalize_dimension_value
 from cacao_accounting.dimension_service import dimension_value_exists
 from cacao_accounting.email_identity import normalize_user_email
+from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS
 
 
 from cacao_accounting.contabilidad.default_accounts import (
@@ -1241,7 +1242,7 @@ def precios_item():
             abort(404)
         _require_price_list_company_access(price_list)
         try:
-            price_value = _decimal_form("price", non_negative=True, max_fractional_digits=4)
+            price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
             min_qty = _decimal_form("min_qty", "0")
             valid_from = _date_form("valid_from")
             valid_upto = _date_form("valid_upto")
@@ -1335,7 +1336,7 @@ def actualizar_precio_item(item_price_id: str):
         flash(reference_error, "danger")
         return redirect(url_for("admin.precios_item"))
     try:
-        price_value = _decimal_form("price", non_negative=True, max_fractional_digits=4)
+        price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
     except ValueError as exc:
         flash(_(str(exc)), "danger")
         return redirect(url_for("admin.precios_item"))

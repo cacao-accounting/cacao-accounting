@@ -37,6 +37,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.i18n import _
+from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, quantize_money
 from cacao_accounting.inventario.service import convert_item_qty
 from cacao_accounting.numbers import coerce_decimal
 from cacao_accounting.tax_pricing_service import resolve_item_price_record
@@ -467,16 +468,16 @@ def _require_selling_price_list(company: str, price_list_id: str | None) -> Pric
 
 
 def _convert_source_price(source_price: Decimal, source_currency: str, target_currency: str, pricing_date: date) -> Decimal:
-    """Convierte un precio con la tasa vigente del libro contable."""
+    """Convert a unit price while retaining precision until document totals are calculated."""
     if source_currency == target_currency:
-        return source_price.quantize(Decimal("0.0001"))
+        return quantize_money(source_price, MAX_CURRENCY_DECIMALS)
     from cacao_accounting.contabilidad.posting_service import PostingError, _lookup_exchange_rate
 
     try:
         rate = _lookup_exchange_rate(source_currency, target_currency, pricing_date)
     except PostingError as error:
         raise CatalogError(str(error), code="price_currency_unavailable") from error
-    return (source_price * rate).quantize(Decimal("0.0001"))
+    return quantize_money(source_price * rate, MAX_CURRENCY_DECIMALS)
 
 
 def get_catalog_price(
@@ -513,7 +514,7 @@ def get_catalog_price(
             _("El precio de %(item_code)s no es compatible con la unidad solicitada.") % {"item_code": item.code},
             code="price_incompatible",
         )
-    source_price = coerce_decimal(record.price, _("precio"), non_negative=True, max_fractional_digits=4)
+    source_price = coerce_decimal(record.price, _("precio"), non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
     list_currency = str(price_list.currency).strip()
     target_currency = str(currency or list_currency).strip()
     if not target_currency:
