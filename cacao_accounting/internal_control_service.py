@@ -433,6 +433,16 @@ def _snapshot(target: Any, *, previous: bool = False) -> dict[str, Any]:
     return result
 
 
+def _audit_values_equal(left: Any, right: Any) -> bool:
+    """Compare snapshot values without evaluating SQL expressions as booleans."""
+    comparison = left == right
+    if isinstance(comparison, bool):
+        return comparison
+    return json.dumps(left, default=_json_default, sort_keys=True, ensure_ascii=False) == json.dumps(
+        right, default=_json_default, sort_keys=True, ensure_ascii=False
+    )
+
+
 def _audited_document(target: Any) -> bool:
     """Include operational documents and the legacy manual journal header."""
     return isinstance(target, DocBase) or target.__table__.name == "comprobante_contable"
@@ -494,9 +504,9 @@ def _write_event(mapper: Any, connection: Any, target: Any, action: str) -> None
         company = _config_company(target.key, before)
     before_values = before or {}
     changes = {
-        key: {"before": before_values.get(key), "after": after.get(key)}
-        for key in before_values
-        if after is not None and before_values[key] != after.get(key)
+        key: {"before": before_value, "after": after.get(key)}
+        for key, before_value in before_values.items()
+        if after is not None and not _audit_values_equal(before_value, after.get(key))
     }
     values: dict[str, Any] = {
         "id": obtiene_texto_unico(),
