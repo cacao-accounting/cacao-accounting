@@ -906,7 +906,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_naming_series_retroactive_period_1577.py` | 1 | audited; REFACTOR folios por sufijo a identificadores exactos y valida las tres filas append-only en `GeneratedIdentifierLog`; 1→1; baseline 1 passed y final 1 passed con xdist; recálculo: 2025-00001, 2024-00001, 2025-00002 con períodos 2025/2024/2025; mutación que comparte contador anual detectada; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit `36f69563` (`Refs: #1577`, `#1293`) |
 | `tests/test_naming_series_sequence_condition.py` | 3 | audited; REFACTOR 3→3; flujo público verifica folios exactos y secuencias persistidas; mutación de condición detectada |
 | `tests/test_non_finite_http_1544.py` | 3 | audited; REFACTOR 3→3; HTTP exige rechazo visible y ausencia de persistencia; mutación del coercer detectada |
-| `tests/test_non_finite_totals_1544.py` | 2 | pending |
+| `tests/test_non_finite_totals_1544.py` | 2 | audited; REFACTOR 2→2; error de finitud específico y preservación de totales existentes; mutación detectada |
 | `tests/test_note_list_pagination_status_1792.py` | 5 | pending |
 | `tests/test_num2words_apocope.py` | 26 | pending |
 | `tests/test_numeric_configuration_boundaries.py` | 13 | pending |
@@ -6635,3 +6635,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: deshabilitar temporalmente `coerce_decimal`'s `is_finite()` hizo fallar el POST de compra con `decimal.InvalidOperation` durante cuantización, antes de una respuesta HTTP controlada. `numbers.py` se restauró byte por byte; `git diff --exit-code -- cacao_accounting` quedó limpio.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; validación final con 4 workers. No se modificó código productivo.
 - Commit de pruebas: `3f55c0e7` (`test: valida rechazo HTTP de valores no finitos`, Refs: #1544).
+
+
+### Revisión individual: `tests/test_non_finite_totals_1544.py`
+
+- Módulo: validación de importes de ventas y compras antes de calcular totales (Refs: #1544).
+- Dependencias: `entorno_contable_aislado` provee compañía y moneda funcional válidas; llama ambos totalizadores y no usa mocks.
+- Línea base: 2 passed en 8.72 s con `pytest -n auto`. Final: 2 passed en 9.13 s con `pytest -n auto`.
+- Clasificación: REFACTOR 2→2. `pytest.raises(ValueError)` ahora requiere el mensaje de finitud; documentos con total, total base y total general `25.00` demuestran que la entrada inválida no sobrescribe importes previos.
+- Contrato/cálculo independiente: `Infinity` no es importe monetario válido y debe rechazarse antes de multiplicación/cuantización. Los valores preexistentes `25.00` se conservan exactamente; no se introduce tolerancia ni cálculo derivado del código probado.
+- Mutation check: al omitir temporalmente `Decimal.is_finite()`, ambos casos fallaron con `decimal.InvalidOperation` en cuantización, en vez del error de validación exigido. `numbers.py` se restauró byte por byte y no quedó diff bajo `cacao_accounting/`.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; validación final con 4 workers. Sin cambios productivos.
+- Commit de pruebas: `31ebacb9` (`test: exige rechazo explícito de total infinito`, Refs: #1544).
