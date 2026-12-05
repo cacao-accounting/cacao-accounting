@@ -922,7 +922,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_operational_report_headers_i18n.py` | 2 | audited; KEEP 2; REFACTOR inglés de desigualdad/permisivo a `Posting Date` exacto; 2→2; baseline 2 passed, final 2 passed con xdist; mutación de Babel detectada; checks OK; commit `be03460c` |
 | `tests/test_operational_report_http_i18n.py` | 2 | audited; KEEP 2; aserciones de idioma exactas y monto visible; fixture declarada con `usefixtures`; 2→2; baseline 2 passed, final 2 passed con xdist; checks OK; commit `8bacea34` |
 | `tests/test_operational_report_period_selector.py` | 5 | audited; KEEP 5; exige causa de fecha parcial por status 400 y el ancla/valor/configuración de compañía del smart select; 5→5; baseline 5 passed, final 5 passed con xdist; mutación de ancla detectada; checks OK; commit `66f5ea2a` |
-| `tests/test_optimistic_locking_docbase.py` | 12 | pending |
+| `tests/test_optimistic_locking_docbase.py` | 12 | audited; KEEP 12; MERGE guarda obsoleta PurchaseOrder al handler real; exige flash de conflicto y preservación de líneas/cargos con payload perdedor distinto; 12→12; baseline 12 passed, final 12 passed con xdist; mutación ORM detectada; checks OK; commit `4a225847` |
 | `tests/test_otp_atomic_verification.py` | 2 | pending |
 | `tests/test_otp_attempts_persistence.py` | 3 | pending |
 | `tests/test_outstanding_historical_cutoff.py` | 2 | pending |
@@ -6840,3 +6840,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: retiré temporalmente `id="report-company"` de `report_table.html`; la regresión HTTP falló sobre el input requerido. Restauré el template y `git diff --exit-code -- cacao_accounting` confirmó que no hay cambios productivos.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `66f5ea2a` (`test: fija contrato de selector de periodos`, Refs: #1936).
+
+
+### Revisión individual: `tests/test_optimistic_locking_docbase.py`
+
+- Módulo: versionado optimista de `DocBase`, rechazo de formularios obsoletos y manejo de carreras de edición en Compras (#1680).
+- Dependencias: SQLite aislado por worker; sesiones SQLAlchemy separadas para intercalar al escritor ganador; handlers reales de cotización, factura, RFQ, recepción y landed cost; los puntos de sincronización se activan con monkeypatch determinista.
+- Línea base: 12 passed en 9.55 s con `pytest -n auto`. Final: 12 passed en 10.08 s con 4 workers.
+- KEEP las 12 ejecuciones de los cinco contratos: incremento de versión, conflicto ORM obsoleto, guardas inválidas/obsoletas de orden de compra y carreras en los cinco handlers. MERGE la prueba que llamaba directamente `_check_optimistic_version()` con el caso de versión obsoleta del handler de PurchaseOrder; la matriz resultante recorre el handler real para versión ausente, vacía, malformada, no positiva y snapshot anterior. El número de casos recogidos queda 12→12.
+- Refuerzo de regresión: cada handler de carrera ahora debe devolver redirect y flash `danger` de conflicto, conservar cabecera/versión del ganador y rechazar modificaciones perdedoras distintas en tasas e importe del cargo. Los valores originales preservados son tasas 3, 10, 5, 7 y 100, y cargo 10; los payloads perdedores intentan 30, 100, 50, 70, 1000 y cargo 99. No se contabilizan documentos borrador ni se valida un cálculo contable.
+- Mutation check: quité temporalmente `version_id_col` del mapper de `DocBase`; las cinco carreras parametrizadas fallaron. Cuatro reportaron un resultado/flash de éxito en vez del conflicto esperado; landed cost prosiguió hasta una validación de relación. Restauré el mapper, `git diff --exit-code -- cacao_accounting` confirmó cero cambios productivos y la suite del archivo pasó después de restaurar.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Las supresiones Pylint se limitan a las pruebas parametrizadas de carrera, que necesitan estado de sesión y acceso al handler en la ventana entre guard y commit.
+- Commit de pruebas: `4a225847` (`test: audita bloqueo optimista de DocBase`, Refs: #1680).
