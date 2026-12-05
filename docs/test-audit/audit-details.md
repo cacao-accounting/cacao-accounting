@@ -6950,3 +6950,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: reemplacé temporalmente el resultado normalizado por el texto de entrada validado. La prueba falló al encontrar `@Example.COM` en lugar de `@example.com`. Restauré `party_management.py`, verifiqué diff productivo limpio y repetí el archivo.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. La supresión Pylint se limita a nombres de fixtures usados como argumentos pytest. Sin cambios productivos.
 - Commit: `13a66eb2` (`test: valida normalización de email de contacto`, Refs: #2202).
+### Revisión individual: `tests/test_party_tax_template_1297.py`
+
+- Módulo: S2P/O2C, selección de plantilla fiscal al crear facturas.
+- Dependencias: fixture `entorno_contable_aislado`; crea terceros, vínculos por compañía, plantillas de compra/venta y usa las rutas HTTP de borrador.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_party_tax_template_1297.py` — 2 passed (registrado antes de la refactorización). Resultado final: mismo comando — 2 passed en 13.47 s con 4 workers.
+- Clasificación: REFACTOR 2. Se reemplazaron llamadas directas a resolutores privados por creación de facturas de compra y venta; se conservó el caso de precedencia explícita en factura de compra.
+- Contratos: las facturas manuales persisten la plantilla fiscal vinculada al tercero en compras y ventas; una plantilla explícita en factura de compra prevalece sobre la predeterminada.
+- Cálculos: no comprueba importes ni saldos; verifica selección/persistencia de plantilla, por lo que no aplica recálculo monetario.
+- Aislamiento: cada escenario crea datos identificados por UUID y persiste documentos en la app aislada; compatible con xdist.
+- Mutación: no ejecutada. La aserción de `tax_template_id` fallaría ante omisión de herencia o ante precedencia incorrecta.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan sobre el archivo; `git diff --check` pasa.
+- Commit de pruebas: `525f22ce` (`test: audit party tax template contracts`), Refs: #1297 #1059.
