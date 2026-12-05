@@ -925,7 +925,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_optimistic_locking_docbase.py` | 12 | audited; KEEP 12; MERGE guarda obsoleta PurchaseOrder al handler real; exige flash de conflicto y preservación de líneas/cargos con payload perdedor distinto; 12→12; baseline 12 passed, final 12 passed con xdist; mutación ORM detectada; checks OK; commit `4a225847` |
 | `tests/test_otp_atomic_verification.py` | 2 | audited; KEEP 2; REFACTOR retry por transacción fallida para no repetir éxitos del lote; verifica consumo y contador persistidos; 2→2; baseline 2 passed, 3 repeticiones finales 2 passed cada una, última tras mutación restaurada 2 passed con xdist; mutación detectada; checks OK; commit `af8ad5d5` |
 | `tests/test_otp_attempts_persistence.py` | 3 | audited; KEEP 3; verifica persistencia del límite, estado consumido, destino HTTP, cookie segura y limpieza de sesión; elimina constante sin uso y amplía SECRET_KEY de prueba; 3→3; baseline 3 passed con 1 warning, final 3 passed sin warning con xdist; mutación de redirect(Response) detectada; checks OK; commit `b8acc9f2` |
-| `tests/test_outstanding_historical_cutoff.py` | 2 | pending |
+| `tests/test_outstanding_historical_cutoff.py` | 2 | audited |
 | `tests/test_paginated_result_validation.py` | 13 | pending |
 | `tests/test_party_attachment_company_scope.py` | 9 | pending |
 | `tests/test_party_company_settings_dependent_filters.py` | 1 | pending |
@@ -6877,3 +6877,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check #1917: envolví temporalmente la respuesta helper con `redirect(Response)`; el test observó `Location` codificado como `%3CResponse...` en lugar de la ruta generada para `cacao_app.pagina_inicio` y falló. Restauré el handler y `git diff --exit-code -- cacao_accounting` confirmó cero cambios productivos; el archivo completo pasó después.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `b8acc9f2` (`test: refuerza el contrato HTTP de OTP`, Refs: #1762, #1917).
+
+
+### Revisión individual: `tests/test_outstanding_historical_cutoff.py`
+
+- Módulo: corte histórico de saldos por documento en AR/AP (#1614).
+- Dependencias: contexto Flask; segunda prueba usa la fixture contable y dos eventos reales del subledger (opening de 100.00 y allocation de −30.00); sin mocks ni servicios externos.
+- Línea base: 2 passed en 8.40 s con `pytest -n auto`. Final tras restaurar mutación: 2 passed en 10.28 s con 4 workers.
+- KEEP ambas pruebas. La primera cubre factura sin entradas de subledger antes, en y después de `posting_date`; la segunda verifica que un opening de 100.00 al 1 de diciembre y una aplicación de −30.00 al 15 de diciembre producen respectivamente saldo 0.00 antes de contabilizar, 100.00 en la fecha de contabilización y 70.00 tras la aplicación. Conteo 2→2; no se requirieron cambios.
+- Cálculo independiente: el saldo al 20 de diciembre es 100.00 + (−30.00) = 70.00 NIO. El saldo previo al 1 de diciembre es cero porque el documento aún no está contabilizado; en esa fecha el opening aporta 100.00.
+- Mutation check: desactivé temporalmente la guarda `posting_date > as_of_date`; ambas pruebas fallaron al obtener 100.00 en el corte anterior. Restauré `payment.py`, confirmé `git diff --exit-code -- cacao_accounting` y repetí el archivo completo.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: ninguno (no se requirieron modificaciones); issue #1614 ya está cerrado con estado `fixed`.
