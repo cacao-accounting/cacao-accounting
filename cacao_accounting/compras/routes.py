@@ -123,7 +123,7 @@ from cacao_accounting.document_flow import (
     validate_submit_prerequisites,
 )
 
-from cacao_accounting.document_flow.context import company_currency, effective_currency
+from cacao_accounting.document_flow.context import company_currency, effective_currency, ensure_company
 
 from cacao_accounting.document_flow.repository import has_active_source_relations
 
@@ -3239,8 +3239,6 @@ def compras_factura_compra_nuevo():
     formulario = FormularioFacturaCompra()
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
 
-    selected_company = _purchase_invoice_selected_company(formulario.company.choices)
-    formulario.naming_series.choices = _series_choices("purchase_invoice", selected_company)
     source_ids = _purchase_invoice_source_ids()
     from_order_id = source_ids["from_order_id"]
     from_receipt_id = source_ids["from_receipt_id"]
@@ -3250,15 +3248,16 @@ def compras_factura_compra_nuevo():
     )
     formulario.is_return.data = False
     orden_origen, recepcion_origen, factura_origen = _purchase_invoice_sources(source_ids)
+    source = orden_origen or recepcion_origen or factura_origen
+    selected_company = ensure_company(
+        source,
+        _purchase_invoice_selected_company(formulario.company.choices),
+    )
+    formulario.naming_series.choices = _series_choices("purchase_invoice", selected_company)
     document_title = DOCUMENT_TYPE_LABELS.get(document_type, FACTURA_DE_COMPRA)
     items_disponibles, uoms_disponibles = _purchase_invoice_catalogs()
     titulo = _("Nueva") + " " + _(document_title) + " - " + APPNAME
-    company_id = (
-        (orden_origen.company if orden_origen else None)
-        or (recepcion_origen.company if recepcion_origen else None)
-        or (factura_origen.company if factura_origen else None)
-        or selected_company
-    )
+    company_id = selected_company
     transaction_config = _purchase_invoice_transaction_config(
         items=items_disponibles,
         uoms=uoms_disponibles,
@@ -3275,10 +3274,9 @@ def compras_factura_compra_nuevo():
         elif from_receipt_id:
             initial_source_type = "purchase_receipt"
         transaction_config["initialSourceType"] = initial_source_type
-        source = orden_origen or recepcion_origen or factura_origen
         source_currency = effective_currency(source)
         transaction_config["initialHeader"] = {
-            "company": getattr(source, "company", None) or "",
+            "company": ensure_company(source, selected_company) or "",
             "currency": source_currency or "",
             "transaction_currency": source_currency or "",
             "posting_date": str(date.today()),

@@ -28,6 +28,7 @@ from cacao_accounting.document_flow.payment import (
     refresh_outstanding_amount_cache,
 )
 from cacao_accounting.document_flow.status import calculate_document_status
+from cacao_accounting.document_flow.context import ensure_company
 from cacao_accounting.document_flow.tracing import get_create_actions
 from cacao_accounting.document_flow.validation import (
     assert_currency_contract_or_raise,
@@ -49,6 +50,7 @@ __all__ = [
     "compute_payment_unallocated_amount",
     "create_target_document",
     "create_document_relation",
+    "ensure_company",
     "get_create_actions",
     "get_document_flow_items",
     "get_pending_lines",

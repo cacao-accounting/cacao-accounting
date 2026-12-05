@@ -57,7 +57,12 @@ from cacao_accounting.document_flow import (
     validate_submit_prerequisites,
 )
 
-from cacao_accounting.document_flow.context import company_currency, effective_currency, validate_immutable_header
+from cacao_accounting.document_flow.context import (
+    company_currency,
+    effective_currency,
+    ensure_company,
+    validate_immutable_header,
+)
 
 from cacao_accounting.document_flow.repository import has_active_source_relations
 
@@ -2347,25 +2352,20 @@ def ventas_factura_venta_nuevo():
 
     formulario = FormularioFacturaVenta()
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
-    selected_company = request.values.get("company") or (
+    requested_company = request.values.get("company") or (
         formulario.company.choices[0][0] if formulario.company.choices else None
     )
-    formulario.naming_series.choices = _series_choices("sales_invoice", selected_company)
+    src = _sales_invoice_sources_and_type(formulario)
+    source_origen = src["orden_origen"] or src["entrega_origen"] or src["factura_origen"]
+    company_id = ensure_company(source_origen, requested_company)
+    formulario.naming_series.choices = _series_choices("sales_invoice", company_id)
     formulario.customer_id.choices = [("", "")] + [
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
 
-    src = _sales_invoice_sources_and_type(formulario)
     items_disponibles, uoms_disponibles = _sales_invoice_catalogs()
     titulo = _("Nueva Factura de Venta") + " - " + APPNAME
-
-    company_id = (
-        next((o.company for o in (src["orden_origen"], src["entrega_origen"], src["factura_origen"]) if o), None)
-        or request.args.get("company")
-        or selected_company
-    )
-    source_origen = src["orden_origen"] or src["entrega_origen"] or src["factura_origen"]
     initial_source_type = ""
     if src["from_order_id"]:
         initial_source_type = "sales_order"

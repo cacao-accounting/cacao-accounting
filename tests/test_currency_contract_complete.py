@@ -402,6 +402,18 @@ def test_effective_currency_does_not_fall_back_to_company(app_ctx):
     assert effective_currency(None) is None
 
 
+def test_ensure_company_prefers_document_source_and_keeps_manual_context():
+    """An upstream document owns company context; manual context remains for standalone forms."""
+    from types import SimpleNamespace
+
+    from cacao_accounting.document_flow.context import ensure_company
+
+    source = SimpleNamespace(company="cacao")
+
+    assert ensure_company(source, "other") == "cacao"
+    assert ensure_company(None, "other") == "other"
+
+
 def test_inventory_currency_requires_persisted_base_snapshot(app_ctx):
     """``_inventory_currency`` exige el snapshot persistido, sin fallback a entidad."""
     from cacao_accounting.contabilidad.posting_service import _inventory_currency

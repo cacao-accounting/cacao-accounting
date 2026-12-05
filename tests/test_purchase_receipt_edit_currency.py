@@ -9,6 +9,7 @@ import json
 from datetime import date
 from decimal import Decimal
 from html.parser import HTMLParser
+from importlib import import_module
 from uuid import uuid4
 
 from cacao_accounting.database import (
@@ -227,13 +228,22 @@ def test_formulario_de_factura_precarga_la_moneda(app, authenticated_client, ent
         _limpiar_factura(factura_id)
 
 
-def test_factura_desde_recepcion_hidrata_la_compania(app, authenticated_client, entorno_contable):
-    """The selected receipt's company reaches the new invoice form state."""
+def test_factura_desde_recepcion_hidrata_la_compania(app, authenticated_client, entorno_contable, monkeypatch):
+    """The receipt company initializes company-scoped invoice form context."""
     del entorno_contable
     with app.app_context():
         recepcion = _recepcion()
         recepcion_id = recepcion.id
 
+    series_company: list[tuple[str, str | None]] = []
+
+    def capture_series_company(document_type: str, company: str | None) -> list:
+        """Capture the company used to prepare the new invoice's series."""
+        series_company.append((document_type, company))
+        return []
+
+    purchase_routes = import_module("cacao_accounting.compras.routes")
+    monkeypatch.setattr(purchase_routes, "_series_choices", capture_series_company)
     try:
         response = authenticated_client("admin").get(f"/buying/purchase-invoice/new?from_receipt={recepcion_id}")
         assert response.status_code == 200
@@ -243,6 +253,7 @@ def test_factura_desde_recepcion_hidrata_la_compania(app, authenticated_client, 
         assert transaction_config.value is not None
         assert transaction_config.value["initialSourceType"] == "purchase_receipt"
         assert transaction_config.value["initialHeader"]["company"] == "cacao"
+        assert ("purchase_invoice", "cacao") in series_company
     finally:
         with app.app_context():
             _limpiar(recepcion_id)
