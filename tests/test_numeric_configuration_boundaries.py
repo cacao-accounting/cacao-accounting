@@ -3,6 +3,7 @@
 
 """#1746/#2108: valida números de configuración antes de persistirlos."""
 
+import os
 from decimal import Decimal
 from uuid import uuid4
 
@@ -18,7 +19,10 @@ from cacao_accounting.inventario.service import (
 )
 from cacao_accounting.matching_config_service import update_matching_config
 
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
+
+@pytest.mark.skipif(DESKTOP, reason="La matriz de aprobación no aplica en modo escritorio.")
 @pytest.mark.parametrize(
     "case",
     [
@@ -62,6 +66,7 @@ def test_approval_rule_rejects_invalid_ranges_and_levels(app, authenticated_clie
         assert current_rule_ids == original_rule_ids
 
 
+@pytest.mark.skipif(DESKTOP, reason="La matriz de aprobación no aplica en modo escritorio.")
 @pytest.mark.usefixtures("entorno_contable")
 def test_approval_rule_accepts_finite_ordered_range(app, authenticated_client):
     """La ruta persiste los límites decimales válidos sin alterar su valor."""
