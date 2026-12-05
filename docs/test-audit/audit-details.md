@@ -977,7 +977,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_numbering_config_empty_fields.py` | 3 | audited; KEEP 3: valores de formulario vacíos o en blanco usan configuración de cuenta/tipo; valores explícitos del usuario conservan precedencia. Baseline y final 3 passed con xdist (11.34 s); seis linters OK; sin cambios; Refs: #2181 |
 | `tests/test_payment_pending_cancellation_1638.py` | 2 | audited; KEEP 2 contratos: pago con solicitud `Pending Cancellation` muestra estado y omite acción de anular; pago sin solicitud conserva la acción. Baseline/final 2 passed/10.64 s con xdist; seis linters OK; sin cambios; Refs: #1638 |
 | `tests/test_payment_pending_reference_relation.py` | 4 | audited; KEEP 4 contratos: relación revertida, referencia legacy huérfana y orden de venta no consumen el efectivo AR/AP; relación activa por 30 reduce remanente 100→70. Fixture corregida a pago de cliente `paid=0`, `received=100`; baseline 4 passed/11.17 s, final 4 passed/15.49 s con xdist; seis linters OK; commit `d12f8a32`; Refs: #1404 |
-| `tests/test_payment_posting_lock_concurrency.py` | 1 | pending |
+| `tests/test_payment_posting_lock_concurrency.py` | 1 | audited; REFACTOR 1: reemplaza `sleep(0.5)` por Event al detectar SQL del lock y exige que el posteo termine sin excepción. Identificó falso positivo: se tragaba PostingError por moneda transaccional ausente; fixture ahora define NIO y tasa 1. SQLite normal: 1 skipped por requerir DB real; PostgreSQL baseline 1 passed pero ocultaba fallo; validación final PostgreSQL 1 passed/26.31 s; seis linters OK; commit `80ed1b76`; Refs: #2306 |
 | `tests/test_payment_posting_revalidates_outstanding.py` | 9 | pending |
 | `tests/test_payment_preload_company_scope.py` | 3 | audited; KEEP 3: acceso extranjero y usuario sin permiso responden 403 sin filtrar número/importe; miembro autorizado recibe el documento; baseline/final 3 passed con xdist; sin cambios ni commit de pruebas |
 | `tests/test_payment_reconciliation_candidates_scope.py` | 3 | audited; REFACTOR 3: reemplaza la respuesta vacía por candidato de pago/tercero con opening AR; respuesta autorizada compara todo el JSON e importe `987.6500`; usuario solo Sales recibe 403 sin datos de pago; compañía Beta ajena recibe 403 y no expone su candidato; baseline 3 passed/9.69 s, final 3 passed/15.97 s con xdist; seis checks OK; commit `7f7d1d73`; Refs: #1104 |
@@ -7354,3 +7354,12 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Cálculo independiente: apertura AR del cobro = −100; para pago recibido la orientación convierte la apertura a 100 disponibles. Solo la asignación activa aplicable consume 30; saldo restante = 100 − 30 = 70. Se corrigió el dato incoherente del fixture para que un cobro refleje `paid_amount=0`, `received_amount=100`.
 - Linters: Black, Ruff, Flake8, mypy, Pylint `-E` y pydocstyle pasan. Sin cambios al código productivo.
 - Commit de pruebas: `d12f8a32` (`test: corrige fixture de pago recibido`), Refs: #1404.
+
+### Revisión individual: `tests/test_payment_posting_lock_concurrency.py`
+
+- Módulo: CTM / serialización del posting de pagos frente a conciliación automática (#2306).
+- Línea base: sin `CHECK_DATABASE=true`, 1 skipped por requerir motor real. PostgreSQL inicial: 1 passed, pero el test suprimía `PostingError` y daba falso positivo.
+- Clasificación: REFACTOR 1. Sustituye `sleep(0.5)` por un `Event` disparado cuando la conexión ejecuta SQL del lock; verifica que el hilo no finaliza mientras el lock está retenido y exige que el posting complete sin error. La fixture ahora incluye moneda transaccional y tasa requerida.
+- Hallazgo: la prueba verde ocultaba `PostingError: El documento requiere moneda transaccional antes de contabilizarse.`; se corrigió únicamente la fixture. No se modificó código productivo.
+- Validación final: PostgreSQL real 1 passed en 26.31 s con xdist; ejecución local 1 skipped por requerir DB real. Black, Ruff, Flake8, mypy, Pylint `-E` y pydocstyle pasan.
+- Commit de pruebas: `80ed1b76` (`test: hace determinístico el lock de posting de pagos`), Refs: #2306.
