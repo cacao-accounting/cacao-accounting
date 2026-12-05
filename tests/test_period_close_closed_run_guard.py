@@ -53,6 +53,7 @@ def test_paso_sobre_corrida_cerrada_no_muta_estado(app, authenticated_client, cl
     response = authenticated_client("admin").post(path.format(closed_run))
 
     assert response.status_code == 302
+    assert response.headers["Location"].endswith(f"/period-close/monthly/{closed_run}")
     with app.app_context():
         run = database.session.get(PeriodCloseRun, closed_run)
         assert run.run_status == "closed"
