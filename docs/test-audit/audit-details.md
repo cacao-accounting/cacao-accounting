@@ -67,7 +67,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | Cálculo independiente | Entrega directa: stock inicial 5×NIO10=NIO50; salida de 1 deja 4 unidades/NIO40 y SLE −1/NIO−10. Factura automática: 2×NIO10=NIO20; stock 5→3, NIO50→NIO30 y SLE −2/NIO−20. Rutas directa e indirecta apuntan a la misma línea de factura; el cache correcto suma 2, no 4. Sin inventario: orden 3, factura 2, `billed_qty=2`, `delivered_qty=0`, stock 5/NIO50. Moneda NIO, tasa 1. |
 | Hallazgo y mutaciones | Omitir refresh de posting directo dejó caches en 0; las cuatro variantes originales fallaron. Quitar solo el refresh de factura sin inventario causó 2 fallos (`billed_qty=0`). Reemplazar la deduplicación por suma dio 2 fallos (`billed_qty=4`, esperado 2). Mutaciones restauradas; sin diff productivo pendiente. |
 | Calidad y ejecución | Archivo final: 6 passed con xdist; Black, Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasaron. Suite global de `f446bdf6`: 5.587 passed, 61 skipped, 201 warnings, exit 0. |
-| Commits y limitaciones | Fix/regresión `1ddc35bf`; refresh de entrega automática y deduplicación `f446bdf6`; commit de auditoría pendiente. No se hizo push y CI de GitHub para `f446bdf6` no está verificado. Refs: #2438. |
+| Commits y limitaciones | Fix/regresión `1ddc35bf`; refresh de entrega automática y deduplicación `f446bdf6`; auditoría de pruebas `ffa756d6`. No se hizo push y CI de GitHub para `f446bdf6` no está verificado. Refs: #2438. |
 
 ### Revisión individual: `tests/test_3way_delivery_requirement.py`
 
