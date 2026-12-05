@@ -14,18 +14,23 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting.approval_engine import approved_execution
-from cacao_accounting.contabilidad.posting_service import cancel_document, submit_document
+from cacao_accounting.contabilidad.posting_service import submit_document
 from cacao_accounting.database import (
     ARAPLedgerEntry,
     Accounts,
     Bank,
     BankAccount,
+    CompanyParty,
     CompanyDefaultAccount,
     GLEntry,
+    Item,
     Party,
     PaymentEntry,
     PaymentReference,
     PurchaseInvoice,
+    PurchaseInvoiceItem,
+    PurchaseMatchingConfig,
+    UOM,
     User,
     database,
 )
@@ -53,9 +58,29 @@ def _crear_cuenta_anticipo() -> str:
 
 
 def _preparar(app) -> dict[str, str]:
-    """Crea banco, cuenta bancaria, orden y factura para el anticipo."""
+    """Crea banco, cuenta bancaria y factura posteada para el anticipo."""
     with app.app_context():
         supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+        supplier_company = database.session.execute(
+            database.select(CompanyParty).filter_by(company="cacao", party_id=supplier.id)
+        ).scalar_one()
+        supplier_company.allow_purchase_invoice_without_order = True
+        supplier_company.allow_purchase_invoice_without_receipt = True
+        matching = database.session.execute(
+            database.select(PurchaseMatchingConfig).filter_by(company="cacao")
+        ).scalar_one_or_none()
+        if matching is None:
+            matching = PurchaseMatchingConfig(
+                company="cacao",
+                matching_type="2-way",
+                require_purchase_order=False,
+                bridge_account_required=False,
+                auto_reconcile=False,
+            )
+            database.session.add(matching)
+        matching.require_purchase_order = False
+        matching.bridge_account_required = False
+        matching.auto_reconcile = False
         banco = Bank(name=f"Banco anticipo {uuid4().hex[:6]}", is_active=True)
         database.session.add(banco)
         database.session.flush()
@@ -75,10 +100,22 @@ def _preparar(app) -> dict[str, str]:
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
         previous_advance = defaults.supplier_advance_account_id
         defaults.supplier_advance_account_id = anticipo_id
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        item = Item(
+            code=f"ADV-SVC-{uuid4().hex[:8]}",
+            name="Servicio para anticipo",
+            item_type="service",
+            is_stock_item=False,
+            is_purchase_item=True,
+            default_uom="UND",
+        )
+        database.session.add(item)
+        database.session.flush()
+        uom = database.session.execute(database.select(UOM).filter_by(code="UND")).scalar_one()
+        expense = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="5201")).scalar_one()
         factura = PurchaseInvoice(
             company="cacao",
             posting_date=date(2026, 5, 15),
-            docstatus=1,
             document_no=f"PI-1704-{uuid4().hex[:6]}",
             document_type="purchase_invoice",
             supplier_id=supplier.id,
@@ -86,10 +123,32 @@ def _preparar(app) -> dict[str, str]:
             transaction_currency="NIO",
             base_currency="NIO",
             exchange_rate=Decimal("1"),
+            total=Decimal("25"),
+            base_total=Decimal("25"),
             grand_total=Decimal("25"),
+            base_grand_total=Decimal("25"),
             outstanding_amount=Decimal("25"),
+            base_outstanding_amount=Decimal("25"),
         )
         database.session.add(factura)
+        database.session.flush()
+        database.session.add(
+            PurchaseInvoiceItem(
+                purchase_invoice_id=factura.id,
+                item_code=item.code,
+                item_name=item.name,
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom=uom.code,
+                rate=Decimal("25"),
+                amount=Decimal("25"),
+                base_amount=Decimal("25"),
+                expense_account_id=expense.id,
+            )
+        )
+        database.session.commit()
+        with audit_actor(actor.id, actor.name), approved_execution(factura, actor.id):
+            submit_document(factura)
         database.session.commit()
         return {
             "banco": cuenta_bancaria.id,
@@ -120,31 +179,43 @@ def _pagar(client, ids: dict[str, str], *, advance: bool | None, amount: str) ->
     return match.group(1)
 
 
-def _aprobar(app, payment_id: str) -> None:
-    """Aprueba y contabiliza el pago recién creado."""
-    with app.test_request_context("/"):
-        pago = database.session.get(PaymentEntry, payment_id)
+def _aprobar(client, payment_id: str) -> None:
+    """Aprueba y contabiliza el pago recién creado por la ruta HTTP."""
+    response = client.post(f"/cash_management/payment/{payment_id}/submit", follow_redirects=False)
+    assert response.status_code == 302
+
+
+def _cancelar(client, payment_id: str) -> None:
+    """Cancela el anticipo contabilizado por la ruta HTTP."""
+    response = client.post(
+        f"/cash_management/payment/{payment_id}/cancel",
+        data={"reason": "Prueba de cancelación de anticipo", "cancellation_date": "2026-05-15"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+
+
+def _cliente_autenticado(app):
+    """Build an authenticated client for the active isolated database."""
+    with app.app_context():
         actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
-        with audit_actor(actor.id, actor.name), approved_execution(pago, actor.id):
-            submit_document(pago)
-        database.session.commit()
+        actor_id, auth_version = str(actor.id), actor.auth_version
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session.update({"_user_id": actor_id, "_auth_version": auth_version, "_fresh": True})
+    return client
 
 
-def _cancelar(app, payment_id: str) -> None:
-    """Cancela el anticipo contabilizado con la autorización de auditoría."""
-    with app.test_request_context("/"):
-        pago = database.session.get(PaymentEntry, payment_id)
-        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
-        with audit_actor(actor.id, actor.name), approved_execution(pago, actor.id):
-            cancel_document(pago, reason="Prueba de cancelación de anticipo", actor_user_id=actor.id)
-        database.session.commit()
-
-
-@pytest.mark.usefixtures("entorno_contable")
-def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, authenticated_client):
-    """El flujo real conserva is_advance y permite la aplicación posterior."""
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(request, environment_fixture):
+    """The HTTP advance lifecycle preserves document and ledger balances."""
+    app = request.getfixturevalue(environment_fixture).app
     ids = _preparar(app)
-    client = authenticated_client("admin")
+    client = _cliente_autenticado(app)
     original_mode = app.config.get("MODO_ESCRITORIO")
     original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
     app.config["MODO_ESCRITORIO"] = False
@@ -164,7 +235,7 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, authenticate
             assert recargado.unallocated_amount == Decimal("25")
             assert recargado.docstatus == 0
 
-        _aprobar(app, payment_id)
+        _aprobar(client, payment_id)
         with app.app_context():
             database.session.remove()
             aprobado = database.session.get(PaymentEntry, payment_id)
@@ -205,7 +276,7 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, authenticate
             assert original_arap_ids
             assert original_gl_ids
 
-        _cancelar(app, payment_id)
+        _cancelar(client, payment_id)
         with app.app_context():
             database.session.remove()
             pago_cancelado = database.session.get(PaymentEntry, payment_id)
@@ -233,11 +304,16 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(app, authenticate
         app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
 
 
-@pytest.mark.usefixtures("entorno_contable")
-def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(app, authenticated_client):
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(request, environment_fixture):
     """Control negativo: un pago normal no adquiere is_advance ni aplica después."""
+    app = request.getfixturevalue(environment_fixture).app
     ids = _preparar(app)
-    client = authenticated_client("admin")
+    client = _cliente_autenticado(app)
     original_mode = app.config.get("MODO_ESCRITORIO")
     original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
     app.config["MODO_ESCRITORIO"] = False
@@ -251,7 +327,7 @@ def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(app, auth
             assert recargado.is_advance is False
             assert recargado.unallocated_amount == Decimal("10")
 
-        _aprobar(app, payment_id)
+        _aprobar(client, payment_id)
         with app.app_context():
             database.session.remove()
             with pytest.raises(ValueError, match="El pago no está marcado como anticipo"):
