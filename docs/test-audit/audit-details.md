@@ -8331,6 +8331,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Calidad/paralelismo: app en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.60 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
+### Revisión individual: `tests/test_purchase_receipt_edit_currency.py`
+
+- Módulo: S2P / recepciones y facturas, moneda y tasa en edición y formularios (#1822).
+- Línea base y final: 5 passed en 12.55 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. Cambiar NIO→USD persiste USD, base NIO y tasa histórica 36.5; el formulario de edición de recepción y factura precarga `"currency": "NIO"`; la factura desde recepción hidrata compañía `cacao`, `initialSourceType=purchase_receipt` y la serie de la compañía; una moneda inactiva devuelve 302 sin cambiar moneda/observaciones ni superseder la línea.
+- Recálculo/contrato: la edición debe recalcular base/tasa y no dejar cambios parciales ante moneda inválida. Se verifica el estado persistido y la línea activa.
+- Capacidad de detección: aceptar la moneda inactiva mutaría la recepción; no hidratar la compañía generaría serie incorrecta. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker con limpieza explícita; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
 - Módulo: CTM / pago destino, suma por línea en moneda del pago, metadatos de referencia y aislamiento de fuentes (#1098, #1458).
