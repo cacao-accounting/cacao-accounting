@@ -5,15 +5,19 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date
 from html.parser import HTMLParser
 import json
 import re
 from uuid import uuid4
 
+import pytest
+
 from cacao_accounting.database import BalanceConfirmation, Party, database
 
 TRADUCCION = 'O\'Brien "confirmación"'
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 class _EventAttributes(HTMLParser):
@@ -75,6 +79,7 @@ def test_transaction_grid_keeps_translated_placeholders_as_strings(app):
     assert [json.loads(value) for value in serialized_placeholders] == [TRADUCCION, TRADUCCION]
 
 
+@pytest.mark.skipif(DESKTOP, reason="Las confirmaciones de saldos están deshabilitadas en modo Desktop.")
 def test_balance_confirmation_detail_preserves_translated_confirm_text(
     app, entorno_contable, authenticated_client, monkeypatch
 ):
