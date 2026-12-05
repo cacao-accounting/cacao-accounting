@@ -296,10 +296,18 @@ def _cancelar_y_verificar_transferencia(client, app, transfer_id: str, destinati
         assert all(movement.is_cancelled for movement in originals)
 
 
-@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud-sqlite"])
-def test_transferencia_http_se_postea_y_cancela_con_evidencia_append_only(entorno_contable_sqlite_persistente, desktop_mode):
+@pytest.mark.parametrize(
+    ("environment_fixture", "desktop_mode"),
+    [
+        ("entorno_contable_sqlite_persistente", True),
+        ("entorno_contable_sqlite_persistente", False),
+        ("entorno_contable_postgresql", False),
+    ],
+    ids=["desktop-sqlite", "cloud-sqlite", "cloud-postgresql"],
+)
+def test_transferencia_http_se_postea_y_cancela_con_evidencia_append_only(request, environment_fixture, desktop_mode):
     """A real receipt and line-level transfer remain reconciled after cancellation."""
-    app = entorno_contable_sqlite_persistente.app
+    app = request.getfixturevalue(environment_fixture).app
     app.config["MODO_ESCRITORIO"] = desktop_mode
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     destination = f"BOD1450-{uuid4().hex[:6].upper()}"
@@ -324,12 +332,18 @@ def test_transferencia_http_se_postea_y_cancela_con_evidencia_append_only(entorn
     _cancelar_y_verificar_transferencia(client, app, transfer_id, destination)
 
 
-@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud-sqlite"])
-def test_cancelar_por_http_recepcion_consumida_rechaza_sin_evidencia_parcial(
-    entorno_contable_sqlite_persistente, desktop_mode
-):
+@pytest.mark.parametrize(
+    ("environment_fixture", "desktop_mode"),
+    [
+        ("entorno_contable_sqlite_persistente", True),
+        ("entorno_contable_sqlite_persistente", False),
+        ("entorno_contable_postgresql", False),
+    ],
+    ids=["desktop-sqlite", "cloud-sqlite", "cloud-postgresql"],
+)
+def test_cancelar_por_http_recepcion_consumida_rechaza_sin_evidencia_parcial(request, environment_fixture, desktop_mode):
     """A consumed receipt cannot be reversed into negative stock or partially cancelled."""
-    app = entorno_contable_sqlite_persistente.app
+    app = request.getfixturevalue(environment_fixture).app
     app.config["MODO_ESCRITORIO"] = desktop_mode
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     _configurar_cuentas_transferencia(app, "BOD01")
