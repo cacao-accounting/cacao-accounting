@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.bancos.services import create_default_petty_cash
-from cacao_accounting.database import Accounts, Currency, PettyCashAccount, User, database
+from cacao_accounting.database import Accounts, Currency, Entity, PettyCashAccount, User, database
 
 
 def _cuenta(company: str, code: str, *, active: bool = True, enabled: bool = True) -> Accounts:
@@ -127,44 +129,8 @@ def test_setup_idempotente_conserva_el_fondo_existente(entorno_contable_aislado)
         database.session.commit()
 
 
-def test_finalize_setup_informa_cuando_no_crea_fondo(entorno_contable_aislado, monkeypatch):
-    """#1265: sin cuenta utilizable el setup informa y no crea el fondo."""
-    from cacao_accounting.setup import service as setup_service
-
-    app = entorno_contable_aislado.app
-    company = "cacao"
-    with app.app_context():
-        _limpiar_fondos(company)
-        _cuenta(company, "9301", active=False)
-        database.session.flush()
-
-        # Ejecuta solo la parte relevante: el helper de creación del fondo
-        # reporta False y finalize_setup propaga ese estado.
-        created = setup_service.create_default_petty_cash(company)
-        assert created is None
-        assert database.session.execute(database.select(PettyCashAccount).filter_by(company=company)).first() is None
-        _limpiar_cuentas(company, ("9301",))
-        database.session.commit()
-
-
-def test_finalize_setup_true_cuando_crea_fondo(entorno_contable_aislado):
-    """Control positivo: con cuenta utilizable el setup crea el fondo."""
-    app = entorno_contable_aislado.app
-    company = "cacao"
-    with app.app_context():
-        _limpiar_fondos(company)
-        cuenta = _cuenta(company, "9302", active=True, enabled=True)
-        database.session.flush()
-        fondo = create_default_petty_cash(company)
-        assert fondo is not None
-        assert fondo.account_id == cuenta.id
-        _limpiar_fondos(company)
-        _limpiar_cuentas(company, ("9302",))
-        database.session.commit()
-
-
-def test_finalize_setup_propaga_estado_del_fondo(tmp_path, monkeypatch):
-    """#1265: `finalize_setup` devuelve el estado del fondo predeterminado."""
+def test_finalize_setup_devuelve_false_si_catalogo_no_tiene_cuenta_utilizable(monkeypatch):
+    """La finalización real completa la empresa e informa que no hay fondo."""
     import cacao_accounting.setup.service as setup_service
 
     application = create_app(
@@ -182,21 +148,71 @@ def test_finalize_setup_propaga_estado_del_fondo(tmp_path, monkeypatch):
         database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
         database.session.commit()
 
+        aplicar_mapping = setup_service.apply_catalog_default_mapping
+
+        def aplicar_mapping_sin_caja(company: str, catalog: str) -> None:
+            aplicar_mapping(company, catalog)
+            cuentas_caja = database.session.execute(
+                database.select(Accounts).where(Accounts.entity == company, Accounts.account_type == "petty_cash")
+            ).scalars()
+            for account in cuentas_caja:
+                account.active = False
+            database.session.flush()
+
+        monkeypatch.setattr(setup_service, "apply_catalog_default_mapping", aplicar_mapping_sin_caja)
         payload = {
-            "id": "FONDO1",
+            "id": "PC1265",
             "razon_social": "Fondo SA",
             "nombre_comercial": "Fondo",
-            "id_fiscal": "J-FONDO",
+            "id_fiscal": "J-PC1265",
             "tipo_entidad": "company",
             "moneda": "NIO",
             "pais": "NI",
-            "inicio_anio_fiscal": __import__("datetime").date(2026, 1, 1),
-            "fin_anio_fiscal": __import__("datetime").date(2026, 12, 31),
+            "inicio_anio_fiscal": date(2026, 1, 1),
+            "fin_anio_fiscal": date(2026, 12, 31),
         }
 
-        # Sin catálogo preexistente no se crea fondo; el flujo no falla, pero
-        # el resultado por defecto es True (no aplica la rama de catálogo).
-        assert isinstance(setup_service.finalize_setup(payload, "nuevo", "NI", "es"), bool)
+        ready = setup_service.finalize_setup(payload, "preexistente", "NI", "es", "base_es.csv")
+
+        assert ready is False
+        entity = database.session.execute(database.select(Entity).filter_by(code="PC1265")).scalar_one()
+        assert entity.company_name == "Fondo SA"
+        assert (
+            database.session.execute(
+                database.select(PettyCashAccount).filter_by(company="PC1265", is_default=True)
+            ).scalar_one_or_none()
+            is None
+        )
     with application.app_context():
         database.session.remove()
         database.engine.dispose()
+
+
+def test_asistente_advierte_si_no_se_creo_fondo_predeterminado(app, authenticated_client, monkeypatch):
+    """El asistente informa que el fondo debe configurarse manualmente."""
+    import cacao_accounting.setup as setup_module
+
+    monkeypatch.setattr(setup_module, "finalize_setup", lambda *_args, **_kwargs: False)
+    client = authenticated_client("admin")
+    with client.session_transaction() as session:
+        session["setup_step"] = 3
+
+    response = client.post(
+        "/setup/",
+        data={
+            "id": "PCWARN",
+            "razon_social": "Empresa de prueba",
+            "nombre_comercial": "Prueba",
+            "id_fiscal": "J-PCWARN",
+            "tipo_entidad": "Sociedad Anonima",
+            "catalogo": "en_cero",
+            "inicio_anio_fiscal": "2026-01-01",
+            "fin_anio_fiscal": "2026-12-31",
+            "action": "next",
+        },
+    )
+
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        flashes = session.get("_flashes", [])
+    assert any(category == "warning" and "fondo predeterminado no se creó" in message for category, message in flashes)
