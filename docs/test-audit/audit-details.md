@@ -917,7 +917,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_o2c_line_relation_party_scope.py` | 3 | audited; KEEP 3; REFACTOR afirma IDs de líneas, UOM y valores persistidos; 3→3; baseline 3 passed y final 3 passed con xdist; mutación a la guarda detectada; checks OK; commit `3fa186d5` |
 | `tests/test_o2c_quotation_source_access.py` | 6 | audited; KEEP 6; refuerza metadata autorizada y ausencia de cliente/código ajenos; corrige key JWT de prueba; 6→6; baseline 6 passed (5 warnings), final 6 passed sin warnings; mutación de guard detectada; checks OK; commit `b8b5091d` |
 | `tests/test_ods_import_parsers.py` | 14 | audited; KEEP 14; usa `parse_file` público, elimina helper ODS duplicado y hace exacta la expansión de celdas; 14→14; baseline 14 passed, final 14 passed con xdist; mutación de valores tipados detectada; checks OK; commit `f9b642e9` |
-| `tests/test_ods_reader_covered_cells_1475.py` | 1 | pending |
+| `tests/test_ods_reader_covered_cells_1475.py` | 1 | audited; KEEP 1; corrige codificación UTF-8 del copyright; 1→1; baseline y final 1 passed con xdist; mutación de celda cubierta detectada; checks OK; commit `d25628cc` |
 | `tests/test_ods_reader_repeated_rows_1396.py` | 1 | pending |
 | `tests/test_operational_report_headers_i18n.py` | 2 | pending |
 | `tests/test_operational_report_http_i18n.py` | 2 | pending |
@@ -6779,3 +6779,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: `ods_cell_value` devolvió temporalmente siempre el texto visible; las dos pruebas de preferencia de valor tipado fallaron mostrando `15/05/2026`/`36,5` y `1.500,00`. Restauré el lector y `git diff --exit-code -- cacao_accounting` confirmó fuente productiva limpia; el archivo completo pasó después de restaurar.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `f9b642e9` (`test: audita importación ODS contable`, Refs: #1625, #1373, #2348).
+
+
+### Revisión individual: `tests/test_ods_reader_covered_cells_1475.py`
+
+- Módulo: lectura de hojas ODS con celdas combinadas; una celda cubierta debe preservar la columna lógica vacía (#1475).
+- Dependencias: ODS real escrito con odfpy en `tmp_path`, leído por la interfaz pública `ODSReader.read`; sin mocks ni estado compartido.
+- Línea base: 1 passed en 6.84 s con `pytest -n auto`. Final: 1 passed en 7.33 s con 4 workers.
+- KEEP el caso completo: tres encabezados, una celda que ocupa dos columnas, una celda cubierta y un monto tipado; se comprueban encabezados y fila lógica exacta `Cliente`, vacío, `250`. No se crean escenarios redundantes para columnas cubiertas.
+- Cálculo independiente: el documento contiene un valor de monto canónico `250`; el contrato probado es su alineación con la tercera columna, sin transformación financiera ni contable.
+- Mutation check: omití temporalmente `covered-table-cell` del conjunto de celdas reconocido; la fila mutada quedó con dos valores y la assertion exigió tres posiciones. Restauré el lector y `git diff --exit-code -- cacao_accounting` confirmó que no hay cambio productivo; el archivo pasó tras restaurar.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Corregida únicamente la codificación UTF-8 del nombre en SPDX.
+- Commit de pruebas: `d25628cc` (`test: audita celdas cubiertas en ODS`, Refs: #1475).
