@@ -914,7 +914,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_o2c_edit_error_handling.py` | 9 | audited; KEEP 9; REFACTOR asserts de cantidad/tarifa/importe tras error; final 9 passed; checks OK; commit `64a52e98` |
 | `tests/test_o2c_invoice_notification_delivery.py` | 2 | audited; KEEP 2 y REFACTOR fallo dirigido a `AuditTrail(action="email_sent")`; 2→2; baseline 2 passed, final 2 passed con xdist; linters OK; commit `2016d642` |
 | `tests/test_o2c_invoice_notification_retry.py` | 5 | audited; KEEP 4, REMOVE 1 duplicada; REFACTOR sincronización y fallo de commit dirigido a estado `sent`; 5→4; baseline 5 passed, final 4 passed con xdist; linters OK; commit `dd471aae` |
-| `tests/test_o2c_line_relation_party_scope.py` | 3 | pending |
+| `tests/test_o2c_line_relation_party_scope.py` | 3 | audited; KEEP 3; REFACTOR afirma IDs de líneas, UOM y valores persistidos; 3→3; baseline 3 passed y final 3 passed con xdist; mutación a la guarda detectada; checks OK; commit `3fa186d5` |
 | `tests/test_o2c_quotation_source_access.py` | 6 | pending |
 | `tests/test_ods_import_parsers.py` | 14 | pending |
 | `tests/test_ods_reader_covered_cells_1475.py` | 1 | pending |
@@ -6739,3 +6739,17 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: no ejecutado. Riesgo de tiempo de espera en tests de concurrencia reducido al esperar también la señal del worker que inicia el segundo intento antes de liberar el primero.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers.
 - Commit de pruebas: `dd471aae` (`test: audita reintentos de correo O2C`, Refs: #1958).
+
+
+### Revisión individual: `tests/test_o2c_line_relation_party_scope.py`
+
+- Módulo: relaciones documentales O2C que deben conservar el cliente de origen (#1388).
+- Dependencias: fixture SQLite en memoria con compañía, dos clientes, cotización y dos órdenes reales; no hay mocks ni estado compartido entre procesos xdist.
+- Línea base: 3 passed en 9.71 s con `pytest -n auto`. Final: 3 passed en 10.97 s con 4 workers.
+- KEEP `test_relation_between_different_customers_is_rejected`: cotización del cliente A no puede relacionarse con orden del cliente B; exige error de dominio 409 y ninguna relación persistida.
+- REFACTOR/KEEP `test_relation_between_same_customer_is_persisted`: además de origen y destino, exige las líneas de origen/destino, UOM, cantidad, tarifa e importe guardados. El fixture deja de marcar como predeterminada una moneda que solo usa como moneda de la compañía.
+- KEEP `test_same_party_guard_accepts_matches_and_rejects_cross_party`: confirma que la guarda acepta documentos del mismo cliente y rechaza clientes distintos con 409; el nombre ahora describe el comportamiento que esta prueba invoca directamente.
+- Cálculo independiente: la relación registra 1 EA × tarifa 10 = importe 10; la cotización conserva 5 EA de origen y la relación usa solo una unidad. No se calcula impuesto, GL ni moneda de destino.
+- Mutation check: cambié temporalmente `assert_relation_same_party` para rechazar también documentos del mismo tercero; el test de la guarda falló al invocar el caso Cliente A→Cliente A. Restauré el servicio y `git diff --exit-code -- cacao_accounting` confirmó fuente productiva limpia. La prueba enfocada de control pasó tras restaurar.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: `3fa186d5` (`test: audita relación O2C entre terceros`, Refs: #1388).
