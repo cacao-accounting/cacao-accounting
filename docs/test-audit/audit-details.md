@@ -1041,7 +1041,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_voucher_dimensions.py` | 16 | audited; KEEP 16: vales y gastos rechazan centro, unidad o proyecto de otra compañía por servicio y HTTP, con controles positivos; la liquidación ajena no muta vale ni GL y el fondo inactivo solo bloquea operaciones nuevas; baseline/final 16 passed con xdist; seis linters OK (Pylint 9.34 por W0621 preexistente); sin cambios; Refs: #1828 |
 | `tests/test_petty_cash_voucher_form_state.py` | 9 | audited; KEEP 9: POST inválido rehidrata compañía/fondo/moneda/dimensión sin persistir, edición válida de borrador y rechazo de entregado, limpieza de moneda y traducciones de edición; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #2035, #1485 |
 | `tests/test_petty_cash_voucher_naming_series.py` | 5 | audited; REFACTOR 1: la prueba sin serie crea serie y secuencia predeterminadas y exige su id y `DEF-00001`; KEEP 4 (serie elegida, serie ajena, gasto y reposición con serie ajena); baseline/final 5 passed con xdist; mutación de la preferencia default detectada; seis linters OK (Pylint 9.33 por W0621 preexistente); commit `5a86f468`; Refs: #1992 |
-| `tests/test_portal_access_alignment.py` | 6 | pending |
+| `tests/test_portal_access_alignment.py` | 6 | audited; KEEP 6: login y guard del portal aplican la misma elegibilidad Cloud; rol sin clasificación y customer sin asociaciones quedan fuera; customer/supplier válidos entran; idioma del usuario se respeta y Desktop mantiene el portal deshabilitado; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.43 por W0621 preexistente); sin cambios; Refs: #1920 |
 | `tests/test_portal_batch_serial_display.py` | 1 | pending |
 | `tests/test_portal_dashboard_truncation.py` | 3 | pending |
 | `tests/test_portal_party_revocation.py` | 15 | pending |
@@ -7530,6 +7530,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: eliminar la preferencia por `company_defaults` hizo que se eligiera “Serie Alterna” y falló la prueba con un `naming_series_id` distinto al predeterminado; la mutación se restauró y la fuente productiva quedó limpia.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con dos compañías; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.33 pasan. Pylint conserva `W0621`; se retiró un reimport local de `Accounts`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `5a86f468` (`test: verifica serie predeterminada de vales`), Refs: #1992.
+
+### Revisión individual: `tests/test_portal_access_alignment.py`
+
+- Módulo: portal de clientes/proveedores, alineación entre login y guard de acceso con las reglas Cloud (#1920).
+- Línea base y final: 6 passed en 12.29 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 6. Un usuario con rol `customer` pero sin clasificación no entra al portal; un `customer` sin party/compañía tampoco; los perfiles customer y supplier con asociaciones activas se redirigen a su portal y obtienen 200; el HTML respeta el idioma del usuario; en Desktop el login no redirige al portal y el guard no devuelve 200.
+- Recálculo/contrato: no hay cifras derivadas. El contrato es de autorización: login y guard deben coincidir, sin que un rol aislado o una clasificación sin asociación abran el portal. Los cuatro perfiles negativos/positivos cubren ambos lados de la regla.
+- Capacidad de detección: una discrepancia entre login y guard haría fallar la combinación de redirección y código HTTP; el caso Desktop detectaría una habilitación accidental del portal en modo escritorio. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con roles predeterminados y usuarios reales; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.43 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
