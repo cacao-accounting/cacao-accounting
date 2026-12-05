@@ -1153,7 +1153,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_qa3_missing_msgids.py` | 8 | audited; KEEP 8: los msgid de compañía, plantilla duplicada, duplicado independiente, booleano, UOM, placeholder de presupuesto y estado terminal tienen traducción inglesa; una entrada ausente se devuelve cruda; baseline/final 8 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1966, #1929, #2377, #1197, #1927, #1780, #1702 |
 | `tests/test_query_inventory_inert_dates_1131.py` | 4 | audited; KEEP 4: el esquema público de lotes/series no declara `date_from`/`date_to` y el handler no los acepta, evitando filtros inertes; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1131 |
 | `tests/test_query_tool_audit_redaction.py` | 1 | audited; KEEP 1: la auditoría persiste `***` para api_key/password/secret/token anidados en listas y no conserva ninguno de los cinco secretos; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.70 por R0914/W0621 preexistentes); sin cambios; Refs: #1131 |
-| `tests/test_query_tool_redaction_nested_lists.py` | 2 | pending |
+| `tests/test_query_tool_redaction_nested_lists.py` | 2 | audited; REFACTOR 1: agrega SPDX y docstrings, Pylint 10/10; KEEP 2 (serialización y persistencia redactan api_key/password/secret/token/access_token en listas anidadas); baseline/final 2 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2178, #2238 |
 | `tests/test_query_tool_schema_isolation.py` | 4 | pending |
 | `tests/test_query_tools_audit_module.py` | 1 | pending |
 | `tests/test_query_tools_banking_purchase_scope.py` | 5 | pending |
@@ -8650,6 +8650,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: no redactar listas anidadas dejaría los secretos en la auditoría. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada con limpieza de esquema/engine; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.70 pasan. Pylint conserva `R0914`/`W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_query_tool_redaction_nested_lists.py`
+
+- Módulo: query tools / auditoría, redacción de secretos en listas y listas anidadas (#2178, #2238).
+- Línea base y final: 2 passed en 8.95 s con xdist.
+- Clasificación: REFACTOR 1. Se agregó la cabecera SPDX que faltaba y docstrings a ambos casos, dejando Pylint en 10/10. KEEP 2: `serialize_parameters` redacta `password`, `api_key`, `nested.secret`, `tokens[].token` y `access_token` preservando `plain`/`ok`; `log_query_tool_event` persiste la misma redacción y ningún secreto aparece en `after_json`.
+- Recálculo/contrato: la estructura del filtro debe conservarse con `***` en las claves sensibles. La segunda prueba recorre el JSON persistido, no solo el objeto en memoria.
+- Capacidad de detección: una lista anidada sin redactar dejaría el secreto en auditoría; el recorrido de valores lo detecta. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app SQLite en memoria y prueba pura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2178.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
