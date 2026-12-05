@@ -7,6 +7,8 @@ La reimportación rechaza una identificación ya registrada; la base impone
 la unicidad y las bases existentes se auditan sin fusionar duplicados.
 """
 
+# pylint: disable=redefined-outer-name  # pytest inyecta esta fixture por argumento.
+
 from __future__ import annotations
 
 from uuid import uuid4
@@ -119,7 +121,7 @@ def test_import_persist_rechecks_and_does_not_duplicate(tax_id_scenario):
             [{"nombre": "Nuevo cliente", "identificacion_fiscal": "J-123456"}],
             {"company_id": None},
         )
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="ya está registrada"):
             adapter.persist_document(documents)
         database.session.rollback()
         count = database.session.execute(
@@ -155,7 +157,7 @@ def test_legacy_duplicate_without_key_still_blocks_new_imports(tax_id_scenario):
 
         errors = adapter.validate_row({"nombre": "Nuevo", "identificacion_fiscal": "leg 777"})
         assert any("ya está registrada" in error for error in errors)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="ya está registrada"):
             adapter.persist_document(
                 adapter.build_document([{"nombre": "Nuevo", "identificacion_fiscal": "leg 777"}], {"company_id": None})
             )
