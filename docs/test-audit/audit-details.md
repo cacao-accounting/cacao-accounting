@@ -1125,7 +1125,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_receipt_return_approval.py` | 8 | audited; REFACTOR 1: simplifica cinco `== []` a `not ...`; KEEP 8 (origen OC, cantidad, devoluciones secuenciales, compañía/proveedor, relectura de origen y allocations canceladas); baseline/final 8 passed con xdist; seis linters OK (Pylint 9.87 por R0914 preexistente); commit pendiente; Refs: #2283 |
 | `tests/test_purchase_receipt_return_cancel_postgresql.py` | 2 | audited; KEEP 2 (skipped local; requieren PostgreSQL/MySQL y CHECK_DATABASE): devolución y cancelación no confirman ambas; el ganador deja evidencia completa y el perdedor no deja GL/stock/transición parcial ni permite reintento; baseline/final 2 skipped con xdist; seis linters OK (Pylint 9.62 por W0718/R0915 preexistentes); sin cambios; Refs: #2311 |
 | `tests/test_purchase_receipt_return_concurrency_database.py` | 1 | audited; KEEP 1 (skipped local; requiere motor externo y CHECK_DATABASE): dos devoluciones de 3 contra una recepción de 4 producen una asignada y una rechazada; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.73 por W0613/W0718 preexistentes); sin cambios; Refs: #2311 |
-| `tests/test_purchase_receipt_return_posting.py` | 7 | pending |
+| `tests/test_purchase_receipt_return_posting.py` | 7 | audited; REFACTOR 1: simplifica una aserción de dependencias vacías; KEEP 7 (cuenta puente obligatoria, devolución conserva capas/GL por libro, cancelaciones liberan dependencias y nota física bloquea); baseline/final 7 passed con xdist; seis linters OK (Pylint 9.74 por W0212/R0915 preexistentes); commit pendiente; Refs: #759, #2311 |
 | `tests/test_purchase_receipt_return_repeated_items_1521.py` | 2 | pending |
 | `tests/test_purchase_receipt_submit_lock.py` | 4 | pending |
 | `tests/test_purchase_receipt_warehouse_required.py` | 2 | pending |
@@ -8370,6 +8370,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: permitir ambas dejaría 6 devueltas sobre 4 y fallaría el resultado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: motor externo, pool limitado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.73 pasan. Pylint conserva `W0613`/`W0718`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_receipt_return_posting.py`
+
+- Módulo: S2P / devolución física posteada, valoración por capas, GL por libro y dependencias de cancelación (#759, #2311).
+- Línea base y final: 7 passed en 18.03 s con xdist.
+- Clasificación: REFACTOR 1. Se cambió `assert active_cancellation_dependencies(...) == []` por `assert not ...`, eliminando `C1803`. KEEP 7: sin cuenta puente no se postea ni crea SLE/SVL/GL; con cuenta puente válida sí; la devolución conserva la capa/movimiento/GL originales y agrega capas compensatorias y GL por libro por -40; cancelar la devolución libera la recepción; una nota física activa bloquea la cancelación; cancelar la entrega libera la recepción; la recepción toma el lock de valuación antes de la evidencia.
+- Recálculo/contrato: 10 - 4 = 6 unidades y 100 - 40 = 60 de valor histórico; la devolución postea -4/-40 con `source_layer_id` original; el GL de cada libro cuadra en 40; la nota física de 40 deja el saldo de la factura en 60 y su propio saldo en 0.
+- Capacidad de detección: reescribir la capa original, omitir el GL por libro o permitir cancelar con nota activa haría fallar las aserciones. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.74 pasan. Pylint conserva `W0212`/`R0915`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #759.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
