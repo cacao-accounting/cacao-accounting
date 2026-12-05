@@ -1132,7 +1132,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_reconciliation_advance_approval_1567.py` | 2 | audited; KEEP 2: con revisión pendiente no se aplica el flag de anticipos, y al ejecutar la revisión aprobada se aplican matching y anticipos; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1567 |
 | `tests/test_purchase_reconciliation_currency.py` | 1 | audited; KEEP 1: el reporte distingue totales nominales iguales por moneda (EUR/USD 100) y el panel etiqueta USD 25 con enlaces al recibo y a las dos facturas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.51 por R0914/W0613 preexistentes); sin cambios; Refs: #1942 |
 | `tests/test_purchase_reconciliation_idempotency_scope.py` | 4 | audited; KEEP 4: el replay de la misma factura devuelve la conciliación registrada, otra factura con la misma clave es conflicto sin persistir, la búsqueda ocurre tras el lock y una clave cancelada sigue visible; baseline/final 4 passed con xdist; seis linters OK (Pylint 8.99 por W0212/W0621 preexistentes); sin cambios; Refs: #1076 |
-| `tests/test_purchase_reconciliation_matched_qty.py` | 8 | pending |
+| `tests/test_purchase_reconciliation_matched_qty.py` | 8 | audited; KEEP 8: 2-way y 3-way sobre-facturados reportan las 5 asignadas, UOM omitida usa la base, un match fallido reporta 0 y borrar líneas fuente no elimina la evidencia de conciliación; baseline/final 8 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #1076, #1425 |
 | `tests/test_purchase_reconciliation_pending_cutoff.py` | 3 | pending |
 | `tests/test_purchase_reconciliation_replay_1363.py` | 1 | pending |
 | `tests/test_purchase_request_cancelled_offer_close_1423.py` | 2 | pending |
@@ -8439,6 +8439,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la clave es única y pertenece a una factura; no puede devolver evidencia de otra ni perderse al cancelar. La prueba de orden usa spies y verifica `["get", "find"]`.
 - Capacidad de detección: omitir el alcance de factura devolvería 100 de la factura A para B; buscar antes del lock introduciría una carrera; ignorar canceladas chocaría con unicidad. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 8.99 pasan. Pylint conserva `W0212`/`W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_reconciliation_matched_qty.py`
+
+- Módulo: S2P / conciliación, `matched_qty` persistida y evidencia de líneas fuente.
+- Línea base y final: 8 passed en 14.75 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 8. Una factura de 6 contra OC/recepción de 5 reporta `matched_qty=5` y coincide con las líneas persistidas/evento en 2-way y 3-way; UOM omitida usa la base; un match fallido reporta 0; borrar cualquier línea fuente (OC, recepción o factura) viola integridad y conserva la evidencia.
+- Recálculo/contrato: la cantidad publicada debe ser la asignada, no la facturada; la evidencia de conciliación no debe desaparecer por cascada. Las pruebas comparan encabezado, detalle y payload del evento.
+- Capacidad de detección: publicar 6 en vez de 5 o permitir cascada borraría la evidencia y fallaría las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.52 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
