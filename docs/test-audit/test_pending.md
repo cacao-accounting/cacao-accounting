@@ -2,7 +2,6 @@
 |---|---|
 | `tests/test_currency_precision_policy_2534.py` | pending |
 | `tests/test_currency_rounding_multi_ledger_2534.py` | pending |
-| `tests/test_petty_cash_reconciliation_confirm_recalculates.py` | pending |
 | `tests/test_petty_cash_reconciliation_currency.py` | pending |
 | `tests/test_petty_cash_reconciliation_currency_selector.py` | pending |
 | `tests/test_petty_cash_reconciliation_form_state.py` | pending |

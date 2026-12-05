@@ -1023,7 +1023,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_no_active_book_2314.py` | 5 | audited; KEEP 5: listado y detalle renderizan el fondo específico sin libro activo; crear conciliación se rechaza sin persistir; editar conciliación se rechaza sin mutar fecha/importe/diferencia/estado/docstatus; test de fixture confirma restauración de módulo previamente deshabilitado. REFACTOR elimina `date.today()` y fija `FECHA=2026-05-15` dentro del período P2026-05; reemplaza respuesta genérica por el nombre real del fondo en ambos GET. Montos `100.00` corresponden a saldos configurados (diferencia independiente = counted 100.00 − expected 100.00 = 0.00); no se recalculan saldos de ledger. Fixture restaura libros modificados. Baseline 5 passed en 15.11 s; final 5 passed en 16.15 s con xdist. Black, Ruff, Flake8, mypy, pylint -E y pydocstyle OK. Sin mutation testing ni cambios productivos. Commit `05609b03`. Refs: #2314 |
 | `tests/test_petty_cash_open_vouchers_history_1830.py` | 5 | pending |
 | `tests/test_petty_cash_overdraft_1188.py` | 6 | audited; KEEP 4, ADD 2 frontera: faltante exacto al límite se autoriza y fondo con límite cero rechaza; saldo disponible 0, faltante 40/50/60; baseline 4 passed, final 6 passed con xdist; mutación `>`→`>=` detectada; seis linters OK (Pylint 9.09 por W0621 de fixture preexistente); commit `ffda9252`; Refs: #1188 |
-| `tests/test_petty_cash_reconciliation_confirm_recalculates.py` | 2 | pending |
+| `tests/test_petty_cash_reconciliation_confirm_recalculates.py` | 2 | audited; REFACTOR 2: elimina helper privado y verifica recálculo por rechazo sin explicación y cifras finales 70/30; baseline/final 2 passed con xdist; mutación que conserva expected_cash detectada; seis linters OK; commit `2e3ce883`; Refs: #1230 |
 | `tests/test_petty_cash_reconciliation_currency.py` | 6 | pending |
 | `tests/test_petty_cash_reconciliation_currency_selector.py` | 4 | pending |
 | `tests/test_petty_cash_reconciliation_form_state.py` | 2 | pending |
@@ -7350,6 +7350,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: cambiar temporalmente `shortfall > limit` por `shortfall >= limit` hizo fallar el caso del límite exacto; la mutación se restauró y el archivo productivo quedó limpio.
 - Calidad/paralelismo: SQLite aislada por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.09 pasan. Pylint conserva los avisos `W0621` por el nombre del fixture en los parámetros de las pruebas, patrón preexistente en el archivo; se agregó docstring al fixture. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `ffda9252` (`test: cubre límites de sobregiro de caja chica`), Refs: #1188.
+
+### Revisión individual: `tests/test_petty_cash_reconciliation_confirm_recalculates.py`
+
+- Módulo: CTM / caja chica, confirmación de conciliación con recálculo de cifras al corte (#1230).
+- Línea base: 2 passed en 9.53 s con xdist. Resultado final: 2 passed en 9.53 s con xdist.
+- Clasificación: REFACTOR 2 pruebas para eliminar la importación y lectura del helper privado `_petty_cash_reconciliation_derived_values`; el contrato se verifica con la API pública. El primer caso sigue comprobando que un gasto posterior al borrador obliga a explicar la diferencia y que la confirmación fija 70 esperados y 30 de faltante; el segundo conserva el snapshot sin cambios (100 y diferencia cero).
+- Recálculo independiente: saldo GL 100, gasto de 30 acreditado a caja deja 70 esperados; contado 100 produce diferencia 30. Sin movimientos nuevos, 100 − 0 = 100 y diferencia cero.
+- Capacidad de detección: conservar `expected_cash` del borrador en lugar de recalcular hizo que el primer caso no exigiera explicación (`DID NOT RAISE`); la mutación se restauró y la fuente productiva quedó limpia.
+- Calidad/paralelismo: SQLite aislada por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `2e3ce883` (`test: verifica recálculo por contrato público`), Refs: #1230.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
