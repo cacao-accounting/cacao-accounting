@@ -908,7 +908,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_non_finite_http_1544.py` | 3 | audited; REFACTOR 3→3; HTTP exige rechazo visible y ausencia de persistencia; mutación del coercer detectada |
 | `tests/test_non_finite_totals_1544.py` | 2 | audited; REFACTOR 2→2; error de finitud específico y preservación de totales existentes; mutación detectada |
 | `tests/test_note_list_pagination_status_1792.py` | 5 | audited; REFACTOR fixture; KEEP 5 contratos; mutación de endpoint incorrecto detectada; final 5 passed |
-| `tests/test_num2words_apocope.py` | 26 | pending |
+| `tests/test_num2words_apocope.py` | 26 | audited; KEEP 26; REFACTOR 2 importes de float a Decimal; mutación detectó 8 regresiones |
 | `tests/test_numeric_configuration_boundaries.py` | 13 | pending |
 | `tests/test_o2c_credit_sale.py` | 3 | pending |
 | `tests/test_o2c_edit_error_handling.py` | 9 | pending |
@@ -6659,3 +6659,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: se reemplazó temporalmente el endpoint dinámico de paginación de compras por el endpoint de nota de crédito; la variante de débito falló y las demás cuatro pasaron. El template se restauró byte por byte; el diff productivo quedó vacío.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; prueba final con 4 workers.
 - Commit de pruebas: `3666c54d` (`test: simplifica fixture de paginación`, Refs: #1792).
+
+
+### Revisión individual: `tests/test_num2words_apocope.py`
+
+- Módulo: conversión monetaria a texto en español e inglés (#1029). El issue especifica la diferencia entre UNO final y UN/VEINTIÚN antes de una escala.
+- Dependencias: solo `num2words` y valores esperados explícitos; no usa fixtures, mocks ni estado compartido.
+- Línea base: 26 passed en 9.94 s con `pytest -n auto`. Final: 26 passed en 12.45 s con `pytest -n auto`.
+- Clasificación: KEEP los 26 escenarios que cubren cifra aislada, todas las decenas compuestas pertinentes, centenas, miles, millones, resto tras millón, centavos, signo negativo e inglés; REFACTOR los dos importes fraccionarios de `float` a `Decimal`. 26→26.
+- Validación lingüística y resultados: RAE/ASALE DPD §2.2-2.3 explica la apócope ante sustantivo, no en la forma aislada; §2.3 da “treinta y un mil toneladas”. Véase [DPD, «uno, una»](https://www.rae.es/dpd/uno). Así, 31 aislado → `TREINTA Y UNO`, 31 000 → `TREINTA Y UN MIL`, 1 000 001 → `UN MILLÓN UNO`. Recalculo centavos: `Decimal("31000.50")` = entero 31 000 + 50/100; `Decimal("-31.50")` conserva 31 + 50/100 y antepone `MENOS`. El resolver inglés conserva `THIRTY ONE THOUSAND`.
+- Mutation check: apocopar siempre la unidad final (`if unidades == 1`) causó 8 fallos y 18 casos pasaron; la mutación se restauró byte por byte, y el diff productivo quedó vacío.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan; final con 4 workers. No hubo cambios productivos.
+- Commit de pruebas: `dcf31b11` (`test: usa Decimal en regresión de apócope`, Refs: #1029).
