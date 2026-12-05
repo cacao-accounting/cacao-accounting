@@ -6,10 +6,11 @@
 | `tests/test_currency_rounding_multi_ledger_2534.py` | pending |
 | `tests/test_i2f_uom_transfer_http_2438.py` | pending |
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
+| `tests/test_journal_currency_rounding_2534.py` | pending |
 | `tests/test_o2c_http_lifecycle_2438.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
+| `tests/test_purchase_invoice_two_way_auto_2438.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
-| `tests/test_sales_currency_rounding_2534.py` | pending |
 | `tests/test_r2r_hierarchy_company_scope.py` | pending |
 | `tests/test_r2r_income_statement_cost_classification.py` | pending |
 | `tests/test_r2r_journal_http_reports_2438.py` | pending |
@@ -56,6 +57,7 @@
 | `tests/test_sales_catalog_price_quantity.py` | pending |
 | `tests/test_sales_credit_limit_concurrency.py` | pending |
 | `tests/test_sales_credit_note_source_links.py` | pending |
+| `tests/test_sales_currency_rounding_2534.py` | pending |
 | `tests/test_sales_customer_role_writers.py` | pending |
 | `tests/test_sales_debit_note_without_source_credit.py` | pending |
 | `tests/test_sales_delivery_service_lines_1226.py` | pending |
