@@ -1167,7 +1167,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_r2r_budget_import_owner_scope.py` | 3 | audited; KEEP 3: un lote validado de otro presupuesto/empresa se rechaza sin cambiar estado ni insertar líneas; el presupuesto dueño importa 1 línea y la ruta HTTP muestra el error de pertenencia; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.67 por W0621 preexistente); sin cambios; Refs: #1488 |
 | `tests/test_r2r_budget_line_integrity.py` | 3 | pending |
 | `tests/test_r2r_cash_flow_statement.py` | 2 | audited; KEEP 2: el flujo concilia utilidad 80, inversión -10, cambio 70, apertura 50 y cierre 120 con diferencia 0; una reversa interperíodo deja utilidad -20, cambio -30, apertura 150 y cierre 120; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.68 por W0621 preexistente); sin cambios; Refs: #647 |
-| `tests/test_r2r_cost_center_hierarchy.py` | 4 | pending |
+| `tests/test_r2r_cost_center_hierarchy.py` | 4 | audited; REFACTOR 1: elimina reimports locales; KEEP 4 (3 passed, 1 skipped PostgreSQL/MySQL): rechazo de padre inválido/empresa, hijo editable, borrado bloqueado con hijos, ciclo concurrente y grupo vacío eliminable; baseline/final 3 passed + 1 skipped con xdist; seis linters OK (Pylint 9.77 por R0915 preexistente); commit local pendiente de push; Refs: #1778 |
 | `tests/test_r2r_exchange_revaluation.py` | 13 | pending |
 | `tests/test_r2r_hierarchy_company_scope.py` | 14 | pending |
 | `tests/test_r2r_income_statement_cost_classification.py` | 21 | pending |
@@ -8790,6 +8790,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: omitir la inversión o no incluir la reversa daría diferencias distintas de 0. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.68 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_r2r_cost_center_hierarchy.py`
+
+- Módulo: R2R / centros de costo, jerarquía padre-hijo, borrado y concurrencia (#1778).
+- Línea base y final: 3 passed, 1 skipped en 9.59 s con xdist. El skip es el caso de locking PostgreSQL/MySQL con `CHECK_DATABASE`, cubierto por CI.
+- Clasificación: REFACTOR 1. Se eliminaron dos imports locales redundantes (`CostCenter`, `uuid4`), removiendo `W0404`. KEEP 4: no se puede convertir un grupo con hijos en no-grupo ni moverlo a otra compañía; un hijo conserva padre y permite editar su nombre; un padre con hijos no se elimina; dos ramas concurrentes no crean ciclo; un grupo vacío sí se elimina.
+- Recálculo/contrato: el árbol debe permanecer acíclico y dentro de la compañía; la marca `group` no impide borrar un grupo vacío. Las pruebas combinan HTTP y servicio, con limpieza de accesos/módulo.
+- Capacidad de detección: permitir cambiar el grupo o crear un ciclo rompería la jerarquía; borrar un padre con hijos dejaría referencias huérfanas. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base del worker y motores externos bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.77 pasan. Pylint conserva `R0915`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1778.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
