@@ -1183,7 +1183,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_recurring_partial_retry.py` | 1 | audited; REFACTOR 1: copyright y docstring. KEEP 1: un lote con plantilla válida e inválida aplica una sola (2 líneas GL, 50 = 50) y reporta error; el reintento devuelve la misma aplicación sin duplicar comprobante ni GL; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.78 por R0914); commit local pendiente de push; Refs: #1776 |
 | `tests/test_recurring_period_identity_idempotency.py` | 4 | audited; REFACTOR 1: corrige acentos en docstrings. KEEP 4: renombrar el período no duplica la aplicación y conserva el nombre original, el reintento idéntico devuelve la misma aplicación, un período inexistente falla sin aplicar y una plantilla revertida en el período lanza error de negocio; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #1815 |
 | `tests/test_recurring_template_account_validation_1150.py` | 5 | audited; KEEP 5: crear con cuenta nula/vacía/espacios falla antes de persistir; una plantilla legacy con cuenta vacía no avanza a aprobada ni aplicada y conserva estado y ausencia de aplicación; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1150 |
-| `tests/test_recurring_template_company_filters.py` | 1 | pending |
+| `tests/test_recurring_template_company_filters.py` | 1 | audited; KEEP 1: los seis selectores de cuenta y dimensiones observan `#company` y limpian sus modelos al cambiar de compañía; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1632 |
 | `tests/test_recurring_template_frequency_and_balance.py` | 9 | pending |
 | `tests/test_recurring_template_list_render.py` | 6 | pending |
 | `tests/test_recurring_template_negative_amounts.py` | 7 | pending |
@@ -8949,6 +8949,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: toda línea requiere cuenta antes de persistir o avanzar de estado; el rechazo no debe dejar cabecera huérfana. Las pruebas usan el servicio y modelos reales.
 - Capacidad de detección: aceptar cuentas vacías generaría asientos inválidos o fallos tardíos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_recurring_template_company_filters.py`
+
+- Módulo: R2R / plantilla recurrente, filtros por compañía (#1632).
+- Línea base y final: 1 passed en 9.36 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. El HTML contiene seis `filterSources: ["#company"]` y `onClear` limpia cuenta, centro de costo, unidad, proyecto y tercero al cambiar la compañía.
+- Recálculo/contrato: los selectores dependientes deben invalidarse al cambiar la cabecera para no conservar valores de otra compañía. La prueba inspecciona la plantilla real.
+- Capacidad de detección: conservar la cuenta de la compañía anterior al cambiar el encabezado permitiría líneas inválidas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: prueba de solo lectura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
