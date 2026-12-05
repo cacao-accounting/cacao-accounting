@@ -4,6 +4,7 @@
 | `tests/test_currency_precision_policy_2534.py` | pending |
 | `tests/test_currency_rounding_multi_ledger_2534.py` | pending |
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
+| `tests/test_o2c_http_lifecycle_2438.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
 | `tests/test_print_validation_uniqueness.py` | pending |
 | `tests/test_prior_payment_net_1440.py` | pending |
