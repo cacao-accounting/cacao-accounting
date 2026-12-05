@@ -1066,7 +1066,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_pdf_page_settings.py` | 19 | audited; KEEP 19 (17 passed, 2 skip condicionales por WeasyPrint): CSS no impone tamaño, márgenes no alteran página, defaults letter/portrait, settings inválidos rechazados en servicio y rutas admin, preview/PDF respetan la plantilla y el PDF real expone el MediaBox correcto; baseline/final 17 passed + 2 skipped con xdist; seis linters OK (Pylint 9.80 por W0718/W0212 preexistentes); sin cambios; Refs: #1930 |
 | `tests/test_print_pdf_resource_security.py` | 4 | audited; KEEP 4: el PDF no contacta URLs de plantilla, el fetcher sirve SVG estático/data URI y rechaza hosts, esquemas, rutas y symlinks fuera de static; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.35 por W0212/C1803 preexistentes); sin cambios; seguridad de recursos PDF |
 | `tests/test_print_purchase_sample_context_1844.py` | 9 | audited; KEEP 9: los samples de compras usan proveedor y prefijo propios en facturas, notas y documentos de compra; el sample de venta conserva cliente y FAC; baseline/final 9 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1844 |
-| `tests/test_print_return_url.py` | 9 | pending |
+| `tests/test_print_return_url.py` | 9 | audited; REFACTOR 1: ordena imports para eliminar C0411/C0412; KEEP 9 (URLs externas, esquemas, barra invertida, control, vacío y ruta interna); baseline/final 9 passed con xdist; seis linters OK (Pylint 8.42 por W0621 preexistente); commit pendiente de push; Refs: #1923 |
 | `tests/test_print_template_css_security.py` | 15 | pending |
 | `tests/test_print_template_duplication.py` | 2 | pending |
 | `tests/test_print_template_global_uniqueness.py` | 9 | pending |
@@ -7780,6 +7780,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: devolver el contexto de ventas en un doctype de compra haría fallar número, proveedor o ausencia de `customer`. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: registro reiniciado por prueba, sin base de datos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_return_url.py`
+
+- Módulo: impresión, saneamiento de la URL de retorno de la vista previa (#1923).
+- Línea base y final: 9 passed en 30.24 s con xdist.
+- Clasificación: REFACTOR 1. Se reordenaron los imports (`flask` antes de `cacao_accounting` y el paquete agrupado) para eliminar `C0411`/`C0412` de Pylint; las aserciones no cambiaron. KEEP 9 pruebas: `//`, barra invertida, `%5C`, `https`, `javascript:`, NUL, vacío y `None` caen al inicio; una ruta interna se conserva.
+- Recálculo/contrato: la URL de retorno solo puede ser una ruta interna. La parametrización cubre los vectores habituales de open redirect y la prueba positiva evita un saneamiento que rompa la navegación.
+- Capacidad de detección: aceptar cualquier esquema/host o una barra invertida haría fallar el caso correspondiente; rechazar rutas internas fallaría el control positivo. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 8.42 pasan. Pylint conserva `W0621` por el fixture. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push (ver bitácora), Refs: #1923.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
