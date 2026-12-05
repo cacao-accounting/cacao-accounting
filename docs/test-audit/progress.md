@@ -4,11 +4,11 @@
 | Archivos auditados presentes | 946 | Registro detallado conservado en [audit-details.md](audit-details.md) |
 | Archivos pendientes | 1 | Diferencia entre el inventario actual y las rutas auditadas presentes |
 | Cambios de inventario desde la línea base | 17 eliminados, 2 agregados | 962 iniciales → 947 actuales |
-| Último archivo conciliado | `tests/test_purchase_invoice_flow_posting_2438.py` | Auditado; controles Cloud activos; xdist 1 + lote 42 passed; mutation detectada; linters workflow pasan; Pylint global 9.59/10 (exit 28, avisos preexistentes); commit en curso |
+| Último archivo conciliado | `tests/test_purchase_invoice_flow_posting_2438.py` | Auditado; controles Cloud activos; xdist 1 + lote 42 passed; mutation detectada; lint CI pasa; Pylint global 9.59/10 (exit 28, avisos preexistentes); test commit `ba5c95f9` |
 | Siguiente archivo pendiente | `tests/test_purchase_invoice_traceability_display_2533.py` | Establecer baseline después de completar commit del anterior |
 | Fixtures/configuración/helpers de prueba | Pendiente de inventario transversal | Incluye `tests/conftest.py` y configuración pytest |
 | Rama / HEAD de código probado | `development` / `46d3cf76bc0995ea9960232959fc94ff2a19b975` | El commit de bitácora posterior es documentación solamente |
-| HEAD local previo a esta actualización | `b9aa41d1` | No publicado; commit de auditoría #2438 pendiente |
+| Commit de auditoría más reciente | `ba5c95f9` | #2438; local, no publicado |
 | CI GitHub del estado local | No verificado | No se hizo push |
 | Cambios al código productivo | Ninguno | Mutaciones temporales restauradas; árbol productivo limpio |
 | Prueba global final en HEAD actual | Pendiente | `pytest -n auto` y worker-count alternativo |
