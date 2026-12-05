@@ -6457,3 +6457,13 @@
 - Mutation testing: se movió temporalmente el campo oculto `_no` delante del checkbox en los dos templates. Los dos POST completos fallaron al comparar el estado persistido (las casillas verdaderas pasaron a falsas). Templates restaurados byte por byte, `git diff --quiet -- cacao_accounting` confirmó ausencia de cambios productivos y el archivo volvió a pasar.
 - Aislamiento/calidad: UUID por compañía, cleanup del módulo restaurando su estado anterior; ninguna fixture compartida modificada. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. Sin cambios a producción, workflows, configuración xdist, dependencias o coverage.
 - Commit de pruebas: `2b21cc1b` (`test: refactor matching form contracts`).
+
+### Revisión individual: `tests/test_matching_config_legacy_invalid.py`
+
+- Módulo: configuración de matching S2P/AP en modo Desktop y Cloud con revisión de control. Contrato #1568: un valor legacy inválido puede corregirse mediante cambio explícito; Cloud conserva la propuesta para aprobación independiente y no aplica antes de aprobación.
+- Línea base: 2 passed en 7.86 s bajo xdist. Resultado final: 2 passed en 9.51 s bajo xdist; con los otros dos archivos de matching relacionados, 58 passed en 12.78 s.
+- Clasificación: REFACTOR reemplaza `result is refreshed or result is not None` (permite casi cualquier resultado) por la compañía, tolerancia retornada y tolerancia persistida exactas. Refactoriza construcción de los valores de corrección en helper del test. REFACTOR el flujo Cloud para verificar que Infinity sigue persistido mientras la propuesta está pendiente y que el estado de la propuesta queda `Approved` tras aprobar; conserva la prueba de que un nuevo Infinity se rechaza. Conteo 2→2.
+- Comprobación independiente: Infinity no es un valor finito aceptable para tolerancia; una corrección explícita de 5 debe persistirse como Decimal `5.0000` por la columna de cuatro decimales. No es cálculo fiscal ni asiento; no se extrapola una regla normativa.
+- Aislamiento: se usa el fixture contable aislado, cambios de modo se restauran en `finally`; escenario cloud ejecuta solicitud y aprobación reales, no mockea la lógica de configuración.
+- Validación: Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No se modificó código productivo ni fixtures comunes. Mutation test no ejecutado para el cambio de assertions; el mutante de resultado no-configuración se hace detectable al exigir los valores públicos de retorno y persistencia.
+- Commit de pruebas: `04056f94` (`test: refuerza corrección de matching legacy`).
