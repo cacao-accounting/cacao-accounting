@@ -1074,7 +1074,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_template_versions_ui.py` | 3 | audited; KEEP 3: el listado enlaza el historial, la ruta renderiza versiones, fechas, notas, tamaño y orientación, y un usuario sin rol administrativo recibe 403; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1931 |
 | `tests/test_print_validation_uniqueness.py` | 4 | audited; KEEP 4: el constraint rechaza dos validaciones del mismo documento, la carrera conserva una fila y su token, y el filtro datetime tolera sellos de texto y datetime; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.68 por W0621 preexistente); sin cambios; Refs: #2131 |
 | `tests/test_prior_payment_net_1440.py` | 1 | audited; KEEP 1: dos pagos previos de 40 y 30 se suman una sola vez (70, no 140) al prorratear, usando referencias y relaciones reales; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1440 |
-| `tests/test_profile_length_validation.py` | 20 | pending |
+| `tests/test_profile_length_validation.py` | 20 | audited; KEEP 20: perfil, alta y edición rechazan nombre/nombre2/apellidos >80, correo >150 y teléfono >50; los límites exactos son válidos; el POST real no persiste un nombre de 81 y muestra el mensaje propio; baseline/final 20 passed con xdist; seis linters OK (Pylint 9.73 por C2401 preexistente); sin cambios; Refs: #1913 |
 | `tests/test_project_capitalization_atomicity.py` | 1 | pending |
 | `tests/test_project_capitalization_reversal_1774.py` | 3 | pending |
 | `tests/test_purchase_audit_snapshot.py` | 10 | pending |
@@ -7859,6 +7859,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: cada pago previo debe contarse una vez; duplicarlo por referencias + relaciones produciría 140. La prueba pasa un `voucher_net` controlado para aislar el cálculo del neto.
 - Capacidad de detección: sumar dos veces las mismas asignaciones haría fallar el resultado 70. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada `entorno_contable`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_profile_length_validation.py`
+
+- Módulo: autenticación / perfil, límites varchar compartidos por perfil, alta y edición de usuarios (#1913).
+- Línea base y final: 20 passed en 10.91 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 20. Los tres formularios rechazan un carácter por encima de 80 (nombres y apellidos), 150 (correo) y 50 (teléfono); los valores exactos en el límite son válidos; el POST real de perfil con 81 caracteres devuelve 200 con el mensaje propio y conserva el nombre anterior en base de datos.
+- Recálculo/contrato: la validación debe ocurrir en el formulario, antes de PostgreSQL, y no reemplazarse por el mensaje genérico de WTForms. La prueba HTTP comprueba además que no se persiste el valor inválido.
+- Capacidad de detección: retirar un límite o usar solo el mensaje genérico haría fallar la parametrización o la aserción del texto traducido. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y el cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.73 pasan. Pylint conserva `C2401` por el nombre no ASCII de la constante. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
