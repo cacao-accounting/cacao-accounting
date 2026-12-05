@@ -1024,7 +1024,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_open_vouchers_history_1830.py` | 5 | pending |
 | `tests/test_petty_cash_overdraft_1188.py` | 6 | audited; KEEP 4, ADD 2 frontera: faltante exacto al límite se autoriza y fondo con límite cero rechaza; saldo disponible 0, faltante 40/50/60; baseline 4 passed, final 6 passed con xdist; mutación `>`→`>=` detectada; seis linters OK (Pylint 9.09 por W0621 de fixture preexistente); commit `ffda9252`; Refs: #1188 |
 | `tests/test_petty_cash_reconciliation_confirm_recalculates.py` | 2 | audited; REFACTOR 2: elimina helper privado y verifica recálculo por rechazo sin explicación y cifras finales 70/30; baseline/final 2 passed con xdist; mutación que conserva expected_cash detectada; seis linters OK; commit `2e3ce883`; Refs: #1230 |
-| `tests/test_petty_cash_reconciliation_currency.py` | 6 | pending |
+| `tests/test_petty_cash_reconciliation_currency.py` | 6 | audited; REFACTOR 2: elimina helper privado y verifica conversión/bloqueo por creación pública; conserva 4 contratos HTTP de lista, detalle y POST sin tasa o sin moneda de libro; 365 NIO→10 USD, esperado 0; baseline/final 6 passed con xdist; mutación de conversión detectada por 5 casos; seis linters OK; commit `2fae4ad0`; Refs: #1886 |
 | `tests/test_petty_cash_reconciliation_currency_selector.py` | 4 | pending |
 | `tests/test_petty_cash_reconciliation_form_state.py` | 2 | pending |
 | `tests/test_petty_cash_reconciliation_identity.py` | 3 | pending |
@@ -7360,6 +7360,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: conservar `expected_cash` del borrador en lugar de recalcular hizo que el primer caso no exigiera explicación (`DID NOT RAISE`); la mutación se restauró y la fuente productiva quedó limpia.
 - Calidad/paralelismo: SQLite aislada por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `2e3ce883` (`test: verifica recálculo por contrato público`), Refs: #1230.
+
+### Revisión individual: `tests/test_petty_cash_reconciliation_currency.py`
+
+- Módulo: CTM / caja chica multimoneda, conversión del saldo GL a la moneda del fondo y bloqueo sin tasa (#1886).
+- Línea base: 6 passed en 12.07 s con xdist. Resultado final: 6 passed en 9.33 s con xdist.
+- Clasificación: REFACTOR 2 pruebas para eliminar el helper privado `_petty_cash_reconciliation_derived_values` y usar `create_petty_cash_reconciliation`; el caso de conversión verifica las cifras persistidas y el de tasa faltante comprueba que no queda conciliación. KEEP los cuatro contratos HTTP de lista, detalle y POST sin tasa o sin moneda funcional del libro.
+- Recálculo independiente: 365 NIO del libro primario a tasa 36.5 NIO/USD son 10.0000 USD; un vale entregado de 10 USD deja efectivo esperado 0 y diferencia 0 al contar 0. Sin tasa EUR→NIO o sin moneda del libro no se resta moneda distinta ni se persiste la conciliación.
+- Capacidad de detección: sustituir la conversión por el saldo crudo hizo fallar 5 de los 6 casos (conversión, lista, detalle, bloqueo sin tasa y POST sin tasa); la mutación se restauró y la fuente productiva quedó limpia.
+- Calidad/paralelismo: SQLite aislada por prueba con limpieza de fondos, cuentas, vales y GL; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `2fae4ad0` (`test: verifica moneda por contrato público`), Refs: #1886.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
