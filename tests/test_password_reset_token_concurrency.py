@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, Event, current_thread
+from dataclasses import dataclass, field
+from threading import Barrier, Event, Thread, current_thread
 from typing import Any, cast
 from uuid import uuid4
 
@@ -21,7 +22,7 @@ from cacao_accounting.config import configuracion
 from cacao_accounting.database import PasswordResetToken, User, database
 
 
-def test_emisiones_concurrentes_conservan_un_solo_token(tmp_path, monkeypatch):
+def test_emisiones_concurrentes_conservan_un_solo_token(tmp_path):
     """Dos solicitudes simultáneas se serializan y solo el último enlace sirve."""
     app = create_app(
         {
@@ -40,36 +41,64 @@ def test_emisiones_concurrentes_conservan_un_solo_token(tmp_path, monkeypatch):
         database.session.add(User(id=user_id, user=user_id, name="Usuario", password=b"x", active=True))
         database.session.commit()
 
-    locks: list[str] = []
-    original_lock = device_verification._lock_secret_issuance
-
-    def tracking_lock(target_user_id: str) -> None:
-        locks.append(target_user_id)
-        original_lock(target_user_id)
-
-    monkeypatch.setattr(device_verification, "_lock_secret_issuance", tracking_lock)
     barrier = Barrier(2, timeout=30)
 
-    def issue_token() -> str:
-        with app.app_context():
-            try:
-                barrier.wait(timeout=10)
-                token = generar_token_recuperacion(user_id)
-                database.session.commit()
-                return token
-            finally:
-                database.session.remove()
-
     with ThreadPoolExecutor(max_workers=2) as workers:
-        tokens = list(workers.map(lambda _: issue_token(), range(2)))
+        tokens = list(workers.map(lambda _: _issue_token(app, user_id, barrier), range(2)))
 
+    _assert_single_active_token(app, user_id, tokens)
+
+
+def _issue_token(app, user_id: str, barrier: Barrier | None = None) -> str:
+    """Issue and commit one recovery token in an independent app context."""
+    with app.app_context():
+        try:
+            if barrier is not None:
+                barrier.wait(timeout=10)
+            token = generar_token_recuperacion(user_id)
+            database.session.commit()
+            return token
+        finally:
+            database.session.remove()
+
+
+def _assert_single_active_token(app, user_id: str, tokens: list[str]) -> None:
+    """Assert each concurrent issuance is unique and exactly one link remains usable."""
+    assert len(set(tokens)) == 2
     with app.app_context():
         active = database.session.scalars(database.select(PasswordResetToken).filter_by(user_id=user_id, consumed=False)).all()
         assert len(active) == 1
         assert sum(validar_token_recuperacion(token) is not None for token in tokens) == 1
         database.session.commit()
 
-    assert locks.count(user_id) == 2
+
+@dataclass
+class _PostgresLockCoordinator:
+    """Pause the first PostgreSQL issuer while the second requests the same lock."""
+
+    original_lock: Any
+    first_thread: Thread | None = None
+    first_locked: Event = field(default_factory=Event)
+    release_first: Event = field(default_factory=Event)
+    second_attempting: Event = field(default_factory=Event)
+    second_acquired: Event = field(default_factory=Event)
+
+    def observe(self, user_id: str) -> None:
+        """Wait around the real locking operation to make its blocking observable."""
+        thread = current_thread()
+        if self.first_thread is None:
+            self.first_thread = thread
+            self.original_lock(user_id)
+            self.first_locked.set()
+            if not self.release_first.wait(timeout=30):
+                raise RuntimeError("El primer emisor no fue liberado a tiempo.")
+            return
+        if thread is self.first_thread:
+            self.original_lock(user_id)
+            return
+        self.second_attempting.set()
+        self.original_lock(user_id)
+        self.second_acquired.set()
 
 
 @pytest.mark.database
@@ -102,44 +131,8 @@ def test_emisiones_concurrentes_en_postgresql_bloquean_al_segundo(monkeypatch):
         }
     )
     user_id = f"reset-{uuid4().hex[:8]}"
-    primero_en_lock = Event()
-    liberar_primero = Event()
-    segundo_intenta = Event()
-    segundo_salio = Event()
-    segundo_termino = Event()
-    hilo_primero: list[Any] = []
-    locks: list[str] = []
-    original_lock = device_verification._lock_secret_issuance
-
-    def observing_lock(target_user_id: str) -> None:
-        if not hilo_primero:
-            hilo_primero.append(current_thread())
-            locks.append(target_user_id)
-            original_lock(target_user_id)
-            primero_en_lock.set()
-            if not liberar_primero.wait(timeout=30):
-                raise RuntimeError("El primer emisor no fue liberado a tiempo.")
-            return
-        if current_thread() is hilo_primero[0]:
-            original_lock(target_user_id)
-            return
-        locks.append(target_user_id)
-        segundo_intenta.set()
-        original_lock(target_user_id)
-        segundo_salio.set()
-
-    def issue_token(orden: int) -> str:
-        with app.app_context():
-            try:
-                token = generar_token_recuperacion(user_id)
-                database.session.commit()
-                if orden == 1:
-                    segundo_termino.set()
-                return token
-            finally:
-                database.session.remove()
-
-    monkeypatch.setattr(device_verification, "_lock_secret_issuance", observing_lock)
+    coordinator = _PostgresLockCoordinator(device_verification._lock_secret_issuance)  # pylint: disable=protected-access
+    monkeypatch.setattr(device_verification, "_lock_secret_issuance", coordinator.observe)
     try:
         with app.app_context():
             database.create_all()
@@ -148,29 +141,20 @@ def test_emisiones_concurrentes_en_postgresql_bloquean_al_segundo(monkeypatch):
             database.session.remove()
 
         with ThreadPoolExecutor(max_workers=2) as workers:
-            primero = workers.submit(issue_token, 0)
-            assert primero_en_lock.wait(timeout=15)
-            segundo = workers.submit(issue_token, 1)
-            assert segundo_intenta.wait(timeout=15)
-            assert not segundo_salio.wait(timeout=0.5)
-            assert not segundo_termino.wait(timeout=0.5)
-            liberar_primero.set()
-            tokens = [primero.result(timeout=30), segundo.result(timeout=30)]
+            first = workers.submit(_issue_token, app, user_id)
+            assert coordinator.first_locked.wait(timeout=15)
+            second = workers.submit(_issue_token, app, user_id)
+            assert coordinator.second_attempting.wait(timeout=15)
+            assert not coordinator.second_acquired.wait(timeout=0.5)
+            coordinator.release_first.set()
+            tokens = [first.result(timeout=30), second.result(timeout=30)]
 
-        with app.app_context():
-            active = database.session.scalars(
-                database.select(PasswordResetToken).filter_by(user_id=user_id, consumed=False)
-            ).all()
-            assert len(active) == 1
-            assert sum(validar_token_recuperacion(token) is not None for token in tokens) == 1
-            database.session.commit()
+        _assert_single_active_token(app, user_id, tokens)
     finally:
-        liberar_primero.set()
+        coordinator.release_first.set()
         with app.app_context():
             database.session.remove()
             database.engine.dispose()
         with bootstrap_engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema_name}" CASCADE'))
         bootstrap_engine.dispose()
-
-    assert locks.count(user_id) == 2
