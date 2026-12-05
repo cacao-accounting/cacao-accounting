@@ -1123,7 +1123,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_receipt_document_no_detail.py` | 3 | audited; KEEP 3: el detalle por id expone acciones reales, por document_no resuelve con una compañía autorizada y con numeración duplicada entre compañías responde 409 sin elegir arbitrariamente; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.60 por W0621 preexistente); sin cambios; Refs: #2105 |
 | `tests/test_purchase_receipt_edit_currency.py` | 4 | pending |
 | `tests/test_purchase_receipt_return_approval.py` | 8 | audited; REFACTOR 1: simplifica cinco `== []` a `not ...`; KEEP 8 (origen OC, cantidad, devoluciones secuenciales, compañía/proveedor, relectura de origen y allocations canceladas); baseline/final 8 passed con xdist; seis linters OK (Pylint 9.87 por R0914 preexistente); commit pendiente; Refs: #2283 |
-| `tests/test_purchase_receipt_return_cancel_postgresql.py` | 2 | pending |
+| `tests/test_purchase_receipt_return_cancel_postgresql.py` | 2 | audited; KEEP 2 (skipped local; requieren PostgreSQL/MySQL y CHECK_DATABASE): devolución y cancelación no confirman ambas; el ganador deja evidencia completa y el perdedor no deja GL/stock/transición parcial ni permite reintento; baseline/final 2 skipped con xdist; seis linters OK (Pylint 9.62 por W0718/R0915 preexistentes); sin cambios; Refs: #2311 |
 | `tests/test_purchase_receipt_return_concurrency_database.py` | 1 | pending |
 | `tests/test_purchase_receipt_return_posting.py` | 7 | pending |
 | `tests/test_purchase_receipt_return_repeated_items_1521.py` | 2 | pending |
@@ -8350,6 +8350,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar 6, ignorar allocations previas o confiar en la entidad cacheada permitiría sobredevolver. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: base aislada con posteo real; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.87 pasan. Pylint conserva `R0914`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #2283.
+
+### Revisión individual: `tests/test_purchase_receipt_return_cancel_postgresql.py`
+
+- Módulo: S2P / devolución y cancelación concurrentes de recepción en PostgreSQL/MySQL (#2311).
+- Línea base y final: 2 skipped en 7.33 s con xdist. Requieren `CHECK_DATABASE` y motores externos; la matriz de CI los ejecuta. El módulo también expone `_isolated_url`, `_seed` y `_drop` usados por otros casos de lock.
+- Clasificación: KEEP 2. En cada motor, devolución y cancelación compiten por la recepción; exactamente una confirma. Si gana la cancelación, el origen queda `docstatus=2` con GL/Stock/transición de cancelación y sin allocations; si gana la devolución, el origen sigue `docstatus=1`, hay una allocation y no quedan GL/Stock/transición parciales; el perdedor no puede reintentar y duplicar.
+- Recálculo/contrato: las dos operaciones deben serializarse y solo una confirmar, sin evidencia parcial. La verificación es por estado y tablas de evidencia.
+- Capacidad de detección: permitir ambas confirmaciones o dejar GL/Stock parcial haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: bases externas aisladas o compañía única en MySQL; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0718`/`R0915`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
