@@ -1,6 +1,6 @@
 | Elemento | Estado |
 |---|---|
-| Archivos de prueba actuales | 948 (`tests/**/test_*.py`) |
+| Archivos de prueba actuales | 951 (`tests/**/test_*.py`) |
 | Auditados con evidencia por archivo | 616 |
 | Pendientes | 335 (incluye 7 archivos del trabajo paralelo: `test_ctm_transfer_reconciliation_2438.py`, `test_currency_precision_policy_2534.py`, `test_currency_rounding_multi_ledger_2534.py`, `test_inventory_return_cost_precision_2534.py`, `test_payment_discount_precision_2534.py`, `test_purchase_service_invoice_flow_2438.py` y `test_r2r_journal_http_reports_2438.py`) |
 | Fixtures de soporte pendientes | `tests/conftest.py` |
