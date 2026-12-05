@@ -1160,7 +1160,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_query_tools_company_enabled.py` | 4 | audited; KEEP 4: una compañía deshabilitada se rechaza aunque esté en la allowlist o sea service principal; el listado solo muestra habilitadas con allowlist y con contexto global; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.20 por W0621 preexistente); sin cambios; Refs: #1338 |
 | `tests/test_query_tools_document_acl.py` | 13 | audited; REFACTOR 1: tres expectativas de importe pasan de cadena a Decimal (123.45, 50, 100, 0), eliminando el acoplamiento a 4/8 decimales; KEEP 13 contratos de ACL por módulo/compañía, flujo, líneas, estados y relaciones; baseline 3 failed/10 passed, final 13 passed con xdist; seis linters OK (Pylint 9.26 por W0621 preexistente); commit local pendiente de push; Refs: #2252, #2253 |
 | `tests/test_query_tools_documents_module.py` | 1 | audited; REFACTOR 1: exige `PERMISSION_DENIED` exacto en vez de solo “no MODULE_DISABLED”, demostrando el ACL por módulo dueño; KEEP 1 contrato de get_details; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.73 por W0621 preexistente); commit local pendiente de push; Refs: #2252 |
-| `tests/test_query_tools_open_documents_balance.py` | 5 | pending |
+| `tests/test_query_tools_open_documents_balance.py` | 5 | audited; KEEP 5: AR omite liquidadas y pagina por saldo (60/100), AP omite liquidadas y ambos incluyen facturas con status NULL por saldo real; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1127 |
 | `tests/test_query_tools_trial_balance_opening_1341.py` | 2 | pending |
 | `tests/test_query_unapplied_excludes_draft_1126.py` | 1 | pending |
 | `tests/test_r2r17_ledger_balance_exact_647.py` | 3 | pending |
@@ -8720,6 +8720,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: reintroducir la autenticación contra `documents` devolvería `MODULE_DISABLED` y fallaría; un error distinto de permiso también fallaría. No se ejecutó mutación nueva porque el cambio fue de aserción.
 - Calidad/paralelismo: app SQLite aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.73 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2252.
+
+### Revisión individual: `tests/test_query_tools_open_documents_balance.py`
+
+- Módulo: query tools / AR-AP, documentos abiertos filtrados por saldo vigente (#1127).
+- Línea base y final: 5 passed en 11.78 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. AR omite una factura con opening 100 y allocation -100, conserva la parcial con 60 y la pendiente con 100, y pagina correctamente; AP aplica el mismo criterio; ambas incluyen facturas con `status=None` si su saldo real es positivo. Las pruebas usan filas ARAP reales.
+- Recálculo/contrato: 100 - 40 = 60; 100 - 100 = 0; el estado `open` no debe sustituir el saldo. El total paginado debe excluir las liquidadas.
+- Capacidad de detección: confiar en `status` mostraría la factura pagada o inflaría el total; ignorar `status=None` omitiría facturas abiertas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
