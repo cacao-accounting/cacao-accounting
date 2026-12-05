@@ -1104,7 +1104,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_form_decimal_validation.py` | 27 | audited; KEEP 27: `_form_decimal` rechaza sintaxis inválida y NaN/Infinity con mensajes traducidos; los POST de solicitud/cotización no persisten y conservan líneas al editar; una fila vacía no pierde la línea posterior; baseline/final 27 passed con xdist; seis linters OK (Pylint 9.04 por R0917/W0613 preexistentes); sin cambios; Refs: #2095 |
 | `tests/test_purchase_invoice_duplicate_scope.py` | 4 | audited; REFACTOR 1: aserción de lista vacía simplificada; KEEP 4 (clave normalizada, duplicado entre espacios, alcance global y tercera factura rechazada antes de construir); baseline/final 4 passed con xdist; seis linters OK (Pylint 8.98 por W0108/W0212 preexistentes); commit pendiente; Refs: #1433 |
 | `tests/test_purchase_invoice_duplicate_taxes.py` | 1 | audited; KEEP 1: duplicar una factura con plantilla de IVA 15% conserva 100/115 en el borrador, al enviar postea por libro 5201 100, 2105 15 y 2101 115, con débito=crédito=grand_total; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.86 por R0914 preexistente); sin cambios; Refs: #2099 |
-| `tests/test_purchase_invoice_edit_base_currency.py` | 5 | pending |
+| `tests/test_purchase_invoice_edit_base_currency.py` | 5 | audited; KEEP 5: la edición refresca base_currency desde la compañía, el impuesto manual reconcilia total/AP/GL por libro, una moneda activa recalcula tasa y base, y moneda inactiva o sin tasa revierte sin mutar cabecera ni líneas; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.57 por W0621 preexistente); sin cambios; Refs: #1822 |
 | `tests/test_purchase_invoice_receipt_allocation.py` | 4 | pending |
 | `tests/test_purchase_invoice_receipt_line_link_1426.py` | 2 | pending |
 | `tests/test_purchase_invoice_supplier_active_1302.py` | 4 | pending |
@@ -8159,6 +8159,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: duplicar no debe perder la plantilla fiscal ni reutilizar un bruto obsoleto; el asiento debe cuadrar por libro. La prueba crea impuesto y plantilla reales, no valores simulados.
 - Capacidad de detección: omitir la plantilla produciría 100 en vez de 115; un asiento descuadrado o sin línea 2105 fallaría el mapa por cuenta. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.86 pasan. Pylint conserva `R0914`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_invoice_edit_base_currency.py`
+
+- Módulo: S2P / facturas de compra, refresco de moneda base y reconciliación fiscal al editar (#1822).
+- Línea base y final: 5 passed en 16.00 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. Editar con NIO corrige `base_currency` obsoleta y deja `base_grand_total=grand_total`; un impuesto manual de 15 sobre 100 y luego 20 sobre 120 produce 115 y 140, con AP y GL por libro en 140; USD recalcula tasa 36.5 y base; moneda inactiva o sin tasa devuelve mensaje y restaura cabecera/líneas.
+- Recálculo/contrato: la edición no debe conservar una base monetaria obsoleta, y un fallo de moneda/tasa no debe mutar el borrador. La prueba verifica AP book entries y GL por libro.
+- Capacidad de detección: no refrescar la base dejaría USD; aceptar moneda inactiva o persistir antes de validar la tasa mutaría el borrador. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.57 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
