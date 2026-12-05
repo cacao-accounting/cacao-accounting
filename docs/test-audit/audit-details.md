@@ -1060,7 +1060,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_continuous_paper_2402.py` | 11 | audited; KEEP 11: plantilla continua conserva modo en modelo/versión, HTML sin tamaño fijo ni PDF, validación sin WeasyPrint, preview HTML, PDF 409 y barra sin acción PDF; el ciclo admin conserva `is_fixed_size` y el selector está traducido; baseline/final 11 passed con xdist; seis linters OK (Pylint 9.77 por W0621/R0914 preexistentes); sin cambios; Refs: #2402 |
 | `tests/test_print_decimal_canonicalization.py` | 20 | audited; REFACTOR 1: separa variables de limpieza para que mypy valide el archivo; KEEP 20 (misma cantidad con distinta escala, cero único, hashes legacy, recarga real y detección de cambio mínimo); baseline/final 20 passed con xdist; seis linters OK (Pylint 9.76 por R0914/R0915 preexistentes); commit `e784c956`; Refs: #2019 |
 | `tests/test_print_document_type_validation.py` | 11 | audited; KEEP 11: tipo no registrado responde 404 sin filtrar detalles y audita el intento; campos largos se truncan sin 500; plantilla legacy inválida da 404; solo se audita en compañías autorizadas y el alta manipulada no persiste; baseline/final 11 passed con xdist; seis linters OK (Pylint 9.74 por W0621/R0914 preexistentes); sin cambios; Refs: #1925, #2019 |
-| `tests/test_print_i18n_contract.py` | 6 | pending |
+| `tests/test_print_i18n_contract.py` | 6 | audited; KEEP 6: las etiquetas base usan msgid español, el catálogo inglés las traduce, las plantillas renderizan en ambos idiomas y ocultan estados desconocidos, la lista admin localiza fallbacks y el seed reemplaza plantillas de versión anterior; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1932 |
 | `tests/test_print_link_company.py` | 2 | pending |
 | `tests/test_print_payment_document_types.py` | 3 | audited; KEEP 3: transferencia interna, cobro y pago se resuelven a bank_transfer, cash_receipt y payment_entry, y los tres existen en el registro de impresión; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2131 |
 | `tests/test_print_pdf_page_settings.py` | 19 | pending |
@@ -7729,6 +7729,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el 404 debe ser seguro (sin filtrar internals), la auditoría debe existir solo tras autorización de compañía y los campos de ruta no pueden provocar 500 por desbordamiento. Los casos comprueban el número exacto de filas de auditoría, no solo el código HTTP.
 - Capacidad de detección: un 500 por tipo desconocido, una auditoría creada antes de autorizar o una plantilla persistida con tipo inválido harían fallar las aserciones correspondientes. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite aislada o motores externos bajo `CHECK_DATABASE`; limpieza de usuarios, roles, compañías, módulo y moneda creados; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.74 pasan. Pylint conserva `W0621`/`R0914`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_i18n_contract.py`
+
+- Módulo: impresión, internacionalización de etiquetas de plantillas y fallbacks de tipo/estado (#1932).
+- Línea base y final: 6 passed en 29.59 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 6. Las etiquetas visibles usan `_()` con msgid español y existen en el catálogo inglés; un render real en español e inglés muestra las traducciones y nunca el código de estado desconocido; todas las variantes de plantilla cubren ambos idiomas; la lista admin traduce tipo y estado desconocidos; el seed reemplaza plantillas de sistema de versión anterior en todos los doctypes.
+- Recálculo/contrato: no hay cifras; el contrato es que ninguna etiqueta visible quede sin gettext, que los códigos técnicos no se filtren y que una actualización de seed reemplace cuerpos antiguos. La prueba del seed usa la constante `SEED_TEMPLATE_VERSION - 1` y refresca las filas para verificar la sustitución.
+- Capacidad de detección: una etiqueta sin `_()`, una traducción faltante, un estado crudo renderizado o un seed que no actualice dejarían fallos en los casos correspondientes. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa el fixture `app` y limpia las plantillas del seed; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
