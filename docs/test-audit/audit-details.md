@@ -1201,7 +1201,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_role_permission_labels_i18n.py` | 2 | audited; KEEP 2: en inglés las acciones muestran “Access”/“View” sin “Acceso”; en español se conserva “Acceso”; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1907 |
 | `tests/test_s2p_awarded_supplier_display.py` | 1 | audited; KEEP 1: la vista de ofertas muestra el nombre histórico y el del tercero, oculta proveedores de otra solicitud/compañía, enlaza “Ver” a cada cotización, no expone ids crudos y no muestra adjudicaciones ajenas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.69 por R0915); sin cambios; Refs: #1754 |
 | `tests/test_s2p_dual_role_supplier_invoice.py` | 1 | audited; KEEP 1: guardar y quitar la configuración de cliente de un tercero dual conserva su operación S2P y las cuentas AR/AP; la factura de compra por 2×125 queda en 250 con outstanding 250 y el guardado de proveedor no pisa la cuenta por cobrar; baseline/final 1 passed con xdist en SQLite y 1 passed en PostgreSQL con esquema aislado; seis linters OK (Pylint 9.77); sin cambios; Refs: #1828 |
-| `tests/test_s2p_import_landed_cost_form.py` | 8 | pending |
+| `tests/test_s2p_import_landed_cost_form.py` | 8 | audited; REFACTOR 1: agrega cabecera SPDX. KEEP 8: compañía/fecha se renderizan una vez y se conservan tras POST inválido (incluso sobre query obsoleta), la factura fuente propia se muestra y la ajena responde 403 sin metadatos, sin login redirige, y una factura ausente/blanca no crea documento, líneas ni cargos; baseline/final 8 passed con xdist; seis linters OK (Pylint 9.66 por W0621); commit local pendiente de push; Refs: #1760 |
 | `tests/test_s2p_purchase_order_period_scope.py` | 10 | pending |
 | `tests/test_s2p_purchase_receipt_return_cross_uom.py` | 1 | pending |
 | `tests/test_s2p_purchase_receipt_return_supplier_1755.py` | 4 | pending |
@@ -9130,6 +9130,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: editar ventas podría desactivar la compra o borrar la cuenta AP; el control lo detectaría. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite por caso o esquema PostgreSQL aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.77 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_s2p_import_landed_cost_form.py`
+
+- Módulo: S2P / costos de importación, formulario, alcance y validación (#1760).
+- Línea base y final: 8 passed en 16.48 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se agregó la cabecera SPDX. KEEP 8: `company`/`posting_date` aparecen una sola vez y `initialHeader` conserva los valores enviados tras un POST inválido, incluido el caso con query obsoleta; la factura fuente propia muestra número/proveedor; la ajena responde 403 sin filtrar metadatos; sin sesión redirige a login; una factura ausente o en blanco no crea documento, líneas ni cargos.
+- Recálculo/contrato: el formulario debe conservar lo enviado y no duplicar controles; el acceso a factura fuente exige compañía autorizada. Las pruebas usan parser HTML, rutas y modelos reales.
+- Capacidad de detección: un POST inválido podría volver a la query o perder datos; una factura ajena podría filtrar proveedor. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app SQLite en memoria por escenario; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.66 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1760.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
