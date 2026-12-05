@@ -990,7 +990,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_rate_availability.py` | 5 | audited; KEEP 4, REFACTOR 1, REMOVE 1; reemplaza el falso caso inverso por cotización EUR→NIO aislada y assertion exacta NIO→EUR (`1/40 = 0.025`); elimina la comprobación directa coincidente redundante, ya cubierta por divergencia declarada y API; baseline 6 passed, final 5 passed con xdist; mutación de inversión detectada; linters completos OK |
 | `tests/test_payment_reconciliation_reference_id_1456.py` | 1 | audited; REFACTOR 1 a endpoint HTTP público; REMOVE 1 validador privado redundante; comprueba `reference_id` del esquema sin partidas ARAP materializadas; baseline 2 passed, final 1 passed con xdist; mutación legacy detectada; linters completos OK; Refs: #1456 |
 | `tests/test_payment_reconciliation_replay_2347.py` | 2 | audited; REFACTOR 2, REMOVE 1 duplicado del planner; conserva caller estándar para replay idéntico y conflicto de mismo ID con monto cambiado; verifica una sola referencia y saldos coherentes (75 NIO/75 NIO); baseline 3 passed, final 2 passed con xdist; mutación de rama replay detectada; linters completos OK; Refs: #2347 #1836 |
-| `tests/test_payment_reconciliation_subtype.py` | 2 | pending |
+| `tests/test_payment_reconciliation_subtype.py` | 2 | audited; REFACTOR 2 de helpers privados a API de prevalidación y POST final; comprueba rechazo del alias de nota sobre factura ordinaria y ausencia de evidencia parcial/saldos intactos; baseline/final 2 passed con xdist; mutaciones de ambas comparaciones detectadas; linters completos OK; Refs: #2073 |
 | `tests/test_payment_reconciliation_type_validation.py` | 1 | pending |
 | `tests/test_payment_reference_decimal_validation.py` | 5 | pending |
 | `tests/test_payment_reference_direction_1227.py` | 2 | pending |
@@ -7244,3 +7244,13 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: al ignorar temporalmente `plan.replayed_lines`, el caller lanzó `DocumentFlowError` por ausencia de línea y la regresión falló. Mutación restaurada y `git diff --exit-code -- cacao_accounting/document_flow/payment.py` confirmó el archivo productivo auditado limpio; repetición final del archivo: 2 passed.
 - Calidad/aislamiento: fixture SQLite aislada por prueba; sin colisiones xdist. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Este commit no incluye código productivo. Al registrar, el árbol tiene cambios ajenos no staged en `cacao_accounting/internal_control_service.py` y `tests/test_payment_withholding_cancellation_1807.py`, que se preservan.
 - Commit de pruebas: `dc3f7f5b` (`test: refuerza replay de conciliación`), Refs: #2347 #1836.
+
+### Revisión individual: `tests/test_payment_reconciliation_subtype.py`
+
+- Módulo: CTM/AP-AR e importación de conciliaciones. Una `SalesInvoice` persistida como `sales_invoice` no puede clasificarse ni aplicarse como `sales_debit_note` (#2073).
+- Línea base: 2 passed en 8.57 s con xdist. Resultado final: 2 passed en 12.69 s con xdist.
+- Clasificación: REFACTOR ambos casos desde llamadas a `_get_payment_reconciliation_reference()` y `_get_reference_document()` hacia los contratos observables: `POST /api/line-import/validate` y `POST /cash_management/payment-reconciliation`. La prevalidación responde HTTP 200 con fila inválida, sin filas aceptadas y error del campo `reference_type`; la aplicación responde HTTP 409 con el error de subtipo.
+- Escenario/cálculo independiente: factura y pago aprobados de 100 NIO para el mismo cliente/compañía, tasa 1; apertura AR +100 NIO de la factura y -100 NIO del pago. La solicitud incorrecta debe dejar únicamente esas dos aperturas, sin conciliación, PaymentReference, relación ni evento de asignación; factura y pago conservan 100 NIO.
+- Capacidad de detección: omitir la comparación de subtipo en la prevalidación hizo que el API devolviera `valid=True`; omitir la comparación del servicio permitió el POST (`302` en vez de `409`). Ambas mutaciones se restauraron; `git diff --exit-code` de los archivos productivos mutados pasó, y luego el archivo completo pasó con xdist.
+- Calidad/aislamiento: fixture compartida restaura SQLite por prueba; IDs UUID y sin dependencia de orden. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos, workflows ni fixtures compartidas.
+- Commit de pruebas: `80626a9a` (`test: valida subtipos en conciliación`), Refs: #2073.
