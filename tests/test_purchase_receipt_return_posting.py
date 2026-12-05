@@ -409,7 +409,7 @@ def test_cancelar_devolucion_fisica_libera_cancelacion_de_recepcion(entorno_cont
         )
         assert len(historical_return_layers) == 2
         assert sum((row.qty for row in historical_return_layers), Decimal("0")) == Decimal("0")
-        assert active_cancellation_dependencies(original, "purchase_receipt", original.id) == []
+        assert not active_cancellation_dependencies(original, "purchase_receipt", original.id)
 
         with audit_actor(actor.id, actor.name), approved_execution(original, actor.id):
             cancel_document(
