@@ -1134,7 +1134,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_reconciliation_idempotency_scope.py` | 4 | audited; KEEP 4: el replay de la misma factura devuelve la conciliación registrada, otra factura con la misma clave es conflicto sin persistir, la búsqueda ocurre tras el lock y una clave cancelada sigue visible; baseline/final 4 passed con xdist; seis linters OK (Pylint 8.99 por W0212/W0621 preexistentes); sin cambios; Refs: #1076 |
 | `tests/test_purchase_reconciliation_matched_qty.py` | 8 | audited; KEEP 8: 2-way y 3-way sobre-facturados reportan las 5 asignadas, UOM omitida usa la base, un match fallido reporta 0 y borrar líneas fuente no elimina la evidencia de conciliación; baseline/final 8 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #1076, #1425 |
 | `tests/test_purchase_reconciliation_pending_cutoff.py` | 3 | audited; KEEP 3: conciliación, asignación factura-recepción y devolución con fecha posterior al corte no reducen el pendiente histórico (10/100); la devolución de 4 reduce desde su fecha a 6/60; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.72 por W0621 preexistente); sin cambios; Refs: #1075 |
-| `tests/test_purchase_reconciliation_replay_1363.py` | 1 | pending |
+| `tests/test_purchase_reconciliation_replay_1363.py` | 1 | audited; KEEP 1: el replay deriva reconciled/partial/disputed/cancelled desde eventos de texto MATCH_* y conserva el tipo en `events`; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1363 |
 | `tests/test_purchase_request_cancelled_offer_close_1423.py` | 2 | pending |
 | `tests/test_purchase_request_partial_order_close.py` | 23 | pending |
 | `tests/test_purchase_return_cancelled_landed_cost_1727.py` | 2 | pending |
@@ -8459,6 +8459,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el saldo a una fecha se reconstruye con evidencia efectiva hasta esa fecha; 10 - 4 = 6 y 100 - 40 = 60. Las aplicaciones futuras no deben retroceder el histórico.
 - Capacidad de detección: aplicar la conciliación/devolución al corte dejaría 0 o 6 en mayo; omitir la reducción posterior dejaría 10 en junio. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.72 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_reconciliation_replay_1363.py`
+
+- Módulo: S2P / conciliación, replay de eventos económicos persistidos (#1363).
+- Línea base y final: 1 passed en 8.76 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Los eventos `MATCH_COMPLETED` con `MATCH_OK`/`MATCH_PARTIAL`, `MATCH_FAILED` y `MATCH_CANCELLED` se reconstruyen como `reconciled`, `partial`, `disputed` y `cancelled`; el snapshot conserva el tipo de evento. La prueba usa payloads JSON reales.
+- Recálculo/contrato: el estado debe derivarse del evento de dominio, no del tipo Python; cubre los cuatro estados del ciclo. La comparación por caso evita que un único mapeo pase por casualidad.
+- Capacidad de detección: mapear mal un evento daría un estado incorrecto; omitir el evento en el snapshot fallaría la segunda aserción. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
