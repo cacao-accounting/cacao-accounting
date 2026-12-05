@@ -1035,7 +1035,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_replenishment_append_only_link.py` | 25 | audited; REFACTOR 1: el corte histórico usa solo el total público y se retira el helper privado; KEEP 24 (vínculo append-only, liberación tras cancelación, bloqueo de update/delete por ORM/Core/SQL en ambos modos, rollback y concurrencia); baseline/final 25 passed con xdist; mutación del corte detectada; seis linters OK (Pylint 9.32 por W0621/R0917/C1803 preexistentes); commit `4cc39b81`; Refs: #1987 |
 | `tests/test_petty_cash_replenishment_approval.py` | 23 | audited; KEEP 23: autorización y separación de aprobador, liquidación de vale con GL balanceado, cancelación con reversión append-only, bloqueos y rollbacks, cursores SQLite y carreras de serie/fondo/ajuste; baseline/final 23 passed con xdist; seis linters OK (Pylint 9.53 por W0621/W0212/R0914/R0915 preexistentes); sin cambios; sin issue único (flujo CTM) |
 | `tests/test_petty_cash_replenishment_hydration.py` | 3 | audited; KEEP 3: con query params hidrata compañía, fondo, moneda y gastos pendientes; sin params deja controles vacíos; no lista gastos anulados; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #2033 |
-| `tests/test_petty_cash_replenishment_labels.py` | 3 | pending |
+| `tests/test_petty_cash_replenishment_labels.py` | 3 | audited; KEEP 3: la lista identifica cada fondo por nombre y compañía sin ids crudos y ofrece cancelación solo a borradores; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.60 por W0621 preexistente); sin cambios; Refs: #2036, #1232 |
 | `tests/test_petty_cash_status_i18n.py` | 3 | pending |
 | `tests/test_petty_cash_toggle_open_voucher_1498.py` | 4 | pending |
 | `tests/test_petty_cash_voucher_dimensions.py` | 16 | pending |
@@ -7469,6 +7469,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: no hay cifras derivadas; el contrato es que el formulario use el mismo gasto disponible que el servicio y no muestre importes ni documentos anulados. La ausencia del gasto anulado distingue el filtro real de una simple lista completa.
 - Capacidad de detección: las expresiones sobre `initialValue`/`initialLabel` y la búsqueda del gasto anulado detectarían una hidratación incompleta o un filtro de disponibilidad relajado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0621` por el nombre del fixture, patrón preexistente. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_replenishment_labels.py`
+
+- Módulo: CTM / caja chica, etiquetas de fondo y acción de anulación en la lista de reposiciones (#2036, #1232).
+- Línea base y final: 3 passed en 12.34 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. La lista muestra `Fondo Caja Chica Norte (cacao)` y resuelve dos fondos distintos por su propio id sin filtrar ULID; la acción de anulación aparece exactamente una vez, solo para la reposición en borrador, no para la solicitada.
+- Recálculo/contrato: no hay cifras derivadas; el contrato es de presentación y permisos: nombre y compañía legibles, ids técnicos ocultos y transición de cancelación limitada a borradores.
+- Capacidad de detección: las aserciones de ausencia de ambos ULID y el conteo exacto del botón `cancelado` detectarían un mapeo incorrecto de fondos o una acción de anulación ofrecida fuera de estado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.60 pasan. Pylint conserva `W0621` por el nombre del fixture, patrón preexistente. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
