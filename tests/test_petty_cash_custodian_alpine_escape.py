@@ -10,7 +10,26 @@ se convierta en una expresión ejecutable.
 
 from __future__ import annotations
 
+import json
+import re
+from html.parser import HTMLParser
+
 PAYLOAD = 'x"; alert(1); //'
+
+
+class AlpineConfigParser(HTMLParser):
+    """Collect the parsed Alpine configuration for the custodian selector."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.configurations: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        del tag
+        attributes = dict(attrs)
+        config = attributes.get("x-data")
+        if config and 'name: "custodian_id"' in config and "initialValue:" in config:
+            self.configurations.append(config)
 
 
 def test_responsable_invalido_se_serializa_sin_romper_alpine(app, authenticated_client, entorno_contable):
@@ -30,7 +49,10 @@ def test_responsable_invalido_se_serializa_sin_romper_alpine(app, authenticated_
     )
 
     assert response.status_code == 200
-    cuerpo = response.get_data(as_text=True)
-    assert "initialValue: &#34;x\\&#34;; alert(1); //&#34;" in cuerpo
-    assert '"x"; alert(1)' not in cuerpo
-    assert 'initialValue: "x";' not in cuerpo
+    parser = AlpineConfigParser()
+    parser.feed(response.get_data(as_text=True))
+
+    assert len(parser.configurations) == 1
+    match = re.search(r'initialValue:\s*("(?:\\.|[^"\\])*")', parser.configurations[0])
+    assert match is not None
+    assert json.loads(match.group(1)) == PAYLOAD
