@@ -31,3 +31,19 @@ datos sintéticos en el escenario; la operación probada por HTTP es la
 devolución y su cancelación.
 
 Commit: `bd124290` (`test: valida devolución O2C en PostgreSQL`).
+
+## Transferencia I2F por HTTP
+
+Se extendieron a `entorno_contable_postgresql` dos escenarios de
+`tests/test_stock_entry_line_warehouses_1450.py`, conservando sus variantes
+Desktop y Cloud diagnóstico SQLite: recepción seguida de transferencia entre
+bodegas y cancelación; y recepción parcialmente consumida cuya cancelación se
+rechaza sin alterar evidencia.
+
+En SQLite, el módulo completo dio **7 passed, 2 skipped**; los dos skips
+corresponden a las variantes PostgreSQL fuera de esa corrida. En PostgreSQL,
+los dos casos nuevos dieron **2 passed**. No se reprodujo una diferencia de
+motor en esos caminos. El recorrido usa rutas HTTP autenticadas y controles
+internos activos.
+
+Commit: `01beadd7` (`test: verifica transferencias I2F en PostgreSQL`).
