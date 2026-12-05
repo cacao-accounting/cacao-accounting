@@ -1094,7 +1094,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_comparison_request_currency_1942.py` | 3 | audited; REFACTOR 1: docstring y fixture no usado, Pylint 10/10; KEEP 3 (moneda original/funcional/TC y tasa histórica exacta o anterior); baseline/final 3 passed con xdist; seis linters OK; commit pendiente; Refs: #1942 |
 | `tests/test_purchase_credit_note_cancellation.py` | 1 | pending |
 | `tests/test_purchase_credit_note_edit_type.py` | 2 | audited; KEEP 2: la edición de una nota physical_return o commercial_adjustment preselecciona el tipo persistido y no la primera opción; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.26 por W0613/W0621 preexistentes); sin cambios; Refs: #1790 |
-| `tests/test_purchase_credit_note_physical_return_http.py` | 4 | pending |
+| `tests/test_purchase_credit_note_physical_return_http.py` | 4 | audited; REFACTOR 1: ordena imports, Pylint 10/10; KEEP 4 (crear/aprobar por HTTP deja una asignación y GL, devolución cancelada no contabiliza, una unidad no respalda toda la factura y dos notas no exceden la devolución); baseline/final 4 passed con xdist; seis linters OK; commit pendiente; Refs: #2355 |
 | `tests/test_purchase_credit_note_physical_return_lock.py` | 1 | pending |
 | `tests/test_purchase_credit_note_physical_return_post_concurrency.py` | 1 | pending |
 | `tests/test_purchase_credit_note_source_line.py` | 5 | pending |
@@ -8060,6 +8060,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: ignorar el campo persistido o marcar siempre la primera opción haría fallar uno de los dos casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.26 pasan. Pylint conserva `W0613`/`W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_credit_note_physical_return_http.py`
+
+- Módulo: S2P / nota de crédito por devolución física, creación/aprobación HTTP y límites de capacidad (#2355).
+- Línea base y final: 4 passed en 17.01 s con xdist.
+- Clasificación: REFACTOR 1. Se movió `SimpleNamespace` al bloque de imports estándar; Pylint pasó de 9.93 a 10/10. KEEP 4: crear y aprobar por HTTP deja una asignación `physical_return`, GL y una relación; una devolución cancelada no contabiliza ni deja evidencias; una unidad no respalda el crédito de diez; dos notas no superan la cantidad devuelta.
+- Recálculo/contrato: la nota física debe respaldarse en la devolución real, no duplicar líneas y respetar la cantidad acumulada. Las pruebas usan POST reales y la validación de reconciliación.
+- Capacidad de detección: aprobar sin devolución, duplicar la asignación/GL o permitir cantidades acumuladas excesivas haría fallar los casos. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #2355.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
