@@ -1040,7 +1040,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_toggle_open_voucher_1498.py` | 4 | audited; KEEP 4: desactivar el fondo no borra ni altera vales en borrador, entregado, liquidado o cancelado; baseline/final 4 passed con xdist; seis linters OK; sin cambios; Refs: #1498 |
 | `tests/test_petty_cash_voucher_dimensions.py` | 16 | audited; KEEP 16: vales y gastos rechazan centro, unidad o proyecto de otra compañía por servicio y HTTP, con controles positivos; la liquidación ajena no muta vale ni GL y el fondo inactivo solo bloquea operaciones nuevas; baseline/final 16 passed con xdist; seis linters OK (Pylint 9.34 por W0621 preexistente); sin cambios; Refs: #1828 |
 | `tests/test_petty_cash_voucher_form_state.py` | 9 | audited; KEEP 9: POST inválido rehidrata compañía/fondo/moneda/dimensión sin persistir, edición válida de borrador y rechazo de entregado, limpieza de moneda y traducciones de edición; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #2035, #1485 |
-| `tests/test_petty_cash_voucher_naming_series.py` | 5 | pending |
+| `tests/test_petty_cash_voucher_naming_series.py` | 5 | audited; REFACTOR 1: la prueba sin serie crea serie y secuencia predeterminadas y exige su id y `DEF-00001`; KEEP 4 (serie elegida, serie ajena, gasto y reposición con serie ajena); baseline/final 5 passed con xdist; mutación de la preferencia default detectada; seis linters OK (Pylint 9.33 por W0621 preexistente); commit `5a86f468`; Refs: #1992 |
 | `tests/test_portal_access_alignment.py` | 6 | pending |
 | `tests/test_portal_batch_serial_display.py` | 1 | pending |
 | `tests/test_portal_dashboard_truncation.py` | 3 | pending |
@@ -7520,6 +7520,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: las aserciones de rehidratación y ausencia de filas detectarían un formulario que vuelva a valores por defecto o persista parcialmente; el estado entregado y la conservación de `voucher_no` detectarían una edición fuera de estado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.52 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_voucher_naming_series.py`
+
+- Módulo: CTM / caja chica, selección y validación de series documentales en vales, gastos y reposiciones (#1992).
+- Línea base: 5 passed en 9.21 s con xdist. Resultado final: 5 passed en 11.21 s con xdist.
+- Clasificación: REFACTOR 1. `test_vale_sin_serie_usa_default` antes solo afirmaba `voucher.id is not None`, por lo que no verificaba su nombre ni la serie asignada. Ahora crea una serie predeterminada con secuencia y comprueba que el vale persiste ese id y el consecutivo `DEF-00001`, distinto de la serie alterna. KEEP los otros cuatro: serie elegida respetada, serie de otra compañía rechazada, y gasto/reposición con serie ajena rechazados.
+- Recálculo/contrato: sin serie explícita, `_pick_naming_series` debe preferir la marcada `is_default` de la compañía sobre otras series activas y generar el prefijo de esa serie. Con una serie ajena no debe persistirse el vale ni consumirse la serie alterna.
+- Capacidad de detección: eliminar la preferencia por `company_defaults` hizo que se eligiera “Serie Alterna” y falló la prueba con un `naming_series_id` distinto al predeterminado; la mutación se restauró y la fuente productiva quedó limpia.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con dos compañías; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.33 pasan. Pylint conserva `W0621`; se retiró un reimport local de `Accounts`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `5a86f468` (`test: verifica serie predeterminada de vales`), Refs: #1992.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
