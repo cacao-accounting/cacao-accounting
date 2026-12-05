@@ -1169,7 +1169,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_r2r_cash_flow_statement.py` | 2 | audited; KEEP 2: el flujo concilia utilidad 80, inversión -10, cambio 70, apertura 50 y cierre 120 con diferencia 0; una reversa interperíodo deja utilidad -20, cambio -30, apertura 150 y cierre 120; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.68 por W0621 preexistente); sin cambios; Refs: #647 |
 | `tests/test_r2r_cost_center_hierarchy.py` | 4 | audited; REFACTOR 1: elimina reimports locales; KEEP 4 (3 passed, 1 skipped PostgreSQL/MySQL): rechazo de padre inválido/empresa, hijo editable, borrado bloqueado con hijos, ciclo concurrente y grupo vacío eliminable; baseline/final 3 passed + 1 skipped con xdist; seis linters OK (Pylint 9.77 por R0915 preexistente); commit local pendiente de push; Refs: #1778 |
 | `tests/test_r2r_exchange_revaluation.py` | 13 | audited; KEEP 13 (12 passed, 1 skipped PostgreSQL): rechazo de período deshabilitado/ambiguo, anulación fallida sin reversa, concurrencia de corridas y anulaciones, reejecución histórica sin tocar períodos cerrados ni otro ejercicio, reversa interperíodo en cierre fiscal y EFE, y rechazo de reversa adelantada; baseline/final 12 passed + 1 skipped con xdist; seis linters OK (Pylint 9.49 por R0914/W0621 preexistentes); sin cambios; Refs: #1910, #1653, #2120, #2265 |
-| `tests/test_r2r_hierarchy_company_scope.py` | 14 | pending |
+| `tests/test_r2r_hierarchy_company_scope.py` | 14 | audited; REFACTOR 1: agrega cabecera SPDX y renombra variable no usada. KEEP 14: el selector solo lista nodos de la compañía, ignora exclusiones de otra empresa, rechaza padre forjado al crear/editar, impide mover empresa con hijos o hojas, y la FK compuesta rechaza escrituras cruzadas; baseline/final 14 passed con xdist; seis linters OK (Pylint 8.15 por W0621 de fixtures); commit local pendiente de push; Refs: #1828 |
 | `tests/test_r2r_income_statement_cost_classification.py` | 21 | pending |
 | `tests/test_r2r_monthly_close_uniqueness.py` | 17 | pending |
 | `tests/test_r2r_unit_hierarchy_concurrency.py` | 4 | pending |
@@ -8810,6 +8810,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar períodos cerrados o permitir reversas adelantadas rompería la auditoría; no serializar anulaciones crearía doble reverso. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base SQLite aislada y PostgreSQL bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.49 pasan. Pylint conserva `R0914`/`W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_r2r_hierarchy_company_scope.py`
+
+- Módulo: R2R / jerarquías de unidades y proyectos, alcance por compañía (#1828).
+- Línea base y final: 14 passed en 14.99 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se agregó la cabecera SPDX y se renombró a `_codes` una variable no usada. KEEP 14: el selector de padres solo devuelve nodos de la compañía seleccionada; ignora un `exclude_id` de otra empresa; un `parent_id` forjado no crea el nodo; una edición con padre ajeno no muta empresa, padre ni nombre; no se puede cambiar la empresa de un padre con hijos ni de una hoja; la FK compuesta rechaza escrituras cruzadas.
+- Recálculo/contrato: la empresa propietaria es inmutable y el árbol no puede cruzar compañías; la FK compuesta es la última defensa ante escrituras que salten la capa HTTP. Las pruebas combinan rutas y `database.session`.
+- Capacidad de detección: confiar solo en el filtro de la ruta permitiría crear/reparentar nodos en otra empresa; saltar la FK dejaría hijos huérfanos. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app SQLite compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 8.15 pasan. Pylint conserva `W0621` por el patrón de fixtures. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1828.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
