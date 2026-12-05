@@ -1148,7 +1148,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_sourcing_cta_permissions.py` | 16 | audited; KEEP 16: lector no ve CTAs ni puede postear, admin sí; colocar órdenes exige crear, abrir ronda exige crear+autorizar y agregar oferta exige crear, tanto en RFQ como en comparativa de solicitud; baseline/final 16 passed con xdist; seis linters OK (Pylint 9.45 por W0613 preexistente); sin cambios; Refs: #2140 |
 | `tests/test_purchase_sourcing_offer_line_1482.py` | 3 | audited; KEEP 3: la relación explícita RFQ→cotización decide la línea exacta, sin relación se conserva la ocurrencia (5 y 7) y una oferta de ronda cerrada no se adjudica; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1482 |
 | `tests/test_purchase_sourcing_rate_precision.py` | 1 | audited; REFACTOR 1: elimina aserciones de nombres internos/ausencia de Number y conserva la ejecución Node que distingue 2000000000000.0001 de .0000; añade docstring; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #1519 |
-| `tests/test_purchase_sourcing_unit_rate_1481.py` | 2 | pending |
+| `tests/test_purchase_sourcing_unit_rate_1481.py` | 2 | audited; KEEP 2: 1 CASE a 100 equivale a 10/UND y es más barato que 20/UND sin override; el award conserva UOM/importe de la oferta y una oferta sin cantidad base se rechaza; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1481 |
 | `tests/test_purchases_supplier_group_link.py` | 1 | pending |
 | `tests/test_qa3_missing_msgids.py` | 8 | pending |
 | `tests/test_query_inventory_inert_dates_1131.py` | 4 | pending |
@@ -8600,6 +8600,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: volver a `Number` haría que ambas tarifas sean iguales y `reason.required` quedaría `false` en vez de `true`. No se ejecutó mutación nueva porque el cambio fue de aserciones estructurales.
 - Calidad/paralelismo: requiere Node, disponible en CI JS; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1519.
+
+### Revisión individual: `tests/test_purchase_sourcing_unit_rate_1481.py`
+
+- Módulo: S2P / sourcing, comparación de tarifas por unidad base entre UOM distintas (#1481).
+- Línea base y final: 2 passed en 10.19 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Una oferta de 1 CASE a 100 (qty base 10) equivale a 10/UND y resulta más barata que 20/UND, por lo que no exige override; el award conserva qty 1 CASE, rate 100 e importe 100. Una oferta sin `qty_in_base_uom` se rechaza por “cantidad base”.
+- Recálculo/contrato: 100 / 10 = 10 por UND; 10 < 20. La tarifa debe normalizarse por unidad base y el award mantener la UOM comercial de la oferta.
+- Capacidad de detección: comparar 100 CASE contra 20 UND marcaría una oferta equivocada; aceptar una oferta sin base permitiría un award sin denominador. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 

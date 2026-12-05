@@ -10,7 +10,6 @@
 | `tests/test_payment_discount_precision_2534.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
-| `tests/test_purchase_sourcing_unit_rate_1481.py` | pending |
 | `tests/test_purchases_supplier_group_link.py` | pending |
 | `tests/test_qa3_missing_msgids.py` | pending |
 | `tests/test_query_inventory_inert_dates_1131.py` | pending |
