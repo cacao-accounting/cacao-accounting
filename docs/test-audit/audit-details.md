@@ -6520,3 +6520,15 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | Suites completas finales | `pytest -n auto`, workers alternativos y matriz requerida | Pendiente |
 | Linters globales, cobertura final e informe final | Según workflows del repositorio | Pendiente |
 | CI GitHub final | Requiere publicar la rama autorizadamente; no se hizo push | Pendiente |
+
+### Revisión individual: `tests/test_purchase_invoice_flow_posting_2438.py`
+
+- Módulo: S2P, recepción y factura de compra contra una OC posteada (Refs: #2438).
+- Dependencias: `entorno_contable_aislado` crea SQLite y compañía por prueba/worker; usuario admin autenticado por cliente HTTP; servicios reales de aprobación, document flow, posting, inventario y AP; sin mocks.
+- Línea base: 1 passed en 14.21 s. La prueba original no activaba `INTERNAL_CONTROLS_ENFORCE`, así que su resultado no cubría el guard de Cloud que causó #2438.
+- Clasificación: REFACTOR. Se habilitan explícitamente controles internos en la app aislada, manteniendo el escenario HTTP y las verificaciones observables. Conteo 1→1; no se eliminan ni consolidan escenarios.
+- Contrato/assertions: postear una recepción relacionada a una OC posteada actualiza `received_qty`; crear/postear la factura desde esa recepción actualiza `billed_qty`, mantiene la OC y cantidades documentales originales, registra saldo AP exacto y conserva relación activa. Las respuestas HTTP y mensajes confirman las transiciones exitosas.
+- Cálculos independientes: OC 5 × NIO 10 = NIO 50; recepción y factura cubren 2 × NIO 10 = NIO 20; la cantidad recibida/facturada derivada es 2 y el saldo inicial AP de la factura es NIO 20. Moneda transaccional y base ambas NIO, tasa 1; no hay conversión cambiaria. La cantidad ordenada y la evidencia de recepción permanecen 5 y 2.
+- Mutation check: quitar temporalmente la excepción de `received_qty`/`billed_qty` hizo fallar la prueba al aprobar la recepción, con rechazo `Los datos financieros posteados son inmutables`; el código productivo se restauró y `git diff --exit-code` confirmó que no quedó modificado. Una ejecución inicial de la mutación sin controles activos sobrevivió, lo que permitió detectar y corregir la configuración de la prueba.
+- Validación final: archivo con controles activados — 1 passed en 18.42 s. Lote de esta prueba, `test_purchase_invoice_traceability_display_2533.py` y `test_flow_evidence_append_only.py` — 42 passed en 27.54 s.
+- Calidad/paralelismo: Black, Ruff, Flake8, pydocstyle, mypy, complexipy y Bandit pasan. Pylint global terminó con exit 28 y calificación 9.59/10, debido a advertencias preexistentes distribuidas por el código fuente; no se modificó producción. Se conserva `pytest -n auto`.

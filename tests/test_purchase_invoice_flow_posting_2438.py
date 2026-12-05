@@ -34,6 +34,7 @@ from cacao_accounting.database import (
 def test_postear_factura_desde_recepcion_actualiza_caches_sin_error(entorno_contable_aislado):
     """El posteo S2P confirma AP y cantidades derivadas sin mutar evidencia origen."""
     app = entorno_contable_aislado.app
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     suffix = uuid4().hex[:8].upper()
     company = "cacao"
     supplier_id = inspect(entorno_contable_aislado.supplier).identity[0]
