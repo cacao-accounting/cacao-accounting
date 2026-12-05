@@ -894,7 +894,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_matching_config_enum_validation.py` | 31 | audited; REFACTOR assertions numéricas a errores específicos y verifica inmutabilidad también al ejecutar revisión; valida persistencia de enums aceptados en compras/ventas; ADD 2 combinaciones enum positivas de ventas; helper HTTP extraído por complejidad; 31→33; final 33 passed; relacionados hydration+legacy 25 passed; mutación del guard enum detectada por 6 casos; Black/Ruff/Flake8/mypy/pydocstyle/Pylint 10/10; commit pendiente |
 | `tests/test_matching_config_hydration.py` | 23 | audited |
 | `tests/test_matching_config_legacy_invalid.py` | 2 | audited |
-| `tests/test_migration_chain_roundtrip.py` | 1 | pending |
+| `tests/test_migration_chain_roundtrip.py` | 1 | audited |
 | `tests/test_module_entrypoint_credentials.py` | 2 | pending |
 | `tests/test_monthly_close_pending_recurring_link_2414.py` | 1 | pending |
 | `tests/test_monthly_close_recurring_replay_1816.py` | 5 | pending |
@@ -6477,8 +6477,8 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | Indicador | Estado reconciliado |
 |---|---|
 | Archivos de prueba `tests/**/test_*.py` actuales | 947 |
-| Archivos de prueba auditados con registro verificable | 471 |
-| Archivos de prueba pendientes | 476 |
+| Archivos de prueba auditados con registro verificable | 472 |
+| Archivos de prueba pendientes | 475 |
 | Archivos retirados desde la línea base | 17 |
 | Archivos nuevos desde la línea base | 2 |
 | Inventario de prueba inicial | 962 archivos, 5.740 casos |
@@ -6514,7 +6514,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 
 | Prioridad | Archivo / alcance | Estado |
 |---|---|---|
-| Archivos unitarios | 947 actuales; 471 con registro verificable | 476 pendientes; continuar secuencialmente |
+| Archivos unitarios | 947 actuales; 472 con registro verificable | 475 pendientes; continuar secuencialmente |
 | Fixtures, configuración y workflows | `tests/conftest.py`, `pyproject.toml` y workflows de CI | `tests/conftest.py` pendiente; configuración y workflows revisados; xdist/aislamiento por worker revisados |
 | Última suite completa local | `.venv/bin/pytest -n auto`: 5.590 passed, 61 skipped, 207 warnings en 24:54 (antes de añadir un caso) |
 | Regla vigente de validación | Tras el cambio de política del usuario, no se ejecutan suites completas localmente sin cambios productivos; cambios recientes son solo pruebas |
@@ -6573,3 +6573,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recalculo independiente: la fixture define 36.50 NIO/USD; el débito de 100 USD equivale a 3,650 NIO en el libro primario. La contrapartida de 3,650 NIO mantiene el asiento balanceado. La reversión intercambia débito/haber exactamente en cada par libro-cuenta; el GL original conserva identidad, importes y lápida. En el caso legado, 100 USD × 36.50 = 3,650 NIO por lado.
 - Mutation checks: mutar la excepción de cuenta inactiva durante la creación de la reversa y mutar la excepción de moneda inactiva hicieron fallar la prueba del caso positivo. Una mutación inicial de la validación de edición sobrevivió porque ese caso no edita el borrador; se descartó como punto fuera del recorrido y no se contó como detección. Cada mutación se restauró; `git diff --exit-code -- cacao_accounting/contabilidad/journal_service.py` confirmó que producción quedó idéntica.
 - Calidad/paralelismo: Black, Ruff, Flake8, pydocstyle, mypy y Pylint 10/10 pasan para el archivo; la prueba usa xdist con cuatro workers. Sin cambios a pruebas ni a producto; no corresponde crear commit de prueba vacío.
+
+
+### Revisión individual: `tests/test_migration_chain_roundtrip.py`
+
+- Módulo: inicialización de esquema y baseline Alembic en Pre-Alpha (Refs: #1898).
+- Dependencias: app Flask con SQLite en `tmp_path`, extensión Alembic y esquema SQLAlchemy inspeccionado; base independiente por prueba, sin mocks.
+- Línea base: 1 passed en 8.21 s. Final: 1 passed en 10.49 s; tras la mutación restaurada, 1 passed en 8.67 s, con `pytest -n auto`.
+- Clasificación: REFACTOR 1→1. Se eliminó el ID privado fijo de revisión; se exige un único head y que `current()` corresponda a ese head. Después de upgrade/downgrade no se permiten tablas de aplicación; solo puede existir `alembic_version`.
+- Contrato: Alembic registra la revisión dummy sin crear ni eliminar el esquema funcional, que nace exclusivamente de los modelos mediante `create_all()`. Issue #1898 cerrado y AGENTS.md confirman esta política.
+- Mutation check: se agregó temporalmente una tabla funcional dentro de `upgrade()`; la prueba falló mostrando `audit_mutation_probe`. La migración se restauró byte por byte y el diff productivo quedó vacío.
+- Determinismo/calidad: `tmp_path` evita colisiones en xdist. Black, Ruff, Flake8, pydocstyle y mypy pasan; Pylint 10/10. Sin cálculos contables ni cambios productivos.
+- Commit de prueba: `850d1c1f` (`test: refuerza baseline dummy de Alembic`, Refs: #1898).
