@@ -10,7 +10,6 @@
 | `tests/test_payment_discount_precision_2534.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
-| `tests/test_purchase_sourcing_authorization.py` | pending |
 | `tests/test_purchase_sourcing_config_i18n.py` | pending |
 | `tests/test_purchase_sourcing_cta_permissions.py` | pending |
 | `tests/test_purchase_sourcing_offer_line_1482.py` | pending |

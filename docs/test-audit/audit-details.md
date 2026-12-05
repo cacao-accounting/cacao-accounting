@@ -1143,7 +1143,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_return_partial_landed_cost_1218.py` | 2 | audited; KEEP 2: 20 de landed cost sobre 20 unidades repartidas en dos recibos da 1/unidad a cada uno; un costo de importación cancelado no se suma (0); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1218 |
 | `tests/test_purchase_return_receipt_landed_cost_once_1219.py` | 1 | audited; KEEP 1: un landed cost ya incluido en la capa (rate 12) no se suma otra vez (0 adicional) y 2 unidades devueltas cuestan 24; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1219 |
 | `tests/test_purchase_rfq_supplier_role.py` | 14 | audited; KEEP 14: el alta/edición rechazan cliente/ID inexistente/proveedor no vigente sin mutar, aceptan proveedor o sin proveedor, conservan el borrador ante línea inválida y la lectura histórica sigue disponible; baseline/final 14 passed con xdist; seis linters OK (Pylint 9.53 por W0613 preexistente); sin cambios; Refs: #2136, #1947, #2319 |
-| `tests/test_purchase_sourcing_authorization.py` | 26 | pending |
+| `tests/test_purchase_sourcing_authorization.py` | 26 | audited; KEEP 26: solo rol activo autoriza (revocado/legacy no), admin conserva excepción, justificación en blanco no autoriza oferta única/no recomendada, cantidad se limita en UOM base y conserva UOM de oferta, cierre manual bloquea rondas/awards y colisiones se traducen a error de dominio; baseline/final 26 passed con xdist; seis linters OK (Pylint 9.28 por W0621 preexistente); sin cambios; Refs: #1422, #2136 |
 | `tests/test_purchase_sourcing_config_i18n.py` | 2 | pending |
 | `tests/test_purchase_sourcing_cta_permissions.py` | 16 | pending |
 | `tests/test_purchase_sourcing_offer_line_1482.py` | 3 | pending |
@@ -8549,6 +8549,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: un `supplier_id` informado debe existir, ser proveedor, estar activo y vinculado; la edición inválida debe ser atómica; la lectura no debe depender de la vigencia actual. La prueba compara snapshots completos de cabecera/línea/relación.
 - Capacidad de detección: guardar un cliente o proveedor inactivo, o dejar una edición parcial, haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base del worker y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.53 pasan. Pylint conserva `W0613`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_sourcing_authorization.py`
+
+- Módulo: S2P / abastecimiento, autorización por rol, justificaciones, cierre manual y UOM de adjudicación (#1422, #2136).
+- Línea base y final: 26 passed en 17.89 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 26. Solo `RolesUser.active=True` autoriza; revocado/legacy no; admin conserva la excepción. Una justificación vacía no autoriza oferta única ni no recomendada; la válida se normaliza y marca override. La cantidad se limita en UOM base y se guarda en UOM de la oferta (5 UND = 0.5 BOX, importe 5). El cierre manual es terminal, conserva una fila, bloquea rondas/awards por servicio y HTTP, y una colisión única se traduce a error de dominio conservando la transacción.
+- Recálculo/contrato: 5 UND / 10 UND por BOX = 0.5 BOX; 0.5 × 10 = 5. El rol y la justificación son condiciones de autorización; el cierre no debe duplicarse ni reescribirse.
+- Capacidad de detección: aceptar revocado/legacy, justificación vacía o reabrir un cierre haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en archivo con `StaticPool`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.28 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
