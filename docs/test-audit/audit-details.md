@@ -1038,7 +1038,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_replenishment_labels.py` | 3 | audited; KEEP 3: la lista identifica cada fondo por nombre y compañía sin ids crudos y ofrece cancelación solo a borradores; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.60 por W0621 preexistente); sin cambios; Refs: #2036, #1232 |
 | `tests/test_petty_cash_status_i18n.py` | 3 | audited; KEEP 3: ambas listas muestran etiquetas gettext en lugar de códigos y el catálogo inglés traduce los seis estados; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.70 por W0621 preexistente); sin cambios; Refs: #1885 |
 | `tests/test_petty_cash_toggle_open_voucher_1498.py` | 4 | audited; KEEP 4: desactivar el fondo no borra ni altera vales en borrador, entregado, liquidado o cancelado; baseline/final 4 passed con xdist; seis linters OK; sin cambios; Refs: #1498 |
-| `tests/test_petty_cash_voucher_dimensions.py` | 16 | pending |
+| `tests/test_petty_cash_voucher_dimensions.py` | 16 | audited; KEEP 16: vales y gastos rechazan centro, unidad o proyecto de otra compañía por servicio y HTTP, con controles positivos; la liquidación ajena no muta vale ni GL y el fondo inactivo solo bloquea operaciones nuevas; baseline/final 16 passed con xdist; seis linters OK (Pylint 9.34 por W0621 preexistente); sin cambios; Refs: #1828 |
 | `tests/test_petty_cash_voucher_form_state.py` | 9 | pending |
 | `tests/test_petty_cash_voucher_naming_series.py` | 5 | pending |
 | `tests/test_portal_access_alignment.py` | 6 | pending |
@@ -7499,6 +7499,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: no hay importes derivados; el contrato es que la baja lógica del fondo no borre ni reescriba la evidencia de vales previos.
 - Capacidad de detección: una implementación que borrara los vales o cambiara su estado al desactivar el fondo haría fallar la aserción de estado y el `refresh` sobre el vale. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada por prueba mediante `entorno_contable_aislado`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_voucher_dimensions.py`
+
+- Módulo: CTM / caja chica, aislamiento por compañía de dimensiones analíticas en vales y gastos (#1828).
+- Línea base y final: 16 passed en 12.50 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 16. Para centro de costo, unidad de negocio y proyecto hay rechazo por servicio y por POST HTTP cuando la dimensión es de `alpha`, y controles positivos con dimensiones de `cacao` que sí se persisten. La liquidación con una dimensión ajena no crea gasto, comprobante ni GL y deja el vale entregado; un fondo inactivo permite liquidar el vale existente pero bloquea gasto y vale nuevos.
+- Recálculo/contrato: el gasto liquidado de 50 NIO genera un comprobante submitted y dos líneas GL que cuadran en 50; la dimensión ajena se rechaza antes de postear. El ownership de unidad y proyecto se prueba independiente del centro, evitando que una validación parcial pase.
+- Capacidad de detección: los seis casos negativos por dimensión y los controles positivos detectarían un servicio que confíe solo en el filtro de la UI o que valide únicamente el centro; las aserciones de vale/GL sin mutar detectarían una liquidación parcial. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con dos compañías y usuario con acceso a ambas; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.34 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
