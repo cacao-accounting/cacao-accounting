@@ -6476,3 +6476,13 @@
 - Prueba de aislamiento: retirar el borrado de `g._login_user` hizo fallar el GET administrativo con 403 porque el contexto de aplicación de la fixture conserva el usuario Flask-Login entre clientes. Se restauró el borrado en los dos límites; documenta una necesidad real del harness y evita atribuir al producto una sesión cruzada.
 - Sin cálculos contables. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No hubo cambios productivos ni en fixtures comunes; no se ejecutó mutación de código.
 - Commit de pruebas: `9ebdb30c` (`test: afirma revocación de sesión por conducta`).
+
+### Revisión individual: `tests/test_admin_email_settings_validation.py`
+
+- Módulo: administración Cloud de correo SMTP (#1994). Contrato: validar remitente, host y puerto en servidor; un rechazo no persiste valores parciales y un guardado correcto normaliza los valores y conserva contraseña si no se reingresa.
+- Línea base: 6 passed en 8.57 s bajo xdist. Final: 9 passed en 9.82 s. La exclusión Desktop está justificada porque el endpoint SMTP aborta en ese modo.
+- Clasificación: KEEP los cinco rechazos existentes (remitente vacío/mal formado, puerto no entero/fuera de rango, servidor vacío) y el guardado válido. ADD rechazo de puerto 0; ADD pruebas positivas en los límites inclusivos 1 y 65535 junto con 587. REFACTOR éxito para verificar server/port/from, usuario, flags TLS/notificaciones y que contraseña previa `secreto-guardado` permanece cuando el POST deja password vacío. Conteo parametrizado 6→9.
+- Validación independiente: rango definido por el contrato de error como 1..65535 inclusivo; 0 y 70000 son inválidos, 1/587/65535 válidos. No se hacen cálculos financieros.
+- Mutation testing: se quitó temporalmente la validación de rango en `_save_email_settings`; los casos 0 y 70000 fallaron porque el error específico no apareció. Servicio restaurado byte por byte, `git diff --quiet -- cacao_accounting` confirmó sin cambios productivos y archivo restaurado pasó.
+- Fixtures: SMTP previo y el estado del módulo admin se restauran tras cada caso; no se modificaron helpers comunes. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. Sin cambios productivos, workflow o dependencias.
+- Commit de pruebas: `9fcad541` (`test: cubre límites de configuración SMTP`).
