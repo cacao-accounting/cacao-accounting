@@ -1142,7 +1142,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_return_invoice_landed_cost_1216.py` | 2 | audited; KEEP 2: un costo capitalizado purchase_invoice de 20 sobre 10 unidades suma 2/unidad en la devolución; una factura cancelada no infla el costo (0); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1216 |
 | `tests/test_purchase_return_partial_landed_cost_1218.py` | 2 | audited; KEEP 2: 20 de landed cost sobre 20 unidades repartidas en dos recibos da 1/unidad a cada uno; un costo de importación cancelado no se suma (0); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1218 |
 | `tests/test_purchase_return_receipt_landed_cost_once_1219.py` | 1 | audited; KEEP 1: un landed cost ya incluido en la capa (rate 12) no se suma otra vez (0 adicional) y 2 unidades devueltas cuestan 24; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1219 |
-| `tests/test_purchase_rfq_supplier_role.py` | 14 | pending |
+| `tests/test_purchase_rfq_supplier_role.py` | 14 | audited; KEEP 14: el alta/edición rechazan cliente/ID inexistente/proveedor no vigente sin mutar, aceptan proveedor o sin proveedor, conservan el borrador ante línea inválida y la lectura histórica sigue disponible; baseline/final 14 passed con xdist; seis linters OK (Pylint 9.53 por W0613 preexistente); sin cambios; Refs: #2136, #1947, #2319 |
 | `tests/test_purchase_sourcing_authorization.py` | 26 | pending |
 | `tests/test_purchase_sourcing_config_i18n.py` | 2 | pending |
 | `tests/test_purchase_sourcing_cta_permissions.py` | 16 | pending |
@@ -8539,6 +8539,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el costo ya está en el rate de la capa; sumarlo de nuevo duplicaría el landed cost. 2 × 12 = 24.
 - Capacidad de detección: sumar la allocation ligada a la capa daría 28 o un per-unit >0. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_rfq_supplier_role.py`
+
+- Módulo: S2P / RFQ, rol y vigencia del proveedor en alta/edición, integridad del borrador y lectura histórica (#2136, #1947, #2319).
+- Línea base y final: 14 passed en 12.45 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 14. Un cliente o ID inexistente no se persiste; proveedor vigente y RFQ sin proveedor son válidos; la edición rechaza cambiar a cliente o proveedor inactivo/sin vínculo conservando el original; una línea inválida (sin líneas, cantidad 0/-1/abc) devuelve el mensaje y restaura cabecera, líneas y relaciones; desactivar el proveedor no impide leer la RFQ histórica.
+- Recálculo/contrato: un `supplier_id` informado debe existir, ser proveedor, estar activo y vinculado; la edición inválida debe ser atómica; la lectura no debe depender de la vigencia actual. La prueba compara snapshots completos de cabecera/línea/relación.
+- Capacidad de detección: guardar un cliente o proveedor inactivo, o dejar una edición parcial, haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.53 pasan. Pylint conserva `W0613`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
