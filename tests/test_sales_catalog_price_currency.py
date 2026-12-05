@@ -17,6 +17,7 @@ from cacao_accounting.database import (
     Party,
     PriceList,
     SalesRequest,
+    SalesRequestItem,
     User,
     database,
 )
@@ -175,6 +176,39 @@ def test_conversion_de_precio_unitario_conserva_precision_de_linea(entorno_conta
 
     assert result is not None
     assert result.price == Decimal("0.00000073")
+
+
+def test_solicitud_de_venta_persiste_precio_unitario_de_ocho_decimales(entorno_contable_aislado, monkeypatch):
+    """Sales request stores the high-precision unit rate and currency-rounded line total."""
+    customer_id, _item_code = _sembrar_lista(entorno_contable_aislado, currency="NIO", price=Decimal("1.12345678"))
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        ensure_default_naming_series_for_company("cacao", ["sales_request"])
+    monkeypatch.setattr(sales_services, "is_sales_price_editor", lambda *_args, **_kwargs: False)
+    client = _cliente_http(app)
+
+    response = client.post(
+        "/sales/sales-request/new",
+        data={
+            "company": "cacao",
+            "currency": "NIO",
+            "posting_date": FECHA.isoformat(),
+            "customer_id": customer_id,
+            "item_code_0": "ART01",
+            "item_name_0": "Servicio de precisión",
+            "qty_0": "1",
+            "rate_0": "1.12345678",
+            "uom_0": "UND",
+        },
+    )
+
+    assert response.status_code == 302
+    with app.app_context():
+        request = database.session.execute(database.select(SalesRequest)).scalar_one()
+        line = database.session.execute(database.select(SalesRequestItem).filter_by(sales_request_id=request.id)).scalar_one()
+        assert line.rate == Decimal("1.12345678")
+        assert line.amount == Decimal("1.12")
+        assert request.total == request.grand_total == Decimal("1.12")
 
 
 def test_guardado_rechaza_precio_origin_y_acepta_conversion(entorno_contable_aislado, monkeypatch):

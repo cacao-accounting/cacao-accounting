@@ -2916,9 +2916,9 @@ class SalesRequest(database.Model, DocBase):  # type: ignore[name-defined]
         index=True,
     )
     customer_name = database.Column(database.String(200), nullable=True)
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
 
 
@@ -2950,12 +2950,12 @@ class SalesRequestItem(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     discount_percentage = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    discount_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    discount_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
