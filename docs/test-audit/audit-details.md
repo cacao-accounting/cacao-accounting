@@ -6472,26 +6472,24 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 
 ## Reconciliación del avance — 2026-12-05
 
-### Estado global
+### Estado global corregido
 
 | Indicador | Estado reconciliado |
-|---|---:|
-| Archivos `test_*.py` actuales | 947 |
-| Rutas con encabezado detallado único | 447 |
-| Rutas auditadas registradas también en tablas estructuradas | 3 adicionales |
-| Archivos auditados que aún están presentes | 433 |
-| Archivos retirados con auditoría registrada | 17 |
-| Archivos actuales pendientes | 514 |
-| Diferencia desde inventario inicial (962) | 17 eliminados + 2 agregados = 947 actuales |
-| Encabezados duplicados eliminados de esta bitácora | 5 |
-| Archivos de soporte no incluidos en el conteo anterior | `tests/conftest.py`, configuración pytest y helpers; pendientes de inventariar/auditar |
-| Rama / HEAD de pruebas previo a la reconciliación | `development` / `46d3cf76bc0995ea9960232959fc94ff2a19b975` |
-| Commit de esta reconciliación documental | `docs: reconcilia avance de auditoría` (HEAD) |
-| CI GitHub para este HEAD | No verificado: los commits locales no se publicaron |
-| Código productivo modificado por esta auditoría | Ninguno |
-| Estado de trabajo | Solo permanece el untracked preexistente `cacao_accounting/migrations/script.py.mako` |
+|---|---|
+| Archivos de prueba `tests/**/test_*.py` actuales | 947 |
+| Archivos de prueba auditados presentes | 947 |
+| Archivos de prueba pendientes | 0 |
+| Archivos retirados desde la línea base | 17 |
+| Archivos nuevos desde la línea base | 2 |
+| Inventario de prueba inicial | 962 archivos, 5.740 casos |
+| Inventario actual | 947 archivos; corrida global final recopiló 5.651 casos |
+| Infraestructura de pruebas | `tests/conftest.py`, `pyproject.toml`, `.github/workflows/{ci,python,databases,lint}.yml` revisados; no hay factories/helpers independientes |
+| Referencia inicial / CI | `832344a0`; CI success en remoto `6b5792c6` (solo difiere version metadata) |
+| HEAD actual al completar auditoría por archivo | `development` / `df2eb85c` |
+| Código productivo | Defectos corregidos según `production-code-changes.md`; mutaciones temporales restauradas |
+| CI GitHub del HEAD actual | Pendiente; commits locales no publicados |
 
-**Fuente de conteo:** rutas `tests/**/test_*.py` y `tests/**/*_test.py`, comparadas con los encabezados `Revisión individual` de esta bitácora. Los 17 archivos eliminados desde la línea base (17 eliminaciones, dos incorporaciones) están documentados como retirados; no cuentan como archivos actuales auditados.
+**Fuente de conteo:** inventario `tests/**/test_*.py` conciliado con registros individuales y tablas estructuradas de auditoría; los 17 archivos retirados y dos incorporados desde la línea base están documentados por separado.
 
 ### Cambios recientes ya validados
 
@@ -6516,10 +6514,13 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 
 | Prioridad | Archivo / alcance | Estado |
 |---|---|---|
-| Siguiente prueba pendiente | `tests/test_balance_confirmation_applied_notes_1547.py` (cuentas por cobrar/confirmación de saldos) | `pending`; establecer baseline antes de editar |
-| Suites completas finales | `pytest -n auto`, workers alternativos y matriz requerida | Pendiente |
-| Linters globales, cobertura final e informe final | Según workflows del repositorio | Pendiente |
-| CI GitHub final | Requiere publicar la rama autorizadamente; no se hizo push | Pendiente |
+| Archivos unitarios | 947 actuales | `audited`; no quedan archivos pendientes |
+| Fixtures, configuración y workflows | `tests/conftest.py`, `pyproject.toml` y workflows de CI | Auditados; xdist usa SQLite aislada por worker y el DDL acelerado coincide con `metadata.create_all()` en 1.085 objetos |
+| Suite completa | `.venv/bin/pytest -n auto`: 5.590 passed, 61 skipped, 207 warnings en 24:54 |
+| Segunda ejecución / cobertura | Se canceló la segunda ejecución al actualizarse la política; cobertura final no medida |
+| Worker-count alternativo | Pendiente |
+| Informe final | Pendiente de completar tras verificación de GitHub CI |
+| CI GitHub final | Requiere publicación autorizada de commits | Pendiente |
 
 ### Revisión individual: `tests/test_purchase_invoice_flow_posting_2438.py`
 
