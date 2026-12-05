@@ -1052,7 +1052,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_price_list_checkbox_flags.py` | 3 | audited; KEEP 3: checkbox omitido persiste False (lista solo compras e inactiva), una inactiva no desplaza la predeterminada y las casillas marcadas persisten True; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2009 |
 | `tests/test_price_list_lookup_contract.py` | 3 | audited; KEEP 3: solo la lista de venta activa y el precio vigente se resuelven; una lista inactiva configurada o predeterminada no se usa y sin predeterminada activa el resultado es None; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2009 |
 | `tests/test_price_list_reference_validation.py` | 3 | audited; KEEP 3: compañía o moneda inexistente se rechazan con alerta y sin persistir; referencias válidas crean la lista; el fixture restaura módulo y filas aunque falle; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #2010, #2301 |
-| `tests/test_price_list_revoked_role.py` | 8 | pending |
+| `tests/test_price_list_revoked_role.py` | 7 | audited; REFACTOR 1: retira la prueba directa del predicado privado y conserva la matriz por rutas GET/POST; KEEP 7 (gerente activo, revocado, miembro sin rol, alta, compañía ajena/global y moneda inactiva); baseline 8 passed, final 7 passed con xdist; seis linters OK (Pylint 9.18 por W0621 preexistente); commit `d9edbbcc`; Refs: #2011 |
 | `tests/test_print_admin_fail_closed.py` | 5 | pending |
 | `tests/test_print_admin_views_render.py` | 3 | pending |
 | `tests/test_print_button_company_contract.py` | 1 | pending |
@@ -7650,6 +7650,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar una compañía o moneda inexistente haría fallar la ausencia de la fila; un fixture sin restauración dejaría residuos detectables en ejecuciones posteriores. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base compartida del worker con restauración explícita, apta para `-n auto`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_price_list_revoked_role.py`
+
+- Módulo: listas de precios, autorización por rol de ventas vigente, compañía y moneda (#2011).
+- Línea base: 8 passed en 12.91 s con xdist. Resultado final: 7 passed en 14.14 s con xdist.
+- Clasificación: REFACTOR 1. Se retiró `test_company_membership_alone_is_not_enough_for_price_list_scope`, que llamaba al predicado privado `_can_access_price_list_company`; la matriz pública ya cubre miembro sin rol (GET 403), asignación revocada (GET/POST 403 sin fila) y gerente activo (GET 200, POST 302 con fila). KEEP los 7 casos de ruta.
+- Recálculo/contrato: la gestión exige rol de ventas activo además de acceso a la compañía; una asignación `RolesUser.active=False` no conserva listas; compañía `beta` o vacía se rechaza; moneda inactiva se rechaza sin persistir.
+- Capacidad de detección: existen dos guardas (editor de ventas y alcance por compañía); mutar solo una no cambia el resultado público porque la otra rechaza. No es un hueco funcional; las rutas detectan la pérdida de ambas o cualquier relajación observable.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con dos compañías y tres usuarios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.18 pasan. Pylint conserva `W0621`; se retiró el import de `login_user` al eliminar la prueba privada. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `d9edbbcc` (`test: cubre alcance de precios por rutas`), Refs: #2011.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
