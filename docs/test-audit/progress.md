@@ -9,7 +9,7 @@
 | Último archivo auditado | `tests/test_petty_cash_empty_state_colspan.py`: 1 caso; conserva la comparación del `colspan` con encabezados y tolera orden variable de atributos HTML. Baseline 1 passed (9.54 s), final 1 passed (15.36 s) con xdist; seis linters OK; sin cambios productivos; Refs: #1975 |
 | En progreso / decisión requerida | `tests/test_payment_target_allocation_contract.py`: baseline 3 passed; el caso de factura sin compañía contradice la expectativa de rechazo de fuentes sin compañía verificable en pruebas de alcance. Pendiente de resolver el contrato; no se modificó el archivo. |
 | Cambios al código productivo | #2532 en `0af9c4d3`; #2438 en `025791e4`, `1ddc35bf` y `f446bdf6`; suite completa pasó en `f446bdf6` |
-| Rama / último commit de auditoría | `development` / `0a4e4c37` |
+| Rama / último commit de auditoría | `development` / `6ffda987` |
 | CI GitHub | #2532 verde en `0af9c4d3`: [run 47472358363](https://github.com/cacao-accounting/cacao-accounting/actions/runs/47472358363); CI de `f446bdf6` no verificado ni publicado |
 | Criterio de conciliación | Conteo único de rutas actuales con estado `audited` o sección individual; los demás archivos quedan pendientes |
 | Working tree | Sin cambios rastreados ajenos a la auditoría; se preservan los untracked `cacao_accounting/migrations/script.py.mako` y `review.md`. |
