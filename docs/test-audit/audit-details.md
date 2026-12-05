@@ -1115,7 +1115,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_order_approval_supplier.py` | 15 | audited; KEEP 15: aprobar revalida proveedor/vínculo sin mutar solicitud ni acciones, rechazar sigue disponible; alta/edición HTTP rechazan proveedor inactivo, no-proveedor o sin vínculo sin persistir/cambiar la orden, con controles positivos; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.58 por W0621 preexistente); sin cambios; Refs: #1823, #2328 |
 | `tests/test_purchase_order_award_validation.py` | 40 | audited; REFACTOR 1: elimina reimport de `get_flashed_messages`; KEEP 40 (39 passed, 1 skipped MySQL): valida adjudicación por origen/proveedor/línea, cantidades, UOM/tarifa, uno o dos proveedores, órdenes parciales y concurrencia, edición y excepción de comparativo; baseline/final 39 passed + 1 skipped con xdist; seis linters OK (Pylint 9.24 por W0621/W0212 preexistentes); commit pendiente; Refs: #2135, #1544, #2328 |
 | `tests/test_purchase_order_import_tax_1059.py` | 5 | audited; REMOVE 1: elimina la prueba estructural de columna/FK/índice (sin valor contractual); REFACTOR 1: simplifica `== []`; KEEP 5 (import persiste plantilla/IVA 15, formulario recibe plantilla, rechazo por diferencia o sin plantilla, IVA en blanco calculado); baseline 6 passed, final 5 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #1059 |
-| `tests/test_purchase_order_line_description.py` | 1 | pending |
+| `tests/test_purchase_order_line_description.py` | 1 | audited; REFACTOR 1: declara `base_currency="NIO"` (la cuantización lo exige) y documenta la fixture; KEEP 1: la descripción importada persiste y el importe es 20; baseline 1 failed por CurrencyPrecisionError, final 1 passed con xdist; seis linters OK (Pylint 9.71 por W0621 preexistente); commit pendiente; Refs: #1670 |
 | `tests/test_purchase_order_service_status.py` | 3 | pending |
 | `tests/test_purchase_order_source_capacity_1333.py` | 1 | pending |
 | `tests/test_purchase_order_status_uom_1135.py` | 1 | pending |
@@ -8270,6 +8270,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar 14.99 o 15 sin plantilla haría fallar los rechazos; no persistir la plantilla haría fallar el header/formulario. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #1059.
+
+### Revisión individual: `tests/test_purchase_order_line_description.py`
+
+- Módulo: S2P / órdenes de compra, persistencia de la descripción importada en la línea (#1670).
+- Línea base: 1 failed en 7.39 s con xdist por `CurrencyPrecisionError: Currency code is required`. Resultado final: 1 passed en 7.33 s con xdist.
+- Clasificación: REFACTOR 1. La orden de prueba se creaba con `transaction_currency="NIO"` pero sin `base_currency`; la cuantización actual exige la moneda del libro. Se añadió `base_currency="NIO"` y un docstring a la fixture. KEEP 1: la descripción `Detalle importado desde la plantilla` llega a la línea persistida y el importe es 20.
+- Recálculo/contrato: 2 × 10 = 20; la descripción del formulario no debe descartarse al guardar la línea. La prueba usa el servicio real de guardado.
+- Capacidad de detección: omitir la descripción dejaría `None`; omitir `base_currency` vuelve a fallar en la cuantización. No se ejecutó mutación nueva porque el cambio fue de setup.
+- Calidad/paralelismo: SQLite en memoria con `StaticPool`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.71 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #1670.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
