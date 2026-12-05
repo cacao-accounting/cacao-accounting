@@ -1198,7 +1198,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_report_reconciliation_company_scope.py` | 1 | audited; KEEP 1: el diagnóstico de conciliación de alfa solo devuelve su partida huérfana y su transacción sin contexto, el reporte coincide y ninguna fila expone datos de beta; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #911 |
 | `tests/test_restrictive_delete_guards.py` | 1 | audited; KEEP 1: borrar artículo, bodega o tercero con lote, cuenta, confirmación, certificado, referencia de pago o línea recurrente lanza error y conserva evidencia; un artículo sin referencias sí se elimina; baseline/final 1 passed con xdist en SQLite y 1 passed en PostgreSQL 16 y MySQL 8.4 con `CHECK_DATABASE=true`; seis linters OK (Pylint 9.71 por W0621); sin cambios; Refs: #2098 |
 | `tests/test_return_serial_source_1754.py` | 6 | audited; KEEP 6: una devolución de venta/compra no puede usar un serial de otro documento, ni un serial sin respaldo en origen, ni uno de otro artículo, en ambos flujos; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1754 |
-| `tests/test_role_permission_labels_i18n.py` | 2 | pending |
+| `tests/test_role_permission_labels_i18n.py` | 2 | audited; KEEP 2: en inglés las acciones muestran “Access”/“View” sin “Acceso”; en español se conserva “Acceso”; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1907 |
 | `tests/test_s2p_awarded_supplier_display.py` | 1 | pending |
 | `tests/test_s2p_dual_role_supplier_invoice.py` | 1 | pending |
 | `tests/test_s2p_import_landed_cost_form.py` | 8 | pending |
@@ -9099,6 +9099,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la devolución solo puede revertir seriales efectivamente entregados/recibidos por el documento origen; la validación es independiente del flujo. Las pruebas usan los modelos y el validador reales.
 - Capacidad de detección: aceptar seriales ajenos permitiría devolver inventario que nunca salió o entró. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_role_permission_labels_i18n.py`
+
+- Módulo: administración / etiquetas de permisos de rol, i18n (#1907).
+- Línea base y final: 2 passed en 7.75 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. En `en` las acciones incluyen “Access” y “View” y excluyen “Acceso”; en `es` se conserva “Acceso”.
+- Recálculo/contrato: las etiquetas se traducen en tiempo de render según el locale activo. La prueba usa `force_locale` y la ruta real.
+- Capacidad de detección: una etiqueta fija en español filtraría texto en la UI inglesa. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: prueba de solo lectura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
