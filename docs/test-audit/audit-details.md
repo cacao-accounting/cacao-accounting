@@ -1108,7 +1108,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_invoice_receipt_allocation.py` | 4 | audited; KEEP 4: dos recepciones de 6 asignan 6+4 a una factura de 10, la tercera recibe 0, la concurrencia no sobreasigna y la pausa antes del insert serializa 6/4; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1689 |
 | `tests/test_purchase_invoice_receipt_line_link_1426.py` | 2 | audited; KEEP 2: la asignación usa la línea de recepción enlazada (tarifa 20/importe 100) y no la primera del mismo artículo; la línea no vinculada queda pendiente; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.76 por R0914/R0915 preexistentes); sin cambios; Refs: #1426 |
 | `tests/test_purchase_invoice_supplier_active_1302.py` | 4 | audited; KEEP 4: proveedor inactivo o vínculo inactivo bloquean el submit/edición con su mensaje, sin GL y conservando docstatus/versión/líneas; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1302 |
-| `tests/test_purchase_line_zero_amount.py` | 5 | pending |
+| `tests/test_purchase_line_zero_amount.py` | 5 | audited; KEEP 5: el importe cero se conserva y solo el ausente se deriva; conciliación pendiente y tope de nota usan el cero persistido; las asignaciones activas se acumulan contra cantidad×tarifa; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.70 por W0621 preexistente); sin cambios; Refs: #1483 |
 | `tests/test_purchase_matching_pending_lines_1425.py` | 3 | pending |
 | `tests/test_purchase_note_duplicate_capacity_1821.py` | 2 | pending |
 | `tests/test_purchase_note_source_selector_1795.py` | 5 | pending |
@@ -8199,6 +8199,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la vigencia puede cambiar después de crear el borrador y debe revalidarse antes de escribir/contabilizar. Se comprueba `docstatus`, versión y ausencia de GL.
 - Capacidad de detección: omitir la revalidación permitiría aprobar/editar con un proveedor revocado; el estado o el GL lo delatarían. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_line_zero_amount.py`
+
+- Módulo: S2P / líneas de compra, importe cero frente a importe ausente y capacidad de notas (#1483).
+- Línea base y final: 5 passed en 10.47 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. `_line_amount` conserva `0` y deriva 20 solo cuando el importe es `None`; la conciliación pendiente muestra cantidad 2 e importe 0/20 según el caso; una línea bonificada no admite aplicación de nota, mientras una línea sin importe permite 5 de 20 y rechaza 6 tras acumular 15.
+- Recálculo/contrato: el cero es un valor válido, no “sin dato”; el tope de la nota es cantidad × tarifa menos lo ya aplicado. Las pruebas usan filas persistidas y leen la línea desde la sesión.
+- Capacidad de detección: tratar el cero como ausente duplicaría el importe o permitiría aplicar notas sobre una línea bonificada; no acumular las activas permitiría exceder el tope. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: apps en memoria aisladas; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.70 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
