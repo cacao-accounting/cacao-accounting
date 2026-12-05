@@ -827,33 +827,89 @@ def _allow_new_line_under_posted_parent(session: Session, target: Any, parent: A
     return _posted_in_current_transaction(session, parent) and target.__table__.name != "payment_reference"
 
 
-def _is_reconciliation_for_current_invoice_posting(session: Session, target: Any, parent: Any) -> bool:
-    """Allow its append-only match row under the exact documents being posted."""
-    from cacao_accounting.database import PurchaseInvoice, PurchaseOrder, PurchaseReceipt, PurchaseReconciliation
+def _current_reconciliation_invoice(session: Session, target: Any) -> tuple[Any, str] | None:
+    """Resolve the invoice being posted for an authorized match insert."""
+    from cacao_accounting.database import PurchaseInvoice, PurchaseReconciliation
 
     if not _POSTING_AUTHORIZATION.get() or not isinstance(target, PurchaseReconciliation):
-        return False
-    invoice_id = getattr(target, "purchase_invoice_id", None)
-    receipt_id = getattr(target, "purchase_receipt_id", None)
-    if not invoice_id or not receipt_id:
-        return False
+        return None
+    invoice_id = str(getattr(target, "purchase_invoice_id", None) or "")
+    if not invoice_id:
+        return None
     invoice = session.get(PurchaseInvoice, invoice_id)
     if (
         invoice is None
+        or str(invoice.company or "") != str(target.company or "")
         or not _posted_in_current_transaction(session, invoice)
-        or str(invoice.purchase_receipt_id or "") != str(receipt_id)
     ):
+        return None
+    return invoice, str(invoice.purchase_receipt_id or "")
+
+
+def _reconciliation_receipt(
+    session: Session,
+    invoice: Any,
+    target: Any,
+    invoice_receipt_id: str,
+) -> tuple[bool, Any | None]:
+    """Resolve and validate the receipt branch of the match row."""
+    from cacao_accounting.database import PurchaseReceipt
+
+    receipt_id = str(getattr(target, "purchase_receipt_id", None) or "")
+    raw_matching_type = getattr(target, "matching_type", None)
+    matching_type = str(getattr(raw_matching_type, "value", raw_matching_type) or "")
+    if not receipt_id:
+        return matching_type == "2-way" and not invoice_receipt_id, None
+    if matching_type != "3-way" or invoice_receipt_id != receipt_id:
+        return False, None
+    receipt = session.get(PurchaseReceipt, receipt_id)
+    if receipt is None or str(receipt.company or "") != str(invoice.company or ""):
+        return False, None
+    return True, receipt
+
+
+def _reconciliation_posting_documents(session: Session, target: Any) -> tuple[Any, Any | None] | None:
+    """Resolve the invoice (and optional receipt) authorized for a match insert."""
+    resolved = _current_reconciliation_invoice(session, target)
+    if resolved is None:
+        return None
+    invoice, invoice_receipt_id = resolved
+    valid, receipt = _reconciliation_receipt(session, invoice, target, invoice_receipt_id)
+    if not valid:
+        return None
+    return invoice, receipt
+
+
+def _reconciliation_order_matches(invoice: Any, receipt: Any | None, target: Any, parent: Any) -> bool:
+    """Check the match row against the exact order linked by its documents."""
+    order_ids = {str(invoice.purchase_order_id or "")}
+    if receipt is not None:
+        order_ids.add(str(receipt.purchase_order_id or ""))
+    order_ids.discard("")
+    return bool(order_ids and str(target.purchase_order_id or "") == str(parent.id) and str(parent.id) in order_ids)
+
+
+def _is_reconciliation_for_current_invoice_posting(session: Session, target: Any, parent: Any) -> bool:
+    """Allow its append-only match row under the exact documents being posted.
+
+    Cubre matching 3-way (factura + recepción posteadas) y 2-way (factura contra
+    una OC posteada, sin recepción). La fila solo puede insertarse durante el
+    posting de su propia factura y contra el documento exacto ya vinculado;
+    fuera de ese scope los inserts bajo padres posteados siguen rechazados.
+    """
+    from cacao_accounting.database import PurchaseInvoice, PurchaseOrder, PurchaseReceipt
+
+    documents = _reconciliation_posting_documents(session, target)
+    if documents is None:
         return False
+    invoice, receipt = documents
+    if isinstance(parent, PurchaseInvoice):
+        return str(parent.id) == str(invoice.id)
     if isinstance(parent, PurchaseReceipt):
-        return str(parent.id) == str(receipt_id)
+        return receipt is not None and str(parent.id) == str(receipt.id)
     if not isinstance(parent, PurchaseOrder):
         return False
-    receipt = session.get(PurchaseReceipt, receipt_id)
-    return bool(
-        receipt
-        and str(target.purchase_order_id or "") == str(parent.id)
-        and str(parent.id) in {str(invoice.purchase_order_id or ""), str(receipt.purchase_order_id or "")}
-    )
+    return _reconciliation_order_matches(invoice, receipt, target, parent)
 
 
 def _is_valid_reversal_line(session: Session, target: Any, parent: Any) -> bool:
