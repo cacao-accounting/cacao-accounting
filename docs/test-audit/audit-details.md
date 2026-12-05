@@ -1029,7 +1029,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_reconciliation_form_state.py` | 2 | audited; KEEP 2: edición y alta rechazadas conservan fecha, conteo, compañía, fondo y explicación sin alterar lo persistido; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.64 por W0621 preexistente); sin cambios; Refs: #1884 |
 | `tests/test_petty_cash_reconciliation_identity.py` | 3 | audited; KEEP 3: lista y edición identifican fondo, compañía y moneda sin exponer ULID; alta anuncia moneda y conserva el id como valor; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #1883 |
 | `tests/test_petty_cash_reconciliation_race.py` | 4 | audited; REFACTOR 1: verifica que el lock precede al chequeo de duplicados; KEEP 3 (duplicado, alta rechazada y conflicto de unicidad con sesión reutilizable); PostgreSQL-only skip local documentado; baseline/final 3 passed, 1 skipped con xdist; mutación de orden detectada; seis linters OK (Pylint 9.82 por W0613 preexistente); commit `6c4e0096`; Refs: #2082 |
-| `tests/test_petty_cash_replenish_concurrency.py` | 3 | pending |
+| `tests/test_petty_cash_replenish_concurrency.py` | 3 | audited; REFACTOR 1: captura solo `ValueError` para no enmascarar errores de motor; KEEP 2 (reserva única del gasto y una sola nota de débito con GL balanceado); caso de bloqueo `FOR UPDATE` omitido en SQLite por requerir PostgreSQL/MySQL; baseline/final 2 passed, 1 skipped con xdist; seis linters OK (Pylint 9.58 por avisos preexistentes); commit `4bff6a42`; Refs: #1093, #1094 |
 | `tests/test_petty_cash_replenish_multicurrency_1270.py` | 2 | pending |
 | `tests/test_petty_cash_replenish_selector.py` | 2 | pending |
 | `tests/test_petty_cash_replenishment_append_only_link.py` | 25 | pending |
@@ -7410,6 +7410,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: invertir el orden en el servicio (chequeo antes del lock) hizo fallar la prueba con `check` en la posición esperada de `lock`; la mutación se restauró y la fuente productiva quedó limpia.
 - Calidad/paralelismo: app SQLite aislada en los casos locales; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.82 pasan. Pylint conserva `W0613` por el parámetro `entorno_contable` no usado, preexistente; se usó `getattr` para no introducir `W0212`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `6c4e0096` (`test: verifica orden del lock de conciliación`), Refs: #2082.
+
+### Revisión individual: `tests/test_petty_cash_replenish_concurrency.py`
+
+- Módulo: CTM / caja chica, concurrencia de solicitudes y reembolsos de reposición (#1093, #1094).
+- Línea base: 2 passed, 1 skipped en 8.60 s con xdist. Resultado final: 2 passed, 1 skipped en 10.52 s con xdist. El caso de contención real `FOR UPDATE` se omite en SQLite y requiere PostgreSQL/MySQL; es una limitación de entorno documentada.
+- Clasificación: REFACTOR 1 para que la solicitud concurrente capture únicamente `ValueError`; antes un `OperationalError` o cualquier fallo inesperado se contaba como “rechazada”. KEEP los dos casos restantes: dos solicitudes simultáneas reservan el gasto una sola vez y dos reembolsos simultáneos crean una sola nota de débito con GL balanceado.
+- Recálculo/contrato: un gasto de 85 NIO solo puede quedar vinculado a una solicitud; una sola `PaymentEntry` de tipo `debit_note` y su GL deben cuadrar débitos y créditos. La segunda solicitud concurrente debe terminar en el `ValueError` de negocio “gastos no disponibles”, no en un error de motor.
+- Capacidad de detección: al inspeccionar la ejecución local, el rechazo fue `ValueError`; con la captura amplia anterior, un error de base de datos habría producido el mismo resultado “rechazada”. La captura específica hace que esos fallos inesperados rompan la prueba. No se modificó el producto.
+- Calidad/paralelismo: SQLite en archivo temporal aislado por prueba; el caso PostgreSQL/MySQL queda condicionado a `CHECK_DATABASE`. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.58 pasan; Pylint conserva avisos preexistentes de tamaño, fixture y acceso al helper de bloqueo.
+- Commit de pruebas: `4bff6a42` (`test: exige rechazo controlado en reposición concurrente`), Refs: #1093, #1094.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
