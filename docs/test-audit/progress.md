@@ -6467,3 +6467,12 @@
 - Aislamiento: se usa el fixture contable aislado, cambios de modo se restauran en `finally`; escenario cloud ejecuta solicitud y aprobación reales, no mockea la lógica de configuración.
 - Validación: Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No se modificó código productivo ni fixtures comunes. Mutation test no ejecutado para el cambio de assertions; el mutante de resultado no-configuración se hace detectable al exigir los valores públicos de retorno y persistencia.
 - Commit de pruebas: `04056f94` (`test: refuerza corrección de matching legacy`).
+
+### Revisión individual: `tests/test_admin_deactivation_revokes_session.py`
+
+- Módulo: RBAC/administración de usuarios. Contrato #1732: desactivar una cuenta corta el acceso de una sesión ya autenticada y la redirige a login.
+- Línea base: 1 passed en 7.64 s con xdist. Final: 1 passed en 7.98 s con xdist.
+- Clasificación: REFACTOR el fixture a nombre pytest separado del símbolo Python y elimina la comprobación del contador privado `auth_version`; el contrato se verifica por el estado inactivo persistido y el rechazo observable de la sesión anterior. KEEP el recorrido HTTP previo y posterior, y el cleanup del usuario.
+- Prueba de aislamiento: retirar el borrado de `g._login_user` hizo fallar el GET administrativo con 403 porque el contexto de aplicación de la fixture conserva el usuario Flask-Login entre clientes. Se restauró el borrado en los dos límites; documenta una necesidad real del harness y evita atribuir al producto una sesión cruzada.
+- Sin cálculos contables. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No hubo cambios productivos ni en fixtures comunes; no se ejecutó mutación de código.
+- Commit de pruebas: `9ebdb30c` (`test: afirma revocación de sesión por conducta`).
