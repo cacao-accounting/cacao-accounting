@@ -8,6 +8,9 @@ del cliente ni de la compañía de una solicitud de venta ajena al abrir el
 formulario con ``from_request``.
 """
 
+# Fixture parameters intentionally use their pytest fixture names.
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 from datetime import date
@@ -43,6 +46,7 @@ def solicitudes_por_compania():
             **configuracion,
             "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
             "SQLALCHEMY_TRACK_MODIFICATIONS": False,
+            "SECRET_KEY": "test-o2c-quotation-access-secret-2026",
             "WTF_CSRF_ENABLED": False,
             "TESTING": True,
             "MODO_ESCRITORIO": False,
@@ -52,7 +56,7 @@ def solicitudes_por_compania():
         database.create_all()
         database.session.add_all(
             [
-                Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True),
+                Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=False),
                 Modules(module="sales", default=False, enabled=True),
                 Entity(code="cacao", name="Cacao", company_name="Cacao SA", tax_id="J-1", currency="NIO", enabled=True),
                 Entity(code="cafe", name="Café", company_name="Café SA", tax_id="J-2", currency="NIO", enabled=True),
@@ -189,11 +193,14 @@ def test_orden_autoriza_sus_origenes(solicitudes_por_compania, origen, parametro
 
     propio = client.get(f"/sales/sales-order/new?{parametro}={ids[origen]}")
     assert propio.status_code == 200
+    assert "Cliente Cacao" in propio.get_data(as_text=True)
 
     ajeno = ids[origen.replace("propia", "ajena")]
     ajeno_response = client.get(f"/sales/sales-order/new?{parametro}={ajeno}")
     assert ajeno_response.status_code == 403
-    assert "Cliente Confidencial Cafe" not in ajeno_response.get_data(as_text=True)
+    respuesta_ajena = ajeno_response.get_data(as_text=True)
+    assert "Cliente Confidencial Cafe" not in respuesta_ajena
+    assert "cafe" not in respuesta_ajena
 
 
 def test_factura_autoriza_la_factura_de_origen(solicitudes_por_compania):
@@ -204,7 +211,10 @@ def test_factura_autoriza_la_factura_de_origen(solicitudes_por_compania):
 
     propio = client.get(f"/sales/sales-invoice/new?from_invoice={ids['factura_propia']}")
     assert propio.status_code == 200
+    assert "Cliente Cacao" in propio.get_data(as_text=True)
 
     ajeno = client.get(f"/sales/sales-invoice/new?from_invoice={ids['factura_ajena']}")
     assert ajeno.status_code == 403
-    assert "Cliente Confidencial Cafe" not in ajeno.get_data(as_text=True)
+    respuesta_ajena = ajeno.get_data(as_text=True)
+    assert "Cliente Confidencial Cafe" not in respuesta_ajena
+    assert "cafe" not in respuesta_ajena
