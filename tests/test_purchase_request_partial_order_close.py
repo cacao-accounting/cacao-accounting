@@ -203,7 +203,7 @@ def test_comparativo_finalizado_sin_orden_no_cierra_la_solicitud(request_order_s
     with application.app_context():
         solicitud = database.session.get(PurchaseRequest, ids["request"])
         assert purchase_request_is_ready_to_close(solicitud) is False
-        assert purchase_request_line_closure_reasons(solicitud) == {}
+        assert not purchase_request_line_closure_reasons(solicitud)
 
 
 def test_orden_en_borrador_no_cubre_la_solicitud(request_order_scene):
@@ -448,7 +448,7 @@ def test_cancelar_oc_reabre_pendiente_tras_comparativo_finalizado(request_order_
         solicitud = database.session.get(PurchaseRequest, ids["request"])
         assert database.session.get(PurchaseOrder, order_id).docstatus == 2
         assert purchase_request_is_ready_to_close(solicitud) is False
-        assert purchase_request_line_closure_reasons(solicitud) == {}
+        assert not purchase_request_line_closure_reasons(solicitud)
 
 
 @pytest.mark.parametrize(("accion", "docstatus"), [("submit", 0), ("cancel", 1)])
@@ -728,7 +728,7 @@ def test_orden_cancelada_reabre_la_cantidad_pendiente(request_order_scene):
         solicitud = database.session.get(PurchaseRequest, ids["request"])
         assert database.session.get(PurchaseOrder, order_id).docstatus == 2
         assert purchase_request_is_ready_to_close(solicitud) is False
-        assert purchase_request_line_closure_reasons(solicitud) == {}
+        assert not purchase_request_line_closure_reasons(solicitud)
 
     respuesta = _cliente_admin(application).post(f"/buying/purchase-request/{ids['request']}/close")
     assert respuesta.status_code == 302
