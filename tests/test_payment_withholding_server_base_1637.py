@@ -10,23 +10,28 @@ asignación. Además, una línea manual no finita convertía el límite en infin
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.bancos.services import _finalize_and_commit_payment, _payment_withholding_total
+from cacao_accounting.bancos.services import _finalize_and_commit_payment
 from cacao_accounting.database import (
     Accounts,
+    Bank,
+    BankAccount,
     Party,
     PaymentEntry,
+    PaymentReference,
     PurchaseInvoice,
     TaxRule,
     User,
     database,
 )
 from cacao_accounting.fiscal_persistence_service import load_document_fiscal_lines
+from cacao_accounting.document_identifiers import ensure_default_naming_series_for_company
 
 FECHA = date(2026, 5, 20)
 
@@ -125,21 +130,67 @@ def _payload(
     }
 
 
-def test_el_payload_no_puede_inflar_la_base_de_retencion(app, entorno_contable):
-    """Con base 1000 en el payload la retención real es 20 y el pago no pasa."""
-    del entorno_contable
+def test_el_payload_no_puede_inflar_la_base_de_retencion(app, entorno_contable, authenticated_client):
+    """La ruta pública rechaza la retención inflada y revierte sus efectos."""
     factura_id, supplier_id, regla_id = _factura_pendiente(app)
-    payment_id, _admin = _pago(app, supplier_id)
+    with app.app_context():
+        bank_gl = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+        bank = Bank(name=f"Banco retención {uuid4().hex[:8]}")
+        database.session.add(bank)
+        database.session.flush()
+        bank_account = BankAccount(
+            company="cacao",
+            bank_id=bank.id,
+            account_name="Cuenta de retención",
+            account_no=f"WR-{uuid4().hex[:8]}",
+            currency="NIO",
+            gl_account_id=bank_gl.id,
+            is_active=True,
+        )
+        database.session.add(bank_account)
+        database.session.commit()
+        bank_account_id = bank_account.id
+        ensure_default_naming_series_for_company("cacao", ["payment_entry"])
+    payload = {
+        **_payload(factura_id, regla_id, base="1000", importe="100"),
+        "payment_type": "pay",
+        "company": "cacao",
+        "bank_account_id": str(bank_account_id),
+        "posting_date": FECHA.isoformat(),
+        "party_type": "supplier",
+        "party_id": supplier_id,
+        "currency": "NIO",
+        "base_currency": "NIO",
+        "exchange_rate": "1",
+        "paid_amount": "100",
+    }
+    with app.app_context():
+        payment_count_before = database.session.execute(
+            database.select(database.func.count(PaymentEntry.id)).filter_by(company="cacao")
+        ).scalar_one()
+        reference_count_before = database.session.execute(
+            database.select(database.func.count(PaymentReference.id)).filter_by(reference_id=factura_id)
+        ).scalar_one()
 
-    with app.app_context(), app.test_request_context("/cash_management/payment/new", method="POST"):
-        pago = database.session.get(PaymentEntry, payment_id)
-        with pytest.raises(ValueError, match="no puede ser mayor"):
-            _finalize_and_commit_payment(
-                pago,
-                _payload(factura_id, regla_id, base="1000", importe="100"),
-                Decimal("100"),
-            )
-        database.session.rollback()
+    response = authenticated_client("admin").post(
+        "/cash_management/payment/new",
+        data={"payment_payload": json.dumps(payload)},
+    )
+
+    assert response.status_code == 200
+    assert "El monto aplicado no puede ser mayor al monto total del pago." in response.get_data(as_text=True)
+    with app.app_context():
+        payment_count_after = database.session.execute(
+            database.select(database.func.count(PaymentEntry.id)).filter_by(company="cacao")
+        ).scalar_one()
+        reference_count_after = database.session.execute(
+            database.select(database.func.count(PaymentReference.id)).filter_by(reference_id=factura_id)
+        ).scalar_one()
+        invoice = database.session.get(PurchaseInvoice, factura_id)
+
+        assert payment_count_after == payment_count_before
+        assert reference_count_after == reference_count_before
+        assert invoice is not None and invoice.outstanding_amount == Decimal("200")
 
 
 def test_pago_multimoneda_usa_la_base_de_pago_no_la_documental(app, entorno_contable):
@@ -176,8 +227,9 @@ def test_descuento_reduce_la_base_de_retencion_del_pago(app, entorno_contable):
     with app.app_context():
         lineas = load_document_fiscal_lines("payment_entry", payment_id)
         retencion = [linea for linea in lineas if linea.tax_type == "withholding"]
-        assert retencion and Decimal(str(retencion[0].base_amount)) == Decimal("150")
-        assert _payment_withholding_total(payment_id) == Decimal("15")
+        assert len(retencion) == 1
+        assert Decimal(str(retencion[0].base_amount)) == Decimal("150")
+        assert Decimal(str(retencion[0].amount)) == Decimal("15")
 
 
 def test_la_retencion_calculada_en_servidor_permite_el_pago_correcto(app, entorno_contable):
@@ -198,8 +250,9 @@ def test_la_retencion_calculada_en_servidor_permite_el_pago_correcto(app, entorn
     with app.app_context():
         lineas = load_document_fiscal_lines("payment_entry", payment_id)
         retencion = [linea for linea in lineas if linea.tax_type == "withholding"]
-        assert retencion and Decimal(str(retencion[0].base_amount)) == Decimal("200")
-        assert _payment_withholding_total(payment_id) == Decimal("20")
+        assert len(retencion) == 1
+        assert Decimal(str(retencion[0].base_amount)) == Decimal("200")
+        assert Decimal(str(retencion[0].amount)) == Decimal("20")
 
 
 def test_una_linea_manual_no_finita_se_rechaza(app, entorno_contable):
