@@ -951,8 +951,8 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_password_reset_email_failure.py` | 3 | pending |
 | `tests/test_password_reset_revokes_sessions.py` | 1 | pending |
 | `tests/test_password_reset_token_concurrency.py` | 2 | pending |
-| `tests/test_payment_advance_cloud_flow.py` | 2 | pending |
-| `tests/test_payment_advance_flag.py` | 2 | pending |
+| `tests/test_payment_advance_cloud_flow.py` | 2 | audited; test final 2 passed con xdist; cubre flag presente/ausente en rutas y saldo aplicado exacto; commit `9cfe0cb0`; Refs: #1704 |
+| `tests/test_payment_advance_flag.py` | 2 | audited; MERGE 1, REPLACE 1; eliminado: ambos casos sobre objeto transitorio privado quedan cubiertos por el flujo bancario persistido; ausencia de `advance_mode` se verifica en pago normal; baseline 2 passed; related 2 passed; commit `9cfe0cb0`; Refs: #1704 |
 | `tests/test_payment_cancellation_historical_cutoff.py` | 1 | pending |
 | `tests/test_payment_draft_outstanding_1102.py` | 2 | pending |
 | `tests/test_payment_exchange_rate_date_bind.py` | 4 | pending |
@@ -7014,11 +7014,23 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 
 - Módulo: CTM/AP, creación bancaria y aplicación de anticipos de proveedor (#1704).
 - Dependencias: `app`, `entorno_contable`, cliente autenticado; persistencia SQLite del worker; aprobación real del pago bajo `approved_execution` y `submit_document`; cache account setup restaurado en `finally`.
-- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_advance_cloud_flow.py` — 2 passed en 12.25 s. Resultado final: mismo comando — 2 passed en 15.17 s con 4 workers.
-- Clasificación: REFACTOR 2. Se eliminaron la orden de compra creada y no utilizada, el parámetro de líneas que siempre estaba vacío y la anotación errónea de retorno `None`. Se fortaleció el error negativo a la excepción de dominio exacta y se comprueba que no queden referencias ni cambie la factura.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_advance_cloud_flow.py` — 2 passed en 12.25 s. Tras integrar los casos del archivo `test_payment_advance_flag.py`, el archivo relacionado pasó 2 passed en 12.70 s con 4 workers.
+- Clasificación: REFACTOR 2. Se eliminaron la orden de compra creada y no utilizada, el parámetro de líneas que siempre estaba vacío y la anotación errónea de retorno `None`. El modo normal ahora omite `advance_mode` y protege el default de negocio; se fortaleció el error negativo a la excepción de dominio exacta y se comprueba que no queden referencias ni cambie la factura.
 - Contratos: el borrador de pago creado por la ruta bancaria conserva `is_advance` tras recarga y contabilización, y luego permite una aplicación persistida; el pago normal no puede aplicarse como anticipo. En éxito se comprueban PaymentReference, tipo/destino, principal y moneda; factura de 25 NIO − aplicación de 25 NIO = saldo posterior 0, tanto en la referencia como en la factura persistida. Rechazo mantiene factura en 25 NIO y cero referencias.
 - Cálculo independiente: ambas cantidades están en NIO y no requieren conversión; 25.00 − 25.00 = 0.00. El flujo usa `payment_exchange_rate=1` y `payment_amount=25.00`; no se usa resultado del sistema para formar la expectativa.
 - Aislamiento: el fixture `entorno_contable` prepara la DB y el fixture autouse restaura su snapshot después de cada prueba; cambios a `app.config` y cuenta por defecto se restauran en `finally`. xdist pasó con cuatro workers.
 - Mutación: no ejecutada. La aserción del saldo posterior detecta no aplicar la referencia; el error exacto y la ausencia de referencias detectan si el pago normal se acepta o deja efectos parciales.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
-- Commit de pruebas: `afe395f7` (`test: valida aplicación de anticipos por banca`), Refs: #1704.
+- Commits de pruebas: `afe395f7` (`test: valida aplicación de anticipos por banca`) y `9cfe0cb0` (`test: integra flag de anticipo al flujo bancario`), Refs: #1704.
+
+### Revisión individual: `tests/test_payment_advance_flag.py` (eliminado)
+
+- Módulo: CTM/AP, normalización de indicador de anticipo (#1704).
+- Dependencias: sin fixture; construía un `PaymentEntry` transitorio mediante `_create_payment_entry`, método privado de servicios bancarios, sin persistencia ni ejecución de ruta.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_advance_flag.py` — 2 passed en 9.32 s. Después de eliminarlo, `tests/test_payment_advance_cloud_flow.py` — 2 passed con xdist, incluido el escenario de pago normal con `advance_mode` omitido.
+- Clasificación: MERGE 1 (flag verdadero) y REPLACE 1 (false por omisión). El test de anticipo directo comprobaba solo atributos del objeto antes de persistir; el flujo real ya comprueba borrador, recarga, aprobación y aplicación. El caso de default false pasa a la creación HTTP de pago normal sin incluir la clave, y también verifica `is_advance=False` persistido.
+- Contratos/cálculos: 25 NIO de pago anticipado conserva 25 NIO no asignados antes de la aplicación; pago normal de 10 NIO conserva 10 NIO abiertos y no adquiere elegibilidad de anticipo. No se realizan conversiones.
+- Justificación: elimina duplicación de un constructor privado a favor de contrato observable y persistido; el número de items del archivo eliminado no se repuso artificialmente, sino que quedó cubierto en dos escenarios HTTP funcionales del archivo relacionado.
+- Aislamiento: usa el fixture del app worker, restaurado por fixture autouse; el dato no depende del orden. Revalidado con xdist.
+- Linters: los seis checks se ejecutaron sobre el archivo relacionado y pasan; Pylint 10/10, mypy limpio.
+- Commit: `9cfe0cb0` (`test: integra flag de anticipo al flujo bancario`), Refs: #1704.
