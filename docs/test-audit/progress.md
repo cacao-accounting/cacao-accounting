@@ -11,4 +11,4 @@
 | Rama / último commit local de pruebas | `development` / `f4644ebc` |
 | CI GitHub del fix #2532 | Verde en `0af9c4d3`: [run 47472358363](https://github.com/cacao-accounting/cacao-accounting/actions/runs/47472358363); auditoría local posterior aún sin publicar |
 | Criterio de conciliación | Conteo único de rutas actuales con estado `audited` o sección individual; los demás archivos quedan pendientes |
-| Working tree | `cacao_accounting/migrations/script.py.mako` untracked preexistente y preservado; cambios de #2438 están comprometidos en `025791e4` |
+| Working tree | Se preservan sin incluir: `cacao_accounting/migrations/script.py.mako` (untracked preexistente) y `review.md` (registro QA1 preexistente) |
