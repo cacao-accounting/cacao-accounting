@@ -10,7 +10,7 @@ intento fallido ocupa exactamente un cupo del límite persistido.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Lock
 from uuid import uuid4
 
 import pytest
@@ -73,59 +73,98 @@ def _issue_code(app, user_id: str) -> str:
 
 
 def _run_concurrently(app, user_id: str, codes: list[str]) -> list[bool]:
-    """Validate one code per worker after a common start line."""
+    """Validate each code once concurrently and retry only SQLite lock failures."""
     start = Barrier(len(codes))
 
-    def attempt(code: str) -> bool:
+    def attempt(code: str) -> bool | None:
         with app.app_context():
             try:
                 start.wait(timeout=20)
                 result = validar_otp(user_id, code)
                 database.session.commit()
                 return result
+            except OperationalError as exc:
+                if "locked" not in str(exc).lower():
+                    raise
+                database.session.rollback()
+                return None
             finally:
                 database.session.remove()
 
     with ThreadPoolExecutor(max_workers=len(codes)) as workers:
-        return list(workers.map(attempt, codes))
+        concurrent_outcomes = list(workers.map(attempt, codes))
+
+    outcomes = []
+    for index, outcome in enumerate(concurrent_outcomes):
+        if outcome is None:
+            outcome = _retry_locked(lambda code=codes[index]: _validate_and_commit(app, user_id, code))
+        outcomes.append(outcome)
+    return outcomes
 
 
+def _validate_and_commit(app, user_id: str, code: str) -> bool:
+    """Retry one failed SQLite transaction without replaying successful requests."""
+    with app.app_context():
+        try:
+            result = validar_otp(user_id, code)
+            database.session.commit()
+            return result
+        finally:
+            database.session.remove()
+
+
+# pylint: disable=protected-access  # The race barrier wraps the digest seam.
 def _sync_digest_after_read(monkeypatch, workers: int) -> None:
-    """Pause every validator after its read so the claim runs concurrently."""
+    """Pause the first validation from each worker after its read."""
     barrier = Barrier(workers)
+    calls_lock = Lock()
+    calls = 0
     original = device_verification._otp_digest
 
     def synchronized(user_id: str, purpose: str, code: str) -> str:
+        nonlocal calls
         digest = original(user_id, purpose, code)
-        barrier.wait(timeout=20)
+        with calls_lock:
+            synchronize = calls < workers
+            calls += 1
+        if synchronize:
+            barrier.wait(timeout=20)
         return digest
 
     monkeypatch.setattr(device_verification, "_otp_digest", synchronized)
 
 
 def _retry_locked(callable_, attempts: int = 5):
-    """Retry a SQLite write that hits the transient database lock."""
-    for _ in range(attempts):
+    """Retry one rolled-back SQLite transaction after a transient lock."""
+    for attempt in range(attempts):
         try:
             return callable_()
         except OperationalError as exc:  # pragma: no cover - depends on scheduler
             if "locked" not in str(exc).lower():
                 raise
-    return callable_()
+            if attempt == attempts - 1:
+                raise
+    raise AssertionError("El reintento agotado debe propagar la última excepción de SQLite.")
 
 
+# pylint: disable=redefined-outer-name  # pytest injects the scenario fixture by name.
 def test_concurrent_validations_accept_the_code_only_once(otp_atomic_scenario, monkeypatch):
     """Two or more simultaneous correct validations cannot all succeed."""
     app, ids = otp_atomic_scenario
     code = _issue_code(app, ids["user"])
     _sync_digest_after_read(monkeypatch, WORKERS)
 
-    outcomes = _retry_locked(lambda: _run_concurrently(app, ids["user"], [code] * WORKERS))
+    outcomes = _run_concurrently(app, ids["user"], [code] * WORKERS)
 
     assert outcomes.count(True) == 1
     assert outcomes.count(False) == WORKERS - 1
+    with app.app_context():
+        registro = database.session.execute(database.select(OtpVerification).filter_by(user_id=ids["user"])).scalar_one()
+        assert registro.attempts == 1
+        assert registro.consumed is True
 
 
+# pylint: disable=redefined-outer-name  # pytest injects the scenario fixture by name.
 def test_concurrent_wrong_attempts_consume_the_persisted_limit(otp_atomic_scenario, monkeypatch):
     """Parallel wrong attempts reach the limit and block the valid code."""
     app, ids = otp_atomic_scenario
@@ -133,7 +172,7 @@ def test_concurrent_wrong_attempts_consume_the_persisted_limit(otp_atomic_scenar
     wrong = "000000" if code != "000000" else "111111"
     _sync_digest_after_read(monkeypatch, WORKERS)
 
-    outcomes = _retry_locked(lambda: _run_concurrently(app, ids["user"], [wrong] * WORKERS))
+    outcomes = _run_concurrently(app, ids["user"], [wrong] * WORKERS)
 
     assert outcomes.count(True) == 0
     with app.app_context():
@@ -142,3 +181,6 @@ def test_concurrent_wrong_attempts_consume_the_persisted_limit(otp_atomic_scenar
         assert registro.consumed is True
         assert validar_otp(ids["user"], code) is False
         database.session.commit()
+        database.session.refresh(registro)
+        assert registro.attempts == OTP_MAX_ATTEMPTS
+        assert registro.consumed is True
