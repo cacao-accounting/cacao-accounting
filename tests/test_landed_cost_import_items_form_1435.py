@@ -15,14 +15,19 @@ from sqlalchemy import select
 from cacao_accounting.database import (
     Accounts,
     Book,
+    CompanyParty,
     CompanyDefaultAccount,
     DocumentRelation,
     GLEntry,
     ImportLandedCost,
     ImportLandedCostItem,
     Item,
+    Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
+    PurchaseMatchingConfig,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
     StockBin,
     StockLedgerBookEntry,
     StockLedgerEntry,
@@ -35,7 +40,7 @@ from cacao_accounting.database import (
 
 
 def _seed_source_invoice(app) -> dict[str, str]:
-    """Create an approved source invoice with an available stock item line."""
+    """Configure supplier, item, and accounts for an HTTP source invoice."""
     suffix = uuid4().hex[:8].upper()
     item_code = f"LC-{suffix}"
     posting_date = date(2026, 5, 20)
@@ -68,6 +73,27 @@ def _seed_source_invoice(app) -> dict[str, str]:
         database.session.flush()
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
         defaults.bridge_account_id = bridge_account.id
+        supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+        supplier_company = database.session.execute(
+            database.select(CompanyParty).filter_by(company="cacao", party_id=supplier.id)
+        ).scalar_one()
+        supplier_company.allow_purchase_invoice_without_order = True
+        supplier_company.allow_purchase_invoice_without_receipt = True
+        matching = database.session.execute(
+            database.select(PurchaseMatchingConfig).filter_by(company="cacao")
+        ).scalar_one_or_none()
+        if matching is None:
+            matching = PurchaseMatchingConfig(
+                company="cacao",
+                matching_type="2-way",
+                require_purchase_order=False,
+                bridge_account_required=False,
+                auto_reconcile=False,
+            )
+            database.session.add(matching)
+        matching.require_purchase_order = False
+        matching.bridge_account_required = False
+        matching.auto_reconcile = False
         warehouse_account = database.session.execute(
             database.select(WarehouseCompanyAccount).filter_by(company="cacao", warehouse_code=warehouse.code)
         ).scalar_one_or_none()
@@ -83,53 +109,100 @@ def _seed_source_invoice(app) -> dict[str, str]:
         else:
             warehouse_account.inventory_account_id = inventory_account.id
             warehouse_account.is_active = True
-        invoice = PurchaseInvoice(
-            company="cacao",
-            document_type="purchase_invoice",
-            document_no=f"PI-1435-{suffix}",
-            posting_date=posting_date,
-            docstatus=1,
-            transaction_currency="NIO",
-            base_currency="NIO",
-            exchange_rate=Decimal("1"),
-        )
-        database.session.add_all([item, invoice])
-        database.session.flush()
-        source_line = PurchaseInvoiceItem(
-            purchase_invoice_id=invoice.id,
-            item_code=item_code,
-            item_name=item.name,
-            qty=Decimal("2"),
-            qty_in_base_uom=Decimal("2"),
-            uom="UND",
-            rate=Decimal("100"),
-            amount=Decimal("200"),
-        )
-        source_line.warehouse = warehouse.code
-        database.session.add_all(
-            [
-                source_line,
-                StockBin(
-                    company="cacao",
-                    item_code=item_code,
-                    warehouse=warehouse.code,
-                    actual_qty=Decimal("2"),
-                    stock_value=Decimal("200"),
-                    valuation_rate=Decimal("100"),
-                ),
-            ]
-        )
+        database.session.add(item)
         database.session.commit()
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
         return {
             "item_code": item_code,
-            "invoice_id": str(invoice.id),
-            "source_line_id": str(source_line.id),
-            "admin_id": str(database.session.execute(database.select(User).filter_by(user="admin")).scalar_one().id),
+            "item_name": item.name,
+            "supplier_id": str(supplier.id),
+            "admin_id": str(admin.id),
+            "auth_version": str(admin.auth_version),
             "warehouse_code": database.session.execute(database.select(Warehouse).filter_by(company="cacao"))
             .scalar_one()
             .code,
             "posting_date": posting_date.isoformat(),
+            "supplier_invoice_no": f"PI-1435-{suffix}",
         }
+
+
+def _create_source_invoice(client, seed: dict[str, str]) -> tuple[str, str]:
+    """Receive stock and post its purchase invoice through HTTP."""
+    response = client.post(
+        "/buying/purchase-receipt/new",
+        data={
+            "company": "cacao",
+            "supplier_id": seed["supplier_id"],
+            "posting_date": seed["posting_date"],
+            "currency": "NIO",
+            "transaction_currency": "NIO",
+            "remarks": seed["supplier_invoice_no"],
+            "to_warehouse": seed["warehouse_code"],
+            "item_code_0": seed["item_code"],
+            "item_name_0": seed["item_name"],
+            "qty_0": "2",
+            "uom_0": "UND",
+            "rate_0": "100",
+        },
+    )
+    assert response.status_code == 302
+    with client.application.app_context():
+        receipt = database.session.execute(
+            database.select(PurchaseReceipt).filter_by(remarks=seed["supplier_invoice_no"])
+        ).scalar_one()
+        assert receipt.transaction_currency == "NIO"
+        assert receipt.base_currency == "NIO"
+        receipt_id = str(receipt.id)
+        receipt_line = database.session.execute(
+            database.select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt_id)
+        ).scalar_one()
+        receipt_line_id = str(receipt_line.id)
+    response = client.post(f"/buying/purchase-receipt/{receipt_id}/submit", follow_redirects=True)
+    assert response.status_code == 200
+    with client.application.app_context():
+        stock_bin = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code=seed["item_code"], warehouse=seed["warehouse_code"])
+        ).scalar_one()
+        assert stock_bin.actual_qty == Decimal("2")
+        assert stock_bin.stock_value == Decimal("200")
+
+    response = client.post(
+        f"/buying/purchase-invoice/new?from_receipt={receipt_id}",
+        data={
+            "from_receipt": receipt_id,
+            "company": "cacao",
+            "supplier_id": seed["supplier_id"],
+            "supplier_invoice_no": seed["supplier_invoice_no"],
+            "posting_date": seed["posting_date"],
+            "transaction_currency": "NIO",
+            "document_type": "purchase_invoice",
+            "item_code_0": seed["item_code"],
+            "item_name_0": seed["item_name"],
+            "qty_0": "2",
+            "uom_0": "UND",
+            "rate_0": "100",
+            "amount_0": "200",
+            "source_type_0": "purchase_receipt",
+            "source_id_0": receipt_id,
+            "source_item_id_0": receipt_line_id,
+        },
+    )
+    assert response.status_code == 302
+    with client.application.app_context():
+        invoice = database.session.execute(
+            database.select(PurchaseInvoice).filter_by(supplier_invoice_no=seed["supplier_invoice_no"])
+        ).scalar_one()
+        invoice_id = str(invoice.id)
+        source_line = database.session.execute(
+            database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice_id)
+        ).scalar_one()
+        source_line_id = str(source_line.id)
+    response = client.post(f"/buying/purchase-invoice/{invoice_id}/submit", follow_redirects=True)
+    assert response.status_code == 200
+    with client.application.app_context():
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        assert invoice is not None and invoice.docstatus == 1
+    return invoice_id, source_line_id
 
 
 def _create_landed_cost_draft(client, seed: dict[str, str]) -> str:
@@ -223,18 +296,30 @@ def _assert_landed_cost_posted(app, landed_cost_id: str, item_code: str, warehou
             assert sum((entry.credit for entry in book_entries), Decimal("0")) == Decimal("20")
 
 
-@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud-sqlite"])
-def test_alta_y_posteo_http_de_landed_cost_reconcilia_stock_y_gl(entorno_contable_aislado, desktop_mode):
+@pytest.mark.parametrize(
+    ("environment_fixture", "desktop_mode"),
+    [
+        ("entorno_contable_sqlite_persistente", True),
+        ("entorno_contable_sqlite_persistente", False),
+        ("entorno_contable_postgresql", False),
+    ],
+    ids=["desktop-sqlite", "cloud-sqlite-diagnostic", "cloud-postgresql"],
+)
+def test_alta_y_posteo_http_de_landed_cost_reconcilia_stock_y_gl(request, environment_fixture, desktop_mode):
     """HTTP submission capitalizes the charge without changing stock quantity."""
-    app = entorno_contable_aislado.app
+    app = request.getfixturevalue(environment_fixture).app
     app.config["MODO_ESCRITORIO"] = desktop_mode
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     seed = _seed_source_invoice(app)
     client = app.test_client()
     with client.session_transaction() as session:
         session["_user_id"] = seed["admin_id"]
+        session["_auth_version"] = int(seed["auth_version"])
         session["_fresh"] = True
 
+    invoice_id, source_line_id = _create_source_invoice(client, seed)
+    seed["invoice_id"] = invoice_id
+    seed["source_line_id"] = source_line_id
     landed_cost_id = _create_landed_cost_draft(client, seed)
     response = client.post(f"/buying/import-landed-cost/{landed_cost_id}/submit", follow_redirects=True)
     assert response.status_code == 200

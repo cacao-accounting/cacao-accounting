@@ -2355,6 +2355,11 @@ def _create_purchase_receipt_from_form():
         from_order = request.form.get("from_order") or None
         source, from_order = _resolve_receipt_creation_source(from_receipt, from_order)
         company, transaction_currency = _validate_purchase_flow_header(source)
+        from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+
+        base_currency = company_functional_currency(company)
+        if not base_currency:
+            raise ValueError(_("La compañía requiere una moneda funcional configurada."))
         supplier_id = supplier_id or getattr(source, "supplier_id", None)
         if from_receipt:
             _validate_purchase_return_supplier(source, supplier_id, company)
@@ -2371,6 +2376,7 @@ def _create_purchase_receipt_from_form():
             purchase_order_id=getattr(source, "purchase_order_id", None) if from_receipt else from_order,
             remarks=request.form.get("remarks"),
             transaction_currency=transaction_currency,
+            base_currency=base_currency,
             is_return=bool(from_receipt),
             reversal_of=source.id if from_receipt else None,
             docstatus=0,
