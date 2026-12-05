@@ -1170,7 +1170,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_r2r_cost_center_hierarchy.py` | 4 | audited; REFACTOR 1: elimina reimports locales; KEEP 4 (3 passed, 1 skipped PostgreSQL/MySQL): rechazo de padre inválido/empresa, hijo editable, borrado bloqueado con hijos, ciclo concurrente y grupo vacío eliminable; baseline/final 3 passed + 1 skipped con xdist; seis linters OK (Pylint 9.77 por R0915 preexistente); commit local pendiente de push; Refs: #1778 |
 | `tests/test_r2r_exchange_revaluation.py` | 13 | audited; KEEP 13 (12 passed, 1 skipped PostgreSQL): rechazo de período deshabilitado/ambiguo, anulación fallida sin reversa, concurrencia de corridas y anulaciones, reejecución histórica sin tocar períodos cerrados ni otro ejercicio, reversa interperíodo en cierre fiscal y EFE, y rechazo de reversa adelantada; baseline/final 12 passed + 1 skipped con xdist; seis linters OK (Pylint 9.49 por R0914/W0621 preexistentes); sin cambios; Refs: #1910, #1653, #2120, #2265 |
 | `tests/test_r2r_hierarchy_company_scope.py` | 14 | audited; REFACTOR 1: agrega cabecera SPDX y renombra variable no usada. KEEP 14: el selector solo lista nodos de la compañía, ignora exclusiones de otra empresa, rechaza padre forjado al crear/editar, impide mover empresa con hijos o hojas, y la FK compuesta rechaza escrituras cruzadas; baseline/final 14 passed con xdist; seis linters OK (Pylint 8.15 por W0621 de fixtures); commit local pendiente de push; Refs: #1828 |
-| `tests/test_r2r_income_statement_cost_classification.py` | 21 | pending |
+| `tests/test_r2r_income_statement_cost_classification.py` | 21 | audited; KEEP 21: catálogos base/NIIF/US GAAP marcan costo, la normalización da prioridad al tipo de costo, ingreso 1000/costo 400/gasto 100 producen utilidad bruta 600 y neta 500, margen/KPIs/dashboard comparten la sección, clasificaciones legadas siguen como costo y el presupuesto conserva el debe; baseline/final 21 passed con xdist; seis linters OK (Pylint 9.06 por W0212/W0621); sin cambios; Refs: #2191 |
 | `tests/test_r2r_monthly_close_uniqueness.py` | 17 | pending |
 | `tests/test_r2r_unit_hierarchy_concurrency.py` | 4 | pending |
 | `tests/test_receipt_quantities_against_po.py` | 1 | pending |
@@ -8820,6 +8820,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: confiar solo en el filtro de la ruta permitiría crear/reparentar nodos en otra empresa; saltar la FK dejaría hijos huérfanos. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app SQLite compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 8.15 pasan. Pylint conserva `W0621` por el patrón de fixtures. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1828.
+
+### Revisión individual: `tests/test_r2r_income_statement_cost_classification.py`
+
+- Módulo: R2R / estado de resultados, clasificación de costos de bienes y servicios (#2191).
+- Línea base y final: 21 passed en 12.95 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 21. Los catálogos base, NIIF Pymes y US GAAP ubican el costo en su sección; `normalize_account_classification` prioriza `cost_of_goods_sold`/`cost_of_service` sobre el rubro; el caso de referencia produce ingreso 1000, costo 400, gasto 100, utilidad bruta 600 y neta 500; margen bruto, KPIs y dashboard usan la misma sección; clasificaciones legadas o desconocidas con tipo de costo se reconocen; el presupuesto mantiene el debe positivo.
+- Recálculo/contrato: utilidad bruta = 1000 - 400 = 600; neta = 600 - 100 = 500; gastos del dashboard = 400 + 100 = 500. Las pruebas leen catálogos reales, GL, servicio de reportes y dashboard.
+- Capacidad de detección: clasificar solo por `classification` movería el costo a gasto y inflaría el margen bruto a 1000. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app compartida con limpieza de GL/cuentas/período; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.06 pasan. Pylint conserva `W0212`/`W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
