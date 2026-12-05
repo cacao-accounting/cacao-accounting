@@ -1172,7 +1172,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_r2r_hierarchy_company_scope.py` | 14 | audited; REFACTOR 1: agrega cabecera SPDX y renombra variable no usada. KEEP 14: el selector solo lista nodos de la compañía, ignora exclusiones de otra empresa, rechaza padre forjado al crear/editar, impide mover empresa con hijos o hojas, y la FK compuesta rechaza escrituras cruzadas; baseline/final 14 passed con xdist; seis linters OK (Pylint 8.15 por W0621 de fixtures); commit local pendiente de push; Refs: #1828 |
 | `tests/test_r2r_income_statement_cost_classification.py` | 21 | audited; KEEP 21: catálogos base/NIIF/US GAAP marcan costo, la normalización da prioridad al tipo de costo, ingreso 1000/costo 400/gasto 100 producen utilidad bruta 600 y neta 500, margen/KPIs/dashboard comparten la sección, clasificaciones legadas siguen como costo y el presupuesto conserva el debe; baseline/final 21 passed con xdist; seis linters OK (Pylint 9.06 por W0212/W0621); sin cambios; Refs: #2191 |
 | `tests/test_r2r_monthly_close_uniqueness.py` | 17 | audited; KEEP 17 (10 passed, 7 skipped PostgreSQL): dos cierres concurrentes comparten una corrida, período cerrado no adquiere corrida, reintento y finalización no se bloquean en orden inverso, pasos de cierre se serializan con la finalización en ambos órdenes y un rollback no escribe evidencia sobre una corrida cerrada; baseline/final 10 passed + 7 skipped con xdist; seis linters OK (Pylint 9.60 por R0915/R0914/R1711/W0621); sin cambios; Refs: #1828, #1910 |
-| `tests/test_r2r_unit_hierarchy_concurrency.py` | 4 | pending |
+| `tests/test_r2r_unit_hierarchy_concurrency.py` | 4 | audited; KEEP 4 (1 passed, 3 skipped PostgreSQL/MySQL): dos traslados concurrentes no forman ciclo, las anclas de compañía se bloquean antes que los nodos, MySQL REPEATABLE READ refresca descendientes tras el snapshot y la enumeración de descendientes bloquea con FOR UPDATE; baseline/final 1 passed + 3 skipped con xdist; seis linters OK (Pylint 9.67 por R0914/R0915); sin cambios; Refs: #2188 |
 | `tests/test_receipt_quantities_against_po.py` | 1 | pending |
 | `tests/test_reconciliation_item_legacy_context.py` | 7 | pending |
 | `tests/test_reconciliation_matrix_selected_book.py` | 4 | pending |
@@ -8839,6 +8839,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el cierre debe ser único por período y los pasos no pueden mutar una corrida ya bloqueada/cerrada. Las pruebas usan rutas HTTP, servicios reales y barreras de hilos.
 - Capacidad de detección: permitir dos corridas o un paso posterior al cierre duplicaría evidencia y rompería la auditoría; invertir el orden de bloqueo provocaría deadlock. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base SQLite aislada por worker y PostgreSQL bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.60 pasan. Pylint conserva `R0915`/`R0914`/`R1711`/`W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_r2r_unit_hierarchy_concurrency.py`
+
+- Módulo: R2R / jerarquía de unidades, concurrencia y bloqueo de ciclos (#2188).
+- Línea base y final: 1 passed, 3 skipped en 11.70 s con xdist. Los skip son PostgreSQL/MySQL sin `CHECK_DATABASE`.
+- Clasificación: KEEP 4. Dos traslados concurrentes de ramas distintas dejan uno aprobado y el segundo rechazado sin ciclo; las anclas de compañía se bloquean antes que los nodos; una sesión MySQL REPEATABLE READ refresca nombre, nivel y ruta de los descendientes tras el commit ajeno; la enumeración de descendientes usa `FOR UPDATE` cuando se solicita y no bloquea cuando no.
+- Recálculo/contrato: la validación y la escritura deben serializarse por compañía; `get_descendant_ids(..., for_update=True)` debe emitir locks y el resultado debe excluir los nodos consultados. Las pruebas usan servicios y SQL reales.
+- Capacidad de detección: validar antes del commit ajeno permitiría formar un ciclo; enumerar sin lock dejaría pasar padres que se mueven concurrentemente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: motores externos bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.67 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
