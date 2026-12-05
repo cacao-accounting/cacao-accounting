@@ -10,6 +10,9 @@ los mismos `MultiDict` que entregan las rutas a
 `upsert_party_company_settings_rows()`.
 """
 
+# Pytest injects the fixture by its declared name in each test.
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 import pytest
@@ -204,7 +207,7 @@ def test_lista_invalida_no_borra_la_lista_de_venta(party_scene):
                 ("default_price_list_id", ids["buying"]),
             ]
         )
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="debe ser de ventas para clientes"):
             upsert_party_company_settings_rows(ids["party"], "customer", invalido)
         database.session.rollback()
 
