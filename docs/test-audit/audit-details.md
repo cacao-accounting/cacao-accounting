@@ -1058,7 +1058,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_button_company_contract.py` | 1 | audited; KEEP 1: toda llamada a `document_print_button` en plantillas declara `company=` y evita el fallback que podría autorizar otra compañía; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2055 |
 | `tests/test_print_context_stable_order.py` | 4 | audited; KEEP 4: referencias de pago y líneas de orden se ordenan por creación y desempatan por id, con numeración 1..n estable; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.31 por W0613 preexistente); sin cambios; Refs: #2177 |
 | `tests/test_print_continuous_paper_2402.py` | 11 | audited; KEEP 11: plantilla continua conserva modo en modelo/versión, HTML sin tamaño fijo ni PDF, validación sin WeasyPrint, preview HTML, PDF 409 y barra sin acción PDF; el ciclo admin conserva `is_fixed_size` y el selector está traducido; baseline/final 11 passed con xdist; seis linters OK (Pylint 9.77 por W0621/R0914 preexistentes); sin cambios; Refs: #2402 |
-| `tests/test_print_decimal_canonicalization.py` | 20 | pending |
+| `tests/test_print_decimal_canonicalization.py` | 20 | audited; REFACTOR 1: separa variables de limpieza para que mypy valide el archivo; KEEP 20 (misma cantidad con distinta escala, cero único, hashes legacy, recarga real y detección de cambio mínimo); baseline/final 20 passed con xdist; seis linters OK (Pylint 9.76 por R0914/R0915 preexistentes); commit `e784c956`; Refs: #2019 |
 | `tests/test_print_document_type_validation.py` | 11 | pending |
 | `tests/test_print_i18n_contract.py` | 6 | pending |
 | `tests/test_print_link_company.py` | 2 | pending |
@@ -7710,6 +7710,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: si una ruta ignorara `is_fixed_size`, el preview impondría tamaño o el PDF devolvería 200; si el formulario perdiera el checkbox, fallaría la aserción del campo y la traducción. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite aislada y limpieza de recursos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.77 pasan. Pylint conserva `W0621` y `R0914`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_decimal_canonicalization.py`
+
+- Módulo: validación pública de documentos, canonicalización de Decimal y vigencia de hashes/QR históricos (#2019).
+- Línea base y final: 20 passed en 25.30 s con xdist.
+- Clasificación: REFACTOR 1. Se renombraron las variables de limpieza (`cleanup_invoice`, `cleanup_item`, etc.) para que mypy no confunda los objetos creados con los recuperados opcionales; antes mypy reportaba 6 errores de asignación. KEEP 20 pruebas: misma cantidad con escalas distintas produce el mismo token, todos los ceros colapsan a `"0"`, un hash legacy sigue válido al recargar con otra escala, un cambio mínimo lo invalida, y el token real persiste a través de la base y detecta la modificación.
+- Recálculo/contrato: `Decimal("125.50")` y `Decimal("125.5000")` deben serializarse igual; el hash histórico y el canónico coexisten; la recarga desde una moneda de 0/2/3/4 decimales conserva el token y `+1` unidad mínima lo invalida. La limpieza restaura la base compartida en `finally`.
+- Capacidad de detección: un cambio de escala que alterara el texto rompería las parametrizaciones; aceptar cualquier hash o no detectar el cambio mínimo fallaría los casos negativos. No se ejecutó mutación nueva porque la lógica bajo prueba no cambió.
+- Calidad/paralelismo: los casos unitarios son puros y los de base usan archivos temporales aislados; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.76 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `e784c956` (`test: tipa limpieza de canonicalización`), Refs: #2019.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
