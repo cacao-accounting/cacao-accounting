@@ -1096,7 +1096,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_credit_note_edit_type.py` | 2 | audited; KEEP 2: la edición de una nota physical_return o commercial_adjustment preselecciona el tipo persistido y no la primera opción; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.26 por W0613/W0621 preexistentes); sin cambios; Refs: #1790 |
 | `tests/test_purchase_credit_note_physical_return_http.py` | 4 | audited; REFACTOR 1: ordena imports, Pylint 10/10; KEEP 4 (crear/aprobar por HTTP deja una asignación y GL, devolución cancelada no contabiliza, una unidad no respalda toda la factura y dos notas no exceden la devolución); baseline/final 4 passed con xdist; seis linters OK; commit pendiente; Refs: #2355 |
 | `tests/test_purchase_credit_note_physical_return_lock.py` | 1 | audited; KEEP 1 (skipped local por requerir PostgreSQL): la lectura bloqueante espera la cancelación de la devolución y rechaza la nota; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.82 por W0718 preexistente); sin cambios; Refs: #2355 |
-| `tests/test_purchase_credit_note_physical_return_post_concurrency.py` | 1 | pending |
+| `tests/test_purchase_credit_note_physical_return_post_concurrency.py` | 1 | audited; KEEP 1 (skipped local por requerir PostgreSQL): el POST HTTP completo espera el lock de la devolución cancelada, rechaza la nota y no deja asignaciones ni GL; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.71 por R0914/R0915/W0718 preexistentes); sin cambios; Refs: #2355 |
 | `tests/test_purchase_credit_note_source_line.py` | 5 | pending |
 | `tests/test_purchase_credit_note_source_links.py` | 9 | pending |
 | `tests/test_purchase_draft_pending_approval_1804.py` | 12 | pending |
@@ -8079,6 +8079,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la lectura debe ver el estado confirmado tras el lock, no la foto previa. La barrera fuerza el solapamiento y el resultado esperado es “cancelada” + “rechazo”.
 - Capacidad de detección: omitir el `FOR UPDATE` o leer antes de la cancelación haría que la nota leyera líneas válidas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: PostgreSQL aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.82 pasan. Pylint conserva `W0718` en la captura del hilo. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_credit_note_physical_return_post_concurrency.py`
+
+- Módulo: S2P / nota física, POST HTTP completo frente a cancelación concurrente de la devolución (#2355).
+- Línea base y final: 1 skipped en 18.86 s con xdist. Requiere PostgreSQL aislado; la matriz de CI lo ejecuta.
+- Clasificación: KEEP 1. Se crea la nota por HTTP y se postea; la cancelación toma el lock, el POST espera el lock de fila y devuelve el mensaje de rechazo; la nota queda en borrador, sin asignaciones ni GL, y la devolución `docstatus=2`. La prueba observa `pg_stat_activity` para confirmar la espera real.
+- Recálculo/contrato: el POST no puede confirmar contra una devolución cancelada en el intercalado. La verificación final cubre nota, allocations, GL y estado de la devolución.
+- Capacidad de detección: omitir la espera o leer antes de la cancelación permitiría contabilizar la nota; la ausencia de rechazo o de estado borrador haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: PostgreSQL aislado con pool limitado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.71 pasan. Pylint conserva `R0914`/`R0915`/`W0718`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
