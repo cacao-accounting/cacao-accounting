@@ -1084,7 +1084,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_award_supplier_vigencia_2319.py` | 4 | audited; KEEP 4: proveedor inactivo, sin vínculo o con vínculo inactivo se rechaza sin award; el proveedor vigente adjudica y crea una sola fila; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.84 por W0613 preexistente); sin cambios; Refs: #2319 |
 | `tests/test_purchase_award_valid_lines_1430.py` | 3 | audited; KEEP 3: una clave de línea forjada o una selección sin oferta se rechazan sin award ni líneas; la selección válida crea un award con su línea; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #1430 |
 | `tests/test_purchase_base_amounts.py` | 4 | audited; REFACTOR 1: los documentos declaran `base_currency="NIO"`, requerido por la cuantización; KEEP 4 (orden, recepción, factura y fila vacía conservan amount/base_amount/base_rate y presupuesto 3.650); baseline 4 failed por CurrencyPrecisionError, final 4 passed con xdist; seis linters OK (Pylint 9.63 por W0621 preexistente); commit pendiente; Refs: #2133 |
-| `tests/test_purchase_comparison_close_concurrency.py` | 2 | pending |
+| `tests/test_purchase_comparison_close_concurrency.py` | 2 | audited; KEEP 2: cierre manual y adjudicación se serializan y dejan un solo award; abrir ronda y adjudicar deja la ronda cerrada y un award; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.63 por W0718 preexistente); sin cambios; Refs: #2293 |
 | `tests/test_purchase_comparison_draft_place_orders.py` | 4 | pending |
 | `tests/test_purchase_comparison_error_vs_empty.py` | 5 | pending |
 | `tests/test_purchase_comparison_line_identity.py` | 3 | pending |
@@ -7960,6 +7960,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: omitir `base_currency` vuelve a fallar en la cuantización; un cálculo incorrecto de tasa o la pérdida de líneas haría fallar las aserciones. No se ejecutó mutación nueva porque el cambio fue de setup.
 - Calidad/paralelismo: SQLite en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.63 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #2133.
+
+### Revisión individual: `tests/test_purchase_comparison_close_concurrency.py`
+
+- Módulo: S2P / comparativo, cierre manual, apertura de ronda y adjudicación concurrentes (#2293).
+- Línea base y final: 2 passed en 8.13 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Cierre y adjudicación simultáneos producen exactamente un rechazo y un award; apertura de ronda y adjudicación dejan un award y todas las rondas en `closed`. Las pruebas usan barreras reales y motores externos bajo `CHECK_DATABASE`.
+- Recálculo/contrato: solo una transición puede registrar el resultado del comparativo; una ronda abierta no puede quedar vigente tras adjudicar. Se verifica el conteo de awards y el estado de las rondas.
+- Capacidad de detección: omitir el lock permitiría dos awards o una ronda abierta; el conteo y el estado fallarían. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en archivo temporal o motor externo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.63 pasan. Pylint conserva `W0718` por capturas amplias en los hilos. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
