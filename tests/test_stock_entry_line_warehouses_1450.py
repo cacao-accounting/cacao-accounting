@@ -15,6 +15,8 @@ from sqlalchemy import select
 from cacao_accounting.database import (
     Accounts,
     CompanyDefaultAccount,
+    DocumentTransition,
+    GLEntry,
     NamingSeries,
     StockBin,
     StockEntry,
@@ -165,7 +167,7 @@ def _configurar_cuentas_transferencia(app, destination: str) -> None:
         database.session.commit()
 
 
-def _crear_recepcion_inicial(client, app, series_id: str) -> None:
+def _crear_recepcion_inicial(client, app, series_id: str) -> str:
     """Postea por HTTP la existencia inicial usada por la transferencia."""
     marker = f"SE-1450-OPEN-{uuid4().hex[:8]}"
     response = client.post(
@@ -190,6 +192,7 @@ def _crear_recepcion_inicial(client, app, series_id: str) -> None:
         receipt = database.session.execute(select(StockEntry).filter_by(remarks=marker)).scalar_one()
         receipt_id = str(receipt.id)
     assert client.post(f"/inventory/stock-entry/{receipt_id}/submit").status_code == 302
+    return receipt_id
 
 
 def _crear_transferencia(client, app, series_id: str, destination: str) -> str:
@@ -222,6 +225,34 @@ def _crear_transferencia(client, app, series_id: str, destination: str) -> str:
     return transfer_id
 
 
+def _crear_salida_inventario(client, app, series_id: str) -> str:
+    """Postea por HTTP una salida que consume parte de la recepción."""
+    marker = f"SE-1450-ISSUE-{uuid4().hex[:8]}"
+    response = client.post(
+        "/inventory/stock-entry/material-issue/new",
+        data={
+            "purpose": "material_issue",
+            "company": "cacao",
+            "naming_series": series_id,
+            "posting_date": "2026-05-15",
+            "transaction_currency": "NIO",
+            "from_warehouse": "BOD01",
+            "remarks": marker,
+            "item_code_0": "ART01",
+            "qty_0": "2",
+            "rate_0": "10",
+            "uom_0": "UND",
+            "source_warehouse_0": "BOD01",
+        },
+    )
+    assert response.status_code == 302
+    with app.app_context():
+        issue = database.session.execute(select(StockEntry).filter_by(remarks=marker)).scalar_one()
+        issue_id = str(issue.id)
+    assert client.post(f"/inventory/stock-entry/{issue_id}/submit").status_code == 302
+    return issue_id
+
+
 def _assert_bins(app, destination: str, expected: tuple[str, str, str, str]) -> None:
     """Comprueba cantidades y valores derivados en las dos bodegas."""
     source_qty, source_value, target_qty, target_value = expected
@@ -234,6 +265,17 @@ def _assert_bins(app, destination: str, expected: tuple[str, str, str, str]) -> 
         ).scalar_one()
         assert (source.actual_qty, source.stock_value) == (Decimal(source_qty), Decimal(source_value))
         assert (target.actual_qty, target.stock_value) == (Decimal(target_qty), Decimal(target_value))
+
+
+def _stock_posting_evidence(receipt_id: str, issue_id: str) -> tuple[list[tuple], list[tuple]]:
+    """Snapshot immutable SLE and GL evidence for the receipt and its issue."""
+    movements = database.session.scalars(
+        select(StockLedgerEntry).where(StockLedgerEntry.voucher_id.in_([receipt_id, issue_id]))
+    ).all()
+    entries = database.session.scalars(select(GLEntry).where(GLEntry.voucher_id.in_([receipt_id, issue_id]))).all()
+    stock_snapshot = [(row.id, row.qty_change, row.stock_value_difference, row.is_cancelled) for row in movements]
+    gl_snapshot = [(row.id, row.debit, row.credit, row.is_cancelled) for row in entries]
+    return stock_snapshot, gl_snapshot
 
 
 def _cancelar_y_verificar_transferencia(client, app, transfer_id: str, destination: str) -> None:
@@ -255,9 +297,9 @@ def _cancelar_y_verificar_transferencia(client, app, transfer_id: str, destinati
 
 
 @pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud-sqlite"])
-def test_transferencia_http_se_postea_y_cancela_con_evidencia_append_only(entorno_contable_aislado, desktop_mode):
+def test_transferencia_http_se_postea_y_cancela_con_evidencia_append_only(entorno_contable_sqlite_persistente, desktop_mode):
     """A real receipt and line-level transfer remain reconciled after cancellation."""
-    app = entorno_contable_aislado.app
+    app = entorno_contable_sqlite_persistente.app
     app.config["MODO_ESCRITORIO"] = desktop_mode
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     destination = f"BOD1450-{uuid4().hex[:6].upper()}"
@@ -280,3 +322,55 @@ def test_transferencia_http_se_postea_y_cancela_con_evidencia_append_only(entorn
         assert len(movements) == 2
         assert {movement.qty_change for movement in movements} == {Decimal("-2"), Decimal("2")}
     _cancelar_y_verificar_transferencia(client, app, transfer_id, destination)
+
+
+@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud-sqlite"])
+def test_cancelar_por_http_recepcion_consumida_rechaza_sin_evidencia_parcial(
+    entorno_contable_sqlite_persistente, desktop_mode
+):
+    """A consumed receipt cannot be reversed into negative stock or partially cancelled."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = desktop_mode
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    _configurar_cuentas_transferencia(app, "BOD01")
+    with app.app_context():
+        series_id = _series_id()
+    client = _cliente(app)
+    receipt_id = _crear_recepcion_inicial(client, app, series_id)
+    issue_id = _crear_salida_inventario(client, app, series_id)
+    _assert_bins(app, "BOD01", ("3", "30", "3", "30"))
+
+    with app.app_context():
+        evidence_before = _stock_posting_evidence(receipt_id, issue_id)
+
+    response = client.post(
+        f"/inventory/stock-entry/{receipt_id}/cancel",
+        data={"reason": "La recepción ya fue consumida", "cancellation_date": "2026-05-15"},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    _assert_bins(app, "BOD01", ("3", "30", "3", "30"))
+    with app.app_context():
+        receipt = database.session.get(StockEntry, receipt_id)
+        issue = database.session.get(StockEntry, issue_id)
+        assert receipt is not None and receipt.docstatus == 1
+        assert issue is not None and issue.docstatus == 1
+        after_sle = database.session.scalars(
+            select(StockLedgerEntry).where(StockLedgerEntry.voucher_id.in_([receipt_id, issue_id]))
+        ).all()
+        after_gl = database.session.scalars(select(GLEntry).where(GLEntry.voucher_id.in_([receipt_id, issue_id]))).all()
+        evidence_after = (
+            [(row.id, row.qty_change, row.stock_value_difference, row.is_cancelled) for row in after_sle],
+            [(row.id, row.debit, row.credit, row.is_cancelled) for row in after_gl],
+        )
+        assert evidence_after == evidence_before
+        assert (
+            database.session.execute(
+                select(DocumentTransition).where(
+                    DocumentTransition.source_type == "stock_entry",
+                    DocumentTransition.source_id == receipt_id,
+                    DocumentTransition.transition_type == "cancellation",
+                )
+            ).scalar_one_or_none()
+            is None
+        )

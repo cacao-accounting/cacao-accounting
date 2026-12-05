@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
@@ -748,7 +749,7 @@ def entorno_contable(app, request: pytest.FixtureRequest) -> EntornoContable:
 
 
 @pytest.fixture
-def entorno_contable_aislado(request: pytest.FixtureRequest) -> EntornoContable:
+def entorno_contable_aislado(request: pytest.FixtureRequest) -> Generator[EntornoContable, None, None]:
     """Escenario contable con app y base SQLite propias de la prueba.
 
     Aísla el estado de estos escenarios del resto de la suite: permite
@@ -771,6 +772,31 @@ def entorno_contable_aislado(request: pytest.FixtureRequest) -> EntornoContable:
     )
     with application.app_context():
         _seed_worker_base_data(application)
+        escenario = _sembrar_entorno(application, request, restaurar_libro_secundario=False)
+        try:
+            yield escenario
+        finally:
+            database.session.remove()
+            database.engine.dispose()
+
+
+@pytest.fixture
+def entorno_contable_sqlite_persistente(tmp_path, request: pytest.FixtureRequest) -> Generator[EntornoContable, None, None]:
+    """Create the standard synthetic accounting setup in a dedicated SQLite file."""
+    database_path = tmp_path / "cacao-accounting-audit.sqlite"
+    application = create_app(
+        {
+            **configuracion,
+            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{database_path}",
+            "SQLALCHEMY_TRACK_MODIFICATIONS": False,
+            "WTF_CSRF_ENABLED": False,
+            "TESTING": True,
+            "SECRET_KEY": "test-persistent-scenario-secret",
+        }
+    )
+    with application.app_context():
+        _seed_worker_base_data(application)
+        _seed_reference_users(application)
         escenario = _sembrar_entorno(application, request, restaurar_libro_secundario=False)
         try:
             yield escenario
