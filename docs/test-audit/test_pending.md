@@ -6,7 +6,6 @@
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
 | `tests/test_o2c_http_lifecycle_2438.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
-| `tests/test_project_capitalization_reversal_1774.py` | pending |
 | `tests/test_purchase_audit_snapshot.py` | pending |
 | `tests/test_purchase_award_base_currency_recommendation.py` | pending |
 | `tests/test_purchase_award_concurrency.py` | pending |

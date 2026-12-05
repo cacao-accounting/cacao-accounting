@@ -1076,7 +1076,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_prior_payment_net_1440.py` | 1 | audited; KEEP 1: dos pagos previos de 40 y 30 se suman una sola vez (70, no 140) al prorratear, usando referencias y relaciones reales; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1440 |
 | `tests/test_profile_length_validation.py` | 20 | audited; KEEP 20: perfil, alta y edición rechazan nombre/nombre2/apellidos >80, correo >150 y teléfono >50; los límites exactos son válidos; el POST real no persiste un nombre de 81 y muestra el mensaje propio; baseline/final 20 passed con xdist; seis linters OK (Pylint 9.73 por C2401 preexistente); sin cambios; Refs: #1913 |
 | `tests/test_project_capitalization_atomicity.py` | 1 | audited; KEEP 1: sin tasa USD la fuente multimoneda falla sin capitalización parcial ni GL nuevo, la fuente NIO capitaliza, y al restaurar tasas el reintento crea dos capitalizaciones NIO/USD balanceadas por libro; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.52 por C1803/R0915 preexistentes); sin cambios; Refs: #1784 |
-| `tests/test_project_capitalization_reversal_1774.py` | 3 | pending |
+| `tests/test_project_capitalization_reversal_1774.py` | 3 | audited; KEEP 3: la reversión del gasto genera contra-capitalización y deja el activo neto en cero, es idempotente; una reversa sin capitalización previa no crea activo; las filas de reversión quedan elegibles; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.88 por W0212 preexistente); sin cambios; Refs: #1774 |
 | `tests/test_purchase_audit_snapshot.py` | 10 | pending |
 | `tests/test_purchase_award_base_currency_recommendation.py` | 5 | pending |
 | `tests/test_purchase_award_concurrency.py` | 1 | pending |
@@ -7879,6 +7879,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: una fuente no debe confirmarse parcialmente si falta una tasa; el reintento debe completar solo lo pendiente y no duplicar lo ya capitalizado. La prueba conserva el conteo GL original de la fuente fallida y verifica la moneda de cada capitalización.
 - Capacidad de detección: crear una capitalización parcial, duplicar la NIO en el reintento o dejar asientos descuadrados haría fallar las aserciones de conteo, estado y débito/crédito por libro. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada `entorno_contable_aislado` con período y libros propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.52 pasan. Pylint conserva `C1803` y `R0915`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_project_capitalization_reversal_1774.py`
+
+- Módulo: proyectos / capitalización, reversión del gasto y contra-capitalización idempotente (#1774).
+- Línea base y final: 3 passed en 12.99 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. La capitalización original de 100 genera `1201 +100 / 5201 -100`; la reversión en junio produce el asiento espejo y el neto retenido queda en 0; un segundo intento no duplica; una reversa de un gasto no capitalizado no crea activo negativo; la consulta de elegibles ya incluye `is_reversal`.
+- Recálculo/contrato: revertir el gasto debe revertir el activo, solo si la fuente estaba capitalizada y una sola vez. La prueba verifica saldos por cuenta, el vínculo `reversal_of` y el conteo de capitalizaciones.
+- Capacidad de detección: excluir reversiones dejaría el activo sobrestimado; capitalizar una fuente no capitalizada inventaría un activo negativo; repetir el proceso duplicaría el contra-asiento. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada con período de junio; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.88 pasan. Pylint conserva `W0212` por la consulta privada. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
