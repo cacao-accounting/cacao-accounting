@@ -1047,7 +1047,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_portal_party_revocation.py` | 15 | audited; KEEP 15: desactivar tercero o vínculo revoca dashboard y documento histórico de cliente/proveedor, el rol admin no evade la revocación, el login no redirige a un portal que dará 403 y la evidencia permanece; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.15 por W0621 preexistente); sin cambios; Refs: #1919, #1920 |
 | `tests/test_portal_print_scope.py` | 8 | audited; REFACTOR 4→2: elimina llamadas al método privado y verifica alcance por rutas públicas de cliente y proveedor; KEEP 6 (cliente propio/ajeno, revocación por tercero o vínculo en preview/PDF); baseline 10 passed, final 8 passed con xdist; mutar el guard interno inferior no cambia la ruta pública porque la autorización superior ya rechaza; seis linters OK (Pylint 9.25 por W0621 preexistente); commit `e0bbaab3`; Refs: #1562 |
 | `tests/test_portal_supplier_pagination.py` | 3 | audited; KEEP 3: el portal de proveedor muestra 101 como total, pagina 100+1 sin solaparse y excluye facturas de otra compañía o de otro proveedor; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2266 |
-| `tests/test_posted_document_append_only.py` | 38 | pending |
+| `tests/test_posted_document_append_only.py` | 38 | audited; KEEP 38: documentos posteados de inventario/pago/retención/impuestos rechazan update/delete por ORM, Core y SQL en Desktop y Cloud; solo se permite estado de anulación y una nueva referencia en anticipos; baseline/final 38 passed con xdist; seis linters OK (Pylint 9.63 por W0621 preexistente); sin cambios; flujo R2R/I2F/S2P append-only |
 | `tests/test_posting_currency_balance_memo_1042.py` | 6 | pending |
 | `tests/test_price_list_checkbox_flags.py` | 3 | pending |
 | `tests/test_price_list_lookup_contract.py` | 3 | pending |
@@ -7589,6 +7589,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la paginación debe cubrir exactamente las 101 facturas propias y excluir las dos facturas fuera de alcance. La comprobación contra los ids consultados en base de datos es independiente de la plantilla y del orden.
 - Capacidad de detección: si el portal usara la consulta de clientes o no filtrara por proveedor/compañía, la unión no sería 101 o incluiría ids ajenos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con datos únicos por sufijo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_posted_document_append_only.py`
+
+- Módulo: append-only de evidencia posteada en inventario, pagos, retenciones e impuestos, en Desktop y Cloud (flujos I2F, S2P y R2R).
+- Línea base y final: 38 passed en 17.76 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 38. Para `StockEntry` y `StockEntryItem` se prueban update y delete por ORM, Core y SQL textual, en ambos modos; `PaymentReference`, `WithholdingCertificate` (importe y `lines_json`), `DocumentTaxSummary` y `DocumentTaxLine` rechazan reescrituras de sus cifras; la anulación de la retención solo cambia estado/docstatus sin alterar importes; un anticipo posteado sí admite una nueva referencia posterior.
+- Recálculo/contrato: la evidencia original debe conservarse intacta (`remarks`, `qty`, importes fiscales) tras cada intento, y la única mutación permitida es el ciclo de vida (`status`, `docstatus`) o una nueva fila append-only. La parametrización cruza modelo × operación × canal × modo, cubriendo las vías reales de escritura.
+- Capacidad de detección: cualquier control que solo cubra el ORM dejaría pasar Core/SQL y fallarían los casos correspondientes; un control que bloqueara toda mutación impediría la anulación legítima. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por fixture y por modo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.63 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
