@@ -1045,7 +1045,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_portal_batch_serial_display.py` | 1 | audited; KEEP 1: el detalle autorizado muestra lote y serie, oculta el ULID del lote y no filtra la factura de otro cliente; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.82 por W0621 preexistente); sin cambios; Refs: #1960 |
 | `tests/test_portal_dashboard_truncation.py` | 3 | audited; KEEP 3: el dashboard muestra 101 como total real, ofrece página 2 y la segunda página expone la factura 101; las páginas no se solapan ni omiten con la misma fecha; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.58 por W0621 preexistente); sin cambios; Refs: #1564 |
 | `tests/test_portal_party_revocation.py` | 15 | audited; KEEP 15: desactivar tercero o vínculo revoca dashboard y documento histórico de cliente/proveedor, el rol admin no evade la revocación, el login no redirige a un portal que dará 403 y la evidencia permanece; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.15 por W0621 preexistente); sin cambios; Refs: #1919, #1920 |
-| `tests/test_portal_print_scope.py` | 10 | pending |
+| `tests/test_portal_print_scope.py` | 8 | audited; REFACTOR 4→2: elimina llamadas al método privado y verifica alcance por rutas públicas de cliente y proveedor; KEEP 6 (cliente propio/ajeno, revocación por tercero o vínculo en preview/PDF); baseline 10 passed, final 8 passed con xdist; mutar el guard interno inferior no cambia la ruta pública porque la autorización superior ya rechaza; seis linters OK (Pylint 9.25 por W0621 preexistente); commit `e0bbaab3`; Refs: #1562 |
 | `tests/test_portal_supplier_pagination.py` | 3 | pending |
 | `tests/test_posted_document_append_only.py` | 38 | pending |
 | `tests/test_posting_currency_balance_memo_1042.py` | 6 | pending |
@@ -7570,6 +7570,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: si la vista confiara en el rol o en una sesión previa, fallarían los casos de perfil mixto y de vínculo inactivo; si el login ignorara la elegibilidad, fallarían las redirecciones esperadas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con datos únicos por sufijo y usuarios reales; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.15 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_portal_print_scope.py`
+
+- Módulo: portal, autorización de impresión limitada a la compañía y al tercero del usuario (#1562, #1919).
+- Línea base: 10 passed en 10.79 s con xdist. Resultado final: 8 passed en 11.33 s con xdist.
+- Clasificación: REFACTOR 4→2. Las cuatro pruebas de cliente/proveedor llamaban directamente a `PrintService()._authorize_document`, un método privado. Se sustituyeron por dos pruebas de ruta pública para proveedor (factura de compra ajena → 404 sin filtrar el número; propia → 200 con su número); el cliente ya tenía sus equivalentes públicos. KEEP los 6 restantes: cliente ajeno/propio, taller de revocación por tercero o vínculo en preview y PDF, y proveedor con vínculo inactivo.
+- Recálculo/contrato: la compañía del documento debe coincidir con la solicitada y con la compañía del usuario, y el tercero debe coincidir y estar activo junto con su `CompanyParty`. La ruta pública no debe filtrar el número de una factura ajena.
+- Capacidad de detección: quitar el guard interno de compañía de `_authorize_portal_document` no hizo fallar las rutas públicas porque `_authorize_registered_print_attempt` rechaza antes; no es un hueco funcional, sino una defensa redundante. Las rutas sí detectan cualquier relajación de la autorización superior, de la coincidencia de tercero o del estado activo.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con dos compañías y terceros compartidos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.25 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `e0bbaab3` (`test: verifica alcance de impresión por rutas`), Refs: #1562.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
