@@ -6,11 +6,10 @@
 from __future__ import annotations
 
 import pytest
+from flask import url_for
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from flask import url_for
-
 from cacao_accounting.printing.routes import _safe_return_url
 
 
