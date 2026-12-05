@@ -1065,7 +1065,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_payment_document_types.py` | 3 | audited; KEEP 3: transferencia interna, cobro y pago se resuelven a bank_transfer, cash_receipt y payment_entry, y los tres existen en el registro de impresión; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2131 |
 | `tests/test_print_pdf_page_settings.py` | 19 | audited; KEEP 19 (17 passed, 2 skip condicionales por WeasyPrint): CSS no impone tamaño, márgenes no alteran página, defaults letter/portrait, settings inválidos rechazados en servicio y rutas admin, preview/PDF respetan la plantilla y el PDF real expone el MediaBox correcto; baseline/final 17 passed + 2 skipped con xdist; seis linters OK (Pylint 9.80 por W0718/W0212 preexistentes); sin cambios; Refs: #1930 |
 | `tests/test_print_pdf_resource_security.py` | 4 | audited; KEEP 4: el PDF no contacta URLs de plantilla, el fetcher sirve SVG estático/data URI y rechaza hosts, esquemas, rutas y symlinks fuera de static; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.35 por W0212/C1803 preexistentes); sin cambios; seguridad de recursos PDF |
-| `tests/test_print_purchase_sample_context_1844.py` | 9 | pending |
+| `tests/test_print_purchase_sample_context_1844.py` | 9 | audited; KEEP 9: los samples de compras usan proveedor y prefijo propios en facturas, notas y documentos de compra; el sample de venta conserva cliente y FAC; baseline/final 9 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1844 |
 | `tests/test_print_return_url.py` | 9 | pending |
 | `tests/test_print_template_css_security.py` | 15 | pending |
 | `tests/test_print_template_duplication.py` | 2 | pending |
@@ -7769,6 +7769,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la generación de PDF solo puede leer recursos inline o bajo el directorio static de la aplicación; no debe alcanzar la red ni archivos fuera del árbol. La prueba levanta un servidor HTTP real y comprueba que no recibe peticiones.
 - Capacidad de detección: si el fetcher permitiera red o siguiera symlinks, el servidor registraría solicitudes o se leería `private.txt`; las rutas de escape fallarían. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa `app` y un servidor en puerto efímero; el skip por WeasyPrint/Windows está declarado. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.35 pasan. Pylint conserva `W0212` y `C1803`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_purchase_sample_context_1844.py`
+
+- Módulo: impresión, contextos de muestra de compras con proveedor y numeración propios (#1844).
+- Línea base y final: 9 passed en 32.21 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 9. Facturas de compra, notas de crédito y débito usan `build_purchase_invoice_sample_context`, número `PI-2026-00001` y el proveedor de ejemplo, sin campo `customer`; pedidos, solicitudes, cotizaciones, RFQ y recepciones usan el tercero proveedor; el sample de venta conserva `FAC-2026-00001` y su cliente, sin `supplier`.
+- Recálculo/contrato: los samples de compra no deben reutilizar la factura de venta ni su numeración, y el cambio no debe alterar ventas. La prueba fija el proveedor completo para detectar cualquier reutilización parcial.
+- Capacidad de detección: devolver el contexto de ventas en un doctype de compra haría fallar número, proveedor o ausencia de `customer`. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: registro reiniciado por prueba, sin base de datos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
