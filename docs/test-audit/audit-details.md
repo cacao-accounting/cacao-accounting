@@ -1055,7 +1055,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_price_list_revoked_role.py` | 7 | audited; REFACTOR 1: retira la prueba directa del predicado privado y conserva la matriz por rutas GET/POST; KEEP 7 (gerente activo, revocado, miembro sin rol, alta, compañía ajena/global y moneda inactiva); baseline 8 passed, final 7 passed con xdist; seis linters OK (Pylint 9.18 por W0621 preexistente); commit `d9edbbcc`; Refs: #2011 |
 | `tests/test_print_admin_fail_closed.py` | 5 | audited; KEEP 5: sin rol admin las 13 rutas de gestión de plantillas devuelven 403 y no crean filas; con admin activo la lista responde 200; un rol admin inactivo deniega lectura y mutaciones; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.44 por W0621 preexistente); sin cambios; fail-closed |
 | `tests/test_print_admin_views_render.py` | 3 | audited; KEEP 3: la lista, el alta y la configuración de impresión renderizan sus controles reales (enlaces, cuerpo/estilos/CSRF y validación externa), no solo el layout; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1928 |
-| `tests/test_print_button_company_contract.py` | 1 | pending |
+| `tests/test_print_button_company_contract.py` | 1 | audited; KEEP 1: toda llamada a `document_print_button` en plantillas declara `company=` y evita el fallback que podría autorizar otra compañía; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2055 |
 | `tests/test_print_context_stable_order.py` | 4 | pending |
 | `tests/test_print_continuous_paper_2402.py` | 11 | pending |
 | `tests/test_print_decimal_canonicalization.py` | 20 | pending |
@@ -7679,6 +7679,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: un HTTP 200 con el layout vacío no basta; se verifican controles propios de cada plantilla. Las aserciones cubren los tres bloques `contenido` del módulo.
 - Capacidad de detección: una plantilla que no extendiera el bloque o que perdiera los campos haría fallar las aserciones correspondientes. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa el cliente autenticado y la base del fixture compartido; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_button_company_contract.py`
+
+- Módulo: impresión, contrato estático de que cada botón de impresión envía la compañía del documento (#2055).
+- Línea base y final: 1 passed en 18.78 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Recorre todas las plantillas HTML y exige que cada invocación de `document_print_button(` incluya `company=`; excluye la definición del macro. La prueba falla si no encuentra ninguna llamada, evitando un falso verde por plantillas vacías.
+- Recálculo/contrato: sin `company`, el fallback del usuario podría autorizar otra compañía. El escaneo es independiente de la implementación de la macro y cubre todas las plantillas del producto.
+- Capacidad de detección: agregar una llamada sin `company=` produce la lista `sin_compannia` y falla la aserción. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: prueba estática sin base de datos, segura en xdist; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
