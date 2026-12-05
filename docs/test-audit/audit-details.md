@@ -1131,7 +1131,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_receipt_warehouse_required.py` | 2 | audited; KEEP 2: un artículo de inventario sin bodega se rechaza por código (aunque id≠code) y un servicio sin bodega sigue permitido; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.29 por W0613 preexistente); sin cambios; Refs: #1198 |
 | `tests/test_purchase_reconciliation_advance_approval_1567.py` | 2 | audited; KEEP 2: con revisión pendiente no se aplica el flag de anticipos, y al ejecutar la revisión aprobada se aplican matching y anticipos; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1567 |
 | `tests/test_purchase_reconciliation_currency.py` | 1 | audited; KEEP 1: el reporte distingue totales nominales iguales por moneda (EUR/USD 100) y el panel etiqueta USD 25 con enlaces al recibo y a las dos facturas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.51 por R0914/W0613 preexistentes); sin cambios; Refs: #1942 |
-| `tests/test_purchase_reconciliation_idempotency_scope.py` | 4 | pending |
+| `tests/test_purchase_reconciliation_idempotency_scope.py` | 4 | audited; KEEP 4: el replay de la misma factura devuelve la conciliación registrada, otra factura con la misma clave es conflicto sin persistir, la búsqueda ocurre tras el lock y una clave cancelada sigue visible; baseline/final 4 passed con xdist; seis linters OK (Pylint 8.99 por W0212/W0621 preexistentes); sin cambios; Refs: #1076 |
 | `tests/test_purchase_reconciliation_matched_qty.py` | 8 | pending |
 | `tests/test_purchase_reconciliation_pending_cutoff.py` | 3 | pending |
 | `tests/test_purchase_reconciliation_replay_1363.py` | 1 | pending |
@@ -8429,6 +8429,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: un importe sin moneda es ambiguo; la UI debe etiquetar la moneda transaccional y no confundir documentos de distinta moneda. Se comprueban los enlaces por id.
 - Capacidad de detección: omitir la moneda haría indistinguibles dos 100; un enlace incorrecto apuntaría a otro documento. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.51 pasan. Pylint conserva `R0914`/`W0613`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_reconciliation_idempotency_scope.py`
+
+- Módulo: S2P / conciliación, alcance de la clave de idempotencia (#1076).
+- Línea base y final: 4 passed en 9.72 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. El replay de la factura original devuelve la misma conciliación e importe; usar la clave con otra factura lanza conflicto y no crea fila; la búsqueda ocurre después del `get` bloqueante de la factura; una conciliación cancelada sigue siendo visible para detectar el conflicto.
+- Recálculo/contrato: la clave es única y pertenece a una factura; no puede devolver evidencia de otra ni perderse al cancelar. La prueba de orden usa spies y verifica `["get", "find"]`.
+- Capacidad de detección: omitir el alcance de factura devolvería 100 de la factura A para B; buscar antes del lock introduciría una carrera; ignorar canceladas chocaría con unicidad. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 8.99 pasan. Pylint conserva `W0212`/`W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
