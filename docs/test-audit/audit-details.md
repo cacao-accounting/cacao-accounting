@@ -1067,7 +1067,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_pdf_resource_security.py` | 4 | audited; KEEP 4: el PDF no contacta URLs de plantilla, el fetcher sirve SVG estático/data URI y rechaza hosts, esquemas, rutas y symlinks fuera de static; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.35 por W0212/C1803 preexistentes); sin cambios; seguridad de recursos PDF |
 | `tests/test_print_purchase_sample_context_1844.py` | 9 | audited; KEEP 9: los samples de compras usan proveedor y prefijo propios en facturas, notas y documentos de compra; el sample de venta conserva cliente y FAC; baseline/final 9 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1844 |
 | `tests/test_print_return_url.py` | 9 | audited; REFACTOR 1: ordena imports para eliminar C0411/C0412; KEEP 9 (URLs externas, esquemas, barra invertida, control, vacío y ruta interna); baseline/final 9 passed con xdist; seis linters OK (Pylint 8.42 por W0621 preexistente); commit pendiente de push; Refs: #1923 |
-| `tests/test_print_template_css_security.py` | 15 | pending |
+| `tests/test_print_template_css_security.py` | 15 | audited; REFACTOR 1: ordena imports para eliminar C0411; KEEP 15 (cierre de style, HTML activo, CDATA, revalidación de CSS persistido y contenido pasivo); baseline/final 15 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente de push; Refs: #1930 |
 | `tests/test_print_template_duplication.py` | 2 | pending |
 | `tests/test_print_template_global_uniqueness.py` | 9 | pending |
 | `tests/test_print_template_security_probe.py` | 2 | pending |
@@ -7790,6 +7790,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar cualquier esquema/host o una barra invertida haría fallar el caso correspondiente; rechazar rutas internas fallaría el control positivo. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 8.42 pasan. Pylint conserva `W0621` por el fixture. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push (ver bitácora), Refs: #1923.
+
+### Revisión individual: `tests/test_print_template_css_security.py`
+
+- Módulo: impresión, seguridad de CSS/HTML de plantillas y revalidación de contenido persistido.
+- Línea base y final: 15 passed en 24.00 s con xdist.
+- Clasificación: REFACTOR 1. Se movió `unittest.mock` al bloque estándar para eliminar `C0411`; las aserciones no cambiaron. KEEP 15: cierre de `style` con mayúsculas/espacios, HTML activo (eventos, `javascript:` ofuscado, iframe, Jinja que arma tags, CDATA y comentarios malformados), contenido pasivo permitido, y revalidación de CSS persistido con log de fallo.
+- Recálculo/contrato: el CSS no puede cerrar el elemento `style` y el HTML activo se rechaza antes de renderizar; el contenido pasivo sigue permitido. La prueba de CSS persistido verifica también que el intento fallido se registra.
+- Capacidad de detección: permitir `</style>`, un `on*`, un esquema ejecutable o un tag construido por Jinja haría fallar los casos correspondientes. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: pruebas unitarias y mocks aislados; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push (ver bitácora), Refs: #1930.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
