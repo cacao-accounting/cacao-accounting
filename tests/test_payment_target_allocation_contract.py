@@ -4,8 +4,11 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from cacao_accounting.database import (
     DocumentRelation,
+    Entity,
     Party,
     PaymentEntry,
     PaymentReference,
@@ -14,7 +17,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.document_flow.payment import compute_outstanding_amount
-from cacao_accounting.document_flow.service import create_target_document
+from cacao_accounting.document_flow.service import DocumentFlowError, create_target_document
 from cacao_accounting.query_tools.context import QueryContext
 from cacao_accounting.query_tools.handlers.operational import get_payment_applications
 
@@ -286,3 +289,57 @@ def test_pago_destino_registra_cuentas_por_pagar_en_moneda_del_pago(entorno_cont
         assert reference.company == COMPANIA
         assert reference.party_type == "supplier"
         assert reference.party_id == supplier_id
+
+
+def test_pago_destino_rechaza_factura_de_otra_compania(entorno_contable):
+    """Una fuente con compañía distinta no se adopta como histórica sin compañía."""
+    with entorno_contable.app.app_context():
+        customer_id = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one().id
+        database.session.add(
+            Entity(
+                code="otra",
+                name="Otra Compañía",
+                company_name="Otra Compañía SA",
+                tax_id=f"J-OTRA-{uuid4().hex[:8]}",
+                currency="NIO",
+                enabled=True,
+                status="activo",
+            )
+        )
+        database.session.flush()
+        invoice = _factura_venta(
+            customer_id,
+            currency="NIO",
+            total="100",
+            rate="1",
+            number=f"V-OTRA-{uuid4().hex[:10]}",
+            company="otra",
+        )
+        database.session.commit()
+        payments_before = database.session.query(PaymentEntry).count()
+
+        with pytest.raises(DocumentFlowError) as excinfo:
+            create_target_document(
+                {
+                    "target_document_type": "payment_entry",
+                    "company": COMPANIA,
+                    "posting_date": FECHA.isoformat(),
+                    "payment_type": "receive",
+                    "party_type": "customer",
+                    "party_id": customer_id,
+                    "currency": "NIO",
+                    "base_currency": "NIO",
+                    "exchange_rate": "1",
+                    "lines": [
+                        {
+                            "source_document_type": "sales_invoice",
+                            "source_document_id": invoice.id,
+                            "allocated_amount": "100",
+                        }
+                    ],
+                }
+            )
+
+        assert excinfo.value.status_code == 409
+        database.session.rollback()
+        assert database.session.query(PaymentEntry).count() == payments_before
