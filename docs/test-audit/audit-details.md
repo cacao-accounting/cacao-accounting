@@ -1126,7 +1126,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_receipt_return_cancel_postgresql.py` | 2 | audited; KEEP 2 (skipped local; requieren PostgreSQL/MySQL y CHECK_DATABASE): devolución y cancelación no confirman ambas; el ganador deja evidencia completa y el perdedor no deja GL/stock/transición parcial ni permite reintento; baseline/final 2 skipped con xdist; seis linters OK (Pylint 9.62 por W0718/R0915 preexistentes); sin cambios; Refs: #2311 |
 | `tests/test_purchase_receipt_return_concurrency_database.py` | 1 | audited; KEEP 1 (skipped local; requiere motor externo y CHECK_DATABASE): dos devoluciones de 3 contra una recepción de 4 producen una asignada y una rechazada; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.73 por W0613/W0718 preexistentes); sin cambios; Refs: #2311 |
 | `tests/test_purchase_receipt_return_posting.py` | 7 | audited; REFACTOR 1: simplifica una aserción de dependencias vacías; KEEP 7 (cuenta puente obligatoria, devolución conserva capas/GL por libro, cancelaciones liberan dependencias y nota física bloquea); baseline/final 7 passed con xdist; seis linters OK (Pylint 9.74 por W0212/R0915 preexistentes); commit pendiente; Refs: #759, #2311 |
-| `tests/test_purchase_receipt_return_repeated_items_1521.py` | 2 | pending |
+| `tests/test_purchase_receipt_return_repeated_items_1521.py` | 2 | audited; REFACTOR 1: elimina una lectura duplicada de bodega; KEEP 2 (relación decide la línea exacta con artículo repetido y sin relación se rechaza por ambigüedad); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #1521 |
 | `tests/test_purchase_receipt_submit_lock.py` | 4 | pending |
 | `tests/test_purchase_receipt_warehouse_required.py` | 2 | pending |
 | `tests/test_purchase_reconciliation_advance_approval_1567.py` | 2 | pending |
@@ -8380,6 +8380,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: reescribir la capa original, omitir el GL por libro o permitir cancelar con nota activa haría fallar las aserciones. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.74 pasan. Pylint conserva `W0212`/`R0915`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #759.
+
+### Revisión individual: `tests/test_purchase_receipt_return_repeated_items_1521.py`
+
+- Módulo: S2P / devoluciones, línea origen exacta con artículo repetido (#1521).
+- Línea base y final: 2 passed en 7.24 s con xdist.
+- Clasificación: REFACTOR 1. Se eliminó una asignación duplicada de `warehouse` en el segundo caso; no cambia el escenario. KEEP 2: con dos líneas del mismo artículo, la relación documental asigna la devolución a la primera línea; sin relación, el servicio rechaza por no ser unívoco.
+- Recálculo/contrato: la relación debe prevalecer sobre la búsqueda por código y no se debe adivinar entre candidatos. Las pruebas verifican línea asignada y cantidad 2.
+- Capacidad de detección: elegir la primera línea sin relación o asignar la segunda por error haría fallar las aserciones. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #1521.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
