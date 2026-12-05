@@ -912,8 +912,8 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_numeric_configuration_boundaries.py` | 13 | audited; KEEP 13; REFACTOR 2 pruebas de aprobación hacia POST real y matching con modo explícito; mutación de tolerancia detectada; final 13 passed; checks OK; commit `7dd28a0d` |
 | `tests/test_o2c_credit_sale.py` | 3 | audited; KEEP 3; REFACTOR extracción de preparación/evidencia y cobertura de estado del reembolso; mutación de fecha detectada; final 3 passed; checks OK; commit `9a6078bf` |
 | `tests/test_o2c_edit_error_handling.py` | 9 | audited; KEEP 9; REFACTOR asserts de cantidad/tarifa/importe tras error; final 9 passed; checks OK; commit `64a52e98` |
-| `tests/test_o2c_invoice_notification_delivery.py` | 2 | pending |
-| `tests/test_o2c_invoice_notification_retry.py` | 5 | pending |
+| `tests/test_o2c_invoice_notification_delivery.py` | 2 | audited; KEEP 2 y REFACTOR fallo dirigido a `AuditTrail(action="email_sent")`; 2→2; baseline 2 passed, final 2 passed con xdist; linters OK; commit `2016d642` |
+| `tests/test_o2c_invoice_notification_retry.py` | 5 | audited; KEEP 4, REMOVE 1 duplicada; REFACTOR sincronización y fallo de commit dirigido a estado `sent`; 5→4; baseline 5 passed, final 4 passed con xdist; linters OK; commit `dd471aae` |
 | `tests/test_o2c_line_relation_party_scope.py` | 3 | pending |
 | `tests/test_o2c_quotation_source_access.py` | 6 | pending |
 | `tests/test_ods_import_parsers.py` | 14 | pending |
@@ -6722,3 +6722,20 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: no ejecutado. No se modificó código productivo.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers.
 - Commit de pruebas: `2016d642` (`test: estabiliza auditoría de correo O2C`, Refs: #1958).
+
+
+### Revisión individual: `tests/test_o2c_invoice_notification_retry.py`
+
+- Módulo: reintentos O2C de notificaciones de facturas y exclusión de entregas concurrentes (#1958).
+- Dependencias: aplicación Cloud, factura, cola y auditoría reales en SQLite temporal; SMTP controlado y sesiones separadas en los escenarios de concurrencia. El fixture exige base dedicada y `CHECK_DATABASE=true` para motores externos.
+- Línea base: 5 passed en 11.61 s con `pytest -n auto`. Final: 4 passed en 11.67 s con 4 workers.
+- KEEP `test_concurrent_invoice_email_retry_delivers_once`: dos administradores compiten por una fila fallida; una entrega, dos intentos, estado enviado y una auditoría. Se agregó señal de inicio del segundo intento antes de verificar que no inicia otro SMTP.
+- KEEP `test_retry_waits_for_initial_invoice_delivery`: un retry que inicia mientras el envío inicial está bloqueado no duplica el envío; el inicial devuelve el destinatario enviado y deja un único intento.
+- REMOVE `test_initial_invoice_request_reports_success_when_retry_wins`: duplicaba la carrera y el resultado HTTP ya cubiertos por `test_invoice_request_succeeds_when_retry_delivers_first` en el archivo auditado anterior; además simulaba el escritor entero al llamar directamente al wrapper decorado, por lo que no agregaba evidencia sobre la ruta real.
+- KEEP `test_sent_invoice_notification_is_not_delivered_again`: una fila terminal `sent` no vuelve al transporte ni incrementa intentos.
+- REFACTOR/KEEP `test_uncertain_html_delivery_stays_retryable_after_commit_failure`: el fallo de persistencia se inyecta al commit que observa una fila de cola en estado `sent`, no por ordinal de commits. La recuperación conserva `failed`, aumenta a 2 intentos y mantiene el mensaje; un retry ulterior conserva `is_html`, lleva a `sent`, deja 3 intentos y limpia el error.
+- Validación independiente: no hay cálculos contables/fiscales ni resultados monetarios; el importe 100 es dato mínimo de la factura de fixture. Se usa UUID truncado a 9 caracteres, que junto con el prefijo mantiene códigos de moneda y compañía dentro del máximo de 10 caracteres del modelo.
+- Validación posterior: una primera versión de la inyección mirando solo `session.dirty` no interceptó el commit porque la auditoría anidada ya había hecho flush; se ajustó a la fila `EmailQueue` en la identidad activa de sesión y el archivo final pasó 4/4. No se cambió código productivo.
+- Mutation check: no ejecutado. Riesgo de tiempo de espera en tests de concurrencia reducido al esperar también la señal del worker que inicia el segundo intento antes de liberar el primero.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers.
+- Commit de pruebas: `dd471aae` (`test: audita reintentos de correo O2C`, Refs: #1958).
