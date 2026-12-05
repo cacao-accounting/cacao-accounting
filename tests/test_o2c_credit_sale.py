@@ -28,8 +28,10 @@ from cacao_accounting.database import (
     UOM,
     database,
 )
+from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.document_flow.service import create_target_document
 from cacao_accounting.internal_control_service import audit_actor
+from cacao_accounting.reportes.services import AgingFilters, SubledgerFilters, get_aging_report, get_ar_ap_subledger
 from cacao_accounting.ventas.services import _cancel_linked_delivery_note
 
 
@@ -344,7 +346,8 @@ def test_anular_factura_usa_fecha_de_contabilizacion_de_nota_vinculada(entorno_c
 
 
 def test_reembolso_de_nota_credito_anulado_restaura_saldo_abierto(entorno_contable):
-    """Anular un reembolso vuelve a abrir la nota de crédito en AR/AP y su caché."""
+    """Anular un reembolso vuelve a abrir una nota de crédito no aplicada."""
+    source_invoice_id, _, _, _ = _post_credit_invoice(entorno_contable.app)
     with entorno_contable.app.app_context():
         customer = database.session.execute(select(Party).where(Party.code == "CLI001")).scalar_one()
         actor = database.session.execute(select(User).where(User.user == "admin")).scalar_one()
@@ -392,6 +395,22 @@ def test_reembolso_de_nota_credito_anulado_restaura_saldo_abierto(entorno_contab
         with audit_actor(actor.id, actor.name), approved_execution(credit_note, actor.id):
             submit_document(credit_note)
         database.session.commit()
+        assert compute_outstanding_amount(credit_note) == Decimal("40")
+        assert Decimal(str(credit_note.outstanding_amount)) == Decimal("40")
+        assert ARAPLedgerEntry.document_balance("sales_credit_note", credit_note.id) == Decimal("-40.0000")
+        aging = get_aging_report(
+            AgingFilters(company="cacao", party_type="customer", party_id=customer.id, as_of_date=date(2026, 5, 20))
+        )
+        aging_balances = {row.source_id: row.values["outstanding_amount"] for row in aging.rows}
+        assert aging_balances == {
+            source_invoice_id: Decimal("100.0000"),
+            credit_note.id: Decimal("-40.0000"),
+        }
+        subledger = get_ar_ap_subledger(
+            SubledgerFilters(company="cacao", party_type="customer", party_id=customer.id, as_of_date=date(2026, 5, 20))
+        )
+        subledger_balances = {row.source_id: row.values["outstanding_amount"] for row in subledger.rows}
+        assert subledger_balances == aging_balances
 
         refund_result = create_target_document(
             {

@@ -17,7 +17,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.orm import aliased
 
 from cacao_accounting.database import (
     Accounts,
@@ -424,22 +425,21 @@ def compute_outstanding_amount(
         # llevarlo a cero; tratarlo como un pago normal lo alejaba de cero y
         # permitía que el mismo crédito se ofreciera nuevamente.
         balance += pending_amount if is_return else -pending_amount
-        # Las notas de credito/debito vinculadas al documento reducen el saldo
-        # vivo aunque no generen un evento documental propio sobre el mismo
-        # documento; se descuentan aqui para que el corte comun del subledger
-        # (reportes y validaciones de conciliacion) coincida.
-        balance -= _compute_allocated_notes_amount(document, as_of_date=as_of_date)
+        # Una aplicación reduce la factura origen y acerca a cero el saldo
+        # firmado negativo de la nota de crédito aplicada.
+        allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date)
         if is_return:
-            balance += _compute_applied_credit_amount(document, as_of_date=as_of_date)
+            allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date)
+        balance += allocated_notes if is_return else -allocated_notes
         return _outstanding_result(balance, is_return=is_return, signed=signed)
     allocated_payments = sum(
         decimal_or_zero(reference.allocated_amount)
         for reference in _document_payment_references(document, as_of_date=as_of_date)
     )
     allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date)
-    outstanding = grand_total - allocated_payments - allocated_notes
     if is_return:
-        outstanding -= _compute_applied_credit_amount(document, as_of_date=as_of_date)
+        allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date)
+    outstanding = grand_total - allocated_payments - allocated_notes
     return _outstanding_result(outstanding, is_return=is_return, signed=signed)
 
 
@@ -460,7 +460,23 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
 
     def _sum_notes(target_types: tuple[str, ...]) -> Decimal:
         query = (
-            select(func.sum(DocumentRelation.amount))
+            select(
+                DocumentRelation.source_id.label("source_id"),
+                DocumentRelation.target_id.label("target_id"),
+                case(
+                    (
+                        func.sum(case((DocumentRelation.source_item_id != "", 1), else_=0)) > 0,
+                        func.sum(case((DocumentRelation.source_item_id != "", DocumentRelation.amount), else_=0)),
+                    ),
+                    (
+                        func.sum(case((DocumentRelation.relation_type == "invoice_reversal", 1), else_=0)) > 0,
+                        func.max(
+                            case((DocumentRelation.relation_type == "invoice_reversal", DocumentRelation.amount), else_=None)
+                        ),
+                    ),
+                    else_=func.sum(DocumentRelation.amount),
+                ).label("amount"),
+            )
             .join(
                 SalesInvoice,
                 (DocumentRelation.target_id == SalesInvoice.id)
@@ -477,11 +493,29 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
                 SalesInvoice.document_type.in_(target_types),
                 SalesInvoice.posting_date <= as_of_date,
             )
+            .group_by(DocumentRelation.source_id, DocumentRelation.target_id)
+            .subquery()
         )
-        res = database.session.execute(query).scalar() or Decimal("0")
+        res = database.session.execute(select(func.sum(query.c.amount))).scalar() or Decimal("0")
 
         query_purchase = (
-            select(func.sum(DocumentRelation.amount))
+            select(
+                DocumentRelation.source_id.label("source_id"),
+                DocumentRelation.target_id.label("target_id"),
+                case(
+                    (
+                        func.sum(case((DocumentRelation.source_item_id != "", 1), else_=0)) > 0,
+                        func.sum(case((DocumentRelation.source_item_id != "", DocumentRelation.amount), else_=0)),
+                    ),
+                    (
+                        func.sum(case((DocumentRelation.relation_type == "invoice_reversal", 1), else_=0)) > 0,
+                        func.max(
+                            case((DocumentRelation.relation_type == "invoice_reversal", DocumentRelation.amount), else_=None)
+                        ),
+                    ),
+                    else_=func.sum(DocumentRelation.amount),
+                ).label("amount"),
+            )
             .join(
                 PurchaseInvoice,
                 (DocumentRelation.target_id == PurchaseInvoice.id)
@@ -498,8 +532,10 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
                 PurchaseInvoice.document_type.in_(target_types),
                 PurchaseInvoice.posting_date <= as_of_date,
             )
+            .group_by(DocumentRelation.source_id, DocumentRelation.target_id)
+            .subquery()
         )
-        res_p = database.session.execute(query_purchase).scalar() or Decimal("0")
+        res_p = database.session.execute(select(func.sum(query_purchase.c.amount))).scalar() or Decimal("0")
 
         return decimal_or_zero(res) + decimal_or_zero(res_p)
 
@@ -510,50 +546,23 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
 
 
 def _compute_applied_credit_amount(document: Any, as_of_date: date) -> Decimal:
-    """Sum credit-note applications effective by the cutoff date."""
+    """Sum posted credit-note applications recorded against this document."""
     from cacao_accounting.database import ARAPLedgerEntry
 
-    raw_document_type = getattr(document, "document_type", None) or getattr(document, "__tablename__", "")
-    document_type = normalize_doctype(str(raw_document_type or ""))
+    document_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
     document_id = str(getattr(document, "id", ""))
     company = getattr(document, "company", None)
-    amount = Decimal("0")
-
-    sales_source_types = ("sales_invoice", "sales_debit_note")
-    sales_amount = database.session.execute(
-        select(func.sum(DocumentRelation.amount))
-        .join(SalesInvoice, DocumentRelation.source_id == SalesInvoice.id)
+    reversal = aliased(ARAPLedgerEntry)
+    reversed_allocation = (
+        select(reversal.id)
         .where(
-            DocumentRelation.target_type == document_type,
-            DocumentRelation.target_id == document_id,
-            DocumentRelation.source_type.in_(sales_source_types),
-            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-            SalesInvoice.company == company,
-            _relation_active_at_cutoff(as_of_date),
-            DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
-            _document_active_at_cutoff(SalesInvoice, as_of_date),
-            SalesInvoice.posting_date <= as_of_date,
+            reversal.reversal_of == ARAPLedgerEntry.id,
+            reversal.is_reversal.is_(True),
+            reversal.posting_date <= as_of_date,
         )
-    ).scalar_one_or_none()
-    amount += decimal_or_zero(sales_amount)
-
-    purchase_amount = database.session.execute(
-        select(func.sum(DocumentRelation.amount))
-        .join(PurchaseInvoice, DocumentRelation.source_id == PurchaseInvoice.id)
-        .where(
-            DocumentRelation.target_type == document_type,
-            DocumentRelation.target_id == document_id,
-            DocumentRelation.source_type.in_(("purchase_invoice", "purchase_debit_note")),
-            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-            PurchaseInvoice.company == company,
-            _relation_active_at_cutoff(as_of_date),
-            DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
-            _document_active_at_cutoff(PurchaseInvoice, as_of_date),
-            PurchaseInvoice.posting_date <= as_of_date,
-        )
-    ).scalar_one_or_none()
-    amount += decimal_or_zero(purchase_amount)
-
+        .correlate(ARAPLedgerEntry)
+        .exists()
+    )
     represented_amount = database.session.execute(
         select(func.sum(ARAPLedgerEntry.document_amount)).where(
             ARAPLedgerEntry.document_type == document_type,
@@ -561,9 +570,41 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date) -> Decimal:
             ARAPLedgerEntry.event_type == "allocation",
             ARAPLedgerEntry.document_amount > 0,
             ARAPLedgerEntry.posting_date <= as_of_date,
+            ~reversed_allocation,
         )
     ).scalar_one_or_none()
-    return max(amount - decimal_or_zero(represented_amount), Decimal("0"))
+
+    def _sum_applications(source_model: Any, source_type: str, credit_types: tuple[str, ...]) -> Decimal:
+        query = (
+            select(func.sum(DocumentRelation.amount))
+            .join(source_model, DocumentRelation.source_id == source_model.id)
+            .where(
+                DocumentRelation.source_type == source_type,
+                DocumentRelation.target_type == document_type,
+                DocumentRelation.target_id == document_id,
+                DocumentRelation.relation_type == "invoice_reversal",
+                _relation_active_at_cutoff(as_of_date),
+                DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+                _document_active_at_cutoff(source_model, as_of_date),
+                source_model.company == company,
+                source_model.posting_date <= as_of_date,
+                source_model.document_type.notin_(credit_types),
+            )
+        )
+        return decimal_or_zero(database.session.execute(query).scalar_one())
+
+    sales = _sum_applications(
+        SalesInvoice,
+        "sales_invoice",
+        ("sales_credit_note", "sales_debit_note", "sales_return"),
+    )
+    purchases = _sum_applications(
+        PurchaseInvoice,
+        "purchase_invoice",
+        ("purchase_credit_note", "purchase_debit_note"),
+    )
+    return max(sales + purchases - decimal_or_zero(represented_amount), Decimal("0"))
 
 
 def _compute_cash_consumed_from_reference(

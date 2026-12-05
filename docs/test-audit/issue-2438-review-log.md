@@ -16,6 +16,10 @@
 - No se usó `/root/env`, credenciales reales, una base real ni datos del cliente. Las bases temporales se eliminaron al terminar cada proceso.
 - La evidencia es diagnóstica. No cambia estados de certificación `needs-review`, no certifica #2426 ni sustituye la revisión independiente requerida.
 
+### Configuración de libros contables
+
+La creación de libros después de iniciar transacciones se clasifica como error de configuración inicial. Los libros requeridos deben existir desde el inicio de las operaciones; agregar posteriormente un libro faltante no es un flujo válido ni una política de vigencia pendiente. Un caso que dependa de esa configuración no se contará como bloqueo funcional del core.
+
 ## Resultados verificados
 
 ### S2P: compra 3-way y pago parcial
@@ -48,13 +52,15 @@ Se reprodujo en ambos modos una diferencia que requiere investigación antes de 
 
 La inspección de `compute_outstanding_amount()` confirma que la consulta del saldo operativo de la factura descuenta notas activas enlazadas, pero `ARAPLedgerEntry.document_balance()` solo suma los asientos identificados con el documento consultado. El posting conserva la nota de crédito como documento separado y la asignación `PurchaseCreditNoteAllocation` como evidencia de línea. El intento HTTP de pagar NIO 150 contra el saldo operativo relacionado de NIO 100 fue rechazado; los conteos de `PaymentEntry` y `GLEntry` no cambiaron. El neto de ledger de la factura y la nota fue NIO 100, igual al saldo operativo de la factura. La diferencia entre la consulta de ledger aislada por factura y el saldo operativo relacionado no bloqueó la operación. No se modificó código; se mantiene documentada para revisar la presentación de saldos por documento en la auditoría general.
 
-### O2C: reembolso de nota de crédito — bloqueo reproducido
+### AR/AP: aplicación de notas de crédito y saldo abierto por documento
 
-En Desktop SQLite se creó por HTTP una factura dedicada de NIO 40 sin vínculo a entrega y se posteó. La nota de crédito ligada se creó y posteó por HTTP, pero el validador de precio limitó su importe a NIO 10 (la línea quedó en 0,25 × NIO 40). La factura original tenía `outstanding_amount` NIO 40 antes de la nota; tras postearla, el caché operativo quedó en NIO 20 mientras el ledger de la factura fuente permaneció NIO 40.
+Se comprobó la semántica de `ARAPLedgerEntry.document_balance()`: suma los movimientos `document_amount` registrados directamente contra el `document_type`/`document_id` al corte. No incorpora asignaciones documentales representadas solo por `DocumentRelation`; por tanto, no equivale por sí sola al saldo abierto efectivo cuando existe una aplicación que aún no tiene movimiento AR/AP propio. El saldo efectivo requiere combinar los movimientos directos con las aplicaciones documentales no representadas en el ledger, sin duplicarlas.
 
-La nota tiene tipo `sales_credit_note`, `grand_total=10`, `outstanding_amount=10` y saldo ledger firmado −NIO 10. El post HTTP para crear un reembolso a esa nota llegó a `_reference_outstanding()` con el documento correcto (ID y número de la nota, `document_type=sales_credit_note`, `docstatus=1`, `grand_total=10`, caché NIO 10, flujo `sales_credit_note`), pero el helper devolvió NIO 0. El POST fue rechazado con «El documento … no tiene saldo pendiente (Saldo: 0.0000)» y no creó el reembolso. La traza muestra dos `DocumentRelation` activas de NIO 10 para la nota: una relación de línea `sales_invoice → sales_invoice` (`return`) y otra `sales_invoice → sales_credit_note` (`invoice_reversal`). `_compute_applied_credit_amount()` suma ambas relaciones dirigidas a la nota como créditos aplicados, por lo que su total excede el saldo ledger de la nota y el saldo disponible se normaliza a cero.
+La revisión halló que el cálculo mezclaba el vínculo de línea `return` y el vínculo de cabecera `invoice_reversal` como dos aplicaciones del mismo documento. Eso podía reducir dos veces la factura origen. También podía volver a consumir la nota cuando su aplicación ya tenía un evento `allocation` directo en AR/AP. Se corrigió la agregación para consolidar relaciones duplicadas de la misma nota y se evita descontar del saldo de la nota una aplicación ya representada por su propio evento de ledger. En nota de crédito, la aplicación reduce el saldo firmado negativo acercándolo a cero; en factura, reduce el saldo positivo. No se generan movimientos GL adicionales por la aplicación.
 
-Este es un bloqueo funcional reproducible en el reembolso O2C y requiere corrección antes de cerrar este recorrido. No se cambió código todavía. No se ejecutó la cancelación del reembolso porque no se pudo crear el pago.
+La regresión O2C compara explícitamente el saldo ledger directo de una nota no aplicada (−NIO 40) con su saldo abierto firmado (−NIO 40), Aging y subledger. El reembolso parcial de NIO 20 deja NIO 20 disponibles y su cancelación restaura NIO 40. Una nota vinculada y aplicada no se presenta como crédito disponible para reembolsar. La regresión AP/AR parcial compara una nota de NIO 20 con vínculo de aplicación de NIO 10 y movimiento `allocation` directo por NIO 5: `document_balance()` queda en −NIO 15, mientras el saldo efectivo y Aging son −NIO 10. Así se resta del vínculo únicamente la parte ya representada en el ledger. Los escenarios existentes verifican aplicación completa/parcial, créditos sin aplicar, aplicación posterior al corte, prevención de doble consumo por evento `allocation`, y simetría de compras y ventas.
+
+Verificación local: `test_arap_aging_signed_credits_1585.py`, `test_balance_confirmation_applied_notes_1547.py`, `test_o2c_credit_sale.py` y `test_payment_reference_requires_relation.py`: 33 pruebas pasaron. Black, Ruff, Flake8, mypy y complexipy (máximo 20) también pasaron sobre el diff final. Estos son resultados SQLite; no sustituyen la validación posterior en PostgreSQL Cloud.
 
 ## Correcciones locales relacionadas con #2438
 
@@ -62,8 +68,7 @@ El historial local contiene los fixes ya propuestos para las dos incompatibilida
 
 ## Pendiente de la auditoría
 
-- Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (notas, anticipos, aplicaciones y reversiones).
-- Corregir y verificar el reembolso O2C descrito arriba, incluyendo cancelación, restauración de saldos y evidencia GL append-only.
+- Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (anticipos y reversiones).
 - Recorrer devoluciones de cliente y reembolso, anticipo de proveedor y aplicación, compras de servicios sin stock, y movimientos de inventario/valoración no cubiertos por los recorridos ya ejecutados.
 - Mantener la limitación de PostgreSQL Cloud como pendiente de entorno; los resultados Cloud SQLite son diagnósticos.
 - No modificar las etiquetas/estados de escenarios #2426 ni presentar estas pruebas como PASS de certificación.

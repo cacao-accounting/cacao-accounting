@@ -36,6 +36,7 @@ from cacao_accounting.database import (
     Warehouse,
     database,
 )
+from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.query_tools.handlers.aging import AgingQuery, get_aging_result
 from cacao_accounting.reportes.services import AgingFilters, SubledgerFilters, get_aging_report, get_ar_ap_subledger
 
@@ -462,6 +463,8 @@ def test_linked_partial_credit_keeps_only_its_open_remainder(entorno_contable_ai
 
         assert open_amounts == {str(invoice.id): Decimal("90.0000"), str(credit.id): Decimal("-10.0000")}
         assert report.totals["total"] == Decimal("80.0000")
+        assert ARAPLedgerEntry.document_balance(credit.document_type, str(credit.id)) == Decimal("-20.0000")
+        assert compute_outstanding_amount(credit, as_of_date=AS_OF, signed=True) == Decimal("-10.0000")
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])
@@ -539,7 +542,7 @@ def test_credit_application_after_cutoff_keeps_prior_document_buckets(entorno_co
                 target_id=str(credit.id),
                 company="cacao",
                 qty=Decimal("1"),
-                amount=Decimal("20"),
+                amount=Decimal("10"),
                 relation_type="invoice_reversal",
                 status="active",
                 created=datetime(2026, 2, 5, tzinfo=timezone.utc),
@@ -557,7 +560,7 @@ def test_credit_application_after_cutoff_keeps_prior_document_buckets(entorno_co
                 posting_date=date(2026, 2, 5),
                 event_type="allocation",
                 currency="NIO",
-                document_amount=Decimal("20"),
+                document_amount=Decimal("5"),
             )
         )
         database.session.commit()
@@ -577,10 +580,15 @@ def test_credit_application_after_cutoff_keeps_prior_document_buckets(entorno_co
                 as_of_date=date(2026, 2, 5),
             )
         )
+        february_open_amounts = {row.source_id: row.values["outstanding_amount"] for row in february_after_application.rows}
 
         assert january_after_application.totals == january_before_application.totals
         assert january_after_application.totals["total"] == Decimal("80")
         assert february_after_application.totals["total"] == Decimal("80")
+        assert february_open_amounts == {
+            str(invoice.id): Decimal("90.0000"),
+            str(credit.id): Decimal("-10.0000"),
+        }
 
 
 @pytest.mark.parametrize(("party_type", "path"), [("supplier", "/reports/ap-aging"), ("customer", "/reports/ar-aging")])
