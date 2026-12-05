@@ -1672,6 +1672,38 @@ def cuenta(id_cta):
     )
 
 
+def _configure_account_currency_choices(formulario: Any, current_code: str | None = None) -> None:
+    """Expose active currencies while preserving the account's current value."""
+    from cacao_accounting.database import Currency
+
+    choices = [("", _("Moneda de la Compañía")), *obtener_lista_monedas_activas()]
+    active_codes = {code for code, _label in choices}
+    if current_code and current_code not in active_codes:
+        currency = database.session.execute(database.select(Currency).filter_by(code=current_code)).scalar_one_or_none()
+        if currency is not None:
+            choices.append((currency.code, currency.name))
+    formulario.currency.choices = choices
+
+
+def _validate_account_currency_change(account: Any, currency_code: str | None) -> None:
+    """Keep a used GL account's currency stable for existing references and history."""
+    if account.currency == currency_code:
+        return
+
+    from cacao_accounting.database import BankAccount, GLEntry
+
+    has_bank_account = database.session.execute(
+        database.select(BankAccount.id).where(BankAccount.gl_account_id == account.id).limit(1)
+    ).scalar_one_or_none()
+    has_ledger_entry = database.session.execute(
+        database.select(GLEntry.id).where(GLEntry.account_id == account.id).limit(1)
+    ).scalar_one_or_none()
+    if has_bank_account or has_ledger_entry:
+        raise ValueError(
+            _("No se puede cambiar la moneda de una cuenta con cuentas bancarias o movimientos contables asociados.")
+        )
+
+
 @contabilidad.route("/account/new", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
@@ -1684,6 +1716,7 @@ def nueva_cuenta():
     formulario = FormularioCuenta()
     formulario.entidad.choices = obtener_lista_entidades_por_id_razonsocial()
     formulario.padre.choices = [("", SIN_PADRE)]
+    _configure_account_currency_choices(formulario)
     entity_initial_label = _company_label(formulario.entidad.data) if formulario.entidad.data else ""
     parent_initial_label = ""
     if request.method == "POST" and request.form.get("padre"):
@@ -1698,6 +1731,9 @@ def nueva_cuenta():
     if formulario.validate_on_submit():
         try:
             _validate_active_entity_submission(formulario.entidad.data)
+            currency_code = formulario.currency.data or None
+            if currency_code:
+                CurrencyGuard().validate_active_currency(currency_code)
         except ValueError as error:
             flash_error(error)
             return render_template(
@@ -1727,7 +1763,7 @@ def nueva_cuenta():
             name=formulario.name.data,
             group=bool(formulario.grupo.data),
             parent=parent_code,
-            currency=None,
+            currency=currency_code,
             classification=formulario.clasificacion.data or None,
             type_=None,
             account_type=formulario.account_type.data or None,
@@ -1760,6 +1796,7 @@ def editar_cuenta(id_cta):
 
     entity = registro.entity
     formulario, entity_initial_label, parent_initial_label = _build_account_edit_form(registro, entity)
+    _configure_account_currency_choices(formulario, registro.currency)
     TITULO = _("Contabilidad | Editar Cuenta Contable") + " - " + APPNAME
 
     if not formulario.validate_on_submit():
@@ -1792,6 +1829,21 @@ def editar_cuenta(id_cta):
     registro = _lock_account_row(registro.entity, registro.id)
     if registro is None:
         abort(404)
+    currency_code = formulario.currency.data or None
+    try:
+        if currency_code and currency_code != registro.currency:
+            CurrencyGuard().validate_active_currency(currency_code)
+        _validate_account_currency_change(registro, currency_code)
+    except ValueError as error:
+        flash_error(error)
+        return render_template(
+            _TPL_CUENTA_CREAR,
+            titulo=TITULO,
+            form=formulario,
+            edit=True,
+            entity_initial_label=entity_initial_label,
+            parent_initial_label=parent_initial_label,
+        )
     try:
         parent_code = _validate_account_parent(
             formulario.entidad.data,
@@ -1828,6 +1880,7 @@ def editar_cuenta(id_cta):
     registro.name = formulario.name.data
     registro.group = bool(formulario.grupo.data)
     registro.parent = parent_code
+    registro.currency = currency_code
     registro.classification = formulario.clasificacion.data or None
     registro.account_type = formulario.account_type.data or None
     registro.active = bool(formulario.activo.data)

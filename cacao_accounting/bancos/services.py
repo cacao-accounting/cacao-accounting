@@ -275,7 +275,12 @@ def _validate_bank_account_references(
         if not moneda or not moneda.active:
             raise IdentifierConfigurationError(_("La moneda seleccionada no está activa."))
     if gl_account_id:
-        account = database.session.get(Accounts, gl_account_id)
+        account = database.session.execute(
+            database.select(Accounts)
+            .where(Accounts.id == gl_account_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
         if (
             not account
             or account.entity != company
