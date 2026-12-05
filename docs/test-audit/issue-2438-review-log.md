@@ -66,6 +66,8 @@ La regresión O2C compara explícitamente el saldo ledger directo de una nota no
 
 Verificación local: `test_purchase_receipt_return_posting.py`, `test_purchase_credit_note_cancellation.py`, `test_arap_aging_signed_credits_1585.py`, `test_balance_confirmation_applied_notes_1547.py`, `test_o2c_credit_sale.py` y `test_payment_reference_requires_relation.py`: 41 pruebas pasaron. Black, Ruff, Flake8, mypy y complexipy (máximo 20) también pasaron sobre el código contable; PostgreSQL Cloud queda pendiente.
 
+La revisión adicional de cortes y reversión interperíodo ejecutó 8 casos: cuatro variantes de `test_ar_ap_application_concurrency.py::test_manual_reversal_restores_closed_or_partial_arap_reference` revierten referencias AP/AR parciales y totales en el período posterior y verifican cachés, movimientos y valuación por libro; cuatro de `test_arap_aging_signed_credits_1585.py` verifican que la emisión/aplicación posterior de notas no reescribe el corte anterior. Todos pasaron. Los dos lados están cubiertos por separado; aún no existe una misma regresión que compare Aging y subledger históricos antes/después de la reversión interperíodo.
+
 ### AR/AP: cancelación de anticipos con neteo automático
 
 La cancelación de un anticipo aplicado reabría el saldo de la factura en AR/AP, pero dejaba vigente el comprobante GL automático «Neteo de anticipo contra factura». La reproducción con factura y anticipo posteados mostró CxC activa en cero en lugar de NIO 3,650 por libro luego de cancelar; la misma ruta podía dejar un saldo residual en la cuenta de anticipos. El defecto se debía a que el neteo era un comprobante contable independiente sin relación documental con el pago, por lo que el gancho de cancelación del pago no podía encontrarlo ni revertirlo.
@@ -92,7 +94,7 @@ El historial local contiene los fixes ya propuestos para las dos incompatibilida
 
 ## Pendiente de la auditoría
 
-- Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (anticipos y reversiones), incluidos cortes históricos y reversión en período distinto.
+- Integrar en un mismo recorrido una reversión AP/AR interperíodo y la comparación histórica de Aging/subledger; recorrer otros casos de saldos agregados de anticipos.
 - Completar los movimientos de inventario/valoración restantes por rutas integradas y extender el mismo chequeo Desktop/Cloud a las rutas nuevas aplicables; ampliar el reembolso O2C a ruta HTTP si el recorrido operativo descubre una incompatibilidad de composición.
 - Mantener la limitación de PostgreSQL Cloud como pendiente de entorno; los resultados Cloud SQLite son diagnósticos.
 - No modificar las etiquetas/estados de escenarios #2426 ni presentar estas pruebas como PASS de certificación.
