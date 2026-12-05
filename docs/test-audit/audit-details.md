@@ -1097,7 +1097,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_credit_note_physical_return_http.py` | 4 | audited; REFACTOR 1: ordena imports, Pylint 10/10; KEEP 4 (crear/aprobar por HTTP deja una asignación y GL, devolución cancelada no contabiliza, una unidad no respalda toda la factura y dos notas no exceden la devolución); baseline/final 4 passed con xdist; seis linters OK; commit pendiente; Refs: #2355 |
 | `tests/test_purchase_credit_note_physical_return_lock.py` | 1 | audited; KEEP 1 (skipped local por requerir PostgreSQL): la lectura bloqueante espera la cancelación de la devolución y rechaza la nota; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.82 por W0718 preexistente); sin cambios; Refs: #2355 |
 | `tests/test_purchase_credit_note_physical_return_post_concurrency.py` | 1 | audited; KEEP 1 (skipped local por requerir PostgreSQL): el POST HTTP completo espera el lock de la devolución cancelada, rechaza la nota y no deja asignaciones ni GL; baseline/final 1 skipped con xdist; seis linters OK (Pylint 9.71 por R0914/R0915/W0718 preexistentes); sin cambios; Refs: #2355 |
-| `tests/test_purchase_credit_note_source_line.py` | 5 | pending |
+| `tests/test_purchase_credit_note_source_line.py` | 5 | audited; KEEP 5: la relación documental desambigua la línea exacta con código repetido, una relación revertida/ajena no desambigua y se rechaza, una sola línea conserva el flujo y la capacidad se limita a la línea enlazada; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1424 |
 | `tests/test_purchase_credit_note_source_links.py` | 9 | pending |
 | `tests/test_purchase_draft_pending_approval_1804.py` | 12 | pending |
 | `tests/test_purchase_foreign_contact_link.py` | 4 | pending |
@@ -8089,6 +8089,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el POST no puede confirmar contra una devolución cancelada en el intercalado. La verificación final cubre nota, allocations, GL y estado de la devolución.
 - Capacidad de detección: omitir la espera o leer antes de la cancelación permitiría contabilizar la nota; la ausencia de rechazo o de estado borrador haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: PostgreSQL aislado con pool limitado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.71 pasan. Pylint conserva `R0914`/`R0915`/`W0718`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_credit_note_source_line.py`
+
+- Módulo: S2P / notas de crédito, prioridad de la línea origen de la relación documental (#1424).
+- Línea base y final: 5 passed en 11.29 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. Con dos líneas del mismo artículo, la relación activa asigna la nota a la segunda línea exacta; sin relación (o con target/revertida ajena) se rechaza por ambigüedad; una factura de una sola línea mantiene el flujo por código; la capacidad se limita a la línea enlazada y no toma importe de la otra.
+- Recálculo/contrato: la relación guardada al capturar la nota debe prevalecer sobre la búsqueda por código; la asignación no puede exceder el importe de la línea enlazada. Las pruebas verifican id de línea, importe y errores.
+- Capacidad de detección: ignorar la relación asignaría la primera línea; aceptar una relación ajena o tomar capacidad de otra línea haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada `entorno_contable_aislado`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
