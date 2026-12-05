@@ -13,7 +13,6 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from cacao_accounting.approval_engine import approved_execution
-from cacao_accounting.contabilidad.cancellation_service import active_cancellation_dependencies
 from cacao_accounting.contabilidad.posting_service import cancel_document, submit_document
 from cacao_accounting.database import (
     Accounts,
@@ -136,8 +135,18 @@ def test_anular_pago_cancela_certificado_propio(entorno_contable_aislado):
         database.session.commit()
         certificate_id = certificate.id
 
-        dependencies = active_cancellation_dependencies(payment, "payment_entry", payment.id)
-        assert all(dependency.kind != "withholding_certificate" for dependency in dependencies)
+        original_entries = (
+            database.session.execute(
+                select(GLEntry).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == payment_id,
+                    GLEntry.is_reversal.is_(False),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert original_entries
 
         actor = database.session.get(User, actor_id)
         assert actor is not None
@@ -168,7 +177,14 @@ def test_anular_pago_cancela_certificado_propio(entorno_contable_aislado):
             .scalars()
             .all()
         )
-        assert reversals
+        reversals_by_origin = {entry.reversal_of: entry for entry in reversals}
+        assert set(reversals_by_origin) == {entry.id for entry in original_entries}
+        for original in original_entries:
+            reversal = reversals_by_origin[original.id]
+            assert reversal.account_id == original.account_id
+            assert reversal.ledger_id == original.ledger_id
+            assert reversal.debit == original.credit
+            assert reversal.credit == original.debit
 
 
 def test_cancelar_pago_cloud_audita_timestamp_sql_y_revierte_saldo(entorno_contable_aislado):
