@@ -1120,7 +1120,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_order_source_capacity_1333.py` | 1 | audited; KEEP 1: una solicitud de 10 ya consumida por una orden aprobada rechaza la orden duplicada con “excede la capacidad”; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1333 |
 | `tests/test_purchase_order_status_uom_1135.py` | 1 | audited; KEEP 1: 12 UND recibidas de una caja no completan una segunda línea de 1 UND; el reporte suma 13 ordenadas y marca recepción Parcial y facturación Pendiente; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1135 |
 | `tests/test_purchase_quotation_award_unique.py` | 1 | audited; REFACTOR 1: corrige acentos corruptos en autoría/docstrings/moneda; KEEP 1: dos filas de adjudicación sobre el mismo comparativo violan el único y queda una; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.33 por W0621 preexistente); commit pendiente; Refs: #2140, #2294 |
-| `tests/test_purchase_receipt_document_no_detail.py` | 3 | pending |
+| `tests/test_purchase_receipt_document_no_detail.py` | 3 | audited; KEEP 3: el detalle por id expone acciones reales, por document_no resuelve con una compañía autorizada y con numeración duplicada entre compañías responde 409 sin elegir arbitrariamente; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.60 por W0621 preexistente); sin cambios; Refs: #2105 |
 | `tests/test_purchase_receipt_edit_currency.py` | 4 | pending |
 | `tests/test_purchase_receipt_return_approval.py` | 8 | pending |
 | `tests/test_purchase_receipt_return_cancel_postgresql.py` | 2 | pending |
@@ -8320,6 +8320,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: retirar la restricción permitiría dos filas y fallaría el `pytest.raises`/conteo. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: SQLite en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.33 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #2140.
+
+### Revisión individual: `tests/test_purchase_receipt_document_no_detail.py`
+
+- Módulo: S2P / recepciones, detalle por id o número documental y alcance multiempresa (#2105).
+- Línea base y final: 3 passed en 11.08 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Por PK se exponen las acciones `Crear` calculadas con el id real; por `document_no` con una sola compañía autorizada se resuelve y conserva acciones; con el mismo número en dos compañías autorizadas responde 409, sin 500 ni selección arbitraria. La prueba compara las URLs reales de `get_create_actions` en el HTML.
+- Recálculo/contrato: el número es único solo por compañía; el detalle debe respetar el alcance del usuario y conservar acciones. La prueba usa dos usuarios con una y dos compañías.
+- Capacidad de detección: resolver por el primer match daría 200 en el caso ambiguo; usar el número como id perdería las acciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.60 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
