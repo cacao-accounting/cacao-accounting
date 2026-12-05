@@ -1077,7 +1077,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_profile_length_validation.py` | 20 | audited; KEEP 20: perfil, alta y edición rechazan nombre/nombre2/apellidos >80, correo >150 y teléfono >50; los límites exactos son válidos; el POST real no persiste un nombre de 81 y muestra el mensaje propio; baseline/final 20 passed con xdist; seis linters OK (Pylint 9.73 por C2401 preexistente); sin cambios; Refs: #1913 |
 | `tests/test_project_capitalization_atomicity.py` | 1 | audited; KEEP 1: sin tasa USD la fuente multimoneda falla sin capitalización parcial ni GL nuevo, la fuente NIO capitaliza, y al restaurar tasas el reintento crea dos capitalizaciones NIO/USD balanceadas por libro; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.52 por C1803/R0915 preexistentes); sin cambios; Refs: #1784 |
 | `tests/test_project_capitalization_reversal_1774.py` | 3 | audited; KEEP 3: la reversión del gasto genera contra-capitalización y deja el activo neto en cero, es idempotente; una reversa sin capitalización previa no crea activo; las filas de reversión quedan elegibles; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.88 por W0212 preexistente); sin cambios; Refs: #1774 |
-| `tests/test_purchase_audit_snapshot.py` | 10 | pending |
+| `tests/test_purchase_audit_snapshot.py` | 10 | audited; REFACTOR 1: compara el importe fiscal por valor Decimal en vez de la escala `2.0000`, que fallaba con la cuantización a 8 decimales; KEEP 9 contratos de snapshot (cabecera, moneda/tasa, logística, impuestos, landed costs, proveedor, base_currency, solicitante y relaciones); baseline 1 failed/9 passed, final 10 passed con xdist; seis linters OK (Pylint 9.53 por W0621/R0914 preexistentes); commit `dc595682`; Refs: #2137, #2143 |
 | `tests/test_purchase_award_base_currency_recommendation.py` | 5 | pending |
 | `tests/test_purchase_award_concurrency.py` | 1 | pending |
 | `tests/test_purchase_award_supplier_validity_concurrency_2367.py` | 2 | pending |
@@ -7890,6 +7890,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: excluir reversiones dejaría el activo sobrestimado; capitalizar una fuente no capitalizada inventaría un activo negativo; repetir el proceso duplicaría el contra-asiento. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada con período de junio; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.88 pasan. Pylint conserva `W0212` por la consulta privada. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_audit_snapshot.py`
+
+- Módulo: compras, snapshot de auditoría de facturas, cotizaciones y solicitudes (#2137, #2143).
+- Línea base: 9 passed, 1 failed en 17.21 s con xdist. El fallo era `document_tax_total == "2.0000"` frente a `"2.00000000"` de la cuantización actual. Resultado final: 10 passed en 15.72 s con xdist.
+- Clasificación: REFACTOR 1. La aserción comparaba la representación textual con una escala fija; se cambió a `Decimal(...) == Decimal("2")`, preservando el valor de negocio y eliminando el acoplamiento a la escala. KEEP 9 contratos: número de proveedor/plantilla, moneda/tasa/logística, evidencia fiscal antes de editar, landed costs (incluido rechazo sin nueva auditoría), cambio de proveedor, recuperación de `base_currency`, solicitante y relaciones de origen con revisión/cantidad base.
+- Recálculo/contrato: el snapshot debe conservar los valores antes/después y la evidencia fiscal; la escala de serialización no debe romper la auditoría. El nuevo importe 2 es el mismo valor con otra escala, no un cambio de negocio.
+- Capacidad de detección: un cambio real de importe (por ejemplo 3) seguiría fallando la comparación Decimal; un snapshot que omitiera `tax_summary` o las relaciones fallaría las aserciones estructurales. No se ejecutó mutación nueva porque el único cambio fue la comparación de escala.
+- Calidad/paralelismo: usa `app` y limpieza de facturas, órdenes, impuestos, proveedores y configuraciones; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.53 pasan. Pylint conserva `W0621`/`R0914`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `dc595682` (`test: compara importe fiscal por valor`), Refs: #2137.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
