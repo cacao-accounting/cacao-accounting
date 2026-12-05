@@ -932,7 +932,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_party_company_settings_validation.py` | 11 | audited; KEEP 8, REFACTOR 3: ambos rechazos fiscales verifican que no queden filas `CompanyParty`/`PartyAccount`; el caso de limpieza parte de campos realmente configurados; final 11 passed; mutación de validación de plantilla detectada; checks completos OK; commit `77201224`; Refs: #2130 #1725 |
 | `tests/test_party_contact_email_validation.py` | 5 | audited; KEEP 4, REFACTOR 1 para probar `Example.COM`→`example.com`; baseline 5 passed y final 5 passed; mutación quitando normalización detectada; checks completos OK; commit `13a66eb2`; Refs: #2202 |
 | `tests/test_party_control_account_1300.py` | 29 | audited; KEEP 6, REFACTOR 23: reemplaza acceso al resolver privado por el constructor público de contexto para ventas y compras; verifica que configuración inválida no altera el mapping y que el rechazo de posting no deja GL antes del rollback; baseline 29 passed, final 29 passed con xdist; checks completos OK; commit `f5a8e8c3`; Refs: #1300 |
-| `tests/test_party_detail_anchor_contract.py` | 2 | pending |
+| `tests/test_party_detail_anchor_contract.py` | 2 | audited; REMOVE 1 lectura literal de fuentes y REFACTOR la prueba de detalle: valida en HTML renderizado que los enlaces `party-contacts`/`party-addresses` tienen destinos; menús de ventas/compras no apuntan al ancla retirada; 2→1; baseline 2 passed, final 1 passed con xdist; checks completos OK; commit `bb294a7f`; Refs: #1935 |
 | `tests/test_party_dual_role_preserves_customer_preferences.py` | 4 | pending |
 | `tests/test_party_group_type_change_guard.py` | 5 | pending |
 | `tests/test_party_group_type_concurrency_2271.py` | 4 | pending |
