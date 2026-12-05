@@ -1073,7 +1073,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_template_security_probe.py` | 2 | audited; KEEP 2: el validador analiza la salida renderizada y detecta un `<script>` oculto con expresiones Jinja vacías; el contenido inerte sigue válido; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2131 |
 | `tests/test_print_template_versions_ui.py` | 3 | audited; KEEP 3: el listado enlaza el historial, la ruta renderiza versiones, fechas, notas, tamaño y orientación, y un usuario sin rol administrativo recibe 403; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1931 |
 | `tests/test_print_validation_uniqueness.py` | 4 | audited; KEEP 4: el constraint rechaza dos validaciones del mismo documento, la carrera conserva una fila y su token, y el filtro datetime tolera sellos de texto y datetime; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.68 por W0621 preexistente); sin cambios; Refs: #2131 |
-| `tests/test_prior_payment_net_1440.py` | 1 | pending |
+| `tests/test_prior_payment_net_1440.py` | 1 | audited; KEEP 1: dos pagos previos de 40 y 30 se suman una sola vez (70, no 140) al prorratear, usando referencias y relaciones reales; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1440 |
 | `tests/test_profile_length_validation.py` | 20 | pending |
 | `tests/test_project_capitalization_atomicity.py` | 1 | pending |
 | `tests/test_project_capitalization_reversal_1774.py` | 3 | pending |
@@ -7849,6 +7849,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: debe existir una sola validación por documento y la carrera no debe duplicar ni cambiar el token público; el pie de impresión no debe romperse por el formato del sello. La prueba simula la lectura obsoleta y confirma el número actualizado.
 - Capacidad de detección: retirar el constraint, duplicar en la carrera o rechazar el sello de texto haría fallar el caso correspondiente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: compañía propia por prueba y limpieza de validaciones/entidad; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.68 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_prior_payment_net_1440.py`
+
+- Módulo: O2C / cobros, neto de pagos previos al prorratear una factura (#1440).
+- Línea base y final: 1 passed en 8.28 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Con dos pagos de 40 y 30, referencias y relaciones reales, el neto es 70 y no 140. La función privada `_prior_payment_document_net` es la unidad bajo prueba; el escenario usa filas persistidas de factura, pagos, referencias y relaciones.
+- Recálculo/contrato: cada pago previo debe contarse una vez; duplicarlo por referencias + relaciones produciría 140. La prueba pasa un `voucher_net` controlado para aislar el cálculo del neto.
+- Capacidad de detección: sumar dos veces las mismas asignaciones haría fallar el resultado 70. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada `entorno_contable`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
