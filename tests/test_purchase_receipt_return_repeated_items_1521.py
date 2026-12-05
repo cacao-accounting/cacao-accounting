@@ -105,7 +105,6 @@ def test_devolucion_sin_relacion_y_lineas_repetidas_sigue_siendo_ambigua(entorno
     with entorno_contable.app.app_context():
         suffix = uuid4().hex[:6]
         warehouse = database.session.execute(database.select(Warehouse).filter_by(company="cacao")).scalars().first().code
-        warehouse = database.session.execute(database.select(Warehouse).filter_by(company="cacao")).scalars().first().code
         original = _receipt(f"REC-ORI-{suffix}")
         _line(original, warehouse, "3")
         _line(original, warehouse, "4")
