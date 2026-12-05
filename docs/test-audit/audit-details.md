@@ -910,7 +910,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_note_list_pagination_status_1792.py` | 5 | audited; REFACTOR fixture; KEEP 5 contratos; mutación de endpoint incorrecto detectada; final 5 passed |
 | `tests/test_num2words_apocope.py` | 26 | audited; KEEP 26; REFACTOR 2 importes de float a Decimal; mutación detectó 8 regresiones |
 | `tests/test_numeric_configuration_boundaries.py` | 13 | audited; KEEP 13; REFACTOR 2 pruebas de aprobación hacia POST real y matching con modo explícito; mutación de tolerancia detectada; final 13 passed; checks OK; commit `7dd28a0d` |
-| `tests/test_o2c_credit_sale.py` | 3 | pending |
+| `tests/test_o2c_credit_sale.py` | 3 | audited; KEEP 3; REFACTOR extracción de preparación/evidencia y cobertura de estado del reembolso; mutación de fecha detectada; final 3 passed; checks OK; commit `9a6078bf` |
 | `tests/test_o2c_edit_error_handling.py` | 9 | pending |
 | `tests/test_o2c_invoice_notification_delivery.py` | 2 | pending |
 | `tests/test_o2c_invoice_notification_retry.py` | 5 | pending |
@@ -6683,3 +6683,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: se retiró temporalmente `non_negative=True` del validador compartido de matching; la prueba falló con `DID NOT RAISE`. El módulo productivo se restauró byte por byte y `git diff --exit-code -- cacao_accounting` pasó.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `7dd28a0d` (`test: valida límites numéricos por contrato`, Refs: #1746, #2108).
+
+
+### Revisión individual: `tests/test_o2c_credit_sale.py`
+
+- Módulo: ciclo O2C de factura a crédito, cobro parcial, cancelación append-only, propiedad de nota de entrega e importe abierto de una nota de crédito.
+- Dependencias: documentos, GL, AR/AP, transiciones y servicios reales en SQLite aislado; `create_target_document` crea el pago. Solo el test unitario de fecha sustituye la API descendente de contabilización para aislar el argumento de fecha.
+- Línea base: 3 passed en 11.60 s con `pytest -n auto`. Final: 3 passed en 11.92 s con `pytest -n auto`.
+- Clasificación: KEEP los 3 contratos. REFACTOR el flujo de cobro: extrae preparación y snapshots de evidencia a helpers nombrados por comportamiento, reduciendo el test gigante sin quitar asserts; el caso de reembolso ahora confirma también `docstatus=2` y saldo base restaurado. El caso de fecha conserva el aislamiento del servicio de contabilización porque documentos sintéticos sin entradas GL son rechazados antes de aplicar una cancelación real.
+- Cálculos independientes: factura 2 unidades × NIO 50 = NIO 100; abono NIO 40 deja NIO 60; anular el abono restaura NIO 100 en factura y AR/AP. Transacción y moneda base son NIO a tasa 1. La suma de eventos AR/AP de la factura retorna a NIO 100. Nota de crédito de NIO 40 menos reembolso de NIO 20 deja NIO 20; anular el reembolso vuelve a NIO 40 tanto en saldo de transacción como base. No hay cálculos fiscales.
+- Invariantes protegidos: una fecha de anulación posterior se rechaza sin cambiar docstatus, GL, AR/AP, saldo abierto ni transiciones; la fecha válida agrega reversos en vez de borrar el GL, registra transición/actor/motivo y reabre cartera; una línea GL cancelada no puede reactivarse; cancelar una factura cancela su nota de entrega en la fecha de contabilización propia de esa nota.
+- Mutation check: se sustituyó temporalmente `dn.posting_date` por `invoice.posting_date` al cancelar la nota vinculada; el caso falló al recibir 2026-05-15 donde esperaba 2026-05-10. Se restauró `ventas/services.py` byte por byte y el diff productivo quedó vacío.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: `9a6078bf` (`test: separa evidencia de venta a crédito`).
