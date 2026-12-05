@@ -10,11 +10,12 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from argon2 import PasswordHasher
 from flask import Flask
-from sqlalchemy import inspect, or_, select
+from sqlalchemy import create_engine, inspect, or_, select, text
 from sqlalchemy.dialects import sqlite as sqlite_dialect
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -803,3 +804,46 @@ def entorno_contable_sqlite_persistente(tmp_path, request: pytest.FixtureRequest
         finally:
             database.session.remove()
             database.engine.dispose()
+
+
+@pytest.fixture
+def entorno_contable_postgresql(request: pytest.FixtureRequest) -> Generator[EntornoContable, None, None]:
+    """Create the synthetic accounting setup in an isolated PostgreSQL schema."""
+    database_uri = str(configuracion.get("SQLALCHEMY_DATABASE_URI", ""))
+    if not database_uri.startswith("postgresql"):
+        pytest.skip("Esta variante requiere CACAO_DATABASE_URL con PostgreSQL.")
+    if os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
+        pytest.skip("Los motores externos requieren CHECK_DATABASE=true.")
+
+    schema_name = f"cacao_audit_{uuid4().hex[:12]}"
+    bootstrap_engine = create_engine(database_uri)
+    with bootstrap_engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema_name}"'))
+
+    application = create_app(
+        {
+            **configuracion,
+            "SQLALCHEMY_ENGINE_OPTIONS": {
+                "pool_size": 4,
+                "max_overflow": 0,
+                "connect_args": {"options": f"-csearch_path={schema_name}"},
+            },
+            "SQLALCHEMY_TRACK_MODIFICATIONS": False,
+            "WTF_CSRF_ENABLED": False,
+            "TESTING": True,
+            "SECRET_KEY": "test-postgresql-scenario-secret",
+        }
+    )
+    try:
+        with application.app_context():
+            _seed_worker_base_data(application)
+            _seed_reference_users(application)
+            escenario = _sembrar_entorno(application, request, restaurar_libro_secundario=False)
+            yield escenario
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()
+        with bootstrap_engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema_name}" CASCADE'))
+        bootstrap_engine.dispose()

@@ -34,17 +34,28 @@ from cacao_accounting.database import (
 
 
 @pytest.mark.parametrize(("matching_type", "auto_reconcile"), [("2-way", False), ("3-way", True)])
+@pytest.mark.parametrize(
+    ("environment_fixture", "desktop_mode"),
+    [
+        ("entorno_contable_sqlite_persistente", True),
+        ("entorno_contable_sqlite_persistente", False),
+        ("entorno_contable_postgresql", False),
+    ],
+    ids=["desktop-sqlite", "cloud-sqlite-diagnostic", "cloud-postgresql"],
+)
 def test_postear_factura_desde_recepcion_actualiza_caches_sin_error(
-    entorno_contable_aislado, matching_type, auto_reconcile
+    request, environment_fixture, desktop_mode, matching_type, auto_reconcile
 ):
     """El posteo S2P confirma AP y cantidades derivadas sin mutar evidencia origen."""
-    app = entorno_contable_aislado.app
+    environment = request.getfixturevalue(environment_fixture)
+    app = environment.app
+    app.config["MODO_ESCRITORIO"] = desktop_mode
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     suffix = uuid4().hex[:8].upper()
     company = "cacao"
-    supplier_id = inspect(entorno_contable_aislado.supplier).identity[0]
-    item_code = inspect(entorno_contable_aislado.item).identity[0]
-    warehouse_code = inspect(entorno_contable_aislado.warehouse).identity[0]
+    supplier_id = inspect(environment.supplier).identity[0]
+    item_code = inspect(environment.item).identity[0]
+    warehouse_code = inspect(environment.warehouse).identity[0]
     with app.app_context():
         supplier = database.session.get(Party, supplier_id)
         item = database.session.get(Item, item_code)
@@ -230,9 +241,11 @@ def test_postear_factura_desde_recepcion_actualiza_caches_sin_error(
         ).scalar_one()
         assert relation.qty == Decimal("2")
         assert database.session.get(PurchaseOrder, order_id) is not None
-        reconciliations = database.session.execute(
-            database.select(PurchaseReconciliation).filter_by(purchase_invoice_id=invoice_id)
-        ).scalars().all()
+        reconciliations = (
+            database.session.execute(database.select(PurchaseReconciliation).filter_by(purchase_invoice_id=invoice_id))
+            .scalars()
+            .all()
+        )
         if auto_reconcile:
             assert len(reconciliations) == 1
             assert reconciliations[0].matching_type == "3-way"
