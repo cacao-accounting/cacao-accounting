@@ -254,11 +254,18 @@ def _assert_gl_posting(entries: list[GLEntry], debit_account: str, credit_accoun
         )
 
 
-def test_submit_http_devolucion_aprueba_y_contabiliza_stock_y_gl(entorno_contable_aislado):
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_submit_http_devolucion_aprueba_y_contabiliza_stock_y_gl(request, environment_fixture):
     """El flujo HTTP restituye dos unidades y conserva la relación con la entrega."""
-    app = entorno_contable_aislado.app
-    source_id, source_item_id, return_id, return_item_id = _post_source(entorno_contable_aislado)
-    client = _cliente(entorno_contable_aislado)
+    entorno = request.getfixturevalue(environment_fixture)
+    app = entorno.app
+    app.config["MODO_ESCRITORIO"] = False
+    source_id, source_item_id, return_id, return_item_id = _post_source(entorno)
+    client = _cliente(entorno)
 
     response = client.post(f"/sales/delivery-note/{return_id}/submit", follow_redirects=True)
 
@@ -342,11 +349,18 @@ def test_submit_http_devolucion_aprueba_y_contabiliza_stock_y_gl(entorno_contabl
         _assert_gl_posting(return_gl, debit_account=inventory_account_id, credit_account=cogs_account_id, amount=Decimal("20"))
 
 
-def test_cancelar_http_devolucion_reversa_stock_y_gl_sin_borrar_evidencia(entorno_contable_aislado):
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_cancelar_http_devolucion_reversa_stock_y_gl_sin_borrar_evidencia(request, environment_fixture):
     """Cancelling a customer return restores the delivered stock append-only."""
-    app = entorno_contable_aislado.app
-    source_id, _source_item_id, return_id, _return_item_id = _post_source(entorno_contable_aislado)
-    client = _cliente(entorno_contable_aislado)
+    entorno = request.getfixturevalue(environment_fixture)
+    app = entorno.app
+    app.config["MODO_ESCRITORIO"] = False
+    source_id, _source_item_id, return_id, _return_item_id = _post_source(entorno)
+    client = _cliente(entorno)
     submitted = client.post(f"/sales/delivery-note/{return_id}/submit", follow_redirects=True)
     assert submitted.status_code == 200
 
@@ -396,10 +410,17 @@ def test_cancelar_http_devolucion_reversa_stock_y_gl_sin_borrar_evidencia(entorn
 
 
 @pytest.mark.parametrize("fallo", ["relacion", "cantidad"])
-def test_submit_http_rechaza_devolucion_invalida_sin_evidencia(entorno_contable_aislado, fallo):
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_submit_http_rechaza_devolucion_invalida_sin_evidencia(request, environment_fixture, fallo):
     """Un vínculo inválido o exceder lo entregado deja el borrador sin SLE/GL."""
-    app = entorno_contable_aislado.app
-    source_id, _, return_id, return_item_id = _post_source(entorno_contable_aislado)
+    entorno = request.getfixturevalue(environment_fixture)
+    app = entorno.app
+    app.config["MODO_ESCRITORIO"] = False
+    source_id, _, return_id, return_item_id = _post_source(entorno)
     with app.app_context():
         relation = database.session.execute(
             database.select(DocumentRelation).filter_by(target_type="delivery_note", target_id=return_id)
@@ -418,7 +439,7 @@ def test_submit_http_rechaza_devolucion_invalida_sin_evidencia(entorno_contable_
             mensaje = "excede la capacidad disponible del origen"
         database.session.commit()
 
-    response = _cliente(entorno_contable_aislado).post(f"/sales/delivery-note/{return_id}/submit", follow_redirects=True)
+    response = _cliente(entorno).post(f"/sales/delivery-note/{return_id}/submit", follow_redirects=True)
 
     assert response.status_code == 200
     assert mensaje in response.get_data(as_text=True)
