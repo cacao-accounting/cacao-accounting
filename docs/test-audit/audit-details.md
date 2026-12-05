@@ -1022,7 +1022,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_inactive_voucher_delivery_2388.py` | 4 | audited; KEEP 4 contratos: el servicio vuelve a validar un fondo inactivo al entregar y conserva borrador/fecha/evidencia; UI oculta la opción y POST rechaza sin mutar, luego permite entregar tras reactivar; un vale ya entregado puede cancelarse cuando el fondo se desactiva; no se crean vales nuevos sobre fondos inactivos. ADD assertion de atomicidad: IDs de vales del fondo no cambian tras rechazo de creación. No hay importes calculados por el sistema bajo prueba; escenarios usan valores 50/10 solo como datos de configuración. Fixture compartida `entorno_contable_aislado`, aislamiento de DB por worker. Baseline 4 passed en 10.72 s; final 4 passed en 19.43 s con xdist. Black, Ruff, Flake8, mypy, pylint -E y pydocstyle OK. Sin mutation testing ni cambios productivos. Commit `bb5d0a20`. Refs: #2388 |
 | `tests/test_petty_cash_no_active_book_2314.py` | 5 | audited; KEEP 5: listado y detalle renderizan el fondo específico sin libro activo; crear conciliación se rechaza sin persistir; editar conciliación se rechaza sin mutar fecha/importe/diferencia/estado/docstatus; test de fixture confirma restauración de módulo previamente deshabilitado. REFACTOR elimina `date.today()` y fija `FECHA=2026-05-15` dentro del período P2026-05; reemplaza respuesta genérica por el nombre real del fondo en ambos GET. Montos `100.00` corresponden a saldos configurados (diferencia independiente = counted 100.00 − expected 100.00 = 0.00); no se recalculan saldos de ledger. Fixture restaura libros modificados. Baseline 5 passed en 15.11 s; final 5 passed en 16.15 s con xdist. Black, Ruff, Flake8, mypy, pylint -E y pydocstyle OK. Sin mutation testing ni cambios productivos. Commit `05609b03`. Refs: #2314 |
 | `tests/test_petty_cash_open_vouchers_history_1830.py` | 5 | pending |
-| `tests/test_petty_cash_overdraft_1188.py` | 4 | pending |
+| `tests/test_petty_cash_overdraft_1188.py` | 6 | audited; KEEP 4, ADD 2 frontera: faltante exacto al límite se autoriza y fondo con límite cero rechaza; saldo disponible 0, faltante 40/50/60; baseline 4 passed, final 6 passed con xdist; mutación `>`→`>=` detectada; seis linters OK (Pylint 9.09 por W0621 de fixture preexistente); commit `ffda9252`; Refs: #1188 |
 | `tests/test_petty_cash_reconciliation_confirm_recalculates.py` | 2 | pending |
 | `tests/test_petty_cash_reconciliation_currency.py` | 6 | pending |
 | `tests/test_petty_cash_reconciliation_currency_selector.py` | 4 | pending |
@@ -7340,6 +7340,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Cálculo independiente: reposición al fondo Dr 100 / banco Cr 100; al corte, ledger del fondo 100 menos vale abierto 100 da efectivo esperado 0. La liquidación posterior no altera el saldo del corte (100 abierto) y deja cero vales al día de liquidación. La entrega posterior no aparece antes de su fecha efectiva; una cancelación posterior conserva el saldo previo y lo excluye desde la fecha de cancelación.
 - Calidad/aislamiento: fixture elimina ambos lados del asiento balanceado por identificador de comprobante. Black, Ruff, Flake8, mypy, Pylint `-E`, pydocstyle y `git diff --check` pasan. Sin cambios productivos ni mutation testing.
 - Commit de pruebas: `1bd4cf5f` (`test: audita saldos históricos de vales`), Refs: #1830.
+
+### Revisión individual: `tests/test_petty_cash_overdraft_1188.py`
+
+- Módulo: CTM / caja chica, autorización de sobregiros con límite, motivo y aprobador (#1188).
+- Línea base: 4 passed en 10.37 s con xdist. Resultado final: 6 passed en 10.80 s con xdist.
+- Clasificación: KEEP los cuatro contratos existentes (faltante dentro del límite con motivo y aprobador, faltante sobre el límite sin evidencia, motivo en blanco rechazado y usuario sin permiso de aprobación rechazado); ADD 2 casos de frontera: faltante exactamente igual al límite y fondo con límite cero.
+- Recálculo independiente: un fondo nuevo no tiene movimientos de ledger, por lo que el efectivo disponible es 0 y el faltante coincide con el importe del gasto. Con límite 50, un gasto de 40 o de 50 se autoriza porque la comparación es inclusiva; 60 se rechaza. Con límite 0, cualquier gasto positivo se rechaza y no debe quedar `PettyCashExpense`.
+- Capacidad de detección: cambiar temporalmente `shortfall > limit` por `shortfall >= limit` hizo fallar el caso del límite exacto; la mutación se restauró y el archivo productivo quedó limpio.
+- Calidad/paralelismo: SQLite aislada por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.09 pasan. Pylint conserva los avisos `W0621` por el nombre del fixture en los parámetros de las pruebas, patrón preexistente en el archivo; se agregó docstring al fixture. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `ffda9252` (`test: cubre límites de sobregiro de caja chica`), Refs: #1188.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
