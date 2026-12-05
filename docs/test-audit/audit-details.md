@@ -1192,7 +1192,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_reorder_alerts_threshold.py` | 4 | audited; KEEP 4: `min_stock_qty` es el umbral canónico; con 5/10 y stock 8 alerta faltante 2, `reorder_level` solo no alerta, cantidad igual al mínimo alerta con faltante 0 y stock 12 sobre mínimo 10 no alerta; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1587 |
 | `tests/test_report_batch_company_evidence.py` | 3 | audited; KEEP 3: el reporte solo lista lotes con evidencia de la compañía (alfa: 2 lotes, beta: 1), un lote solo anulado queda listado con saldo 0, el lote con 5 unidades vale 50, y el aislamiento es simétrico; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.52 por W0621); sin cambios; Refs: #1590, #1120 |
 | `tests/test_report_company_required.py` | 11 | audited; KEEP 11: en Cloud la compañía es obligatoria incluso con una sola autorizada, una compañía ajena da 403 sin fallback, una desconocida da 400; en Desktop se resuelve la única autorizada pero varias exigen compañía; los cinco dashboards llevan `company=beta` y no `alpha`, incluidas las conciliaciones de compras; baseline/final 11 passed con xdist; seis linters OK (Pylint 9.20 por W0621); sin cambios; Refs: #911 |
-| `tests/test_report_item_qty_base_uom_1037.py` | 3 | pending |
+| `tests/test_report_item_qty_base_uom_1037.py` | 3 | audited; KEEP 3: ventas suman 10 UND + 1 CAJA (12 UND) = 22 en UOM base, una línea histórica sin base conserva 7 transaccionales y compras también suman 22; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1037 |
 | `tests/test_report_ledger_validation.py` | 3 | pending |
 | `tests/test_report_operational_headers_i18n.py` | 4 | pending |
 | `tests/test_report_reconciliation_company_scope.py` | 1 | pending |
@@ -9039,6 +9039,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: no debe existir fallback silencioso a la compañía por defecto ni a la única autorizada en Cloud. Las pruebas combinan decoradores, helpers y HTML de dashboards.
 - Capacidad de detección: asumir la compañía predeterminada filtraría datos entre empresas; no propagar la compañía activa mezclaría reportes. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app SQLite en memoria; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.20 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_report_item_qty_base_uom_1037.py`
+
+- Módulo: R2R / reportes por ítem, agregación en UOM base (#1037).
+- Línea base y final: 3 passed en 10.08 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Ventas reportan 22 (10 UND + 12 UND de una caja) y UOM base; una línea sin `qty_in_base_uom` conserva 7; compras también suman 22.
+- Recálculo/contrato: 10 + 12 = 22; el reporte debe usar `qty_in_base_uom` y caer a `qty` solo si falta. Las pruebas usan facturas y reportes reales.
+- Capacidad de detección: sumar cantidades transaccionales daría 11 o 2 y mezclaría unidades. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
