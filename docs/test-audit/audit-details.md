@@ -1116,7 +1116,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_order_award_validation.py` | 40 | audited; REFACTOR 1: elimina reimport de `get_flashed_messages`; KEEP 40 (39 passed, 1 skipped MySQL): valida adjudicación por origen/proveedor/línea, cantidades, UOM/tarifa, uno o dos proveedores, órdenes parciales y concurrencia, edición y excepción de comparativo; baseline/final 39 passed + 1 skipped con xdist; seis linters OK (Pylint 9.24 por W0621/W0212 preexistentes); commit pendiente; Refs: #2135, #1544, #2328 |
 | `tests/test_purchase_order_import_tax_1059.py` | 5 | audited; REMOVE 1: elimina la prueba estructural de columna/FK/índice (sin valor contractual); REFACTOR 1: simplifica `== []`; KEEP 5 (import persiste plantilla/IVA 15, formulario recibe plantilla, rechazo por diferencia o sin plantilla, IVA en blanco calculado); baseline 6 passed, final 5 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #1059 |
 | `tests/test_purchase_order_line_description.py` | 1 | audited; REFACTOR 1: declara `base_currency="NIO"` (la cuantización lo exige) y documenta la fixture; KEEP 1: la descripción importada persiste y el importe es 20; baseline 1 failed por CurrencyPrecisionError, final 1 passed con xdist; seis linters OK (Pylint 9.71 por W0621 preexistente); commit pendiente; Refs: #1670 |
-| `tests/test_purchase_order_service_status.py` | 3 | pending |
+| `tests/test_purchase_order_service_status.py` | 3 | audited; KEEP 3: una orden de servicios facturada queda completada, una línea de inventario sigue pendiente de recepción y una orden de servicios sin factura queda pendiente de facturar; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.40 por W0621 preexistente); sin cambios; Refs: #1592 |
 | `tests/test_purchase_order_source_capacity_1333.py` | 1 | pending |
 | `tests/test_purchase_order_status_uom_1135.py` | 1 | pending |
 | `tests/test_purchase_quotation_award_unique.py` | 1 | pending |
@@ -8280,6 +8280,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: omitir la descripción dejaría `None`; omitir `base_currency` vuelve a fallar en la cuantización. No se ejecutó mutación nueva porque el cambio fue de setup.
 - Calidad/paralelismo: SQLite en memoria con `StaticPool`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.71 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #1670.
+
+### Revisión individual: `tests/test_purchase_order_service_status.py`
+
+- Módulo: S2P / órdenes de compra, estado según servicio vs inventario (#1592).
+- Línea base y final: 3 passed en 8.78 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Una orden con solo servicios facturada por su cantidad queda `completed`; con una línea de inventario permanece `pending_receipt`; una orden de servicios sin factura queda `pending_billing`. La prueba usa relaciones documentales reales y `calculate_document_status`.
+- Recálculo/contrato: los servicios no exigen recepción física; el inventario sí. La cantidad facturada cubre la orden en el primer caso.
+- Capacidad de detección: tratar servicios como inventario daría `pending_receipt`; no detectar la facturación dejaría `pending_billing`. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.40 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
