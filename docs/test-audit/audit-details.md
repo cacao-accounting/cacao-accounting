@@ -6962,3 +6962,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada. La aserción de `tax_template_id` fallaría ante omisión de herencia o ante precedencia incorrecta.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan sobre el archivo; `git diff --check` pasa.
 - Commit de pruebas: `525f22ce` (`test: audit party tax template contracts`), Refs: #1297 #1059.
+
+### Revisión individual: `tests/test_password_reset_email_failure.py`
+
+- Módulo: autenticación y recuperación de contraseña (#2023).
+- Dependencias: app SQLite en memoria creada por `escenario_reset`; usuario/token reales; el emisor de correo se sustituye para controlar éxito y fallo de una dependencia externa.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_password_reset_email_failure.py` — 3 passed en 14.36 s. Resultado final: mismo comando — 3 passed en 11.63 s con 4 workers.
+- Clasificación: REFACTOR 2 pruebas de emisión; KEEP 1 caso de configuración de clave estable. Se conserva el token exacto en el fixture; el caso de fallo exige que siga sin consumir y que no aparezca uno nuevo. El caso exitoso exige que ese mismo token se consuma y quede un nuevo token activo.
+- Contratos: fallo externo de correo no invalida el enlace previo ni deja un enlace no entregado; un envío aceptado rota el token; configuración inestable muestra el error de recuperación en categoría danger.
+- Cálculos: no aplica. La expiración inicial de dos horas solo garantiza vigencia durante la prueba; no se comprueba el reloj ni se depende de un límite temporal.
+- Aislamiento: cada fixture crea app, base en memoria, identificador aleatorio y token propios; xdist pasó con 4 workers.
+- Mutación: no ejecutada. Borrar el token anterior o sustituirlo tras fallo hace fallar la comparación exacta; no consumirlo o no emitir un token distinto tras éxito falla en las aserciones de rotación.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
+- Commit de pruebas: `f4644ebc` (`test: strengthen password reset delivery checks`), Refs: #2023.
