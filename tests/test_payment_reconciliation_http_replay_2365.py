@@ -171,8 +171,6 @@ def _snapshot(app, factura_id: str, pago_id: str) -> dict:
                     row.reference_id,
                     row.allocated_amount,
                     row.payment_amount,
-                    row.idempotency_key,
-                    row.allocation_fingerprint,
                 )
                 for row in referencias
             ],
