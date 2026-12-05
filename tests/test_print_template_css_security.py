@@ -6,9 +6,9 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from unittest.mock import Mock
 
 from cacao_accounting.printing.exceptions import TemplateValidationError
 from cacao_accounting.printing.service import PrintService
