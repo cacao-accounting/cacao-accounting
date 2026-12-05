@@ -11,7 +11,7 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from cacao_accounting.database import Bank, BankAccount, DocumentTransition, PaymentEntry, User, database
-from cacao_accounting.reportes.services import BankingFilters, _process_payment_entries
+from cacao_accounting.reportes.services import BankingFilters, get_bank_movement_detail
 
 
 def test_detalle_incluye_pago_hasta_su_fecha_efectiva_de_cancelacion(entorno_contable_aislado):
@@ -56,19 +56,29 @@ def test_detalle_incluye_pago_hasta_su_fecha_efectiva_de_cancelacion(entorno_con
         )
         database.session.flush()
 
-        bank_accounts = {bank_account.id: bank_account}
-        before_cancel, before_incoming, _ = _process_payment_entries(
-            BankingFilters(company="cacao", date_from=date(2026, 5, 1), date_to=date(2026, 5, 15)),
-            bank_accounts,
-            {},
+        before_cancel = get_bank_movement_detail(
+            BankingFilters(
+                company="cacao",
+                bank_account_id=bank_account.id,
+                date_from=date(2026, 5, 1),
+                date_to=date(2026, 5, 15),
+            )
         )
-        after_cancel, after_incoming, _ = _process_payment_entries(
-            BankingFilters(company="cacao", date_from=date(2026, 5, 1), date_to=date(2026, 5, 20)),
-            bank_accounts,
-            {},
+        after_cancel = get_bank_movement_detail(
+            BankingFilters(
+                company="cacao",
+                bank_account_id=bank_account.id,
+                date_from=date(2026, 5, 1),
+                date_to=date(2026, 5, 20),
+            )
         )
 
-    assert len(before_cancel) == 1
-    assert before_incoming == Decimal("100")
-    assert after_cancel == []
-    assert after_incoming == Decimal("0")
+    assert len(before_cancel.rows) == 1
+    before_row = before_cancel.rows[0]
+    assert before_row.values["payment_type"] == "receive"
+    assert before_row.values["incoming_amount"] == Decimal("100")
+    assert before_row.values["running_balance"] == Decimal("100")
+    assert before_cancel.totals["incoming_amount"] == Decimal("100")
+    assert not after_cancel.rows
+    assert after_cancel.totals["incoming_amount"] == Decimal("0")
+    assert after_cancel.totals["running_balance"] == {"NIO": Decimal("0")}
