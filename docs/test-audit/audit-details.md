@@ -7308,3 +7308,12 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: invertí temporalmente el signo para la rama de proveedor; los casos `pay-supplier` y `receive-supplier` fallaron con remanente 0 en vez de 100. Restauré `document_flow/payment.py`; el diff quedó limpio y la suite del archivo volvió a pasar con xdist.
 - Calidad/aislamiento: SQLite aislada por caso, sin compartir datos. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos, fixtures compartidas ni workflows.
 - Commit de pruebas: `8a4dd836` (`test: valida signo de remanentes de pago`), Refs: #1143.
+
+### Revisión individual: `tests/test_petty_cash_open_vouchers_history_1830.py`
+
+- Módulo: CTM / caja chica, saldo histórico de vales entregados, liquidados o cancelados (#1830).
+- Línea base: 5 passed en 11.48 s con xdist. Resultado final: 5 passed en 10.04 s con xdist.
+- Clasificación: KEEP cuatro contratos de entrega posterior al corte, cancelación posterior, borrador nunca entregado y vale legacy; REFACTOR la reconciliación histórica para usar la operación pública y verificar el saldo persistido. Fechas del escenario fijas para eliminar dependencia del reloj.
+- Cálculo independiente: reposición al fondo Dr 100 / banco Cr 100; al corte, ledger del fondo 100 menos vale abierto 100 da efectivo esperado 0. La liquidación posterior no altera el saldo del corte (100 abierto) y deja cero vales al día de liquidación. La entrega posterior no aparece antes de su fecha efectiva; una cancelación posterior conserva el saldo previo y lo excluye desde la fecha de cancelación.
+- Calidad/aislamiento: fixture elimina ambos lados del asiento balanceado por identificador de comprobante. Black, Ruff, Flake8, mypy, Pylint `-E`, pydocstyle y `git diff --check` pasan. Sin cambios productivos ni mutation testing.
+- Commit de pruebas: `1bd4cf5f` (`test: audita saldos históricos de vales`), Refs: #1830.
