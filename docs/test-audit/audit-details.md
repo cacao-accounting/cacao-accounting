@@ -993,7 +993,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_subtype.py` | 2 | audited; REFACTOR 2 de helpers privados a API de prevalidación y POST final; comprueba rechazo del alias de nota sobre factura ordinaria y ausencia de evidencia parcial/saldos intactos; baseline/final 2 passed con xdist; mutaciones de ambas comparaciones detectadas; linters completos OK; Refs: #2073 |
 | `tests/test_payment_reconciliation_type_validation.py` | 1 | audited; REFACTOR 1 del helper privado al endpoint autenticado `/api/line-import/validate`; pago `pay` contra factura de venta queda inválido en `payment_id`, sin fila aceptada; baseline 1 passed, final 1 passed con xdist; mutación de guarda detectada; linters completos OK; Refs: #2074 |
 | `tests/test_payment_reference_decimal_validation.py` | 5 | audited; KEEP 2 (descuento negativo, signo FX permitido); REFACTOR 1 para exigir errores concretos del campo y verificar que fallos numéricos no consumen la clave; baseline/final 5 passed con xdist; mutación al rechazo de descuento detectada; linters completos OK; Refs: #1831 |
-| `tests/test_payment_reference_direction_1227.py` | 2 | pending |
+| `tests/test_payment_reference_direction_1227.py` | 5 | audited; REFACTOR matriz de factura/tercero a las 4 combinaciones AR/AP válidas e inválidas con importes coherentes; ADD POST de pago bancaria que verifica rechazo y ausencia de pago/referencia/relación/GL y saldo intacto; baseline 2 passed, final 5 passed con xdist; mutaciones de ambas guardas detectadas; linters completos OK; Refs: #1227 |
 | `tests/test_payment_reference_requires_relation.py` | 5 | pending |
 | `tests/test_payment_refund_unallocated_sign.py` | 7 | pending |
 | `tests/test_payment_target_allocation_contract.py` | 3 | pending |
@@ -7275,3 +7275,14 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: retiré temporalmente `non_negative=True` solo del validador de referencias; la regresión de #1831 falló con `DID NOT RAISE`, mostrando que la entrada negativa habría sido aceptada. Restauré inmediatamente el archivo y `git diff --exit-code -- cacao_accounting/bancos/services.py` confirmó el producto sin cambios.
 - Calidad/aislamiento: suite del archivo con xdist, Black, Ruff, Flake8, mypy del código fuente, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos, fixtures o workflows.
 - Commit de pruebas: `710cb239` (`test: refuerza validación decimal de pagos`), Refs: #1831.
+
+
+### Revisión individual: `tests/test_payment_reference_direction_1227.py`
+
+- Módulo: CTM, dirección de pagos bancarios contra facturas de CxC/CxP (#1227).
+- Línea base: 2 passed en 8.58 s con xdist. Resultado final: 5 passed en 13.63 s con xdist.
+- Clasificación: REFACTOR las dos pruebas de dirección a una matriz de cuatro combinaciones válidas/inválidas: `receive`/factura de venta y `pay`/factura de compra válidas; direcciones inversas rechazadas. Se normalizaron los montos de los pagos para que `paid_amount` y `received_amount` reflejen su dirección. ADD una prueba del POST real `/cash_management/payment/new` que rechaza `pay` contra `sales_invoice` sin crear PaymentEntry, PaymentReference, DocumentRelation ni GLEntry y deja el saldo de factura en 100 NIO.
+- Cálculo/regla independiente: la factura de 100 NIO recibe una solicitud incompatible por 25 NIO. Se rechaza antes de cualquier aplicación; no se contabiliza ni se altera el saldo. Las dos direcciones correctas se verifican con montos coherentes de 100 NIO, sin modificar libros.
+- Capacidad de detección: al omitir la guarda de tipo en el validador, las dos combinaciones inversas fallaron por `DID NOT RAISE`. Al omitir la invocación del validador desde el punto de aplicación, el POST permitió guardar y respondió 302 en vez de 200. Ambas mutaciones se restauraron; `git diff --exit-code -- cacao_accounting/bancos/services.py` confirmó el producto limpio.
+- Calidad/aislamiento: app/base SQLite aisladas por caso, cliente autenticado en la misma app y UUID para datos bancarios; xdist 5 passed. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos, fixtures compartidas o workflows.
+- Commit de pruebas: `80e15402` (`test: cubre dirección de pagos bancarios`), Refs: #1227.
