@@ -20,7 +20,9 @@
 - Tras la auditoría del alcance del reporte de traslados (HEAD `4151f109`, con `0080d714` en su historia): `.venv/bin/python -m pytest -n auto -q` — 5.557 passed, 61 skipped, 208 warnings, 23:37; 5.618 casos, exit 0. La corrida incluyó el test de alcance en edición antes de un cambio solo de formato; el archivo y sus tres relacionados volvieron a pasar después del formato. CI remoto y una corrida global con cantidad alternativa de workers siguen pendientes.
 - En HEAD `e55865a7` (`0080d714` es ancestro): `.venv/bin/python -m pytest -n auto -q` — 5.557 passed, 61 skipped, 208 warnings, 20:25; exit 0. Al terminar se emitió `PytestUnraisableExceptionWarning` desde el callback de garbage collection de SQLAlchemy con `KeyboardInterrupt`, aunque la corrida cerró con código 0. La suite no reportó fallos. CI remoto y una corrida global con cantidad alternativa de workers siguen pendientes.
 
-## Archivos auditados
+## Resumen de clasificación estructurada (28 archivos)
+
+La tabla contiene la clasificación tabular detallada de 28 archivos; las demás auditorías completas están registradas en las secciones individuales siguientes. El estado global vigente figura en la tabla de reconciliación al inicio.
 
 | Archivo | Módulo | Inicial | KEEP | REFACTOR | MERGE | REMOVE | REPLACE | ADD | Final | Estado | Evidencia/nota |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
@@ -6468,49 +6470,53 @@
 - Validación: Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No se modificó código productivo ni fixtures comunes. Mutation test no ejecutado para el cambio de assertions; el mutante de resultado no-configuración se hace detectable al exigir los valores públicos de retorno y persistencia.
 - Commit de pruebas: `04056f94` (`test: refuerza corrección de matching legacy`).
 
-### Revisión individual: `tests/test_admin_deactivation_revokes_session.py`
+## Reconciliación del avance — 2026-12-05
 
-- Módulo: RBAC/administración de usuarios. Contrato #1732: desactivar una cuenta corta el acceso de una sesión ya autenticada y la redirige a login.
-- Línea base: 1 passed en 7.64 s con xdist. Final: 1 passed en 7.98 s con xdist.
-- Clasificación: REFACTOR el fixture a nombre pytest separado del símbolo Python y elimina la comprobación del contador privado `auth_version`; el contrato se verifica por el estado inactivo persistido y el rechazo observable de la sesión anterior. KEEP el recorrido HTTP previo y posterior, y el cleanup del usuario.
-- Prueba de aislamiento: retirar el borrado de `g._login_user` hizo fallar el GET administrativo con 403 porque el contexto de aplicación de la fixture conserva el usuario Flask-Login entre clientes. Se restauró el borrado en los dos límites; documenta una necesidad real del harness y evita atribuir al producto una sesión cruzada.
-- Sin cálculos contables. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No hubo cambios productivos ni en fixtures comunes; no se ejecutó mutación de código.
-- Commit de pruebas: `9ebdb30c` (`test: afirma revocación de sesión por conducta`).
+### Estado global
 
-### Revisión individual: `tests/test_admin_email_settings_validation.py`
+| Indicador | Estado reconciliado |
+|---|---:|
+| Archivos `test_*.py` actuales | 947 |
+| Rutas con encabezado detallado único | 447 |
+| Rutas auditadas registradas también en tablas estructuradas | 3 adicionales |
+| Archivos auditados que aún están presentes | 433 |
+| Archivos retirados con auditoría registrada | 17 |
+| Archivos actuales pendientes | 514 |
+| Diferencia desde inventario inicial (962) | 17 eliminados + 2 agregados = 947 actuales |
+| Encabezados duplicados eliminados de esta bitácora | 5 |
+| Archivos de soporte no incluidos en el conteo anterior | `tests/conftest.py`, configuración pytest y helpers; pendientes de inventariar/auditar |
+| Rama / HEAD de pruebas previo a la reconciliación | `development` / `46d3cf76bc0995ea9960232959fc94ff2a19b975` |
+| Commit de esta reconciliación documental | `docs: reconcilia avance de auditoría` (HEAD) |
+| CI GitHub para este HEAD | No verificado: los commits locales no se publicaron |
+| Código productivo modificado por esta auditoría | Ninguno |
+| Estado de trabajo | Solo permanece el untracked preexistente `cacao_accounting/migrations/script.py.mako` |
 
-- Módulo: administración Cloud de correo SMTP (#1994). Contrato: validar remitente, host y puerto en servidor; un rechazo no persiste valores parciales y un guardado correcto normaliza los valores y conserva contraseña si no se reingresa.
-- Línea base: 6 passed en 8.57 s bajo xdist. Final: 9 passed en 9.82 s. La exclusión Desktop está justificada porque el endpoint SMTP aborta en ese modo.
-- Clasificación: KEEP los cinco rechazos existentes (remitente vacío/mal formado, puerto no entero/fuera de rango, servidor vacío) y el guardado válido. ADD rechazo de puerto 0; ADD pruebas positivas en los límites inclusivos 1 y 65535 junto con 587. REFACTOR éxito para verificar server/port/from, usuario, flags TLS/notificaciones y que contraseña previa `secreto-guardado` permanece cuando el POST deja password vacío. Conteo parametrizado 6→9.
-- Validación independiente: rango definido por el contrato de error como 1..65535 inclusivo; 0 y 70000 son inválidos, 1/587/65535 válidos. No se hacen cálculos financieros.
-- Mutation testing: se quitó temporalmente la validación de rango en `_save_email_settings`; los casos 0 y 70000 fallaron porque el error específico no apareció. Servicio restaurado byte por byte, `git diff --quiet -- cacao_accounting` confirmó sin cambios productivos y archivo restaurado pasó.
-- Fixtures: SMTP previo y el estado del módulo admin se restauran tras cada caso; no se modificaron helpers comunes. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. Sin cambios productivos, workflow o dependencias.
-- Commit de pruebas: `9fcad541` (`test: cubre límites de configuración SMTP`).
+**Fuente de conteo:** rutas `tests/**/test_*.py` y `tests/**/*_test.py`, comparadas con los encabezados `Revisión individual` de esta bitácora. Los 17 archivos eliminados desde la línea base (17 eliminaciones, dos incorporaciones) están documentados como retirados; no cuentan como archivos actuales auditados.
 
-### Revisión individual: `tests/test_admin_label_tables_render.py`
+### Cambios recientes ya validados
 
-- Módulo: presentación administrativa de catálogos y configuración, issues #2065/#2067. Los contratos protegidos son los textos visibles en español para estado activo/inactivo, booleanos de listas y tipos de tolerancia de compras/ventas.
-- Línea base: 4 passed en 7.99 s con xdist. Final: 4 passed en 8.28 s con xdist.
-- Clasificación: REFACTOR los helpers de regex que dependían de `<tr>`/`<td>` y etiquetas/markup exactos para leer texto de celdas de la primera tabla con `HTMLParser`. KEEP los cuatro escenarios y los valores user-facing exactos. Conteo 4→4.
-- Hallazgo/alcance: los render tests usan modelos transitorios con plantilla real bajo request context; no escriben en catálogos ni dependen de datos residuales. Las assertions comprueban etiquetas visibles y tolerancias mostradas (5 %, 2 Absoluto, 7 Absoluto), sin recalcular reglas contables ni impuestos.
-- La ejecución paralela conserva aislamiento por objetos locales sin DB mutable. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No se modificó producto, workflow, fixtures compartidas, dependencias o coverage; mutation testing no ejecutado para el cambio de parser.
-- Commit de pruebas: `6e69a936` (`test: desacopla contratos de tablas HTML`).
+| Archivo | Pruebas antes → después | Cambio validado | Commit de pruebas | Commit de bitácora |
+|---|---:|---|---|---|
+| `tests/test_matching_config_hydration.py` | 23 → 23 | Formulario HTML parseado semánticamente; POST real preserva valores; mutación de checkbox detectada | `2b21cc1b` | `517c21a3` |
+| `tests/test_matching_config_legacy_invalid.py` | 2 → 2 | Resultado corregido y persistido exactos; ciclo de aprobación verificado | `04056f94` | `bc98f35a` |
+| `tests/test_admin_deactivation_revokes_session.py` | 1 → 1 | Revocación comprobada por la sesión; no depende del contador interno | `9ebdb30c` | `0a4811f7` |
+| `tests/test_admin_email_settings_validation.py` | 6 → 9 | Rango inclusivo SMTP, rechazo de 0 y preservación de contraseña; mutation detectada | `9fcad541` | `07b10e85` |
+| `tests/test_admin_label_tables_render.py` | 4 → 4 | Parsing semántico de celdas; assertions de idioma y valores conservadas | `6e69a936` | `7841da8b` |
+| `tests/test_admin_password_revokes_credentials.py` | 1 → 1 | Sesión browser existente y token API revocados; mutation de auth-version detectada | `fd4ce93d` | `88536546` |
+| `tests/test_admin_price_forms_csrf.py` | 22 → 22 | Token seleccionado por formulario; rechazos CSRF verifican ausencia de efectos | `29aa013d` | `46d3cf76` |
 
-### Revisión individual: `tests/test_admin_password_revokes_credentials.py`
+### Reconciliación de selecciones repetidas
 
-- Módulo: seguridad de credenciales y administración (#1355). Contrato: cambio administrativo de contraseña invalida la contraseña anterior, elimina el token API, activa la nueva contraseña y revoca sesiones browser ya iniciadas.
-- Línea base: 1 passed en 7.65 s con xdist. Final: 1 passed en 7.42 s con xdist.
-- Clasificación: REFACTOR el test para emitir una sesión válida antes del cambio y comprobar después que esa misma sesión redirige a `/login`; elimina assertion del contador interno `auth_version`. KEEP la verificación funcional de contraseña anterior/nueva y token API limpiado. Fixture admin usa alias pytest estable para evitar falsos positivos de lint.
-- Mutation testing: se dejó temporalmente `auth_version` sin incremento al cambiar clave. El caso falló porque la sesión previamente válida aún recibió HTTP 200 en `/app` en vez de redirect a login. Helper restaurado byte por byte, `git diff --quiet -- cacao_accounting` confirmó árbol productivo limpio y el test pasó restaurado.
-- No hay cálculos contables. El usuario objetivo tiene ID UUID y cleanup; sin estado compartido, xdist activo. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan.
-- Commit de pruebas: `fd4ce93d` (`test: verifica revocación efectiva de sesiones`).
+| Archivo | Registro previo | Acción de esta continuación | Estado |
+|---|---|---|---|
+| `tests/test_admin_reference_validation_2324.py` | Ya auditado en la sección individual existente; 7 casos, sin cambios requeridos | Solo se volvió a ejecutar su línea base: 7 passed en 9.06 s. No hubo edición ni commit para este archivo | Sigue `audited`; no contabilizar como nueva auditoría |
+| Los cinco archivos admin listados arriba | Ya tenían auditoría previa; sus entradas fueron repetidas al final | El contenido repetido se condensó aquí; los commits recientes sí hicieron mejoras y mantienen sus pruebas validadas | Una sola entrada detallada previa por archivo |
 
-### Revisión individual: `tests/test_admin_price_forms_csrf.py`
+### Siguiente punto de continuación
 
-- Módulo: seguridad CSRF y precios/listas administrativas (#1743, #1687/#2284 en fixture). Contratos: cada formulario real debe enviar su propio token; token ausente rechaza sin efectos; edición rápida conserva campos no editables y detecta versiones obsoletas; el formulario completo permite criterios explícitos; precios/tarifas inválidos no se persisten.
-- Línea base: 22 passed en 11.26 s con xdist. Final: 22 passed en 12.01 s; junto con `test_admin_csrf_forms.py`: 25 passed en 12.45 s.
-- Clasificación: REFACTOR extracción de CSRF mediante regex para parsear semánticamente action, campos y token por formulario con `HTMLParser`/`TypedDict`; se selecciona un único formulario. REFACTOR tres rechazos sin token para verificar ausencia de lista/tarifa nueva y que una tarifa existente siga intacta. KEEP todos los 22 escenarios (seis valores inválidos de tarifa por operación, casos de token, escenarios stale/criterios, validez de formulario completo, versión ausente/inválida). No se agregaron escenarios ni removieron contratos.
-- Cálculos/valores: valores esperados exactos Decimal para tarifa 10→12.50/18.75/20/30 y cantidad mínima 0/2/5/7; fechas de vigencia comparadas como fechas fijadas explícitamente. No se usa cálculo duplicado para producir el esperado.
-- Aislamiento: código de prueba usa UUID; fixture habilita CSRF y módulo admin, crea filas propias y los revierte en `finally`, restaurando configuración previa incluso si el cliente falla. Fixture snapshot verifica que la restauración tuvo efecto.
-- Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. No se alteró producto/workflow/dependencias. Mutation testing no ejecutado en este archivo; el rechazo por token ausente y los cambios de DB observables verifican los caminos principales.
-- Commit de pruebas: `29aa013d` (`test: verifica efectos de formularios CSRF`).
+| Prioridad | Archivo / alcance | Estado |
+|---|---|---|
+| Siguiente prueba pendiente | `tests/test_balance_confirmation_applied_notes_1547.py` (cuentas por cobrar/confirmación de saldos) | `pending`; establecer baseline antes de editar |
+| Suites completas finales | `pytest -n auto`, workers alternativos y matriz requerida | Pendiente |
+| Linters globales, cobertura final e informe final | Según workflows del repositorio | Pendiente |
+| CI GitHub final | Requiere publicar la rama autorizadamente; no se hizo push | Pendiente |
