@@ -1063,7 +1063,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_i18n_contract.py` | 6 | audited; KEEP 6: las etiquetas base usan msgid español, el catálogo inglés las traduce, las plantillas renderizan en ambos idiomas y ocultan estados desconocidos, la lista admin localiza fallbacks y el seed reemplaza plantillas de versión anterior; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1932 |
 | `tests/test_print_link_company.py` | 2 | audited; KEEP 2: con compañía activa distinta, el detalle enlaza y el preview usa la compañía del documento; el PDF se genera con esa compañía o se omite si WeasyPrint no está disponible; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.38 por W0621 preexistente); sin cambios; Refs: #2055 |
 | `tests/test_print_payment_document_types.py` | 3 | audited; KEEP 3: transferencia interna, cobro y pago se resuelven a bank_transfer, cash_receipt y payment_entry, y los tres existen en el registro de impresión; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2131 |
-| `tests/test_print_pdf_page_settings.py` | 19 | pending |
+| `tests/test_print_pdf_page_settings.py` | 19 | audited; KEEP 19 (17 passed, 2 skip condicionales por WeasyPrint): CSS no impone tamaño, márgenes no alteran página, defaults letter/portrait, settings inválidos rechazados en servicio y rutas admin, preview/PDF respetan la plantilla y el PDF real expone el MediaBox correcto; baseline/final 17 passed + 2 skipped con xdist; seis linters OK (Pylint 9.80 por W0718/W0212 preexistentes); sin cambios; Refs: #1930 |
 | `tests/test_print_pdf_resource_security.py` | 4 | pending |
 | `tests/test_print_purchase_sample_context_1844.py` | 9 | pending |
 | `tests/test_print_return_url.py` | 9 | pending |
@@ -7749,6 +7749,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el enlace y el render deben usar la compañía del documento, no la activa. La prueba crea el acceso temporal a `alpha` y lo revierte al final.
 - Capacidad de detección: si la ruta usara la compañía activa, el detalle no incluiría `company=alpha` o el preview/PDF daría 403/404. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa fixtures compartidos con limpieza del acceso; el skip por PDF es condicional al entorno; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.38 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_pdf_page_settings.py`
+
+- Módulo: impresión, tamaño y orientación de página en HTML/PDF y validación de CSS (#1930).
+- Línea base y final: 17 passed, 2 skipped en 27.84 s con xdist. Los dos skips son condicionales a WeasyPrint y se ejecutan en CI Linux.
+- Clasificación: KEEP 19. El CSS persistido no puede imponer `size` (incluye mayúsculas, `!important`, comentarios, escape y `:first`); un `@page` con solo márgenes conserva la configuración posterior; sin settings se usa letter/portrait; tamaños/orientaciones inválidos se rechazan en servicio, validación y rutas admin sin 500 ni persistencia; preview y `render_pdf` usan la plantilla; el PDF real expone `MediaBox` 612×792 o 842×595.
+- Recálculo/contrato: la configuración de página debe prevalecer sobre el CSS y llegar al motor; los valores inválidos no deben modificar la plantilla ni romper la respuesta. La extracción de `MediaBox` contempla referencia indirecta.
+- Capacidad de detección: permitir `size` en CSS, ignorar la orientación o persistir un valor inválido haría fallar los casos correspondientes. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite aislada, plantillas limpiadas; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.80 pasan. Pylint conserva `W0718` del chequeo de PDF y `W0212` del helper de render. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
