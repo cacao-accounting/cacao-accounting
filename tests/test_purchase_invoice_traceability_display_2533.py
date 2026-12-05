@@ -8,18 +8,37 @@ from __future__ import annotations
 from datetime import date
 from uuid import uuid4
 
-from cacao_accounting.database import Party, PurchaseInvoice, PurchaseOrder, PurchaseReceipt, User, database
+import pytest
+
+from cacao_accounting.database import Entity, Party, PurchaseInvoice, PurchaseOrder, PurchaseReceipt, User, database
 
 
-def test_factura_muestra_enlaces_legibles_a_orden_y_recepcion(entorno_contable_aislado):
+@pytest.mark.parametrize(
+    ("source_company", "source_is_visible"),
+    [("cacao", True), ("beta", False)],
+    ids=["misma-compania", "otra-compania"],
+)
+def test_factura_muestra_enlaces_legibles_a_orden_y_recepcion(entorno_contable_aislado, source_company, source_is_visible):
     """Las referencias de compra usan el número documental y llevan a su fuente."""
     app = entorno_contable_aislado.app
     suffix = uuid4().hex[:8].upper()
     with app.app_context():
+        if source_company != "cacao":
+            database.session.add(
+                Entity(
+                    code=source_company,
+                    name="Beta",
+                    company_name=f"Beta {suffix}",
+                    tax_id=f"BETA-{suffix}",
+                    currency="NIO",
+                    enabled=True,
+                    status="default",
+                )
+            )
         supplier = database.session.execute(database.select(Party).where(Party.is_supplier.is_(True))).scalars().first()
         assert supplier is not None
         order = PurchaseOrder(
-            company="cacao",
+            company=source_company,
             document_no=f"OC-LEGIBLE-{suffix}",
             supplier_id=supplier.id,
             supplier_name=supplier.name,
@@ -27,7 +46,7 @@ def test_factura_muestra_enlaces_legibles_a_orden_y_recepcion(entorno_contable_a
             docstatus=1,
         )
         receipt = PurchaseReceipt(
-            company="cacao",
+            company=source_company,
             document_no=f"REC-LEGIBLE-{suffix}",
             supplier_id=supplier.id,
             supplier_name=supplier.name,
@@ -63,5 +82,15 @@ def test_factura_muestra_enlaces_legibles_a_orden_y_recepcion(entorno_contable_a
     response = client.get(f"/buying/purchase-invoice/{invoice_id}")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert f'<a href="/buying/purchase-order/{order_id}">OC-LEGIBLE-{suffix}</a>' in html
-    assert f'<a href="/buying/purchase-receipt/{receipt_id}">REC-LEGIBLE-{suffix}</a>' in html
+    order_reference = f'<a href="/buying/purchase-order/{order_id}">OC-LEGIBLE-{suffix}</a>'
+    receipt_reference = f'<a href="/buying/purchase-receipt/{receipt_id}">REC-LEGIBLE-{suffix}</a>'
+    if source_is_visible:
+        assert order_reference in html
+        assert receipt_reference in html
+    else:
+        assert order_reference not in html
+        assert receipt_reference not in html
+        assert order_id not in html
+        assert receipt_id not in html
+        assert f"OC-LEGIBLE-{suffix}" not in html
+        assert f"REC-LEGIBLE-{suffix}" not in html

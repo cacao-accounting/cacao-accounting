@@ -6533,3 +6533,16 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 - Validación final: archivo con controles activados — 1 passed en 18.42 s. Lote de esta prueba, `test_purchase_invoice_traceability_display_2533.py` y `test_flow_evidence_append_only.py` — 42 passed en 27.54 s.
 - Calidad/paralelismo: Black, Ruff, Flake8, pydocstyle, mypy, complexipy y Bandit pasan. Pylint global terminó con exit 28 y calificación 9.59/10, debido a advertencias preexistentes distribuidas por el código fuente; no se modificó producción. Se conserva `pytest -n auto`.
 - Commit de pruebas: `ba5c95f9` (`test: activa controles en regresion S2P`, Refs: #2438).
+
+### Revisión individual: `tests/test_purchase_invoice_traceability_display_2533.py`
+
+- Módulo: S2P, referencias documentales de una factura de compra y aislamiento por compañía (Refs: #2533).
+- Dependencias: fixture SQLite aislada por prueba/worker, datos SQLAlchemy reales y petición HTTP autenticada como admin; sin mocks. La prueba cubre el contrato visible de la ficha, no inspecciona helpers internos ni el template.
+- Línea base: 1 passed en 10.91 s.
+- Clasificación: KEEP el enlace de compra y recepción de la misma compañía; ADD el caso de factura local que referencia fuentes de otra compañía, ya que la ruta filtra referencias ajenas para no exponer datos cruzados. Parametrización comparte el contrato del mismo detalle; conteo 1→2.
+- Contratos/assertions: la fuente válida se representa mediante su número documental y un enlace navegable; fuentes de otra compañía no muestran el enlace, el número documental ni su ID. El endpoint de la factura local sigue respondiendo 200.
+- Cálculos independientes: no aplica; el escenario protege referencias y alcance multiempresa, no importes, monedas ni saldos.
+- Mutation check: quitar temporalmente las dos comprobaciones de compañía en la ruta hizo fallar `[otra-compania]` al aparecer el enlace de la OC extranjera. La ruta productiva se restauró y `git diff --exit-code` confirmó ausencia de cambios. Los asserts separados también comprueban tanto orden como recepción.
+- Validación final: archivo parametrizado — 2 passed en 10.22 s; validación cruzada con `tests/test_purchase_invoice_flow_posting_2438.py` — 3 passed en 15.41 s.
+- Calidad/paralelismo: Black, Ruff y Flake8 pasan para el archivo; la configuración de pytest conserva xdist. Sin cambios productivos.
+- Commit: pendiente.
