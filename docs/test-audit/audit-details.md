@@ -1174,7 +1174,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_r2r_monthly_close_uniqueness.py` | 17 | audited; KEEP 17 (10 passed, 7 skipped PostgreSQL): dos cierres concurrentes comparten una corrida, período cerrado no adquiere corrida, reintento y finalización no se bloquean en orden inverso, pasos de cierre se serializan con la finalización en ambos órdenes y un rollback no escribe evidencia sobre una corrida cerrada; baseline/final 10 passed + 7 skipped con xdist; seis linters OK (Pylint 9.60 por R0915/R0914/R1711/W0621); sin cambios; Refs: #1828, #1910 |
 | `tests/test_r2r_unit_hierarchy_concurrency.py` | 4 | audited; KEEP 4 (1 passed, 3 skipped PostgreSQL/MySQL): dos traslados concurrentes no forman ciclo, las anclas de compañía se bloquean antes que los nodos, MySQL REPEATABLE READ refresca descendientes tras el snapshot y la enumeración de descendientes bloquea con FOR UPDATE; baseline/final 1 passed + 3 skipped con xdist; seis linters OK (Pylint 9.67 por R0914/R0915); sin cambios; Refs: #2188 |
 | `tests/test_receipt_quantities_against_po.py` | 1 | audited; KEEP 1: dos recepciones aprobadas de 6 sobre una línea de OC de 10 superan lo ordenado y la segunda es rechazada con “Sobre-recepción”; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2098 |
-| `tests/test_reconciliation_item_legacy_context.py` | 7 | pending |
+| `tests/test_reconciliation_item_legacy_context.py` | 7 | audited; KEEP 7: el backfill sigue retirado, las partidas legacy resuelven cuenta/moneda por su transacción, las huérfanas usan la pierna guardada, se rechaza moneda incompatible, la aplicación crea contexto completo, `allocated NULL` aporta `amount` al pendiente y dos partidas legacy marcan conciliada; baseline/final 7 passed con xdist; seis linters OK (Pylint 9.57 por W0621); sin cambios; Refs: #1318 |
 | `tests/test_reconciliation_matrix_selected_book.py` | 4 | pending |
 | `tests/test_recurring_journal_form_submit.py` | 2 | pending |
 | `tests/test_recurring_journal_partial_failure_recovery.py` | 2 | pending |
@@ -8859,6 +8859,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 6 + 6 = 12 > 10; la suma de relaciones activas no puede exceder lo ordenado. La prueba usa modelos y el servicio real.
 - Capacidad de detección: validar cada recepción aislada sin sumar las relaciones activas aceptaría 12 sobre 10. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_reconciliation_item_legacy_context.py`
+
+- Módulo: CTM / conciliación bancaria, partidas legacy sin contexto (#1318).
+- Línea base y final: 7 passed en 9.62 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 7. `backfill_reconciliation_item_context` sigue ausente; `_allocated_for_target` suma 40 + 60 resolviendo la partida legacy por su transacción y la huérfana por la pierna guardada; una moneda distinta lanza “otra moneda”; la aplicación concilia y guarda cuenta/moneda/importe; `allocated_amount=NULL` aporta su `amount` al pendiente (60 de 100, pendiente 40); dos partidas activas cubren la transacción y la marcan conciliada.
+- Recálculo/contrato: 40 + 60 = 100; 60 + 40 = 100 y el pendiente queda en 0. Las pruebas usan modelos y servicios de conciliación reales.
+- Capacidad de detección: ignorar las partidas sin contexto dejaría saldos erróneos; aceptar otra moneda rompería la conciliación multimoneda. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.57 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
