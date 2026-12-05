@@ -1083,7 +1083,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_award_supplier_validity_concurrency_2367.py` | 2 | audited; REFACTOR 1: agrega `assert offer is not None` para mypy; KEEP 2 (desactivación antes de adjudicar rechaza y adjudicación antes de desactivar espera); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #2367 |
 | `tests/test_purchase_award_supplier_vigencia_2319.py` | 4 | audited; KEEP 4: proveedor inactivo, sin vínculo o con vínculo inactivo se rechaza sin award; el proveedor vigente adjudica y crea una sola fila; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.84 por W0613 preexistente); sin cambios; Refs: #2319 |
 | `tests/test_purchase_award_valid_lines_1430.py` | 3 | audited; KEEP 3: una clave de línea forjada o una selección sin oferta se rechazan sin award ni líneas; la selección válida crea un award con su línea; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #1430 |
-| `tests/test_purchase_base_amounts.py` | 4 | pending |
+| `tests/test_purchase_base_amounts.py` | 4 | audited; REFACTOR 1: los documentos declaran `base_currency="NIO"`, requerido por la cuantización; KEEP 4 (orden, recepción, factura y fila vacía conservan amount/base_amount/base_rate y presupuesto 3.650); baseline 4 failed por CurrencyPrecisionError, final 4 passed con xdist; seis linters OK (Pylint 9.63 por W0621 preexistente); commit pendiente; Refs: #2133 |
 | `tests/test_purchase_comparison_close_concurrency.py` | 2 | pending |
 | `tests/test_purchase_comparison_draft_place_orders.py` | 4 | pending |
 | `tests/test_purchase_comparison_error_vs_empty.py` | 5 | pending |
@@ -7950,6 +7950,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar la clave forjada dejaría un award vacío; bloquear la selección válida haría fallar el control positivo. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.52 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_base_amounts.py`
+
+- Módulo: S2P / compras, importes de línea en moneda del libro (#2133).
+- Línea base: 4 failed en 12.16 s con xdist por `CurrencyPrecisionError: Currency code is required`. Resultado final: 4 passed en 13.98 s con xdist.
+- Clasificación: REFACTOR 1. Los cuatro documentos (`PurchaseOrder`, `PurchaseReceipt` y dos `PurchaseInvoice`) se creaban con `transaction_currency="USD"` pero sin `base_currency`; la cuantización actual exige la moneda del libro. Se añadió `base_currency="NIO"` al setup, sin cambiar las aserciones de negocio. KEEP 4: orden presupuesta 3.650 NIO, recepción y factura guardan `base_amount`/`base_rate`, y una fila vacía no pierde líneas válidas.
+- Recálculo/contrato: USD 100 × 36.50 = 3.650 NIO; la línea vacía no debe alterar cantidad 3 ni importe 250. La prueba valida importes transaccionales y de libro.
+- Capacidad de detección: omitir `base_currency` vuelve a fallar en la cuantización; un cálculo incorrecto de tasa o la pérdida de líneas haría fallar las aserciones. No se ejecutó mutación nueva porque el cambio fue de setup.
+- Calidad/paralelismo: SQLite en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.63 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #2133.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
