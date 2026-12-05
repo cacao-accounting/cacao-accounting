@@ -6,7 +6,6 @@
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
 | `tests/test_o2c_http_lifecycle_2438.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
-| `tests/test_purchase_credit_note_cancellation.py` | pending |
 | `tests/test_purchase_credit_note_edit_type.py` | pending |
 | `tests/test_purchase_credit_note_physical_return_http.py` | pending |
 | `tests/test_purchase_credit_note_physical_return_lock.py` | pending |

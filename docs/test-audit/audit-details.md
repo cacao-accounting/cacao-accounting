@@ -8041,6 +8041,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #1942.
 
+### Revisión individual: `tests/test_purchase_credit_note_cancellation.py`
+
+- Módulo: S2P / notas de crédito de compra, anulación y liberación de capacidad de la factura origen (#1222).
+- Línea base y final: 1 passed, 1 skipped en 11.28 s con xdist. El caso PostgreSQL se omite localmente y se cubre en la matriz de CI.
+- Clasificación: KEEP 2. La nota comercial de 80 consume capacidad; al cancelarla la asignación queda `cancelled`, la nota `docstatus=2`, el AP conserva los asientos originales más los compensados (suma 0) y el GL cuadra por libro; una nota posterior de 30 vuelve a asignarse. La prueba parametriza SQLite/PostgreSQL.
+- Recálculo/contrato: la anulación no borra evidencia; agrega asientos compensados en la misma fecha y libera la capacidad para una nueva nota. Se verifica la suma AP 0 y débito=crédito por libro.
+- Capacidad de detección: no liberar la asignación impediría la nota de 30; borrar o reescribir asientos haría fallar los conteos y la suma; un GL descuadrado fallaría la comparación por libro. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada y PostgreSQL bajo la matriz; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.66 pasan. Pylint conserva `R0913`/`R0914`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
 - Módulo: CTM / pago destino, suma por línea en moneda del pago, metadatos de referencia y aislamiento de fuentes (#1098, #1458).
