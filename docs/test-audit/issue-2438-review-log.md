@@ -46,7 +46,7 @@ En Desktop y Cloud SQLite, después de la compra anterior, una devolución físi
 
 Se reprodujo en ambos modos una diferencia que requiere investigación antes de considerar el camino validado: tras registrar la devolución, el `outstanding_amount` cacheado de la factura original fue NIO 100, mientras `ARAPLedgerEntry.document_balance("purchase_invoice", factura_original)` fue NIO 200 y el saldo de la nota de crédito fue −NIO 100. El neto de los dos documentos fue NIO 100. La cancelación restauró el caché/ledger de la factura original a NIO 200, el saldo de la nota a cero y el stock a 2/NIO 100.
 
-La inspección de `compute_outstanding_amount()` confirma que la consulta del saldo de la factura descuenta notas activas enlazadas, pero `ARAPLedgerEntry.document_balance()` solo suma los asientos identificados con el documento consultado. El posting conserva la nota de crédito como documento separado y la asignación `PurchaseCreditNoteAllocation` como evidencia de línea; por tanto, el saldo neto de proveedor sí reconcilia en este caso, aunque el caché por factura no coincide con el ledger de esa misma factura. Falta verificar cómo esta diferencia afecta la selección y el límite de un pago posterior y definir si la conciliación requerida es por documento o por conjunto relacionado. No se modificó código ni se clasificó todavía como defecto.
+La inspección de `compute_outstanding_amount()` confirma que la consulta del saldo operativo de la factura descuenta notas activas enlazadas, pero `ARAPLedgerEntry.document_balance()` solo suma los asientos identificados con el documento consultado. El posting conserva la nota de crédito como documento separado y la asignación `PurchaseCreditNoteAllocation` como evidencia de línea. El intento HTTP de pagar NIO 150 contra el saldo operativo relacionado de NIO 100 fue rechazado; los conteos de `PaymentEntry` y `GLEntry` no cambiaron. El neto de ledger de la factura y la nota fue NIO 100, igual al saldo operativo de la factura. La diferencia entre la consulta de ledger aislada por factura y el saldo operativo relacionado no bloqueó la operación. No se modificó código; se mantiene documentada para revisar la presentación de saldos por documento en la auditoría general.
 
 ## Correcciones locales relacionadas con #2438
 
@@ -54,8 +54,7 @@ El historial local contiene los fixes ya propuestos para las dos incompatibilida
 
 ## Pendiente de la auditoría
 
-- Verificar cómo un pago posterior usa el saldo discrepante de la factura fuente después de aplicar una nota física, incluyendo el límite permitido y la reconciliación del saldo neto del proveedor.
-- Aclarar el contrato de saldo por documento para factura fuente y nota de crédito enlazada; no implementar un cambio hasta entender qué documento debe reflejar el crédito.
+- Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (notas, anticipos, aplicaciones y reversiones).
 - Recorrer devoluciones de cliente y reembolso, anticipo de proveedor y aplicación, compras de servicios sin stock, y movimientos de inventario/valoración no cubiertos por los recorridos ya ejecutados.
 - Mantener la limitación de PostgreSQL Cloud como pendiente de entorno; los resultados Cloud SQLite son diagnósticos.
 - No modificar las etiquetas/estados de escenarios #2426 ni presentar estas pruebas como PASS de certificación.
