@@ -915,7 +915,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_o2c_invoice_notification_delivery.py` | 2 | audited; KEEP 2 y REFACTOR fallo dirigido a `AuditTrail(action="email_sent")`; 2→2; baseline 2 passed, final 2 passed con xdist; linters OK; commit `2016d642` |
 | `tests/test_o2c_invoice_notification_retry.py` | 5 | audited; KEEP 4, REMOVE 1 duplicada; REFACTOR sincronización y fallo de commit dirigido a estado `sent`; 5→4; baseline 5 passed, final 4 passed con xdist; linters OK; commit `dd471aae` |
 | `tests/test_o2c_line_relation_party_scope.py` | 3 | audited; KEEP 3; REFACTOR afirma IDs de líneas, UOM y valores persistidos; 3→3; baseline 3 passed y final 3 passed con xdist; mutación a la guarda detectada; checks OK; commit `3fa186d5` |
-| `tests/test_o2c_quotation_source_access.py` | 6 | pending |
+| `tests/test_o2c_quotation_source_access.py` | 6 | audited; KEEP 6; refuerza metadata autorizada y ausencia de cliente/código ajenos; corrige key JWT de prueba; 6→6; baseline 6 passed (5 warnings), final 6 passed sin warnings; mutación de guard detectada; checks OK; commit `b8b5091d` |
 | `tests/test_ods_import_parsers.py` | 14 | pending |
 | `tests/test_ods_reader_covered_cells_1475.py` | 1 | pending |
 | `tests/test_ods_reader_repeated_rows_1396.py` | 1 | pending |
@@ -6753,3 +6753,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: cambié temporalmente `assert_relation_same_party` para rechazar también documentos del mismo tercero; el test de la guarda falló al invocar el caso Cliente A→Cliente A. Restauré el servicio y `git diff --exit-code -- cacao_accounting` confirmó fuente productiva limpia. La prueba enfocada de control pasó tras restaurar.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `3fa186d5` (`test: audita relación O2C entre terceros`, Refs: #1388).
+
+
+### Revisión individual: `tests/test_o2c_quotation_source_access.py`
+
+- Módulo: autorización y aislamiento multiempresa en formularios de cotización, orden y factura desde documento fuente (#1971).
+- Dependencias: dos compañías y un usuario con acceso únicamente a Cacao; login y rutas Flask reales sobre SQLite en memoria. Sin mocks ni dependencias del orden.
+- Línea base: 6 passed en 12.70 s con `pytest -n auto`; cinco warnings por clave HMAC corta de la configuración heredada. Final: 6 passed en 13.31 s con 4 workers, sin warnings.
+- KEEP 6 ejecuciones: GET público de cotización permite el origen propio y rechaza el ajeno sin serializar cliente ni compañía; solicitud sin login redirige a login; matriz de orden verifica solicitud/cotización propias y ajenas; factura verifica la factura de origen propia y ajena.
+- REFACTOR assertions: respuestas exitosas de orden/factura verifican que se muestra el cliente Cacao; respuestas ajenas también verifican que no se filtra el código `cafe`. La fixture define una `SECRET_KEY` de longitud segura y deja NIO como moneda de compañía sin seleccionarla como default global. 6→6.
+- Contratos: acceso de lectura al origen requiere acceso a la compañía del documento; el rechazo no incluye ni el nombre confidencial ni el código de compañía. Los valores visibles de prueba son identificadores de privacidad, no cálculos.
+- Mutation check: se omitió temporalmente la llamada de control de acceso para la solicitud fuente de cotización; la prueba observó HTTP 200 en vez de 403. Restauré la ruta y `git diff --exit-code -- cacao_accounting` pasó; ejecuté el archivo completo después de restaurar y pasó.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: `b8b5091d` (`test: refuerza acceso a origen O2C`, Refs: #1971).
