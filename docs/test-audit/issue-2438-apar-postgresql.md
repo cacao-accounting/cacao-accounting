@@ -15,3 +15,19 @@ de los cinco flujos y no sustituye la comparación histórica conjunta de Aging
 y subledger indicada como pendiente en la bitácora general.
 
 Refs: #2438
+
+## Devolución O2C por HTTP
+
+Se amplió `tests/test_delivery_note_return_source_1802.py` para ejecutar los
+mismos casos tanto con su escenario SQLite como con
+`entorno_contable_postgresql`, que prepara y descarta un esquema PostgreSQL
+aislado. La app quedó en modo Cloud diagnóstico y el submit/cancelación se
+realizó por Flask test client autenticado.
+
+Submit, cancelación append-only y los dos rechazos negativos pasaron en ambos
+motores: **8 passed en SQLite; 4 passed en PostgreSQL**. PostgreSQL no presentó
+una discrepancia en esos recorridos. El origen de la entrega se prepara con
+datos sintéticos en el escenario; la operación probada por HTTP es la
+devolución y su cancelación.
+
+Commit: `bd124290` (`test: valida devolución O2C en PostgreSQL`).
