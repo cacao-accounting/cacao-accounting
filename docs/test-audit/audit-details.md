@@ -1051,7 +1051,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_posting_currency_balance_memo_1042.py` | 6 | audited; KEEP 6: una nota de usuario no evita el rechazo por desbalance en moneda de transacción ni postea GL; la nota equilibrada sí postea en dos libros de distinta moneda; solo las líneas FX generadas llevan el marcador interno; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.64 por W0212/W0612 preexistentes); sin cambios; Refs: #1042 |
 | `tests/test_price_list_checkbox_flags.py` | 3 | audited; KEEP 3: checkbox omitido persiste False (lista solo compras e inactiva), una inactiva no desplaza la predeterminada y las casillas marcadas persisten True; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2009 |
 | `tests/test_price_list_lookup_contract.py` | 3 | audited; KEEP 3: solo la lista de venta activa y el precio vigente se resuelven; una lista inactiva configurada o predeterminada no se usa y sin predeterminada activa el resultado es None; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2009 |
-| `tests/test_price_list_reference_validation.py` | 3 | pending |
+| `tests/test_price_list_reference_validation.py` | 3 | audited; KEEP 3: compañía o moneda inexistente se rechazan con alerta y sin persistir; referencias válidas crean la lista; el fixture restaura módulo y filas aunque falle; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #2010, #2301 |
 | `tests/test_price_list_revoked_role.py` | 8 | pending |
 | `tests/test_print_admin_fail_closed.py` | 5 | pending |
 | `tests/test_print_admin_views_render.py` | 3 | pending |
@@ -7639,6 +7639,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: precio 10 se mantiene frente a una lista inactiva de 99; la fecha fuera de rango no resuelve. La prueba combina el servicio de catálogo de ventas con el resolvedor de registros de precio.
 - Capacidad de detección: si se ignorara `is_active` o la vigencia, se devolvería 99 o un precio fuera de fecha; si se aceptara la lista de compra, el id resuelto sería el de compra. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_price_list_reference_validation.py`
+
+- Módulo: listas de precios, validación de compañía y moneda antes de persistir y limpieza del estado compartido (#2010, #2301).
+- Línea base y final: 3 passed en 10.90 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Compañía inexistente y moneda inexistente/inactiva devuelven 200 con `alert-danger` y el mensaje traducido, sin crear la lista; el control positivo persiste con `cacao`/`NIO`. El fixture restaura el módulo admin y elimina las listas creadas en `finally`, incluso si la prueba falla.
+- Recálculo/contrato: no hay cifras; el contrato es validar referencias antes de escribir y no contaminar el worker compartido. La comparación contra `_()` asegura que el mensaje mostrado sea el traducido.
+- Capacidad de detección: aceptar una compañía o moneda inexistente haría fallar la ausencia de la fila; un fixture sin restauración dejaría residuos detectables en ejecuciones posteriores. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base compartida del worker con restauración explícita, apta para `-n auto`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
