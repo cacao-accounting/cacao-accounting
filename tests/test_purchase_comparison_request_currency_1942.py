@@ -25,6 +25,8 @@ from cacao_accounting.database import (
 
 
 def test_comparativo_solicitud_muestra_moneda_funcional_y_equivalente(app, entorno_contable, authenticated_client):
+    """El comparativo muestra la moneda original, la funcional, la tasa y el equivalente NIO."""
+    del entorno_contable
     suffix = uuid4().hex[:6]
     with app.app_context():
         if database.session.execute(database.select(Item).filter_by(code="ART01")).scalar_one_or_none() is None:
