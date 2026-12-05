@@ -5,12 +5,26 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
-from cacao_accounting.database import NamingSeries, StockEntry, StockEntryItem, User, Warehouse, database
+from cacao_accounting.database import (
+    Accounts,
+    CompanyDefaultAccount,
+    NamingSeries,
+    StockBin,
+    StockEntry,
+    StockEntryItem,
+    StockLedgerEntry,
+    User,
+    Warehouse,
+    WarehouseCompanyAccount,
+    database,
+)
 from cacao_accounting.document_identifiers import ensure_default_naming_series_for_company
 
 
@@ -118,3 +132,151 @@ def test_transferencia_rechaza_bodega_inactiva_por_linea(entorno_contable_aislad
     assert "La bodega BOD1450X está inactiva." in response.get_data(as_text=True)
     with app.app_context():
         assert database.session.execute(select(StockEntry).filter_by(remarks=marker)).scalar_one_or_none() is None
+
+
+def _configurar_cuentas_transferencia(app, destination: str) -> None:
+    """Configura cuentas de inventario y bodegas para los recorridos HTTP."""
+    with app.app_context():
+        inventory = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1109")).scalar_one()
+        adjustment = database.session.execute(select(Accounts).filter_by(entity="cacao", code="5201")).scalar_one()
+        defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.inventory_adjustment_account_id = adjustment.id
+        for warehouse_code in ("BOD01", destination):
+            warehouse = database.session.execute(select(Warehouse).filter_by(code=warehouse_code)).scalar_one_or_none()
+            if warehouse is None:
+                warehouse = Warehouse(code=warehouse_code, name=warehouse_code, company="cacao", is_active=True)
+                database.session.add(warehouse)
+                database.session.flush()
+            mapping = database.session.execute(
+                select(WarehouseCompanyAccount).filter_by(company="cacao", warehouse_code=warehouse_code)
+            ).scalar_one_or_none()
+            if mapping is None:
+                database.session.add(
+                    WarehouseCompanyAccount(
+                        company="cacao",
+                        warehouse_code=warehouse_code,
+                        inventory_account_id=inventory.id,
+                        is_active=True,
+                    )
+                )
+            else:
+                mapping.inventory_account_id = inventory.id
+                mapping.is_active = True
+        database.session.commit()
+
+
+def _crear_recepcion_inicial(client, app, series_id: str) -> None:
+    """Postea por HTTP la existencia inicial usada por la transferencia."""
+    marker = f"SE-1450-OPEN-{uuid4().hex[:8]}"
+    response = client.post(
+        "/inventory/stock-entry/material-receipt/new",
+        data={
+            "purpose": "material_receipt",
+            "company": "cacao",
+            "naming_series": series_id,
+            "posting_date": "2026-05-15",
+            "transaction_currency": "NIO",
+            "to_warehouse": "BOD01",
+            "remarks": marker,
+            "item_code_0": "ART01",
+            "qty_0": "5",
+            "rate_0": "10",
+            "uom_0": "UND",
+            "target_warehouse_0": "BOD01",
+        },
+    )
+    assert response.status_code == 302
+    with app.app_context():
+        receipt = database.session.execute(select(StockEntry).filter_by(remarks=marker)).scalar_one()
+        receipt_id = str(receipt.id)
+    assert client.post(f"/inventory/stock-entry/{receipt_id}/submit").status_code == 302
+
+
+def _crear_transferencia(client, app, series_id: str, destination: str) -> str:
+    """Crea y postea por HTTP una transferencia de dos unidades."""
+    marker = f"SE-1450-MOVE-{uuid4().hex[:8]}"
+    response = client.post(
+        "/inventory/stock-entry/material-transfer/new",
+        data={
+            "purpose": "material_transfer",
+            "company": "cacao",
+            "naming_series": series_id,
+            "posting_date": "2026-05-15",
+            "transaction_currency": "NIO",
+            "from_warehouse": "BOD01",
+            "to_warehouse": destination,
+            "remarks": marker,
+            "item_code_0": "ART01",
+            "qty_0": "2",
+            "rate_0": "10",
+            "uom_0": "UND",
+            "source_warehouse_0": "BOD01",
+            "target_warehouse_0": destination,
+        },
+    )
+    assert response.status_code == 302
+    with app.app_context():
+        transfer = database.session.execute(select(StockEntry).filter_by(remarks=marker)).scalar_one()
+        transfer_id = str(transfer.id)
+    assert client.post(f"/inventory/stock-entry/{transfer_id}/submit").status_code == 302
+    return transfer_id
+
+
+def _assert_bins(app, destination: str, expected: tuple[str, str, str, str]) -> None:
+    """Comprueba cantidades y valores derivados en las dos bodegas."""
+    source_qty, source_value, target_qty, target_value = expected
+    with app.app_context():
+        source = database.session.execute(
+            select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
+        ).scalar_one()
+        target = database.session.execute(
+            select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse=destination)
+        ).scalar_one()
+        assert (source.actual_qty, source.stock_value) == (Decimal(source_qty), Decimal(source_value))
+        assert (target.actual_qty, target.stock_value) == (Decimal(target_qty), Decimal(target_value))
+
+
+def _cancelar_y_verificar_transferencia(client, app, transfer_id: str, destination: str) -> None:
+    """Cancela la transferencia por HTTP y valida evidencia append-only."""
+    response = client.post(
+        f"/inventory/stock-entry/{transfer_id}/cancel",
+        data={"reason": "Reversa de transferencia de prueba", "cancellation_date": "2026-05-15"},
+    )
+    assert response.status_code == 302
+    _assert_bins(app, destination, ("5", "50", "0", "0"))
+    with app.app_context():
+        movements = database.session.scalars(
+            select(StockLedgerEntry).filter_by(voucher_type="stock_entry", voucher_id=transfer_id)
+        ).all()
+        originals = [movement for movement in movements if not movement.is_reversal]
+        reversals = [movement for movement in movements if movement.is_reversal]
+        assert len(originals) == len(reversals) == 2
+        assert all(movement.is_cancelled for movement in originals)
+
+
+@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud-sqlite"])
+def test_transferencia_http_se_postea_y_cancela_con_evidencia_append_only(entorno_contable_aislado, desktop_mode):
+    """A real receipt and line-level transfer remain reconciled after cancellation."""
+    app = entorno_contable_aislado.app
+    app.config["MODO_ESCRITORIO"] = desktop_mode
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    destination = f"BOD1450-{uuid4().hex[:6].upper()}"
+    _configurar_cuentas_transferencia(app, destination)
+    with app.app_context():
+        series_id = _series_id()
+    client = _cliente(app)
+    _crear_recepcion_inicial(client, app, series_id)
+    transfer_id = _crear_transferencia(client, app, series_id, destination)
+    with app.app_context():
+        assert (
+            database.session.execute(select(StockEntry).filter_by(id=transfer_id, docstatus=1)).scalar_one_or_none()
+            is not None
+        )
+    _assert_bins(app, destination, ("3", "30", "2", "20"))
+    with app.app_context():
+        movements = database.session.scalars(
+            select(StockLedgerEntry).filter_by(voucher_type="stock_entry", voucher_id=transfer_id)
+        ).all()
+        assert len(movements) == 2
+        assert {movement.qty_change for movement in movements} == {Decimal("-2"), Decimal("2")}
+    _cancelar_y_verificar_transferencia(client, app, transfer_id, destination)
