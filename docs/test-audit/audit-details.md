@@ -1039,7 +1039,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_status_i18n.py` | 3 | audited; KEEP 3: ambas listas muestran etiquetas gettext en lugar de códigos y el catálogo inglés traduce los seis estados; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.70 por W0621 preexistente); sin cambios; Refs: #1885 |
 | `tests/test_petty_cash_toggle_open_voucher_1498.py` | 4 | audited; KEEP 4: desactivar el fondo no borra ni altera vales en borrador, entregado, liquidado o cancelado; baseline/final 4 passed con xdist; seis linters OK; sin cambios; Refs: #1498 |
 | `tests/test_petty_cash_voucher_dimensions.py` | 16 | audited; KEEP 16: vales y gastos rechazan centro, unidad o proyecto de otra compañía por servicio y HTTP, con controles positivos; la liquidación ajena no muta vale ni GL y el fondo inactivo solo bloquea operaciones nuevas; baseline/final 16 passed con xdist; seis linters OK (Pylint 9.34 por W0621 preexistente); sin cambios; Refs: #1828 |
-| `tests/test_petty_cash_voucher_form_state.py` | 9 | pending |
+| `tests/test_petty_cash_voucher_form_state.py` | 9 | audited; KEEP 9: POST inválido rehidrata compañía/fondo/moneda/dimensión sin persistir, edición válida de borrador y rechazo de entregado, limpieza de moneda y traducciones de edición; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #2035, #1485 |
 | `tests/test_petty_cash_voucher_naming_series.py` | 5 | pending |
 | `tests/test_portal_access_alignment.py` | 6 | pending |
 | `tests/test_portal_batch_serial_display.py` | 1 | pending |
@@ -7509,6 +7509,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el gasto liquidado de 50 NIO genera un comprobante submitted y dos líneas GL que cuadran en 50; la dimensión ajena se rechaza antes de postear. El ownership de unidad y proyecto se prueba independiente del centro, evitando que una validación parcial pase.
 - Capacidad de detección: los seis casos negativos por dimensión y los controles positivos detectarían un servicio que confíe solo en el filtro de la UI o que valide únicamente el centro; las aserciones de vale/GL sin mutar detectarían una liquidación parcial. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con dos compañías y usuario con acceso a ambas; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.34 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_voucher_form_state.py`
+
+- Módulo: CTM / caja chica, rehidratación del formulario de vales y edición de borradores (#2035, #1485).
+- Línea base y final: 9 passed en 13.29 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 9. Dos POST inválidos (importe cero y concepto vacío) devuelven 200 con el mensaje de error, conservan compañía, fondo, moneda y centro de costo y no persisten vales; el POST válido persiste. La lista enlaza edición, entrega y cancelación del borrador; la edición persiste 75.50 con nueva fecha y tono, conservando el número; un vale entregado redirige sin editar. Los formularios conectan `company-selected` con la limpieza de `pc_currency`; el catálogo inglés resuelve las cuatro cadenas de edición.
+- Recálculo/contrato: no hay cifras derivadas; el contrato es que el trabajo del usuario no se pierda, que solo los borradores se editen y que los textos visibles estén traducidos. La verificación del `.mo` compilado cubre el artefacto real de gettext.
+- Capacidad de detección: las aserciones de rehidratación y ausencia de filas detectarían un formulario que vuelva a valores por defecto o persista parcialmente; el estado entregado y la conservación de `voucher_no` detectarían una edición fuera de estado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.52 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
