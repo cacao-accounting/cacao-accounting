@@ -1082,7 +1082,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_award_concurrency.py` | 1 | audited; KEEP 1: la segunda adjudicación espera el lock, detecta la fila confirmada, se rechaza y deja exactamente un award finalizado; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.76 por R0914/R0915 preexistentes); sin cambios; Refs: #2140 |
 | `tests/test_purchase_award_supplier_validity_concurrency_2367.py` | 2 | audited; REFACTOR 1: agrega `assert offer is not None` para mypy; KEEP 2 (desactivación antes de adjudicar rechaza y adjudicación antes de desactivar espera); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #2367 |
 | `tests/test_purchase_award_supplier_vigencia_2319.py` | 4 | audited; KEEP 4: proveedor inactivo, sin vínculo o con vínculo inactivo se rechaza sin award; el proveedor vigente adjudica y crea una sola fila; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.84 por W0613 preexistente); sin cambios; Refs: #2319 |
-| `tests/test_purchase_award_valid_lines_1430.py` | 3 | pending |
+| `tests/test_purchase_award_valid_lines_1430.py` | 3 | audited; KEEP 3: una clave de línea forjada o una selección sin oferta se rechazan sin award ni líneas; la selección válida crea un award con su línea; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #1430 |
 | `tests/test_purchase_base_amounts.py` | 4 | pending |
 | `tests/test_purchase_comparison_close_concurrency.py` | 2 | pending |
 | `tests/test_purchase_comparison_draft_place_orders.py` | 4 | pending |
@@ -7939,6 +7939,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: entre cotización y adjudicación el proveedor puede perder vigencia; el compromiso no debe crearse en ese estado, aunque la lectura histórica siga disponible. La prueba verifica la ausencia de filas tras el rollback.
 - Capacidad de detección: confiar solo en la lectura histórica permitiría crear el award con proveedor inactivo; no revalidar el vínculo aceptaría una compañía sin relación. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada `entorno_contable_aislado`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.84 pasan. Pylint conserva `W0613` por el fixture `app`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_award_valid_lines_1430.py`
+
+- Módulo: S2P / adjudicación, validación de líneas reales de la RFQ y oferta mínima (#1430).
+- Línea base y final: 3 passed en 10.75 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Una clave de línea obsoleta/forjada se rechaza con “ya no existe” y no crea award ni líneas; una selección sin oferta se rechaza con “al menos una línea”; la selección válida crea un award con una línea vinculada a la línea real.
+- Recálculo/contrato: no debe persistirse un award finalizado sin líneas válidas; el control positivo evita que la guarda bloquee la adjudicación correcta. La prueba comprueba ambas tablas tras cada rechazo.
+- Capacidad de detección: aceptar la clave forjada dejaría un award vacío; bloquear la selección válida haría fallar el control positivo. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.52 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
