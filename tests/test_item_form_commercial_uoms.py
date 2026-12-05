@@ -57,6 +57,8 @@ def test_alta_de_articulo_persiste_uom_de_compra_y_venta(authenticated_client, e
                 "uom_code": comercial,
                 "uom_conversion_factor": "12",
                 "currency": "NIO",
+                "standard_rate": "12.12345678",
+                "last_purchase_rate": "8.12345678",
                 "account_company": "cacao",
                 "expense_account_id": cuentas["gasto"],
                 "income_account_id": cuentas["ingresos"],
@@ -71,6 +73,8 @@ def test_alta_de_articulo_persiste_uom_de_compra_y_venta(authenticated_client, e
             assert item.default_uom == base
             assert item.purchase_uom == comercial
             assert item.sale_uom == comercial
+            assert item.standard_rate == Decimal("12.12345678")
+            assert item.last_purchase_rate == Decimal("8.12345678")
             conversion = database.session.execute(
                 database.select(ItemUOMConversion).filter_by(item_code=item.code, from_uom=comercial)
             ).scalar_one()

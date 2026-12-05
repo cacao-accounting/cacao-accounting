@@ -64,7 +64,7 @@ from cacao_accounting.decorators import exige_acceso_compania
 
 from cacao_accounting.i18n import _
 from cacao_accounting.auth.permisos import Permisos
-from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal
 
 
 class InventoryServiceError(ValueError):
@@ -814,7 +814,7 @@ def _validated_standard_rate(value: Decimal | None) -> Decimal | None:
     if value is None:
         return None
     try:
-        return coerce_decimal(value, "tarifa estándar", non_negative=True, max_fractional_digits=4)
+        return coerce_decimal(value, "tarifa estándar", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
     except ValueError as exc:
         raise InventoryServiceError(str(exc)) from exc
 
