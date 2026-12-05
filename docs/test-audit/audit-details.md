@@ -973,7 +973,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_gl_account_validation.py` | 5 | audited (eliminado); MERGE 4 casos de estado no operativo/hoja ya cubiertos por las rutas HTTP de nota bancaria; REPLACE el caso multiempresa con POST real y verificaciones de ausencia de PaymentEntry/GL en `test_bank_note_gl_account_validation.py`; 5→0 y suite neta −4 casos; baseline 5 passed; relacionado final 22 passed con xdist; checks OK; commit `286fe6b8`; Refs: #2180 |
 | `tests/test_payment_list_amount_by_type.py` | 1 | audited; REFACTOR 1: cada lista verifica tipo e importe en la fila del número único del documento, evitando falsos positivos por importes homónimos; detalle por ID conserva assertions de tipo/importe para cobro, pago, notas y transferencia; baseline 1 passed/13.48 s, final 1 passed/13.13 s con xdist; seis checks OK; commit `f967bdc6`; Refs: #1949 |
 | `tests/test_payment_list_empty_state.py` | 1 | audited; REFACTOR 1: búsqueda UUID evita coincidencias residuales; comprueba HTTP 200, mensaje de vacío y ausencia de “Página 1 de 0”; baseline 1 passed/8.81 s, final 1 passed/8.61 s con xdist; seis checks OK; commit `77f05aac`; Refs: #2041 |
-| `tests/test_payment_list_pagination.py` | 3 | pending |
+| `tests/test_payment_list_pagination.py` | 3 | audited; REFACTOR 3: paginación de transferencias y notas de débito/crédito preserva endpoint, búsqueda y compañía; asserts confirman que el registro de segunda página no aparece en primera y que primera página no se repite en la segunda. Baseline 3 passed/11.24 s, final 3 passed/11.46 s con xdist; seis linters OK; commit `10b42264`; Refs: #2042 |
 | `tests/test_payment_numbering_config_empty_fields.py` | 3 | pending |
 | `tests/test_payment_pending_cancellation_1638.py` | 2 | pending |
 | `tests/test_payment_pending_reference_relation.py` | 4 | pending |
@@ -7317,3 +7317,14 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Cálculo independiente: reposición al fondo Dr 100 / banco Cr 100; al corte, ledger del fondo 100 menos vale abierto 100 da efectivo esperado 0. La liquidación posterior no altera el saldo del corte (100 abierto) y deja cero vales al día de liquidación. La entrega posterior no aparece antes de su fecha efectiva; una cancelación posterior conserva el saldo previo y lo excluye desde la fecha de cancelación.
 - Calidad/aislamiento: fixture elimina ambos lados del asiento balanceado por identificador de comprobante. Black, Ruff, Flake8, mypy, Pylint `-E`, pydocstyle y `git diff --check` pasan. Sin cambios productivos ni mutation testing.
 - Commit de pruebas: `1bd4cf5f` (`test: audita saldos históricos de vales`), Refs: #1830.
+
+### Revisión individual: `tests/test_payment_list_pagination.py`
+
+- Módulo: CTM / listados de transferencias internas y notas de débito/crédito (#2042).
+- Línea base: 3 passed en 11.24 s con xdist. Resultado final: 3 passed en 11.46 s con xdist.
+- Clasificación: REFACTOR 3 escenarios parametrizados. Conserva los contratos de navegación al endpoint especializado y persistencia de filtros de búsqueda/compañía; fortalece la separación observable de las páginas: el registro identificado para la segunda no aparece en la primera, y la primera no se repite en la segunda.
+- Cálculos: no aplica.
+- Aislamiento: cada escenario usa sufijo UUID, compañía de fixture aislada y borra las filas que creó en `finally`; xdist pasa con cuatro workers.
+- Mutación: no ejecutada.
+- Linters: Black, Ruff, Flake8, mypy, Pylint `-E` y pydocstyle pasan.
+- Commit de pruebas: `10b42264` (`test: fortalece contratos de paginación bancaria`), Refs: #2042.
