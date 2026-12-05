@@ -4,7 +4,6 @@
 | `tests/test_currency_rounding_multi_ledger_2534.py` | pending |
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
-| `tests/test_petty_cash_toggle_open_voucher_1498.py` | pending |
 | `tests/test_petty_cash_voucher_dimensions.py` | pending |
 | `tests/test_petty_cash_voucher_form_state.py` | pending |
 | `tests/test_petty_cash_voucher_naming_series.py` | pending |

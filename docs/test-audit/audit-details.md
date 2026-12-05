@@ -1037,7 +1037,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_replenishment_hydration.py` | 3 | audited; KEEP 3: con query params hidrata compañía, fondo, moneda y gastos pendientes; sin params deja controles vacíos; no lista gastos anulados; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #2033 |
 | `tests/test_petty_cash_replenishment_labels.py` | 3 | audited; KEEP 3: la lista identifica cada fondo por nombre y compañía sin ids crudos y ofrece cancelación solo a borradores; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.60 por W0621 preexistente); sin cambios; Refs: #2036, #1232 |
 | `tests/test_petty_cash_status_i18n.py` | 3 | audited; KEEP 3: ambas listas muestran etiquetas gettext en lugar de códigos y el catálogo inglés traduce los seis estados; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.70 por W0621 preexistente); sin cambios; Refs: #1885 |
-| `tests/test_petty_cash_toggle_open_voucher_1498.py` | 4 | pending |
+| `tests/test_petty_cash_toggle_open_voucher_1498.py` | 4 | audited; KEEP 4: desactivar el fondo no borra ni altera vales en borrador, entregado, liquidado o cancelado; baseline/final 4 passed con xdist; seis linters OK; sin cambios; Refs: #1498 |
 | `tests/test_petty_cash_voucher_dimensions.py` | 16 | pending |
 | `tests/test_petty_cash_voucher_form_state.py` | 9 | pending |
 | `tests/test_petty_cash_voucher_naming_series.py` | 5 | pending |
@@ -7489,6 +7489,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: los códigos persistidos no cambian; el contrato es que la capa de presentación use gettext y que las traducciones existan. Probar el catálogo inglés aparte evita que una etiqueta quede sin traducir.
 - Capacidad de detección: la ausencia de `>codigo<` y la presencia de la etiqueta en el HTML detectarían un render sin gettext; la comprobación de `gettext` en inglés detectaría una traducción faltante. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.70 pasan. Pylint conserva `W0621` por el nombre del fixture, patrón preexistente. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_toggle_open_voucher_1498.py`
+
+- Módulo: CTM / caja chica, desactivación de fondos con vales existentes (#1498).
+- Línea base y final: 4 passed en 9.45 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. El caso parametrizado cubre los cuatro estados de vale (`borrador`, `entregado`, `liquidado`, `cancelado`): tras `toggle_petty_cash_active` el fondo queda inactivo y el vale conserva estado y fila.
+- Recálculo/contrato: no hay importes derivados; el contrato es que la baja lógica del fondo no borre ni reescriba la evidencia de vales previos.
+- Capacidad de detección: una implementación que borrara los vales o cambiara su estado al desactivar el fondo haría fallar la aserción de estado y el `refresh` sobre el vale. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada por prueba mediante `entorno_contable_aislado`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
