@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.database import CompanyParty, Party, database
+from cacao_accounting.database import CompanyParty, Modules, Party, database
 
 
 @pytest.fixture(autouse=True)
@@ -17,8 +17,6 @@ def _modulos_de_terceros(app):
     """Activa ventas/compras y restaura su estado previo al terminar."""
     previos: dict[str, tuple[bool, bool | None]] = {}
     with app.app_context():
-        from cacao_accounting.database import Modules
-
         for module in ("sales", "purchases"):
             registro = database.session.execute(database.select(Modules).filter_by(module=module)).scalar_one_or_none()
             previos[module] = (registro is None, None if registro is None else registro.enabled)
@@ -31,8 +29,6 @@ def _modulos_de_terceros(app):
         yield
     finally:
         with app.app_context():
-            from cacao_accounting.database import Modules
-
             for module, (no_existia, enabled) in previos.items():
                 registro = database.session.execute(database.select(Modules).filter_by(module=module)).scalar_one_or_none()
                 if registro is not None:
@@ -44,13 +40,10 @@ def _modulos_de_terceros(app):
 
 
 @pytest.mark.parametrize(
-    ("path", "role_flag"),
-    [
-        ("/sales/customer/new", "is_customer"),
-        ("/buying/supplier/new", "is_supplier"),
-    ],
+    "path",
+    ["/sales/customer/new", "/buying/supplier/new"],
 )
-def test_alta_rechaza_nombre_vacio_o_solo_espacios(app, authenticated_client, entorno_contable, path, role_flag):
+def test_alta_rechaza_nombre_vacio_o_solo_espacios(app, authenticated_client, entorno_contable, path):
     """El POST no crea terceros cuando el nombre queda vacío tras strip."""
     del entorno_contable
     with app.app_context():
