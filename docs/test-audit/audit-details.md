@@ -1128,7 +1128,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_receipt_return_posting.py` | 7 | audited; REFACTOR 1: simplifica una aserción de dependencias vacías; KEEP 7 (cuenta puente obligatoria, devolución conserva capas/GL por libro, cancelaciones liberan dependencias y nota física bloquea); baseline/final 7 passed con xdist; seis linters OK (Pylint 9.74 por W0212/R0915 preexistentes); commit pendiente; Refs: #759, #2311 |
 | `tests/test_purchase_receipt_return_repeated_items_1521.py` | 2 | audited; REFACTOR 1: elimina una lectura duplicada de bodega; KEEP 2 (relación decide la línea exacta con artículo repetido y sin relación se rechaza por ambigüedad); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #1521 |
 | `tests/test_purchase_receipt_submit_lock.py` | 4 | audited; KEEP 4 (2 passed, 2 skipped PostgreSQL/MySQL): el submit y la aprobación bloquean la orden antes de validar cantidades, dos recepciones de 6 contra 10 no aprueban 12 y MySQL relee el consumo confirmado tras el snapshot; baseline/final 2 passed + 2 skipped con xdist; seis linters OK (Pylint 9.62 por W0212/R0915 preexistentes); sin cambios; Refs: #2098 |
-| `tests/test_purchase_receipt_warehouse_required.py` | 2 | pending |
+| `tests/test_purchase_receipt_warehouse_required.py` | 2 | audited; KEEP 2: un artículo de inventario sin bodega se rechaza por código (aunque id≠code) y un servicio sin bodega sigue permitido; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.29 por W0613 preexistente); sin cambios; Refs: #1198 |
 | `tests/test_purchase_reconciliation_advance_approval_1567.py` | 2 | pending |
 | `tests/test_purchase_reconciliation_currency.py` | 1 | pending |
 | `tests/test_purchase_reconciliation_idempotency_scope.py` | 4 | pending |
@@ -8399,6 +8399,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la orden es el punto de serialización; 6+6 no puede aprobarse sobre 10. Las pruebas verifican llamada al lock, resultado y total persistido.
 - Capacidad de detección: omitir el lock permitiría aprobar 12; confiar en el snapshot MySQL aceptaría la perdedora. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite local y motores externos bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0212`/`R0915`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_receipt_warehouse_required.py`
+
+- Módulo: S2P / recepción manual, bodega obligatoria para inventario (#1198).
+- Línea base y final: 2 passed en 7.74 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Un artículo con `is_stock_item=True` y sin bodega se rechaza con “requiere una bodega”; la validación resuelve por `item_code` aunque el id sea distinto. Un servicio sin bodega se acepta.
+- Recálculo/contrato: solo inventario exige bodega; el servicio conserva el flujo previo. La prueba distingue id y code para evitar un falso positivo por búsqueda por PK.
+- Capacidad de detección: validar por id o exigir bodega a servicios haría fallar uno de los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.29 pasan. Pylint conserva `W0613`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
