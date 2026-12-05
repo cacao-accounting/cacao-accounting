@@ -991,7 +991,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_reference_id_1456.py` | 1 | audited; REFACTOR 1 a endpoint HTTP público; REMOVE 1 validador privado redundante; comprueba `reference_id` del esquema sin partidas ARAP materializadas; baseline 2 passed, final 1 passed con xdist; mutación legacy detectada; linters completos OK; Refs: #1456 |
 | `tests/test_payment_reconciliation_replay_2347.py` | 2 | audited; REFACTOR 2, REMOVE 1 duplicado del planner; conserva caller estándar para replay idéntico y conflicto de mismo ID con monto cambiado; verifica una sola referencia y saldos coherentes (75 NIO/75 NIO); baseline 3 passed, final 2 passed con xdist; mutación de rama replay detectada; linters completos OK; Refs: #2347 #1836 |
 | `tests/test_payment_reconciliation_subtype.py` | 2 | audited; REFACTOR 2 de helpers privados a API de prevalidación y POST final; comprueba rechazo del alias de nota sobre factura ordinaria y ausencia de evidencia parcial/saldos intactos; baseline/final 2 passed con xdist; mutaciones de ambas comparaciones detectadas; linters completos OK; Refs: #2073 |
-| `tests/test_payment_reconciliation_type_validation.py` | 1 | pending |
+| `tests/test_payment_reconciliation_type_validation.py` | 1 | audited; REFACTOR 1 del helper privado al endpoint autenticado `/api/line-import/validate`; pago `pay` contra factura de venta queda inválido en `payment_id`, sin fila aceptada; baseline 1 passed, final 1 passed con xdist; mutación de guarda detectada; linters completos OK; Refs: #2074 |
 | `tests/test_payment_reference_decimal_validation.py` | 5 | pending |
 | `tests/test_payment_reference_direction_1227.py` | 2 | pending |
 | `tests/test_payment_reference_requires_relation.py` | 5 | pending |
@@ -7254,3 +7254,13 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: omitir la comparación de subtipo en la prevalidación hizo que el API devolviera `valid=True`; omitir la comparación del servicio permitió el POST (`302` en vez de `409`). Ambas mutaciones se restauraron; `git diff --exit-code` de los archivos productivos mutados pasó, y luego el archivo completo pasó con xdist.
 - Calidad/aislamiento: fixture compartida restaura SQLite por prueba; IDs UUID y sin dependencia de orden. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos, workflows ni fixtures compartidas.
 - Commit de pruebas: `80626a9a` (`test: valida subtipos en conciliación`), Refs: #2073.
+
+### Revisión individual: `tests/test_payment_reconciliation_type_validation.py`
+
+- Módulo: CTM / prevalidación de pagos AR/AP. Una salida `pay` de cliente no puede aplicarse contra una factura de venta (`sales_invoice`), que requiere un cobro `receive` (#2074).
+- Línea base: 1 passed en 8.79 s con xdist. Resultado final: 1 passed en 10.23 s con xdist.
+- Clasificación: REFACTOR el único caso desde `_validate_payment_reconciliation_row()` privado a `POST /api/line-import/validate`. Mantiene PaymentEntry de salida de 10 NIO y SalesInvoice de 100 NIO, ambos aprobados y ligados al mismo cliente/compañía; verifica HTTP 200 de validación, `valid=False`, ninguna fila aceptada y el error exacto en `payment_id`.
+- Cálculo/negocio: no se contabiliza una aplicación; el importe 10 NIO es positivo y menor que el saldo de factura de 100 NIO. El rechazo se debe exclusivamente a la dirección del pago: cliente + factura de venta exige recibir, no pagar. La prevalidación no debe permitir el lote que fallaría al aplicarse.
+- Capacidad de detección: al omitir temporalmente `_payment_type_matches_source` del pre-validador, la respuesta pasó a `valid=True` y la prueba falló. Mutación restaurada; `git diff --exit-code -- cacao_accounting/api/line_import.py` confirmó el archivo productivo limpio; repetición final con xdist: 1 passed.
+- Calidad/aislamiento: CompanyParty activa, IDs únicos y fixture SQLite restaurada por prueba; sin dependencia de orden/worker. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos.
+- Commit de pruebas: `4f5ca0ef` (`test: valida dirección de pago por API`), Refs: #2074.
