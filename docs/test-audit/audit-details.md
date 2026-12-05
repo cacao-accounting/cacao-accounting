@@ -1086,7 +1086,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_base_amounts.py` | 4 | audited; REFACTOR 1: los documentos declaran `base_currency="NIO"`, requerido por la cuantización; KEEP 4 (orden, recepción, factura y fila vacía conservan amount/base_amount/base_rate y presupuesto 3.650); baseline 4 failed por CurrencyPrecisionError, final 4 passed con xdist; seis linters OK (Pylint 9.63 por W0621 preexistente); commit pendiente; Refs: #2133 |
 | `tests/test_purchase_comparison_close_concurrency.py` | 2 | audited; KEEP 2: cierre manual y adjudicación se serializan y dejan un solo award; abrir ronda y adjudicar deja la ronda cerrada y un award; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.63 por W0718 preexistente); sin cambios; Refs: #2293 |
 | `tests/test_purchase_comparison_draft_place_orders.py` | 4 | audited; KEEP 4: comparativos draft, pending_authorization y used responden 302 sin órdenes ni cambio de estado; un reintento con órdenes existentes no duplica; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1605 |
-| `tests/test_purchase_comparison_error_vs_empty.py` | 5 | pending |
+| `tests/test_purchase_comparison_error_vs_empty.py` | 5 | audited; REFACTOR 1: agrega docstrings a los casos HTTP; KEEP 5 (error de tasa vs solicitud vacía, guardado incompleto rechazado, finalización sin/con tasa); baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #2292 |
 | `tests/test_purchase_comparison_line_identity.py` | 3 | pending |
 | `tests/test_purchase_comparison_list_multiple.py` | 8 | pending |
 | `tests/test_purchase_comparison_order_lock.py` | 2 | pending |
@@ -7980,6 +7980,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: permitir la creación en un estado inválido o duplicar en el reintento haría fallar el conteo o el estado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_comparison_error_vs_empty.py`
+
+- Módulo: S2P / comparativo, distinción entre error de conversión y solicitud sin líneas (#2292).
+- Línea base y final: 5 passed en 15.50 s con xdist.
+- Clasificación: REFACTOR 1. Se añadieron docstrings a los dos casos HTTP de finalización; Pylint pasó de 9.82 a 10/10. KEEP 5: una tasa faltante muestra su causa y no “solicitud vacía”; una solicitud sin líneas muestra el estado vacío; guardar recomendaciones incompletas se rechaza sin líneas; finalizar sin tasa deja borrador, sin autorización, sin órdenes y con la selección previa; finalizar con tasa persiste `finalized` y `authorized_at`.
+- Recálculo/contrato: un error de cálculo no debe confundirse con ausencia de líneas; una finalización fallida no debe persistir estado ni órdenes. Las pruebas verifican flashes, estados y tablas.
+- Capacidad de detección: mezclar ambos mensajes, persistir una finalización sin tasa o perder la selección previa haría fallar los casos. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #2292.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 

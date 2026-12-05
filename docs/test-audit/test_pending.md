@@ -6,7 +6,6 @@
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
 | `tests/test_o2c_http_lifecycle_2438.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
-| `tests/test_purchase_comparison_error_vs_empty.py` | pending |
 | `tests/test_purchase_comparison_line_identity.py` | pending |
 | `tests/test_purchase_comparison_list_multiple.py` | pending |
 | `tests/test_purchase_comparison_order_lock.py` | pending |
