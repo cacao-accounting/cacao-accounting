@@ -987,7 +987,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_import_rate.py` | 4 | audited; REFACTOR 3, REMOVE 1; reemplaza helper privado por API HTTP, prueba fecha histórica real y elimina lectura de cadena del template; 5→4; baseline 5 passed/14.13 s, final 4 passed/10.52 s con xdist; mutaciones de tasa declarada y fecha detectadas; seis checks OK; commit `b9779046`; Refs: #1099 |
 | `tests/test_payment_reconciliation_negative_gain_loss_1403.py` | 3 | pending |
 | `tests/test_payment_reconciliation_non_finite_http_1469.py` | 13 | audited |
-| `tests/test_payment_reconciliation_rate_availability.py` | 6 | pending |
+| `tests/test_payment_reconciliation_rate_availability.py` | 5 | audited; KEEP 4, REFACTOR 1, REMOVE 1; reemplaza el falso caso inverso por cotización EUR→NIO aislada y assertion exacta NIO→EUR (`1/40 = 0.025`); elimina la comprobación directa coincidente redundante, ya cubierta por divergencia declarada y API; baseline 6 passed, final 5 passed con xdist; mutación de inversión detectada; linters completos OK |
 | `tests/test_payment_reconciliation_reference_id_1456.py` | 2 | pending |
 | `tests/test_payment_reconciliation_replay_2347.py` | 3 | pending |
 | `tests/test_payment_reconciliation_subtype.py` | 2 | pending |
@@ -7213,3 +7213,13 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: al omitir temporalmente el guard `Decimal.is_finite()`, los 12 casos no finitos fallaron y el caso finito pasó. La mutación se restauró dentro de `finally`; `git diff --exit-code -- cacao_accounting` confirmó fuente productiva limpia.
 - Calidad y aislamiento: fixture SQLite aislada por prueba y ejecución paralela; Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos.
 - Commit de pruebas: `ace32a89` (`test: amplía rechazo de importes no finitos`), Refs: #1469.
+
+### Revisión individual: `tests/test_payment_reconciliation_rate_availability.py`
+
+- Módulo: CTM / multimoneda de conciliación AR/AP. El guard debe permitir la identidad de monedas, exigir una tasa declarada positiva si las monedas difieren, requerir una cotización histórica usable y resolver tanto pares directos como inversos.
+- Línea base: 6 passed en 10.07 s con xdist. Resultado final: 5 passed en 9.13 s con xdist.
+- Clasificación: KEEP los contratos de identidad, tasa declarada cero, falta de cotización y precedencia de la cotización sobre una declaración divergente. REFACTOR el caso inverso: la fixture solo sembraba USD→NIO y NIO→USD, por lo que el supuesto NIO→USD inverso encontraba una fila directa. EUR se registra en el catálogo y solo EUR→NIO=40; ahora NIO→EUR comprueba el recíproco exacto. REMOVE el caso directo coincidente, redundante con la tasa divergente en este helper y la prevalidación HTTP de `test_payment_reconciliation_import_rate.py`.
+- Cálculo independiente: con 40 NIO por EUR, 1 NIO equivale a 1/40 EUR = 0.025 EUR. No hay importes de factura, impuestos ni contabilización en estos escenarios unitarios.
+- Capacidad de detección: al sustituir temporalmente el recíproco por la tasa inversa sin convertir, el caso produjo 40 en vez de 0.025 y falló. Mutación restaurada; `git diff --exit-code -- cacao_accounting` confirmó fuente productiva limpia; archivo repetido con xdist: 5 passed.
+- Calidad y aislamiento: el fixture restaura SQLite a la base semilla antes de cada caso; Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios a producción, fixtures compartidas o xdist.
+- Commit de pruebas: `376c4f45` (`test: corrige prueba de tasa inversa`).
