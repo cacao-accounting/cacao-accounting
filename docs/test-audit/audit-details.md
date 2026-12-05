@@ -1146,7 +1146,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_sourcing_authorization.py` | 26 | audited; KEEP 26: solo rol activo autoriza (revocado/legacy no), admin conserva excepción, justificación en blanco no autoriza oferta única/no recomendada, cantidad se limita en UOM base y conserva UOM de oferta, cierre manual bloquea rondas/awards y colisiones se traducen a error de dominio; baseline/final 26 passed con xdist; seis linters OK (Pylint 9.28 por W0621 preexistente); sin cambios; Refs: #1422, #2136 |
 | `tests/test_purchase_sourcing_config_i18n.py` | 2 | audited; REFACTOR 1: usa `usefixtures` y define `anterior`, Pylint 10/10; KEEP 2 (mínimo no numérico y cero no persisten ni filtran `int()`; muestran mensajes traducibles); baseline/final 2 passed con xdist; seis linters OK; commit pendiente de push; Refs: #1996 |
 | `tests/test_purchase_sourcing_cta_permissions.py` | 16 | audited; KEEP 16: lector no ve CTAs ni puede postear, admin sí; colocar órdenes exige crear, abrir ronda exige crear+autorizar y agregar oferta exige crear, tanto en RFQ como en comparativa de solicitud; baseline/final 16 passed con xdist; seis linters OK (Pylint 9.45 por W0613 preexistente); sin cambios; Refs: #2140 |
-| `tests/test_purchase_sourcing_offer_line_1482.py` | 3 | pending |
+| `tests/test_purchase_sourcing_offer_line_1482.py` | 3 | audited; KEEP 3: la relación explícita RFQ→cotización decide la línea exacta, sin relación se conserva la ocurrencia (5 y 7) y una oferta de ronda cerrada no se adjudica; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1482 |
 | `tests/test_purchase_sourcing_rate_precision.py` | 1 | pending |
 | `tests/test_purchase_sourcing_unit_rate_1481.py` | 2 | pending |
 | `tests/test_purchases_supplier_group_link.py` | 1 | pending |
@@ -8579,6 +8579,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la UI no debe ofrecer una acción que el POST rechazará; cada CTA mapea al permiso real. Las pruebas combinan HTML y POST para verificar visibilidad y ejecución.
 - Capacidad de detección: mostrar el CTA sin permiso o permitir el POST daría 200/302 donde se espera 403/ausencia. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.45 pasan. Pylint conserva `W0613`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_sourcing_offer_line_1482.py`
+
+- Módulo: S2P / sourcing, relación RFQ→cotización y rondas de negociación (#1482).
+- Línea base y final: 3 passed en 11.00 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Con dos líneas del mismo artículo, la relación explícita asigna la oferta a la segunda y deja la primera sin línea; sin relación se empareja por ocurrencia (5 y 7). Una oferta de ronda cerrada se rechaza con “no cubre” al validar el award.
+- Recálculo/contrato: la relación documental prevalece sobre la coincidencia posicional; la ronda vigente limita las ofertas adjudicables. Las pruebas verifican ids/cantidades y el error de dominio.
+- Capacidad de detección: ignorar la relación asignaría la oferta a la primera; aceptar ronda cerrada permitiría adjudicar ofertas obsoletas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
