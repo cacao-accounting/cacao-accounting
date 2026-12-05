@@ -5,7 +5,6 @@
 | `tests/test_currency_rounding_multi_ledger_2534.py` | pending |
 | `tests/test_inventory_return_cost_precision_2534.py` | pending |
 | `tests/test_payment_discount_precision_2534.py` | pending |
-| `tests/test_print_admin_views_render.py` | pending |
 | `tests/test_print_button_company_contract.py` | pending |
 | `tests/test_print_context_stable_order.py` | pending |
 | `tests/test_print_continuous_paper_2402.py` | pending |
