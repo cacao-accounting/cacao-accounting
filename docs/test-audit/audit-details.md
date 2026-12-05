@@ -985,7 +985,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_import_accumulated.py` | 8 | audited; REFACTOR 8, MERGE 1 (9→8); todas las verificaciones ejercitan `/api/line-import/validate`; incluye límites de ajustes, saldos acumulados de pago/documento y no-consumo de filas rechazadas; baseline 9 passed/10.32 s, final 8 passed/11.45 s con xdist; mutaciones #1204 y #1205 detectadas; seis checks OK; commit `bdd979a9`; Refs: #1204 #1205 |
 | `tests/test_payment_reconciliation_import_party_scope.py` | 4 | audited; REFACTOR 3; reemplaza llamadas a helpers privados por API HTTP real; verifica filtro Bob contra pago/factura Alice, filtro Alice permitido, compatibilidad sin filtros y tipo inválido HTTP 400; baseline 3 passed/9.48 s, final 4 passed/12.39 s con xdist; mutación que omite contexto detectada; seis checks OK; commit `a6746430`; Refs: #1399 |
 | `tests/test_payment_reconciliation_import_rate.py` | 4 | audited; REFACTOR 3, REMOVE 1; reemplaza helper privado por API HTTP, prueba fecha histórica real y elimina lectura de cadena del template; 5→4; baseline 5 passed/14.13 s, final 4 passed/10.52 s con xdist; mutaciones de tasa declarada y fecha detectadas; seis checks OK; commit `b9779046`; Refs: #1099 |
-| `tests/test_payment_reconciliation_negative_gain_loss_1403.py` | 3 | pending |
+| `tests/test_payment_reconciliation_negative_gain_loss_1403.py` | 3 | audited; KEEP 2, ADD 1 recuperación tras rechazo; valida HTTP 409 sin evidencia parcial y aplicación completa posterior; baseline real 2 passed (inventario decía 3), final 3 passed con xdist; mutación del guard detectada por los dos casos negativos; seis linters OK; commit `67fd7e48`; Refs: #1403 |
 | `tests/test_payment_reconciliation_non_finite_http_1469.py` | 13 | audited |
 | `tests/test_payment_reconciliation_rate_availability.py` | 5 | audited; KEEP 4, REFACTOR 1, REMOVE 1; reemplaza el falso caso inverso por cotización EUR→NIO aislada y assertion exacta NIO→EUR (`1/40 = 0.025`); elimina la comprobación directa coincidente redundante, ya cubierta por divergencia declarada y API; baseline 6 passed, final 5 passed con xdist; mutación de inversión detectada; linters completos OK |
 | `tests/test_payment_reconciliation_reference_id_1456.py` | 1 | audited; REFACTOR 1 a endpoint HTTP público; REMOVE 1 validador privado redundante; comprueba `reference_id` del esquema sin partidas ARAP materializadas; baseline 2 passed, final 1 passed con xdist; mutación legacy detectada; linters completos OK; Refs: #1456 |
@@ -7216,6 +7216,17 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation checks: devolver `declared_rate` en vez de `resolved_rate` causó fallos en ambos casos de tasa divergente; ignorar la fecha del request causó que la conversión del 30 de abril fuera aceptada. Ambas mutaciones se restauraron y `git diff --exit-code` confirmó fuentes productivas limpias; la repetición final pasó.
 - Linters: Black, Ruff, Flake8, mypy, Pylint (10/10), pydocstyle y `git diff --check` pasan.
 - Commit de pruebas: `b9779046` (`test: valida tasa histórica por API`), Refs: #1099.
+
+### Revisión individual: `tests/test_payment_reconciliation_negative_gain_loss_1403.py`
+
+- Módulo: CTM / conciliación HTTP de pagos AR. Contrato de #1403: una diferencia de cambio negativa, ya sea en `gain_loss_amount` o en `difference_amount`, se rechaza con HTTP 409 y sin dejar aplicación parcial.
+- Línea base: 2 passed en 11.57 s con xdist sobre `80b22f6f`. El inventario registraba 3 pruebas, pero el archivo solo contenía una función parametrizada en dos casos; el conteo se corrige con la prueba agregada. Resultado final: 3 passed en 9.83 s con xdist.
+- Clasificación: KEEP 2 casos negativos (diferencia en `gain_loss_amount` y en `difference_amount`) y ADD 1 escenario de recuperación: tras el rechazo, el usuario corrige la entrada y la conciliación válida se aplica por completo.
+- Recálculo independiente: factura AR de 100 NIO y pago de 100 NIO con apertura +100/−100. Una asignación válida de 100 deja factura y pago en 0, una referencia de 100 sin descuento ni diferencia y una conciliación AR en la fecha de aplicación. Los casos negativos no deben crear conciliación, referencia, relación ni evento de asignación; el snapshot compara saldos y toda la evidencia persistida antes y después.
+- Capacidad de detección: al eliminar temporalmente el guard `gain_loss < 0 or difference < 0` de `_validate_reconciliation_line`, los dos casos negativos fallaron; la mutación se restauró y el archivo productivo quedó limpio. El escenario de recuperación verifica además que el rollback deja la sesión utilizable para una aplicación posterior.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, pydocstyle y Pylint (10/10) pasan. Sin cambios al producto, workflows ni cobertura.
+- Commit de pruebas: `67fd7e48` (`test: valida conciliación tras rechazo negativo`), Refs: #1403.
+
 ### Revisión individual: `tests/test_payment_reconciliation_non_finite_http_1469.py`
 
 - Módulo: CTM / conciliación de pagos AR. Contrato de #1469: importes no finitos de una solicitud HTTP se rechazan como validación antes de persistir; un decimal finito se aplica con saldos consistentes.
