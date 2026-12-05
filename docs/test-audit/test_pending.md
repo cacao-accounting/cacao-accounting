@@ -12,7 +12,6 @@
 | `tests/test_purchase_invoice_two_way_auto_2438.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_r2r_journal_http_reports_2438.py` | pending |
-| `tests/test_recurring_journal_form_submit.py` | pending |
 | `tests/test_recurring_journal_partial_failure_recovery.py` | pending |
 | `tests/test_recurring_journal_retry_check_1776.py` | pending |
 | `tests/test_recurring_modal_xif_template.py` | pending |

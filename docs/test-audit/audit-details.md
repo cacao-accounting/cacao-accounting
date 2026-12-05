@@ -1176,7 +1176,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_receipt_quantities_against_po.py` | 1 | audited; KEEP 1: dos recepciones aprobadas de 6 sobre una línea de OC de 10 superan lo ordenado y la segunda es rechazada con “Sobre-recepción”; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2098 |
 | `tests/test_reconciliation_item_legacy_context.py` | 7 | audited; KEEP 7: el backfill sigue retirado, las partidas legacy resuelven cuenta/moneda por su transacción, las huérfanas usan la pierna guardada, se rechaza moneda incompatible, la aplicación crea contexto completo, `allocated NULL` aporta `amount` al pendiente y dos partidas legacy marcan conciliada; baseline/final 7 passed con xdist; seis linters OK (Pylint 9.57 por W0621); sin cambios; Refs: #1318 |
 | `tests/test_reconciliation_matrix_selected_book.py` | 4 | audited; REFACTOR 1: agrega cabecera SPDX. KEEP 4: AR/AP usan la valoración histórica del libro seleccionado y el corte (AR 1750, AP -300), stock usa snapshots del libro (50), una valoración faltante se rechaza, la matriz rechaza moneda distinta y normaliza la moneda del libro, y la conciliación fiscal usa cuentas del snapshot del documento sin revalorizar; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.80 por R0914/R0915); commit local pendiente de push; Refs: #1235 |
-| `tests/test_recurring_journal_form_submit.py` | 2 | pending |
+| `tests/test_recurring_journal_form_submit.py` | 2 | audited; REFACTOR 1: elimina el argumento `app` no usado (Pylint 10/10). KEEP 2: el formulario ofrece submit normal “Guardar plantilla” y un error de servicio conserva código, nombre y línea enviada en `initialJournal`; baseline/final 2 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #1921 |
 | `tests/test_recurring_journal_partial_failure_recovery.py` | 2 | pending |
 | `tests/test_recurring_journal_retry_check_1776.py` | 2 | pending |
 | `tests/test_recurring_modal_xif_template.py` | 1 | pending |
@@ -8880,6 +8880,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: revalorizar con la tasa actual o mezclar libros daría diferencias distintas de 0; usar la cuenta fiscal configurada hoy en vez del snapshot movería el control. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: compañías/libros aislados por UUID; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.80 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1235.
+
+### Revisión individual: `tests/test_recurring_journal_form_submit.py`
+
+- Módulo: R2R / plantillas de asientos recurrentes, formulario y error de servicio (#1921).
+- Línea base y final: 2 passed en 8.65 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se retiró el argumento `app` no usado; `authenticated_client` ya depende de la app. KEEP 2: el formulario renderiza `type="submit"` y “Guardar plantilla”; tras un desbalance, la respuesta 200 conserva código, nombre y la línea `5101` enviada en `initialJournal`.
+- Recálculo/contrato: el error no debe perder lo capturado; la prueba verifica cabecera y línea en el HTML devuelto. Usa el cliente HTTP real.
+- Capacidad de detección: re-renderizar vacío obligaría a recapturar todo y rompería el contrato del formulario. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1921.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
