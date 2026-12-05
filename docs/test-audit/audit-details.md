@@ -1085,7 +1085,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_award_valid_lines_1430.py` | 3 | audited; KEEP 3: una clave de línea forjada o una selección sin oferta se rechazan sin award ni líneas; la selección válida crea un award con su línea; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.52 por W0621 preexistente); sin cambios; Refs: #1430 |
 | `tests/test_purchase_base_amounts.py` | 4 | audited; REFACTOR 1: los documentos declaran `base_currency="NIO"`, requerido por la cuantización; KEEP 4 (orden, recepción, factura y fila vacía conservan amount/base_amount/base_rate y presupuesto 3.650); baseline 4 failed por CurrencyPrecisionError, final 4 passed con xdist; seis linters OK (Pylint 9.63 por W0621 preexistente); commit pendiente; Refs: #2133 |
 | `tests/test_purchase_comparison_close_concurrency.py` | 2 | audited; KEEP 2: cierre manual y adjudicación se serializan y dejan un solo award; abrir ronda y adjudicar deja la ronda cerrada y un award; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.63 por W0718 preexistente); sin cambios; Refs: #2293 |
-| `tests/test_purchase_comparison_draft_place_orders.py` | 4 | pending |
+| `tests/test_purchase_comparison_draft_place_orders.py` | 4 | audited; KEEP 4: comparativos draft, pending_authorization y used responden 302 sin órdenes ni cambio de estado; un reintento con órdenes existentes no duplica; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1605 |
 | `tests/test_purchase_comparison_error_vs_empty.py` | 5 | pending |
 | `tests/test_purchase_comparison_line_identity.py` | 3 | pending |
 | `tests/test_purchase_comparison_list_multiple.py` | 8 | pending |
@@ -7969,6 +7969,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: solo una transición puede registrar el resultado del comparativo; una ronda abierta no puede quedar vigente tras adjudicar. Se verifica el conteo de awards y el estado de las rondas.
 - Capacidad de detección: omitir el lock permitiría dos awards o una ronda abierta; el conteo y el estado fallarían. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en archivo temporal o motor externo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.63 pasan. Pylint conserva `W0718` por capturas amplias en los hilos. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_comparison_draft_place_orders.py`
+
+- Módulo: S2P / comparativo, colocación de órdenes desde estados no válidos y reintentos (#1605).
+- Línea base y final: 4 passed en 10.60 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. Los estados `draft`, `pending_authorization` y `used` responden 302, no crean órdenes y conservan el estado; un reintento con una orden existente responde 302 y deja una sola orden. La limpieza elimina comparativo, órdenes y solicitud.
+- Recálculo/contrato: un comparativo no finalizado no debe generar órdenes ni responder 500; el reintento no debe duplicar. Las pruebas verifican tanto la ausencia de órdenes como el estado persistido.
+- Capacidad de detección: permitir la creación en un estado inválido o duplicar en el reintento haría fallar el conteo o el estado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
