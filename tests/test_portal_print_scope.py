@@ -27,9 +27,7 @@ from cacao_accounting.database import (
     User,
     database,
 )
-from cacao_accounting.printing.exceptions import PrintPermissionError
 from cacao_accounting.printing.seed import seed_print_templates
-from cacao_accounting.printing.service import PrintService
 
 
 @pytest.fixture
@@ -168,6 +166,8 @@ def portal_print_scenario():
             "purchase_alpha": purchase_alpha.id,
             "purchase_beta": purchase_beta.id,
             "sales_beta_no": sales_beta.document_no,
+            "purchase_alpha_no": purchase_alpha.document_no,
+            "purchase_beta_no": purchase_beta.document_no,
         }
 
     yield app, ids
@@ -186,42 +186,26 @@ def _authenticated_client(app, user_id: str):
     return client
 
 
-def test_portal_customer_cannot_authorize_a_foreign_company_invoice(portal_print_scenario):
-    """The shared party does not grant printing for another company."""
+def test_portal_supplier_preview_rejects_a_foreign_company_invoice(portal_print_scenario):
+    """The shared supplier cannot preview a purchase invoice from another company."""
     app, ids = portal_print_scenario
+    client = _authenticated_client(app, ids["supplier_user"])
 
-    with app.app_context():
-        user = database.session.get(User, ids["customer_user"])
-        with pytest.raises(PrintPermissionError):
-            PrintService()._authorize_document("sales_invoice", ids["sales_beta"], user, "beta")
+    response = client.get(f"/print/purchase_invoice/{ids['purchase_beta']}/preview?company=beta")
+
+    assert response.status_code == 404
+    assert ids["purchase_beta_no"].encode() not in response.data
 
 
-def test_portal_customer_can_authorize_its_own_company_invoice(portal_print_scenario):
-    """The customer keeps printing the documents of its own company."""
+def test_portal_supplier_preview_renders_its_own_company_invoice(portal_print_scenario):
+    """The supplier keeps previewing purchase invoices of its own company."""
     app, ids = portal_print_scenario
+    client = _authenticated_client(app, ids["supplier_user"])
 
-    with app.app_context():
-        user = database.session.get(User, ids["customer_user"])
-        PrintService()._authorize_document("sales_invoice", ids["sales_alpha"], user, "alpha")
+    response = client.get(f"/print/purchase_invoice/{ids['purchase_alpha']}/preview?company=alpha")
 
-
-def test_portal_supplier_cannot_authorize_a_foreign_company_invoice(portal_print_scenario):
-    """The supplier branch applies the same company restriction."""
-    app, ids = portal_print_scenario
-
-    with app.app_context():
-        user = database.session.get(User, ids["supplier_user"])
-        with pytest.raises(PrintPermissionError):
-            PrintService()._authorize_document("purchase_invoice", ids["purchase_beta"], user, "beta")
-
-
-def test_portal_supplier_can_authorize_its_own_company_invoice(portal_print_scenario):
-    """The supplier keeps printing the documents of its own company."""
-    app, ids = portal_print_scenario
-
-    with app.app_context():
-        user = database.session.get(User, ids["supplier_user"])
-        PrintService()._authorize_document("purchase_invoice", ids["purchase_alpha"], user, "alpha")
+    assert response.status_code == 200
+    assert ids["purchase_alpha_no"].encode() in response.data
 
 
 def test_portal_preview_rejects_the_foreign_company_without_leaking_data(portal_print_scenario):
