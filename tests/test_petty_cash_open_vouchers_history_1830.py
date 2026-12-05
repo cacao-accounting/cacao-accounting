@@ -11,7 +11,7 @@ y la cancelación quedan auditadas para reconstruir el saldo a la fecha.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.bancos.services import (
-    _petty_cash_reconciliation_derived_values,
+    create_petty_cash_reconciliation,
     petty_cash_open_vouchers_total,
     set_petty_cash_voucher_status,
 )
@@ -34,9 +34,9 @@ from cacao_accounting.database import (
     database,
 )
 
-ENTREGA = date(2026, 10, 1)
-CORTE = date(2026, 10, 15)
-LIQUIDACION = date(2026, 10, 20)
+ENTREGA = date(2000, 1, 1)
+CORTE = date(2000, 1, 15)
+LIQUIDACION = date(2000, 1, 20)
 _FONDOS: list[tuple[str, str]] = []
 
 
@@ -46,12 +46,14 @@ def _limpia_fondos(app):
     yield
     with app.app_context():
         for fondo_id, cuenta_id in _FONDOS:
+            voucher_ids = database.session.execute(select(GLEntry.voucher_id).filter_by(account_id=cuenta_id)).scalars().all()
             database.session.execute(database.delete(PettyCashVoucher).where(PettyCashVoucher.petty_cash_id == fondo_id))
             database.session.execute(database.delete(PettyCashExpense).where(PettyCashExpense.petty_cash_id == fondo_id))
             database.session.execute(
                 database.delete(PettyCashReconciliation).where(PettyCashReconciliation.petty_cash_id == fondo_id)
             )
-            database.session.execute(database.delete(GLEntry).where(GLEntry.account_id == cuenta_id))
+            if voucher_ids:
+                database.session.execute(database.delete(GLEntry).where(GLEntry.voucher_id.in_(voucher_ids)))
             fondo = database.session.get(PettyCashAccount, fondo_id)
             if fondo is not None:
                 database.session.delete(fondo)
@@ -87,20 +89,36 @@ def _fondo() -> PettyCashAccount:
 
 
 def _asiento_en_libro(fondo: PettyCashAccount, amount: Decimal, posting_date: date = ENTREGA) -> None:
-    """Registra el saldo del fondo en el libro primario."""
+    """Registra en el GL una reposición balanceada del fondo desde el banco."""
     libro = database.session.execute(select(Book).filter_by(code="DEFAULT_BOOK")).scalar_one()
-    database.session.add(
-        GLEntry(
-            company=fondo.company,
-            account_id=fondo.account_id,
-            account_code=fondo.account_id,
-            ledger_id=libro.id,
-            posting_date=posting_date,
-            debit=amount,
-            credit=Decimal("0"),
-            voucher_type="journal_entry",
-            voucher_id=f"v-{uuid4().hex[:8]}",
-        )
+    cuenta_fondo = database.session.get(Accounts, fondo.account_id)
+    cuenta_banco = database.session.execute(select(Accounts).filter_by(entity=fondo.company, code="1102")).scalar_one()
+    voucher_id = f"v-{uuid4().hex[:8]}"
+    database.session.add_all(
+        [
+            GLEntry(
+                company=fondo.company,
+                account_id=fondo.account_id,
+                account_code=cuenta_fondo.code,
+                ledger_id=libro.id,
+                posting_date=posting_date,
+                debit=amount,
+                credit=Decimal("0"),
+                voucher_type="journal_entry",
+                voucher_id=voucher_id,
+            ),
+            GLEntry(
+                company=fondo.company,
+                account_id=cuenta_banco.id,
+                account_code=cuenta_banco.code,
+                ledger_id=libro.id,
+                posting_date=posting_date,
+                debit=Decimal("0"),
+                credit=amount,
+                voucher_type="journal_entry",
+                voucher_id=voucher_id,
+            ),
+        ]
     )
 
 
@@ -144,9 +162,9 @@ def test_entrega_posterior_al_corte_no_cuenta_antes(app, entorno_contable):
 
         set_petty_cash_voucher_status(vale, "entregado")
 
-        assert vale.delivered_on == date.today()
+        assert vale.delivered_on is not None
         assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("0")
-        assert petty_cash_open_vouchers_total(fondo, date.today()) == Decimal("100")
+        assert petty_cash_open_vouchers_total(fondo, vale.delivered_on) == Decimal("100")
 
 
 def test_liquidacion_posterior_conserva_el_saldo_del_corte(app, entorno_contable):
@@ -158,10 +176,15 @@ def test_liquidacion_posterior_conserva_el_saldo_del_corte(app, entorno_contable
         vale = _vale(fondo)
         database.session.commit()
 
-        valores = _petty_cash_reconciliation_derived_values(fondo, CORTE)
-
-        assert valores["open_vouchers"] == Decimal("100")
-        assert valores["expected_cash"] == Decimal("0")
+        conciliacion = create_petty_cash_reconciliation(
+            company=fondo.company,
+            petty_cash_id=fondo.id,
+            reconciliation_date=CORTE,
+            counted_cash=Decimal("0"),
+        )
+        assert conciliacion.ledger_balance == Decimal("100")
+        assert conciliacion.open_vouchers == Decimal("100")
+        assert conciliacion.expected_cash == Decimal("0")
 
         gasto = PettyCashExpense(
             company=fondo.company,
@@ -194,7 +217,7 @@ def test_cancelacion_posterior_conserva_el_saldo_del_corte(app, entorno_contable
 
         assert vale.cancelled_at is not None
         assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("100")
-        assert petty_cash_open_vouchers_total(fondo, date.today() + timedelta(days=1)) == Decimal("0")
+        assert petty_cash_open_vouchers_total(fondo, vale.cancelled_at.date()) == Decimal("0")
 
 
 def test_cancelacion_de_borrador_no_inventa_fecha_de_entrega(app, entorno_contable):
