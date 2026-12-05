@@ -916,7 +916,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_o2c_invoice_notification_retry.py` | 5 | audited; KEEP 4, REMOVE 1 duplicada; REFACTOR sincronización y fallo de commit dirigido a estado `sent`; 5→4; baseline 5 passed, final 4 passed con xdist; linters OK; commit `dd471aae` |
 | `tests/test_o2c_line_relation_party_scope.py` | 3 | audited; KEEP 3; REFACTOR afirma IDs de líneas, UOM y valores persistidos; 3→3; baseline 3 passed y final 3 passed con xdist; mutación a la guarda detectada; checks OK; commit `3fa186d5` |
 | `tests/test_o2c_quotation_source_access.py` | 6 | audited; KEEP 6; refuerza metadata autorizada y ausencia de cliente/código ajenos; corrige key JWT de prueba; 6→6; baseline 6 passed (5 warnings), final 6 passed sin warnings; mutación de guard detectada; checks OK; commit `b8b5091d` |
-| `tests/test_ods_import_parsers.py` | 14 | pending |
+| `tests/test_ods_import_parsers.py` | 14 | audited; KEEP 14; usa `parse_file` público, elimina helper ODS duplicado y hace exacta la expansión de celdas; 14→14; baseline 14 passed, final 14 passed con xdist; mutación de valores tipados detectada; checks OK; commit `f9b642e9` |
 | `tests/test_ods_reader_covered_cells_1475.py` | 1 | pending |
 | `tests/test_ods_reader_repeated_rows_1396.py` | 1 | pending |
 | `tests/test_operational_report_headers_i18n.py` | 2 | pending |
@@ -6766,3 +6766,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: se omitió temporalmente la llamada de control de acceso para la solicitud fuente de cotización; la prueba observó HTTP 200 en vez de 403. Restauré la ruta y `git diff --exit-code -- cacao_accounting` pasó; ejecuté el archivo completo después de restaurar y pasó.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `b8b5091d` (`test: refuerza acceso a origen O2C`, Refs: #1971).
+
+
+### Revisión individual: `tests/test_ods_import_parsers.py`
+
+- Módulo: importación ODS de tasas de cambio y presupuestos (#1625, #1373, #2348).
+- Dependencias: documentos ODS ZIP/XML reales generados con odfpy; no hay base de datos, mock, fixture global ni efecto contable.
+- Línea base: 14 passed en 8.21 s con `pytest -n auto`. Final: 14 passed en 8.90 s con 4 workers.
+- KEEP 14 comportamientos: mapeo de filas a encabezados para tasas/presupuesto; expansión de celdas y filas repetidas; rechazo de expansiones excesivas para ambos parsers; lectura de celdas tipadas sin texto visible; preferencia por valores canónicos de fecha, tasa e importe; fallback a texto visible cuando `date-value` no es válido; límite de producto total de filas×columnas.
+- REFACTOR: todos los casos llaman `parse_file(..., "*.ods", ...)`, el contrato público de lectura, y no el método privado `_parse_ods`. Se retiró el constructor ODS tipado duplicado en favor de `_typed_cell`/`_ods_bytes_with`; la prueba de repetición de celda ahora afirma la fila de salida completa en lugar de solo dos campos. 14→14.
+- Cálculos y límites independientes: `1.500,00` visible con valor ODS `1500` debe entregar texto canónico `1500`; tasa visible `36,5` con atributo `36.5` y fecha `15/05/2026` con `2026-05-15` producen valores canónicos, sin reinterpretar separadores locales. `3,907 × 256 = 1,000,192` celdas de datos, más 256 de encabezado, superan `MAX_IMPORT_CELLS=1,000,000` mientras 3,908 filas y 256 columnas siguen bajo sus límites respectivos. Repeticiones de 100,001 exceden el límite de filas 100,000; repetición de 100,000 excede el máximo de 256 columnas. No se derivan tasas contables ni cifras financieras de estos datos.
+- Mutation check: `ods_cell_value` devolvió temporalmente siempre el texto visible; las dos pruebas de preferencia de valor tipado fallaron mostrando `15/05/2026`/`36,5` y `1.500,00`. Restauré el lector y `git diff --exit-code -- cacao_accounting` confirmó fuente productiva limpia; el archivo completo pasó después de restaurar.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: `f9b642e9` (`test: audita importación ODS contable`, Refs: #1625, #1373, #2348).
