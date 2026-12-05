@@ -954,7 +954,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_payment_advance_cloud_flow.py` | 2 | audited; test final 2 passed con xdist; cubre flag presente/ausente en rutas y saldo aplicado exacto; commit `9cfe0cb0`; Refs: #1704 |
 | `tests/test_payment_advance_flag.py` | 2 | audited; MERGE 1, REPLACE 1; eliminado: ambos casos sobre objeto transitorio privado quedan cubiertos por el flujo bancario persistido; ausencia de `advance_mode` se verifica en pago normal; baseline 2 passed; related 2 passed; commit `9cfe0cb0`; Refs: #1704 |
 | `tests/test_payment_cancellation_historical_cutoff.py` | 1 | audited; REFACTOR 1: reemplaza `_process_payment_entries` privado por `get_bank_movement_detail`; 100 NIO se incluye/salda en fecha 15 y se excluye en corte 20; baseline 1 passed, final 1 passed con xdist; checks completos OK; commit `ba31739b`; Refs: #1122 |
-| `tests/test_payment_draft_outstanding_1102.py` | 2 | pending |
+| `tests/test_payment_draft_outstanding_1102.py` | 2 | audited; REFACTOR 2; confirma la referencia de borrador persistida y su saldo proyectado sin reducir el saldo publicado; una tasa distinta de 1 en NIO→NIO se rechaza sin crear referencias ni modificar saldo; baseline/final 2 passed con xdist; Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle OK; commit `0c999b6d`; Refs: #1102 |
 | `tests/test_payment_exchange_rate_date_bind.py` | 4 | pending |
 | `tests/test_payment_gl_account_validation.py` | 5 | pending |
 | `tests/test_payment_list_amount_by_type.py` | 1 | pending |
@@ -7047,3 +7047,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada. Invertir el límite temporal hace fallar presencia/ausencia de la fila; alterar importe o saldo rompe las igualdades explícitas.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
 - Commit de pruebas: `ba31739b` (`test: audit historical bank cancellation cutoff`), Refs: #1122.
+
+### Revisión individual: `tests/test_payment_draft_outstanding_1102.py`
+
+- Módulo: CTM/AP, referencias de pago en borrador y tasa de conversión (#1102).
+- Dependencias: `entorno_contable`; `PaymentEntry`, `PaymentReference` y factura persistidos; servicio de referencias de pago invocado como unidad y saldo canónico de Document Flow para comprobar que el borrador no publica una aplicación.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_draft_outstanding_1102.py` — 2 passed. Resultado final: mismo comando — 2 passed en 9.77 s con 4 workers.
+- Clasificación: REFACTOR 2. Se verifican los efectos persistidos de la referencia y el estado sin efectos secundarios del rechazo por tasa inválida.
+- Contratos: una referencia de 40 NIO en un pago borrador queda guardada con importe y saldo proyectado; el saldo publicado de la factura permanece 100 NIO hasta contabilizar. En conversión NIO→NIO se requiere tasa 1; la tasa 2 se rechaza, no deja PaymentReference y conserva el saldo.
+- Cálculo independiente: saldo proyectado tras aplicación = 100 − 40 = 60 NIO. Como el pago es borrador, el saldo canónico continúa en 100 NIO. NIO→NIO es identidad, por lo que una tasa de 2 no es válida; el rechazo no debe aplicar importe alguno.
+- Aislamiento: datos provistos por fixture de entorno contable, las consultas se filtran por el ID del pago y la factura del caso. Revalidado mediante xdist con cuatro workers.
+- Mutación: no ejecutada. Las assertions detectan no persistir la referencia, publicar prematuramente el saldo de 60, aceptar la tasa inválida o dejar una aplicación parcial.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
+- Commit de pruebas: `0c999b6d` (`test: strengthen draft payment balance contracts`), Refs: #1102.
