@@ -1166,7 +1166,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_r2r17_ledger_balance_exact_647.py` | 3 | audited; REFACTOR 1: agrega copyright y docstrings, Pylint 10/10; KEEP 3 (proforma y GL rechazan 10.00 vs 9.99; 10.00 vs 10.00 se acepta); baseline/final 3 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #647 |
 | `tests/test_r2r_budget_import_owner_scope.py` | 3 | audited; KEEP 3: un lote validado de otro presupuesto/empresa se rechaza sin cambiar estado ni insertar líneas; el presupuesto dueño importa 1 línea y la ruta HTTP muestra el error de pertenencia; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.67 por W0621 preexistente); sin cambios; Refs: #1488 |
 | `tests/test_r2r_budget_line_integrity.py` | 3 | pending |
-| `tests/test_r2r_cash_flow_statement.py` | 2 | pending |
+| `tests/test_r2r_cash_flow_statement.py` | 2 | audited; KEEP 2: el flujo concilia utilidad 80, inversión -10, cambio 70, apertura 50 y cierre 120 con diferencia 0; una reversa interperíodo deja utilidad -20, cambio -30, apertura 150 y cierre 120; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.68 por W0621 preexistente); sin cambios; Refs: #647 |
 | `tests/test_r2r_cost_center_hierarchy.py` | 4 | pending |
 | `tests/test_r2r_exchange_revaluation.py` | 13 | pending |
 | `tests/test_r2r_hierarchy_company_scope.py` | 14 | pending |
@@ -8779,6 +8779,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la precisión la define la moneda del libro; la combinación de dimensiones es única; el lote no debe importar parcialmente ni degradar `imported`. Las pruebas comparan importes y estados persistidos.
 - Capacidad de detección: redondear siempre a 4 o permitir dos líneas concurrentes/import parcial haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en archivo o motor externo bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.56 pasan. Pylint conserva `W0621`/`W0212`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_r2r_cash_flow_statement.py`
+
+- Módulo: R2R / estado de flujo de efectivo, conciliación indirecta y reversas (#647).
+- Línea base y final: 2 passed en 8.45 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Con apertura 50, venta 100, gasto 20 y compra de activo 10, el reporte da utilidad 80, inversión -10, cambio 70, apertura 50, cierre 120 y diferencia 0. Una reversa interperíodo de la venta deja utilidad -20, cambio -30, apertura 150, cierre 120 y diferencia 0. La prueba usa GL y mapeos de flujo reales.
+- Recálculo/contrato: cambio de caja = 100 - 20 - 10 = 70; cierre = 50 + 70 = 120; la reversa agrega 100 a la apertura y revierte 100 de utilidad/caja. El reporte debe cuadrar con el GL.
+- Capacidad de detección: omitir la inversión o no incluir la reversa daría diferencias distintas de 0. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.68 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
