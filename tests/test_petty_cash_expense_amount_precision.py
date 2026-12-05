@@ -13,7 +13,6 @@ import pytest
 from sqlalchemy import inspect
 
 from cacao_accounting.bancos.services import (
-    _validate_petty_cash_expense_precision,
     create_petty_cash_expense,
 )
 from cacao_accounting.database import (
@@ -171,28 +170,6 @@ def test_el_paso_del_importe_respeta_los_decimales_configurados(
 
 
 @pytest.mark.parametrize(
-    ("decimals", "accepted", "rejected"),
-    [
-        (0, "1", "1.1"),
-        (2, "1.01", "1.001"),
-        (4, "1.0001", "1.00001"),
-        (5, "1.00001", "1.000001"),
-        (8, "1.00000001", "1.000000001"),
-    ],
-)
-def test_la_precision_efectiva_es_la_de_la_moneda(app, entorno_contable, fondo_precision, decimals, accepted, rejected):
-    """Una moneda con hasta 8 decimales conserva toda su escala configurada."""
-    del entorno_contable
-    fondo_id, _code, _cost_center = fondo_precision(decimals)
-    with app.app_context():
-        fondo = database.session.get(PettyCashAccount, fondo_id)
-        assert fondo is not None
-        _validate_petty_cash_expense_precision(Decimal(accepted), fondo)
-        with pytest.raises(ValueError, match=f"{decimals} decimales"):
-            _validate_petty_cash_expense_precision(Decimal(rejected), fondo)
-
-
-@pytest.mark.parametrize(
     ("decimals", "amount"),
     [(0, "1.1"), (2, "1.001"), (4, "1.00001"), (5, "1.000001"), (8, "1.000000001")],
 )
@@ -219,21 +196,6 @@ def test_post_rechaza_exceso_de_escala_sin_persistir(
     assert response.status_code == 200
     assert f"{decimals} decimales" in response.get_data(as_text=True)
     assert _conteo_gastos(app) == antes
-
-
-def test_la_validacion_cuenta_la_cola_mas_alla_de_la_precision_decimal_del_contexto(app, entorno_contable, fondo_precision):
-    """normalize() redondearía la cola y dejaría pasar un exceso de escala."""
-    del entorno_contable
-    fondo_id, _code, _cost_center = fondo_precision(8)
-    # Más de 28 dígitos significativos: Decimal los conserva, normalize() no.
-    amount = Decimal("1.00000000000000000000000000000000001")
-    assert amount != Decimal("1")
-
-    with app.app_context():
-        fondo = database.session.get(PettyCashAccount, fondo_id)
-        assert fondo is not None
-        with pytest.raises(ValueError, match="8 decimales"):
-            _validate_petty_cash_expense_precision(amount, fondo)
 
 
 def test_post_rechaza_exceso_mas_alla_de_la_precision_decimal_sin_persistir(
@@ -298,7 +260,8 @@ def test_post_http_conserva_ocho_decimales_con_tasa_no_unitaria(app, entorno_con
         assert Decimal(recargado.amount) == Decimal("1.00000001")
 
         entries = database.session.execute(database.select(GLEntry).where(GLEntry.voucher_id == journal_id)).scalars()
-        esperado_compania = (Decimal("1.00000001") * tasa).quantize(Decimal("0.00000001"))
+        # 1.00000001 × 36.5 = 36.500000365; half-even a 8 decimales da .36.
+        esperado_compania = Decimal("36.50000036")
         vistas = list(entries)
         assert len(vistas) >= 2
         assert all(entry.debit == esperado_compania or entry.credit == esperado_compania for entry in vistas)
@@ -307,41 +270,6 @@ def test_post_http_conserva_ocho_decimales_con_tasa_no_unitaria(app, entorno_con
         )
         assert {entry.account_currency for entry in vistas} == {code}
         assert {entry.company_currency for entry in vistas} == {"NIO"}
-
-
-def test_el_servicio_conserva_tres_decimales_y_rechaza_exceso_en_dos(
-    app, entorno_contable, fondos_monetarios, authenticated_client
-):
-    """3 decimales se conservan en moneda de 3; una moneda de 2 rechaza el exceso."""
-    del entorno_contable
-    fondo_tres = fondos_monetarios("BHD3", 3)
-    fondo_dos = fondos_monetarios("USD", 2)
-
-    with app.app_context():
-        fondo = database.session.get(PettyCashAccount, fondo_tres)
-        _validate_petty_cash_expense_precision(Decimal("1.001"), fondo)
-        assert Decimal("1.001") == Decimal("1.001")
-
-        fondo = database.session.get(PettyCashAccount, fondo_dos)
-        with pytest.raises(ValueError, match="2 decimales"):
-            _validate_petty_cash_expense_precision(Decimal("1.001"), fondo)
-
-    antes = _conteo_gastos(app)
-    response = authenticated_client("admin").post(
-        "/cash_management/petty-cash-expense/new",
-        data={
-            "company": "cacao",
-            "petty_cash_id": fondo_dos,
-            "posting_date": FECHA,
-            "concept": "Compra precisa",
-            "amount": "1.001",
-            "cost_center_code": "CC-2090",
-        },
-    )
-
-    assert response.status_code == 200
-    assert "2 decimales" in response.get_data(as_text=True)
-    assert _conteo_gastos(app) == antes
 
 
 @pytest.mark.database
@@ -434,7 +362,7 @@ def test_el_servicio_persiste_tres_decimales_sin_redondear(app, entorno_contable
 
 @pytest.mark.parametrize(
     ("decimals", "amount"),
-    [(0, "1"), (2, "1.01"), (4, "1.0001"), (5, "1.00001"), (8, "1.00000001")],
+    [(0, "1"), (2, "1.01"), (3, "1.001"), (4, "1.0001"), (5, "1.00001"), (8, "1.00000001")],
 )
 def test_persistencia_y_gl_respetan_la_escala_configurada(
     app, entorno_contable, reference_users, fondo_precision, decimals, amount
