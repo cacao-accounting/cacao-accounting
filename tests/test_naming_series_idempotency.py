@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-import pytest
-
 from cacao_accounting.database import NamingSeries, database
 from cacao_accounting.document_identifiers import (
     ensure_default_naming_series_for_company,
@@ -76,12 +74,36 @@ def test_serie_de_compania_no_default_se_marca_default(entorno_contable_aislado)
         assert rows[0].is_default is True
 
 
+def test_default_de_compania_se_crea_aunque_exista_serie_global(entorno_contable_aislado):
+    """Una serie global no reemplaza el default exclusivo de la compañía."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        suffix = uuid4().hex[:6]
+        entity_type = f"test_local_{suffix}"
+        code = entity_type[:3].upper()
+        global_series = _series(entity_type, code, None, is_default=True)
+        database.session.add(global_series)
+        database.session.commit()
+        global_id = global_series.id
+
+        ensure_default_naming_series_for_company("cacao", [entity_type])
+        ensure_default_naming_series_for_company("cacao", [entity_type])
+
+        rows = database.session.execute(database.select(NamingSeries).filter_by(entity_type=entity_type)).scalars().all()
+        company_series = [series for series in rows if series.company == "cacao"]
+        defaults = [series for series in rows if series.is_default]
+
+        assert len(rows) == 2
+        assert len(company_series) == 1
+        assert company_series[0].id != global_id
+        assert company_series[0].is_default is True
+        assert len(defaults) == 2
+
+
 def test_defaults_globales_duplicados_se_normalizan(entorno_contable_aislado):
     """Los duplicados heredados conservan el menor id y quedan idempotentes."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        if database.engine.dialect.name != "sqlite":
-            pytest.skip("La simulación de duplicados heredados requiere SQLite.")
         database.session.connection().exec_driver_sql("DROP INDEX IF EXISTS uq_naming_series_default_global")
         suffix = uuid4().hex[:6]
         entity_type = f"test_dup_{suffix}"
