@@ -970,7 +970,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_payment_reconciliation_http_replay_2365.py` | 2 | audited; REFACTOR 2; mantiene replay AR/AP con HTTP 409 y snapshot de evidencia sin efectos parciales; quita assertions sobre idempotency key/fingerprint internos; baseline 2 passed/13.37 s, final 2 passed/12.08 s con xdist; mutación de guarda detectada (2 failed con 302); seis checks OK; commit `95019d2f`; Refs: #2365 |
 | `tests/test_payment_reconciliation_import_accumulated.py` | 8 | audited; REFACTOR 8, MERGE 1 (9→8); todas las verificaciones ejercitan `/api/line-import/validate`; incluye límites de ajustes, saldos acumulados de pago/documento y no-consumo de filas rechazadas; baseline 9 passed/10.32 s, final 8 passed/11.45 s con xdist; mutaciones #1204 y #1205 detectadas; seis checks OK; commit `bdd979a9`; Refs: #1204 #1205 |
 | `tests/test_payment_reconciliation_import_party_scope.py` | 4 | audited; REFACTOR 3; reemplaza llamadas a helpers privados por API HTTP real; verifica filtro Bob contra pago/factura Alice, filtro Alice permitido, compatibilidad sin filtros y tipo inválido HTTP 400; baseline 3 passed/9.48 s, final 4 passed/12.39 s con xdist; mutación que omite contexto detectada; seis checks OK; commit `a6746430`; Refs: #1399 |
-| `tests/test_payment_reconciliation_import_rate.py` | 5 | pending |
+| `tests/test_payment_reconciliation_import_rate.py` | 4 | audited; REFACTOR 3, REMOVE 1; reemplaza helper privado por API HTTP, prueba fecha histórica real y elimina lectura de cadena del template; 5→4; baseline 5 passed/14.13 s, final 4 passed/10.52 s con xdist; mutaciones de tasa declarada y fecha detectadas; seis checks OK; commit `b9779046`; Refs: #1099 |
 | `tests/test_payment_reconciliation_negative_gain_loss_1403.py` | 3 | pending |
 | `tests/test_payment_reconciliation_non_finite_http_1469.py` | 4 | pending |
 | `tests/test_payment_reconciliation_rate_availability.py` | 6 | pending |
@@ -7177,3 +7177,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: devolver contexto vacío en vez del tercero seleccionado hizo que el test Bob aceptara la fila de Alice; falló la assertion `valid is False`. Fuente productiva restaurada y diff confirmado vacío; repetición final del archivo: 4 passed.
 - Linters: Black, Ruff, Flake8, mypy, Pylint (10/10), pydocstyle y `git diff --check` pasan.
 - Commit de pruebas: `a6746430` (`test: validate party in import API`), Refs: #1399.
+
+### Revisión individual: `tests/test_payment_reconciliation_import_rate.py`
+
+- Módulo: CTM/AP-AR, prevalidación multimoneda de importación (#1099; issue cerrado como `fixed`).
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_payment_reconciliation_import_rate.py -q` — 5 passed en 14.13 s. Resultado final luego de mutaciones/restauración y cambios: 4 passed en 10.52 s con xdist.
+- Clasificación: REFACTOR 3 pruebas para que la tasa, la fecha histórica y la fecha inválida se verifiquen por HTTP en `/api/line-import/validate`; REMOVE 1 test que solo buscaba una cadena en el código fuente del template. Casos 5→4.
+- Fixture/aislamiento: la app de test con snapshot por prueba; `_escenario` crea tercero, factura USD 100 y pago NIO con importes persistidos y siembra (si falta) tasa USD→NIO de 36.50 en `2026-05-01`. IDs de documentos/tercero son UUID; no depende de `entorno_contable_aislado` ni de datos sembrados por otros casos.
+- Contratos: tasa declarada no puede sustituir la tasa histórica: pago 3,600 NIO con declaración 35 no cubre el costo histórico; pago 3,700 NIO con declaración 40 sí cubre la conversión histórica. Fecha anterior a la primera tasa bloquea la validación aunque se declare una tasa positiva. Fecha de aplicación malformada devuelve HTTP 400 con campo `allocation_date`.
+- Cálculo independiente: 100 USD × 36.50 NIO/USD = 3,650 NIO. Con saldo disponible 3,600 NIO hay faltante 50 y se rechaza; con 3,700 NIO queda saldo 50 y se acepta. La operación del endpoint solo valida y no contabiliza. El 30 de abril no hay tasa registrada (la primera es del 1 de mayo), por lo que no se realiza la asignación.
+- Justificación de eliminación: la assertion `"allocation_date: this.filters.allocation_date" in template` comprobaba texto fuente y podía pasar sin verificar el comportamiento ejecutado; la API ahora prueba que la fecha recibida gobierna la resolución de tasa. Riesgo residual: no se ejecuta el JavaScript del formulario en navegador, así que el envío efectivo de la fecha por UI no está certificado por este archivo.
+- Mutation checks: devolver `declared_rate` en vez de `resolved_rate` causó fallos en ambos casos de tasa divergente; ignorar la fecha del request causó que la conversión del 30 de abril fuera aceptada. Ambas mutaciones se restauraron y `git diff --exit-code` confirmó fuentes productivas limpias; la repetición final pasó.
+- Linters: Black, Ruff, Flake8, mypy, Pylint (10/10), pydocstyle y `git diff --check` pasan.
+- Commit de pruebas: `b9779046` (`test: valida tasa histórica por API`), Refs: #1099.
