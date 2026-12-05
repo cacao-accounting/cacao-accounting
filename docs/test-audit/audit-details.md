@@ -1088,7 +1088,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_comparison_draft_place_orders.py` | 4 | audited; KEEP 4: comparativos draft, pending_authorization y used responden 302 sin órdenes ni cambio de estado; un reintento con órdenes existentes no duplica; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1605 |
 | `tests/test_purchase_comparison_error_vs_empty.py` | 5 | audited; REFACTOR 1: agrega docstrings a los casos HTTP; KEEP 5 (error de tasa vs solicitud vacía, guardado incompleto rechazado, finalización sin/con tasa); baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #2292 |
 | `tests/test_purchase_comparison_line_identity.py` | 3 | audited; KEEP 3: la identidad artículo/UOM/bodega/descripción empareja solicitud 5 con oferta 8; cambiar cualquiera no empareja; el flujo de recomendaciones acepta la oferta mayor; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2141 |
-| `tests/test_purchase_comparison_list_multiple.py` | 8 | pending |
+| `tests/test_purchase_comparison_list_multiple.py` | 8 | audited; KEEP 8: el listado muestra todas las comparativas, detalle y moneda; no ofrece filtro inoperante; un ValueError de creación no da 500; canceladas no son candidatas; tarifas/totales se etiquetan por moneda; baseline/final 8 passed con xdist; seis linters OK (Pylint 9.03 por R0914/W0613 preexistentes); sin cambios; Refs: #2141, #1942 |
 | `tests/test_purchase_comparison_order_lock.py` | 2 | pending |
 | `tests/test_purchase_comparison_posts_concurrency.py` | 1 | pending |
 | `tests/test_purchase_comparison_request_currency_1942.py` | 3 | pending |
@@ -7999,6 +7999,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la cantidad no forma parte de la identidad comercial; la cobertura se decide por los cuatro campos y la recomendación conserva la línea real de la oferta. Las pruebas cubren la función unitaria y el flujo persistido.
 - Capacidad de detección: incluir `qty` en la identidad haría que 5≠8 y fallaría el emparejamiento; omitir un campo aceptaría una oferta distinta. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app SQLite en memoria y entidades propias; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_comparison_list_multiple.py`
+
+- Módulo: S2P / comparativo, listado múltiple, moneda, errores controlados y filtros (#2141, #1942).
+- Línea base y final: 8 passed en 11.48 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 8. El listado incluye dos comparativas de la misma solicitud, el detalle renderiza la oferta, no aparece un filtro de estado inoperante, un `ValueError` de creación se muestra sin 500 ni fila, el total lleva moneda (`NIO 1,250.00`), una cotización cancelada no es candidata, y las ofertas NIO/USD muestran tarifa y total con su código.
+- Recálculo/contrato: la UI debe reflejar todas las comparativas, distinguir monedas y no ofrecer estados cancelados. Las pruebas cubren listado, detalle y creación manipulada.
+- Capacidad de detección: ocultar una comparativa, omitir la moneda o incluir una cotización cancelada haría fallar las aserciones de HTML; un error no controlado devolvería 500. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.03 pasan. Pylint conserva `R0914`/`W0613`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
