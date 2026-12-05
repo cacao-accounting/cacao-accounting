@@ -7009,3 +7009,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada. El conteo de tokens activos y validables falla si ambos quedan vigentes o ninguno sirve; el caso PostgreSQL falla si el segundo adquiere antes de liberar el primer lock.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
 - Commit de pruebas: `2f8f47e7` (`test: harden concurrent recovery token checks`), Refs: #2187.
+
+### Revisión individual: `tests/test_payment_advance_cloud_flow.py`
+
+- Módulo: CTM/AP, creación bancaria y aplicación de anticipos de proveedor (#1704).
+- Dependencias: `app`, `entorno_contable`, cliente autenticado; persistencia SQLite del worker; aprobación real del pago bajo `approved_execution` y `submit_document`; cache account setup restaurado en `finally`.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_advance_cloud_flow.py` — 2 passed en 12.25 s. Resultado final: mismo comando — 2 passed en 15.17 s con 4 workers.
+- Clasificación: REFACTOR 2. Se eliminaron la orden de compra creada y no utilizada, el parámetro de líneas que siempre estaba vacío y la anotación errónea de retorno `None`. Se fortaleció el error negativo a la excepción de dominio exacta y se comprueba que no queden referencias ni cambie la factura.
+- Contratos: el borrador de pago creado por la ruta bancaria conserva `is_advance` tras recarga y contabilización, y luego permite una aplicación persistida; el pago normal no puede aplicarse como anticipo. En éxito se comprueban PaymentReference, tipo/destino, principal y moneda; factura de 25 NIO − aplicación de 25 NIO = saldo posterior 0, tanto en la referencia como en la factura persistida. Rechazo mantiene factura en 25 NIO y cero referencias.
+- Cálculo independiente: ambas cantidades están en NIO y no requieren conversión; 25.00 − 25.00 = 0.00. El flujo usa `payment_exchange_rate=1` y `payment_amount=25.00`; no se usa resultado del sistema para formar la expectativa.
+- Aislamiento: el fixture `entorno_contable` prepara la DB y el fixture autouse restaura su snapshot después de cada prueba; cambios a `app.config` y cuenta por defecto se restauran en `finally`. xdist pasó con cuatro workers.
+- Mutación: no ejecutada. La aserción del saldo posterior detecta no aplicar la referencia; el error exacto y la ausencia de referencias detectan si el pago normal se acepta o deja efectos parciales.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
+- Commit de pruebas: `afe395f7` (`test: valida aplicación de anticipos por banca`), Refs: #1704.
