@@ -1068,7 +1068,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_purchase_sample_context_1844.py` | 9 | audited; KEEP 9: los samples de compras usan proveedor y prefijo propios en facturas, notas y documentos de compra; el sample de venta conserva cliente y FAC; baseline/final 9 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1844 |
 | `tests/test_print_return_url.py` | 9 | audited; REFACTOR 1: ordena imports para eliminar C0411/C0412; KEEP 9 (URLs externas, esquemas, barra invertida, control, vacío y ruta interna); baseline/final 9 passed con xdist; seis linters OK (Pylint 8.42 por W0621 preexistente); commit pendiente de push; Refs: #1923 |
 | `tests/test_print_template_css_security.py` | 15 | audited; REFACTOR 1: ordena imports para eliminar C0411; KEEP 15 (cierre de style, HTML activo, CDATA, revalidación de CSS persistido y contenido pasivo); baseline/final 15 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente de push; Refs: #1930 |
-| `tests/test_print_template_duplication.py` | 2 | pending |
+| `tests/test_print_template_duplication.py` | 2 | audited; KEEP 2: duplicar dos veces genera `_copy` y `_copy_2` en borrador sin colisión, y crear con código repetido devuelve error controlado sin duplicar; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.59 por W0621 preexistente); sin cambios; Refs: #1929 |
 | `tests/test_print_template_global_uniqueness.py` | 9 | pending |
 | `tests/test_print_template_security_probe.py` | 2 | pending |
 | `tests/test_print_template_versions_ui.py` | 3 | pending |
@@ -7800,6 +7800,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: permitir `</style>`, un `on*`, un esquema ejecutable o un tag construido por Jinja haría fallar los casos correspondientes. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: pruebas unitarias y mocks aislados; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push (ver bitácora), Refs: #1930.
+
+### Revisión individual: `tests/test_print_template_duplication.py`
+
+- Módulo: administración de impresión, duplicación y creación de plantillas sin colisión de código (#1929).
+- Línea base y final: 2 passed en 23.52 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Dos duplicaciones sucesivas producen `_copy` y `_copy_2`, ambas en borrador y no predeterminadas; crear con un código ya existente en la misma compañía y tipo responde 200 con el mensaje de duplicado y deja una sola fila.
+- Recálculo/contrato: el código duplicado no debe provocar 500 ni sobrescribir; la segunda copia debe buscar un sufijo libre. La prueba verifica el conjunto exacto de códigos y el conteo antes/después.
+- Capacidad de detección: reutilizar `_copy` haría fallar el conjunto o el conteo; permitir la creación repetida dejaría dos filas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` compartida y limpia plantillas, usuario y rol creado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.59 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
