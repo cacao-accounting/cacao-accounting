@@ -1053,7 +1053,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_price_list_lookup_contract.py` | 3 | audited; KEEP 3: solo la lista de venta activa y el precio vigente se resuelven; una lista inactiva configurada o predeterminada no se usa y sin predeterminada activa el resultado es None; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2009 |
 | `tests/test_price_list_reference_validation.py` | 3 | audited; KEEP 3: compañía o moneda inexistente se rechazan con alerta y sin persistir; referencias válidas crean la lista; el fixture restaura módulo y filas aunque falle; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #2010, #2301 |
 | `tests/test_price_list_revoked_role.py` | 7 | audited; REFACTOR 1: retira la prueba directa del predicado privado y conserva la matriz por rutas GET/POST; KEEP 7 (gerente activo, revocado, miembro sin rol, alta, compañía ajena/global y moneda inactiva); baseline 8 passed, final 7 passed con xdist; seis linters OK (Pylint 9.18 por W0621 preexistente); commit `d9edbbcc`; Refs: #2011 |
-| `tests/test_print_admin_fail_closed.py` | 5 | pending |
+| `tests/test_print_admin_fail_closed.py` | 5 | audited; KEEP 5: sin rol admin las 13 rutas de gestión de plantillas devuelven 403 y no crean filas; con admin activo la lista responde 200; un rol admin inactivo deniega lectura y mutaciones; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.44 por W0621 preexistente); sin cambios; fail-closed |
 | `tests/test_print_admin_views_render.py` | 3 | pending |
 | `tests/test_print_button_company_contract.py` | 1 | pending |
 | `tests/test_print_context_stable_order.py` | 4 | pending |
@@ -7660,6 +7660,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: existen dos guardas (editor de ventas y alcance por compañía); mutar solo una no cambia el resultado público porque la otra rechaza. No es un hueco funcional; las rutas detectan la pérdida de ambas o cualquier relajación observable.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con dos compañías y tres usuarios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.18 pasan. Pylint conserva `W0621`; se retiró el import de `login_user` al eliminar la prueba privada. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `d9edbbcc` (`test: cubre alcance de precios por rutas`), Refs: #2011.
+
+### Revisión individual: `tests/test_print_admin_fail_closed.py`
+
+- Módulo: impresión, fail-closed del administrador de plantillas cuando falta o está inactivo el rol admin.
+- Línea base y final: 5 passed en 12.62 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. Con un usuario autenticado y sin fila `admin`, las 13 rutas de listado, alta, ajustes, edición, duplicado, publicación, archivo, predeterminada, preview y versiones devuelven 403 y no se crea ninguna plantilla; al crear el rol admin activo la lista responde 200; con `RolesUser.active=False` se deniegan lectura, ajustes y publicación.
+- Recálculo/contrato: la ausencia de la referencia administrativa debe denegar, nunca conceder. La matriz de 13 rutas cubre lectura y mutaciones; el control positivo evita un fail-closed que bloquee al administrador real.
+- Capacidad de detección: un predicado que trate “rol no encontrado” como administrador haría fallar las 13 rutas; ignorar `RolesUser.active` haría fallar los tres casos de rol revocado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con usuario y contraseña reales; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.44 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
