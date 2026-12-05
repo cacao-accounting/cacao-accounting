@@ -12,8 +12,8 @@ import pytest
 from cacao_accounting.database import NamingSeries, database
 
 
-@pytest.fixture
-def serie_de_prueba(app):
+@pytest.fixture(name="serie_de_prueba")
+def _serie_de_prueba(app):
     """Crea una serie no predeterminada y la elimina al terminar."""
     suffix = uuid4().hex[:6].upper()
     with app.app_context():
@@ -36,7 +36,7 @@ def serie_de_prueba(app):
             database.session.commit()
 
 
-def test_editar_serie_muestra_rotulos_de_edicion(app, authenticated_client, serie_de_prueba):
+def test_editar_serie_muestra_rotulos_de_edicion(authenticated_client, serie_de_prueba):
     """El breadcrumb, encabezado y botón reflejan la edición."""
     response = authenticated_client().get(f"/accounting/naming-series/{serie_de_prueba}/edit")
 
