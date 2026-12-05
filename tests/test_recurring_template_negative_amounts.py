@@ -53,6 +53,7 @@ def _accounts() -> tuple[str, str, str]:
 )
 def test_negative_template_amounts_are_rejected(app, entorno_contable, debit, credit):
     """A balanced pair with a negative side is refused before persisting."""
+    del entorno_contable
     code = f"NG{uuid4().hex[:6].upper()}"
     with app.app_context():
         cargo, abono, admin = _accounts()
@@ -74,6 +75,7 @@ def test_negative_template_amounts_are_rejected(app, entorno_contable, debit, cr
 
 def test_positive_balanced_template_is_still_created(app, entorno_contable):
     """The guard does not change the valid two-line contract."""
+    del entorno_contable
     code = f"OK{uuid4().hex[:6].upper()}"
     with app.app_context():
         cargo, abono, admin = _accounts()
@@ -97,6 +99,7 @@ def test_positive_balanced_template_is_still_created(app, entorno_contable):
 @pytest.mark.parametrize("value", ["abc", "NaN", "Infinity"])
 def test_non_numeric_template_amounts_are_rejected(app, entorno_contable, value):
     """Un importe no numérico o no finito devuelve un error de negocio."""
+    del entorno_contable
     code = f"NV{uuid4().hex[:6].upper()}"
     with app.app_context():
         cargo, abono, admin = _accounts()
