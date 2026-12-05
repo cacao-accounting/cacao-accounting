@@ -918,7 +918,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_o2c_quotation_source_access.py` | 6 | audited; KEEP 6; refuerza metadata autorizada y ausencia de cliente/código ajenos; corrige key JWT de prueba; 6→6; baseline 6 passed (5 warnings), final 6 passed sin warnings; mutación de guard detectada; checks OK; commit `b8b5091d` |
 | `tests/test_ods_import_parsers.py` | 14 | audited; KEEP 14; usa `parse_file` público, elimina helper ODS duplicado y hace exacta la expansión de celdas; 14→14; baseline 14 passed, final 14 passed con xdist; mutación de valores tipados detectada; checks OK; commit `f9b642e9` |
 | `tests/test_ods_reader_covered_cells_1475.py` | 1 | audited; KEEP 1; corrige codificación UTF-8 del copyright; 1→1; baseline y final 1 passed con xdist; mutación de celda cubierta detectada; checks OK; commit `d25628cc` |
-| `tests/test_ods_reader_repeated_rows_1396.py` | 1 | pending |
+| `tests/test_ods_reader_repeated_rows_1396.py` | 1 | audited; KEEP 1 sin cambios; 1 passed antes y después con xdist; mutación de repetición detectada; checks OK; sin commit de prueba |
 | `tests/test_operational_report_headers_i18n.py` | 2 | pending |
 | `tests/test_operational_report_http_i18n.py` | 2 | pending |
 | `tests/test_operational_report_period_selector.py` | 5 | pending |
@@ -6791,3 +6791,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: omití temporalmente `covered-table-cell` del conjunto de celdas reconocido; la fila mutada quedó con dos valores y la assertion exigió tres posiciones. Restauré el lector y `git diff --exit-code -- cacao_accounting` confirmó que no hay cambio productivo; el archivo pasó tras restaurar.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Corregida únicamente la codificación UTF-8 del nombre en SPDX.
 - Commit de pruebas: `d25628cc` (`test: audita celdas cubiertas en ODS`, Refs: #1475).
+
+
+### Revisión individual: `tests/test_ods_reader_repeated_rows_1396.py`
+
+- Módulo: lector ODS streaming y expansión de filas de datos repetidas (#1396).
+- Dependencias: ODS válido escrito por odfpy en `tmp_path`, lectura por `ODSReader.read`, sin mocks, base de datos ni estado compartido.
+- Línea base: 1 passed en 7.58 s con `pytest -n auto`. Validación final después de restaurar mutación: 1 passed en 7.21 s con 4 workers.
+- KEEP 1 sin cambios: exige una fila de encabezado y tres repeticiones ODF de la fila `Ana`; compara las columnas y las tres filas resultantes exactamente. La prueba identifica directamente pérdida/duplicación de datos importados.
+- Cálculo independiente: una fila de datos con `number-rows-repeated=3` representa tres filas lógicas idénticas; no hay cantidades contables ni importes.
+- Mutation check: forcé temporalmente cada `row_repeat` a 1; la prueba falló al observar una sola fila en vez de tres. Restauré `ods_reader.py`, comprobé `git diff --exit-code -- cacao_accounting` y volví a ejecutar el archivo, que pasó.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. No hubo cambios en la prueba, por eso no se creó commit de código.
+- Commit de prueba: ninguno (no se requirieron modificaciones).

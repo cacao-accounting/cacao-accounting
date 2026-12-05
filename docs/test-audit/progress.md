@@ -1,12 +1,12 @@
 | Elemento | Estado |
 |---|---|
 | Archivos de prueba actuales | 947 (`tests/**/test_*.py`) |
-| Auditados con evidencia por archivo | 495 |
-| Pendientes | 452 |
+| Auditados con evidencia por archivo | 496 |
+| Pendientes | 451 |
 | Fixtures de soporte pendientes | `tests/conftest.py` |
 | Línea base | 962 archivos; 5.740 casos recogidos; 5.677 passed, 63 skipped; 20:35; 4 workers |
 | Última corrida local completa | 5.653 casos: 5.592 passed, 61 skipped, 207 warnings; 21:53; 4 workers; árbol con el fix #2532 ahora en `0af9c4d3` |
-| Último archivo auditado | `tests/test_ods_reader_covered_cells_1475.py`: 1 passed antes y después con xdist; posición cubierta protegida; mutación detectada; checks OK |
+| Último archivo auditado | `tests/test_ods_reader_repeated_rows_1396.py`: 1 passed antes y después con xdist; expansión de 3 filas protegida; mutación detectada; checks OK, sin cambios requeridos |
 | Cambios al código productivo | Fix #2532 en `0af9c4d3`; suite completa local pasó sobre esos contenidos |
 | Rama / último commit local de pruebas | `development` / `d25628cc` |
 | CI GitHub del fix #2532 | Verde en `0af9c4d3`: [run 47472358363](https://github.com/cacao-accounting/cacao-accounting/actions/runs/47472358363); auditoría local posterior aún sin publicar |
