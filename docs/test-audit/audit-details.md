@@ -911,7 +911,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_num2words_apocope.py` | 26 | audited; KEEP 26; REFACTOR 2 importes de float a Decimal; mutación detectó 8 regresiones |
 | `tests/test_numeric_configuration_boundaries.py` | 13 | audited; KEEP 13; REFACTOR 2 pruebas de aprobación hacia POST real y matching con modo explícito; mutación de tolerancia detectada; final 13 passed; checks OK; commit `7dd28a0d` |
 | `tests/test_o2c_credit_sale.py` | 3 | audited; KEEP 3; REFACTOR extracción de preparación/evidencia y cobertura de estado del reembolso; mutación de fecha detectada; final 3 passed; checks OK; commit `9a6078bf` |
-| `tests/test_o2c_edit_error_handling.py` | 9 | pending |
+| `tests/test_o2c_edit_error_handling.py` | 9 | audited; KEEP 9; REFACTOR asserts de cantidad/tarifa/importe tras error; final 9 passed; checks OK; commit `64a52e98` |
 | `tests/test_o2c_invoice_notification_delivery.py` | 2 | pending |
 | `tests/test_o2c_invoice_notification_retry.py` | 5 | pending |
 | `tests/test_o2c_line_relation_party_scope.py` | 3 | pending |
@@ -6696,3 +6696,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: se sustituyó temporalmente `dn.posting_date` por `invoice.posting_date` al cancelar la nota vinculada; el caso falló al recibir 2026-05-15 donde esperaba 2026-05-10. Se restauró `ventas/services.py` byte por byte y el diff productivo quedó vacío.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `9a6078bf` (`test: separa evidencia de venta a crédito`).
+
+
+### Revisión individual: `tests/test_o2c_edit_error_handling.py`
+
+- Módulo: edición de borradores O2C; issue #2126 cubre rechazo controlado de formularios sin líneas para pedido, orden, cotización y nota de entrega.
+- Dependencias: cuatro rutas HTTP reales contra SQLite aislado; el caso de error al calcular totales inyecta solo un fallo de dependencia para comprobar rollback después de reemplazar líneas. La prueba del índice omitido crea y consulta documentos reales.
+- Línea base: 9 passed en 11.92 s con `pytest -n auto`. Final: 9 passed en 15.27 s con `pytest -n auto`.
+- Clasificación: KEEP los 9 escenarios (4 endpoints sin líneas, 4 endpoints con error de totales y 1 edición de orden con un índice de línea omitido). REFACTOR assertions: tras fallo de totales exige que la línea conservada retenga cantidad 2, tarifa 10 e importe 20; tras el hueco verifica por artículo las líneas 2×10=20 y 3×5=15, no solo la suma agregada de cantidades.
+- Contratos comprobados: respuesta de redirección y mensaje de error controlado, rollback sin perder/alterar líneas existentes, y persistencia de una línea enviada con índice 2 aun cuando falta índice 1.
+- Recalculo independiente: línea inicial 2 unidades × 10 = 20; orden editada con líneas de 2×10=20 y 3×5=15 tiene cantidad total 5. Valores NIO introducidos por el formulario; no hay conversión, impuesto ni fórmula contable bajo prueba.
+- Mutation testing: no ejecutado en este archivo; las assertions finales son exactas y el alcance del issue tiene otros casos de rollback. Sin hallazgos de producto ni cambios al core.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers.
+- Commit de pruebas: `64a52e98` (`test: refuerza errores de edición O2C`, Refs: #2126).
