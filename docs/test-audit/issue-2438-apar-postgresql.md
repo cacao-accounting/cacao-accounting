@@ -63,3 +63,19 @@ el motor (**1 skipped**). Con PostgreSQL habilitado pasaron ambos fixtures
 servicio autorizado, no por ruta HTTP.
 
 Commit: `9e12ee18` (`test: verifica anulación O2C en PostgreSQL`).
+
+## Transferencia y conciliación CTM
+
+El nuevo `tests/test_ctm_transfer_reconciliation_2438.py` recorre creación,
+posting de una transferencia bancaria interna, conciliación HTTP de ambas
+piernas y cancelación. Conserva IDs GL originales, exige 8 filas tras la
+reversa y valida balance por libro; ambas partidas de conciliación quedan
+canceladas y los dos movimientos bancarios se liberan.
+
+La prueba pasó en **Desktop SQLite, Cloud SQLite diagnóstico y Cloud
+PostgreSQL** (2 pasadas en SQLite; 1 en PostgreSQL). El extractor sintético se
+prepara con `BankStatementAdapter.persist_document()` y la conciliación es por
+ruta HTTP. No representa una UI de importación en Desktop; ese modo no requiere
+importaciones masivas según la decisión registrada en `SESSIONS.md`.
+
+Commit: `c33712c6` (`test: recorre conciliación CTM en PostgreSQL`).
