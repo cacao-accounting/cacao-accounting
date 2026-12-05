@@ -3926,6 +3926,7 @@ def _payment_source_rows_from_request() -> list[dict[str, object]]:
 
 def _apply_payment_cancellation_hooks(payment: PaymentEntry) -> None:
     """Revert payment relations and bank reconciliation links atomically."""
+    _cancel_advance_settlement_journals(payment)
     payment.unallocated_amount = Decimal("0")
     revert_relations_for_target("payment_entry", payment.id, reason="payment_cancelled")
     # #1228: el pago puede participar en varias partidas del mismo movimiento;
@@ -3972,6 +3973,31 @@ def _apply_payment_cancellation_hooks(payment: PaymentEntry) -> None:
     }
     for reference_type, reference_id in affected_docs:
         _refresh_payment_reference_document(reference_type, reference_id)
+
+
+def _cancel_advance_settlement_journals(payment: PaymentEntry) -> None:
+    """Cancel automatic GL nettings that depend on the cancelled payment."""
+    from cacao_accounting.contabilidad.journal_service import cancel_submitted_journal
+
+    relations = database.session.scalars(
+        database.select(DocumentRelation).where(
+            DocumentRelation.source_type == "payment_entry",
+            DocumentRelation.source_id == str(payment.id),
+            DocumentRelation.target_type == "journal_entry",
+            DocumentRelation.relation_type == "advance_settlement",
+            DocumentRelation.status == "active",
+        )
+    ).all()
+    for relation in relations:
+        journal = database.session.get(ComprobanteContable, relation.target_id, with_for_update=True)
+        if journal is None or journal.status != "submitted":
+            continue
+        cancel_submitted_journal(
+            str(journal.id),
+            user_id=payment.cancelled_by,
+            reason=f"Cancelación del anticipo {payment.document_no or payment.id}",
+            commit=False,
+        )
 
 
 def _refresh_bank_transaction_reconciliation(transaction: BankTransaction) -> None:
