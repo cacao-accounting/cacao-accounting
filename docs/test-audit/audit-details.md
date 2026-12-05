@@ -1158,7 +1158,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_query_tools_audit_module.py` | 1 | audited; KEEP 1: el resumen de auditoría funciona con permiso `audit.reports.read` y un módulo estándar activo, sin exigir un módulo `audit` inexistente; devuelve lista vacía y total 0; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1581 |
 | `tests/test_query_tools_banking_purchase_scope.py` | 5 | audited; KEEP 5: banca solo ve pendientes de compras con `payables.reports.read` y módulo activo; el default del servicio es fail-closed y `include_purchase_pending=True` los incluye (75); baseline/final 5 passed con xdist; seis linters OK (Pylint 9.23 por W0621 preexistente); sin cambios; Refs: #1254 |
 | `tests/test_query_tools_company_enabled.py` | 4 | audited; KEEP 4: una compañía deshabilitada se rechaza aunque esté en la allowlist o sea service principal; el listado solo muestra habilitadas con allowlist y con contexto global; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.20 por W0621 preexistente); sin cambios; Refs: #1338 |
-| `tests/test_query_tools_document_acl.py` | 13 | pending |
+| `tests/test_query_tools_document_acl.py` | 13 | audited; REFACTOR 1: tres expectativas de importe pasan de cadena a Decimal (123.45, 50, 100, 0), eliminando el acoplamiento a 4/8 decimales; KEEP 13 contratos de ACL por módulo/compañía, flujo, líneas, estados y relaciones; baseline 3 failed/10 passed, final 13 passed con xdist; seis linters OK (Pylint 9.26 por W0621 preexistente); commit local pendiente de push; Refs: #2252, #2253 |
 | `tests/test_query_tools_documents_module.py` | 1 | pending |
 | `tests/test_query_tools_open_documents_balance.py` | 5 | pending |
 | `tests/test_query_tools_trial_balance_opening_1341.py` | 2 | pending |
@@ -8700,6 +8700,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: confiar solo en la allowlist listaría o autorizaría la compañía deshabilitada. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app SQLite aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.20 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_query_tools_document_acl.py`
+
+- Módulo: query tools / documentos, ACL por módulo y compañía, flujo y líneas (#2252, #2253).
+- Línea base: 10 passed, 3 failed en 12.78 s con xdist. Los fallos eran de escala: `"123.4500"` vs `"123.45000000"`, `"50.0000"/"100.0000"` vs escala actual y `"0.0000"` vs `"0E-8"`. Resultado final: 13 passed en 11.63 s con xdist.
+- Clasificación: REFACTOR 1. Se cambiaron las comparaciones de importe textuales por `Decimal(...) == Decimal(...)`, preservando el valor de negocio y eliminando el acoplamiento a la escala de serialización. KEEP 13: logística ve flujo sin importes y compras ve 123.45; el módulo dueño es obligatorio para detalles/líneas/estado; ventas no abre compras; el flujo oculta relaciones a módulos sin permiso y conserva `None` cuando falta importe; la búsqueda filtra por módulos legibles; compañía/módulo deshabilitado se rechazan; el vocabulario público y los módulos alternativos de recepción funcionan.
+- Recálculo/contrato: 123.45 se mantiene con otra escala; 2 × 50 = 100; una relación de pago con importe 0 se muestra como 0 y el `None` se conserva. El ACL no se altera.
+- Capacidad de detección: un importe real distinto (por ejemplo 123.46) seguiría fallando la comparación Decimal; omitir el ACL devolvería documentos no autorizados. No se ejecutó mutación nueva porque el cambio fue de escala.
+- Calidad/paralelismo: app SQLite aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.26 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2252.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
