@@ -52,6 +52,10 @@ Se ejecutó la devolución física y la nota física en Desktop y Cloud SQLite. 
 
 La regresión ahora persiste la relación igual que la ruta real y compara el flujo efectivo: factura origen con `ARAPLedgerEntry.document_balance()` NIO 100, nota con ledger directo −NIO 40, factura con saldo abierto NIO 60 y nota aplicada con saldo abierto cero. Aging muestra la factura con NIO 60; el subledger conserva además la fila de nota en cero y su total reconcilia con Aging. No se duplica GL para expresar la aplicación: la nota conserva sus asientos originales y la relación de AP junto con `PurchaseCreditNoteAllocation` aporta la aplicación documental y evidencia por línea. Una cancelación posterior de la nota sigue las contrapartidas existentes y libera la devolución.
 
+### O2C/I2F: devolución física de cliente y cancelación
+
+La ruta HTTP publicó una devolución de 2 unidades contra una entrega de 2: el stock regresó de 3/NIO30 a 5/NIO50, SLE registró +2/NIO20 y cada libro tuvo GL de débito a inventario y crédito a COGS por NIO20. La ruta HTTP de cancelación revirtió la devolución: stock volvió a 3/NIO30, las filas GL/Stock originales permanecieron y la relación con la entrega origen quedó revertida. Prueba: `test_delivery_note_return_source_1802.py::test_cancelar_http_devolucion_reversa_stock_y_gl_sin_borrar_evidencia`. El flujo de reembolso de una nota de crédito no aplicada mantiene cobertura de aplicación parcial/cancelación en `test_o2c_credit_sale.py`; la creación/contabilización de reembolso usa el servicio público `create_target_document` para aislar la referencia financiera.
+
 ### AR/AP: aplicación de notas de crédito y saldo abierto por documento
 
 Se comprobó la semántica de `ARAPLedgerEntry.document_balance()`: suma los movimientos `document_amount` registrados directamente contra el `document_type`/`document_id` al corte. No incorpora asignaciones documentales representadas solo por `DocumentRelation`; por tanto, no equivale por sí sola al saldo abierto efectivo cuando existe una aplicación que aún no tiene movimiento AR/AP propio. El saldo efectivo requiere combinar los movimientos directos con las aplicaciones documentales no representadas en el ledger, sin duplicarlas.
@@ -68,7 +72,7 @@ La cancelación de un anticipo aplicado reabría el saldo de la factura en AR/AP
 
 Se añadió una relación `payment_entry → journal_entry` de tipo `advance_settlement` para cada neteo automático. Al cancelar un pago, el flujo recupera los comprobantes relacionados y usa el servicio de anulación de comprobantes para conservar la evidencia original, añadir reversas GL y cancelar la relación. Cada neteo se anula en su fecha original; el pago conserva la fecha efectiva de su propia transición. No se duplica GL para la aplicación AP/AR.
 
-Las regresiones cubren anticipo de cliente parcial y total en libros múltiples, anticipo de proveedor parcial, saldo abierto y saldo cacheado después de la cancelación, reversión de la cuenta de anticipo, estado de la relación y permanencia de las filas GL originales. También se extendió la prueba que crea un anticipo de proveedor por ruta HTTP y luego cancela el pago mediante el servicio autorizado, verificando factura y ledger append-only. Verificación local: los cuatro módulos de pruebas de anticipos/asignación sumaron 27 pruebas pasadas; Black, Ruff, Flake8, mypy y complexipy pasaron en los archivos productivos editados. Se mantiene pendiente validar PostgreSQL Cloud.
+Las regresiones cubren anticipo de cliente parcial y total en libros múltiples, anticipo de proveedor parcial, saldo abierto y saldo cacheado después de la cancelación, reversión de la cuenta de anticipo, estado de la relación y permanencia de las filas GL originales. También se extendió la prueba que crea un anticipo de proveedor por ruta HTTP y luego cancela el pago mediante el servicio autorizado, verificando factura y ledger append-only. Verificación local: los cuatro módulos de pruebas de anticipos/asignación sumaron 27 pruebas pasadas; Black, Ruff, Flake8, mypy, pydocstyle y complexipy (máximo 20) pasaron en los archivos productivos editados. Pylint completo termina con avisos estructurales en módulos existentes y funciones de prueba extensas (código 28); `pylint --errors-only` no encuentra errores. El workflow de lint de CI no ejecuta Pylint. Se mantiene pendiente validar PostgreSQL Cloud.
 
 ## Correcciones locales relacionadas con #2438
 
@@ -77,7 +81,7 @@ El historial local contiene los fixes ya propuestos para las dos incompatibilida
 ## Pendiente de la auditoría
 
 - Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (anticipos y reversiones), incluidos cortes históricos y reversión en período distinto.
-- Recorrer devoluciones de cliente y reembolso, anticipo de proveedor y aplicación, compras de servicios sin stock, y movimientos de inventario/valoración no cubiertos por los recorridos ya ejecutados.
+- Recorrer compras de servicios sin stock y movimientos de inventario/valoración no cubiertos por los recorridos ya ejecutados; ampliar el reembolso O2C a ruta HTTP si el recorrido operativo descubre una incompatibilidad de composición.
 - Mantener la limitación de PostgreSQL Cloud como pendiente de entorno; los resultados Cloud SQLite son diagnósticos.
 - No modificar las etiquetas/estados de escenarios #2426 ni presentar estas pruebas como PASS de certificación.
 

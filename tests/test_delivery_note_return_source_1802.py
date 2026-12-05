@@ -342,6 +342,59 @@ def test_submit_http_devolucion_aprueba_y_contabiliza_stock_y_gl(entorno_contabl
         _assert_gl_posting(return_gl, debit_account=inventory_account_id, credit_account=cogs_account_id, amount=Decimal("20"))
 
 
+def test_cancelar_http_devolucion_reversa_stock_y_gl_sin_borrar_evidencia(entorno_contable_aislado):
+    """Cancelling a customer return restores the delivered stock append-only."""
+    app = entorno_contable_aislado.app
+    source_id, _source_item_id, return_id, _return_item_id = _post_source(entorno_contable_aislado)
+    client = _cliente(entorno_contable_aislado)
+    submitted = client.post(f"/sales/delivery-note/{return_id}/submit", follow_redirects=True)
+    assert submitted.status_code == 200
+
+    with app.app_context():
+        original_stock_ids = set(
+            database.session.scalars(
+                database.select(StockLedgerEntry.id).filter_by(voucher_type="delivery_note", voucher_id=return_id)
+            ).all()
+        )
+        original_gl_ids = set(database.session.scalars(database.select(GLEntry.id).filter_by(voucher_id=return_id)).all())
+        assert original_stock_ids
+        assert original_gl_ids
+
+    cancelled = client.post(
+        f"/sales/delivery-note/{return_id}/cancel",
+        data={"reason": "Devolución registrada por error", "cancellation_date": FECHA.isoformat()},
+        follow_redirects=True,
+    )
+    assert cancelled.status_code == 200
+
+    with app.app_context():
+        returned = database.session.get(DeliveryNote, return_id)
+        stock_bin = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
+        ).scalar_one()
+        stock_rows = database.session.scalars(
+            database.select(StockLedgerEntry).filter_by(voucher_type="delivery_note", voucher_id=return_id)
+        ).all()
+        gl_rows = database.session.scalars(database.select(GLEntry).filter_by(voucher_id=return_id)).all()
+        relation = database.session.execute(
+            database.select(DocumentRelation).filter_by(
+                source_type="delivery_note",
+                source_id=source_id,
+                target_type="delivery_note",
+                target_id=return_id,
+                relation_type="delivery_return",
+            )
+        ).scalar_one()
+        assert returned is not None and returned.docstatus == 2
+        assert Decimal(str(stock_bin.actual_qty)) == Decimal("3")
+        assert Decimal(str(stock_bin.stock_value)) == Decimal("30")
+        assert original_stock_ids <= {row.id for row in stock_rows}
+        assert original_gl_ids <= {row.id for row in gl_rows}
+        assert len(stock_rows) > len(original_stock_ids)
+        assert len(gl_rows) > len(original_gl_ids)
+        assert relation.status == "reverted"
+
+
 @pytest.mark.parametrize("fallo", ["relacion", "cantidad"])
 def test_submit_http_rechaza_devolucion_invalida_sin_evidencia(entorno_contable_aislado, fallo):
     """Un vínculo inválido o exceder lo entregado deja el borrador sin SLE/GL."""
