@@ -6983,3 +6983,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - La suite no reportó fallos. Al cierre se emitieron dos `PytestUnraisableExceptionWarning` durante callbacks de weak references de SQLAlchemy/Python con `KeyboardInterrupt`, aunque pytest terminó con código 0; coincide con una advertencia histórica registrada y queda como riesgo de entorno/runtime a observar.
 - Esta es la validación global exigida por el cambio productivo. Los archivos auditados sin cambios productivos continúan validándose individualmente; no se ejecutará la suite completa por cada archivo.
 - CI de GitHub para `025791e4`/`478e3066`: no verificado; no se ha hecho push.
+
+### Revisión individual: `tests/test_password_reset_revokes_sessions.py`
+
+- Módulo: autenticación, revocación de credenciales al recuperar contraseña (#1355, #1710).
+- Dependencias: app SQLite en memoria con `StaticPool`; usuario, cookie de sesión y JWT reales; Redis/cache simulado únicamente para provocar indisponibilidad externa.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_password_reset_revokes_sessions.py` — 1 passed en 11.87 s. Resultado final: mismo comando — 1 passed en 12.96 s con 4 workers.
+- Clasificación: REFACTOR 1. El caso único sigue validando el mismo ciclo transaccional, con helpers nombrados para login/token previo, reset, rechazo de credenciales viejas y login/token nuevo. No redujo assertions funcionales.
+- Contratos: el token y la sesión válidos antes del reset autorizan; luego del reset la sesión vieja redirige y el JWT viejo recibe 401; el login con la clave nueva crea sesión con versión vigente y JWT aceptado. La indisponibilidad de cache no evita revocación.
+- Cálculos: no aplica.
+- Aislamiento: instancia de app y SQLite por test; teardown remueve sesión y dispone el engine; monkeypatch local, compatible con xdist.
+- Mutación: no ejecutada. Omitir revocación provoca que sesión/JWT anterior siga autorizando; no incrementar la versión rompe la comprobación de la sesión nueva; impedir login nuevo falla la prueba.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
+- Commit de pruebas: `8f807fc0` (`test: refactor password reset revocation checks`), Refs: #1355 #1710.
