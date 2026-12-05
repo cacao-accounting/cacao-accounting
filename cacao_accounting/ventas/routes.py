@@ -2284,6 +2284,7 @@ def ventas_entrega_submit(note_id: str):
             return redirect(url_for(_ENDPOINT_ENTREGA, note_id=note_id))
 
         submit_document(registro)  # type: ignore[misc]
+        refresh_source_caches_for_target("delivery_note", registro.id)
         _release_reservation_for_delivery_note(registro)
         log_submit(registro)
         database.session.commit()
@@ -2754,6 +2755,7 @@ def ventas_factura_venta_submit(invoice_id: str):
 
         submit_document(registro)  # type: ignore[misc]
         _persist_sales_reversal_relation(registro)
+        refresh_source_caches_for_target(registro.document_type or "sales_invoice", registro.id)
         if (
             registro.update_inventory
             and registro.document_type != "sales_debit_note"
