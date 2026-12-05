@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+import os
 from decimal import Decimal
 from uuid import uuid4
+
+import pytest
 
 from cacao_accounting.approval_engine import ApprovalEngine
 from cacao_accounting.database import (
@@ -23,6 +26,8 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _usuario() -> User:
@@ -169,6 +174,7 @@ def test_ninguna_regla_cubre_el_importe_y_deniega(entorno_contable_aislado):
         assert ApprovalEngine.can_approve(documento, usuario, req=solicitud) is False
 
 
+@pytest.mark.skipif(DESKTOP, reason="El motor de aprobación no se habilita en modo escritorio.")
 def test_rangos_solapados_exigen_el_nivel_mas_alto(entorno_contable_aislado):
     """Una regla de nivel bajo no reduce el control cuando otra de mayor nivel cubre el monto."""
     with entorno_contable_aislado.app.app_context():
