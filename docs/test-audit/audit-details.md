@@ -969,7 +969,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_payment_reconciliation_candidates_scope.py` | 3 | audited; REFACTOR 3: reemplaza la respuesta vacía por candidato de pago/tercero con opening AR; respuesta autorizada compara todo el JSON e importe `987.6500`; usuario solo Sales recibe 403 sin datos de pago; compañía Beta ajena recibe 403 y no expone su candidato; baseline 3 passed/9.69 s, final 3 passed/15.97 s con xdist; seis checks OK; commit `7f7d1d73`; Refs: #1104 |
 | `tests/test_payment_reconciliation_http_replay_2365.py` | 2 | audited; REFACTOR 2; mantiene replay AR/AP con HTTP 409 y snapshot de evidencia sin efectos parciales; quita assertions sobre idempotency key/fingerprint internos; baseline 2 passed/13.37 s, final 2 passed/12.08 s con xdist; mutación de guarda detectada (2 failed con 302); seis checks OK; commit `95019d2f`; Refs: #2365 |
 | `tests/test_payment_reconciliation_import_accumulated.py` | 8 | audited; REFACTOR 8, MERGE 1 (9→8); todas las verificaciones ejercitan `/api/line-import/validate`; incluye límites de ajustes, saldos acumulados de pago/documento y no-consumo de filas rechazadas; baseline 9 passed/10.32 s, final 8 passed/11.45 s con xdist; mutaciones #1204 y #1205 detectadas; seis checks OK; commit `bdd979a9`; Refs: #1204 #1205 |
-| `tests/test_payment_reconciliation_import_party_scope.py` | 3 | pending |
+| `tests/test_payment_reconciliation_import_party_scope.py` | 4 | audited; REFACTOR 3; reemplaza llamadas a helpers privados por API HTTP real; verifica filtro Bob contra pago/factura Alice, filtro Alice permitido, compatibilidad sin filtros y tipo inválido HTTP 400; baseline 3 passed/9.48 s, final 4 passed/12.39 s con xdist; mutación que omite contexto detectada; seis checks OK; commit `a6746430`; Refs: #1399 |
 | `tests/test_payment_reconciliation_import_rate.py` | 5 | pending |
 | `tests/test_payment_reconciliation_negative_gain_loss_1403.py` | 3 | pending |
 | `tests/test_payment_reconciliation_non_finite_http_1469.py` | 4 | pending |
@@ -7165,3 +7165,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation checks: (1) desactivar el límite `discount + gain_loss >= allocated` produjo un fallo en el caso de ajustes iguales; (2) hacer que el acumulador ignore su caché produjo fallos en tres casos: exceso de pago entre documentos, exceso combinado en la misma pareja y exceso de saldo documental entre pagos. Restauré `line_import.py` tras cada mutación y confirmé que no queda diff productivo.
 - Linters: Black, Ruff, Flake8, mypy, Pylint (10/10), pydocstyle y `git diff --check` pasan.
 - Commit de pruebas: `bdd979a9` (`test: validate reconciliation import batches`), Refs: #1204 #1205.
+
+### Revisión individual: `tests/test_payment_reconciliation_import_party_scope.py`
+
+- Módulo: CTM/AP-AR, prevalidación de importación con filtro de tercero seleccionado (#1399).
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_payment_reconciliation_import_party_scope.py -q` — 3 passed en 9.48 s. Resultado final: 4 passed en 12.39 s con xdist.
+- Clasificación: REFACTOR 3 pruebas; el positivo antes agrupaba el filtro coincidente y el modo legado sin filtro en una sola ejecución. Ahora parametriza esos contratos por separado (tres funciones, cuatro casos finales). No se agregaron reglas de negocio.
+- Dependencias/aislamiento: fixture `app` del worker con snapshot restaurado por prueba; `Party`, `CompanyParty`, `SalesInvoice` y `PaymentEntry` UUID; endpoint autenticado real. Se eliminó la app SQLite ad hoc y la dependencia directa de `_payment_reconciliation_party_context`/`_validate_payment_reconciliation_row`.
+- Contratos/assertions: una fila internamente coherente entre factura y pago de Alice se rechaza si el contexto eligió a Bob, con error asociado a fila y payment_id; la misma fila se acepta con Alice seleccionado y cuando el contexto legado no trae filtros; tipo de tercero desconocido produce HTTP 400 y error de `party_type`.
+- Cálculo independiente: factura y pago son de 100 NIO; asignación de 10 NIO es positiva y menor que ambos saldos (10 ≤ 100). El rechazo Alice/Bob se debe a identidad del tercero, no a importe. El endpoint solo prevalida y no contabiliza ni persiste una asignación.
+- Mutation check: devolver contexto vacío en vez del tercero seleccionado hizo que el test Bob aceptara la fila de Alice; falló la assertion `valid is False`. Fuente productiva restaurada y diff confirmado vacío; repetición final del archivo: 4 passed.
+- Linters: Black, Ruff, Flake8, mypy, Pylint (10/10), pydocstyle y `git diff --check` pasan.
+- Commit de pruebas: `a6746430` (`test: validate party in import API`), Refs: #1399.
