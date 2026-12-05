@@ -6996,3 +6996,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada. Omitir revocación provoca que sesión/JWT anterior siga autorizando; no incrementar la versión rompe la comprobación de la sesión nueva; impedir login nuevo falla la prueba.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
 - Commit de pruebas: `8f807fc0` (`test: refactor password reset revocation checks`), Refs: #1355 #1710.
+
+### Revisión individual: `tests/test_password_reset_token_concurrency.py`
+
+- Módulo: autenticación y emisión concurrente de tokens de recuperación (#2187).
+- Dependencias: `tmp_path` con archivo SQLite y dos threads sincronizados; PostgreSQL Tier 1 usa un schema aleatorio aislado, dos conexiones y eventos explícitos; el wrapper de `_lock_secret_issuance` solo coordina la barrera y ejecuta el locking real.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_password_reset_token_concurrency.py` — 1 passed, 1 skipped en 10.06 s; `DATABASE_URL=postgresql+psycopg://cacao:cacao@localhost:35432/cacao CHECK_DATABASE=true .venv/bin/pytest -n auto tests/test_password_reset_token_concurrency.py` — 2 passed en 26.56 s. Final: mismo comando SQLite 1 passed, 1 skipped en 12.11 s; PostgreSQL real 2 passed en 26.50 s.
+- Clasificación: REFACTOR 2. Se eliminó la aserción de cantidad de invocaciones a un helper privado, se añadió que dos emisiones produzcan secretos distintos y se conserva la prueba del único token activo y validable. La coordinación de PostgreSQL se encapsuló y mantiene eventos para demostrar bloqueo hasta commit.
+- Contratos: dos emisiones concurrentes tienen resultados distintos; al confirmar ambas queda exactamente un token no consumido y exactamente uno de los enlaces emitidos valida. PostgreSQL bloquea el segundo emisor mientras la primera transacción mantiene el lock.
+- Cálculos: no aplica.
+- Aislamiento: SQLite usa archivo temporal y el caso PostgreSQL crea/elimina schema único; ambos workers tienen contextos de aplicación y sesiones propios. PostgreSQL se ejecutó en el contenedor local, sin depender de datos existentes en `public`.
+- Mutación: no ejecutada. El conteo de tokens activos y validables falla si ambos quedan vigentes o ninguno sirve; el caso PostgreSQL falla si el segundo adquiere antes de liberar el primer lock.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
+- Commit de pruebas: `2f8f47e7` (`test: harden concurrent recovery token checks`), Refs: #2187.
