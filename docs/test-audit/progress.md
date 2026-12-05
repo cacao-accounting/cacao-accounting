@@ -6,7 +6,7 @@
 | Fixtures de soporte pendientes | `tests/conftest.py` |
 | Línea base | 962 archivos; 5.740 casos recogidos; 5.677 passed, 63 skipped; 20:35; 4 workers |
 | Última corrida local completa | HEAD `f446bdf6`: 5.648 casos; 5.587 passed, 61 skipped, 201 warnings; 27:02; 4 workers; exit 0. Corresponde al archivo antes de agregar dos escenarios sin cambios productivos posteriores |
-| Último archivo auditado | `tests/test_petty_cash_open_vouchers_history_1830.py`: KEEP 4, REFACTOR 1; fechas históricas deterministas, reconciliación pública comprueba saldo GL 100 − vales abiertos 100 = efectivo esperado 0; asiento de fixture balanceado. Baseline 5 passed (11.48 s), final 5 passed (10.04 s) con xdist; seis linters OK; commit `1bd4cf5f`; Refs: #1830 |
+| Último archivo conciliado | `tests/test_password_reset_token_concurrency.py`: REFACTOR 2; SQLite actual 1 passed/1 skipped (9.52 s), PostgreSQL Tier 1 real 2 passed (25.04 s), xdist en ambas; detalle de auditoría y checks estáticos ya registrados; commit `2f8f47e7`; Refs: #2187 |
 | En progreso / decisión requerida | `tests/test_payment_target_allocation_contract.py`: baseline 3 passed; el caso de factura sin compañía contradice la expectativa de rechazo de fuentes sin compañía verificable en pruebas de alcance. Pendiente de resolver el contrato; no se modificó el archivo. |
 | Cambios al código productivo | #2532 en `0af9c4d3`; #2438 en `025791e4`, `1ddc35bf` y `f446bdf6`; suite completa pasó en `f446bdf6` |
 | Rama / último commit de auditoría | `development` / pendiente del commit de documentación |
