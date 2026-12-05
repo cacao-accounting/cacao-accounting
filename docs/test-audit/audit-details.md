@@ -1137,7 +1137,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_reconciliation_replay_1363.py` | 1 | audited; KEEP 1: el replay deriva reconciled/partial/disputed/cancelled desde eventos de texto MATCH_* y conserva el tipo en `events`; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1363 |
 | `tests/test_purchase_request_cancelled_offer_close_1423.py` | 2 | audited; REFACTOR 1: marca línea no usada; KEEP 2 (una oferta cancelada no cubre ni cierra la solicitud; una orden que cubre acredita el cierre como “Orden de Compra directa”, no comparativo); baseline/final 2 passed con xdist; seis linters OK (Pylint 9.41 por W0621 preexistente); commit pendiente; Refs: #1423 |
 | `tests/test_purchase_request_partial_order_close.py` | 23 | audited; REFACTOR 1: simplifica tres comparaciones de diccionario vacío; KEEP 23 (orden parcial/borrador no cierra, comparativo solo con orden completa, POST y locks, SC cerrada bloquea OC, cancelación reabre, dos SC y concurrencia); baseline/final 23 passed con xdist; seis linters OK (Pylint 9.31 por W0621/R0915 preexistentes); commit pendiente; Refs: #1606 |
-| `tests/test_purchase_return_cancelled_landed_cost_1727.py` | 2 | pending |
+| `tests/test_purchase_return_cancelled_landed_cost_1727.py` | 2 | audited; KEEP 2: un landed cost anulado no se carga en la devolución (2 unidades cuestan 20, no 22) y uno vigente mantiene el prorrateo (22); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1727 |
 | `tests/test_purchase_return_exhausted_layer_1133.py` | 2 | pending |
 | `tests/test_purchase_return_invoice_landed_cost_1216.py` | 2 | pending |
 | `tests/test_purchase_return_partial_landed_cost_1218.py` | 2 | pending |
@@ -8490,6 +8490,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: cerrar con 4/10, ignorar una segunda SC o no releer tras el lock permitiría estados inválidos. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: SQLite en memoria/archivo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.31 pasan. Pylint conserva `W0621`/`R0915`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #1606.
+
+### Revisión individual: `tests/test_purchase_return_cancelled_landed_cost_1727.py`
+
+- Módulo: S2P / devoluciones y landed cost, exclusión de costos anulados (#1727).
+- Línea base y final: 2 passed en 9.43 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Con `ImportLandedCost.docstatus=2`, el costo por unidad es 0 y devolver 2 unidades cuesta 20; con `docstatus=1`, el prorrateo es 1/unidad y 2 unidades cuestan 22. La prueba usa allocations, capa de valoración y funciones reales de devolución.
+- Recálculo/contrato: 10 de landed cost sobre 10 unidades = 1/unidad; solo debe aplicarse si el costo está vigente. La capa de 100 + 10 justifica 11/unidad y 22 por 2.
+- Capacidad de detección: sumar allocations anuladas daría 22 en el primer caso; excluir las vigentes daría 20 en el segundo. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
