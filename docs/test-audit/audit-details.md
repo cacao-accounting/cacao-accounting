@@ -955,7 +955,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_payment_advance_flag.py` | 2 | audited; MERGE 1, REPLACE 1; eliminado: ambos casos sobre objeto transitorio privado quedan cubiertos por el flujo bancario persistido; ausencia de `advance_mode` se verifica en pago normal; baseline 2 passed; related 2 passed; commit `9cfe0cb0`; Refs: #1704 |
 | `tests/test_payment_cancellation_historical_cutoff.py` | 1 | audited; REFACTOR 1: reemplaza `_process_payment_entries` privado por `get_bank_movement_detail`; 100 NIO se incluye/salda en fecha 15 y se excluye en corte 20; baseline 1 passed, final 1 passed con xdist; checks completos OK; commit `ba31739b`; Refs: #1122 |
 | `tests/test_payment_draft_outstanding_1102.py` | 2 | audited; REFACTOR 2; confirma la referencia de borrador persistida y su saldo proyectado sin reducir el saldo publicado; una tasa distinta de 1 en NIO→NIO se rechaza sin crear referencias ni modificar saldo; baseline/final 2 passed con xdist; Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle OK; commit `0c999b6d`; Refs: #1102 |
-| `tests/test_payment_exchange_rate_date_bind.py` | 4 | pending |
+| `tests/test_payment_exchange_rate_date_bind.py` | 4 | audited; KEEP 4; casos distintos para cadena ISO de formulario, objeto `date`, resolución desde payload y fecha inválida con `PostingError`; baseline/final 4 passed con xdist; comparación independiente contra fila fixture USD→NIO de 36.50; sin cambios de código ni commit de pruebas |
 | `tests/test_payment_gl_account_validation.py` | 5 | pending |
 | `tests/test_payment_list_amount_by_type.py` | 1 | pending |
 | `tests/test_payment_list_empty_state.py` | 1 | pending |
@@ -7060,3 +7060,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada. Las assertions detectan no persistir la referencia, publicar prematuramente el saldo de 60, aceptar la tasa inválida o dejar una aplicación parcial.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
 - Commit de pruebas: `0c999b6d` (`test: strengthen draft payment balance contracts`), Refs: #1102.
+
+### Revisión individual: `tests/test_payment_exchange_rate_date_bind.py`
+
+- Módulo: CTM/multimoneda, consulta de tipo de cambio histórico al crear pagos (#1323).
+- Dependencias: fixture `entorno_contable_aislado`, base de datos de prueba con tasa USD→NIO persistida y contexto Flask; cubre el punto de consulta contable y el consumidor de pago.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_exchange_rate_date_bind.py` — 4 passed en 10.12 s con 4 workers. No hubo modificaciones; la validación posterior es la misma ejecución.
+- Clasificación: KEEP 4. Las entradas `str` y `date` verifican compatibilidad de bind; la resolución desde payload ejercita el consumidor bancario; la fecha inválida exige error de dominio controlado, no error del driver.
+- Contratos: la fecha ISO enviada desde formulario se convierte antes de enlazar al query de tipo DATE; objetos `date` siguen siendo válidos; el pago usa su `posting_date`; una fecha inválida genera `PostingError` con mensaje localizado.
+- Cálculo independiente: la fixture persiste USD→NIO = 36.50 el 1 de mayo de 2026; consultar al 15 de mayo elige esa tasa disponible y el resultado esperado es 36.50, sin conversión adicional. La prueba de objeto `date` y la del payload deben resolver el mismo registro.
+- Hallazgos: sin fallas ni expectativas numéricas incorrectas. Los dos tests de entrada fecha/datetime no se consolidan con la ruta del consumidor, pues cubren bordes distintos del contrato.
+- Mutación: no ejecutada; la entrada `str` detectaría volver a enlazar texto crudo a DATE en SQLite, y el caso inválido detecta la pérdida de validación de dominio.
+- Linters: sin cambios al archivo; no se ejecutaron linters para esta revisión.
+- Commit de pruebas: no requerido; las cuatro pruebas existentes aportan contratos distintos y son suficientes.
