@@ -130,6 +130,7 @@ def test_no_cambia_cuenta_con_gasto_vale_o_reposicion(entorno_contable_aislado):
         ]
         for record in cases:
             fund = _fondo(first.id)
+            fund_id = fund.id
             record.petty_cash_id = fund.id
             database.session.add(record)
             database.session.commit()
@@ -138,6 +139,9 @@ def test_no_cambia_cuenta_con_gasto_vale_o_reposicion(entorno_contable_aislado):
                 update_petty_cash_account(fund, account_id=second.id)
 
             database.session.rollback()
+            persisted_fund = database.session.get(PettyCashAccount, fund_id)
+            assert persisted_fund is not None
+            assert persisted_fund.account_id == first.id
 
 
 def test_permite_cambiar_cuenta_sin_historial(entorno_contable_aislado):
