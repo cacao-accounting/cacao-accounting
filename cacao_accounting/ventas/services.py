@@ -1680,6 +1680,7 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote | 
 
     with approved_child_execution(invoice, dn, "delivery_note"):
         submit_document(dn)  # type: ignore[misc]
+    refresh_source_caches_for_target("delivery_note", dn.id)
     _link_delivery_note_to_invoice(invoice, dn, delivery_links)
     _release_reservation_for_delivery_note(dn)
     log_submit(dn)

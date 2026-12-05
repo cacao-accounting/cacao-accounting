@@ -215,17 +215,32 @@ def test_posteo_http_de_entrega_refresca_cantidad_entregada(entorno_contable_ais
         assert stock_entries[0].qty_change == Decimal("-1")
 
 
-@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud"])
-def test_posteo_http_de_factura_refresca_cantidad_facturada(entorno_contable_aislado, desktop_mode):
-    """El envío directo de factura actualiza el caché facturado de la orden."""
-    app = entorno_contable_aislado.app
-    app.config["MODO_ESCRITORIO"] = desktop_mode
-    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
-    suffix = uuid4().hex[:8].upper()
-
-    with app.app_context():
+def _preparar_factura_y_orden(entorno, suffix: str) -> tuple[str, str]:
+    """Prepare posted source evidence and a draft inventory invoice."""
+    with entorno.app.app_context():
         customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
         income = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="4101")).scalar_one()
+        cogs = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="5101")).scalar_one()
+        inventory = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1109")).scalar_one()
+        warehouse = database.session.execute(database.select(Warehouse).filter_by(code="BOD01")).scalar_one()
+        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        entity = database.session.execute(database.select(Entity).filter_by(code="cacao")).scalar_one()
+        entity.valuation_method = "fifo"
+        defaults.default_cogs = cogs.id
+        mapping = database.session.execute(
+            database.select(WarehouseCompanyAccount).filter_by(company="cacao", warehouse_code=warehouse.code)
+        ).scalar_one_or_none()
+        if mapping is None:
+            database.session.add(
+                WarehouseCompanyAccount(
+                    company="cacao",
+                    warehouse_code=warehouse.code,
+                    inventory_account_id=inventory.id,
+                )
+            )
+        else:
+            mapping.inventory_account_id = inventory.id
+
         order = SalesOrder(
             company="cacao",
             document_no=f"SO-BILL-CACHE-{suffix}",
@@ -250,6 +265,7 @@ def test_posteo_http_de_factura_refresca_cantidad_facturada(entorno_contable_ais
             uom="UND",
             rate=Decimal("10"),
             amount=Decimal("30"),
+            warehouse=warehouse.code,
         )
         invoice = SalesInvoice(
             company="cacao",
@@ -269,6 +285,7 @@ def test_posteo_http_de_factura_refresca_cantidad_facturada(entorno_contable_ais
             base_grand_total=Decimal("20"),
             outstanding_amount=Decimal("20"),
             base_outstanding_amount=Decimal("20"),
+            update_inventory=True,
         )
         database.session.add_all([order_line, invoice])
         database.session.flush()
@@ -283,6 +300,7 @@ def test_posteo_http_de_factura_refresca_cantidad_facturada(entorno_contable_ais
             amount=Decimal("20"),
             base_amount=Decimal("20"),
             income_account_id=income.id,
+            warehouse=warehouse.code,
         )
         database.session.add(invoice_line)
         database.session.flush()
@@ -298,9 +316,43 @@ def test_posteo_http_de_factura_refresca_cantidad_facturada(entorno_contable_ais
             rate=Decimal("10"),
             amount=Decimal("20"),
         )
+        database.session.add(
+            StockBin(
+                company="cacao",
+                item_code="ART01",
+                warehouse=warehouse.code,
+                actual_qty=Decimal("5"),
+                reserved_qty=Decimal("0"),
+                stock_value=Decimal("50"),
+                valuation_rate=Decimal("10"),
+            )
+        )
+        database.session.add(
+            StockValuationLayer(
+                company="cacao",
+                item_code="ART01",
+                warehouse=warehouse.code,
+                qty=Decimal("5"),
+                rate=Decimal("10"),
+                stock_value_difference=Decimal("50"),
+                remaining_qty=Decimal("5"),
+                remaining_stock_value=Decimal("50"),
+                posting_date=date(2026, 5, 1),
+                voucher_type="stock_entry",
+                voucher_id=f"SEED-BILL-CACHE-{suffix}",
+            )
+        )
         database.session.commit()
-        invoice_id = str(invoice.id)
-        order_line_id = str(order_line.id)
+        return str(invoice.id), str(order_line.id)
+
+
+@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud"])
+def test_posteo_http_de_factura_refresca_cantidad_facturada(entorno_contable_aislado, desktop_mode):
+    """El envío directo de factura actualiza el caché facturado de la orden."""
+    app = entorno_contable_aislado.app
+    app.config["MODO_ESCRITORIO"] = desktop_mode
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    invoice_id, order_line_id = _preparar_factura_y_orden(entorno_contable_aislado, uuid4().hex[:8].upper())
 
     response = _cliente(entorno_contable_aislado).post(f"/sales/sales-invoice/{invoice_id}/submit", follow_redirects=True)
 
@@ -309,5 +361,14 @@ def test_posteo_http_de_factura_refresca_cantidad_facturada(entorno_contable_ais
     with app.app_context():
         order_line = database.session.get(SalesOrderItem, order_line_id)
         invoice = database.session.get(SalesInvoice, invoice_id)
+        delivery = database.session.execute(
+            database.select(DeliveryNote).filter_by(sales_order_id=invoice.sales_order_id)
+        ).scalar_one()
+        stock = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code="ART01", warehouse="BOD01")
+        ).scalar_one()
         assert invoice is not None and invoice.docstatus == 1
-        assert order_line is not None and order_line.billed_qty == Decimal("2")
+        assert delivery.docstatus == 1
+        assert order_line is not None and order_line.delivered_qty == Decimal("2")
+        assert order_line.billed_qty == Decimal("2")
+        assert stock.actual_qty == Decimal("3")
