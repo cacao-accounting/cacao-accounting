@@ -928,7 +928,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_outstanding_historical_cutoff.py` | 2 | audited |
 | `tests/test_paginated_result_validation.py` | 13 | audited |
 | `tests/test_party_attachment_company_scope.py` | 9 | audited; refuerza la identidad admin y la ausencia de efectos del borrado denegado; mutación de tercero inactivo detectada; final 9 passed; checks OK; commit `0e33e489`; Refs: #1284 |
-| `tests/test_party_company_settings_dependent_filters.py` | 1 | pending |
+| `tests/test_party_company_settings_dependent_filters.py` | 1 | audited; REMOVE 1 inspección literal del template (1→0): solo buscaba fragmentos fuente y no ejecutaba la interacción; `npm test` del cambio de filtro y `test_party_company_settings_validation.py` pasan; el rechazo server-side protege contra persistir opciones extranjeras; test commit `617d57d2`; Refs: #1632 |
 | `tests/test_party_company_settings_validation.py` | 11 | pending |
 | `tests/test_party_contact_email_validation.py` | 5 | pending |
 | `tests/test_party_control_account_1300.py` | 29 | pending |
@@ -6913,3 +6913,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: desactivé temporalmente la denegación para Party inactivo. El caso del administrador auténtico devolvió 200 en vez de 403 y falló. Restauré `api/__init__.py`, confirmé `git diff --exit-code -- cacao_accounting` y repetí el archivo completo.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. `redefined-outer-name` queda deshabilitado para argumentos pytest que intencionalmente usan el nombre de fixture. Sin cambios productivos.
 - Commit: `0e33e489` (`test: refuerza alcance de adjuntos por compañía`, Refs: #1284).
+
+
+### Revisión individual: `tests/test_party_company_settings_dependent_filters.py`
+
+- Módulo: configuración por compañía de terceros y opciones dependientes (#1632).
+- Dependencias: solo leía el template `party_company_settings_form.html` como texto; no ejecutaba Jinja, Alpine ni interacción de navegador.
+- Línea base: 1 passed en 7.83 s con `pytest -n auto`.
+- REMOVE la única prueba: comprobaba que el archivo contiene un ID concreto, que el texto `filterSources` aparece exactamente cuatro veces y que hay asignaciones literales a campos del modelo. Esas assertions acoplaban el test a la estructura privada del template y podían fallar ante una refactorización equivalente sin demostrar que la interacción funcionara.
+- Cobertura relacionada conservada: `cacao_accounting/static/test/smart-select.test.js` ejecuta el componente con JSDOM y demuestra que cambiar el filtro de compañía borra selección, opciones y modelo copiado; `tests/test_party_company_settings_validation.py` pasó 11/11 y conserva la validación/persistencia server-side de los valores por compañía.
+- Riesgo residual: la asociación dinámica específica entre los cuatro selectores de este template y el componente genérico no se ejecuta en una prueba de navegador; el test eliminado tampoco ejercitaba esa interacción. Se conserva el contrato de seguridad en backend, mientras el test genérico cubre el comportamiento del selector.
+- Validación: la prueba relacionada JSDOM pasó 1/1; la prueba de validación de configuración por compañía pasó 11/11 con xdist. Sin cambios productivos.
+- Commit: `617d57d2` (`test: elimina inspección literal del template`, Refs: #1632).
