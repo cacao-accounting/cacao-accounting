@@ -19,6 +19,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.form_lines import form_line_items
 
@@ -790,6 +791,8 @@ def _add_award_order_lines(order: PurchaseOrder, lines: list[PurchaseQuotationAw
             or not source.uom
         ):
             raise PurchaseSourcingError(_("La línea de oferta adjudicada ya no está disponible."))
+        amount = quantize_currency_amount(award_line.amount, order.transaction_currency)
+        exchange_rate = Decimal(str(order.exchange_rate or "1"))
         line = PurchaseOrderItem(
             purchase_order_id=order.id,
             item_code=award_line.item_code,
@@ -797,7 +800,9 @@ def _add_award_order_lines(order: PurchaseOrder, lines: list[PurchaseQuotationAw
             qty=award_line.qty,
             uom=source.uom if source else None,
             rate=award_line.rate,
-            amount=award_line.amount,
+            amount=amount,
+            base_rate=Decimal(str(award_line.rate or 0)) * exchange_rate,
+            base_amount=quantize_currency_amount(amount * exchange_rate, order.base_currency),
         )
         line.qty_in_base_uom = _award_line_base_quantity(award_line, source, _award_decimal(award_line.qty))
         database.session.add(line)
@@ -813,10 +818,10 @@ def _add_award_order_lines(order: PurchaseOrder, lines: list[PurchaseQuotationAw
             uom=line.uom,
             qty_in_base_uom=line.qty_in_base_uom,
             rate=award_line.rate,
-            amount=award_line.amount,
+            amount=amount,
         )
         total_qty += award_line.qty
-        total += award_line.amount
+        total += amount
     return total_qty, total
 
 
@@ -852,6 +857,7 @@ def _create_purchase_orders_from_award(award: PurchaseQuotationAward) -> list[Pu
         )
         _copy_logistics(order, quotation or rfq)
         order.landed_cost_estimates_json = _landed_cost_snapshot(source=quotation or rfq)
+        order.exchange_rate = _purchase_exchange_rate(order.company, order.posting_date, order.transaction_currency)
         database.session.add(order)
         database.session.flush()
         assign_document_identifier(
@@ -865,8 +871,7 @@ def _create_purchase_orders_from_award(award: PurchaseQuotationAward) -> list[Pu
         order.total = total
         order.net_total = total
         order.grand_total = total
-        order.exchange_rate = _purchase_exchange_rate(order.company, order.posting_date, order.transaction_currency)
-        order.base_total = (total * order.exchange_rate).quantize(Decimal("0.0001"))
+        order.base_total = quantize_currency_amount(total * order.exchange_rate, order.base_currency)
         log_create(order)
         orders.append(order)
     return orders
@@ -1058,7 +1063,8 @@ def _save_purchase_order_items(order_id: str, award_source: Any = None) -> tuple
                 uom = quotation_line.uom
             else:
                 qty_in_base_uom = _relation_qty_in_base_uom(item_obj, qty, uom)
-            amount = (qty * rate).quantize(Decimal("0.0001")) if award_items else _line_amount(i)
+            raw_amount = (qty * rate) if award_items else _line_amount(i)
+            amount = quantize_currency_amount(raw_amount, order.transaction_currency)
             linea = PurchaseOrderItem(
                 purchase_order_id=order_id,
                 item_code=item_code,
@@ -1070,7 +1076,7 @@ def _save_purchase_order_items(order_id: str, award_source: Any = None) -> tuple
                 amount=amount,
             )
             linea.qty_in_base_uom = qty_in_base_uom
-            linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate)
+            linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, order.base_currency)
             database.session.add(linea)
             database.session.flush()
             _create_line_relation(
@@ -1322,7 +1328,9 @@ def _save_purchase_receipt_items(receipt_id: str) -> tuple[Decimal, Decimal]:
             amount = qty * rate
             linea.rate = rate
             linea.amount = amount
-            linea.base_amount, _base_rate = _compute_base_amounts(amount, exchange_rate)
+            amount = quantize_currency_amount(amount, receipt.transaction_currency)
+            linea.amount = amount
+            linea.base_amount, _base_rate = _compute_base_amounts(linea.amount, exchange_rate, receipt.base_currency)
             database.session.add(linea)
             database.session.flush()
             _create_line_relation(i, "purchase_receipt", receipt_id, linea.id, qty, uom, rate, amount)
@@ -1397,7 +1405,9 @@ def _save_purchase_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
                 serial_no=request.form.get(f"serial_no_{i}") or None,
             )
             linea.qty_in_base_uom = _relation_qty_in_base_uom(linea, qty, uom)
-            linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate)
+            amount = quantize_currency_amount(amount, invoice.transaction_currency)
+            linea.amount = amount
+            linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, invoice.base_currency)
             database.session.add(linea)
             database.session.flush()
             _create_line_relation(i, target_type, invoice_id, linea.id, qty, uom, rate, amount)
@@ -2027,7 +2037,7 @@ def _create_purchase_order_from_request(form: dict):
         orden.net_total = total
         orden.grand_total = total
         orden.exchange_rate = _purchase_exchange_rate(company, posting_date, transaction_currency)
-        orden.base_total = (total * orden.exchange_rate).quantize(Decimal("0.0001"))
+        orden.base_total = quantize_currency_amount(total * orden.exchange_rate, orden.base_currency)
         log_create(orden)
         database.session.commit()
         flash(_("Orden de compra creada correctamente."), "success")
@@ -2144,7 +2154,7 @@ def _update_purchase_order_from_request(registro: PurchaseOrder):
     registro.net_total = total
     registro.grand_total = total
     registro.exchange_rate = _purchase_exchange_rate(registro.company, registro.posting_date, registro.transaction_currency)
-    registro.base_total = (total * registro.exchange_rate).quantize(Decimal("0.0001"))
+    registro.base_total = quantize_currency_amount(total * registro.exchange_rate, registro.base_currency)
     after_state = _capture_purchase_state(registro)
     log_update(registro, before=before_state, after=after_state)
     try:
@@ -2445,8 +2455,8 @@ def _apply_purchase_receipt_edit(registro):
 def _set_purchase_receipt_totals(receipt: PurchaseReceipt, total: Decimal) -> None:
     """Recalcula importes transaccionales y funcionales de una recepción."""
     from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+    from cacao_accounting.currency_precision import quantize_currency_amount
 
-    receipt.total = receipt.grand_total = total
     if not receipt.transaction_currency:
         raise ValueError(_("La recepción requiere una moneda transaccional explicita antes de recalcular totales."))
     base_currency_value = company_functional_currency(receipt.company)
@@ -2454,13 +2464,15 @@ def _set_purchase_receipt_totals(receipt: PurchaseReceipt, total: Decimal) -> No
         raise ValueError(_("La compañía requiere una moneda funcional configurada."))
     receipt.base_currency = base_currency_value
     receipt.exchange_rate = _purchase_exchange_rate(receipt.company, receipt.posting_date, receipt.transaction_currency)
-    receipt.base_total = (total * receipt.exchange_rate).quantize(Decimal("0.0001"))
+    receipt.total = receipt.grand_total = quantize_currency_amount(total, receipt.transaction_currency)
+    receipt.base_total = quantize_currency_amount(receipt.total * receipt.exchange_rate, base_currency_value)
 
 
 def _set_purchase_document_totals(document: Any, total: Decimal) -> None:
     """Recalcula totales transaccionales y funcionales de documentos de compras."""
     from cacao_accounting.document_flow.currency_resolver import company_functional_currency
     from cacao_accounting.numbers import coerce_decimal
+    from cacao_accounting.currency_precision import quantize_currency_amount
 
     total = coerce_decimal(total, "total")
     document.total = total
@@ -2474,7 +2486,11 @@ def _set_purchase_document_totals(document: Any, total: Decimal) -> None:
     document.base_currency = base_currency_value
     document.exchange_rate = _purchase_exchange_rate(document.company, document.posting_date, document.transaction_currency)
     exchange_rate = coerce_decimal(document.exchange_rate, "tipo_cambio")
-    document.base_total = (total * exchange_rate).quantize(Decimal("0.0001"))
+    total = quantize_currency_amount(total, document.transaction_currency)
+    document.total = total
+    if hasattr(document, "grand_total"):
+        document.grand_total = total
+    document.base_total = quantize_currency_amount(total * exchange_rate, base_currency_value)
 
 
 def _validate_purchase_source_link(document: Any, source_type: str, source_id: str, items: Sequence[Any] | None = None) -> Any:
@@ -2878,10 +2894,10 @@ def _purchase_invoice_transaction_config(
     }
 
 
-def _compute_base_amounts(amount: Decimal, exchange_rate: Decimal | None = None) -> tuple[Decimal, Decimal]:
+def _compute_base_amounts(amount: Decimal, exchange_rate: Decimal | None, base_currency: str) -> tuple[Decimal, Decimal]:
     """S2P-09: Calcula monto base aplicando tipo de cambio. Retorna (base_amount, effective_rate)."""
     rate = exchange_rate if exchange_rate and exchange_rate > 0 else Decimal("1")
-    return (amount * rate).quantize(Decimal("0.0001")), rate
+    return quantize_currency_amount(amount * rate, base_currency), rate
 
 
 def _purchase_exchange_rate(company: str | None, posting_date: Any, transaction_currency: str | None) -> Decimal:
@@ -3774,11 +3790,14 @@ def _validate_purchase_invoice_source(factura: PurchaseInvoice, items: Sequence[
 
 def _finalize_purchase_invoice(factura: PurchaseInvoice, total: Decimal, context: dict[str, Any]) -> None:
     """Calculate totals, validate reversal limits and persist invoice evidence."""
-    factura.total = total
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     # S2P-09: Aplicar tipo de cambio si transaction_currency está definida
     fx_rate = _purchase_exchange_rate(factura.company, factura.posting_date, factura.transaction_currency)
     factura.exchange_rate = fx_rate
-    base_total, _base = _compute_base_amounts(total, fx_rate)
+    total = quantize_currency_amount(total, factura.transaction_currency)
+    base_total, _base = _compute_base_amounts(total, fx_rate, factura.base_currency)
+    base_total = quantize_currency_amount(base_total, factura.base_currency)
     items = _active_invoice_items(factura.id)
     grand_total = calculate_document_total_with_taxes(
         factura,
@@ -3787,7 +3806,10 @@ def _finalize_purchase_invoice(factura: PurchaseInvoice, total: Decimal, context
         request.form.get("tax_summary_payload"),
         request.form.get("tax_lines_payload"),
     )
-    base_grand_total, _base2 = _compute_base_amounts(grand_total, fx_rate)
+    grand_total = quantize_currency_amount(grand_total, factura.transaction_currency)
+    base_grand_total, _base2 = _compute_base_amounts(grand_total, fx_rate, factura.base_currency)
+    base_grand_total = quantize_currency_amount(base_grand_total, factura.base_currency)
+    factura.total = total
     factura.base_total = base_total
     factura.grand_total = grand_total
     factura.base_grand_total = base_grand_total
@@ -3918,7 +3940,11 @@ def _handle_purchase_invoice_edit_post(registro):
         _validate_purchase_invoice_source(registro, items)
         fx_rate = _purchase_exchange_rate(registro.company, registro.posting_date, registro.transaction_currency)
         registro.exchange_rate = fx_rate
-        base_total, _base = _compute_base_amounts(total, fx_rate)
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
+        total = quantize_currency_amount(total, registro.transaction_currency)
+        base_total, _base = _compute_base_amounts(total, fx_rate, registro.base_currency)
+        base_total = quantize_currency_amount(base_total, registro.base_currency)
         grand_total = calculate_document_total_with_taxes(
             registro,
             total,
@@ -3926,7 +3952,9 @@ def _handle_purchase_invoice_edit_post(registro):
             request.form.get("tax_summary_payload"),
             request.form.get("tax_lines_payload"),
         )
-        base_grand_total, _base2 = _compute_base_amounts(grand_total, fx_rate)
+        grand_total = quantize_currency_amount(grand_total, registro.transaction_currency)
+        base_grand_total, _base2 = _compute_base_amounts(grand_total, fx_rate, registro.base_currency)
+        base_grand_total = quantize_currency_amount(base_grand_total, registro.base_currency)
         registro.total = total
         registro.base_total = base_total
         registro.grand_total = grand_total
@@ -4043,10 +4071,10 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
             weight_uoms.add(weight_uom)
         if volume > 0:
             volume_uoms.add(volume_uom)
-        amount = qty * rate
+        amount = quantize_currency_amount(qty * rate, registro.transaction_currency)
         exchange_rate = Decimal(str(registro.exchange_rate or "1"))
-        base_rate = (rate * exchange_rate).quantize(Decimal("0.0001"))
-        base_amount = (amount * exchange_rate).quantize(Decimal("0.0001"))
+        base_rate = rate * exchange_rate
+        base_amount = quantize_currency_amount(amount * exchange_rate, registro.base_currency)
         total += amount
         database.session.add(
             ImportLandedCostItem(
@@ -4110,13 +4138,16 @@ def _save_import_landed_cost_charges(registro: ImportLandedCost) -> Decimal:
         )
         if amount <= 0:
             raise ValueError(_("El monto debe ser mayor que cero."))
+        amount = quantize_currency_amount(amount, registro.transaction_currency)
+        if amount <= 0:
+            raise ValueError(_("El monto debe ser mayor que cero después de aplicar la precisión de la moneda."))
         account_id = data.get("account_id") or None
         if account_id:
             account = database.session.get(Accounts, account_id)
             if account is None or account.entity != registro.company:
                 raise ValueError(_("La cuenta contable indicada no existe para la compañía."))
         exchange_rate = Decimal(str(registro.exchange_rate or "1"))
-        base_amount = (amount * exchange_rate).quantize(Decimal("0.0001"))
+        base_amount = quantize_currency_amount(amount * exchange_rate, registro.base_currency)
         total += amount
         database.session.add(
             ImportLandedCostCharge(

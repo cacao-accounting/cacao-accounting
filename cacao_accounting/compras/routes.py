@@ -17,6 +17,7 @@ from logging import getLogger
 
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.cache import invalidate_cache
+from cacao_accounting.currency_precision import quantize_currency_amount
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
@@ -2214,7 +2215,9 @@ def compras_orden_compra_duplicar(order_id: str):
     duplicada.total = total
     duplicada.net_total = total
     duplicada.grand_total = total
-    duplicada.base_total = (total * Decimal(str(duplicada.exchange_rate or 1))).quantize(Decimal("0.0001"))
+    duplicada.base_total = quantize_currency_amount(
+        total * Decimal(str(duplicada.exchange_rate or 1)), duplicada.base_currency
+    )
     _copy_active_document_relations(origen.id, duplicada.id, "purchase_order", duplicada.company, item_ids)
     log_create(duplicada)
     database.session.commit()
@@ -3573,10 +3576,12 @@ def compras_factura_compra_duplicar(invoice_id: str):
         total += item.amount or Decimal("0")
     duplicada.total = total
     exchange_rate = Decimal(str(duplicada.exchange_rate or 1))
-    base_total = (total * exchange_rate).quantize(Decimal("0.0001"))
+    total = quantize_currency_amount(total, duplicada.transaction_currency)
+    base_total = quantize_currency_amount(total * exchange_rate, duplicada.base_currency)
     duplicada.base_total = base_total
     grand_total = calculate_document_total_with_taxes(duplicada, total, items_duplicados)
-    base_grand_total = (grand_total * exchange_rate).quantize(Decimal("0.0001"))
+    grand_total = quantize_currency_amount(grand_total, duplicada.transaction_currency)
+    base_grand_total = quantize_currency_amount(grand_total * exchange_rate, duplicada.base_currency)
     duplicada.grand_total = grand_total
     duplicada.base_grand_total = base_grand_total
     duplicada.outstanding_amount = grand_total

@@ -232,5 +232,5 @@ def test_comparativo_solicitud_expone_la_tasa_consultada_sin_tasa_de_documento(
     assert "USD 5.00" in body
     assert "NIO 182.50" in body or "NIO 182.5000" in body
     assert "36.5000" in body
-    assert re.search(rf"TC\s+36\.5000\s*,\s*{rate_date.isoformat()}", body)
+    assert re.search(rf"TC\s+36\.5000+\s*,\s*{rate_date.isoformat()}", body)
     assert "tasa consultada" in body

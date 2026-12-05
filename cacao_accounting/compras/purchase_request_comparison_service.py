@@ -25,6 +25,7 @@ from cacao_accounting.database import (
     SupplierQuotationItem,
     database,
 )
+from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.document_flow import create_document_relation, create_target_document, lock_document_flow_document
 from cacao_accounting.document_flow.service import pending_qty
 from cacao_accounting.document_flow.context import company_currency
@@ -200,8 +201,8 @@ def _conversion_payload(
 ) -> dict[str, Any]:
     """Empaqueta la conversión efectiva aplicada a una tarifa de oferta."""
     return {
-        "base_rate": Decimal(base_rate).quantize(Decimal("0.0001")),
-        "exchange_rate": Decimal(exchange_rate).quantize(Decimal("0.0001")),
+        "base_rate": Decimal(base_rate),
+        "exchange_rate": Decimal(exchange_rate),
         "exchange_rate_date": exchange_rate_date,
         "exchange_rate_source": source,
     }
@@ -404,7 +405,11 @@ def _comparison_draft_line(
         selected_supplier_quotation_item_id=selected_line.id if selected_line else None,
         qty=item.qty if selected else None,
         rate=selected["rate"] if selected else None,
-        amount=(Decimal(str(item.qty or 0)) * selected["rate"]).quantize(Decimal("0.0001")) if selected else None,
+        amount=(
+            quantize_currency_amount(Decimal(str(item.qty or 0)) * selected["rate"], selected["offer"].transaction_currency)
+            if selected
+            else None
+        ),
         manual_override=manual_override,
         override_reason=reason,
         created_by=user_id,
@@ -756,7 +761,7 @@ def _populate_purchase_order_items(
         order_item.qty_in_base_uom = request_item.qty_in_base_uom
         order_item.warehouse = request_item.warehouse
         order_item.rate = selected.rate
-        order_item.amount = selected.amount
+        order_item.amount = quantize_currency_amount(selected.amount, order.transaction_currency)
         create_document_relation(
             source_type="purchase_request",
             source_id=purchase_request.id,
@@ -767,10 +772,10 @@ def _populate_purchase_order_items(
             qty=selected.qty,
             uom=order_item.uom,
             rate=selected.rate,
-            amount=selected.amount,
+            amount=order_item.amount,
         )
         total_qty += Decimal(str(selected.qty or 0))
-        total += Decimal(str(selected.amount or 0))
+        total += Decimal(str(order_item.amount or 0))
     return total_qty, total
 
 
@@ -818,11 +823,13 @@ def _create_purchase_order_for_group(
 
     exchange_rate = _purchase_exchange_rate(order.company, order.posting_date, order.transaction_currency)
     order.exchange_rate = exchange_rate
-    order.base_total = (total * exchange_rate).quantize(Decimal("0.0001"))
-    order.base_grand_total = (order.grand_total * exchange_rate).quantize(Decimal("0.0001"))
+    order.base_total = quantize_currency_amount(total * exchange_rate, order.base_currency)
+    order.base_grand_total = quantize_currency_amount(order.grand_total * exchange_rate, order.base_currency)
     for order_item in order.items:  # type: ignore[attr-defined]
-        order_item.base_rate = (Decimal(str(order_item.rate or 0)) * exchange_rate).quantize(Decimal("0.0001"))
-        order_item.base_amount = (Decimal(str(order_item.amount or 0)) * exchange_rate).quantize(Decimal("0.0001"))
+        order_item.base_rate = Decimal(str(order_item.rate or 0)) * exchange_rate
+        order_item.base_amount = quantize_currency_amount(
+            Decimal(str(order_item.amount or 0)) * exchange_rate, order.base_currency
+        )
     return order
 
 

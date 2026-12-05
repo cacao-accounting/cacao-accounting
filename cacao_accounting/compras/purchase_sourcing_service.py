@@ -411,6 +411,9 @@ def create_purchase_quotation_award(
     _raise_if_terminal_award(_terminal_award(rfq.id))
     items, offers, manual_override_items = validate_award_request(rfq, selections, user_id, reason)
     _validate_award_suppliers(rfq.company or "", offers, selections)
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    offers_by_id = {offer.id: offer for offer in offers}
     negotiation_round = current_negotiation_round(rfq.id)
     award = PurchaseQuotationAward(
         purchase_quotation_id=rfq.id,
@@ -431,6 +434,8 @@ def create_purchase_quotation_award(
                 _("La oferta seleccionada no cubre el artículo %(item_code)s.") % {"item_code": item.item_code}
             )
         qty = _award_qty_in_supplier_uom(item, offer_line)
+        offer = offers_by_id[quotation_id]
+        amount = quantize_currency_amount(qty * (offer_line.rate or Decimal("0")), offer.transaction_currency)
         database.session.add(
             PurchaseQuotationAwardItem(
                 award_id=award.id,
@@ -440,7 +445,7 @@ def create_purchase_quotation_award(
                 item_code=item.item_code,
                 qty=qty,
                 rate=offer_line.rate or Decimal("0"),
-                amount=(qty * (offer_line.rate or Decimal("0"))).quantize(Decimal("0.0001")),
+                amount=amount,
                 manual_override=item.id in manual_override_items,
                 override_reason=reason if item.id in manual_override_items else None,
             )
