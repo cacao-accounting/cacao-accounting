@@ -1150,7 +1150,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_sourcing_rate_precision.py` | 1 | audited; REFACTOR 1: elimina aserciones de nombres internos/ausencia de Number y conserva la ejecución Node que distingue 2000000000000.0001 de .0000; añade docstring; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #1519 |
 | `tests/test_purchase_sourcing_unit_rate_1481.py` | 2 | audited; KEEP 2: 1 CASE a 100 equivale a 10/UND y es más barato que 20/UND sin override; el award conserva UOM/importe de la oferta y una oferta sin cantidad base se rechaza; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1481 |
 | `tests/test_purchases_supplier_group_link.py` | 1 | audited; KEEP 1: un configurador de Compras sin admin no ve el enlace de grupos de proveedores ni “Tipos de Proveedor” en `/buying/`; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.66 por W0613 preexistente); sin cambios; Refs: #2144 |
-| `tests/test_qa3_missing_msgids.py` | 8 | pending |
+| `tests/test_qa3_missing_msgids.py` | 8 | audited; KEEP 8: los msgid de compañía, plantilla duplicada, duplicado independiente, booleano, UOM, placeholder de presupuesto y estado terminal tienen traducción inglesa; una entrada ausente se devuelve cruda; baseline/final 8 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1966, #1929, #2377, #1197, #1927, #1780, #1702 |
 | `tests/test_query_inventory_inert_dates_1131.py` | 4 | pending |
 | `tests/test_query_tool_audit_redaction.py` | 1 | pending |
 | `tests/test_query_tool_redaction_nested_lists.py` | 2 | pending |
@@ -8619,6 +8619,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el permiso de configuración de Compras no equivale al administrador global que exige la ruta de grupos; la UI no debe ofrecer un enlace que terminará en 403. La prueba revisa el HTML real.
 - Capacidad de detección: mostrar el enlace sin admin ofrecería una acción inaccesible. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.66 pasan. Pylint conserva `W0613`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_qa3_missing_msgids.py`
+
+- Módulo: i18n, traducciones inglesas de mensajes reportados por QA3 (#1966, #1929, #2377, #1197, #1927, #1780, #1702).
+- Línea base y final: 8 passed en 10.30 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 8. El catálogo compilado inglés traduce los mensajes de compañía inválida, plantilla duplicada, duplicado independiente, booleano inválido, UOM inexistente/inactiva, placeholder `ej. PPTO-2026-BASE` y estado terminal de confirmación, incluido `fecha no registrada`.
+- Recálculo/contrato: cada cadena visible debe existir en `messages.mo` con su traducción exacta; una cadena ausente se devuelve cruda (control negativo del mecanismo). Las pruebas cargan el catálogo real, no un mock.
+- Capacidad de detección: eliminar una entrada o dejar un msgid sin traducir haría fallar la aserción correspondiente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: prueba de catálogo sin base de datos; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
