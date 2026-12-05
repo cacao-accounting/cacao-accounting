@@ -1117,7 +1117,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_order_import_tax_1059.py` | 5 | audited; REMOVE 1: elimina la prueba estructural de columna/FK/índice (sin valor contractual); REFACTOR 1: simplifica `== []`; KEEP 5 (import persiste plantilla/IVA 15, formulario recibe plantilla, rechazo por diferencia o sin plantilla, IVA en blanco calculado); baseline 6 passed, final 5 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #1059 |
 | `tests/test_purchase_order_line_description.py` | 1 | audited; REFACTOR 1: declara `base_currency="NIO"` (la cuantización lo exige) y documenta la fixture; KEEP 1: la descripción importada persiste y el importe es 20; baseline 1 failed por CurrencyPrecisionError, final 1 passed con xdist; seis linters OK (Pylint 9.71 por W0621 preexistente); commit pendiente; Refs: #1670 |
 | `tests/test_purchase_order_service_status.py` | 3 | audited; KEEP 3: una orden de servicios facturada queda completada, una línea de inventario sigue pendiente de recepción y una orden de servicios sin factura queda pendiente de facturar; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.40 por W0621 preexistente); sin cambios; Refs: #1592 |
-| `tests/test_purchase_order_source_capacity_1333.py` | 1 | pending |
+| `tests/test_purchase_order_source_capacity_1333.py` | 1 | audited; KEEP 1: una solicitud de 10 ya consumida por una orden aprobada rechaza la orden duplicada con “excede la capacidad”; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1333 |
 | `tests/test_purchase_order_status_uom_1135.py` | 1 | pending |
 | `tests/test_purchase_quotation_award_unique.py` | 1 | pending |
 | `tests/test_purchase_receipt_document_no_detail.py` | 3 | pending |
@@ -8289,6 +8289,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: los servicios no exigen recepción física; el inventario sí. La cantidad facturada cubre la orden en el primer caso.
 - Capacidad de detección: tratar servicios como inventario daría `pending_receipt`; no detectar la facturación dejaría `pending_billing`. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.40 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_order_source_capacity_1333.py`
+
+- Módulo: S2P / órdenes de compra, capacidad de la solicitud origen al duplicar (#1333).
+- Línea base y final: 1 passed en 7.00 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Dos órdenes de 10 enlazadas a una solicitud de 10, con la primera aprobada, hacen que `_validate_purchase_order_source_capacity` rechace la segunda por exceder la capacidad. La prueba usa relaciones documentales y líneas reales.
+- Recálculo/contrato: la capacidad consumida es la suma de órdenes aprobadas; una copia no puede volver a consumir las mismas 10. La validación se prueba directamente, con la primera orden en `docstatus=1`.
+- Capacidad de detección: omitir el control permitiría aprobar la copia y duplicar el compromiso. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
