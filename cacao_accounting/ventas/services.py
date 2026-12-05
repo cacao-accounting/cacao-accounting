@@ -3070,6 +3070,7 @@ def _refresh_sales_reversal_source(invoice: SalesInvoice) -> None:
     """Refresh the derived AP/AR balance after appending a reversal link."""
     from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
 
+    refresh_outstanding_amount_cache(invoice)
     source = database.session.get(SalesInvoice, invoice.reversal_of)
     if source:
         refresh_outstanding_amount_cache(source)

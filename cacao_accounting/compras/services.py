@@ -3401,6 +3401,7 @@ def _refresh_purchase_reversal_source(invoice: PurchaseInvoice) -> None:
     """Actualiza el saldo derivado de la factura origen después de una reversión."""
     from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
 
+    refresh_outstanding_amount_cache(invoice)
     source = database.session.get(PurchaseInvoice, invoice.reversal_of)
     if source:
         refresh_outstanding_amount_cache(source)

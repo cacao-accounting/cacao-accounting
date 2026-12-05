@@ -22,6 +22,7 @@ from sqlalchemy.orm import aliased
 
 from cacao_accounting.database import (
     Accounts,
+    ARAPOpenItem,
     AuditTrail,
     Book,
     ComprobanteContable,
@@ -790,13 +791,38 @@ def _pending_payment_reference_amount(payment: PaymentEntry, represented_referen
 
 
 def refresh_outstanding_amount_cache(document: Any, as_of_date: date | None = None) -> Decimal:
-    """Sincroniza el campo cacheado `outstanding_amount` con el valor calculado."""
+    """Sincroniza los saldos derivados del documento con su saldo abierto efectivo."""
     outstanding = compute_outstanding_amount(document, as_of_date=as_of_date)
     if hasattr(document, "outstanding_amount"):
         document.outstanding_amount = outstanding
     if hasattr(document, "base_outstanding_amount"):
         document.base_outstanding_amount = _base_amount(outstanding, document)
+    if as_of_date is None:
+        _refresh_open_item_cache(document, outstanding)
     return outstanding
+
+
+def _refresh_open_item_cache(document: Any, outstanding: Decimal) -> None:
+    """Sincroniza la fila documental del selector de partidas abiertas."""
+    document_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
+    document_id = str(getattr(document, "id", ""))
+    row = database.session.execute(
+        select(ARAPOpenItem)
+        .where(
+            ARAPOpenItem.document_type == document_type,
+            ARAPOpenItem.document_id == document_id,
+            ARAPOpenItem.economic_line_id == document_id,
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+    if row is None:
+        return
+    value = abs(outstanding)
+    if row.unallocated_amount == value and row.status == ("open" if value else "closed"):
+        return
+    row.unallocated_amount = value
+    row.status = "open" if value else "closed"
+    row.version = int(row.version or 1) + 1
 
 
 def payment_reference_candidates(

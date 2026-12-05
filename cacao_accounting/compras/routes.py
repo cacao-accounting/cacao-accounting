@@ -3736,9 +3736,10 @@ def compras_factura_compra_cancel(invoice_id: str):
         target_type = registro.document_type or "purchase_invoice"
         revert_relations_for_target(target_type, invoice_id)
         refresh_source_caches_for_target(target_type, invoice_id)
-        if registro.reversal_of:
-            from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
+        from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
 
+        refresh_outstanding_amount_cache(registro)
+        if registro.reversal_of:
             source = database.session.get(PurchaseInvoice, registro.reversal_of)
             if source:
                 refresh_outstanding_amount_cache(source)
