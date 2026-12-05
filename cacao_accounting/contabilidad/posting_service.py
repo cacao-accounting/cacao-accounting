@@ -3957,7 +3957,7 @@ def _delivery_return_cost(document: DeliveryNote, line: DeliveryNoteItem, wareho
     composition = _delivery_return_cost_composition(document, line, warehouse, quantity)
     total_cost = Decimal("0")
     for entry in composition:
-        total_cost += (entry["qty"] * entry["rate"]).quantize(Decimal("0.0001"))
+        total_cost += entry["qty"] * entry["rate"]
     return _quantize_inventory_value(document, total_cost)
 
 
