@@ -1130,7 +1130,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_receipt_submit_lock.py` | 4 | audited; KEEP 4 (2 passed, 2 skipped PostgreSQL/MySQL): el submit y la aprobación bloquean la orden antes de validar cantidades, dos recepciones de 6 contra 10 no aprueban 12 y MySQL relee el consumo confirmado tras el snapshot; baseline/final 2 passed + 2 skipped con xdist; seis linters OK (Pylint 9.62 por W0212/R0915 preexistentes); sin cambios; Refs: #2098 |
 | `tests/test_purchase_receipt_warehouse_required.py` | 2 | audited; KEEP 2: un artículo de inventario sin bodega se rechaza por código (aunque id≠code) y un servicio sin bodega sigue permitido; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.29 por W0613 preexistente); sin cambios; Refs: #1198 |
 | `tests/test_purchase_reconciliation_advance_approval_1567.py` | 2 | audited; KEEP 2: con revisión pendiente no se aplica el flag de anticipos, y al ejecutar la revisión aprobada se aplican matching y anticipos; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1567 |
-| `tests/test_purchase_reconciliation_currency.py` | 1 | pending |
+| `tests/test_purchase_reconciliation_currency.py` | 1 | audited; KEEP 1: el reporte distingue totales nominales iguales por moneda (EUR/USD 100) y el panel etiqueta USD 25 con enlaces al recibo y a las dos facturas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.51 por R0914/W0613 preexistentes); sin cambios; Refs: #1942 |
 | `tests/test_purchase_reconciliation_idempotency_scope.py` | 4 | pending |
 | `tests/test_purchase_reconciliation_matched_qty.py` | 8 | pending |
 | `tests/test_purchase_reconciliation_pending_cutoff.py` | 3 | pending |
@@ -8419,6 +8419,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el cambio de anticipos debe esperar la misma aprobación que el matching; no debe aplicarse antes ni perderse al aprobar. Se verifica el flag antes y después.
 - Capacidad de detección: aplicar el anticipo en la solicitud pendiente o no aplicarlo al aprobar haría fallar un caso. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_reconciliation_currency.py`
+
+- Módulo: S2P / conciliación de compras, moneda por importe en reporte y panel.
+- Línea base y final: 1 passed en 9.21 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. El reporte muestra `EUR 100.00` para orden y recepción y `USD 100.00` para la factura, pese al mismo nominal; el panel muestra `USD 25.00` y enlaces a la recepción y a las dos facturas. La prueba verifica HTML real de ambas rutas.
+- Recálculo/contrato: un importe sin moneda es ambiguo; la UI debe etiquetar la moneda transaccional y no confundir documentos de distinta moneda. Se comprueban los enlaces por id.
+- Capacidad de detección: omitir la moneda haría indistinguibles dos 100; un enlace incorrecto apuntaría a otro documento. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.51 pasan. Pylint conserva `R0914`/`W0613`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
