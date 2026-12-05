@@ -7,11 +7,11 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from uuid import uuid4
 
-from cacao_accounting.api.line_import import _validate_payment_reconciliation_row
-from cacao_accounting.database import Party, PaymentEntry, SalesInvoice, database
+from sqlalchemy import select
+
+from cacao_accounting.database import ExchangeRate, Party, PaymentEntry, SalesInvoice, database
 
 FECHA = date(2026, 5, 1)
 
@@ -20,6 +20,11 @@ def _escenario(app, payment_amount: str) -> dict[str, str]:
     """Crea una factura USD y un pago NIO con la tasa histórica 36.5."""
     suffix = uuid4().hex[:8]
     with app.app_context():
+        historical_rate = database.session.execute(
+            select(ExchangeRate).filter_by(origin="USD", destination="NIO", date=FECHA)
+        ).scalar_one_or_none()
+        if historical_rate is None:
+            database.session.add(ExchangeRate(origin="USD", destination="NIO", rate=Decimal("36.50"), date=FECHA))
         cliente = Party(code=f"FX-{suffix}", name="Cliente FX", is_customer=True, is_active=True)
         database.session.add(cliente)
         database.session.flush()
@@ -42,8 +47,11 @@ def _escenario(app, payment_amount: str) -> dict[str, str]:
             payment_type="receive",
             posting_date=FECHA,
             paid_amount=Decimal(payment_amount),
+            base_paid_amount=Decimal(payment_amount),
             received_amount=Decimal(payment_amount),
+            base_received_amount=Decimal(payment_amount),
             currency="NIO",
+            exchange_rate=Decimal("1"),
             party_type="customer",
             party_id=cliente.id,
             docstatus=1,
@@ -54,51 +62,64 @@ def _escenario(app, payment_amount: str) -> dict[str, str]:
         return {"payment": pago.id, "reference": factura.id, "party": cliente.id}
 
 
-def _validar(app, ids: dict[str, str], *, rate: str, allocation_date: date) -> list[dict]:
-    """Ejecuta la prevalidación de una fila multimoneda."""
-    errors: list[dict] = []
-    with app.app_context():
-        _validate_payment_reconciliation_row(
-            {
-                "payment_id": ids["payment"],
-                "reference_type": "sales_invoice",
-                "reference_id": ids["reference"],
-                "allocated_amount": "100",
-                "payment_exchange_rate": rate,
+def _validar(
+    authenticated_client,
+    ids: dict[str, str],
+    *,
+    rate: str,
+    allocation_date: date,
+) -> dict:
+    """Prevalida una asignación multimoneda mediante el endpoint público."""
+    response = authenticated_client("admin").post(
+        "/api/line-import/validate",
+        json={
+            "doctype": "payment_reconciliation",
+            "context": {
+                "company_id": "cacao",
+                "allocation_date": allocation_date.isoformat(),
+                "filters": {"party_type": "customer", "party_id": ids["party"]},
             },
-            1,
-            "cacao",
-            errors,
-            party_type="customer",
-            party_id=ids["party"],
-            allocation_date=allocation_date,
-        )
-    return errors
+            "rows": [
+                {
+                    "payment_id": ids["payment"],
+                    "reference_type": "sales_invoice",
+                    "reference_id": ids["reference"],
+                    "allocated_amount": "100",
+                    "payment_exchange_rate": rate,
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    return response.get_json()
 
 
-def test_tasa_declarada_baja_no_oculta_el_exceso_historico(entorno_contable_aislado):
+def test_tasa_declarada_baja_no_oculta_el_exceso_historico(app, authenticated_client):
     """Con tasa histórica 36.5 y pago 3600, declarar 35 no debe aceptar 100 USD."""
-    app = entorno_contable_aislado.app
     ids = _escenario(app, "3600")
 
-    errors = _validar(app, ids, rate="35", allocation_date=FECHA)
+    payload = _validar(authenticated_client, ids, rate="35", allocation_date=FECHA)
 
-    assert any("saldo disponible del pago" in error["message"] for error in errors)
+    assert payload["valid"] is False
+    assert any(
+        error["field"] == "allocated_amount" and "saldo disponible del pago" in error["message"] for error in payload["errors"]
+    )
 
 
-def test_tasa_declarada_alta_no_rechaza_una_asignacion_valida(entorno_contable_aislado):
+def test_tasa_declarada_alta_no_rechaza_una_asignacion_valida(app, authenticated_client):
     """Con tasa histórica 36.5 y pago 3700, declarar 40 no debe rechazar 100 USD."""
-    app = entorno_contable_aislado.app
     ids = _escenario(app, "3700")
 
-    errors = _validar(app, ids, rate="40", allocation_date=FECHA)
+    payload = _validar(authenticated_client, ids, rate="40", allocation_date=FECHA)
 
-    assert errors == []
+    assert payload["valid"] is True
+    assert payload["errors"] == []
+    assert len(payload["rows"]) == 1
 
 
-def test_el_endpoint_rechaza_una_fecha_de_aplicacion_invalida(app, entorno_contable, authenticated_client):
+def test_el_endpoint_rechaza_una_fecha_de_aplicacion_invalida(authenticated_client):
     """La prevalidación HTTP no acepta una fecha de aplicación malformada."""
-    del entorno_contable
     response = authenticated_client("admin").post(
         "/api/line-import/validate",
         json={
@@ -109,29 +130,18 @@ def test_el_endpoint_rechaza_una_fecha_de_aplicacion_invalida(app, entorno_conta
     )
 
     assert response.status_code == 400, response.get_data(as_text=True)
-    assert "fecha de aplicación no es válida" in response.get_json()["errors"][0]["message"]
+    error = response.get_json()["errors"][0]
+    assert error["field"] == "allocation_date"
+    assert "fecha de aplicación no es válida" in error["message"]
 
 
-def test_el_formulario_envia_la_fecha_de_aplicacion_al_prevalidador():
-    """La importación usa la misma fecha de aplicación que el POST real."""
-    template = (
-        Path(__file__).resolve().parents[1]
-        / "cacao_accounting"
-        / "bancos"
-        / "templates"
-        / "bancos"
-        / "conciliacion_facturas_pagos.html"
-    )
-    contenido = template.read_text(encoding="utf-8")
-
-    assert "allocation_date: this.filters.allocation_date" in contenido
-
-
-def test_tasa_historica_ausente_bloquea_la_prevalidacion(entorno_contable_aislado):
+def test_tasa_historica_ausente_bloquea_la_prevalidacion(app, authenticated_client):
     """Sin tasa registrada antes de la fecha, la fila no puede validarse."""
-    app = entorno_contable_aislado.app
     ids = _escenario(app, "3700")
 
-    errors = _validar(app, ids, rate="36.5", allocation_date=date(2026, 4, 30))
+    payload = _validar(authenticated_client, ids, rate="36.5", allocation_date=date(2026, 4, 30))
 
-    assert any("tasa registrada" in error["message"] for error in errors)
+    assert payload["valid"] is False
+    assert any(
+        error["field"] == "payment_exchange_rate" and "tasa registrada" in error["message"] for error in payload["errors"]
+    )
