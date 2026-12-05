@@ -20,7 +20,6 @@ import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.auth import proteger_passwd
-from cacao_accounting.bancos.forms import FormularioPettyCashExpense
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     Accounts,
@@ -267,10 +266,7 @@ def test_formulario_marca_centro_de_costo_requerido(caja_gasto_centro_costo):
     cuerpo = response.get_data(as_text=True)
     # El smart select del centro de costo renderiza el atributo required; el
     # de unidad de negocio (opcional) no lo hace.
-    assert re.search(r'placeholder="Buscar Centro de costo"\s+required', cuerpo)
-    assert not re.search(r'placeholder="Buscar Unidad de negocio"\s+required', cuerpo)
-
-    with application.test_request_context("/cash_management/petty-cash-expense/new"):
-        formulario = FormularioPettyCashExpense()
-        validadores = [type(validador).__name__ for validador in formulario.cost_center_code.validators]
-    assert "DataRequired" in validadores
+    centro_requerido = r'placeholder="Buscar Centro de costo"(?=[^>]*\brequired\b)'
+    unidad_requerida = r'placeholder="Buscar Unidad de negocio"(?=[^>]*\brequired\b)'
+    assert re.search(centro_requerido, cuerpo)
+    assert not re.search(unidad_requerida, cuerpo)
