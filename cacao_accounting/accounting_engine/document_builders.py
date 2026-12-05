@@ -23,6 +23,7 @@ from cacao_accounting.accounting_engine.common.context import (
 from cacao_accounting.database import (
     Accounts,
     BankAccount,
+    Book,
     CompanyDefaultAccount,
     CompanyParty,
     Entity,
@@ -50,6 +51,7 @@ from cacao_accounting.database import (
     Tax,
     database,
 )
+from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
 from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line
 from cacao_accounting.tax_pricing_service import TaxCalculationResult
@@ -1766,7 +1768,13 @@ def _document_carrying_value_in_ledger(
     has_gl = document_net != 0 or payments_net != 0
     if not has_gl:
         return None
-    return (_net(document_net + payments_net)).quantize(Decimal("0.0001"))
+    ledger = database.session.get(Book, ledger_id)
+    if ledger is None or not ledger.currency:
+        raise CalculationContextBuilderError(_("El libro contable requiere una moneda configurada."))
+    try:
+        return quantize_currency_amount(_net(document_net + payments_net), ledger.currency)
+    except CurrencyPrecisionError as exc:
+        raise CalculationContextBuilderError(_("La moneda del libro requiere precisión decimal configurada.")) from exc
 
 
 def _related_note_document_net(

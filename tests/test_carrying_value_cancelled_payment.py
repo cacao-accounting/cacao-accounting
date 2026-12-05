@@ -20,6 +20,7 @@ from cacao_accounting.database import (
     ARAPLedgerEntry,
     Accounts,
     Book,
+    Currency,
     DocumentRelation,
     GLEntry,
     Item,
@@ -38,11 +39,12 @@ from cacao_accounting.internal_control_service import audit_actor
 FECHA = date(2026, 5, 15)
 
 
-def _seed_invoice() -> tuple[str, str, str, str]:
-    """Crea factura AR de 100 con su GL y devuelve ids del escenario."""
+def _seed_invoice(amount: Decimal = Decimal("100"), ledger_currency: str = "NIO") -> tuple[str, str, str, str]:
+    """Create a receivable invoice and its original GL evidence for one book."""
     customer_id = str(database.session.execute(select(Party.id).filter_by(code="CLI001")).scalar_one())
     receivable_id = str(database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="1105")).scalar_one())
     book = database.session.execute(select(Book).where(Book.entity == "cacao", Book.is_primary.is_(True))).scalar_one()
+    book.currency = ledger_currency
     invoice = SalesInvoice(
         company="cacao",
         customer_id=customer_id,
@@ -50,10 +52,10 @@ def _seed_invoice() -> tuple[str, str, str, str]:
         document_no="FAC-1310",
         posting_date=FECHA,
         docstatus=1,
-        total=Decimal("100"),
-        grand_total=Decimal("100"),
-        base_total=Decimal("100"),
-        base_grand_total=Decimal("100"),
+        total=amount,
+        grand_total=amount,
+        base_total=amount,
+        base_grand_total=amount,
         transaction_currency="NIO",
         base_currency="NIO",
         exchange_rate=Decimal("1"),
@@ -65,7 +67,7 @@ def _seed_invoice() -> tuple[str, str, str, str]:
             company="cacao",
             ledger_id=book.id,
             account_id=receivable_id,
-            debit=Decimal("100"),
+            debit=amount,
             credit=Decimal("0"),
             is_cancelled=False,
             is_reversal=False,
@@ -175,6 +177,19 @@ def test_pago_activo_reduce_el_valor_en_libros(entorno_contable_aislado):
         database.session.commit()
 
         assert _carrying(invoice_id, receivable_id, book_id) == Decimal("50.0000")
+
+
+def test_valor_contable_respeta_precision_de_moneda_del_libro(entorno_contable_aislado):
+    """El saldo contable conserva la precisión configurada en el libro destino."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        currency_code = f"P8{uuid4().hex[:5].upper()}"
+        database.session.add(Currency(code=currency_code, name="Moneda ocho decimales", decimals=8, active=True))
+        database.session.flush()
+        invoice_id, _, receivable_id, book_id = _seed_invoice(Decimal("0.00000001"), currency_code)
+        database.session.commit()
+
+        assert _carrying(invoice_id, receivable_id, book_id) == Decimal("0.00000001")
 
 
 def _postear_factura_y_pago(application) -> tuple[str, str, str, str]:
