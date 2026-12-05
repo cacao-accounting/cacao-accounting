@@ -1114,7 +1114,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_note_source_selector_1795.py` | 5 | audited; KEEP 5: el formulario sin origen ofrece el selector de facturas aprobadas, con `from_invoice` mantiene origen/grilla, solo se ofrecen aprobadas, el POST sin origen no crea la nota y una compañía inyectada no expone facturas ajenas; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1795 |
 | `tests/test_purchase_order_approval_supplier.py` | 15 | audited; KEEP 15: aprobar revalida proveedor/vínculo sin mutar solicitud ni acciones, rechazar sigue disponible; alta/edición HTTP rechazan proveedor inactivo, no-proveedor o sin vínculo sin persistir/cambiar la orden, con controles positivos; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.58 por W0621 preexistente); sin cambios; Refs: #1823, #2328 |
 | `tests/test_purchase_order_award_validation.py` | 40 | audited; REFACTOR 1: elimina reimport de `get_flashed_messages`; KEEP 40 (39 passed, 1 skipped MySQL): valida adjudicación por origen/proveedor/línea, cantidades, UOM/tarifa, uno o dos proveedores, órdenes parciales y concurrencia, edición y excepción de comparativo; baseline/final 39 passed + 1 skipped con xdist; seis linters OK (Pylint 9.24 por W0621/W0212 preexistentes); commit pendiente; Refs: #2135, #1544, #2328 |
-| `tests/test_purchase_order_import_tax_1059.py` | 6 | pending |
+| `tests/test_purchase_order_import_tax_1059.py` | 5 | audited; REMOVE 1: elimina la prueba estructural de columna/FK/índice (sin valor contractual); REFACTOR 1: simplifica `== []`; KEEP 5 (import persiste plantilla/IVA 15, formulario recibe plantilla, rechazo por diferencia o sin plantilla, IVA en blanco calculado); baseline 6 passed, final 5 passed con xdist; seis linters OK (Pylint 10/10); commit pendiente; Refs: #1059 |
 | `tests/test_purchase_order_line_description.py` | 1 | pending |
 | `tests/test_purchase_order_service_status.py` | 3 | pending |
 | `tests/test_purchase_order_source_capacity_1333.py` | 1 | pending |
@@ -8260,6 +8260,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: omitir la validación de proveedor/línea/UOM/tarifa o no serializar parciales crearía órdenes inválidas o duplicadas. No se ejecutó mutación nueva porque el cambio fue de imports.
 - Calidad/paralelismo: SQLite en archivo o motor externo bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.24 pasan. Pylint conserva `W0621`/`W0212`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #2135.
+
+### Revisión individual: `tests/test_purchase_order_import_tax_1059.py`
+
+- Módulo: importaciones / órdenes de compra, cálculo y persistencia de impuestos configurados (#1059).
+- Línea base: 6 passed en 12.98 s con xdist. Resultado final: 5 passed en 10.56 s con xdist.
+- Clasificación: REMOVE 1. Se eliminó `test_create_all_builds_purchase_order_tax_template_foreign_key`, que solo verificaba la existencia de la columna `tax_template_id`, su FK y un índice. Es un detalle estructural sin contrato funcional y el plan indica sustituirlo por comportamiento; los otros casos ya prueban que la plantilla se persiste y se propaga. REFACTOR 1: `assert validate_document(...) == []` → `assert not ...`. KEEP 5: el import persiste plantilla, total 100, IVA 15 y bruto 115; el formulario de factura recibe la plantilla; una diferencia observada 14.99 o un impuesto sin plantilla se rechazan; un IVA en blanco se calcula con la plantilla.
+- Recálculo/contrato: base 100 con IVA 15% = 15; bruto 115. El import no debe aceptar un impuesto observado distinto ni inventar impuesto sin plantilla.
+- Capacidad de detección: aceptar 14.99 o 15 sin plantilla haría fallar los rechazos; no persistir la plantilla haría fallar el header/formulario. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #1059.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
