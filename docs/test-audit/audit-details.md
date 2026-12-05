@@ -1171,7 +1171,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_r2r_exchange_revaluation.py` | 13 | audited; KEEP 13 (12 passed, 1 skipped PostgreSQL): rechazo de período deshabilitado/ambiguo, anulación fallida sin reversa, concurrencia de corridas y anulaciones, reejecución histórica sin tocar períodos cerrados ni otro ejercicio, reversa interperíodo en cierre fiscal y EFE, y rechazo de reversa adelantada; baseline/final 12 passed + 1 skipped con xdist; seis linters OK (Pylint 9.49 por R0914/W0621 preexistentes); sin cambios; Refs: #1910, #1653, #2120, #2265 |
 | `tests/test_r2r_hierarchy_company_scope.py` | 14 | audited; REFACTOR 1: agrega cabecera SPDX y renombra variable no usada. KEEP 14: el selector solo lista nodos de la compañía, ignora exclusiones de otra empresa, rechaza padre forjado al crear/editar, impide mover empresa con hijos o hojas, y la FK compuesta rechaza escrituras cruzadas; baseline/final 14 passed con xdist; seis linters OK (Pylint 8.15 por W0621 de fixtures); commit local pendiente de push; Refs: #1828 |
 | `tests/test_r2r_income_statement_cost_classification.py` | 21 | audited; KEEP 21: catálogos base/NIIF/US GAAP marcan costo, la normalización da prioridad al tipo de costo, ingreso 1000/costo 400/gasto 100 producen utilidad bruta 600 y neta 500, margen/KPIs/dashboard comparten la sección, clasificaciones legadas siguen como costo y el presupuesto conserva el debe; baseline/final 21 passed con xdist; seis linters OK (Pylint 9.06 por W0212/W0621); sin cambios; Refs: #2191 |
-| `tests/test_r2r_monthly_close_uniqueness.py` | 17 | pending |
+| `tests/test_r2r_monthly_close_uniqueness.py` | 17 | audited; KEEP 17 (10 passed, 7 skipped PostgreSQL): dos cierres concurrentes comparten una corrida, período cerrado no adquiere corrida, reintento y finalización no se bloquean en orden inverso, pasos de cierre se serializan con la finalización en ambos órdenes y un rollback no escribe evidencia sobre una corrida cerrada; baseline/final 10 passed + 7 skipped con xdist; seis linters OK (Pylint 9.60 por R0915/R0914/R1711/W0621); sin cambios; Refs: #1828, #1910 |
 | `tests/test_r2r_unit_hierarchy_concurrency.py` | 4 | pending |
 | `tests/test_receipt_quantities_against_po.py` | 1 | pending |
 | `tests/test_reconciliation_item_legacy_context.py` | 7 | pending |
@@ -8829,6 +8829,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: utilidad bruta = 1000 - 400 = 600; neta = 600 - 100 = 500; gastos del dashboard = 400 + 100 = 500. Las pruebas leen catálogos reales, GL, servicio de reportes y dashboard.
 - Capacidad de detección: clasificar solo por `classification` movería el costo a gasto y inflaría el margen bruto a 1000. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app compartida con limpieza de GL/cuentas/período; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.06 pasan. Pylint conserva `W0212`/`W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_r2r_monthly_close_uniqueness.py`
+
+- Módulo: R2R / cierre mensual, unicidad de corrida, bloqueo y pasos concurrentes (#1828, #1910).
+- Línea base y final: 10 passed, 7 skipped en 14.29 s con xdist. Los skip son las variantes PostgreSQL (`REPEATABLE READ`) sin `CHECK_DATABASE`.
+- Clasificación: KEEP 17. Dos solicitudes concurrentes comparten una sola corrida `open` y el período sigue abierto; un período cerrado no crea corrida y muestra el mensaje; el reintento y la finalización usan el mismo orden de bloqueo sin deadlock; los pasos de capitalización, recurrentes y revaluación se serializan con la finalización en ambos órdenes y no escriben verificaciones tras cerrar; un rollback real revalida y no deja evidencia sobre una corrida cerrada.
+- Recálculo/contrato: el cierre debe ser único por período y los pasos no pueden mutar una corrida ya bloqueada/cerrada. Las pruebas usan rutas HTTP, servicios reales y barreras de hilos.
+- Capacidad de detección: permitir dos corridas o un paso posterior al cierre duplicaría evidencia y rompería la auditoría; invertir el orden de bloqueo provocaría deadlock. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base SQLite aislada por worker y PostgreSQL bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.60 pasan. Pylint conserva `R0915`/`R0914`/`R1711`/`W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
