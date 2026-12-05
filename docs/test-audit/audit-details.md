@@ -992,7 +992,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_replay_2347.py` | 2 | audited; REFACTOR 2, REMOVE 1 duplicado del planner; conserva caller estándar para replay idéntico y conflicto de mismo ID con monto cambiado; verifica una sola referencia y saldos coherentes (75 NIO/75 NIO); baseline 3 passed, final 2 passed con xdist; mutación de rama replay detectada; linters completos OK; Refs: #2347 #1836 |
 | `tests/test_payment_reconciliation_subtype.py` | 2 | audited; REFACTOR 2 de helpers privados a API de prevalidación y POST final; comprueba rechazo del alias de nota sobre factura ordinaria y ausencia de evidencia parcial/saldos intactos; baseline/final 2 passed con xdist; mutaciones de ambas comparaciones detectadas; linters completos OK; Refs: #2073 |
 | `tests/test_payment_reconciliation_type_validation.py` | 1 | audited; REFACTOR 1 del helper privado al endpoint autenticado `/api/line-import/validate`; pago `pay` contra factura de venta queda inválido en `payment_id`, sin fila aceptada; baseline 1 passed, final 1 passed con xdist; mutación de guarda detectada; linters completos OK; Refs: #2074 |
-| `tests/test_payment_reference_decimal_validation.py` | 5 | pending |
+| `tests/test_payment_reference_decimal_validation.py` | 5 | audited; KEEP 2 (descuento negativo, signo FX permitido); REFACTOR 1 para exigir errores concretos del campo y verificar que fallos numéricos no consumen la clave; baseline/final 5 passed con xdist; mutación al rechazo de descuento detectada; linters completos OK; Refs: #1831 |
 | `tests/test_payment_reference_direction_1227.py` | 2 | pending |
 | `tests/test_payment_reference_requires_relation.py` | 5 | pending |
 | `tests/test_payment_refund_unallocated_sign.py` | 7 | pending |
@@ -7264,3 +7264,14 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: al omitir temporalmente `_payment_type_matches_source` del pre-validador, la respuesta pasó a `valid=True` y la prueba falló. Mutación restaurada; `git diff --exit-code -- cacao_accounting/api/line_import.py` confirmó el archivo productivo limpio; repetición final con xdist: 1 passed.
 - Calidad/aislamiento: CompanyParty activa, IDs únicos y fixture SQLite restaurada por prueba; sin dependencia de orden/worker. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos.
 - Commit de pruebas: `4f5ca0ef` (`test: valida dirección de pago por API`), Refs: #2074.
+
+
+### Revisión individual: `tests/test_payment_reference_decimal_validation.py`
+
+- Módulo: Bancos / referencias de pago; valida el rechazo de descuentos negativos (#1831), conserva signo de diferencia cambiaria y rechaza entradas inválidas para el importe asignado.
+- Línea base: 5 passed en 9.62 s con xdist. Resultado final: 5 passed en 10.17 s con xdist.
+- Clasificación: KEEP 2 casos: rechazo de descuento negativo antes de consumir la clave y aceptación de diferencia cambiaria negativa. REFACTOR la parametrización de 3 entradas inválidas (`NaN`, `Infinity`, `abc`) para exigir el error de campo/formato correspondiente y comprobar que no altera `processed_keys`. Sin cambios en cantidad de casos.
+- Cálculo/regla independiente: el descuento debe ser no negativo; `allocated_amount=100` con `discount_amount=-50` es inválido antes de calcular o persistir efectivo, pues permitirlo haría que `100 - (-50) = 150` de caja aplicada. El caso de signo FX solo prueba la convención admitida por este validador y no registra importes; no se afirma un efecto contable ni una contabilización.
+- Capacidad de detección: retiré temporalmente `non_negative=True` solo del validador de referencias; la regresión de #1831 falló con `DID NOT RAISE`, mostrando que la entrada negativa habría sido aceptada. Restauré inmediatamente el archivo y `git diff --exit-code -- cacao_accounting/bancos/services.py` confirmó el producto sin cambios.
+- Calidad/aislamiento: suite del archivo con xdist, Black, Ruff, Flake8, mypy del código fuente, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos, fixtures o workflows.
+- Commit de pruebas: `710cb239` (`test: refuerza validación decimal de pagos`), Refs: #1831.
