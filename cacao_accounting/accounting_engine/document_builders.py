@@ -1454,7 +1454,7 @@ def _eligible_discount_amount(
         due_for_discount = invoice.posting_date + timedelta(days=int(payment_terms.discount_days))
         if payment_date <= due_for_discount:
             total_discount += _decimal_value(reference.allocated_amount) * discount_rate
-    return total_discount.quantize(Decimal("0.0001"))
+    return total_discount
 
 
 def _payment_reference_document(reference: PaymentReference) -> PurchaseInvoice | SalesInvoice | None:
