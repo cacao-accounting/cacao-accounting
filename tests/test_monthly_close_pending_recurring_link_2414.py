@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from datetime import date
+from html.parser import HTMLParser
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -20,6 +21,38 @@ from cacao_accounting.database import (
     User,
     database,
 )
+
+
+class _AnchorTextParser(HTMLParser):
+    """Collect rendered anchor destinations and labels."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[tuple[str, str]] = []
+        self._href: str | None = None
+        self._text: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            self._href = dict(attrs).get("href")
+            self._text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._href is not None:
+            self.links.append((self._href, "".join(self._text).strip()))
+            self._href = None
+            self._text = []
+
+
+def _contains_pending_journal_link(body: str, journal_id: str) -> bool:
+    """Return whether the rendered pending label links to its journal."""
+    parser = _AnchorTextParser()
+    parser.feed(body)
+    return (f"/accounting/journal/{journal_id}", "Pendiente") in parser.links
 
 
 def test_asistente_enlaza_comprobante_pendiente(entorno_contable_aislado):
@@ -79,6 +112,4 @@ def test_asistente_enlaza_comprobante_pendiente(entorno_contable_aislado):
     response = client.get(f"/accounting/period-close/monthly/{run_id}")
 
     assert response.status_code == 200
-    body = response.get_data(as_text=True)
-    assert f'href="/accounting/journal/{journal_id}"' in body
-    assert "Pendiente" in body
+    assert _contains_pending_journal_link(response.get_data(as_text=True), journal_id)
