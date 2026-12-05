@@ -1109,7 +1109,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_invoice_receipt_line_link_1426.py` | 2 | audited; KEEP 2: la asignación usa la línea de recepción enlazada (tarifa 20/importe 100) y no la primera del mismo artículo; la línea no vinculada queda pendiente; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.76 por R0914/R0915 preexistentes); sin cambios; Refs: #1426 |
 | `tests/test_purchase_invoice_supplier_active_1302.py` | 4 | audited; KEEP 4: proveedor inactivo o vínculo inactivo bloquean el submit/edición con su mensaje, sin GL y conservando docstatus/versión/líneas; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1302 |
 | `tests/test_purchase_line_zero_amount.py` | 5 | audited; KEEP 5: el importe cero se conserva y solo el ausente se deriva; conciliación pendiente y tope de nota usan el cero persistido; las asignaciones activas se acumulan contra cantidad×tarifa; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.70 por W0621 preexistente); sin cambios; Refs: #1483 |
-| `tests/test_purchase_matching_pending_lines_1425.py` | 3 | pending |
+| `tests/test_purchase_matching_pending_lines_1425.py` | 3 | audited; KEEP 3: con la línea de 10 agotada, la factura 2-way de 20 coincide con la pendiente (200, MATCH_OK) y 25 falla; el camino 3-way usa la tarifa de la recepción pendiente; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1425 |
 | `tests/test_purchase_note_duplicate_capacity_1821.py` | 2 | pending |
 | `tests/test_purchase_note_source_selector_1795.py` | 5 | pending |
 | `tests/test_purchase_order_approval_supplier.py` | 15 | pending |
@@ -8209,6 +8209,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el cero es un valor válido, no “sin dato”; el tope de la nota es cantidad × tarifa menos lo ya aplicado. Las pruebas usan filas persistidas y leen la línea desde la sesión.
 - Capacidad de detección: tratar el cero como ausente duplicaría el importe o permitiría aplicar notas sobre una línea bonificada; no acumular las activas permitiría exceder el tope. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: apps en memoria aisladas; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.70 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_matching_pending_lines_1425.py`
+
+- Módulo: S2P / matching, valoración de solo las líneas fuente pendientes (#1425).
+- Línea base y final: 3 passed en 9.11 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Tras consumir la línea de tarifa 10, una factura 2-way de 10×20 coincide con la línea pendiente (`MATCH_OK`, importe 200) y una de 25 falla; en 3-way se consume la recepción de 10 y la factura de 20 coincide. El promedio histórico habría marcado disputa.
+- Recálculo/contrato: el total de referencia debe usar solo líneas asignables, no consumidas. Las pruebas crean conciliaciones previas reales para agotar una línea y verifican diferencia/resultado/importe.
+- Capacidad de detección: promediar consumidas+pending daría diferencia distinta de 0 o fallo en la factura correcta. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: apps en memoria aisladas; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
