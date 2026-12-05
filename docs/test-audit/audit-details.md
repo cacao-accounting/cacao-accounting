@@ -1030,7 +1030,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_reconciliation_identity.py` | 3 | audited; KEEP 3: lista y edición identifican fondo, compañía y moneda sin exponer ULID; alta anuncia moneda y conserva el id como valor; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #1883 |
 | `tests/test_petty_cash_reconciliation_race.py` | 4 | audited; REFACTOR 1: verifica que el lock precede al chequeo de duplicados; KEEP 3 (duplicado, alta rechazada y conflicto de unicidad con sesión reutilizable); PostgreSQL-only skip local documentado; baseline/final 3 passed, 1 skipped con xdist; mutación de orden detectada; seis linters OK (Pylint 9.82 por W0613 preexistente); commit `6c4e0096`; Refs: #2082 |
 | `tests/test_petty_cash_replenish_concurrency.py` | 3 | audited; REFACTOR 1: captura solo `ValueError` para no enmascarar errores de motor; KEEP 2 (reserva única del gasto y una sola nota de débito con GL balanceado); caso de bloqueo `FOR UPDATE` omitido en SQLite por requerir PostgreSQL/MySQL; baseline/final 2 passed, 1 skipped con xdist; seis linters OK (Pylint 9.58 por avisos preexistentes); commit `4bff6a42`; Refs: #1093, #1094 |
-| `tests/test_petty_cash_replenish_multicurrency_1270.py` | 2 | pending |
+| `tests/test_petty_cash_replenish_multicurrency_1270.py` | 2 | audited; REFACTOR 2: agrega pago USD 10, línea bancaria 10 USD y base 360 NIO; sin tasa exige ausencia de pago y solicitud aún aprobada; baseline/final 2 passed con xdist; mutación de importe detectada (saldo 12.960); seis linters OK; commit `66858a5d`; Refs: #1270 |
 | `tests/test_petty_cash_replenish_selector.py` | 2 | pending |
 | `tests/test_petty_cash_replenishment_append_only_link.py` | 25 | pending |
 | `tests/test_petty_cash_replenishment_approval.py` | 23 | pending |
@@ -7420,6 +7420,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: al inspeccionar la ejecución local, el rechazo fue `ValueError`; con la captura amplia anterior, un error de base de datos habría producido el mismo resultado “rechazada”. La captura específica hace que esos fallos inesperados rompan la prueba. No se modificó el producto.
 - Calidad/paralelismo: SQLite en archivo temporal aislado por prueba; el caso PostgreSQL/MySQL queda condicionado a `CHECK_DATABASE`. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.58 pasan; Pylint conserva avisos preexistentes de tamaño, fixture y acceso al helper de bloqueo.
 - Commit de pruebas: `4bff6a42` (`test: exige rechazo controlado en reposición concurrente`), Refs: #1093, #1094.
+
+### Revisión individual: `tests/test_petty_cash_replenish_multicurrency_1270.py`
+
+- Módulo: CTM / caja chica, reposición desde banco en otra moneda con tasa (#1270).
+- Línea base y final: 2 passed en 8.67 s con xdist.
+- Clasificación: REFACTOR 2. El caso exitoso ahora verifica el importe del pago en USD (10), la base NIO (360), la tasa 36 y el crédito bancario en moneda de cuenta (10 USD), además del débito del fondo por 360 NIO. El caso sin tasa ahora comprueba que no se crea ningún `PaymentEntry` y que la solicitud sigue aprobada y sin nota de débito.
+- Recálculo independiente: 360 NIO / 36 NIO/USD = 10 USD. El fondo recibe 360 NIO; el banco acredita 360 NIO de base y 10 USD en su moneda. Sin tasa vigente no se puede derivar el importe bancario y la operación se bloquea antes de persistir.
+- Capacidad de detección: usar 360 como importe del pago en vez de 10 USD hizo fallar el caso exitoso con saldo 12.960 NIO en lugar de 360; la mutación se restauró y la fuente productiva quedó limpia.
+- Calidad/paralelismo: SQLite aislada por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `66858a5d` (`test: verifica importe USD y ausencia de pago parcial`), Refs: #1270.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
