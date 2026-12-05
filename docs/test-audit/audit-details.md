@@ -1064,7 +1064,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_print_link_company.py` | 2 | audited; KEEP 2: con compañía activa distinta, el detalle enlaza y el preview usa la compañía del documento; el PDF se genera con esa compañía o se omite si WeasyPrint no está disponible; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.38 por W0621 preexistente); sin cambios; Refs: #2055 |
 | `tests/test_print_payment_document_types.py` | 3 | audited; KEEP 3: transferencia interna, cobro y pago se resuelven a bank_transfer, cash_receipt y payment_entry, y los tres existen en el registro de impresión; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2131 |
 | `tests/test_print_pdf_page_settings.py` | 19 | audited; KEEP 19 (17 passed, 2 skip condicionales por WeasyPrint): CSS no impone tamaño, márgenes no alteran página, defaults letter/portrait, settings inválidos rechazados en servicio y rutas admin, preview/PDF respetan la plantilla y el PDF real expone el MediaBox correcto; baseline/final 17 passed + 2 skipped con xdist; seis linters OK (Pylint 9.80 por W0718/W0212 preexistentes); sin cambios; Refs: #1930 |
-| `tests/test_print_pdf_resource_security.py` | 4 | pending |
+| `tests/test_print_pdf_resource_security.py` | 4 | audited; KEEP 4: el PDF no contacta URLs de plantilla, el fetcher sirve SVG estático/data URI y rechaza hosts, esquemas, rutas y symlinks fuera de static; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.35 por W0212/C1803 preexistentes); sin cambios; seguridad de recursos PDF |
 | `tests/test_print_purchase_sample_context_1844.py` | 9 | pending |
 | `tests/test_print_return_url.py` | 9 | pending |
 | `tests/test_print_template_css_security.py` | 15 | pending |
@@ -7759,6 +7759,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la configuración de página debe prevalecer sobre el CSS y llegar al motor; los valores inválidos no deben modificar la plantilla ni romper la respuesta. La extracción de `MediaBox` contempla referencia indirecta.
 - Capacidad de detección: permitir `size` en CSS, ignorar la orientación o persistir un valor inválido haría fallar los casos correspondientes. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite aislada, plantillas limpiadas; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.80 pasan. Pylint conserva `W0718` del chequeo de PDF y `W0212` del helper de render. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_print_pdf_resource_security.py`
+
+- Módulo: impresión, aislamiento de recursos al generar PDF y fetcher restringido a estáticos locales.
+- Línea base y final: 4 passed en 33.97 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. Un HTML con `@import`, `background-image` e imágenes apuntando a un servidor local controlado genera PDF sin realizar ninguna solicitud; el fetcher entrega SVG de `/static` y `data:` URI; rechaza hosts externos, cambio de esquema, puerto distinto, `file://`, rutas admin y `../`; un symlink dentro de static que escapa al árbol también se rechaza.
+- Recálculo/contrato: la generación de PDF solo puede leer recursos inline o bajo el directorio static de la aplicación; no debe alcanzar la red ni archivos fuera del árbol. La prueba levanta un servidor HTTP real y comprueba que no recibe peticiones.
+- Capacidad de detección: si el fetcher permitiera red o siguiera symlinks, el servidor registraría solicitudes o se leería `private.txt`; las rutas de escape fallarían. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y un servidor en puerto efímero; el skip por WeasyPrint/Windows está declarado. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.35 pasan. Pylint conserva `W0212` y `C1803`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
