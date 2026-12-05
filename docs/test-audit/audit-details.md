@@ -994,7 +994,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_reconciliation_type_validation.py` | 1 | audited; REFACTOR 1 del helper privado al endpoint autenticado `/api/line-import/validate`; pago `pay` contra factura de venta queda inválido en `payment_id`, sin fila aceptada; baseline 1 passed, final 1 passed con xdist; mutación de guarda detectada; linters completos OK; Refs: #2074 |
 | `tests/test_payment_reference_decimal_validation.py` | 5 | audited; KEEP 2 (descuento negativo, signo FX permitido); REFACTOR 1 para exigir errores concretos del campo y verificar que fallos numéricos no consumen la clave; baseline/final 5 passed con xdist; mutación al rechazo de descuento detectada; linters completos OK; Refs: #1831 |
 | `tests/test_payment_reference_direction_1227.py` | 5 | audited; REFACTOR matriz de factura/tercero a las 4 combinaciones AR/AP válidas e inválidas con importes coherentes; ADD POST de pago bancaria que verifica rechazo y ausencia de pago/referencia/relación/GL y saldo intacto; baseline 2 passed, final 5 passed con xdist; mutaciones de ambas guardas detectadas; linters completos OK; Refs: #1227 |
-| `tests/test_payment_reference_requires_relation.py` | 5 | pending |
+| `tests/test_payment_reference_requires_relation.py` | 5 | audited; KEEP 4 escenarios de relación ausente/activa/destino equivocado/origen equivocado; REFACTOR datos del cobro a una sola dirección y refuerza posting: débito banco/crédito anticipo 40 NIO balanceado en cada libro activo, sin liquidar AR; baseline/final 5 passed con xdist; mutación de fallback huérfano detectada (saldo 60 vs 100); linters completos OK; Refs: #1304 |
 | `tests/test_payment_refund_unallocated_sign.py` | 7 | pending |
 | `tests/test_payment_target_allocation_contract.py` | 3 | pending |
 | `tests/test_payment_target_http.py` | 9 | pending |
@@ -7286,3 +7286,14 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: al omitir la guarda de tipo en el validador, las dos combinaciones inversas fallaron por `DID NOT RAISE`. Al omitir la invocación del validador desde el punto de aplicación, el POST permitió guardar y respondió 302 en vez de 200. Ambas mutaciones se restauraron; `git diff --exit-code -- cacao_accounting/bancos/services.py` confirmó el producto limpio.
 - Calidad/aislamiento: app/base SQLite aisladas por caso, cliente autenticado en la misma app y UUID para datos bancarios; xdist 5 passed. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos, fixtures compartidas o workflows.
 - Commit de pruebas: `80e15402` (`test: cubre dirección de pagos bancarios`), Refs: #1227.
+
+
+### Revisión individual: `tests/test_payment_reference_requires_relation.py`
+
+- Módulo: Document Flow / AR, AP y posting de CTM. `DocumentRelation` activa y con endpoints correspondientes es el vínculo canónico de una aplicación (#1304).
+- Línea base: 5 passed en 15.85 s con xdist. Resultado final: 5 passed en 13.54 s con xdist.
+- Clasificación: KEEP los cuatro casos que distinguen relación ausente, relación activa, destino de pago incorrecto y factura origen incorrecta. REFACTOR los fixtures de cobro `receive` para no declarar también un `paid_amount`; REFACTOR el caso de posting huérfano para comprobar débito/crédito y balance por todos los libros activos, además de las cuentas GL y saldos AR/AP ya verificados. Sin cambio en número de casos.
+- Cálculo/regla independiente: factura de venta 100 NIO; PaymentReference huérfana de 40 NIO, sin DocumentRelation, no es aplicación: la factura conserva saldo 100 y el cobro conserva 40 sin asignar. Con relación activa válida, saldo = 100 - 40 = 60 y remanente del pago = 0. En el posting de pago no asignado, cada libro activo registra débito banco 40 y crédito anticipo de cliente 40; total débitos = créditos = 40, mientras AR de factura permanece 100 y el ledger del pago queda -40.
+- Capacidad de detección: reintroducir temporalmente un fallback que agrega PaymentReference sin DocumentRelation hizo fallar el test huérfano: cálculo observado 60.0000 frente a 100. Restauré inmediatamente `document_flow/payment.py`; su diff quedó limpio. El archivo completo volvió a pasar con xdist.
+- Calidad/aislamiento: escenarios SQLite aislados, sin dependencia de orden/worker. Black, Ruff, Flake8, mypy, Pylint `--errors-only`, pydocstyle y `git diff --check` pasan. Sin cambios productivos ni de fixtures compartidas.
+- Commit de pruebas: `c93737b7` (`test: concilia referencias huérfanas por libro`), Refs: #1304.
