@@ -1079,7 +1079,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_project_capitalization_reversal_1774.py` | 3 | audited; KEEP 3: la reversión del gasto genera contra-capitalización y deja el activo neto en cero, es idempotente; una reversa sin capitalización previa no crea activo; las filas de reversión quedan elegibles; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.88 por W0212 preexistente); sin cambios; Refs: #1774 |
 | `tests/test_purchase_audit_snapshot.py` | 10 | audited; REFACTOR 1: compara el importe fiscal por valor Decimal en vez de la escala `2.0000`, que fallaba con la cuantización a 8 decimales; KEEP 9 contratos de snapshot (cabecera, moneda/tasa, logística, impuestos, landed costs, proveedor, base_currency, solicitante y relaciones); baseline 1 failed/9 passed, final 10 passed con xdist; seis linters OK (Pylint 9.53 por W0621/R0914 preexistentes); commit `dc595682`; Refs: #2137, #2143 |
 | `tests/test_purchase_award_base_currency_recommendation.py` | 5 | audited; KEEP 5: la oferta USD 10×36.5 = 365 NIO supera la de 300 y exige justificación; la NIO recomendada no; una oferta parcial exige motivo; la cobertura del formulario coincide con el servidor; sin tasa falla sin award parcial; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.49 por W0621 preexistente); sin cambios; Refs: #1594 |
-| `tests/test_purchase_award_concurrency.py` | 1 | pending |
+| `tests/test_purchase_award_concurrency.py` | 1 | audited; KEEP 1: la segunda adjudicación espera el lock, detecta la fila confirmada, se rechaza y deja exactamente un award finalizado; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.76 por R0914/R0915 preexistentes); sin cambios; Refs: #2140 |
 | `tests/test_purchase_award_supplier_validity_concurrency_2367.py` | 2 | pending |
 | `tests/test_purchase_award_supplier_vigencia_2319.py` | 4 | pending |
 | `tests/test_purchase_award_valid_lines_1430.py` | 3 | pending |
@@ -7909,6 +7909,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la comparación debe hacerse en moneda base, no por importe nominal; una tasa ausente bloquea la adjudicación completa. La prueba verifica los importes convertidos y la ausencia de persistencia parcial.
 - Capacidad de detección: comparar 10 USD contra 300 NIO sin convertir aprobaría la oferta equivocada; aceptar una oferta parcial o persistir un award sin tasa haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en archivo temporal por prueba con `StaticPool`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.49 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_award_concurrency.py`
+
+- Módulo: S2P / adjudicación, serialización de dos awards concurrentes (#2140).
+- Línea base y final: 1 passed en 8.67 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. La primera transacción inserta un award, retiene el lock y espera; la segunda no termina antes del commit, luego se rechaza y solo queda una fila `finalized`. La prueba mide explícitamente que la segunda no completó antes del commit y limpia el award al final.
+- Recálculo/contrato: dos adjudicaciones no deben crear awards duplicados; la segunda debe esperar el lock y detectar la fila confirmada. La prueba usa una base SQLite en archivo y dos sesiones con pool limitado.
+- Capacidad de detección: retirar el lock o permitir que la segunda cree otra fila haría fallar la espera o el conteo final. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en archivo temporal; los motores externos requieren `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.76 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
