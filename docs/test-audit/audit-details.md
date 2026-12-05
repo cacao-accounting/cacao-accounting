@@ -1031,7 +1031,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_reconciliation_race.py` | 4 | audited; REFACTOR 1: verifica que el lock precede al chequeo de duplicados; KEEP 3 (duplicado, alta rechazada y conflicto de unicidad con sesión reutilizable); PostgreSQL-only skip local documentado; baseline/final 3 passed, 1 skipped con xdist; mutación de orden detectada; seis linters OK (Pylint 9.82 por W0613 preexistente); commit `6c4e0096`; Refs: #2082 |
 | `tests/test_petty_cash_replenish_concurrency.py` | 3 | audited; REFACTOR 1: captura solo `ValueError` para no enmascarar errores de motor; KEEP 2 (reserva única del gasto y una sola nota de débito con GL balanceado); caso de bloqueo `FOR UPDATE` omitido en SQLite por requerir PostgreSQL/MySQL; baseline/final 2 passed, 1 skipped con xdist; seis linters OK (Pylint 9.58 por avisos preexistentes); commit `4bff6a42`; Refs: #1093, #1094 |
 | `tests/test_petty_cash_replenish_multicurrency_1270.py` | 2 | audited; REFACTOR 2: agrega pago USD 10, línea bancaria 10 USD y base 360 NIO; sin tasa exige ausencia de pago y solicitud aún aprobada; baseline/final 2 passed con xdist; mutación de importe detectada (saldo 12.960); seis linters OK; commit `66858a5d`; Refs: #1270 |
-| `tests/test_petty_cash_replenish_selector.py` | 2 | pending |
+| `tests/test_petty_cash_replenish_selector.py` | 2 | audited; KEEP 2: plantilla usa selector y la lista HTTP solo ofrece cuentas activas de la compañía, excluyendo inactivas y ajenas; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.61 por R0914/W0613 preexistentes); sin cambios; Refs: #1946 |
 | `tests/test_petty_cash_replenishment_append_only_link.py` | 25 | pending |
 | `tests/test_petty_cash_replenishment_approval.py` | 23 | pending |
 | `tests/test_petty_cash_replenishment_hydration.py` | 3 | pending |
@@ -7430,6 +7430,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: usar 360 como importe del pago en vez de 10 USD hizo fallar el caso exitoso con saldo 12.960 NIO en lugar de 360; la mutación se restauró y la fuente productiva quedó limpia.
 - Calidad/paralelismo: SQLite aislada por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `66858a5d` (`test: verifica importe USD y ausencia de pago parcial`), Refs: #1270.
+
+### Revisión individual: `tests/test_petty_cash_replenish_selector.py`
+
+- Módulo: CTM / caja chica, selector de cuenta bancaria para reponer fondos (#1946).
+- Línea base y final: 2 passed en 15.16 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. La plantilla renderiza un `select` con `name="bank_account_id"` y la opción de la cuenta; la vista HTTP real construye el selector con cuentas activas de la compañía del registro y excluye la cuenta inactiva y la de otra compañía.
+- Recálculo/contrato: no hay importes que recalcular. El contrato es que la reposición solo pueda elegir cuentas activas y de la misma compañía, evitando texto libre y cuentas ajenas.
+- Capacidad de detección: las aserciones de presencia del `value` activo y ausencia de los `value` inactivo y ajeno fallarían si el filtro de compañía o de actividad se relajara. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite aislada con limpieza de reposición, fondo, cuentas, banco y entidad; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.61 pasan. Pylint conserva `R0914` y `W0613` preexistentes. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
