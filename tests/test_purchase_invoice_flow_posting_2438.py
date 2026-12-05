@@ -9,6 +9,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import inspect
 
 from cacao_accounting.database import (
@@ -22,6 +23,7 @@ from cacao_accounting.database import (
     PurchaseOrderItem,
     PurchaseReceipt,
     PurchaseReceiptItem,
+    PurchaseReconciliation,
     Item,
     Party,
     User,
@@ -31,7 +33,10 @@ from cacao_accounting.database import (
 )
 
 
-def test_postear_factura_desde_recepcion_actualiza_caches_sin_error(entorno_contable_aislado):
+@pytest.mark.parametrize(("matching_type", "auto_reconcile"), [("2-way", False), ("3-way", True)])
+def test_postear_factura_desde_recepcion_actualiza_caches_sin_error(
+    entorno_contable_aislado, matching_type, auto_reconcile
+):
     """El posteo S2P confirma AP y cantidades derivadas sin mutar evidencia origen."""
     app = entorno_contable_aislado.app
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
@@ -49,8 +54,14 @@ def test_postear_factura_desde_recepcion_actualiza_caches_sin_error(entorno_cont
             database.select(PurchaseMatchingConfig).filter_by(company=company)
         ).scalar_one_or_none()
         if matching is None:
-            matching = PurchaseMatchingConfig(company=company, matching_type="2-way", auto_reconcile=False)
+            matching = PurchaseMatchingConfig(
+                company=company,
+                matching_type=matching_type,
+                auto_reconcile=auto_reconcile,
+            )
             database.session.add(matching)
+        matching.matching_type = matching_type
+        matching.auto_reconcile = auto_reconcile
         matching.bridge_account_required = False
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company=company)).scalar_one()
         bridge = database.session.execute(
@@ -219,3 +230,29 @@ def test_postear_factura_desde_recepcion_actualiza_caches_sin_error(entorno_cont
         ).scalar_one()
         assert relation.qty == Decimal("2")
         assert database.session.get(PurchaseOrder, order_id) is not None
+        reconciliations = database.session.execute(
+            database.select(PurchaseReconciliation).filter_by(purchase_invoice_id=invoice_id)
+        ).scalars().all()
+        if auto_reconcile:
+            assert len(reconciliations) == 1
+            assert reconciliations[0].matching_type == "3-way"
+            assert reconciliations[0].status == "reconciled"
+            assert reconciliations[0].matched_amount == Decimal("20.0000")
+
+        # The service may append matching evidence during posting, but direct
+        # ORM insertion under a posted receipt remains rejected afterward.
+        database.session.add(
+            PurchaseReconciliation(
+                company=company,
+                purchase_order_id=order_id,
+                purchase_receipt_id=receipt_id,
+                purchase_invoice_id=invoice_id,
+                matching_type="3-way",
+                matched_amount=Decimal("20"),
+                matched_date=date(2026, 5, 12),
+                status="reconciled",
+            )
+        )
+        with pytest.raises(ValueError, match="Los datos financieros posteados son inmutables"):
+            database.session.flush()
+        database.session.rollback()

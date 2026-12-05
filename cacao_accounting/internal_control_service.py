@@ -808,11 +808,42 @@ def _allow_new_line_under_posted_parent(session: Session, target: Any, parent: A
     """Allow only append-only references or same-transaction posted lines."""
     if _is_posted_advance_reference(target, parent):
         return True
+    if _is_reconciliation_for_current_invoice_posting(session, target, parent):
+        return True
     if getattr(target, "is_reversal", False) and _is_valid_reversal_line(session, target, parent):
         # Un contraasiento nuevo no reescribe evidencia: revierte una línea
         # posteada del mismo documento y queda enlazado por `reversal_of`.
         return True
     return _posted_in_current_transaction(session, parent) and target.__table__.name != "payment_reference"
+
+
+def _is_reconciliation_for_current_invoice_posting(session: Session, target: Any, parent: Any) -> bool:
+    """Allow its append-only match row under the exact documents being posted."""
+    from cacao_accounting.database import PurchaseInvoice, PurchaseOrder, PurchaseReceipt, PurchaseReconciliation
+
+    if not _POSTING_AUTHORIZATION.get() or not isinstance(target, PurchaseReconciliation):
+        return False
+    invoice_id = getattr(target, "purchase_invoice_id", None)
+    receipt_id = getattr(target, "purchase_receipt_id", None)
+    if not invoice_id or not receipt_id:
+        return False
+    invoice = session.get(PurchaseInvoice, invoice_id)
+    if (
+        invoice is None
+        or not _posted_in_current_transaction(session, invoice)
+        or str(invoice.purchase_receipt_id or "") != str(receipt_id)
+    ):
+        return False
+    if isinstance(parent, PurchaseReceipt):
+        return str(parent.id) == str(receipt_id)
+    if not isinstance(parent, PurchaseOrder):
+        return False
+    receipt = session.get(PurchaseReceipt, receipt_id)
+    return bool(
+        receipt
+        and str(target.purchase_order_id or "") == str(parent.id)
+        and str(parent.id) in {str(invoice.purchase_order_id or ""), str(receipt.purchase_order_id or "")}
+    )
 
 
 def _is_valid_reversal_line(session: Session, target: Any, parent: Any) -> bool:
