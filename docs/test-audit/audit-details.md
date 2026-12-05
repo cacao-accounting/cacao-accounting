@@ -1101,7 +1101,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_credit_note_source_links.py` | 9 | audited; KEEP 9: una recepción u orden ajena no se combina con la factura origen; la nota válida hereda moneda/enlaces; la edición bloquea compañía/moneda, rechaza EUR y enlaces ajenos sin mutar y recalcula la tasa USD; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.41 por W0621 preexistente); sin cambios; Refs: #1223 |
 | `tests/test_purchase_draft_pending_approval_1804.py` | 12 | audited; REFACTOR 1: ordena imports, elimina C0411; KEEP 12 (GET/POST 409 sin mutar en tres doctypes y carreras edición/aprobación en dos órdenes); baseline/final 12 passed con xdist; seis linters OK (Pylint 9.55 por W0212/R0915 preexistentes); commit pendiente; Refs: #1804 |
 | `tests/test_purchase_foreign_contact_link.py` | 4 | audited; KEEP 4: un vínculo de contacto/dirección de otro tercero responde 404, no desactiva el contacto ni la dirección y conserva el dueño, para proveedor y cliente; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.76 por R0914 preexistente); sin cambios; Refs: #1978 |
-| `tests/test_purchase_form_decimal_validation.py` | 27 | pending |
+| `tests/test_purchase_form_decimal_validation.py` | 27 | audited; KEEP 27: `_form_decimal` rechaza sintaxis inválida y NaN/Infinity con mensajes traducidos; los POST de solicitud/cotización no persisten y conservan líneas al editar; una fila vacía no pierde la línea posterior; baseline/final 27 passed con xdist; seis linters OK (Pylint 9.04 por R0917/W0613 preexistentes); sin cambios; Refs: #2095 |
 | `tests/test_purchase_invoice_duplicate_scope.py` | 4 | pending |
 | `tests/test_purchase_invoice_duplicate_taxes.py` | 1 | pending |
 | `tests/test_purchase_invoice_edit_base_currency.py` | 5 | pending |
@@ -8129,6 +8129,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: un vínculo que no pertenece al tercero de la URL no debe modificarse ni provocar 500. Las cuatro combinaciones cubren ambos roles y ambos tipos de vínculo.
 - Capacidad de detección: eliminar el control de pertenencia desactivaría el contacto/dirección o cambiaría el dueño; la prueba fallaría. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base del worker con limpieza explícita; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.76 pasan. Pylint conserva `R0914`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_form_decimal_validation.py`
+
+- Módulo: S2P / formularios de compras, validación decimal y conservación de líneas ante errores (#2095).
+- Línea base y final: 27 passed en 13.30 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 27. `_form_decimal` rechaza texto inválido, NaN, sNaN e Infinity con mensajes “válido”/“finito”; los POST de solicitud y cotización devuelven 200 con el mensaje y no persisten; una fila inicial vacía conserva la línea posterior; la edición con decimal inválido restaura las líneas originales en solicitud y cotización.
+- Recálculo/contrato: los valores no finitos no deben escapar como `InvalidOperation` ni dejar documentos parciales; la edición inválida no debe borrar líneas. Las pruebas cubren función, POST y edición.
+- Capacidad de detección: aceptar NaN/Infinity, persistir un documento inválido o perder líneas al editar haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.04 pasan. Pylint conserva `R0917`/`W0613`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
