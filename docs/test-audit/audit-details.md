@@ -974,7 +974,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_payment_list_amount_by_type.py` | 1 | audited; REFACTOR 1: cada lista verifica tipo e importe en la fila del número único del documento, evitando falsos positivos por importes homónimos; detalle por ID conserva assertions de tipo/importe para cobro, pago, notas y transferencia; baseline 1 passed/13.48 s, final 1 passed/13.13 s con xdist; seis checks OK; commit `f967bdc6`; Refs: #1949 |
 | `tests/test_payment_list_empty_state.py` | 1 | audited; REFACTOR 1: búsqueda UUID evita coincidencias residuales; comprueba HTTP 200, mensaje de vacío y ausencia de “Página 1 de 0”; baseline 1 passed/8.81 s, final 1 passed/8.61 s con xdist; seis checks OK; commit `77f05aac`; Refs: #2041 |
 | `tests/test_payment_list_pagination.py` | 3 | audited; REFACTOR 3: paginación de transferencias y notas de débito/crédito preserva endpoint, búsqueda y compañía; asserts confirman que el registro de segunda página no aparece en primera y que primera página no se repite en la segunda. Baseline 3 passed/11.24 s, final 3 passed/11.46 s con xdist; seis linters OK; commit `10b42264`; Refs: #2042 |
-| `tests/test_payment_numbering_config_empty_fields.py` | 3 | pending |
+| `tests/test_payment_numbering_config_empty_fields.py` | 3 | audited; KEEP 3: valores de formulario vacíos o en blanco usan configuración de cuenta/tipo; valores explícitos del usuario conservan precedencia. Baseline y final 3 passed con xdist (11.34 s); seis linters OK; sin cambios; Refs: #2181 |
 | `tests/test_payment_pending_cancellation_1638.py` | 2 | pending |
 | `tests/test_payment_pending_reference_relation.py` | 4 | pending |
 | `tests/test_payment_posting_lock_concurrency.py` | 1 | pending |
@@ -7328,3 +7328,11 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada.
 - Linters: Black, Ruff, Flake8, mypy, Pylint `-E` y pydocstyle pasan.
 - Commit de pruebas: `10b42264` (`test: fortalece contratos de paginación bancaria`), Refs: #2042.
+
+### Revisión individual: `tests/test_payment_numbering_config_empty_fields.py`
+
+- Módulo: CTM / numeración de pagos por cuenta y tipo (#2181).
+- Línea base y final: 3 passed en 11.34 s con xdist.
+- Clasificación: KEEP 3. La serie/chequera configurada se aplica cuando el formulario entrega campos vacíos o espacios; valores explícitos elegidos por el usuario prevalecen sobre la configuración.
+- Cálculos: no aplica.
+- Calidad/aislamiento: pruebas unitarias del resolver con dependencia de consulta sustituida; ejercitan ramas de resolución de configuración y precedencia. Black, Ruff, Flake8, mypy, Pylint `-E` y pydocstyle pasan. Sin cambios al archivo ni al producto.
