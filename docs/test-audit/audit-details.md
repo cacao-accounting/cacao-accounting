@@ -1197,7 +1197,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_report_operational_headers_i18n.py` | 4 | audited; KEEP 4: los encabezados citados traducen a español/inglés, todo msgid tiene traducción inglesa, compras por proveedor y margen bruto usan etiquetas traducidas en ambos idiomas y las rutas reales no filtran “Supplier Id”/“Gross Margin” crudos; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1953 |
 | `tests/test_report_reconciliation_company_scope.py` | 1 | audited; KEEP 1: el diagnóstico de conciliación de alfa solo devuelve su partida huérfana y su transacción sin contexto, el reporte coincide y ninguna fila expone datos de beta; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #911 |
 | `tests/test_restrictive_delete_guards.py` | 1 | audited; KEEP 1: borrar artículo, bodega o tercero con lote, cuenta, confirmación, certificado, referencia de pago o línea recurrente lanza error y conserva evidencia; un artículo sin referencias sí se elimina; baseline/final 1 passed con xdist en SQLite y 1 passed en PostgreSQL 16 y MySQL 8.4 con `CHECK_DATABASE=true`; seis linters OK (Pylint 9.71 por W0621); sin cambios; Refs: #2098 |
-| `tests/test_return_serial_source_1754.py` | 6 | pending |
+| `tests/test_return_serial_source_1754.py` | 6 | audited; KEEP 6: una devolución de venta/compra no puede usar un serial de otro documento, ni un serial sin respaldo en origen, ni uno de otro artículo, en ambos flujos; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1754 |
 | `tests/test_role_permission_labels_i18n.py` | 2 | pending |
 | `tests/test_s2p_awarded_supplier_display.py` | 1 | pending |
 | `tests/test_s2p_dual_role_supplier_invoice.py` | 1 | pending |
@@ -9089,6 +9089,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: las referencias restrictivas deben impedir borrar maestros usados; el control positivo evita un bloqueo indiscriminado. La prueba usa modelos y sesión reales en los tres motores.
 - Capacidad de detección: borrar un maestro referenciado dejaría evidencia huérfana. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada por motor; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.71 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_return_serial_source_1754.py`
+
+- Módulo: O2C/S2P / devoluciones con números de serie, trazabilidad al documento origen (#1754).
+- Línea base y final: 6 passed en 12.34 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 6. Una devolución de venta o compra con serial `SN-B` contra un origen que entregó `SN-A` lanza “no pertenece al documento origen”; también se rechaza un serial inventado cuando el origen no lo respalda o cuando el artículo no coincide, en ambos flujos.
+- Recálculo/contrato: la devolución solo puede revertir seriales efectivamente entregados/recibidos por el documento origen; la validación es independiente del flujo. Las pruebas usan los modelos y el validador reales.
+- Capacidad de detección: aceptar seriales ajenos permitiría devolver inventario que nunca salió o entró. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
