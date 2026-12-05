@@ -926,7 +926,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_otp_atomic_verification.py` | 2 | audited; KEEP 2; REFACTOR retry por transacción fallida para no repetir éxitos del lote; verifica consumo y contador persistidos; 2→2; baseline 2 passed, 3 repeticiones finales 2 passed cada una, última tras mutación restaurada 2 passed con xdist; mutación detectada; checks OK; commit `af8ad5d5` |
 | `tests/test_otp_attempts_persistence.py` | 3 | audited; KEEP 3; verifica persistencia del límite, estado consumido, destino HTTP, cookie segura y limpieza de sesión; elimina constante sin uso y amplía SECRET_KEY de prueba; 3→3; baseline 3 passed con 1 warning, final 3 passed sin warning con xdist; mutación de redirect(Response) detectada; checks OK; commit `b8acc9f2` |
 | `tests/test_outstanding_historical_cutoff.py` | 2 | audited |
-| `tests/test_paginated_result_validation.py` | 13 | pending |
+| `tests/test_paginated_result_validation.py` | 13 | audited |
 | `tests/test_party_attachment_company_scope.py` | 9 | pending |
 | `tests/test_party_company_settings_dependent_filters.py` | 1 | pending |
 | `tests/test_party_company_settings_validation.py` | 11 | pending |
@@ -6889,3 +6889,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutation check: desactivé temporalmente la guarda `posting_date > as_of_date`; ambas pruebas fallaron al obtener 100.00 en el corte anterior. Restauré `payment.py`, confirmé `git diff --exit-code -- cacao_accounting` y repetí el archivo completo.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: ninguno (no se requirieron modificaciones); issue #1614 ya está cerrado con estado `fixed`.
+
+
+### Revisión individual: `tests/test_paginated_result_validation.py`
+
+- Módulo: invariantes de paginación en la API de query tools (#1904).
+- Dependencias: solo `PaginatedResult` y `paginate`; no usa fixtures, base de datos ni mocks.
+- Línea base: 13 passed en 8.46 s con `pytest -n auto`. Final después de restaurar mutación: 13 passed en 9.62 s con 4 workers.
+- KEEP las 13 ejecuciones: ocho metadatos inválidos de construcción (página/tamaño no positivo, total negativo y booleanos), resultado válido de 25 elementos en páginas de 10, y cuatro argumentos no enteros en `paginate`. Cada clase de datos protege una restricción distinta ya aprobada en #1904. Conteo 13→13; no se requirieron cambios.
+- Cálculo independiente: `ceil(25 / 10) = 3` páginas; para la primera página `1 < 3`, por lo que `has_next_page=True`. No hay importes, saldos ni cálculos contables.
+- Mutation check: relajé temporalmente el límite de `page_size` de `< 1` a `< 0`; el caso `page_size=0` dejó de lanzar `ValueError` y falló su assertion. Restauré `pagination.py`, confirmé `git diff --exit-code -- cacao_accounting` y ejecuté de nuevo las 13 pruebas.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: ninguno (no se requirieron modificaciones); issue #1904 está cerrado y etiquetado `fixed`.
