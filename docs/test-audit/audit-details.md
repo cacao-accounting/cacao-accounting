@@ -1107,7 +1107,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_invoice_edit_base_currency.py` | 5 | audited; KEEP 5: la edición refresca base_currency desde la compañía, el impuesto manual reconcilia total/AP/GL por libro, una moneda activa recalcula tasa y base, y moneda inactiva o sin tasa revierte sin mutar cabecera ni líneas; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.57 por W0621 preexistente); sin cambios; Refs: #1822 |
 | `tests/test_purchase_invoice_receipt_allocation.py` | 4 | audited; KEEP 4: dos recepciones de 6 asignan 6+4 a una factura de 10, la tercera recibe 0, la concurrencia no sobreasigna y la pausa antes del insert serializa 6/4; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1689 |
 | `tests/test_purchase_invoice_receipt_line_link_1426.py` | 2 | audited; KEEP 2: la asignación usa la línea de recepción enlazada (tarifa 20/importe 100) y no la primera del mismo artículo; la línea no vinculada queda pendiente; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.76 por R0914/R0915 preexistentes); sin cambios; Refs: #1426 |
-| `tests/test_purchase_invoice_supplier_active_1302.py` | 4 | pending |
+| `tests/test_purchase_invoice_supplier_active_1302.py` | 4 | audited; KEEP 4: proveedor inactivo o vínculo inactivo bloquean el submit/edición con su mensaje, sin GL y conservando docstatus/versión/líneas; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1302 |
 | `tests/test_purchase_line_zero_amount.py` | 5 | pending |
 | `tests/test_purchase_matching_pending_lines_1425.py` | 3 | pending |
 | `tests/test_purchase_note_duplicate_capacity_1821.py` | 2 | pending |
@@ -8189,6 +8189,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: la relación guardada en la captura debe prevalecer sobre la búsqueda por `item_code`; no se debe consumir otra línea con distinto costo/bodega. La segunda prueba confirma que la línea no vinculada sigue libre.
 - Capacidad de detección: elegir la primera línea por código produciría tarifa 10 e importe 50, y la línea enlazada no sería la asignada; las aserciones fallarían. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada en archivo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.76 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_invoice_supplier_active_1302.py`
+
+- Módulo: S2P / facturas de compra, revalidación de vigencia del proveedor y vínculo antes de aprobar o editar (#1302).
+- Línea base y final: 4 passed en 10.96 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. Con proveedor o `CompanyParty` inactivo, el submit devuelve el mensaje correspondiente y deja la factura en borrador sin GL; la edición también rechaza sin cambiar proveedor, versión ni generar asientos. La parametrización cubre ambas causas.
+- Recálculo/contrato: la vigencia puede cambiar después de crear el borrador y debe revalidarse antes de escribir/contabilizar. Se comprueba `docstatus`, versión y ausencia de GL.
+- Capacidad de detección: omitir la revalidación permitiría aprobar/editar con un proveedor revocado; el estado o el GL lo delatarían. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
