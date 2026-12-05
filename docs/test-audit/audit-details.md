@@ -1100,7 +1100,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_credit_note_source_line.py` | 5 | audited; KEEP 5: la relación documental desambigua la línea exacta con código repetido, una relación revertida/ajena no desambigua y se rechaza, una sola línea conserva el flujo y la capacidad se limita a la línea enlazada; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1424 |
 | `tests/test_purchase_credit_note_source_links.py` | 9 | audited; KEEP 9: una recepción u orden ajena no se combina con la factura origen; la nota válida hereda moneda/enlaces; la edición bloquea compañía/moneda, rechaza EUR y enlaces ajenos sin mutar y recalcula la tasa USD; baseline/final 9 passed con xdist; seis linters OK (Pylint 9.41 por W0621 preexistente); sin cambios; Refs: #1223 |
 | `tests/test_purchase_draft_pending_approval_1804.py` | 12 | audited; REFACTOR 1: ordena imports, elimina C0411; KEEP 12 (GET/POST 409 sin mutar en tres doctypes y carreras edición/aprobación en dos órdenes); baseline/final 12 passed con xdist; seis linters OK (Pylint 9.55 por W0212/R0915 preexistentes); commit pendiente; Refs: #1804 |
-| `tests/test_purchase_foreign_contact_link.py` | 4 | pending |
+| `tests/test_purchase_foreign_contact_link.py` | 4 | audited; KEEP 4: un vínculo de contacto/dirección de otro tercero responde 404, no desactiva el contacto ni la dirección y conserva el dueño, para proveedor y cliente; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.76 por R0914 preexistente); sin cambios; Refs: #1978 |
 | `tests/test_purchase_form_decimal_validation.py` | 27 | pending |
 | `tests/test_purchase_invoice_duplicate_scope.py` | 4 | pending |
 | `tests/test_purchase_invoice_duplicate_taxes.py` | 1 | pending |
@@ -8120,6 +8120,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: permitir la edición pendiente o no serializar la aprobación haría fallar los códigos 409 o el snapshot. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: SQLite aislada o motor externo bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.55 pasan. Pylint conserva `W0212`/`R0915`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #1804.
+
+### Revisión individual: `tests/test_purchase_foreign_contact_link.py`
+
+- Módulo: S2P/O2C / terceros, desactivación de contactos y direcciones con vínculo ajeno (#1978).
+- Línea base y final: 4 passed en 14.14 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. Para proveedor y cliente, con contactos y direcciones, el POST de desactivación usando el id de otro tercero responde 404; el contacto y la dirección siguen activos y ambos vínculos conservan su dueño. La limpieza elimina vínculos, contactos, direcciones y terceros.
+- Recálculo/contrato: un vínculo que no pertenece al tercero de la URL no debe modificarse ni provocar 500. Las cuatro combinaciones cubren ambos roles y ambos tipos de vínculo.
+- Capacidad de detección: eliminar el control de pertenencia desactivaría el contacto/dirección o cambiaría el dueño; la prueba fallaría. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker con limpieza explícita; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.76 pasan. Pylint conserva `R0914`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
