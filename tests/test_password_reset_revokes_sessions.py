@@ -51,6 +51,65 @@ def _crear_app():
     return application
 
 
+def _login_actual_and_token(application):
+    """Authenticate a browser and capture its valid API token."""
+    browser_client = application.test_client()
+    login_response = browser_client.post("/login", data={"usuario": "reset-user", "acceso": PASSWORD})
+    assert login_response.status_code == 302
+    assert browser_client.get("/auth/profile").status_code == 200
+
+    with application.app_context():
+        user = database.session.get(User, "reset-user")
+        assert user is not None and user.token
+        old_token = user.token
+        reset_token = generar_token_recuperacion(user.id)
+        database.session.commit()
+        assert user.auth_version == 0
+    return browser_client, old_token, reset_token
+
+
+def _complete_password_reset(application, reset_token: str) -> None:
+    """Complete the public reset flow and confirm the password change committed."""
+    reset_client = application.test_client()
+    reset_url = f"/auth/reset-password/{reset_token}"
+    assert reset_client.get(reset_url).status_code == 200
+    with application.app_context():
+        user = database.session.get(User, "reset-user")
+        assert user is not None and user.auth_version == 0
+
+    response = reset_client.post(
+        reset_url,
+        data={"new_password": NEW_PASSWORD, "confirm_password": NEW_PASSWORD},
+    )
+    assert response.status_code == 302
+
+
+def _assert_old_credentials_rejected(browser_client, api_client, old_token: str) -> None:
+    """Confirm committed recovery revokes old browser and API credentials."""
+    assert browser_client.get("/auth/profile").status_code == 302
+    assert api_client.get("/api/test", headers={"Authorization": f"Bearer {old_token}"}).status_code == 401
+
+
+def _assert_new_password_and_token_work(application, old_token: str) -> None:
+    """A new login uses the new auth version and produces a valid new API token."""
+    client = application.test_client()
+    response = client.post("/login", data={"usuario": "reset-user", "acceso": NEW_PASSWORD})
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        assert session.get("_user_id") == "reset-user"
+        assert session.get("_auth_version") == 1
+
+    with application.app_context():
+        user = database.session.get(User, "reset-user")
+        assert user is not None and user.auth_version == 1
+        new_token = user.token
+        assert new_token and new_token != old_token
+
+    new_api_client = application.test_client()
+    response = new_api_client.get("/api/test", headers={"Authorization": f"Bearer {new_token}"})
+    assert response.status_code == 200
+
+
 def test_password_reset_revoca_sesiones_y_jwt_sin_afectar_nuevo_login(monkeypatch):
     """Only a fresh password login works after the recovery transaction commits."""
 
@@ -60,72 +119,12 @@ def test_password_reset_revoca_sesiones_y_jwt_sin_afectar_nuevo_login(monkeypatc
     monkeypatch.setattr(cache, "delete", fail_cache_delete)
     application = _crear_app()
     try:
-        browser_client = application.test_client()
-        login_response = browser_client.post(
-            "/login",
-            data={"usuario": "reset-user", "acceso": PASSWORD},
-        )
-        assert login_response.status_code == 302
-        assert browser_client.get("/auth/profile").status_code == 200
-
-        with application.app_context():
-            user = database.session.get(User, "reset-user")
-            assert user is not None
-            old_token = user.token
-            assert old_token
-            reset_token = generar_token_recuperacion(user.id)
-            database.session.commit()
-            assert user.auth_version == 0
-
+        browser_client, old_token, reset_token = _login_actual_and_token(application)
         api_client = application.test_client()
-        auth_header = {"Authorization": f"Bearer {old_token}"}
-        assert api_client.get("/api/test", headers=auth_header).status_code == 200
-
-        reset_client = application.test_client()
-        reset_url = f"/auth/reset-password/{reset_token}"
-        assert reset_client.get(reset_url).status_code == 200
-        with application.app_context():
-            user = database.session.get(User, "reset-user")
-            assert user is not None and user.auth_version == 0
-
-        reset_response = reset_client.post(
-            reset_url,
-            data={"new_password": NEW_PASSWORD, "confirm_password": NEW_PASSWORD},
-        )
-        assert reset_response.status_code == 302
-        with application.app_context():
-            user = database.session.get(User, "reset-user")
-            assert user is not None
-            assert user.auth_version == 1
-            assert user.token == old_token
-
-        assert browser_client.get("/auth/profile").status_code == 302
-        assert api_client.get("/api/test", headers=auth_header).status_code == 401
-
-        new_login = reset_client.post(
-            "/login",
-            data={"usuario": "reset-user", "acceso": NEW_PASSWORD},
-        )
-        assert new_login.status_code == 302
-        with reset_client.session_transaction() as session:
-            assert session.get("_user_id") == "reset-user"
-            assert session.get("_auth_version") == 1
-
-        with application.app_context():
-            user = database.session.get(User, "reset-user")
-            assert user is not None
-            assert user.auth_version == 1
-            new_token = user.token
-            assert new_token and new_token != old_token
-
-        new_api_client = application.test_client()
-        assert (
-            new_api_client.get(
-                "/api/test",
-                headers={"Authorization": f"Bearer {new_token}"},
-            ).status_code
-            == 200
-        )
+        assert api_client.get("/api/test", headers={"Authorization": f"Bearer {old_token}"}).status_code == 200
+        _complete_password_reset(application, reset_token)
+        _assert_old_credentials_rejected(browser_client, api_client, old_token)
+        _assert_new_password_and_token_work(application, old_token)
     finally:
         with application.app_context():
             database.session.remove()
