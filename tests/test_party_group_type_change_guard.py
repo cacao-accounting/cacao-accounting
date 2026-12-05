@@ -8,6 +8,9 @@ El administrador debe reasignar las relaciones afectadas antes de cambiar el
 tipo del grupo.
 """
 
+# Pytest injects fixture arguments by their declared names.
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 import sys
@@ -133,14 +136,15 @@ def _limpiar(app, group_id: str, party_id: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("group_type", "nuevo_tipo", "is_customer", "is_supplier"),
+    "scenario",
     [
-        ("customer", "supplier", True, False),
-        ("supplier", "customer", False, True),
+        pytest.param(("customer", "supplier", True, False), id="customer-to-supplier"),
+        pytest.param(("supplier", "customer", False, True), id="supplier-to-customer"),
     ],
 )
-def test_bloquea_cambio_con_tercero_incompatible(app, party_group_admin, group_type, nuevo_tipo, is_customer, is_supplier):
+def test_bloquea_cambio_con_tercero_incompatible(app, party_group_admin, scenario):
     """El grupo y sus datos quedan intactos cuando un tercero no tiene el nuevo rol."""
+    group_type, nuevo_tipo, is_customer, is_supplier = scenario
     client = _admin_client(app, party_group_admin)
     group_id, group_name, party_id = _crear_grupo_y_tercero(
         app, group_type=group_type, is_customer=is_customer, is_supplier=is_supplier
