@@ -1149,7 +1149,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_sourcing_offer_line_1482.py` | 3 | audited; KEEP 3: la relación explícita RFQ→cotización decide la línea exacta, sin relación se conserva la ocurrencia (5 y 7) y una oferta de ronda cerrada no se adjudica; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1482 |
 | `tests/test_purchase_sourcing_rate_precision.py` | 1 | audited; REFACTOR 1: elimina aserciones de nombres internos/ausencia de Number y conserva la ejecución Node que distingue 2000000000000.0001 de .0000; añade docstring; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #1519 |
 | `tests/test_purchase_sourcing_unit_rate_1481.py` | 2 | audited; KEEP 2: 1 CASE a 100 equivale a 10/UND y es más barato que 20/UND sin override; el award conserva UOM/importe de la oferta y una oferta sin cantidad base se rechaza; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1481 |
-| `tests/test_purchases_supplier_group_link.py` | 1 | pending |
+| `tests/test_purchases_supplier_group_link.py` | 1 | audited; KEEP 1: un configurador de Compras sin admin no ve el enlace de grupos de proveedores ni “Tipos de Proveedor” en `/buying/`; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.66 por W0613 preexistente); sin cambios; Refs: #2144 |
 | `tests/test_qa3_missing_msgids.py` | 8 | pending |
 | `tests/test_query_inventory_inert_dates_1131.py` | 4 | pending |
 | `tests/test_query_tool_audit_redaction.py` | 1 | pending |
@@ -8609,6 +8609,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 100 / 10 = 10 por UND; 10 < 20. La tarifa debe normalizarse por unidad base y el award mantener la UOM comercial de la oferta.
 - Capacidad de detección: comparar 100 CASE contra 20 UND marcaría una oferta equivocada; aceptar una oferta sin base permitiría un award sin denominador. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchases_supplier_group_link.py`
+
+- Módulo: compras, visibilidad del enlace de grupos de proveedores según rol admin (#2144).
+- Línea base y final: 1 passed en 10.30 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Un usuario con `purchases.setup` pero sin clasificación admin no ve `/settings/party-groups?group_type=supplier` ni el texto “Tipos de Proveedor” en `/buying/`.
+- Recálculo/contrato: el permiso de configuración de Compras no equivale al administrador global que exige la ruta de grupos; la UI no debe ofrecer un enlace que terminará en 403. La prueba revisa el HTML real.
+- Capacidad de detección: mostrar el enlace sin admin ofrecería una acción inaccesible. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.66 pasan. Pylint conserva `W0613`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
