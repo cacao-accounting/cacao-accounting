@@ -957,7 +957,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_payment_draft_outstanding_1102.py` | 2 | audited; REFACTOR 2; confirma la referencia de borrador persistida y su saldo proyectado sin reducir el saldo publicado; una tasa distinta de 1 en NIO→NIO se rechaza sin crear referencias ni modificar saldo; baseline/final 2 passed con xdist; Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle OK; commit `0c999b6d`; Refs: #1102 |
 | `tests/test_payment_exchange_rate_date_bind.py` | 4 | audited; KEEP 4; casos distintos para cadena ISO de formulario, objeto `date`, resolución desde payload y fecha inválida con `PostingError`; baseline/final 4 passed con xdist; comparación independiente contra fila fixture USD→NIO de 36.50; sin cambios de código ni commit de pruebas |
 | `tests/test_payment_gl_account_validation.py` | 5 | audited (eliminado); MERGE 4 casos de estado no operativo/hoja ya cubiertos por las rutas HTTP de nota bancaria; REPLACE el caso multiempresa con POST real y verificaciones de ausencia de PaymentEntry/GL en `test_bank_note_gl_account_validation.py`; 5→0 y suite neta −4 casos; baseline 5 passed; relacionado final 22 passed con xdist; checks OK; commit `286fe6b8`; Refs: #2180 |
-| `tests/test_payment_list_amount_by_type.py` | 1 | pending |
+| `tests/test_payment_list_amount_by_type.py` | 1 | audited; REFACTOR 1: cada lista verifica tipo e importe en la fila del número único del documento, evitando falsos positivos por importes homónimos; detalle por ID conserva assertions de tipo/importe para cobro, pago, notas y transferencia; baseline 1 passed/13.48 s, final 1 passed/13.13 s con xdist; seis checks OK; commit `f967bdc6`; Refs: #1949 |
 | `tests/test_payment_list_empty_state.py` | 1 | pending |
 | `tests/test_payment_list_pagination.py` | 3 | pending |
 | `tests/test_payment_numbering_config_empty_fields.py` | 3 | pending |
@@ -2517,6 +2517,19 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 - Cálculos: no aplica.
 - Calidad: Black, Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan en el archivo funcional relacionado; ambos archivos relacionados pasaron con cuatro workers.
 - Commit de pruebas: `286fe6b8` (`test: route payment account company guard`), Refs: #2180.
+
+
+### Revisión individual: `tests/test_payment_list_amount_by_type.py`
+
+- Módulo: CTM, presentación de importes por tipo de pago y transferencias en listado/detalle (#1949).
+- Dependencias: `entorno_contable`, cliente autenticado y filas `PaymentEntry`, `BankAccount` y GL persistidas con IDs/documentos únicos por UUID; la limpieza elimina solo registros del prefijo del caso.
+- Resultado previo: `.venv/bin/pytest -n auto tests/test_payment_list_amount_by_type.py` — 1 passed en 13.48 s. Resultado final: mismo comando — 1 passed en 13.13 s con 4 workers.
+- Clasificación: REFACTOR 1. La prueba ya verificaba detalles por ID, pero el listado solo buscaba importes/tipos globalmente. Ahora analiza celdas de tabla y exige que número, tipo e importe estén juntos en la fila del documento creado. La preparación de pagos quedó dentro del `try/finally` para que la limpieza cubra fallos durante la inserción.
+- Contratos y cálculos independientes: cobro usa `received_amount=321.00 NIO`; pago usa `paid_amount=654.00 NIO`; nota de crédito `received_amount=87.50 NIO`; nota de débito `paid_amount=98.75 NIO`. La transferencia muestra por separado 100 NIO de salida y 110 USD de entrada; son importes de dos monedas/unidades de cuenta distintas y no se suman ni se infiere un tipo de cambio, que esta prueba de presentación no pretende validar.
+- Aislamiento: documentos usan prefijo UUID y teardown filtra por ese prefijo; xdist con cuatro workers pasa.
+- Mutación: no ejecutada. Asociar la expectativa con número de documento evita que otro pago con igual importe/label satisfaga el test por accidente.
+- Linters: Black, Ruff, Flake8, mypy, Pylint 10/10 y pydocstyle pasan; `git diff --check` pasa.
+- Commit de pruebas: `f967bdc6` (`test: bind listed amounts to payment rows`), Refs: #1949.
 ### Revisión individual: `tests/test_bank_numbering_conflict_feedback.py`
 
 - Módulo: CTM/UI, conflicto de concurrencia al guardar numeración bancaria y manejo seguro de respuestas (#2282; relacionado con #2084).
