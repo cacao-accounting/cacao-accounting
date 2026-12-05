@@ -53,6 +53,16 @@ git show fbef114431e603a89599c3c3c3de7e1a1cf5143e:SESSIONS.md
 - **Analítica**: la participación se calcula como importe dividido entre total, conservando el signo contable; un
   total cero se presenta como 0 %.
 
+## Política aprobada de precisión monetaria y redondeo
+
+La precisión monetaria final la determina `Currency.decimals`; no depende de los decimales del importe de origen ni de una precisión mínima global. NIO y USD se contabilizan con dos decimales cuando así estén configuradas. Los cálculos intermedios de conversión, impuestos, valoración, costos unitarios y prorrateos conservan alta precisión decimal. Al publicar, cada importe monetario se cuantiza según la moneda funcional del libro contable de destino.
+
+Los residuos legítimos que permanezcan después de la cuantización final se contabilizan con `CompanyDefaultAccount.default_rounding_account_id`. No se crea asiento de ajuste por una diferencia menor a la unidad monetaria mínima que desaparezca al cuantizar correctamente. Se mantiene la validación estricta de balance exacto por libro; la cuenta de redondeo no se utiliza para ocultar errores de cálculo, diferencias materiales ni inconsistencias de contabilización.
+
+La cuantización debe preservar la consistencia por documento entre GL, AR/AP Ledger, Stock Ledger y los importes documentales. La revisión cubre transversalmente O2C, S2P, R2R, I2F y CTM, incluidos libros múltiples y monedas con 0, 2, 3 y hasta 8 decimales, documentos multilínea, residuos positivos y negativos, cancelaciones y reversiones. Se reutilizan los mecanismos contables y la cuenta de redondeo existentes; no se agregan entidades ni migraciones para esta política.
+
+Esta política fue aprobada por la persona responsable durante la investigación de #2534 (2026-12-05). Investigar y corregir `money_quantum()`, `_to_company_currency()` y la materialización final de asientos Multi-Ledger según este contrato.
+
 ## Inventario y valoración
 
 - **Kardex inmutable**: solo `is_cancelled` puede mutar; el borrado físico y la reescritura de cifras están
