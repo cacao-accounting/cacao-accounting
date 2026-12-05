@@ -1049,7 +1049,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_portal_supplier_pagination.py` | 3 | audited; KEEP 3: el portal de proveedor muestra 101 como total, pagina 100+1 sin solaparse y excluye facturas de otra compañía o de otro proveedor; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2266 |
 | `tests/test_posted_document_append_only.py` | 38 | audited; KEEP 38: documentos posteados de inventario/pago/retención/impuestos rechazan update/delete por ORM, Core y SQL en Desktop y Cloud; solo se permite estado de anulación y una nueva referencia en anticipos; baseline/final 38 passed con xdist; seis linters OK (Pylint 9.63 por W0621 preexistente); sin cambios; flujo R2R/I2F/S2P append-only |
 | `tests/test_posting_currency_balance_memo_1042.py` | 6 | audited; KEEP 6: una nota de usuario no evita el rechazo por desbalance en moneda de transacción ni postea GL; la nota equilibrada sí postea en dos libros de distinta moneda; solo las líneas FX generadas llevan el marcador interno; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.64 por W0212/W0612 preexistentes); sin cambios; Refs: #1042 |
-| `tests/test_price_list_checkbox_flags.py` | 3 | pending |
+| `tests/test_price_list_checkbox_flags.py` | 3 | audited; KEEP 3: checkbox omitido persiste False (lista solo compras e inactiva), una inactiva no desplaza la predeterminada y las casillas marcadas persisten True; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2009 |
 | `tests/test_price_list_lookup_contract.py` | 3 | pending |
 | `tests/test_price_list_reference_validation.py` | 3 | pending |
 | `tests/test_price_list_revoked_role.py` | 8 | pending |
@@ -7609,6 +7609,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: las líneas USD 100×2 y 50×4 no cuadran; el rechazo debe ocurrir por moneda de transacción, no por el texto. El marcador interno es un parámetro tipado del escritor, no una heurística sobre `remarks`. La prueba directa de helpers privados se conserva porque el marcador no es observable por la API pública y constituye la defensa contra la inyección vía memo.
 - Capacidad de detección: si la validación se saltara por el memo, el asiento se postearía y fallarían el estado draft y la ausencia de GL; si el marcador se derivara del texto, fallarían las dos pruebas de marcador. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada con libros primario y secundario; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.64 pasan. Pylint conserva `W0212` por el helper privado y `W0612` por ids de banco no usados. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_price_list_checkbox_flags.py`
+
+- Módulo: listas de precios, interpretación de casillas de venta, compra y vigencia en el alta (#2009).
+- Línea base y final: 3 passed en 10.39 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Un POST que solo envía `is_buying` crea una lista de compras inactiva (`is_selling=False`, `is_active=False`) sin tocar la predeterminada ni crear precios; un POST de venta + predeterminada sin vigencia se rechaza con el mensaje de inactiva y no persiste; el control positivo con venta y vigencia marcadas persiste ambos `True`.
+- Recálculo/contrato: la ausencia de un checkbox no debe convertirse en `True`; la lista predeterminada no debe desplazarse por una lista inactiva. La verificación de `ItemPrice` vacío confirma que el rechazo no crea efectos laterales.
+- Capacidad de detección: un valor por defecto `True` haría fallar la lista de solo compras o la inactiva; aceptar una predeterminada inactiva haría fallar la segunda prueba. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria con `StaticPool`, datos por prueba; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
