@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -39,6 +40,7 @@ from cacao_accounting.query_tools.handlers.aging import AgingQuery, get_aging_re
 from cacao_accounting.reportes.services import AgingFilters, SubledgerFilters, get_aging_report, get_ar_ap_subledger
 
 AS_OF = date(2026, 6, 30)
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 class _ReportRows(HTMLParser):
@@ -380,6 +382,7 @@ def test_applied_credit_reduces_invoice_once_and_zero_credit_is_hidden(entorno_c
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])
+@pytest.mark.skipif(DESKTOP, reason="El flujo de aprobación solo está habilitado en modo Cloud.")
 def test_approved_linked_credit_reduces_aging_once(entorno_contable_aislado, party_type):
     """Approved linked credit notes reduce the source invoice once in AP and AR."""
     with entorno_contable_aislado.app.app_context():
