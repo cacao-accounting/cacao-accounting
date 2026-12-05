@@ -1119,7 +1119,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_order_service_status.py` | 3 | audited; KEEP 3: una orden de servicios facturada queda completada, una línea de inventario sigue pendiente de recepción y una orden de servicios sin factura queda pendiente de facturar; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.40 por W0621 preexistente); sin cambios; Refs: #1592 |
 | `tests/test_purchase_order_source_capacity_1333.py` | 1 | audited; KEEP 1: una solicitud de 10 ya consumida por una orden aprobada rechaza la orden duplicada con “excede la capacidad”; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1333 |
 | `tests/test_purchase_order_status_uom_1135.py` | 1 | audited; KEEP 1: 12 UND recibidas de una caja no completan una segunda línea de 1 UND; el reporte suma 13 ordenadas y marca recepción Parcial y facturación Pendiente; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1135 |
-| `tests/test_purchase_quotation_award_unique.py` | 1 | pending |
+| `tests/test_purchase_quotation_award_unique.py` | 1 | audited; REFACTOR 1: corrige acentos corruptos en autoría/docstrings/moneda; KEEP 1: dos filas de adjudicación sobre el mismo comparativo violan el único y queda una; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.33 por W0621 preexistente); commit pendiente; Refs: #2140, #2294 |
 | `tests/test_purchase_receipt_document_no_detail.py` | 3 | pending |
 | `tests/test_purchase_receipt_edit_currency.py` | 4 | pending |
 | `tests/test_purchase_receipt_return_approval.py` | 8 | pending |
@@ -8310,6 +8310,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: comparar solo el total del artículo o ignorar la segunda línea marcaría la orden completada. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_quotation_award_unique.py`
+
+- Módulo: S2P / adjudicación, unicidad de award por comparativo (#2140, #2294).
+- Línea base y final: 1 passed en 11.01 s con xdist.
+- Clasificación: REFACTOR 1. Se corrigieron caracteres `?` por acentos en la autoría, el docstring y el nombre de la moneda (`José`, `única adjudicación`, `Córdoba`, `restricción única`). KEEP 1: insertar una segunda adjudicación para el mismo comparativo lanza `IntegrityError` y, tras rollback, queda una sola fila. Es una prueba de comportamiento de la garantía de unicidad, no solo de introspección de esquema.
+- Recálculo/contrato: un comparativo finalizado admite una única adjudicación; el rechazo debe dejar la fila original intacta. La prueba verifica error y conteo final.
+- Capacidad de detección: retirar la restricción permitiría dos filas y fallaría el `pytest.raises`/conteo. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: SQLite en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.33 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #2140.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
