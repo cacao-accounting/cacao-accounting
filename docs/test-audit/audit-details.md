@@ -1155,7 +1155,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_query_tool_audit_redaction.py` | 1 | audited; KEEP 1: la auditoría persiste `***` para api_key/password/secret/token anidados en listas y no conserva ninguno de los cinco secretos; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.70 por R0914/W0621 preexistentes); sin cambios; Refs: #1131 |
 | `tests/test_query_tool_redaction_nested_lists.py` | 2 | audited; REFACTOR 1: agrega SPDX y docstrings, Pylint 10/10; KEEP 2 (serialización y persistencia redactan api_key/password/secret/token/access_token en listas anidadas); baseline/final 2 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2178, #2238 |
 | `tests/test_query_tool_schema_isolation.py` | 4 | audited; KEEP 4: tools sin response_schema no comparten diccionarios, el decorador copia esquemas, el registry entrega copias y register/list_tools no exponen los almacenados; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.76 por W0613 preexistente); sin cambios; Refs: #2179 |
-| `tests/test_query_tools_audit_module.py` | 1 | pending |
+| `tests/test_query_tools_audit_module.py` | 1 | audited; KEEP 1: el resumen de auditoría funciona con permiso `audit.reports.read` y un módulo estándar activo, sin exigir un módulo `audit` inexistente; devuelve lista vacía y total 0; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1581 |
 | `tests/test_query_tools_banking_purchase_scope.py` | 5 | pending |
 | `tests/test_query_tools_company_enabled.py` | 4 | pending |
 | `tests/test_query_tools_document_acl.py` | 13 | pending |
@@ -8669,6 +8669,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: cada herramienta debe poseer su propio contrato; ni el caller ni un consumidor del registro pueden mutar el esquema global. Las pruebas mutan y verifican el aislamiento en cuatro capas.
 - Capacidad de detección: compartir `_DEFAULT_RESPONSE_SCHEMA` o guardar por referencia haría visible `injected` en otra tool. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: prueba pura de registro; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.76 pasan. Pylint conserva `W0613` en el handler stub. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_query_tools_audit_module.py`
+
+- Módulo: query tools / auditoría, resumen sin módulo `audit` (#1581).
+- Línea base y final: 1 passed en 8.65 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Con el permiso `audit.reports.read`, compañía `cacao` y solo el módulo `accounting` activo, `get_user_activity_summary` devuelve `items=[]` y `total_items=0` en lugar de `MODULE_DISABLED`. La prueba configura una app real y ejecuta el handler.
+- Recálculo/contrato: la consulta de auditoría debe depender del permiso, no de un módulo `audit` que no existe en el registro. El resultado vacío es el comportamiento esperado sin actividad.
+- Capacidad de detección: exigir un módulo inexistente devolvería error de módulo deshabilitado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
