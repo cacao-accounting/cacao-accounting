@@ -11,14 +11,22 @@ from sqlalchemy import func, select
 
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.posting_service import PostingError, cancel_document, submit_document
+from cacao_accounting.contabilidad.journal_service import (
+    create_journal_draft,
+    duplicate_journal_as_reversal_draft,
+    submit_journal,
+)
 from cacao_accounting.database import (
     ARAPLedgerEntry,
     ARAPOpenItem,
+    AccountingPeriod,
     DocumentRelation,
     DocumentTransition,
     DeliveryNote,
     GLEntry,
     Accounts,
+    Book,
+    FiscalYear,
     Item,
     PaymentEntry,
     Party,
@@ -291,6 +299,137 @@ def test_venta_credito_abono_parcial_y_anulacion_conservan_evidencia(request, en
             database.session.commit()
         database.session.rollback()
         assert database.session.get(GLEntry, cancelled_gl.id).is_cancelled is True
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_reversion_interperiodo_conserva_corte_aging_y_subledger(request, environment_fixture):
+    """A real AR invoice stays consistent in Aging/subledger across a later journal reversal."""
+    app = request.getfixturevalue(environment_fixture).app
+    invoice_id, customer_id, actor_id, _actor_name = _post_credit_invoice(app)
+    with app.app_context():
+        invoice = database.session.get(SalesInvoice, invoice_id)
+        assert invoice is not None
+        open_item = database.session.execute(
+            select(ARAPOpenItem).filter_by(document_type="sales_invoice", document_id=invoice_id)
+        ).scalar_one()
+        book_codes = database.session.scalars(select(Book.code).where(Book.entity == "cacao", Book.status == "activo")).all()
+
+        def report_total(cutoff: date) -> Decimal:
+            """Read both public report services and require identical document totals."""
+            aging = get_aging_report(
+                AgingFilters(company="cacao", party_type="customer", party_id=customer_id, as_of_date=cutoff)
+            )
+            subledger = get_ar_ap_subledger(
+                SubledgerFilters(company="cacao", party_type="customer", party_id=customer_id, as_of_date=cutoff)
+            )
+            assert aging.totals["total"] == subledger.totals["outstanding_amount"]
+            return aging.totals["total"]
+
+        opening_cutoff = date(2026, 5, 19)
+        assert report_total(opening_cutoff) == Decimal("100")
+        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id, as_of_date=opening_cutoff) == Decimal("100.0000")
+
+        adjustment = create_journal_draft(
+            {
+                "company": "cacao",
+                "posting_date": "2026-05-20",
+                "books": book_codes,
+                "transaction_currency": "NIO",
+                "base_currency": "NIO",
+                "exchange_rate": "1",
+                "reference": "Aplicación parcial para corte histórico",
+                "lines": [
+                    {"account": "4101", "debit": "40", "credit": "0", "currency": "NIO"},
+                    {
+                        "account": str(open_item.account_id),
+                        "debit": "0",
+                        "credit": "40",
+                        "currency": "NIO",
+                        "party_type": "customer",
+                        "party": customer_id,
+                        "reference_type": "invoice",
+                        "reference_open_item_id": str(open_item.id),
+                    },
+                ],
+            },
+            user_id=actor_id,
+        )
+        submit_journal(adjustment.id, user_id=actor_id)
+        adjustment_id = str(adjustment.id)
+        database.session.commit()
+        application_cutoff = date(2026, 5, 20)
+        assert report_total(application_cutoff) == Decimal("60.0000")
+        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id, as_of_date=application_cutoff) == Decimal(
+            "60.0000"
+        )
+        original_gl = {
+            row.id: (row.ledger_id, row.account_id, row.debit, row.credit)
+            for row in database.session.scalars(select(GLEntry).filter_by(voucher_id=adjustment_id)).all()
+        }
+        assert original_gl
+
+        fiscal_year = FiscalYear(
+            entity="cacao",
+            name=f"FY-AR-REV-{uuid4().hex[:8]}",
+            year_start_date=date(2027, 1, 1),
+            year_end_date=date(2027, 12, 31),
+            is_closed=False,
+            financial_closed=False,
+        )
+        database.session.add(fiscal_year)
+        database.session.flush()
+        database.session.add(
+            AccountingPeriod(
+                entity="cacao",
+                fiscal_year_id=fiscal_year.id,
+                name=f"Periodo reversa AR {uuid4().hex[:8]}",
+                status="open",
+                enabled=True,
+                is_closed=False,
+                start=date(2027, 1, 1),
+                end=date(2027, 12, 31),
+            )
+        )
+        database.session.commit()
+        reversal = duplicate_journal_as_reversal_draft(
+            adjustment_id,
+            user_id=actor_id,
+            reversal_date_raw=date(2027, 1, 15),
+            reason="Reversión interperíodo de aplicación",
+        )
+        reversal_id = str(reversal.id)
+        submit_journal(reversal_id, user_id=actor_id)
+        database.session.commit()
+
+        before_reversal_cutoff = date(2027, 1, 14)
+        after_reversal_cutoff = date(2027, 1, 15)
+        assert report_total(before_reversal_cutoff) == Decimal("60.0000")
+        assert report_total(after_reversal_cutoff) == Decimal("100.0000")
+        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id, as_of_date=before_reversal_cutoff) == Decimal(
+            "60.0000"
+        )
+        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id, as_of_date=after_reversal_cutoff) == Decimal(
+            "100.0000"
+        )
+        database.session.refresh(invoice)
+        database.session.refresh(open_item)
+        assert invoice.outstanding_amount == Decimal("100.0000")
+        assert open_item.unallocated_amount == Decimal("100.0000")
+        final_original_gl = {
+            row.id: (row.ledger_id, row.account_id, row.debit, row.credit)
+            for row in database.session.scalars(select(GLEntry).filter_by(voucher_id=adjustment_id)).all()
+        }
+        assert final_original_gl == original_gl
+        reversal_gl = database.session.scalars(select(GLEntry).filter_by(voucher_id=reversal_id)).all()
+        assert len(reversal_gl) == len(original_gl)
+        assert all(
+            sum((row.debit - row.credit for row in reversal_gl if row.ledger_id == ledger_id), Decimal("0")) == 0
+            for ledger_id in {row.ledger_id for row in reversal_gl}
+        )
 
 
 def test_anular_factura_usa_fecha_de_contabilizacion_de_nota_vinculada(entorno_contable, monkeypatch):
