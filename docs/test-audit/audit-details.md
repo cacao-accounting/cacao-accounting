@@ -1111,7 +1111,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_line_zero_amount.py` | 5 | audited; KEEP 5: el importe cero se conserva y solo el ausente se deriva; conciliación pendiente y tope de nota usan el cero persistido; las asignaciones activas se acumulan contra cantidad×tarifa; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.70 por W0621 preexistente); sin cambios; Refs: #1483 |
 | `tests/test_purchase_matching_pending_lines_1425.py` | 3 | audited; KEEP 3: con la línea de 10 agotada, la factura 2-way de 20 coincide con la pendiente (200, MATCH_OK) y 25 falla; el camino 3-way usa la tarifa de la recepción pendiente; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1425 |
 | `tests/test_purchase_note_duplicate_capacity_1821.py` | 2 | audited; KEEP 2: una nota en borrador no consume capacidad ni bloquea la factura; al aprobarla deja 60 y bloquea la anulación; duplicar crea una nota borrador con relación activa sin autodescontarse y permite validar 40 sobre 60; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.84 por R0913 preexistente); sin cambios; Refs: #1821 |
-| `tests/test_purchase_note_source_selector_1795.py` | 5 | pending |
+| `tests/test_purchase_note_source_selector_1795.py` | 5 | audited; KEEP 5: el formulario sin origen ofrece el selector de facturas aprobadas, con `from_invoice` mantiene origen/grilla, solo se ofrecen aprobadas, el POST sin origen no crea la nota y una compañía inyectada no expone facturas ajenas; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1795 |
 | `tests/test_purchase_order_approval_supplier.py` | 15 | pending |
 | `tests/test_purchase_order_award_validation.py` | 40 | pending |
 | `tests/test_purchase_order_import_tax_1059.py` | 6 | pending |
@@ -8229,6 +8229,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: solo las notas aprobadas consumen capacidad; el borrador copiado no debe autodescontarse al validarse. La prueba usa relaciones canónicas y verifica el importe copiado.
 - Capacidad de detección: contar borradores dejaría 20 o 60 incorrectos; no copiar la relación o descontar el duplicado haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.84 pasan. Pylint conserva `R0913`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_note_source_selector_1795.py`
+
+- Módulo: S2P / notas de crédito, selector de factura origen en el alta desde la lista (#1795).
+- Línea base y final: 5 passed en 12.84 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. Sin origen aparece `from_invoice` con facturas aprobadas; con `from_invoice` se conserva el id, `source_type=purchase_invoice`/`source_id` y no aparece el selector; borradores y notas no se ofrecen; una compañía sin facturas devuelve lista vacía; el POST sin origen no persiste; una compañía inyectada por query string no expone facturas ajenas.
+- Recálculo/contrato: solo facturas aprobadas y de compañías autorizadas pueden ser origen; el formulario debe mantener la grilla de pendientes al elegir. Las pruebas cubren UI, servicio y aislamiento multiempresa.
+- Capacidad de detección: ofrecer un borrador/nota o una factura de otra compañía haría fallar las etiquetas; aceptar el POST sin origen crearía una nota inválida. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
