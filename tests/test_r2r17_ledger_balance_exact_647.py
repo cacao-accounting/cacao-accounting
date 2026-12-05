@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 """Regresión #647: el GL no acepta tolerancia de un centavo."""
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ def _line(account: str, debit: str, credit: str) -> JournalEntryLineProforma:
 
 
 def test_proforma_balance_requires_exact_equality() -> None:
+    """La proforma exige igualdad exacta, sin tolerancia de un centavo."""
     proforma = JournalEntryProforma(
         lines=[
             _line("1000", "10.0000", "0"),
@@ -34,6 +36,7 @@ def test_proforma_balance_requires_exact_equality() -> None:
 
 
 def test_ledger_balance_rejects_one_cent_difference() -> None:
+    """Una diferencia de un centavo por libro se rechaza."""
     entries = [
         GLEntry(ledger_id="L1", debit=Decimal("10.00"), credit=Decimal("0.00")),
         GLEntry(ledger_id="L1", debit=Decimal("0.00"), credit=Decimal("9.99")),
@@ -44,6 +47,7 @@ def test_ledger_balance_rejects_one_cent_difference() -> None:
 
 
 def test_ledger_balance_accepts_exact_totals() -> None:
+    """Débitos y créditos exactamente iguales se aceptan."""
     entries = [
         GLEntry(ledger_id="L1", debit=Decimal("10.00"), credit=Decimal("0.00")),
         GLEntry(ledger_id="L1", debit=Decimal("0.00"), credit=Decimal("10.00")),
