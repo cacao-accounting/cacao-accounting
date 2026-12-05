@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""#1776: reintento idempotente recupera aplicaci?n recurrente pendiente."""
+"""#1776: reintento idempotente recupera aplicación recurrente pendiente."""
 
 from __future__ import annotations
 
@@ -74,6 +74,7 @@ def _seed(env, *, code: str) -> tuple[str, str, str, date]:
 
 
 def test_retry_recovers_pending_draft_application(entorno_contable_aislado):
+    """Un reintento reutiliza la aplicación pendiente y somete el asiento."""
     env = entorno_contable_aislado
     tpl_id, fy_id, uid, app_date = _seed(env, code="TPL1776OK")
 
@@ -84,7 +85,7 @@ def test_retry_recovers_pending_draft_application(entorno_contable_aislado):
         assert journal is not None
         assert journal.status == "draft"
 
-        # Fallo parcial simulado: la aplicaci?n qued? pendiente. Reintento debe recuperar.
+        # Fallo parcial simulado: la aplicación quedó pendiente. El reintento debe recuperar.
         app2 = apply_recurring_template(tpl_id, fy_id, "Mayo 2026", app_date, uid, company="cacao")
         assert app2.id == app1.id
         journal = database.session.get(ComprobanteContable, app2.journal_id)
@@ -96,6 +97,7 @@ def test_retry_recovers_pending_draft_application(entorno_contable_aislado):
 
 
 def test_retry_pending_with_unrecoverable_journal_requires_manual(entorno_contable_aislado):
+    """Un asiento no recuperable obliga a revisión manual."""
     env = entorno_contable_aislado
     tpl_id, fy_id, uid, app_date = _seed(env, code="TPL1776BAD")
 
