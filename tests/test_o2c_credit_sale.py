@@ -20,6 +20,7 @@ from cacao_accounting.database import (
     ARAPLedgerEntry,
     ARAPOpenItem,
     AccountingPeriod,
+    CompanyParty,
     DocumentRelation,
     DocumentTransition,
     DeliveryNote,
@@ -30,6 +31,9 @@ from cacao_accounting.database import (
     Item,
     PaymentEntry,
     Party,
+    PurchaseInvoice,
+    PurchaseInvoiceItem,
+    PurchaseMatchingConfig,
     SalesInvoice,
     SalesInvoiceItem,
     User,
@@ -112,6 +116,84 @@ def _post_credit_invoice(app) -> tuple[str, str, str, str]:
             submit_document(invoice)
         database.session.commit()
         return str(invoice.id), str(customer.id), str(actor.id), actor.name
+
+
+def _post_credit_purchase_invoice(app) -> tuple[str, str, str, str]:
+    """Post a supplier service invoice to seed the symmetric AP report scenario."""
+    with app.app_context():
+        supplier = database.session.execute(select(Party).where(Party.code == "PRV001")).scalar_one()
+        supplier_company = database.session.execute(
+            select(CompanyParty).filter_by(company="cacao", party_id=supplier.id)
+        ).scalar_one()
+        supplier_company.allow_purchase_invoice_without_order = True
+        supplier_company.allow_purchase_invoice_without_receipt = True
+        matching = database.session.execute(select(PurchaseMatchingConfig).filter_by(company="cacao")).scalar_one_or_none()
+        if matching is None:
+            matching = PurchaseMatchingConfig(
+                company="cacao",
+                matching_type="2-way",
+                require_purchase_order=False,
+                bridge_account_required=False,
+                auto_reconcile=False,
+            )
+            database.session.add(matching)
+        matching.require_purchase_order = False
+        matching.bridge_account_required = False
+        matching.auto_reconcile = False
+        actor = database.session.execute(select(User).where(User.user == "admin")).scalar_one()
+        item = Item(
+            code=f"AP-REV-SVC-{uuid4().hex[:8]}",
+            name="Servicio para corte AP",
+            item_type="service",
+            is_stock_item=False,
+            is_purchase_item=True,
+            default_uom="UND",
+        )
+        database.session.add(item)
+        database.session.flush()
+        expense = database.session.execute(
+            select(Accounts).where(Accounts.entity == "cacao", Accounts.code == "5201")
+        ).scalar_one()
+        invoice = PurchaseInvoice(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            document_date=date(2026, 5, 15),
+            document_no=f"AP-REV-{uuid4().hex[:8]}",
+            supplier_invoice_no=f"AP-REV-{uuid4().hex[:8]}",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            document_type="purchase_invoice",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            total=Decimal("100"),
+            base_total=Decimal("100"),
+            grand_total=Decimal("100"),
+            base_grand_total=Decimal("100"),
+            outstanding_amount=Decimal("100"),
+            base_outstanding_amount=Decimal("100"),
+        )
+        database.session.add(invoice)
+        database.session.flush()
+        database.session.add(
+            PurchaseInvoiceItem(
+                purchase_invoice_id=invoice.id,
+                item_code=item.code,
+                item_name=item.name,
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom="UND",
+                rate=Decimal("100"),
+                amount=Decimal("100"),
+                base_amount=Decimal("100"),
+                expense_account_id=expense.id,
+            )
+        )
+        database.session.flush()
+        with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
+            submit_document(invoice)
+        database.session.commit()
+        return str(invoice.id), str(supplier.id), str(actor.id), actor.name
 
 
 def _post_partial_customer_payment(app, invoice_id: str, customer_id: str, actor_id: str) -> str:
@@ -302,36 +384,52 @@ def test_venta_credito_abono_parcial_y_anulacion_conservan_evidencia(request, en
 
 
 @pytest.mark.parametrize(
-    "environment_fixture",
-    ["entorno_contable_aislado", "entorno_contable_postgresql"],
-    ids=["sqlite", "postgresql"],
+    ("environment_fixture", "party_type"),
+    [
+        ("entorno_contable_aislado", "customer"),
+        ("entorno_contable_aislado", "supplier"),
+        ("entorno_contable_postgresql", "customer"),
+        ("entorno_contable_postgresql", "supplier"),
+    ],
+    ids=["sqlite-ar", "sqlite-ap", "postgresql-ar", "postgresql-ap"],
 )
-def test_reversion_interperiodo_conserva_corte_aging_y_subledger(request, environment_fixture):
-    """A real AR invoice stays consistent in Aging/subledger across a later journal reversal."""
+def test_reversion_interperiodo_conserva_corte_aging_y_subledger(request, environment_fixture, party_type):
+    """Real AP/AR invoices stay consistent in Aging/subledger after later journal reversal."""
     app = request.getfixturevalue(environment_fixture).app
-    invoice_id, customer_id, actor_id, _actor_name = _post_credit_invoice(app)
+    if party_type == "customer":
+        invoice_id, party_id, actor_id, _actor_name = _post_credit_invoice(app)
+        invoice_model = SalesInvoice
+        document_type = "sales_invoice"
+        party_line_side = {"debit": "0", "credit": "40"}
+        offset_line = {"account": "4101", "debit": "40", "credit": "0", "currency": "NIO"}
+    else:
+        invoice_id, party_id, actor_id, _actor_name = _post_credit_purchase_invoice(app)
+        invoice_model = PurchaseInvoice
+        document_type = "purchase_invoice"
+        party_line_side = {"debit": "40", "credit": "0"}
+        offset_line = {"account": "1102", "debit": "0", "credit": "40", "currency": "NIO"}
     with app.app_context():
-        invoice = database.session.get(SalesInvoice, invoice_id)
+        invoice = database.session.get(invoice_model, invoice_id)
         assert invoice is not None
         open_item = database.session.execute(
-            select(ARAPOpenItem).filter_by(document_type="sales_invoice", document_id=invoice_id)
+            select(ARAPOpenItem).filter_by(document_type=document_type, document_id=invoice_id)
         ).scalar_one()
         book_codes = database.session.scalars(select(Book.code).where(Book.entity == "cacao", Book.status == "activo")).all()
 
         def report_total(cutoff: date) -> Decimal:
             """Read both public report services and require identical document totals."""
             aging = get_aging_report(
-                AgingFilters(company="cacao", party_type="customer", party_id=customer_id, as_of_date=cutoff)
+                AgingFilters(company="cacao", party_type=party_type, party_id=party_id, as_of_date=cutoff)
             )
             subledger = get_ar_ap_subledger(
-                SubledgerFilters(company="cacao", party_type="customer", party_id=customer_id, as_of_date=cutoff)
+                SubledgerFilters(company="cacao", party_type=party_type, party_id=party_id, as_of_date=cutoff)
             )
             assert aging.totals["total"] == subledger.totals["outstanding_amount"]
             return aging.totals["total"]
 
         opening_cutoff = date(2026, 5, 19)
         assert report_total(opening_cutoff) == Decimal("100")
-        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id, as_of_date=opening_cutoff) == Decimal("100.0000")
+        assert ARAPLedgerEntry.document_balance(document_type, invoice_id, as_of_date=opening_cutoff) == Decimal("100.0000")
 
         adjustment = create_journal_draft(
             {
@@ -343,14 +441,13 @@ def test_reversion_interperiodo_conserva_corte_aging_y_subledger(request, enviro
                 "exchange_rate": "1",
                 "reference": "Aplicación parcial para corte histórico",
                 "lines": [
-                    {"account": "4101", "debit": "40", "credit": "0", "currency": "NIO"},
+                    offset_line,
                     {
                         "account": str(open_item.account_id),
-                        "debit": "0",
-                        "credit": "40",
+                        **party_line_side,
                         "currency": "NIO",
-                        "party_type": "customer",
-                        "party": customer_id,
+                        "party_type": party_type,
+                        "party": party_id,
                         "reference_type": "invoice",
                         "reference_open_item_id": str(open_item.id),
                     },
@@ -363,9 +460,7 @@ def test_reversion_interperiodo_conserva_corte_aging_y_subledger(request, enviro
         database.session.commit()
         application_cutoff = date(2026, 5, 20)
         assert report_total(application_cutoff) == Decimal("60.0000")
-        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id, as_of_date=application_cutoff) == Decimal(
-            "60.0000"
-        )
+        assert ARAPLedgerEntry.document_balance(document_type, invoice_id, as_of_date=application_cutoff) == Decimal("60.0000")
         original_gl = {
             row.id: (row.ledger_id, row.account_id, row.debit, row.credit)
             for row in database.session.scalars(select(GLEntry).filter_by(voucher_id=adjustment_id)).all()
@@ -409,10 +504,10 @@ def test_reversion_interperiodo_conserva_corte_aging_y_subledger(request, enviro
         after_reversal_cutoff = date(2027, 1, 15)
         assert report_total(before_reversal_cutoff) == Decimal("60.0000")
         assert report_total(after_reversal_cutoff) == Decimal("100.0000")
-        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id, as_of_date=before_reversal_cutoff) == Decimal(
+        assert ARAPLedgerEntry.document_balance(document_type, invoice_id, as_of_date=before_reversal_cutoff) == Decimal(
             "60.0000"
         )
-        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id, as_of_date=after_reversal_cutoff) == Decimal(
+        assert ARAPLedgerEntry.document_balance(document_type, invoice_id, as_of_date=after_reversal_cutoff) == Decimal(
             "100.0000"
         )
         database.session.refresh(invoice)
