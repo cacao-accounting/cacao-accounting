@@ -1122,7 +1122,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_quotation_award_unique.py` | 1 | audited; REFACTOR 1: corrige acentos corruptos en autoría/docstrings/moneda; KEEP 1: dos filas de adjudicación sobre el mismo comparativo violan el único y queda una; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.33 por W0621 preexistente); commit pendiente; Refs: #2140, #2294 |
 | `tests/test_purchase_receipt_document_no_detail.py` | 3 | audited; KEEP 3: el detalle por id expone acciones reales, por document_no resuelve con una compañía autorizada y con numeración duplicada entre compañías responde 409 sin elegir arbitrariamente; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.60 por W0621 preexistente); sin cambios; Refs: #2105 |
 | `tests/test_purchase_receipt_edit_currency.py` | 4 | pending |
-| `tests/test_purchase_receipt_return_approval.py` | 8 | pending |
+| `tests/test_purchase_receipt_return_approval.py` | 8 | audited; REFACTOR 1: simplifica cinco `== []` a `not ...`; KEEP 8 (origen OC, cantidad, devoluciones secuenciales, compañía/proveedor, relectura de origen y allocations canceladas); baseline/final 8 passed con xdist; seis linters OK (Pylint 9.87 por R0914 preexistente); commit pendiente; Refs: #2283 |
 | `tests/test_purchase_receipt_return_cancel_postgresql.py` | 2 | pending |
 | `tests/test_purchase_receipt_return_concurrency_database.py` | 1 | pending |
 | `tests/test_purchase_receipt_return_posting.py` | 7 | pending |
@@ -8340,6 +8340,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar la moneda inactiva mutaría la recepción; no hidratar la compañía generaría serie incorrecta. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base del worker con limpieza explícita; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_receipt_return_approval.py`
+
+- Módulo: S2P / devoluciones físicas, aprobación, origen OC y relectura de allocations (#2283).
+- Línea base y final: 8 passed en 13.46 s con xdist.
+- Clasificación: REFACTOR 1. Se sustituyeron cinco `assert _asignaciones(...) == []` por `assert not ...`, eliminando `C1803`; no cambia el comportamiento. KEEP 8: devolución de 2 se aprueba y 6 excede lo recibido; dos devoluciones secuenciales respetan lo ya asignado; compañía/proveedor distintos se rechazan; la aprobación relee una recepción cancelada en otra sesión; la conciliación también relee; las allocations canceladas en otra sesión se reconsultan.
+- Recálculo/contrato: lo devuelto no puede exceder lo recibido (4 o 5 según el caso); el origen debe seguir aprobado y de la misma compañía/proveedor; la caché no debe reutilizar estado obsoleto. Las pruebas mutan desde otra sesión y verifican el rechazo/estado.
+- Capacidad de detección: aceptar 6, ignorar allocations previas o confiar en la entidad cacheada permitiría sobredevolver. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base aislada con posteo real; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.87 pasan. Pylint conserva `R0914`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #2283.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
