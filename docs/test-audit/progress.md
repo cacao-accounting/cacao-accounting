@@ -6447,3 +6447,13 @@
 - Mutation testing: mutación temporal del guard enum para permitir todo valor desconocido hizo fallar los 6 casos directos, incluyendo el caso no string/lista que alcanzó error de binding. Se restauró `matching_config_service.py`; `git diff --quiet -- cacao_accounting/matching_config_service.py` confirmó que no hay cambios de producto.
 - Linters: Black, Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. Sin modificaciones productivas, fixtures comunes, workflows, dependencias o política de coverage.
 - Commit de pruebas: `02e713dc` (`test: valida contratos de tolerancia matching`).
+
+### Revisión individual: `tests/test_matching_config_hydration.py`
+
+- Módulo: configuración de matching S2P/AP y O2C/AR. Contrato del issue #2012: la compañía seleccionada debe mostrar la política guardada y volver a publicar el formulario completo sin cambiarla; POST parcial o con campos ausentes no modifica configuración ni genera solicitudes de aprobación.
+- Línea base: 23 passed en 11.04 s con xdist. Resultado final: 23 passed en 10.34 s con xdist; junto con `test_matching_config_enum_validation.py` y `test_matching_config_legacy_invalid.py`: 58 passed en 13.50 s.
+- Clasificación: REFACTOR los casos de hidratación de compras/ventas para leer controles exitosos y valores de formulario mediante parser HTML, no regex atadas al markup. REFACTOR los dos POST completos: extraen y envían la forma real renderizada, exigen mensaje de éxito y comparan la política persistida antes/después. KEEP los POST parciales y cada omisión individual de campo; comprueban datos persistidos y que no se crean solicitudes de aprobación. Conteo 23→23, sin eliminar escenarios.
+- Comprobación de valores: las tolerancias existentes son configuración, no cálculos derivados; se verifica su round-trip exacto: compras 5.0000 y 3.0000, ventas 4.5000. La configuración booleana esperada (`False` en requisitos/desactivaciones, `True` para permitir diferencia y aplicar adelantos) se confirma contra estado persistido.
+- Mutation testing: se movió temporalmente el campo oculto `_no` delante del checkbox en los dos templates. Los dos POST completos fallaron al comparar el estado persistido (las casillas verdaderas pasaron a falsas). Templates restaurados byte por byte, `git diff --quiet -- cacao_accounting` confirmó ausencia de cambios productivos y el archivo volvió a pasar.
+- Aislamiento/calidad: UUID por compañía, cleanup del módulo restaurando su estado anterior; ninguna fixture compartida modificada. Black (127), Ruff, Flake8, mypy, Pylint 10/10, pydocstyle y `git diff --check` pasan. Sin cambios a producción, workflows, configuración xdist, dependencias o coverage.
+- Commit de pruebas: `2b21cc1b` (`test: refactor matching form contracts`).
