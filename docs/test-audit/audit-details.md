@@ -1028,7 +1028,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_reconciliation_currency_selector.py` | 4 | audited; KEEP 4: selector muestra moneda funcional si el fondo no define, conserva la explícita, persiste la mostrada y la usa en edición; baseline/final 4 passed con xdist; seis linters OK; sin cambios; Refs: #2341 |
 | `tests/test_petty_cash_reconciliation_form_state.py` | 2 | audited; KEEP 2: edición y alta rechazadas conservan fecha, conteo, compañía, fondo y explicación sin alterar lo persistido; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.64 por W0621 preexistente); sin cambios; Refs: #1884 |
 | `tests/test_petty_cash_reconciliation_identity.py` | 3 | audited; KEEP 3: lista y edición identifican fondo, compañía y moneda sin exponer ULID; alta anuncia moneda y conserva el id como valor; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #1883 |
-| `tests/test_petty_cash_reconciliation_race.py` | 4 | pending |
+| `tests/test_petty_cash_reconciliation_race.py` | 4 | audited; REFACTOR 1: verifica que el lock precede al chequeo de duplicados; KEEP 3 (duplicado, alta rechazada y conflicto de unicidad con sesión reutilizable); PostgreSQL-only skip local documentado; baseline/final 3 passed, 1 skipped con xdist; mutación de orden detectada; seis linters OK (Pylint 9.82 por W0613 preexistente); commit `6c4e0096`; Refs: #2082 |
 | `tests/test_petty_cash_replenish_concurrency.py` | 3 | pending |
 | `tests/test_petty_cash_replenish_multicurrency_1270.py` | 2 | pending |
 | `tests/test_petty_cash_replenish_selector.py` | 2 | pending |
@@ -7400,6 +7400,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: las aserciones de nombre, compañía, moneda y ausencia del ULID fallarían si la vista volviera a mostrar el identificador o importes sin unidad monetaria. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0621` por el nombre del fixture, patrón preexistente. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_reconciliation_race.py`
+
+- Módulo: CTM / caja chica, serialización de la creación de conciliaciones y conflicto de unicidad (#2082).
+- Línea base: 3 passed, 1 skipped en 9.63 s con xdist. Resultado final: 3 passed, 1 skipped en 8.93 s con xdist. El caso PostgreSQL se omite en SQLite; queda documentado como limitación de entorno y no bloquea el avance.
+- Clasificación: REFACTOR 1 prueba para registrar el orden real de `lock_default_scope` y `_existing_petty_cash_reconciliation`, exigiendo `lock, check, lock, check`; KEEP los otros tres casos: duplicado detectado, alta HTTP rechazada que conserva los datos y colisión de unicidad que revierte y deja la sesión reutilizable.
+- Recálculo/contrato: la primera creación persiste una fila; la segunda, con misma caja y fecha, debe fallar con `ValueError` sin duplicar. En PostgreSQL, dos conexiones concurrentes deben producir exactamente un `created` y un `duplicate`, con una sola fila persistida.
+- Capacidad de detección: invertir el orden en el servicio (chequeo antes del lock) hizo fallar la prueba con `check` en la posición esperada de `lock`; la mutación se restauró y la fuente productiva quedó limpia.
+- Calidad/paralelismo: app SQLite aislada en los casos locales; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.82 pasan. Pylint conserva `W0613` por el parámetro `entorno_contable` no usado, preexistente; se usó `getattr` para no introducir `W0212`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: `6c4e0096` (`test: verifica orden del lock de conciliación`), Refs: #2082.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
