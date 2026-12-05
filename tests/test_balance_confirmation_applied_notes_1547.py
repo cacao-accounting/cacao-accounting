@@ -12,6 +12,7 @@ aplicaciones que el ledger ya refleja.
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select
 
 from cacao_accounting.contabilidad.balance_confirmation import get_open_documents_at_cutoff
@@ -108,8 +109,7 @@ def _relation(
     amount: Decimal,
     *,
     status: str = "active",
-    cancelled_at: datetime | None = None,
-    reversed_at: datetime | None = None,
+    ended_at: datetime | None = None,
 ) -> DocumentRelation:
     """Vincula una nota con la factura que revierte."""
     relation = DocumentRelation(
@@ -123,8 +123,8 @@ def _relation(
         relation_type="invoice_reversal",
         status=status,
         created=datetime(2026, 5, 1, tzinfo=UTC),
-        cancelled_at=cancelled_at,
-        reversed_at=reversed_at,
+        cancelled_at=ended_at if status == "cancelled" else None,
+        reversed_at=ended_at if status == "reverted" else None,
     )
     database.session.add(relation)
     database.session.flush()
@@ -186,7 +186,7 @@ def test_confirmacion_relacion_cancelada_antes_del_corte_no_descuenta(entorno_co
             note,
             Decimal("30"),
             status="cancelled",
-            cancelled_at=datetime(2026, 5, 20, 12, tzinfo=UTC),
+            ended_at=datetime(2026, 5, 20, 12, tzinfo=UTC),
         )
         database.session.commit()
 
@@ -210,7 +210,7 @@ def test_confirmacion_relacion_revertida_despues_del_corte_sigue_aplicada(entorn
             note,
             Decimal("30"),
             status="reverted",
-            reversed_at=datetime(2026, 7, 1, 12, tzinfo=UTC),
+            ended_at=datetime(2026, 7, 1, 12, tzinfo=UTC),
         )
         database.session.commit()
 
@@ -218,6 +218,32 @@ def test_confirmacion_relacion_revertida_despues_del_corte_sigue_aplicada(entorn
 
         assert Decimal(items[invoice.id]["outstanding_amount"]) == Decimal("70")
         assert note.id not in items
+
+
+@pytest.mark.parametrize("status", ["cancelled", "reverted"])
+def test_confirmacion_relacion_termina_en_la_fecha_de_corte(entorno_contable_aislado, status: str):
+    """Una relación terminada el mismo día del corte ya no se aplica."""
+    app = entorno_contable_aislado.app
+    ended_at = datetime(2026, 6, 1, 23, 59, tzinfo=UTC)
+    with app.app_context():
+        party_id = _customer_id()
+        invoice = _sales_document(party_id, Decimal("100"))
+        _ledger_row(invoice, party_id, "ar", Decimal("100"), "opening")
+        note = _sales_document(party_id, Decimal("30"), "sales_credit_note")
+        _ledger_row(note, party_id, "ar", Decimal("-30"), "opening")
+        _relation(
+            invoice,
+            note,
+            Decimal("30"),
+            status=status,
+            ended_at=ended_at,
+        )
+        database.session.commit()
+
+        items = _items_by_id(get_open_documents_at_cutoff("cacao", party_id, "customer", CORTE))
+
+        assert Decimal(items[invoice.id]["outstanding_amount"]) == Decimal("100")
+        assert Decimal(items[note.id]["outstanding_amount"]) == Decimal("-30")
 
 
 def test_confirmacion_no_descuenta_dos_veces_la_aplicacion_del_ledger(entorno_contable_aislado):
