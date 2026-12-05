@@ -1144,7 +1144,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_return_receipt_landed_cost_once_1219.py` | 1 | audited; KEEP 1: un landed cost ya incluido en la capa (rate 12) no se suma otra vez (0 adicional) y 2 unidades devueltas cuestan 24; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1219 |
 | `tests/test_purchase_rfq_supplier_role.py` | 14 | audited; KEEP 14: el alta/edición rechazan cliente/ID inexistente/proveedor no vigente sin mutar, aceptan proveedor o sin proveedor, conservan el borrador ante línea inválida y la lectura histórica sigue disponible; baseline/final 14 passed con xdist; seis linters OK (Pylint 9.53 por W0613 preexistente); sin cambios; Refs: #2136, #1947, #2319 |
 | `tests/test_purchase_sourcing_authorization.py` | 26 | audited; KEEP 26: solo rol activo autoriza (revocado/legacy no), admin conserva excepción, justificación en blanco no autoriza oferta única/no recomendada, cantidad se limita en UOM base y conserva UOM de oferta, cierre manual bloquea rondas/awards y colisiones se traducen a error de dominio; baseline/final 26 passed con xdist; seis linters OK (Pylint 9.28 por W0621 preexistente); sin cambios; Refs: #1422, #2136 |
-| `tests/test_purchase_sourcing_config_i18n.py` | 2 | pending |
+| `tests/test_purchase_sourcing_config_i18n.py` | 2 | audited; REFACTOR 1: usa `usefixtures` y define `anterior`, Pylint 10/10; KEEP 2 (mínimo no numérico y cero no persisten ni filtran `int()`; muestran mensajes traducibles); baseline/final 2 passed con xdist; seis linters OK; commit pendiente de push; Refs: #1996 |
 | `tests/test_purchase_sourcing_cta_permissions.py` | 16 | pending |
 | `tests/test_purchase_sourcing_offer_line_1482.py` | 3 | pending |
 | `tests/test_purchase_sourcing_rate_precision.py` | 1 | pending |
@@ -8560,6 +8560,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar revocado/legacy, justificación vacía o reabrir un cierre haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en archivo con `StaticPool`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.28 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_sourcing_config_i18n.py`
+
+- Módulo: compras / abastecimiento, validación traducible del mínimo de ofertas (#1996).
+- Línea base y final: 2 passed en 8.28 s con xdist.
+- Clasificación: REFACTOR 1. Se reemplazó el parámetro del fixture por `@pytest.mark.usefixtures` y se inicializó `anterior = False` antes del branch, eliminando `W0613`/`W0621`/`E0606`; Pylint pasó de 8.06 a 10/10. KEEP 2: `not-a-number` y `0` se rechazan con mensajes traducibles, no persisten la configuración y no exponen el error interno de `int()`.
+- Recálculo/contrato: el mínimo debe ser entero ≥ 1; un POST inválido no debe mutar `PURCHASE_MINIMUM_REQUIRED_OFFERS` ni `PURCHASE_REQUIRE_OFFER_COMPARISON`. La prueba compara los valores persistidos antes/después.
+- Capacidad de detección: aceptar 0 o texto persistiría una configuración inválida; dejar el mensaje de Python filtraría el error. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1996.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
