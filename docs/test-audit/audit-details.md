@@ -1033,7 +1033,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_replenish_multicurrency_1270.py` | 2 | audited; REFACTOR 2: agrega pago USD 10, línea bancaria 10 USD y base 360 NIO; sin tasa exige ausencia de pago y solicitud aún aprobada; baseline/final 2 passed con xdist; mutación de importe detectada (saldo 12.960); seis linters OK; commit `66858a5d`; Refs: #1270 |
 | `tests/test_petty_cash_replenish_selector.py` | 2 | audited; KEEP 2: plantilla usa selector y la lista HTTP solo ofrece cuentas activas de la compañía, excluyendo inactivas y ajenas; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.61 por R0914/W0613 preexistentes); sin cambios; Refs: #1946 |
 | `tests/test_petty_cash_replenishment_append_only_link.py` | 25 | audited; REFACTOR 1: el corte histórico usa solo el total público y se retira el helper privado; KEEP 24 (vínculo append-only, liberación tras cancelación, bloqueo de update/delete por ORM/Core/SQL en ambos modos, rollback y concurrencia); baseline/final 25 passed con xdist; mutación del corte detectada; seis linters OK (Pylint 9.32 por W0621/R0917/C1803 preexistentes); commit `4cc39b81`; Refs: #1987 |
-| `tests/test_petty_cash_replenishment_approval.py` | 23 | pending |
+| `tests/test_petty_cash_replenishment_approval.py` | 23 | audited; KEEP 23: autorización y separación de aprobador, liquidación de vale con GL balanceado, cancelación con reversión append-only, bloqueos y rollbacks, cursores SQLite y carreras de serie/fondo/ajuste; baseline/final 23 passed con xdist; seis linters OK (Pylint 9.53 por W0621/W0212/R0914/R0915 preexistentes); sin cambios; sin issue único (flujo CTM) |
 | `tests/test_petty_cash_replenishment_hydration.py` | 3 | pending |
 | `tests/test_petty_cash_replenishment_labels.py` | 3 | pending |
 | `tests/test_petty_cash_status_i18n.py` | 3 | pending |
@@ -7450,6 +7450,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: eliminar el filtro de fecha de `_petty_cash_expense_reserved` hizo fallar `test_corte_anterior_conserva_el_gasto_como_pendiente` con total 0 en lugar de 85; la mutación se restauró y la fuente productiva quedó limpia.
 - Calidad/paralelismo: SQLite en archivo temporal por prueba con `drop` implícito, sin compartir estado entre workers; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.32 pasan. Pylint conserva `W0621`, `R0917` y `C1803` preexistentes. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `4cc39b81` (`test: elimina helper privado en reposición append-only`), Refs: #1987.
+
+### Revisión individual: `tests/test_petty_cash_replenishment_approval.py`
+
+- Módulo: CTM / caja chica, autorización de reposiciones, liquidación y cancelación de gastos, cursores de escritura SQLite, series documentales y concurrencia de ajustes (flujo CTM; issues #1093, #1232, #1987 y relacionados).
+- Línea base y final: 23 passed en 20.76 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 23. Cubre contratos de negocio y de persistencia, no detalles privados: el editor no autoriza y el aprobador sí; la política de aprobador distinto se activa y desactiva; el vale entregado se liquida con un solo gasto y un GL balanceado de 75; el gasto cancelado conserva las líneas originales intactas, agrega reversión 1:1 y reabre el vale; un gasto sin comprobante no se cancela; la reversión de período posterior afecta el saldo solo desde su fecha; los fallos inyectados en INSERT/UPDATE revierten gasto, vale, comprobante y GL; las carreras de liquidación, fondo por defecto, serie por defecto, bootstrap de series y ajuste de conciliación dejan un solo resultado; los cursores SQLite se liberan tras errores; y no se salta de aprobado a reembolsado sin Nota de Débito.
+- Recálculo/contrato: 75 NIO debitados al gasto y acreditados a caja chica; la cancelación deja el saldo en 0 y una reversión de 75 espejo; la conciliación con contado 90 y esperado 100 ajusta 10 NIO (débito gasto, crédito caja); el saldo al 31/10 sigue siendo -75 y al 15/11 es 0. Los conteos de filas verifican idempotencia: un gasto, un comprobante, dos líneas GL, un solo reembolso.
+- Capacidad de detección: las aserciones sobre snapshots de GL, estados persistidos, conteos y montos detectarían reescrituras, duplicados o transiciones no autorizadas; los casos SQLite de cursor comprueban que una transacción fallida no deje la conexión bloqueada. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en archivo temporal por prueba; los casos PostgreSQL/MySQL quedan condicionados a `CHECK_DATABASE` y se omiten localmente, limitación de entorno documentada. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.53 pasan; Pylint conserva `W0621`, `W0212`, `R0914` y `R0915` preexistentes. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
