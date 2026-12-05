@@ -29019,3 +29019,12 @@ msgstr "The document or book currency requires configured decimal precision."
 
 msgid "No se pudo construir el contexto contable del documento."
 msgstr "The document accounting context could not be built."
+
+msgid "Ajuste de redondeo"
+msgstr "Rounding adjustment"
+
+msgid "La línea de redondeo requiere libro y moneda."
+msgstr "The rounding line requires a book and a currency."
+
+msgid "La moneda funcional requiere precisión decimal configurada."
+msgstr "The functional currency requires configured decimal precision."

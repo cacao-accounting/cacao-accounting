@@ -18,7 +18,7 @@ from flask import Blueprint, flash, redirect, request, url_for
 from flask_login import current_user
 
 from cacao_accounting.exceptions import flash_error
-from cacao_accounting.currency_precision import currency_decimals as configured_currency_decimals
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals as configured_currency_decimals
 from cacao_accounting.numbers import coerce_decimal, money_quantum
 from cacao_accounting.default_scope import lock_default_scope
 
@@ -2188,6 +2188,10 @@ def replenish_petty_cash(
         base_currency,
         replenishment.request_date,
     )
+    try:
+        base_paid_amount = (bank_amount * exchange_rate).quantize(money_quantum(configured_currency_decimals(base_currency)))
+    except CurrencyPrecisionError as exc:
+        raise ValueError(_("La moneda funcional requiere precisión decimal configurada.")) from exc
     payment = PaymentEntry(
         payment_type="debit_note",
         company=replenishment.company,
@@ -2197,7 +2201,7 @@ def replenish_petty_cash(
         base_currency=base_currency,
         exchange_rate=exchange_rate,
         paid_amount=bank_amount,
-        base_paid_amount=(bank_amount * exchange_rate).quantize(money_quantum(currency_decimals(base_currency))),
+        base_paid_amount=base_paid_amount,
         unallocated_amount=bank_amount,
         paid_to_account_id=fund.account_id,
         posting_date=replenishment.request_date,

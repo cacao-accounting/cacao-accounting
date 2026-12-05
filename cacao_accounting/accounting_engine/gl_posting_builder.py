@@ -19,10 +19,14 @@ from cacao_accounting.contabilidad.posting import (
     _document_contexts,
     _lookup_exchange_rate,
 )
-from cacao_accounting.contabilidad.posting_service import LedgerContext
+from cacao_accounting.contabilidad.posting_service import (
+    LedgerContext,
+    create_book_currency_rounding_entry,
+    resolve_rounding_account_id,
+    rounding_difference_bound,
+)
 from cacao_accounting.database import (
     BankAccount,
-    CompanyDefaultAccount,
     GLEntry,
     PaymentEntry,
     PaymentReference,
@@ -80,59 +84,24 @@ def _rounding_entries_if_needed(
     if source_difference != 0:
         raise PostingError(_("El asiento pro-forma no balancea antes de cuantizarlo."))  # type: ignore[misc]
 
-    currency = str(ledger_context.company_currency or "")
-    try:
-        quantum = money_quantum(currency_decimals(currency))
-    except CurrencyPrecisionError as exc:
-        raise PostingError(_("La moneda de destino requiere precisión decimal configurada.")) from exc  # type: ignore[misc]
     quantized_line_count = sum(1 for line in proforma.lines if line.debit or line.credit)
-    rounding_bound = quantum * Decimal(quantized_line_count) / Decimal("2")
-    if abs(difference) > rounding_bound:
+    if abs(difference) > rounding_difference_bound(ledger_context.company_currency, quantized_line_count):
         raise PostingError(_("La diferencia del asiento excede el residuo explicable por redondeo."))  # type: ignore[misc]
 
     rounding_account_id = context.references.custom_references.get("default_rounding_account_id")
     if not rounding_account_id:
-        defaults = database.session.execute(
-            database.select(CompanyDefaultAccount).filter_by(company=context.company_id)
-        ).scalar_one_or_none()
-        rounding_account_id = getattr(defaults, "default_rounding_account_id", None)
+        rounding_account_id = resolve_rounding_account_id(context.company_id)
     if not rounding_account_id:
         raise PostingError(_("Configure la cuenta de redondeo antes de contabilizar este documento."))  # type: ignore[misc]
 
-    return [_build_book_currency_rounding_entry(context, ledger_context, str(rounding_account_id), difference)]
-
-
-def _build_book_currency_rounding_entry(
-    context: CalculationContext,
-    ledger_context: LedgerContext,
-    account_id: str,
-    difference: Decimal,
-) -> GLEntry:
-    """Create one rounding line denominated directly in the destination book currency."""
-    book_currency = ledger_context.company_currency
-    if not book_currency:
-        raise PostingError(_("El libro contable requiere una moneda funcional configurada."))  # type: ignore[misc]
-    amount = abs(difference)
-    rounding_context = replace(
-        ledger_context,
-        transaction_currency=book_currency,
-        document_base_currency=book_currency,
-        exchange_rate=Decimal("1"),
-        document_exchange_rate=Decimal("1"),
-    )
-    is_debit = difference < 0
-    return _create_gl_entry(  # type: ignore[misc]
-        context=rounding_context,
-        params=GLEntryParams(
-            account_id=account_id,
-            debit=amount if is_debit else Decimal("0"),
-            credit=Decimal("0") if is_debit else amount,
-            debit_in_account_currency=amount if is_debit else None,
-            credit_in_account_currency=None if is_debit else amount,
-            exchange_rate=Decimal("1"),
-            entry_remarks=f"Rounding Difference - {context.document_type}",
-        ),
-    )
+    return [
+        create_book_currency_rounding_entry(
+            ledger_context,
+            str(rounding_account_id),
+            difference,
+            remarks=_("Ajuste de redondeo"),
+        )
+    ]
 
 
 def _persistence_context(context: CalculationContext, ledger_context: LedgerContext) -> LedgerContext:

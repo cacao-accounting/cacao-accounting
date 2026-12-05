@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from datetime import date, datetime
 
@@ -787,6 +787,99 @@ def _to_company_currency(amount: Decimal, exchange_rate: Decimal, target_currenc
     return (amount * exchange_rate).quantize(money_quantum(decimals))
 
 
+def resolve_rounding_account_id(company: str) -> str | None:
+    """Return the configured rounding account for a company, if any."""
+    defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company=company)).scalar_one_or_none()
+    return getattr(defaults, "default_rounding_account_id", None)
+
+
+def rounding_difference_bound(currency: str | None, line_count: int) -> Decimal:
+    """Return the maximum difference explainable by per-line final quantization.
+
+    Cada línea se cuantiza a la unidad monetaria del libro destino; la suma de
+    los errores de redondeo no puede superar ``quantum * lineas / 2``.
+    """
+    try:
+        quantum = money_quantum(currency_decimals(currency))
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_("La moneda de destino requiere precisión decimal configurada.")) from exc
+    return quantum * Decimal(max(line_count, 1)) / Decimal("2")
+
+
+def create_book_currency_rounding_entry(
+    context: LedgerContext,
+    account_id: str,
+    difference: Decimal,
+    *,
+    remarks: str | None = None,
+) -> GLEntry:
+    """Build one GL correction line expressed directly in the book currency."""
+    book_currency = context.company_currency
+    if not book_currency:
+        raise PostingError(_("El libro contable requiere una moneda funcional configurada."))
+    amount = abs(difference)
+    rounding_context = replace(
+        context,
+        transaction_currency=book_currency,
+        document_base_currency=book_currency,
+        exchange_rate=Decimal("1"),
+        document_exchange_rate=Decimal("1"),
+    )
+    is_debit = difference < 0
+    return _create_gl_entry(
+        context=rounding_context,
+        params=GLEntryParams(
+            account_id=account_id,
+            debit=amount if is_debit else Decimal("0"),
+            credit=Decimal("0") if is_debit else amount,
+            debit_in_account_currency=amount if is_debit else None,
+            credit_in_account_currency=None if is_debit else amount,
+            exchange_rate=Decimal("1"),
+            entry_remarks=remarks or _("Ajuste de redondeo"),
+        ),
+    )
+
+
+def append_book_rounding_entries(
+    entries: list[GLEntry],
+    contexts: Sequence[LedgerContext],
+    document: Any,
+) -> list[GLEntry]:
+    """Balance legacy posting paths with the configured rounding account.
+
+    Solo corrige diferencias acotadas por la cuantización final de cada línea.
+    Una diferencia material sigue bloqueando el posting.
+    """
+    company = _company_for(document)
+    entries_by_ledger: dict[str, list[GLEntry]] = {}
+    for entry in entries:
+        entries_by_ledger.setdefault(str(entry.ledger_id), []).append(entry)
+    rounding_account_id: str | None = None
+    for context in contexts:
+        ledger_entries = entries_by_ledger.get(str(context.ledger_id), [])
+        debit = sum((_decimal_value(entry.debit) for entry in ledger_entries), Decimal("0"))
+        credit = sum((_decimal_value(entry.credit) for entry in ledger_entries), Decimal("0"))
+        difference = debit - credit
+        if difference == 0:
+            continue
+        line_count = sum(1 for entry in ledger_entries if _decimal_value(entry.debit) or _decimal_value(entry.credit))
+        if abs(difference) > rounding_difference_bound(context.company_currency, line_count):
+            raise PostingError(_("Las entradas GL generadas no balancean por libro contable."))
+        if rounding_account_id is None:
+            rounding_account_id = resolve_rounding_account_id(company)
+        if not rounding_account_id:
+            raise PostingError(_("Configure la cuenta de redondeo antes de contabilizar este documento."))
+        entries.append(
+            create_book_currency_rounding_entry(
+                context,
+                rounding_account_id,
+                difference,
+                remarks=_("Ajuste de redondeo"),
+            )
+        )
+    return entries
+
+
 def _inventory_currency(document: Any) -> str | None:
     """Return the functional currency used by StockBin and valuation layers.
 
@@ -1480,11 +1573,13 @@ def post_sales_invoice(document: SalesInvoice, ledger_code: str | None = None) -
 
     tax_result = _tax_result_for_document(document, items)
     entries: list[GLEntry] = []
-    for context in _document_contexts(document, ledger_code=ledger_code):
+    contexts = _document_contexts(document, ledger_code=ledger_code)
+    for context in contexts:
         _add_sales_receivable_entry(entries, context, receivable_account_id, document, items, tax_result)
         _add_sales_income_entries(entries, context, company, document, items)
         _append_sales_tax_entries(entries=entries, context=context, document=document, tax_result=tax_result)
 
+    entries = append_book_rounding_entries(entries, contexts, document)
     result = _add_entries(entries)
     _update_grand_total_if_needed(document, items)
     return result
@@ -1671,7 +1766,8 @@ def _create_purchase_invoice_gl_entries(
 ) -> list[GLEntry]:
     """Crea las entradas GL para una factura de compra sin motor de calculo."""
     entries: list[GLEntry] = []
-    for context in _document_contexts(document, ledger_code=ledger_code):
+    contexts = _document_contexts(document, ledger_code=ledger_code)
+    for context in contexts:
         _add_purchase_expense_entries(entries, context, company, document, items)
         _append_purchase_tax_entries(entries=entries, context=context, document=document, tax_result=tax_result)
         entries.append(
@@ -1682,7 +1778,7 @@ def _create_purchase_invoice_gl_entries(
                 party_id=document.supplier_id,
             )
         )
-    return entries
+    return append_book_rounding_entries(entries, contexts, document)
 
 
 def _add_purchase_expense_entries(
@@ -5557,6 +5653,12 @@ def post_comprobante_contable(document: ComprobanteContable, ledger_code: str | 
     is_fy_closing = bool(getattr(document, "is_fiscal_year_closing", False))
     contexts = _document_contexts(document, ledger_code=ledger_code)
     _validate_manual_reversal_ledgers(document, lines, contexts)
+    from cacao_accounting.contabilidad.journal_service import JournalValidationError, append_journal_rounding_lines
+
+    try:
+        lines = append_journal_rounding_lines(document, lines)
+    except JournalValidationError as exc:
+        raise PostingError(str(exc)) from exc
     for context in contexts:
         context_book = database.session.get(Book, context.ledger_id) if context.ledger_id else None
         total_value = Decimal("0")

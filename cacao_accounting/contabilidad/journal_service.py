@@ -29,6 +29,10 @@ from cacao_accounting.contabilidad.posting import (
     cancel_document,
     post_comprobante_contable,
 )
+from cacao_accounting.contabilidad.posting_service import (
+    resolve_rounding_account_id,
+    rounding_difference_bound,
+)
 from cacao_accounting.audit_trail_service import (
     log_cancel,
     log_comment,
@@ -78,6 +82,7 @@ JOURNAL_STATUS_SUBMITTED = "submitted"
 JOURNAL_STATUS_CANCELLED = "cancelled"
 JOURNAL_DUPLICABLE_STATUSES = {JOURNAL_STATUS_DRAFT, JOURNAL_STATUS_REJECTED, JOURNAL_STATUS_SUBMITTED}
 JOURNAL_REVERSAL_RETRY_LIMIT = 99_999
+JOURNAL_ROUNDING_LINE_MARKER = "__cacao_rounding__"
 AR_AP_ACCOUNT_TYPES = {"receivable", "payable", "customer_advance", "supplier_advance"}
 CUSTOMER_AR_AP_ACCOUNT_TYPES = {"receivable", "customer_advance"}
 
@@ -173,7 +178,10 @@ def create_journal_draft(
         data,
         books=_authorized_journal_books(data.company, data.books, user_id, "crear"),
     )
-    _validate_balanced_lines(data, allow_inactive_accounts=source_economic_line_ids is not None)
+    _validate_journal_lines(data, allow_inactive_accounts=source_economic_line_ids is not None)
+    books = _resolve_journal_books(data)
+    data = _apply_journal_rounding(data, books, preserve_existing=source_economic_line_ids is not None)
+    _validate_balanced_lines(data, books=books, allow_inactive_accounts=source_economic_line_ids is not None)
     _validate_line_books(data.company, data.books, data.lines)
     _validate_ar_ap_lines(data.company, data.lines, validate_references=source_economic_line_ids is None)
     primary_book = data.books[0] if data.books else None
@@ -741,7 +749,10 @@ def update_journal_draft(journal_id: str, payload: dict[str, Any], user_id: str)
     )
     exchange_rate = _journal_edit_exchange_rate(journal, data)
     data = replace(data, exchange_rate=exchange_rate)
-    _validate_balanced_lines(data, allow_inactive_accounts=bool(journal.reversal_of))
+    _validate_journal_lines(data, allow_inactive_accounts=bool(journal.reversal_of))
+    books = _resolve_journal_books(data)
+    data = _apply_journal_rounding(data, books, preserve_existing=bool(journal.reversal_of))
+    _validate_balanced_lines(data, books=books, allow_inactive_accounts=bool(journal.reversal_of))
     _validate_line_books(data.company, data.books, data.lines)
     _validate_ar_ap_lines(data.company, data.lines, validate_references=not bool(journal.reversal_of))
     primary_book = data.books[0] if data.books else None
@@ -975,21 +986,8 @@ def _normalize_line(raw_line: Any, fallback_order: int) -> JournalLineInput:
     )
 
 
-def _validate_journal_line(
-    company: str,
-    line: JournalLineInput,
-    account_cache: dict[str, Accounts | None],
-    *,
-    allow_inactive_account: bool = False,
-    allow_inactive_currency: bool = False,
-) -> None:
-    """Valida una linea individual del comprobante.
-
-    ``allow_inactive_account`` solo lo usa la creación de reversiones: la cuenta
-    histórica puede estar desactivada, pero debe existir, pertenecer a la
-    compañía y seguir siendo una cuenta hoja. El posteo revalida además que la
-    cuenta coincida con la línea GL de origen.
-    """
+def _validate_journal_line_amounts(line: JournalLineInput, *, allow_inactive_currency: bool = False) -> None:
+    """Validate the amount, currency, and rate of one journal line."""
     if not line.account:
         raise JournalValidationError(_("Cada linea debe tener una cuenta contable."))
     if line.debit < 0 or line.credit < 0:
@@ -1004,7 +1002,16 @@ def _validate_journal_line(
         raise JournalValidationError(_("El tipo de cambio de la línea debe ser mayor que cero."))
     if line.reference_exchange_rate is not None and line.reference_exchange_rate <= 0:
         raise JournalValidationError(_("El tipo de cambio de la referencia debe ser mayor que cero."))
-    _validate_journal_line_dimensions(company, line)
+
+
+def _journal_line_account(
+    company: str,
+    line: JournalLineInput,
+    account_cache: dict[str, Accounts | None],
+    *,
+    allow_inactive_account: bool = False,
+) -> Accounts:
+    """Resolve and validate the account referenced by a journal line."""
     account = account_cache.get(line.account)
     if line.account not in account_cache:
         account = _account_record(company, line.account)
@@ -1014,7 +1021,37 @@ def _validate_journal_line(
     inactive = not account.active or not account.enabled
     if account.group or (inactive and not allow_inactive_account):
         raise JournalValidationError(_("La cuenta contable debe estar activa, habilitada y ser una cuenta hoja."))
-    if account.account_type == "expense" and not line.cost_center:
+    return account
+
+
+def _validate_journal_line(
+    company: str,
+    line: JournalLineInput,
+    account_cache: dict[str, Accounts | None],
+    *,
+    allow_inactive_account: bool = False,
+    allow_inactive_currency: bool = False,
+    rounding_account: Accounts | None = None,
+) -> None:
+    """Valida una linea individual del comprobante.
+
+    ``allow_inactive_account`` solo lo usa la creación de reversiones: la cuenta
+    histórica puede estar desactivada, pero debe existir, pertenecer a la
+    compañía y seguir siendo una cuenta hoja. El posteo revalida además que la
+    cuenta coincida con la línea GL de origen.
+    """
+    _validate_journal_line_amounts(line, allow_inactive_currency=allow_inactive_currency)
+    _validate_journal_line_dimensions(company, line)
+    account = _journal_line_account(
+        company,
+        line,
+        account_cache,
+        allow_inactive_account=allow_inactive_account,
+    )
+    is_rounding = _is_rounding_line(line, company, rounding_account)
+    if is_rounding and (not line.book or not line.currency):
+        raise JournalValidationError(_("La línea de redondeo requiere libro y moneda."))
+    if account.account_type == "expense" and not line.cost_center and not is_rounding:
         raise JournalValidationError(_("Las cuentas de gasto requieren centro de costo."))
 
 
@@ -1043,12 +1080,151 @@ def _validate_journal_line_dimensions(company: str, line: JournalLineInput) -> N
             raise JournalValidationError(_("El proyecto no existe o no pertenece a la compañía del comprobante."))
 
 
-def _validate_balanced_lines(data: JournalDraftInput, *, allow_inactive_accounts: bool = False) -> None:
-    """Valida cada libro con las mismas tasas efectivas que usará el posting."""
+def _resolve_journal_books(data: JournalDraftInput) -> list[Book]:
+    """Return the active books selected for this journal."""
+    books = list(database.session.execute(select(Book).where(Book.entity == data.company, Book.status == "activo")).scalars())
+    if data.books:
+        selected = set(data.books)
+        books = [book for book in books if book.id in selected or book.code in selected]
+    if not books:
+        raise JournalValidationError(_("La compañía no tiene libro contable activo."))
+    return books
+
+
+def _rounding_account_record(company: str) -> Accounts | None:
+    """Return the configured rounding account for a company."""
+    account_id = resolve_rounding_account_id(company)
+    return database.session.get(Accounts, account_id) if account_id else None
+
+
+def _is_rounding_line(
+    line: JournalLineInput,
+    company: str,
+    rounding_account: Accounts | None = None,
+) -> bool:
+    """Identify a serviced rounding line without trusting a user flag."""
+    if line.reference1 != JOURNAL_ROUNDING_LINE_MARKER:
+        return False
+    account = rounding_account or _rounding_account_record(company)
+    if account is None:
+        return False
+    return str(line.account) in {str(account.id), str(account.code)}
+
+
+def _book_rounding_total(
+    data: JournalDraftInput,
+    book: Book,
+    lines: Sequence[JournalLineInput],
+) -> tuple[Decimal, int]:
+    """Return the converted imbalance and contributing line count for one book."""
+    total = Decimal("0")
+    line_count = 0
+    for line in lines:
+        if line.book and line.book not in {book.id, book.code}:
+            continue
+        effective_rate = _journal_line_rate_for_book(line, data, book)
+        total += _to_company_currency(line.debit - line.credit, effective_rate, str(book.currency or ""))
+        if line.debit or line.credit:
+            line_count += 1
+    return total, line_count
+
+
+def _validate_rounding_residual(
+    book: Book,
+    total: Decimal,
+    line_count: int,
+    rounding_account: Accounts | None,
+    *,
+    preserve_existing: bool,
+) -> None:
+    """Reject real imbalances and require the configured rounding account."""
+    if preserve_existing:
+        raise JournalValidationError(_("El comprobante contable no esta balanceado por libro."))
+    try:
+        bound = rounding_difference_bound(book.currency, line_count)
+    except PostingError as exc:
+        raise JournalValidationError(str(exc)) from exc
+    if abs(total) > bound:
+        raise JournalValidationError(_("El comprobante contable no esta balanceado por libro."))
+    if rounding_account is None:
+        raise JournalValidationError(_("Configure la cuenta de redondeo antes de contabilizar este documento."))
+
+
+def _build_journal_rounding_line(
+    book: Book,
+    total: Decimal,
+    rounding_account: Accounts,
+    order: int,
+) -> JournalLineInput:
+    """Build the persisted correction line for one destination book."""
+    return JournalLineInput(
+        order=order,
+        book=book.code,
+        account=str(rounding_account.id),
+        cost_center=None,
+        party_type=None,
+        party=None,
+        debit=abs(total) if total < 0 else Decimal("0"),
+        credit=total if total > 0 else Decimal("0"),
+        unit=None,
+        project=None,
+        currency=str(book.currency or ""),
+        exchange_rate=Decimal("1"),
+        reference_type=None,
+        reference_name=None,
+        reference_open_item_id=None,
+        reference_exchange_rate=None,
+        reference1=JOURNAL_ROUNDING_LINE_MARKER,
+        reference2=None,
+        remarks=_("Ajuste de redondeo"),
+        is_advance=False,
+        bank_account_id=None,
+    )
+
+
+def _apply_journal_rounding(
+    data: JournalDraftInput,
+    books: Sequence[Book],
+    *,
+    preserve_existing: bool = False,
+) -> JournalDraftInput:
+    """Append one rounding line per book when the residual is explainable.
+
+    La línea se persiste en el comprobante para que la reversión y la anulación
+    conserven la misma evidencia; no se crea una línea GL huérfana.
+    """
+    rounding_account = _rounding_account_record(data.company)
+    lines = list(data.lines)
+    if not preserve_existing:
+        lines = [line for line in lines if not _is_rounding_line(line, data.company, rounding_account)]
+    next_order = max((line.order for line in lines), default=0)
+    added = 0
+    for book in books:
+        total, line_count = _book_rounding_total(data, book, lines)
+        if total == 0:
+            continue
+        _validate_rounding_residual(
+            book,
+            total,
+            line_count,
+            rounding_account,
+            preserve_existing=preserve_existing,
+        )
+        assert rounding_account is not None
+        next_order += 1
+        added += 1
+        lines.append(_build_journal_rounding_line(book, total, rounding_account, next_order))
+    return replace(data, lines=lines) if added else data
+
+
+def _validate_journal_lines(
+    data: JournalDraftInput,
+    *,
+    allow_inactive_accounts: bool = False,
+) -> None:
+    """Validate each line before computing rates or appending corrections."""
     account_cache: dict[str, Accounts | None] = {}
-    explicit_books = {line.book for line in data.lines if line.book}
-    if explicit_books and any(not line.book for line in data.lines):
-        raise JournalValidationError(_("Todas las líneas deben indicar libro cuando alguna línea está asignada a un libro."))
+    rounding_account = _rounding_account_record(data.company)
     for line in data.lines:
         _validate_journal_line(
             data.company,
@@ -1056,15 +1232,29 @@ def _validate_balanced_lines(data: JournalDraftInput, *, allow_inactive_accounts
             account_cache,
             allow_inactive_account=allow_inactive_accounts,
             allow_inactive_currency=allow_inactive_accounts,
+            rounding_account=rounding_account,
         )
 
-    books = list(database.session.execute(select(Book).where(Book.entity == data.company, Book.status == "activo")).scalars())
-    if data.books:
-        selected = set(data.books)
-        books = [book for book in books if book.id in selected or book.code in selected]
-    if not books:
+
+def _validate_balanced_lines(
+    data: JournalDraftInput,
+    *,
+    books: Sequence[Book] | None = None,
+    allow_inactive_accounts: bool = False,
+) -> None:
+    """Valida cada libro con las mismas tasas efectivas que usará el posting."""
+    rounding_account = _rounding_account_record(data.company)
+    explicit_books = {
+        line.book for line in data.lines if line.book and not _is_rounding_line(line, data.company, rounding_account)
+    }
+    if explicit_books and any(not line.book for line in data.lines):
+        raise JournalValidationError(_("Todas las líneas deben indicar libro cuando alguna línea está asignada a un libro."))
+    _validate_journal_lines(data, allow_inactive_accounts=allow_inactive_accounts)
+
+    resolved_books = list(books) if books is not None else _resolve_journal_books(data)
+    if not resolved_books:
         raise JournalValidationError(_("La compañía no tiene libro contable activo."))
-    for book in books:
+    for book in resolved_books:
         total = Decimal("0")
         for line in data.lines:
             if line.book and line.book not in {book.id, book.code}:
@@ -1349,6 +1539,81 @@ def _line_model(
         economic_line_id=line.economic_line_id,
         voucher_type=JOURNAL_TRANSACTION_TYPE,
     )
+
+
+def journal_draft_input_from_document(
+    document: ComprobanteContable,
+    lines: Sequence[ComprobanteContableDetalle],
+) -> JournalDraftInput:
+    """Rebuild the normalized draft view from persisted journal lines."""
+    input_lines: list[JournalLineInput] = []
+    for index, line in enumerate(lines, start=1):
+        value = _decimal(getattr(line, "value", None))
+        input_lines.append(
+            JournalLineInput(
+                order=int(getattr(line, "order", None) or index),
+                book=getattr(line, "book", None),
+                account=str(getattr(line, "account", "") or ""),
+                cost_center=getattr(line, "cost_center", None),
+                party_type=getattr(line, "third_type", None),
+                party=getattr(line, "third_code", None),
+                debit=value if value > 0 else Decimal("0"),
+                credit=-value if value < 0 else Decimal("0"),
+                unit=getattr(line, "unit", None),
+                project=getattr(line, "project", None),
+                currency=getattr(line, "currency_id", None),
+                exchange_rate=_optional_decimal(getattr(line, "exchange_rate", None)),
+                reference_type=getattr(line, "reference_type", None) or getattr(line, "internal_reference", None),
+                reference_name=getattr(line, "reference_name", None) or getattr(line, "internal_reference_id", None),
+                reference_open_item_id=getattr(line, "reference_open_item_id", None),
+                reference_exchange_rate=_optional_decimal(getattr(line, "reference_exchange_rate", None)),
+                reference1=getattr(line, "reference1", None),
+                reference2=getattr(line, "reference2", None),
+                remarks=getattr(line, "line_memo", None) or getattr(line, "memo", None),
+                is_advance=bool(getattr(line, "is_advance", False)),
+                bank_account_id=getattr(line, "bank_account_id", None),
+                economic_line_id=getattr(line, "economic_line_id", None),
+            )
+        )
+    return JournalDraftInput(
+        company=str(document.entity),
+        posting_date=document.date,
+        books=_selected_books_for_journal(document),
+        naming_series_id=getattr(document, "naming_series_id", None),
+        reference=getattr(document, "reference", None),
+        memo=getattr(document, "memo", None),
+        transaction_currency=getattr(document, "transaction_currency", None),
+        base_currency=getattr(document, "base_currency", None),
+        exchange_rate=_optional_decimal(getattr(document, "exchange_rate", None)),
+        is_closing=bool(getattr(document, "is_closing", False)),
+        is_fiscal_year_closing=bool(getattr(document, "is_fiscal_year_closing", False)),
+        fiscal_year_id=getattr(document, "fiscal_year_id", None),
+        lines=input_lines,
+    )
+
+
+def append_journal_rounding_lines(
+    document: ComprobanteContable,
+    lines: Sequence[ComprobanteContableDetalle],
+) -> list[ComprobanteContableDetalle]:
+    """Append persisted rounding lines to programmatic journals before posting."""
+    data = journal_draft_input_from_document(document, lines)
+    books = _resolve_journal_books(data)
+    rounding_account = _rounding_account_record(data.company)
+    if any(_is_rounding_line(line, data.company, rounding_account) for line in data.lines):
+        return list(lines)
+    updated = _apply_journal_rounding(data, books, preserve_existing=bool(document.reversal_of))
+    new_inputs = updated.lines[len(data.lines) :]
+    if not new_inputs:
+        return list(lines)
+    new_models = [_line_model(str(document.entity), document.date, document.transaction_currency, line) for line in new_inputs]
+    for model in new_models:
+        model.transaction = JOURNAL_TRANSACTION_TYPE
+        model.transaction_id = document.id
+        model.voucher_type = JOURNAL_TRANSACTION_TYPE
+    database.session.add_all(new_models)
+    database.session.flush()
+    return [*lines, *new_models]
 
 
 def _preserve_reversal_line_identities(journal: ComprobanteContable, data: JournalDraftInput) -> JournalDraftInput:
