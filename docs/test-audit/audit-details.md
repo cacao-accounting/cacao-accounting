@@ -1136,7 +1136,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_reconciliation_pending_cutoff.py` | 3 | audited; KEEP 3: conciliación, asignación factura-recepción y devolución con fecha posterior al corte no reducen el pendiente histórico (10/100); la devolución de 4 reduce desde su fecha a 6/60; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.72 por W0621 preexistente); sin cambios; Refs: #1075 |
 | `tests/test_purchase_reconciliation_replay_1363.py` | 1 | audited; KEEP 1: el replay deriva reconciled/partial/disputed/cancelled desde eventos de texto MATCH_* y conserva el tipo en `events`; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1363 |
 | `tests/test_purchase_request_cancelled_offer_close_1423.py` | 2 | audited; REFACTOR 1: marca línea no usada; KEEP 2 (una oferta cancelada no cubre ni cierra la solicitud; una orden que cubre acredita el cierre como “Orden de Compra directa”, no comparativo); baseline/final 2 passed con xdist; seis linters OK (Pylint 9.41 por W0621 preexistente); commit pendiente; Refs: #1423 |
-| `tests/test_purchase_request_partial_order_close.py` | 23 | pending |
+| `tests/test_purchase_request_partial_order_close.py` | 23 | audited; REFACTOR 1: simplifica tres comparaciones de diccionario vacío; KEEP 23 (orden parcial/borrador no cierra, comparativo solo con orden completa, POST y locks, SC cerrada bloquea OC, cancelación reabre, dos SC y concurrencia); baseline/final 23 passed con xdist; seis linters OK (Pylint 9.31 por W0621/R0915 preexistentes); commit pendiente; Refs: #1606 |
 | `tests/test_purchase_return_cancelled_landed_cost_1727.py` | 2 | pending |
 | `tests/test_purchase_return_exhausted_layer_1133.py` | 2 | pending |
 | `tests/test_purchase_return_invoice_landed_cost_1216.py` | 2 | pending |
@@ -8480,6 +8480,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: contar la oferta cancelada cerraría la solicitud sin orden; atribuir el cierre al comparativo daría el motivo incorrecto. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.41 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: pendiente de push, Refs: #1423.
+
+### Revisión individual: `tests/test_purchase_request_partial_order_close.py`
+
+- Módulo: S2P / solicitudes, cierre con orden parcial/completa, locks y cancelaciones (#1606).
+- Línea base y final: 23 passed en 13.93 s con xdist.
+- Clasificación: REFACTOR 1. Se sustituyeron tres `assert purchase_request_line_closure_reasons(...) == {}` por `assert not ...`, eliminando `C1803`. KEEP 23: un comparativo finalizado sin orden no cierra; una OC borrador no cubre; la orden completa sí; un POST de cierre solo cambia a `closed` con cantidad cubierta; el lock precede a la relectura FOR UPDATE; doble cierre/estado cambiado responden 400; SC cerrada bloquea submit/cancelación de OC; cancelar la OC reabre; dos SC se consideran; concurrencia entre sesiones observa el cierre.
+- Recálculo/contrato: la cobertura exige orden vigente que sume la cantidad; el cierre se revalida tras el lock y no se revierte por una OC cancelada. Las pruebas combinan servicio y POST reales.
+- Capacidad de detección: cerrar con 4/10, ignorar una segunda SC o no releer tras el lock permitiría estados inválidos. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: SQLite en memoria/archivo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.31 pasan. Pylint conserva `W0621`/`R0915`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #1606.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
