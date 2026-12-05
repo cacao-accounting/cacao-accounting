@@ -1,7 +1,7 @@
 # Evidencia O2C: factura y cobro parcial para #2438
 
 **Fecha:** 2026-12-05  
-**HEAD ejecutado:** `3c81ed8c`  
+**HEAD ejecutado:** `5e458ed6`  
 **Entorno:** dos instalaciones independientes, SQLite persistente temporal, una en modo Desktop y otra en modo Cloud diagnóstico.  
 **Interfaz:** Flask test client autenticado; rutas HTTP reales; `create_all()`; controles internos activos.
 
