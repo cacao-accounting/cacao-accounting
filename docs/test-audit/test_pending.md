@@ -2,7 +2,6 @@
 |---|---|
 | `tests/test_currency_precision_policy_2534.py` | pending |
 | `tests/test_currency_rounding_multi_ledger_2534.py` | pending |
-| `tests/test_payment_posting_revalidates_outstanding.py` | pending |
 | `tests/test_payment_reconciliation_negative_gain_loss_1403.py` | pending |
 | `tests/test_payment_target_allocation_contract.py` | pending |
 | `tests/test_petty_cash_overdraft_1188.py` | pending |
