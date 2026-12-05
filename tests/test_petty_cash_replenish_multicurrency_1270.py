@@ -20,6 +20,7 @@ from cacao_accounting.database import (
     ExchangeRate,
     Book,
     GLEntry,
+    PaymentEntry,
     PettyCashAccount,
     PettyCashReplenishment,
     User,
@@ -113,6 +114,7 @@ def test_reposicion_en_usd_acredita_el_fondo_en_nio(entorno_contable_aislado):
             replenishment = database.session.get(PettyCashReplenishment, ids["replenishment"])
             result = replenish_petty_cash(replenishment, bank_account_id=ids["bank"], actor_id=ids["admin"])
             payment_id = result.bank_debit_note_id
+            payment = database.session.get(PaymentEntry, payment_id)
             fund = database.session.get(PettyCashAccount, ids["fund"])
             balance = petty_cash_ledger_balance(fund)
             book = database.session.execute(
@@ -138,6 +140,12 @@ def test_reposicion_en_usd_acredita_el_fondo_en_nio(entorno_contable_aislado):
     assert fund_lines[0].debit == Decimal("360")
     assert fund_lines[0].debit_in_account_currency == Decimal("360")
     assert bank_lines[0].credit == Decimal("360")
+    assert bank_lines[0].credit_in_account_currency == Decimal("10")
+    assert payment is not None
+    assert payment.currency == "USD"
+    assert payment.paid_amount == Decimal("10")
+    assert payment.base_paid_amount == Decimal("360")
+    assert payment.exchange_rate == Decimal("36")
     bank_payment = database.session.get(type(replenishment), ids["replenishment"])
     assert bank_payment.bank_debit_note_id == payment_id
 
@@ -150,6 +158,7 @@ def test_reposicion_sin_tasa_se_bloquea(entorno_contable_aislado):
         database.session.query(ExchangeRate).delete()
         database.session.commit()
         admin = database.session.get(User, ids["admin"])
+        payments_before = database.session.query(PaymentEntry).count()
 
     with app.test_request_context("/"):
         login_user(admin)
@@ -157,3 +166,8 @@ def test_reposicion_sin_tasa_se_bloquea(entorno_contable_aislado):
             replenishment = database.session.get(PettyCashReplenishment, ids["replenishment"])
             with pytest.raises(ValueError):
                 replenish_petty_cash(replenishment, bank_account_id=ids["bank"], actor_id=ids["admin"])
+            database.session.expire_all()
+            assert database.session.query(PaymentEntry).count() == payments_before
+            persistida = database.session.get(PettyCashReplenishment, ids["replenishment"])
+            assert persistida.bank_debit_note_id is None
+            assert persistida.status == "aprobado"
