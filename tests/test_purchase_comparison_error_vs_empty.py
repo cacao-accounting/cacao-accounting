@@ -221,6 +221,7 @@ def _sembrar_comparativo_listo(entorno, *, sin_tasa: bool) -> dict[str, str]:
 
 
 def test_finalizar_comparativo_http_sin_tasa_no_persiste_estado(entorno_contable_aislado):
+    """Finalizar sin tasa muestra el error y deja el comparativo en borrador."""
     ids = _sembrar_comparativo_listo(entorno_contable_aislado, sin_tasa=True)
     with entorno_contable_aislado.app.app_context():
         database.session.execute(
@@ -263,6 +264,7 @@ def test_finalizar_comparativo_http_sin_tasa_no_persiste_estado(entorno_contable
 
 
 def test_finalizar_comparativo_http_con_tasa_persiste(entorno_contable_aislado):
+    """Finalizar con tasa persiste el estado y la autorización del comparativo."""
     ids = _sembrar_comparativo_listo(entorno_contable_aislado, sin_tasa=False)
     respuesta = _cliente(entorno_contable_aislado).post(
         f"/buying/request-for-quotation/comparison/{ids['comparison_id']}/finalize",
