@@ -10,7 +10,6 @@
 | `tests/test_payment_discount_precision_2534.py` | pending |
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
-| `tests/test_r2r_budget_line_integrity.py` | pending |
 | `tests/test_r2r_cash_flow_statement.py` | pending |
 | `tests/test_r2r_cost_center_hierarchy.py` | pending |
 | `tests/test_r2r_exchange_revaluation.py` | pending |

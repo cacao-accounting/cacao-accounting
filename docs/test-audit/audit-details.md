@@ -8771,6 +8771,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Calidad/paralelismo: app SQLite aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.67 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
+### Revisión individual: `tests/test_r2r_budget_line_integrity.py`
+
+- Módulo: R2R / presupuestos, precisión de moneda e integridad de líneas por dimensiones (#1488).
+- Línea base y final: 6 passed en 10.02 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 6. Con moneda de 2 decimales, 12.34567891 se guarda como 12.35; con 8 se conserva 12.34567891 en alta, edición e import. Dos autorizaciones concurrentes de la misma combinación producen una línea y un `duplicate`. Un preview de 250 tras crear 300 falla completo, deja `failed` y solo la línea de 300. Dos confirmaciones concurrentes del mismo lote dejan una importación y estado `imported`.
+- Recálculo/contrato: la precisión la define la moneda del libro; la combinación de dimensiones es única; el lote no debe importar parcialmente ni degradar `imported`. Las pruebas comparan importes y estados persistidos.
+- Capacidad de detección: redondear siempre a 4 o permitir dos líneas concurrentes/import parcial haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en archivo o motor externo bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.56 pasan. Pylint conserva `W0621`/`W0212`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
 - Módulo: CTM / pago destino, suma por línea en moneda del pago, metadatos de referencia y aislamiento de fuentes (#1098, #1458).
