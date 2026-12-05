@@ -1078,7 +1078,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_project_capitalization_atomicity.py` | 1 | audited; KEEP 1: sin tasa USD la fuente multimoneda falla sin capitalización parcial ni GL nuevo, la fuente NIO capitaliza, y al restaurar tasas el reintento crea dos capitalizaciones NIO/USD balanceadas por libro; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.52 por C1803/R0915 preexistentes); sin cambios; Refs: #1784 |
 | `tests/test_project_capitalization_reversal_1774.py` | 3 | audited; KEEP 3: la reversión del gasto genera contra-capitalización y deja el activo neto en cero, es idempotente; una reversa sin capitalización previa no crea activo; las filas de reversión quedan elegibles; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.88 por W0212 preexistente); sin cambios; Refs: #1774 |
 | `tests/test_purchase_audit_snapshot.py` | 10 | audited; REFACTOR 1: compara el importe fiscal por valor Decimal en vez de la escala `2.0000`, que fallaba con la cuantización a 8 decimales; KEEP 9 contratos de snapshot (cabecera, moneda/tasa, logística, impuestos, landed costs, proveedor, base_currency, solicitante y relaciones); baseline 1 failed/9 passed, final 10 passed con xdist; seis linters OK (Pylint 9.53 por W0621/R0914 preexistentes); commit `dc595682`; Refs: #2137, #2143 |
-| `tests/test_purchase_award_base_currency_recommendation.py` | 5 | pending |
+| `tests/test_purchase_award_base_currency_recommendation.py` | 5 | audited; KEEP 5: la oferta USD 10×36.5 = 365 NIO supera la de 300 y exige justificación; la NIO recomendada no; una oferta parcial exige motivo; la cobertura del formulario coincide con el servidor; sin tasa falla sin award parcial; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.49 por W0621 preexistente); sin cambios; Refs: #1594 |
 | `tests/test_purchase_award_concurrency.py` | 1 | pending |
 | `tests/test_purchase_award_supplier_validity_concurrency_2367.py` | 2 | pending |
 | `tests/test_purchase_award_supplier_vigencia_2319.py` | 4 | pending |
@@ -7900,6 +7900,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: un cambio real de importe (por ejemplo 3) seguiría fallando la comparación Decimal; un snapshot que omitiera `tax_summary` o las relaciones fallaría las aserciones estructurales. No se ejecutó mutación nueva porque el único cambio fue la comparación de escala.
 - Calidad/paralelismo: usa `app` y limpieza de facturas, órdenes, impuestos, proveedores y configuraciones; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.53 pasan. Pylint conserva `W0621`/`R0914`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: `dc595682` (`test: compara importe fiscal por valor`), Refs: #2137.
+
+### Revisión individual: `tests/test_purchase_award_base_currency_recommendation.py`
+
+- Módulo: S2P / adjudicación, comparación de ofertas en moneda base y justificación de la no recomendada (#1594).
+- Línea base y final: 5 passed en 10.15 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. Una oferta USD 10 con tasa 36.5 equivale a 365 NIO y supera la oferta de 300 NIO, por lo que exige motivo y marca `manual_override`; la oferta NIO recomendada no lo exige; una oferta parcial no se considera recomendable; `_rfq_offer_coverage` expone la misma cobertura; sin tasa, la adjudicación falla sin crear award ni líneas.
+- Recálculo/contrato: la comparación debe hacerse en moneda base, no por importe nominal; una tasa ausente bloquea la adjudicación completa. La prueba verifica los importes convertidos y la ausencia de persistencia parcial.
+- Capacidad de detección: comparar 10 USD contra 300 NIO sin convertir aprobaría la oferta equivocada; aceptar una oferta parcial o persistir un award sin tasa haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en archivo temporal por prueba con `StaticPool`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.49 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
