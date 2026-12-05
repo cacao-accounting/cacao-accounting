@@ -82,6 +82,10 @@ También se extendió el recorrido HTTP de alta de costo de importación para pu
 
 Verificación conjunta: `test_purchase_service_invoice_flow_2438.py`, `test_landed_cost_import_items_form_1435.py`, `test_purchase_receipt_return_posting.py`, `test_cancel_purchase_invoice_own_landed_cost.py`, `test_landed_cost_cancel_layer_origin_1211.py`, `test_import_landed_cost_server_validation_1791.py` y `test_import_landed_cost_creation_event.py`: **28 passed**. Black, Ruff, Flake8, mypy, pydocstyle y complexipy (máximo 20) pasaron para los dos archivos de prueba editados; `git diff --check` pasó. El caso de costo de importación se ejercita por HTTP; la anulación y los consumos siguen cubiertos por pruebas existentes del servicio.
 
+### I2F: ajustes, moneda funcional y reversión de valoración
+
+Se ejecutaron 19 pruebas existentes de `test_stock_zero_value_regularization.py`, `test_stock_entry_outflow_functional_gl.py`, `test_stock_entry_line_warehouses_1450.py` y `test_stock_reversal_bin_sle_integration.py`. Cubren el rechazo de ajuste de solo valor sin existencias y su aceptación con stock, agotamiento exacto y residuo de precisión, reversión de agotamiento, anulación de costo capitalizado consumido en FIFO y promedio móvil, salida amount-only en USD con GL funcional NIO, transferencia HTTP con bodegas destino por línea y rechazo de bodega inactiva sin documento parcial, y reversión que restaura seriales y mantiene `StockBin` conciliable con SLE. Los escenarios de posting/reversa de valoración invocan servicios públicos directamente; las rutas HTTP del formulario de transferencia prueban creación y rechazo. Las 19 pasaron; no se reprodujo bloqueo adicional.
+
 ## Correcciones locales relacionadas con #2438
 
 El historial local contiene los fixes ya propuestos para las dos incompatibilidades originales: actualización legítima de caches derivados y nueva evidencia append-only de conciliación 3-way al postear una factura. También existe el arreglo CTM para configurar moneda de la cuenta GL bancaria desde la UI. Los detalles, pruebas y commits se conservan en los comentarios de #2438 y los documentos de auditoría enlazados arriba; no se declara #2438 aceptado ni cerrado.
@@ -89,7 +93,7 @@ El historial local contiene los fixes ya propuestos para las dos incompatibilida
 ## Pendiente de la auditoría
 
 - Revisar en los recorridos restantes la conciliación del saldo operativo y el subledger agregado cuando hay documentos relacionados (anticipos y reversiones), incluidos cortes históricos y reversión en período distinto.
-- Recorrer movimientos de inventario/valoración adicionales que aún no estén cubiertos por rutas integradas; ampliar el reembolso O2C a ruta HTTP si el recorrido operativo descubre una incompatibilidad de composición.
+- Completar los movimientos de inventario/valoración restantes por rutas integradas y revisar cobertura dual Desktop/Cloud de los escenarios nuevos; ampliar el reembolso O2C a ruta HTTP si el recorrido operativo descubre una incompatibilidad de composición.
 - Mantener la limitación de PostgreSQL Cloud como pendiente de entorno; los resultados Cloud SQLite son diagnósticos.
 - No modificar las etiquetas/estados de escenarios #2426 ni presentar estas pruebas como PASS de certificación.
 
