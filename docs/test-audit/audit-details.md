@@ -921,7 +921,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_ods_reader_repeated_rows_1396.py` | 1 | audited; KEEP 1 sin cambios; 1 passed antes y después con xdist; mutación de repetición detectada; checks OK; sin commit de prueba |
 | `tests/test_operational_report_headers_i18n.py` | 2 | audited; KEEP 2; REFACTOR inglés de desigualdad/permisivo a `Posting Date` exacto; 2→2; baseline 2 passed, final 2 passed con xdist; mutación de Babel detectada; checks OK; commit `be03460c` |
 | `tests/test_operational_report_http_i18n.py` | 2 | audited; KEEP 2; aserciones de idioma exactas y monto visible; fixture declarada con `usefixtures`; 2→2; baseline 2 passed, final 2 passed con xdist; checks OK; commit `8bacea34` |
-| `tests/test_operational_report_period_selector.py` | 5 | pending |
+| `tests/test_operational_report_period_selector.py` | 5 | audited; KEEP 5; exige causa de fecha parcial por status 400 y el ancla/valor/configuración de compañía del smart select; 5→5; baseline 5 passed, final 5 passed con xdist; mutación de ancla detectada; checks OK; commit `66f5ea2a` |
 | `tests/test_optimistic_locking_docbase.py` | 12 | pending |
 | `tests/test_otp_atomic_verification.py` | 2 | pending |
 | `tests/test_otp_attempts_persistence.py` | 3 | pending |
@@ -6828,3 +6828,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Aserciones de contrato: el HTML contiene las etiquetas localizadas y el importe, y no expone `customer_id` ni la clave técnica `amount` como encabezados.
 - Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
 - Commit de pruebas: `8bacea34` (`test: audita reporte operativo HTTP`, Refs: #1953).
+
+
+### Revisión individual: `tests/test_operational_report_period_selector.py`
+
+- Módulo: filtros de períodos completos para Kardex y movimiento bancario, y ancla de compañía para smart-select de períodos (#1936).
+- Dependencias: Flask `authenticated_client` y `entorno_contable`, que provee el período P2026-05 de la compañía cacao; sin mocks ni servicios externos.
+- Línea base: 5 passed en 10.47 s con `pytest -n auto`. Final: 5 passed en 12.04 s con 4 workers.
+- KEEP 5 escenarios: dos rutas muestran los selectores de período y omiten fechas diarias; ambas rutas rechazan fecha parcial; la ruta de ventas expone el ID/valor de compañía requerido por el smart-select. REFACTOR la última prueba para verificar el input exacto y la configuración `filterSources`/`requiredFilters`; la prueba de rechazo mantiene el status observable 400 (el error HTML del producto es genérico). 5→5.
+- Validación independiente de fechas: P2026-05 es el rango contable completo configurado; `date_from=2026-05-15` no coincide con el primer día del período, por lo que el endpoint debe rechazar la sustitución manual. La solicitud sin fecha diaria usa el mismo período y responde 200 en el escenario emparejado.
+- Mutation check: retiré temporalmente `id="report-company"` de `report_table.html`; la regresión HTTP falló sobre el input requerido. Restauré el template y `git diff --exit-code -- cacao_accounting` confirmó que no hay cambios productivos.
+- Calidad/paralelismo: Black, Ruff, Flake8, mypy, Pylint (10/10) y pydocstyle pasan; xdist usó 4 workers. Sin cambios productivos.
+- Commit de pruebas: `66f5ea2a` (`test: fija contrato de selector de periodos`, Refs: #1936).
