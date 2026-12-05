@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -20,8 +21,6 @@ from test_purchase_receipt_return_posting import (
     _receipt,
     _seed_bridge_and_warehouse_account,
 )
-
-from types import SimpleNamespace
 
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.compras.purchase_reconciliation_service import (
