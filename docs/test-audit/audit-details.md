@@ -1102,7 +1102,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_draft_pending_approval_1804.py` | 12 | audited; REFACTOR 1: ordena imports, elimina C0411; KEEP 12 (GET/POST 409 sin mutar en tres doctypes y carreras edición/aprobación en dos órdenes); baseline/final 12 passed con xdist; seis linters OK (Pylint 9.55 por W0212/R0915 preexistentes); commit pendiente; Refs: #1804 |
 | `tests/test_purchase_foreign_contact_link.py` | 4 | audited; KEEP 4: un vínculo de contacto/dirección de otro tercero responde 404, no desactiva el contacto ni la dirección y conserva el dueño, para proveedor y cliente; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.76 por R0914 preexistente); sin cambios; Refs: #1978 |
 | `tests/test_purchase_form_decimal_validation.py` | 27 | audited; KEEP 27: `_form_decimal` rechaza sintaxis inválida y NaN/Infinity con mensajes traducidos; los POST de solicitud/cotización no persisten y conservan líneas al editar; una fila vacía no pierde la línea posterior; baseline/final 27 passed con xdist; seis linters OK (Pylint 9.04 por R0917/W0613 preexistentes); sin cambios; Refs: #2095 |
-| `tests/test_purchase_invoice_duplicate_scope.py` | 4 | pending |
+| `tests/test_purchase_invoice_duplicate_scope.py` | 4 | audited; REFACTOR 1: aserción de lista vacía simplificada; KEEP 4 (clave normalizada, duplicado entre espacios, alcance global y tercera factura rechazada antes de construir); baseline/final 4 passed con xdist; seis linters OK (Pylint 8.98 por W0108/W0212 preexistentes); commit pendiente; Refs: #1433 |
 | `tests/test_purchase_invoice_duplicate_taxes.py` | 1 | pending |
 | `tests/test_purchase_invoice_edit_base_currency.py` | 5 | pending |
 | `tests/test_purchase_invoice_receipt_allocation.py` | 4 | pending |
@@ -8140,6 +8140,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar NaN/Infinity, persistir un documento inválido o perder líneas al editar haría fallar los casos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.04 pasan. Pylint conserva `R0917`/`W0613`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_invoice_duplicate_scope.py`
+
+- Módulo: S2P / facturas de compra, precheck de duplicado con la misma clave que el índice único (#1433).
+- Línea base y final: 4 passed en 9.82 s con xdist.
+- Clasificación: REFACTOR 1. Se cambió `assert constructions == []` por `assert not constructions`, eliminando `C1803`; el comportamiento no cambia. KEEP 4: la clave persistida normaliza espacios, el precheck detecta `INV-1` frente a `"INV-1 "`, el alcance es global entre compañías, y una tercera factura con claves legacy nulas se rechaza antes de construir o insertar.
+- Recálculo/contrato: el precheck debe usar la misma clave normalizada que la base y ser global por proveedor; `exclude_id` permite la edición. La prueba verifica ausencia de construcción y conteo final.
+- Capacidad de detección: comparar el número crudo o limitar por compañía dejaría pasar duplicados; construir antes de validar crearía evidencia parcial. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app SQLite aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 8.98 pasan. Pylint conserva `W0108` (lambda que ignora argumentos) y `W0212` (helper privado). Sin cambios al producto ni a workflows.
+- Commit de pruebas: pendiente de push, Refs: #1433.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
