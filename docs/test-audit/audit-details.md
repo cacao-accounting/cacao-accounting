@@ -1036,7 +1036,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_replenishment_approval.py` | 23 | audited; KEEP 23: autorización y separación de aprobador, liquidación de vale con GL balanceado, cancelación con reversión append-only, bloqueos y rollbacks, cursores SQLite y carreras de serie/fondo/ajuste; baseline/final 23 passed con xdist; seis linters OK (Pylint 9.53 por W0621/W0212/R0914/R0915 preexistentes); sin cambios; sin issue único (flujo CTM) |
 | `tests/test_petty_cash_replenishment_hydration.py` | 3 | audited; KEEP 3: con query params hidrata compañía, fondo, moneda y gastos pendientes; sin params deja controles vacíos; no lista gastos anulados; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.62 por W0621 preexistente); sin cambios; Refs: #2033 |
 | `tests/test_petty_cash_replenishment_labels.py` | 3 | audited; KEEP 3: la lista identifica cada fondo por nombre y compañía sin ids crudos y ofrece cancelación solo a borradores; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.60 por W0621 preexistente); sin cambios; Refs: #2036, #1232 |
-| `tests/test_petty_cash_status_i18n.py` | 3 | pending |
+| `tests/test_petty_cash_status_i18n.py` | 3 | audited; KEEP 3: ambas listas muestran etiquetas gettext en lugar de códigos y el catálogo inglés traduce los seis estados; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.70 por W0621 preexistente); sin cambios; Refs: #1885 |
 | `tests/test_petty_cash_toggle_open_voucher_1498.py` | 4 | pending |
 | `tests/test_petty_cash_voucher_dimensions.py` | 16 | pending |
 | `tests/test_petty_cash_voucher_form_state.py` | 9 | pending |
@@ -7479,6 +7479,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: no hay cifras derivadas; el contrato es de presentación y permisos: nombre y compañía legibles, ids técnicos ocultos y transición de cancelación limitada a borradores.
 - Capacidad de detección: las aserciones de ausencia de ambos ULID y el conteo exacto del botón `cancelado` detectarían un mapeo incorrecto de fondos o una acción de anulación ofrecida fuera de estado. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.60 pasan. Pylint conserva `W0621` por el nombre del fixture, patrón preexistente. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_petty_cash_status_i18n.py`
+
+- Módulo: CTM / caja chica, presentación traducible de estados persistidos (#1885).
+- Línea base y final: 3 passed en 9.43 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Las listas de conciliaciones y reposiciones renderizan todos los estados como etiquetas (`Borrador`, `Conciliado`, `Solicitado`, `Aprobado`, `Reembolsado`, `Cancelado`) y no como códigos internos; el catálogo inglés devuelve `Draft`, `Reconciled`, `Requested`, `Approved`, `Reimbursed` y `Cancelled`.
+- Recálculo/contrato: los códigos persistidos no cambian; el contrato es que la capa de presentación use gettext y que las traducciones existan. Probar el catálogo inglés aparte evita que una etiqueta quede sin traducir.
+- Capacidad de detección: la ausencia de `>codigo<` y la presencia de la etiqueta en el HTML detectarían un render sin gettext; la comprobación de `gettext` en inglés detectaría una traducción faltante. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con usuario y rol propios; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.70 pasan. Pylint conserva `W0621` por el nombre del fixture, patrón preexistente. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
