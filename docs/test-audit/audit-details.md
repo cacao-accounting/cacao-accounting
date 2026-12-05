@@ -1196,7 +1196,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_report_ledger_validation.py` | 3 | audited; REFACTOR 1: `del entorno_contable` donde solo siembra, Pylint 10/10. KEEP 3: un libro inexistente y uno de otra compañía responden 400, un libro propio activo se acepta; baseline/final 3 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2194 |
 | `tests/test_report_operational_headers_i18n.py` | 4 | audited; KEEP 4: los encabezados citados traducen a español/inglés, todo msgid tiene traducción inglesa, compras por proveedor y margen bruto usan etiquetas traducidas en ambos idiomas y las rutas reales no filtran “Supplier Id”/“Gross Margin” crudos; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1953 |
 | `tests/test_report_reconciliation_company_scope.py` | 1 | audited; KEEP 1: el diagnóstico de conciliación de alfa solo devuelve su partida huérfana y su transacción sin contexto, el reporte coincide y ninguna fila expone datos de beta; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #911 |
-| `tests/test_restrictive_delete_guards.py` | 1 | pending |
+| `tests/test_restrictive_delete_guards.py` | 1 | audited; KEEP 1: borrar artículo, bodega o tercero con lote, cuenta, confirmación, certificado, referencia de pago o línea recurrente lanza error y conserva evidencia; un artículo sin referencias sí se elimina; baseline/final 1 passed con xdist en SQLite y 1 passed en PostgreSQL 16 y MySQL 8.4 con `CHECK_DATABASE=true`; seis linters OK (Pylint 9.71 por W0621); sin cambios; Refs: #2098 |
 | `tests/test_return_serial_source_1754.py` | 6 | pending |
 | `tests/test_role_permission_labels_i18n.py` | 2 | pending |
 | `tests/test_s2p_awarded_supplier_display.py` | 1 | pending |
@@ -9079,6 +9079,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: los diagnósticos deben usar la compañía de la conciliación padre y no filtrar partidas de otra empresa. La prueba usa modelos y reporte reales.
 - Capacidad de detección: consultar todas las conciliaciones expondría identificadores de beta. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_restrictive_delete_guards.py`
+
+- Módulo: integridad referencial de maestros, restricciones de borrado (S2P/I2F).
+- Línea base y final: 1 passed en 10.01 s con xdist en SQLite; además 1 passed en PostgreSQL 16 y 1 passed en MySQL 8.4 con `CHECK_DATABASE=true`.
+- Clasificación: KEEP 1. El borrado de `Item`, `Warehouse` o `Party` con lote, cuenta de bodega, confirmación de saldo, certificado de retención, referencia de pago o línea recurrente lanza `IntegrityError` y conserva el maestro y la evidencia; un artículo sin referencias sí se elimina.
+- Recálculo/contrato: las referencias restrictivas deben impedir borrar maestros usados; el control positivo evita un bloqueo indiscriminado. La prueba usa modelos y sesión reales en los tres motores.
+- Capacidad de detección: borrar un maestro referenciado dejaría evidencia huérfana. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada por motor; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.71 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
