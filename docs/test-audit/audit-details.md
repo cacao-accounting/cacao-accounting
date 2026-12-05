@@ -967,7 +967,7 @@ La tabla contiene la clasificación tabular detallada de 28 archivos; las demás
 | `tests/test_payment_posting_revalidates_outstanding.py` | 9 | pending |
 | `tests/test_payment_preload_company_scope.py` | 3 | audited; KEEP 3: acceso extranjero y usuario sin permiso responden 403 sin filtrar número/importe; miembro autorizado recibe el documento; baseline/final 3 passed con xdist; sin cambios ni commit de pruebas |
 | `tests/test_payment_reconciliation_candidates_scope.py` | 3 | audited; REFACTOR 3: reemplaza la respuesta vacía por candidato de pago/tercero con opening AR; respuesta autorizada compara todo el JSON e importe `987.6500`; usuario solo Sales recibe 403 sin datos de pago; compañía Beta ajena recibe 403 y no expone su candidato; baseline 3 passed/9.69 s, final 3 passed/15.97 s con xdist; seis checks OK; commit `7f7d1d73`; Refs: #1104 |
-| `tests/test_payment_reconciliation_http_replay_2365.py` | 2 | pending |
+| `tests/test_payment_reconciliation_http_replay_2365.py` | 2 | audited; REFACTOR 2; mantiene replay AR/AP con HTTP 409 y snapshot de evidencia sin efectos parciales; quita assertions sobre idempotency key/fingerprint internos; baseline 2 passed/13.37 s, final 2 passed/12.08 s con xdist; mutación de guarda detectada (2 failed con 302); seis checks OK; commit `95019d2f`; Refs: #2365 |
 | `tests/test_payment_reconciliation_import_accumulated.py` | 9 | pending |
 | `tests/test_payment_reconciliation_import_party_scope.py` | 3 | pending |
 | `tests/test_payment_reconciliation_import_rate.py` | 5 | pending |
@@ -7138,3 +7138,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Mutación: no ejecutada; la entrada `str` detectaría volver a enlazar texto crudo a DATE en SQLite, y el caso inválido detecta la pérdida de validación de dominio.
 - Linters: sin cambios al archivo; no se ejecutaron linters para esta revisión.
 - Commit de pruebas: no requerido; las cuatro pruebas existentes aportan contratos distintos y son suficientes.
+
+### Revisión individual: `tests/test_payment_reconciliation_http_replay_2365.py`
+
+- Módulo: CTM/AP-AR, replay HTTP de aplicación de pagos (#2365).
+- Dependencias: `entorno_contable_aislado` crea base SQLite independiente por prueba; factura, pago, aperturas AR/AP, cliente autenticado y POST real a `/cash_management/payment-reconciliation`.
+- Línea base: `.venv/bin/python -m pytest -n auto tests/test_payment_reconciliation_http_replay_2365.py -q` — 2 passed en 13.37 s. Validación final tras el refactor y restauración del producto: 2 passed en 12.08 s.
+- Clasificación: REFACTOR 2 parámetros (AR y AP). Conserva el contrato de que reaplicar la misma asignación o cambiar su monto devuelve 409 y no altera evidencia ni saldos; elimina del snapshot las comparaciones de `idempotency_key` y `allocation_fingerprint`, metadatos internos que no forman parte del resultado funcional.
+- Contratos/assertions: el primer POST crea una conciliación, una referencia y una relación; reduce el saldo de la factura y el saldo no asignado del pago. Para el replay idéntico y el modificado, verifica 409, mensaje de conflicto y snapshot intacto de conciliaciones, referencias económicas, relaciones, asientos AR/AP, GL y saldos.
+- Cálculo independiente: apertura de factura 100 NIO y pago 100 NIO; aplicación de 25 NIO => saldo factura 100 − 25 = 75 NIO y saldo pago 100 − 25 = 75 NIO. Repetir no debe volver a aplicar importe ni crear evidencia. Las expectativas proceden de aritmética independiente y entradas de ledger explícitas.
+- Aislamiento/xdist: cada parámetro usa una app y DB propia; IDs de documentos UUID; no hay dependencia de orden ni recursos compartidos. Archivo final pasó con `pytest -n auto`.
+- Mutation check: desactivar temporalmente la guarda `if existing` de `_check_duplicate_application` hizo fallar ambos parámetros porque el replay respondió 302, no 409. Restauré el archivo productivo y verifiqué diff vacío; luego repetí el archivo sin mutación y pasó.
+- Linters: Black, Ruff, Flake8, mypy, Pylint (10/10), pydocstyle y `git diff --check` pasan.
+- Commit de pruebas: `95019d2f` (`test: assert replay business evidence`), Refs: #2365.
