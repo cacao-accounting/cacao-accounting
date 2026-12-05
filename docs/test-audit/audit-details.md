@@ -1110,7 +1110,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_invoice_supplier_active_1302.py` | 4 | audited; KEEP 4: proveedor inactivo o vínculo inactivo bloquean el submit/edición con su mensaje, sin GL y conservando docstatus/versión/líneas; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1302 |
 | `tests/test_purchase_line_zero_amount.py` | 5 | audited; KEEP 5: el importe cero se conserva y solo el ausente se deriva; conciliación pendiente y tope de nota usan el cero persistido; las asignaciones activas se acumulan contra cantidad×tarifa; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.70 por W0621 preexistente); sin cambios; Refs: #1483 |
 | `tests/test_purchase_matching_pending_lines_1425.py` | 3 | audited; KEEP 3: con la línea de 10 agotada, la factura 2-way de 20 coincide con la pendiente (200, MATCH_OK) y 25 falla; el camino 3-way usa la tarifa de la recepción pendiente; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1425 |
-| `tests/test_purchase_note_duplicate_capacity_1821.py` | 2 | pending |
+| `tests/test_purchase_note_duplicate_capacity_1821.py` | 2 | audited; KEEP 2: una nota en borrador no consume capacidad ni bloquea la factura; al aprobarla deja 60 y bloquea la anulación; duplicar crea una nota borrador con relación activa sin autodescontarse y permite validar 40 sobre 60; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.84 por R0913 preexistente); sin cambios; Refs: #1821 |
 | `tests/test_purchase_note_source_selector_1795.py` | 5 | pending |
 | `tests/test_purchase_order_approval_supplier.py` | 15 | pending |
 | `tests/test_purchase_order_award_validation.py` | 40 | pending |
@@ -8219,6 +8219,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: el total de referencia debe usar solo líneas asignables, no consumidas. Las pruebas crean conciliaciones previas reales para agotar una línea y verifican diferencia/resultado/importe.
 - Capacidad de detección: promediar consumidas+pending daría diferencia distinta de 0 o fallo en la factura correcta. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: apps en memoria aisladas; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_note_duplicate_capacity_1821.py`
+
+- Módulo: S2P / notas de crédito, capacidad de la factura origen y duplicado de nota (#1821).
+- Línea base y final: 2 passed en 11.36 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. Una nota borrador deja la capacidad en 100 y no bloquea la anulación; al aprobarla baja a 60 y bloquea. Duplicar la nota crea un borrador de 40 con relación activa, mantiene la capacidad en 60 y `_validate_purchase_reversal_of` acepta los 40 restantes.
+- Recálculo/contrato: solo las notas aprobadas consumen capacidad; el borrador copiado no debe autodescontarse al validarse. La prueba usa relaciones canónicas y verifica el importe copiado.
+- Capacidad de detección: contar borradores dejaría 20 o 60 incorrectos; no copiar la relación o descontar el duplicado haría fallar las aserciones. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.84 pasan. Pylint conserva `R0913`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
