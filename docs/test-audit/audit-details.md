@@ -1043,7 +1043,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_petty_cash_voucher_naming_series.py` | 5 | audited; REFACTOR 1: la prueba sin serie crea serie y secuencia predeterminadas y exige su id y `DEF-00001`; KEEP 4 (serie elegida, serie ajena, gasto y reposición con serie ajena); baseline/final 5 passed con xdist; mutación de la preferencia default detectada; seis linters OK (Pylint 9.33 por W0621 preexistente); commit `5a86f468`; Refs: #1992 |
 | `tests/test_portal_access_alignment.py` | 6 | audited; KEEP 6: login y guard del portal aplican la misma elegibilidad Cloud; rol sin clasificación y customer sin asociaciones quedan fuera; customer/supplier válidos entran; idioma del usuario se respeta y Desktop mantiene el portal deshabilitado; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.43 por W0621 preexistente); sin cambios; Refs: #1920 |
 | `tests/test_portal_batch_serial_display.py` | 1 | audited; KEEP 1: el detalle autorizado muestra lote y serie, oculta el ULID del lote y no filtra la factura de otro cliente; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.82 por W0621 preexistente); sin cambios; Refs: #1960 |
-| `tests/test_portal_dashboard_truncation.py` | 3 | pending |
+| `tests/test_portal_dashboard_truncation.py` | 3 | audited; KEEP 3: el dashboard muestra 101 como total real, ofrece página 2 y la segunda página expone la factura 101; las páginas no se solapan ni omiten con la misma fecha; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.58 por W0621 preexistente); sin cambios; Refs: #1564 |
 | `tests/test_portal_party_revocation.py` | 15 | pending |
 | `tests/test_portal_print_scope.py` | 10 | pending |
 | `tests/test_portal_supplier_pagination.py` | 3 | pending |
@@ -7549,6 +7549,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: no hay cifras derivadas. El contrato combina presentación legible (número de lote) y aislamiento de datos (solo la factura propia), verificando ambos en la misma respuesta HTTP.
 - Capacidad de detección: si la vista volviera a imprimir `batch.id` o mezclara facturas de otros clientes, fallarían las aserciones de ausencia del ULID y del número ajeno. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite en memoria con `StaticPool`, datos únicos por sufijo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.82 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_portal_dashboard_truncation.py`
+
+- Módulo: portal de clientes, total real frente a página truncada y paginación estable (#1564).
+- Línea base y final: 3 passed en 8.48 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 3. Con 101 facturas y página de 100, el encabezado muestra el total real `101`, existe enlace `page=2` y no aparece el aviso de “Mostrando los primeros”; la página 2 expone exactamente la factura restante y declara “Página 2 de 2”; los conjuntos de ids de ambas páginas son disjuntos y su unión cubre las 101.
+- Recálculo/contrato: la paginación debe desempatar por PK para no repetir ni omitir documentos con la misma `posting_date`. La comprobación de conjuntos es independiente del orden y de la implementación del slice.
+- Capacidad de detección: usar el tamaño de página como total haría fallar la aserción `>101<`; un desempate inestable produciría solapamiento u omisión y fallaría la unión disjunta de 101. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite en memoria aislada por prueba, con datos únicos por sufijo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.58 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
