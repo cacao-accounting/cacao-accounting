@@ -1200,7 +1200,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_return_serial_source_1754.py` | 6 | audited; KEEP 6: una devolución de venta/compra no puede usar un serial de otro documento, ni un serial sin respaldo en origen, ni uno de otro artículo, en ambos flujos; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1754 |
 | `tests/test_role_permission_labels_i18n.py` | 2 | audited; KEEP 2: en inglés las acciones muestran “Access”/“View” sin “Acceso”; en español se conserva “Acceso”; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1907 |
 | `tests/test_s2p_awarded_supplier_display.py` | 1 | audited; KEEP 1: la vista de ofertas muestra el nombre histórico y el del tercero, oculta proveedores de otra solicitud/compañía, enlaza “Ver” a cada cotización, no expone ids crudos y no muestra adjudicaciones ajenas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.69 por R0915); sin cambios; Refs: #1754 |
-| `tests/test_s2p_dual_role_supplier_invoice.py` | 1 | pending |
+| `tests/test_s2p_dual_role_supplier_invoice.py` | 1 | audited; KEEP 1: guardar y quitar la configuración de cliente de un tercero dual conserva su operación S2P y las cuentas AR/AP; la factura de compra por 2×125 queda en 250 con outstanding 250 y el guardado de proveedor no pisa la cuenta por cobrar; baseline/final 1 passed con xdist en SQLite y 1 passed en PostgreSQL con esquema aislado; seis linters OK (Pylint 9.77); sin cambios; Refs: #1828 |
 | `tests/test_s2p_import_landed_cost_form.py` | 8 | pending |
 | `tests/test_s2p_purchase_order_period_scope.py` | 10 | pending |
 | `tests/test_s2p_purchase_receipt_return_cross_uom.py` | 1 | pending |
@@ -9119,6 +9119,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: los nombres deben resolverse por cotización adjudicada y respetar el alcance de la solicitud/compañía. La prueba usa la ruta real y modelos.
 - Capacidad de detección: mostrar ids o proveedores fuera de alcance filtraría datos y rompería la usabilidad. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.69 pasan. Pylint conserva `R0915`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_s2p_dual_role_supplier_invoice.py`
+
+- Módulo: S2P/O2C / tercero dual, configuración de cliente y proveedor.
+- Línea base y final: 1 passed en 11.38 s con xdist en SQLite; además 1 passed en PostgreSQL 16 con esquema aislado (22.89 s).
+- Clasificación: KEEP 1. Guardar la configuración de cliente y luego quitarla mantiene activo al tercero y las banderas de compra; la factura de compra 2×125 queda en 250 con outstanding 250 y conserva AR/AP; guardar como proveedor no pisa la cuenta por cobrar.
+- Recálculo/contrato: 2 × 125 = 250; las cuentas AR y AP coexisten para un tercero dual y las banderas S2P no se pierden. La prueba usa rutas HTTP y modelos reales.
+- Capacidad de detección: editar ventas podría desactivar la compra o borrar la cuenta AP; el control lo detectaría. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite por caso o esquema PostgreSQL aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.77 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
