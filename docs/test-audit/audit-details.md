@@ -1179,7 +1179,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_recurring_journal_form_submit.py` | 2 | audited; REFACTOR 1: elimina el argumento `app` no usado (Pylint 10/10). KEEP 2: el formulario ofrece submit normal “Guardar plantilla” y un error de servicio conserva código, nombre y línea enviada en `initialJournal`; baseline/final 2 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #1921 |
 | `tests/test_recurring_journal_partial_failure_recovery.py` | 2 | audited; REFACTOR 1: docstrings y acentos, Pylint 10/10. KEEP 2: un reintento reutiliza la aplicación pendiente, somete el asiento draft y la marca `applied`; si el asiento quedó `cancelled`, el reintento exige revisión manual; baseline/final 2 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #1776 |
 | `tests/test_recurring_journal_retry_check_1776.py` | 2 | audited; KEEP 2: tras un lote con una plantilla válida y otra sin líneas, la válida queda aplicada con 2 líneas GL y `passed`, la fallida queda disponible para reintento (no se reenvía la buena), el reintento corregido aplica y el check pasa; el primer lote válido repetido dos veces deja una sola aplicación, asiento `submitted` y check `passed`; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.90 por R0914); sin cambios; Refs: #1776 |
-| `tests/test_recurring_modal_xif_template.py` | 1 | pending |
+| `tests/test_recurring_modal_xif_template.py` | 1 | audited; KEEP 1: la plantilla conserva el modal condicional y todos los `x-if` están sobre `<template>`, sin `div.modal-content[x-if]`; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2162 |
 | `tests/test_recurring_partial_retry.py` | 1 | pending |
 | `tests/test_recurring_period_identity_idempotency.py` | 4 | pending |
 | `tests/test_recurring_template_account_validation_1150.py` | 5 | pending |
@@ -8909,6 +8909,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 100 débito = 100 crédito; la aplicación completada no se reenvía y el reintento solo incluye la fallida. Las pruebas usan rutas HTTP, GL y modelos reales.
 - Capacidad de detección: reenviar la plantilla buena duplicaría el asiento; no reintentar la mala dejaría el check en `failed`. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app aislada; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.90 pasan. Pylint conserva `R0914`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_recurring_modal_xif_template.py`
+
+- Módulo: R2R / plantilla de asiento recurrente, modal Alpine (#2162).
+- Línea base y final: 1 passed en 10.00 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. El HTML conserva `x-if="modalLine"` dentro de `<template>` y no usa `div.modal-content` con `x-if`; todos los `x-if` detectados pertenecen a `template`.
+- Recálculo/contrato: Alpine 3 solo construye el contenido condicional en `<template>`; la prueba inspecciona el HTML real de la plantilla. Es estructural pero protege un contrato de renderizado verificable.
+- Capacidad de detección: volver a un `div` con `x-if` dejaría el modal vacío. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: prueba de solo lectura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
