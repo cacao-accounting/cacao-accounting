@@ -28,10 +28,9 @@ from cacao_accounting.bancos.cash_forecast_service import (
     get_cash_forecast_matrix,
     get_forecast_comparison,
     out_of_range_forecast_entries,
+    quantize_cash_forecast_amount,
     validate_forecast_entry_date,
 )
-from cacao_accounting.numbers import coerce_decimal
-
 from cacao_accounting.i18n import _, _l
 
 CASH_FORECAST_DETAIL_ENDPOINT = "bancos.cash_forecast_detail"
@@ -335,7 +334,7 @@ def cash_forecast_entry_add(forecast_id):
         type_ = _normalize_cash_forecast_entry_type(request.form.get("type"))
         concept = request.form.get("concept", "").strip()
         currency = request.form.get("currency")
-        amount = coerce_decimal(request.form.get("amount", "0"), "monto", positive=True)
+        amount = quantize_cash_forecast_amount(request.form.get("amount", "0"), currency)
         estimated_date = date.fromisoformat(request.form.get("estimated_date", ""))
         notes = request.form.get("notes", "").strip()
 
@@ -554,7 +553,7 @@ def cash_forecast_entry_edit(forecast_id, entry_id):
         type_ = _normalize_cash_forecast_entry_type(request.form.get("type"))
         concept = request.form.get("concept", "").strip()
         currency = request.form.get("currency")
-        amount = coerce_decimal(request.form.get("amount", "0"), "monto", positive=True)
+        amount = quantize_cash_forecast_amount(request.form.get("amount", "0"), currency)
         estimated_date = date.fromisoformat(request.form.get("estimated_date", ""))
         notes = request.form.get("notes", "").strip()
 

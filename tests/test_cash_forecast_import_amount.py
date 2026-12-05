@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -206,6 +207,30 @@ def test_persist_rechecks_positive_amount_before_inserting(forecast_amount_scena
 
     assert len(entries) == 1
     assert entries[0].amount == 50
+
+
+def test_import_quantizes_final_amount_to_configured_currency_precision(forecast_amount_scenario):
+    """Imported cash projections retain currency precision and quantize final amounts."""
+    app, ids = forecast_amount_scenario
+    adapter = CashForecastEntryAdapter()
+
+    with app.app_context():
+        database.session.add(Currency(code="XCU", name="Unidad de prueba", decimals=8, active=True, default=False))
+        database.session.flush()
+        row = {**_row(ids["forecast"], "0.00000073"), "currency": "XCU"}
+        assert adapter.validate_row(row) == []
+        document = adapter.build_document([row], {"company_id": "alpha"})
+        assert document[0]["amount"] == Decimal("0.00000073")
+        adapter.persist_document(document)
+        database.session.flush()
+        entry = database.session.execute(
+            database.select(CashForecastEntry).filter_by(forecast_id=ids["forecast"])
+        ).scalar_one()
+        assert entry.amount == Decimal("0.00000073")
+
+        nio_row = _row(ids["forecast"], "25.126")
+        nio_document = adapter.build_document([nio_row], {"company_id": "alpha"})
+        assert nio_document[0]["amount"] == Decimal("25.13")
 
 
 @pytest.mark.parametrize(

@@ -8,8 +8,6 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.exc import IntegrityError
-
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
@@ -124,11 +122,9 @@ def test_cash_forecast_import_rejects_unknown_currency_without_orphan(forecast_i
                 "concept": "Cobro con moneda inexistente",
                 "currency": f"X{suffix}",
             }
-            assert adapter.validate_row(invalid_row) == []
-            adapter.persist_document(adapter.build_document([invalid_row], context))
-            with pytest.raises(IntegrityError):
-                database.session.flush()
-            database.session.rollback()
+            assert any("precisión decimal" in error for error in adapter.validate_row(invalid_row))
+            with pytest.raises(ValueError, match="precisión decimal"):
+                adapter.build_document([invalid_row], context)
 
             entries = (
                 database.session.execute(database.select(CashForecastEntry).filter_by(forecast_id=forecast.id)).scalars().all()
