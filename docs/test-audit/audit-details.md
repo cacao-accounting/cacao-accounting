@@ -1112,7 +1112,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_matching_pending_lines_1425.py` | 3 | audited; KEEP 3: con la línea de 10 agotada, la factura 2-way de 20 coincide con la pendiente (200, MATCH_OK) y 25 falla; el camino 3-way usa la tarifa de la recepción pendiente; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1425 |
 | `tests/test_purchase_note_duplicate_capacity_1821.py` | 2 | audited; KEEP 2: una nota en borrador no consume capacidad ni bloquea la factura; al aprobarla deja 60 y bloquea la anulación; duplicar crea una nota borrador con relación activa sin autodescontarse y permite validar 40 sobre 60; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.84 por R0913 preexistente); sin cambios; Refs: #1821 |
 | `tests/test_purchase_note_source_selector_1795.py` | 5 | audited; KEEP 5: el formulario sin origen ofrece el selector de facturas aprobadas, con `from_invoice` mantiene origen/grilla, solo se ofrecen aprobadas, el POST sin origen no crea la nota y una compañía inyectada no expone facturas ajenas; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1795 |
-| `tests/test_purchase_order_approval_supplier.py` | 15 | pending |
+| `tests/test_purchase_order_approval_supplier.py` | 15 | audited; KEEP 15: aprobar revalida proveedor/vínculo sin mutar solicitud ni acciones, rechazar sigue disponible; alta/edición HTTP rechazan proveedor inactivo, no-proveedor o sin vínculo sin persistir/cambiar la orden, con controles positivos; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.58 por W0621 preexistente); sin cambios; Refs: #1823, #2328 |
 | `tests/test_purchase_order_award_validation.py` | 40 | pending |
 | `tests/test_purchase_order_import_tax_1059.py` | 6 | pending |
 | `tests/test_purchase_order_line_description.py` | 1 | pending |
@@ -8239,6 +8239,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: solo facturas aprobadas y de compañías autorizadas pueden ser origen; el formulario debe mantener la grilla de pendientes al elegir. Las pruebas cubren UI, servicio y aislamiento multiempresa.
 - Capacidad de detección: ofrecer un borrador/nota o una factura de otra compañía haría fallar las etiquetas; aceptar el POST sin origen crearía una nota inválida. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: usa `app` y cliente autenticado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_order_approval_supplier.py`
+
+- Módulo: S2P / órdenes de compra, revalidación de proveedor en aprobación, alta y edición (#1823, #2328).
+- Línea base y final: 15 passed en 11.90 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 15. `_validated_purchase_supplier` rechaza proveedor inactivo y vínculo revocado; aprobar una orden inválida conserva la solicitud `Pending Approval` y no crea acciones; rechazar sigue funcionando; los POST de alta y edición rechazan proveedor inactivo/no-proveedor/sin vínculo con el mensaje correcto y no persisten ni cambian la orden; los controles positivos crean/editan.
+- Recálculo/contrato: la vigencia debe revalidarse al aprobar y antes de escribir; un rechazo no puede quedar bloqueado por la invalidez del proveedor. Se verifican estados, acciones y proveedor persistido.
+- Capacidad de detección: omitir la revalidación aprobaría una orden inválida; no permitir rechazar dejaría solicitudes bloqueadas. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: usa `app` y cliente autenticado con limpieza de terceros/órdenes; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.58 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
