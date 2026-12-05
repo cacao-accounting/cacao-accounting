@@ -1141,7 +1141,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_purchase_return_exhausted_layer_1133.py` | 2 | audited; KEEP 2: una capa origen agotada rechaza la devolución sin tomar stock de otra recepción; el e2e con salida real y recepción B no deja SLE/GL y conserva el bin; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1133 |
 | `tests/test_purchase_return_invoice_landed_cost_1216.py` | 2 | audited; KEEP 2: un costo capitalizado purchase_invoice de 20 sobre 10 unidades suma 2/unidad en la devolución; una factura cancelada no infla el costo (0); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1216 |
 | `tests/test_purchase_return_partial_landed_cost_1218.py` | 2 | audited; KEEP 2: 20 de landed cost sobre 20 unidades repartidas en dos recibos da 1/unidad a cada uno; un costo de importación cancelado no se suma (0); baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1218 |
-| `tests/test_purchase_return_receipt_landed_cost_once_1219.py` | 1 | pending |
+| `tests/test_purchase_return_receipt_landed_cost_once_1219.py` | 1 | audited; KEEP 1: un landed cost ya incluido en la capa (rate 12) no se suma otra vez (0 adicional) y 2 unidades devueltas cuestan 24; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1219 |
 | `tests/test_purchase_rfq_supplier_role.py` | 14 | pending |
 | `tests/test_purchase_sourcing_authorization.py` | 26 | pending |
 | `tests/test_purchase_sourcing_config_i18n.py` | 2 | pending |
@@ -8528,6 +8528,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Clasificación: KEEP 2. Una factura de 20 unidades asignada a dos recibos de 10 y un costo de 20 producen 1/unidad para cada recibo; un `ImportLandedCost` cancelado no aporta (0). La prueba usa allocations factura-recepción y landed cost reales.
 - Recálculo/contrato: 20 / (10 + 10) = 1; el costo debe prorratearse por cantidad asignada y excluir documentos anulados. La comparación de ambos recibos evita que uno reciba todo.
 - Capacidad de detección: asignar 20 a un solo recibo daría 2/0; incluir el cancelado daría >0 en el segundo caso. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_purchase_return_receipt_landed_cost_once_1219.py`
+
+- Módulo: S2P / devoluciones, landed cost integrado en la capa sin doble conteo (#1219).
+- Línea base y final: 1 passed en 7.56 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Una allocation ligada a la capa positiva (rate 12 = 10 + 2) no añade costo por unidad; devolver 2 unidades cuesta 24, no 28. La prueba usa capa y allocation reales con `stock_valuation_layer_id`.
+- Recálculo/contrato: el costo ya está en el rate de la capa; sumarlo de nuevo duplicaría el landed cost. 2 × 12 = 24.
+- Capacidad de detección: sumar la allocation ligada a la capa daría 28 o un per-unit >0. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: base del worker; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
