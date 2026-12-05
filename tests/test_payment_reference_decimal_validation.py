@@ -50,13 +50,24 @@ def test_payment_reference_keeps_valid_signed_exchange_difference():
     assert result[-2:] == (Decimal("100.00"), Decimal("100.00"))
 
 
-@pytest.mark.parametrize("value", ["NaN", "Infinity", "abc"])
-def test_payment_reference_rejects_invalid_allocated_amount(value):
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("NaN", "monto asignado debe ser un número finito"),
+        ("Infinity", "monto asignado debe ser un número finito"),
+        ("abc", "monto asignado debe ser un número válido"),
+    ],
+)
+def test_payment_reference_rejects_invalid_allocated_amount(value, message):
     """Una asignación no finita o no numérica se vuelve error controlado."""
-    with pytest.raises(ValueError):
+    processed: set[tuple[str, str]] = set()
+
+    with pytest.raises(ValueError, match=message):
         _validate_payment_reference_line(
             payment=SimpleNamespace(),
             line=_line(allocated_amount=value),
             allow_order_references=False,
-            processed_keys=set(),
+            processed_keys=processed,
         )
+
+    assert processed == set()
