@@ -2353,8 +2353,15 @@ def _append_destination_quantization_rounding(
     if not rounding_account_id:
         raise PostingError(_("Configure la cuenta de redondeo antes de contabilizar este documento."))
     rounding_account = database.session.get(Accounts, rounding_account_id)
-    if rounding_account is None or str(rounding_account.entity) != str(_company_for(document)):
+    company = _company_for(document)
+    if rounding_account is None or str(rounding_account.entity) != str(company):
         raise PostingError(_("La cuenta de redondeo debe pertenecer a la compañía del documento."))
+    if (
+        getattr(rounding_account, "group", False)
+        or not getattr(rounding_account, "active", True)
+        or not getattr(rounding_account, "enabled", True)
+    ):
+        raise PostingError(_("La cuenta de redondeo configurada no es una cuenta contable utilizable."))
     entries.append(
         create_book_currency_rounding_entry(
             context,

@@ -312,6 +312,42 @@ def test_cross_currency_debit_note_rejects_rounding_account_of_another_company(e
             )
 
 
+def test_cross_currency_debit_note_rejects_unusable_rounding_account(entorno_contable_aislado):
+    """Una cuenta de agrupación no puede absorber el residual de redondeo."""
+    from cacao_accounting.contabilidad.posting import PostingError
+    from cacao_accounting.database import CompanyDefaultAccount
+
+    env = entorno_contable_aislado
+    with env.app.app_context():
+        group_account = Accounts(
+            entity="cacao",
+            code=f"GRP-{uuid4().hex[:6].upper()}",
+            name="Cuenta de agrupación",
+            classification="expense",
+            account_type="expense",
+            active=True,
+            enabled=True,
+            group=True,
+        )
+        database.session.add(group_account)
+        database.session.flush()
+        defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.default_rounding_account_id = group_account.id
+        database.session.flush()
+        context, document, expense_id, bank_id = _rounding_context(
+            env, currency="EUR", exchange_rate=Decimal("40"), destination_currency="USD"
+        )
+        with pytest.raises(PostingError, match="utilizable"):
+            _cross_currency_bank_debit_note_entries(
+                context=context,
+                document=document,
+                amount=Decimal("100.00"),
+                debit_account_id=expense_id,
+                credit_account_id=bank_id,
+                destination_currency="USD",
+            )
+
+
 def test_reconciliation_allocation_reports_currency_precision_configuration(entorno_contable_aislado):
     """La importación de conciliaciones informa la moneda mal configurada, no un exceso."""
     from cacao_accounting.api.line_import import _validate_payment_reconciliation_amounts

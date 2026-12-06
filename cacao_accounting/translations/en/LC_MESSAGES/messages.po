@@ -29136,3 +29136,6 @@ msgstr "The identity and original amount of an open item are immutable."
 
 msgid "Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."
 msgstr "Sourcing links must be modified through the audited service."
+
+msgid "La cuenta de redondeo configurada no es una cuenta contable utilizable."
+msgstr "The configured rounding account is not a usable accounting account."
