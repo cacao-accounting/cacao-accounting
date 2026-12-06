@@ -30,6 +30,7 @@ from cacao_accounting.document_flow import create_document_relation, create_targ
 from cacao_accounting.document_flow.service import pending_qty
 from cacao_accounting.document_flow.context import company_currency
 from cacao_accounting.document_identifiers import assign_document_identifier
+from cacao_accounting.internal_control_service import sourcing_link_transition
 
 
 from cacao_accounting.i18n import _
@@ -97,6 +98,16 @@ def _supplier_quotation_item_at_occurrence(
 
 
 def create_purchase_request_comparison(
+    purchase_request: PurchaseRequest,
+    supplier_quotation_ids: Sequence[str],
+    user_id: str | None,
+) -> PurchaseRequestComparison:
+    """Create a comparison under the audited sourcing-link scope (#2438)."""
+    with sourcing_link_transition():
+        return _create_purchase_request_comparison_impl(purchase_request, supplier_quotation_ids, user_id)
+
+
+def _create_purchase_request_comparison_impl(
     purchase_request: PurchaseRequest,
     supplier_quotation_ids: Sequence[str],
     user_id: str | None,
@@ -423,6 +434,17 @@ def save_purchase_request_comparison_draft(
     reasons: Mapping[str, str | None],
     user_id: str | None,
 ) -> list[PurchaseRequestComparisonLine]:
+    """Save draft selections under the audited sourcing-link scope (#2438)."""
+    with sourcing_link_transition():
+        return _save_purchase_request_comparison_draft_impl(comparison, selections, reasons, user_id)
+
+
+def _save_purchase_request_comparison_draft_impl(
+    comparison: PurchaseRequestComparison,
+    selections: Mapping[str, str | None],
+    reasons: Mapping[str, str | None],
+    user_id: str | None,
+) -> list[PurchaseRequestComparisonLine]:
     """Save editable per-line selections without final authorization."""
     if comparison.status in {"finalized", "used"}:
         raise ValueError(_("El comparativo ya fue finalizado y no admite cambios."))
@@ -444,6 +466,16 @@ def save_purchase_request_comparison_draft(
 
 
 def finalize_purchase_request_comparison(
+    comparison: PurchaseRequestComparison,
+    user_id: str | None,
+    is_authorizer: bool,
+) -> None:
+    """Finalize under the audited sourcing-link scope (#2438)."""
+    with sourcing_link_transition():
+        _finalize_purchase_request_comparison_impl(comparison, user_id, is_authorizer)
+
+
+def _finalize_purchase_request_comparison_impl(
     comparison: PurchaseRequestComparison,
     user_id: str | None,
     is_authorizer: bool,
@@ -834,6 +866,14 @@ def _create_purchase_order_for_group(
 
 
 def create_purchase_orders_from_comparison(
+    comparison: PurchaseRequestComparison, user_id: str | None = None
+) -> list[PurchaseOrder]:
+    """Place orders under the audited sourcing-link scope (#2438)."""
+    with sourcing_link_transition():
+        return _create_purchase_orders_from_comparison_impl(comparison, user_id)
+
+
+def _create_purchase_orders_from_comparison_impl(
     comparison: PurchaseRequestComparison, user_id: str | None = None
 ) -> list[PurchaseOrder]:
     """Create one draft purchase order per supplier from a finalized comparison."""

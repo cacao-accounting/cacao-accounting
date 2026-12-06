@@ -32,6 +32,7 @@ from cacao_accounting.database import (
 from cacao_accounting.compras.purchase_request_comparison_service import (
     comparison_line_base_unit_rate,
 )
+from cacao_accounting.internal_control_service import sourcing_link_transition
 from cacao_accounting.i18n import _
 
 REQUIRE_COMPARISON_KEY = "PURCHASE_REQUIRE_OFFER_COMPARISON"
@@ -168,6 +169,12 @@ def _flush_award(award: PurchaseQuotationAward) -> None:
 
 
 def open_negotiation_round(rfq_id: str, user_id: str | None) -> PurchaseNegotiationRound:
+    """Open a round under the audited sourcing-link scope (#2438)."""
+    with sourcing_link_transition():
+        return _open_negotiation_round_impl(rfq_id, user_id)
+
+
+def _open_negotiation_round_impl(rfq_id: str, user_id: str | None) -> PurchaseNegotiationRound:
     """Close the previous round and open the next negotiation round."""
     from cacao_accounting.default_scope import lock_default_scope
 
@@ -403,6 +410,17 @@ def create_purchase_quotation_award(
     user_id: str | None,
     reason: str | None = None,
 ) -> PurchaseQuotationAward:
+    """Award under the audited sourcing-link scope (#2438)."""
+    with sourcing_link_transition():
+        return _create_purchase_quotation_award_impl(rfq, selections, user_id, reason)
+
+
+def _create_purchase_quotation_award_impl(
+    rfq: PurchaseQuotation,
+    selections: dict[str, str],
+    user_id: str | None,
+    reason: str | None = None,
+) -> PurchaseQuotationAward:
     """Create an editable line-level award from submitted supplier offers."""
     from cacao_accounting.default_scope import lock_default_scope
 
@@ -452,6 +470,7 @@ def create_purchase_quotation_award(
         )
     if negotiation_round:
         negotiation_round.status = "closed"
+    database.session.flush()
     return award
 
 
@@ -480,6 +499,14 @@ def _positive_base_quantity(line: PurchaseQuotationItem | SupplierQuotationItem)
 def close_purchase_quotation_comparison(
     rfq: PurchaseQuotation, user_id: str | None, reason: str | None
 ) -> PurchaseQuotationAward:
+    """Close under the audited sourcing-link scope (#2438)."""
+    with sourcing_link_transition():
+        return _close_purchase_quotation_comparison_impl(rfq, user_id, reason)
+
+
+def _close_purchase_quotation_comparison_impl(
+    rfq: PurchaseQuotation, user_id: str | None, reason: str | None
+) -> PurchaseQuotationAward:
     """Close an RFQ comparison manually with an authorized explanation."""
     if not is_purchase_sourcing_authorizer(user_id):
         raise PurchaseSourcingError(_("Solo un Administrador o el Gerente de Compras puede cerrar el comparativo."))
@@ -502,4 +529,5 @@ def close_purchase_quotation_comparison(
     _flush_award(award)
     if negotiation_round:
         negotiation_round.status = "closed"
+    database.session.flush()
     return award

@@ -41,6 +41,7 @@ from cacao_accounting.database import (
     SalesOrder,
     database,
 )
+from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
 from cacao_accounting.document_flow.registry import normalize_doctype, payment_reference_affects_arap
 from cacao_accounting.document_flow.repository import decimal_or_zero
 
@@ -143,9 +144,23 @@ def _document_exchange_rate(document: Any) -> Decimal:
     return decimal_or_zero(rate) if rate else Decimal("1")
 
 
+def _quantize_reference_amount(amount: Decimal, currency: str | None) -> Decimal:
+    """Cuantiza un importe persistido de referencia a la escala de su moneda."""
+    if not currency:
+        return amount
+    try:
+        return quantize_currency_amount(amount, str(currency))
+    except CurrencyPrecisionError as exc:
+        raise _document_flow_error(
+            _("La moneda de la referencia requiere precisión decimal configurada."),
+            409,
+        ) from exc
+
+
 def _base_amount(amount: Decimal, document: Any) -> Decimal:
     """Convierte un monto en moneda del documento a moneda base."""
-    return amount * _document_exchange_rate(document)
+    converted = amount * _document_exchange_rate(document)
+    return _quantize_reference_amount(converted, getattr(document, "base_currency", None))
 
 
 def _payment_candidate_physical_type(flow_source_type: str) -> str:
@@ -812,7 +827,10 @@ def refresh_outstanding_amount_cache(
     for_update: bool = False,
 ) -> Decimal:
     """Sincroniza los saldos derivados del documento con su saldo abierto efectivo."""
-    outstanding = compute_outstanding_amount(document, as_of_date=as_of_date, for_update=for_update)
+    outstanding = _quantize_reference_amount(
+        compute_outstanding_amount(document, as_of_date=as_of_date, for_update=for_update),
+        _document_transaction_currency(document),
+    )
     if hasattr(document, "outstanding_amount"):
         document.outstanding_amount = outstanding
     if hasattr(document, "base_outstanding_amount"):
@@ -1600,7 +1618,14 @@ def _create_payment_reference_and_relation(
     from cacao_accounting.contabilidad.arap_allocation import allocation_fingerprint
 
     physical_type = _payment_candidate_physical_type(flow_source_type)
-    outstanding_after = allocation_ctx.outstanding - allocation_ctx.allocated
+    reference_currency = _document_transaction_currency(document) or getattr(payment, "currency", None)
+    payment_currency_code = str(raw_line.get("payment_currency") or getattr(payment, "currency", None) or "")
+    outstanding_amount = _quantize_reference_amount(allocation_ctx.outstanding, reference_currency)
+    allocated_amount = _quantize_reference_amount(allocation_ctx.allocated, reference_currency)
+    outstanding_after = _quantize_reference_amount(
+        outstanding_amount - allocated_amount,
+        reference_currency,
+    )
     reference = PaymentReference(
         payment_id=payment.id,
         reference_type=physical_type or model_type,
@@ -1611,44 +1636,55 @@ def _create_payment_reference_and_relation(
         party_type=payment.party_type,
         party_id=payment.party_id,
         company=payment.company,
-        currency=_document_transaction_currency(document) or getattr(payment, "currency", None),
-        total_amount=getattr(document, "grand_total", None),
-        outstanding_amount=allocation_ctx.outstanding,
+        currency=reference_currency,
+        total_amount=_quantize_reference_amount(
+            decimal_or_zero(getattr(document, "grand_total", None)),
+            reference_currency,
+        ),
+        outstanding_amount=outstanding_amount,
         outstanding_amount_after=outstanding_after,
-        allocated_amount=allocation_ctx.allocated,
+        allocated_amount=allocated_amount,
         payment_currency=raw_line.get("payment_currency"),
-        payment_amount=decimal_or_zero(raw_line.get("payment_amount")),
+        payment_amount=_quantize_reference_amount(
+            decimal_or_zero(raw_line.get("payment_amount")),
+            payment_currency_code or None,
+        ),
         payment_exchange_rate=decimal_or_zero(raw_line.get("payment_exchange_rate")),
         exchange_rate=decimal_or_zero(raw_line.get("exchange_rate"))
         or decimal_or_zero(getattr(document, "exchange_rate", None))
         or Decimal("1"),
-        difference_amount=allocation_ctx.difference,
+        difference_amount=_quantize_reference_amount(allocation_ctx.difference, reference_currency),
         allocation_date=allocation_ctx.allocation_date,
-        discount_amount=allocation_ctx.discount,
-        gain_loss_amount=allocation_ctx.gain_loss,
+        discount_amount=_quantize_reference_amount(allocation_ctx.discount, reference_currency),
+        gain_loss_amount=_quantize_reference_amount(allocation_ctx.gain_loss, reference_currency),
         notes=raw_line.get("notes"),
         idempotency_key=allocation_line.idempotency_key,
         allocation_fingerprint=(allocation_fingerprint(allocation_line) if allocation_line.idempotency_key else None),
     )
-    database.session.add(reference)
-    database.session.flush()
     from cacao_accounting.document_flow.service import create_document_relation
+    from cacao_accounting.internal_control_service import payment_reconciliation_transition
 
-    create_document_relation(
-        source_type=flow_source_type,
-        source_id=document_id,
-        source_item_id=None,
-        target_type="payment_entry",
-        target_id=payment.id,
-        target_item_id=reference.id,
-        qty=Decimal("1"),
-        rate=allocation_ctx.allocated,
-        amount=allocation_ctx.allocated,
-    )
+    with payment_reconciliation_transition(payment):
+        database.session.add(reference)
+        database.session.flush()
+        create_document_relation(
+            source_type=flow_source_type,
+            source_id=document_id,
+            source_item_id=None,
+            target_type="payment_entry",
+            target_id=payment.id,
+            target_item_id=reference.id,
+            qty=Decimal("1"),
+            rate=allocated_amount,
+            amount=allocated_amount,
+        )
 
 
 def _update_document_outstanding(document: Any, outstanding: Decimal, allocated: Decimal) -> None:
-    outstanding_after = outstanding - allocated
+    outstanding_after = _quantize_reference_amount(
+        outstanding - allocated,
+        _document_transaction_currency(document),
+    )
     setattr(document, "outstanding_amount", outstanding_after)
     setattr(document, "base_outstanding_amount", _base_amount(outstanding_after, document))
 
@@ -1786,6 +1822,14 @@ def apply_advance_to_invoice(
     outstanding, outstanding_after, effective_rate = _validate_advance_allocation(
         payment, invoice, party_id, amount, allocation_date, exchange_rate
     )
+    reference_currency = _document_transaction_currency(invoice) or getattr(payment, "currency", None)
+    amount = _quantize_reference_amount(amount, reference_currency)
+    outstanding = _quantize_reference_amount(outstanding, reference_currency)
+    outstanding_after = _quantize_reference_amount(outstanding_after, reference_currency)
+    payment_amount = _quantize_reference_amount(
+        amount * effective_rate,
+        getattr(payment, "currency", None),
+    )
     reference = PaymentReference(
         payment_id=payment.id,
         reference_type=reference_type,
@@ -1795,13 +1839,16 @@ def apply_advance_to_invoice(
         party_type="customer" if reference_type == "sales_invoice" else "supplier",
         party_id=party_id,
         company=invoice.company,
-        currency=_document_transaction_currency(invoice) or getattr(payment, "currency", None),
-        total_amount=getattr(invoice, "grand_total", None),
+        currency=reference_currency,
+        total_amount=_quantize_reference_amount(
+            decimal_or_zero(getattr(invoice, "grand_total", None)),
+            reference_currency,
+        ),
         outstanding_amount=outstanding,
         outstanding_amount_after=outstanding_after,
         allocated_amount=amount,
         payment_currency=getattr(payment, "currency", None),
-        payment_amount=amount * effective_rate,
+        payment_amount=payment_amount,
         payment_exchange_rate=effective_rate,
         allocation_date=allocation_date,
     )
@@ -1827,7 +1874,7 @@ def apply_advance_to_invoice(
             payment,
             invoice,
             document_amount=amount,
-            payment_amount=amount * effective_rate,
+            payment_amount=payment_amount,
             allocation_date=allocation_date,
             reference_type=reference_type,
         )
@@ -1844,7 +1891,7 @@ def apply_advance_to_invoice(
         reference_type,
         amount,
         allocation_date,
-        payment_amount=amount * effective_rate,
+        payment_amount=payment_amount,
     )
     return reference
 

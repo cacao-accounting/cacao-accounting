@@ -42,6 +42,10 @@ _PETTY_CASH_REPLENISHMENT_ASSOCIATION: ContextVar[frozenset[int]] = ContextVar(
 _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_bank_reconciliation_transition", default=frozenset()
 )
+_PAYMENT_RECONCILIATION_TRANSITION: ContextVar[frozenset[str]] = ContextVar(
+    "icfr_payment_reconciliation_transition", default=frozenset()
+)
+_SOURCING_LINK_TRANSITION: ContextVar[bool] = ContextVar("icfr_sourcing_link_transition", default=False)
 _SALES_DELIVERY_LINK_TRANSITION: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
     "icfr_sales_delivery_link_transition", default=frozenset()
 )
@@ -191,6 +195,19 @@ DERIVED_FLOW_CACHE_FIELDS = {
     "purchase_order_item": frozenset({"received_qty", "billed_qty"}),
     "sales_order_item": frozenset({"delivered_qty", "billed_qty"}),
 }
+# Operational link/selection rows that legitimately reference submitted
+# sourcing documents by design. They are authorized only inside the audited
+# sourcing services (sourcing_link_transition), never by direct ORM/Core writes.
+SOURCING_LINK_TABLES = frozenset(
+    {
+        "purchase_request_comparison",
+        "purchase_request_comparison_offer",
+        "purchase_request_comparison_line",
+        "purchase_quotation_award",
+        "purchase_quotation_award_item",
+        "purchase_negotiation_round",
+    }
+)
 
 
 @contextmanager
@@ -277,6 +294,36 @@ def petty_cash_replenishment_association(*rows: Any) -> Iterator[None]:
         yield
     finally:
         _PETTY_CASH_REPLENISHMENT_ASSOCIATION.reset(token)
+
+
+@contextmanager
+def payment_reconciliation_transition(*payments: Any) -> Iterator[None]:
+    """Authorize append-only payment references for the exact payments supplied."""
+    payment_ids = {str(getattr(payment, "id", "") or "") for payment in payments}
+    payment_ids.discard("")
+    if not payment_ids:
+        raise ValueError("A payment reconciliation transition requires payments")
+    allowed = _PAYMENT_RECONCILIATION_TRANSITION.get().union(payment_ids)
+    token = _PAYMENT_RECONCILIATION_TRANSITION.set(frozenset(allowed))
+    try:
+        yield
+    finally:
+        _PAYMENT_RECONCILIATION_TRANSITION.reset(token)
+
+
+@contextmanager
+def sourcing_link_transition() -> Iterator[None]:
+    """Authorize sourcing link rows for the duration of an audited sourcing service."""
+    token = _SOURCING_LINK_TRANSITION.set(True)
+    try:
+        yield
+    finally:
+        _SOURCING_LINK_TRANSITION.reset(token)
+
+
+def _sourcing_link_is_authorized(table_name: str) -> bool:
+    """Return whether the active sourcing scope covers this link table."""
+    return table_name in SOURCING_LINK_TABLES and _SOURCING_LINK_TRANSITION.get()
 
 
 @contextmanager
@@ -831,6 +878,10 @@ def _allow_new_line_under_posted_parent(session: Session, target: Any, parent: A
     """Allow only append-only references or same-transaction posted lines."""
     if _is_posted_advance_reference(target, parent):
         return True
+    if _is_authorized_payment_reconciliation_reference(target, parent):
+        return True
+    if _sourcing_link_is_authorized(target.__table__.name):
+        return True
     if _is_reconciliation_for_current_invoice_posting(session, target, parent):
         return True
     if getattr(target, "is_reversal", False) and _is_valid_reversal_line(session, target, parent):
@@ -984,6 +1035,17 @@ def _is_posted_advance_reference(target: Any, parent: Any) -> bool:
     )
 
 
+def _is_authorized_payment_reconciliation_reference(target: Any, parent: Any) -> bool:
+    """Allow a late reference only for the exact payment authorized by the service."""
+    from cacao_accounting.database import PaymentEntry, PaymentReference
+
+    return (
+        isinstance(target, PaymentReference)
+        and isinstance(parent, PaymentEntry)
+        and str(parent.id) in _PAYMENT_RECONCILIATION_TRANSITION.get()
+    )
+
+
 def _guard_line(session: Session, target: Any, changed: set[str]) -> None:
     """Protect existing financial lines through their mapped parent foreign key."""
     if target.__table__.name in LEDGER_TABLES and "is_cancelled" in changed and not _ledger_cancellation_is_authorized(target):
@@ -1017,6 +1079,8 @@ def _guard_line_parents(session: Session, target: Any) -> None:
     permitidas mientras la transacción dura; al terminar, el permiso se
     desactiva y las líneas se protegen contra edición externa.
     """
+    if _sourcing_link_is_authorized(target.__table__.name):
+        return
     for parent_class, parent_id in _line_parents(target):
         parent = session.get(parent_class, parent_id)
         if parent is None:
@@ -1472,6 +1536,8 @@ def _parameter_sets(multiparams: Any, params: Any) -> list[dict[str, Any]]:
 def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, params: Any) -> None:
     """Apply posted-parent checks to direct Core updates and deletes."""
     table = clause.table
+    if _sourcing_link_is_authorized(table.name):
+        return
     parents = _document_parent_tables()
     criterion = _bulk_posted_predicate(table, parents)
     if criterion is None:
@@ -1557,6 +1623,8 @@ def _guard_core_financial_insert(connection: Any, clause: Any, multiparams: Any,
 
 def _guard_core_insert_row(connection: Any, table: Any, row: dict[str, Any], parents: dict[str, Any]) -> None:
     """Reject a single Core INSERT row linked to posted financial evidence."""
+    if _sourcing_link_is_authorized(table.name):
+        return
     for foreign_key in table.foreign_keys:
         parent_table = foreign_key.column.table
         if parent_table.name not in parents:
@@ -1734,6 +1802,8 @@ def _guard_financial_bulk(state: Any) -> None:
     statement = state.statement
     table = getattr(statement, "table", None)
     if table is None:
+        return
+    if _sourcing_link_is_authorized(table.name):
         return
     values = getattr(statement, "_values", None) or {}
     changed = {getattr(key, "key", key) for key in values}
