@@ -21,6 +21,7 @@ from flask_login import current_user
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.currency_precision import (
     CurrencyPrecisionError,
+    currency_amount_exceeds,
     currency_decimals as configured_currency_decimals,
     quantize_currency_amount,
 )
@@ -3502,7 +3503,7 @@ def _apply_payment_reference_line(
                 getattr(document, "document_no", reference_id), outstanding
             )
         )
-    if allocated > outstanding + Decimal("0.01"):
+    if currency_amount_exceeds(allocated, outstanding, getattr(document, "transaction_currency", None)):
         raise ValueError(
             _("El monto aplicado ({0}) no puede ser mayor al saldo pendiente ({1}) del documento {2}.").format(
                 allocated, outstanding, getattr(document, "document_no", reference_id)

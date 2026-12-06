@@ -879,9 +879,13 @@ def _monthly_transaction_currency_integrity(entries: Sequence[Any]) -> tuple[boo
 
 def _monthly_ledger_integrity(company: str, period_start: date, period_end: date) -> tuple[bool, str]:
     """Verifica que cada libro y moneda funcional queden cuadrados en el periodo."""
+    from cacao_accounting.currency_precision import currency_amounts_differ
+
     entries = _monthly_ledger_entries(company, period_start, period_end)
     balances = _monthly_ledger_balances(entries)
-    differences = {key: debit - credit for key, (debit, credit) in balances.items() if abs(debit - credit) >= Decimal("0.01")}
+    differences = {
+        key: debit - credit for key, (debit, credit) in balances.items() if currency_amounts_differ(debit, credit, key[1])
+    }
     if differences:
         detail = ", ".join(
             f"{ledger}/{currency}: {difference:.2f}" for (ledger, currency), difference in sorted(differences.items())
@@ -898,9 +902,11 @@ def _monthly_ledger_integrity(company: str, period_start: date, period_end: date
 
 def _monthly_ledger_source_entries(company: str, period_start: date, period_end: date) -> list[dict[str, str]]:
     """Obtiene vouchers de los libros descuadrados para facilitar su corrección."""
+    from cacao_accounting.currency_precision import currency_amounts_differ
+
     entries = _monthly_ledger_entries(company, period_start, period_end)
     balances = _monthly_ledger_balances(entries)
-    unbalanced = {key for key, (debit, credit) in balances.items() if abs(debit - credit) >= Decimal("0.01")}
+    unbalanced = {key for key, (debit, credit) in balances.items() if currency_amounts_differ(debit, credit, key[1])}
     sources: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for entry in entries:
@@ -923,6 +929,8 @@ def _monthly_ledger_source_entries(company: str, period_start: date, period_end:
 
 def _monthly_subledger_integrity(company: str, period_name: str, period_end: date) -> tuple[bool, str]:
     """Reconcilia AR/AP e inventario contra el mayor al cierre del periodo."""
+    from cacao_accounting.currency_precision import currency_amounts_differ
+
     try:
         from cacao_accounting.database import Book
         from cacao_accounting.reportes.services import ReconciliationFilters, get_reconciliation_matrix
@@ -949,7 +957,11 @@ def _monthly_subledger_integrity(company: str, period_name: str, period_end: dat
             differences.extend(
                 (str(ledger.code), str(row.values.get("area", "subledger")), row.values.get("difference"))
                 for row in report.rows
-                if abs(Decimal(str(row.values.get("difference") or 0))) >= Decimal("0.01")
+                if currency_amounts_differ(
+                    Decimal(str(row.values.get("difference") or 0)),
+                    Decimal("0"),
+                    getattr(ledger, "currency", None),
+                )
             )
     except Exception as exc:  # pragma: no cover - datos de configuración incompletos se reportan como fallo
         return False, _("No fue posible ejecutar la conciliación de submayores: {error}").format(error=exc)

@@ -2057,7 +2057,8 @@ def _validate_sales_invoice_line_amounts(invoice: Any, items: Sequence[Any]) -> 
         "sales_debit_note",
     }:
         return
-    tolerance = Decimal("0.01")
+    from cacao_accounting.currency_precision import currency_amounts_differ
+
     for item in items:
         qty = Decimal(str(item.qty or 0))
         rate = Decimal(str(item.rate or 0))
@@ -2066,7 +2067,7 @@ def _validate_sales_invoice_line_amounts(invoice: Any, items: Sequence[Any]) -> 
         expected = _discounted_line_amount(item, gross_amount, str(invoice.transaction_currency or ""))
         if amount <= 0:
             raise ValueError(_("La línea %(item)s debe tener un monto positivo.") % {"item": item.item_code})
-        if abs(amount - expected) > tolerance:
+        if currency_amounts_differ(amount, expected, invoice.transaction_currency):
             raise ValueError(
                 _("El monto de la línea %(item)s no coincide con cantidad por precio (%(amount)s frente a %(expected)s).")
                 % {"item": item.item_code, "amount": amount, "expected": expected}
