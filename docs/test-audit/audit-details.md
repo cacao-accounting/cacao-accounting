@@ -9599,3 +9599,15 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Hallazgo: la prueba verde ocultaba `PostingError: El documento requiere moneda transaccional antes de contabilizarse.`; se corrigió únicamente la fixture. No se modificó código productivo.
 - Validación final: PostgreSQL real 1 passed en 26.31 s con xdist; ejecución local 1 skipped por requerir DB real. Black, Ruff, Flake8, mypy, Pylint `-E` y pydocstyle pasan.
 - Commit de pruebas: `80ed1b76` (`test: hace determinístico el lock de posting de pagos`), Refs: #2306.
+
+## Hallazgos de la suite completa (2026-12-06)
+
+La corrida `pytest -n auto` sobre el HEAD limpio detectó regresiones que no aparecían en las pruebas por archivo:
+
+- **Precisión monetaria (#2534):** varios tests esperaban 4 decimales; el contrato vigente conserva hasta 8 en importes y 9 en cantidades/tasas. Ajustados `test_petty_cash_expense_amount_precision.py`, `test_tax_pricing_inclusive_mixed.py`, `test_tax_template_posting_integration.py`, `test_fiscal_non_finite_validation.py`, `test_fiscal_merge_strategy_1634.py`, `test_ecommerce_catalog.py`, `test_dashboard_chart_year_grouping_1561.py`, `test_i2f_uom_editing.py`, `test_matching_config_hydration.py`, `test_payment_to_currency_string_precision_1512.py` y `test_payment_reconciliation_candidates_scope.py` (commit `30f94b9f`).
+- **Importación bancaria (#2267/#1505):** el adaptador exige una `BankAccount` real y una moneda configurada, y `validate_row` indexaba `amounts` vacío cuando faltaba la cuenta. Corregido en `d8d67bce`; las pruebas siembran cuenta/moneda y usan una precisión válida (commit `26faa5a9`).
+- **Pronóstico de caja (#1033):** el importe se cuantizaba con la moneda cruda (`None`) aunque el documento usaba NIO por defecto. Corregido en `d2efde1a`.
+- **Caché AR/AP (#1512):** al postear un pago se refrescaba el saldo de la factura antes de aplicar el subledger, descontando dos veces la referencia (`unallocated_amount` 20 en vez de 60). El refresco se movió al final de `_post_document_ar_ap` en `af702203`; `test_o2c_credit_sale.py` vuelve a pasar.
+- **Configuración de pruebas:** se sembraron moneda/tablas en asignación idempotente y en landed cost, y se añadió moneda/tasa a las facturas de prueba (commit `a372cc36`).
+
+Conjunto de archivos afectado: 264 passed, 4 skipped; PostgreSQL y MySQL completos en verde.
