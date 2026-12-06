@@ -33,6 +33,8 @@ from cacao_accounting.setup.service import (
     save_regional_settings,
 )
 
+CACAO_APP_PAGINA_INICIO = "cacao_app.pagina_inicio"
+
 # ---------------------------------------------------------------------------------------
 # Recursos locales
 # ---------------------------------------------------------------------------------------
@@ -55,7 +57,7 @@ def setup():
     de administración.
     """
     if is_setup_complete():
-        return redirect(url_for("cacao_app.pagina_inicio"))
+        return redirect(url_for(CACAO_APP_PAGINA_INICIO))
     from cacao_accounting.admin.services import _require_system_admin  # noqa: PLC0415
 
     _require_system_admin()
@@ -169,7 +171,7 @@ def _handle_setup_company_step(setup_data: dict[str, str]) -> object | None:
         database.session.rollback()
         session.pop("setup_step", None)
         flash(texts["setup_complete"], "success")
-        return redirect(url_for("cacao_app.pagina_inicio"))
+        return redirect(url_for(CACAO_APP_PAGINA_INICIO))
     except ValueError as exc:
         database.session.rollback()
         flash(str(exc) or texts["invalid_company"], "danger")
@@ -184,7 +186,7 @@ def _handle_setup_company_step(setup_data: dict[str, str]) -> object | None:
     # de una cuenta de caja chica utilizable.
     if not petty_cash_ready:
         flash(texts["petty_cash_not_created"], "warning")
-    return redirect(url_for("cacao_app.pagina_inicio"))
+    return redirect(url_for(CACAO_APP_PAGINA_INICIO))
 
 
 def _build_company_data(form: SetupCompanyForm, setup_data: dict[str, str]) -> dict[str, object | None]:

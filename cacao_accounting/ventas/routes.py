@@ -164,6 +164,8 @@ from cacao_accounting.ventas.services import (
 from cacao_accounting.i18n import _, _l
 from cacao_accounting.document_flow.validation import validate_sales_invoice_document_type
 
+FACTURA_DE_VENTA = "Factura de Venta"
+
 ventas = Blueprint("ventas", __name__, template_folder="templates")
 
 
@@ -2430,7 +2432,7 @@ def ventas_factura_venta_nuevo():
 
 
 SALES_DOCUMENT_TYPE_LABELS = {
-    "sales_invoice": _l("Factura de Venta"),
+    "sales_invoice": _l(FACTURA_DE_VENTA),
     "sales_credit_note": _l("Nota de Crédito de Venta"),
     "sales_debit_note": _l("Nota de Débito de Venta"),
     "sales_return": _l("Devolución de Venta"),

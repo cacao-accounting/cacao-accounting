@@ -37,6 +37,8 @@ from cacao_accounting.email_identity import normalize_user_email
 from cacao_accounting.i18n import _
 from cacao_accounting.limiter import limiter
 
+LOGIN_FORGOT_PASSWORD = "login.forgot_password"
+
 # <---------------------------------------------------------------------------------------------> #
 # Logica de inicio de sesión.
 # <---------------------------------------------------------------------------------------------> #
@@ -297,7 +299,7 @@ def forgot_password():  # pragma: no cover
                     database.session.rollback()
 
         flash(_("Si el correo electrónico está registrado, recibirá un enlace de recuperación."), "info")
-        return redirect(url_for("login.forgot_password"))
+        return redirect(url_for(LOGIN_FORGOT_PASSWORD))
 
     return render_template(
         "forgot_password.html",
@@ -317,12 +319,12 @@ def reset_password(token: str):  # pragma: no cover
     if not current_app.config.get("AUTH_TOKEN_KEY_STABLE", False):
         current_app.logger.error("Password reset validation requires a stable SECRET_KEY configuration")
         flash(_("La recuperación requiere una SECRET_KEY estable configurada por el administrador."), "danger")
-        return redirect(url_for("login.forgot_password"))
+        return redirect(url_for(LOGIN_FORGOT_PASSWORD))
 
     user = validar_token_recuperacion(token, consumir=False)
     if user is None:
         flash(_("El enlace de recuperación no es válido o ha expirado."), "danger")
-        return redirect(url_for("login.forgot_password"))
+        return redirect(url_for(LOGIN_FORGOT_PASSWORD))
 
     form = ResetPasswordForm()
     if request.method == "POST" and form.validate_on_submit():
@@ -340,7 +342,7 @@ def reset_password(token: str):  # pragma: no cover
         user = validar_token_recuperacion(token)
         if user is None:
             flash(_("El enlace de recuperación no es válido o ha expirado."), "danger")
-            return redirect(url_for("login.forgot_password"))
+            return redirect(url_for(LOGIN_FORGOT_PASSWORD))
 
         user.password = proteger_passwd(form.new_password.data)
         user.auth_version = User.auth_version + 1

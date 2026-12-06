@@ -140,6 +140,11 @@ from cacao_accounting.version import APPNAME
 
 from cacao_accounting.i18n import _, _l
 
+PENDING_APPROVAL = "Pending Approval"
+CONTABILIDAD_NAMING_SERIES_NUEVA_HTML = "contabilidad/naming_series_nueva.html"
+CONTABILIDAD_ENTIDAD_EDITAR_HTML = "contabilidad/entidad_editar.html"
+CONTABILIDAD_CASH_FLOW_CONFIG = "contabilidad.cash_flow_config"
+
 
 def _accounting_company_scope(query, company_column, action: str = "consultar"):
     """Limit an accounting master-data query to assigned active companies."""
@@ -862,7 +867,7 @@ def editar_entidad(id_entidad):
         if identity_error:
             flash(identity_error, "danger")
             return render_template(
-                "contabilidad/entidad_editar.html",
+                CONTABILIDAD_ENTIDAD_EDITAR_HTML,
                 entidad=ENTIDAD,
                 form=formulario,
                 titulo=_("Contabilidad | Editar Entidad") + f" {ENTIDAD.code} - " + APPNAME,
@@ -890,7 +895,7 @@ def editar_entidad(id_entidad):
             database.session.rollback()
             flash(_("Ya existe otra entidad con esa identificación fiscal o razón social."), "danger")
             return render_template(
-                "contabilidad/entidad_editar.html",
+                CONTABILIDAD_ENTIDAD_EDITAR_HTML,
                 entidad=ENTIDAD,
                 form=formulario,
                 titulo=_("Contabilidad | Editar Entidad") + f" {ENTIDAD.code} - " + APPNAME,
@@ -914,7 +919,7 @@ def editar_entidad(id_entidad):
         formulario = FormularioEntidad(data=DATA)
         formulario.moneda.choices = obtener_lista_monedas()
         return render_template(
-            "contabilidad/entidad_editar.html",
+            CONTABILIDAD_ENTIDAD_EDITAR_HTML,
             entidad=ENTIDAD,
             form=formulario,
             titulo=_("Contabilidad | Editar Entidad") + f" {ENTIDAD.code} - " + APPNAME,
@@ -4108,7 +4113,7 @@ def contabilizar_comprobante(identifier: str):
 
     try:
         if ApprovalEngine.is_enabled(journal.entity):
-            journal.status = "Pending Approval"
+            journal.status = PENDING_APPROVAL
             approval_request = ApprovalEngine.request_approval(journal, actor=current_user)
             if approval_request is None:
                 journal.status = "draft"
@@ -4129,7 +4134,7 @@ def contabilizar_comprobante(identifier: str):
                 database.session.commit()
                 flash(_("Comprobante contable aprobado."), "success")
             else:
-                journal.status = "Pending Approval"
+                journal.status = PENDING_APPROVAL
                 database.session.commit()
                 flash(_("Comprobante contable enviado para aprobación (Pendiente de Aprobación)."), "info")
             return redirect(url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=identifier))
@@ -4494,7 +4499,7 @@ def naming_series_new():
         except ValueError as exc:
             flash(_(str(exc)), "danger")
             return render_template(
-                "contabilidad/naming_series_nueva.html",
+                CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
                 form=form,
                 titulo=_("Nueva Serie de Numeracion") + " - " + APPNAME,
             )
@@ -4540,7 +4545,7 @@ def naming_series_new():
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
 
     return render_template(
-        "contabilidad/naming_series_nueva.html",
+        CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
         form=form,
         titulo=_("Nueva Serie de Numeracion") + " - " + APPNAME,
     )
@@ -4605,7 +4610,7 @@ def naming_series_edit(series_id: str):
 
     if not form.validate_on_submit():
         return render_template(
-            "contabilidad/naming_series_nueva.html",
+            CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
             form=form,
             titulo=_("Editar Serie de Numeracion") + " - " + APPNAME,
             edit=True,
@@ -4617,7 +4622,7 @@ def naming_series_edit(series_id: str):
     except ValueError as exc:
         flash(_(str(exc)), "danger")
         return render_template(
-            "contabilidad/naming_series_nueva.html",
+            CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
             form=form,
             titulo=_("Editar Serie de Numeracion") + " - " + APPNAME,
             edit=True,
@@ -5000,7 +5005,7 @@ def fiscal_year_closing_new():
                     database.select(ApprovalRequest.id).where(
                         ApprovalRequest.document_type == "journal_entry",
                         ApprovalRequest.document_id == journal.id,
-                        ApprovalRequest.status == "Pending Approval",
+                        ApprovalRequest.status == PENDING_APPROVAL,
                     )
                 ).first()
                 if has_pending_request:
@@ -5097,17 +5102,17 @@ def cash_flow_config(company):
         account_ids = request.form.getlist("account_ids")
         if not account_ids:
             flash(_("No se recibieron cuentas para actualizar la clasificación."), "danger")
-            return redirect(url_for("contabilidad.cash_flow_config", company=selected_company))
+            return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
         expected_ids = {str(row["id"]) for row in get_cash_flow_config_overview(selected_company)["rows"]}
         if set(account_ids) != expected_ids:
             flash(_("La clasificación debe enviarse completa para evitar borrados accidentales."), "danger")
-            return redirect(url_for("contabilidad.cash_flow_config", company=selected_company))
+            return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
         if any(request.form.get(f"section_{account_id}") is None for account_id in account_ids):
             # Un formulario que enumera las cuentas pero omite su sección no es
             # una edición explícita: tratarlo como borrado permitiría destruir
             # el mapeo NIC-7 con un payload incompleto (#1789).
             flash(_("Cada cuenta debe incluir su sección de flujo de efectivo."), "danger")
-            return redirect(url_for("contabilidad.cash_flow_config", company=selected_company))
+            return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
         overrides = {account_id: request.form.get(f"section_{account_id}") for account_id in account_ids}
         try:
             save_cash_flow_mappings(selected_company, overrides)
@@ -5116,7 +5121,7 @@ def cash_flow_config(company):
         except ValueError as exc:
             database.session.rollback()
             flash(str(exc), "danger")
-        return redirect(url_for("contabilidad.cash_flow_config", company=selected_company))
+        return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
 
     return render_template(
         "contabilidad_cash_flow_config.html",

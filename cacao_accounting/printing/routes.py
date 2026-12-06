@@ -18,6 +18,8 @@ from cacao_accounting.runtime_mode import is_desktop_mode
 
 from cacao_accounting.i18n import _
 
+CACAO_APP_PAGINA_INICIO = "cacao_app.pagina_inicio"
+
 printing_public = Blueprint("printing_public", __name__)
 
 
@@ -125,14 +127,14 @@ def _current_company() -> str:
 def _safe_return_url(value: str | None) -> str:
     """Return an internal destination for the preview's back button."""
     if not value:
-        return url_for("cacao_app.pagina_inicio")
+        return url_for(CACAO_APP_PAGINA_INICIO)
     if not value.startswith("/") or value.startswith("//"):
-        return url_for("cacao_app.pagina_inicio")
+        return url_for(CACAO_APP_PAGINA_INICIO)
     if "\\" in value or "%5c" in value.lower():
-        return url_for("cacao_app.pagina_inicio")
+        return url_for(CACAO_APP_PAGINA_INICIO)
     if any(ord(character) < 32 for character in value):
-        return url_for("cacao_app.pagina_inicio")
+        return url_for(CACAO_APP_PAGINA_INICIO)
     parsed = urlsplit(value)
     if parsed.scheme or parsed.netloc:
-        return url_for("cacao_app.pagina_inicio")
+        return url_for(CACAO_APP_PAGINA_INICIO)
     return value

@@ -89,6 +89,8 @@ from cacao_accounting.tax_pricing_service import TaxCalculationResult, tax_calcu
 from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
 
+RETIRO_BANCARIO = "Retiro bancario"
+
 JOURNAL_TRANSACTION_TYPE = "journal_entry"
 
 _ERROR_INVENTARIO_REQUIERE_ALMACEN = "La linea de inventario requiere almacen."
@@ -2250,7 +2252,7 @@ def _create_bank_debit_note_entries(
         credit_account_id=bank_account_id,
         amount=amount,
         debit_remarks="Nota de debito bancaria",
-        credit_remarks="Retiro bancario",
+        credit_remarks=RETIRO_BANCARIO,
         credit_bank_account_id=document.bank_account_id,
     )
 
@@ -2294,7 +2296,7 @@ def _cross_currency_bank_debit_note_entries(
                 debit=Decimal("0"),
                 credit=amount,
                 bank_account_id=document.bank_account_id,
-                entry_remarks="Retiro bancario",
+                entry_remarks=RETIRO_BANCARIO,
             ),
         ),
     ]
@@ -2907,7 +2909,7 @@ def post_bank_transaction(document: BankTransaction, ledger_code: str | None = N
                     credit_account_id=bank_account_id,
                     amount=amount,
                     debit_remarks="Gasto bancario",
-                    credit_remarks="Retiro bancario",
+                    credit_remarks=RETIRO_BANCARIO,
                     credit_bank_account_id=document.bank_account_id,
                 )
             )
