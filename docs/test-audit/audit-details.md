@@ -1231,7 +1231,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_line_indexes.py` | 3 | audited; KEEP 3: índices con huecos devuelven solo los presentes y deduplican alias `01`, un formulario sin la familia no produce índices y un sufijo de 5000 dígitos se ignora sin romper; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1039 |
 | `tests/test_sales_lists_zero_total.py` | 6 | audited; REFACTOR 1: docstring del caso. KEEP 6: los seis listados de venta renderizan “NIO 0.00” con total cero; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.00 por firma parametrizada); commit local pendiente de push; Refs: #1555 |
 | `tests/test_sales_note_sibling_delivery_flows_2360.py` | 4 | audited; KEEP 4: una nota contra la factura A que usa la entrega hermana B se rechaza en alta, edición y envío sin mutar líneas, relaciones, saldo AR 100 ni GL; la entrega A vinculada sí se acepta con USD/tasa 36.5, importe 25 y al enviar baja el saldo AR a 75; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.70 por W0621); sin cambios; Refs: #2360 |
-| `tests/test_sales_notes_payment_status_1570.py` | 12 | pending |
+| `tests/test_sales_notes_payment_status_1570.py` | 12 | audited; KEEP 12: factura, nota de débito, nota de crédito y devolución con saldo 10 informan “pending_collection”; con saldo 0 informan “paid”; los tres subtipos con saldo 4 informan “partially_paid”; un tipo sin saldo devuelve `None`; baseline/final 12 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1570 |
 | `tests/test_sales_order_closed_cancel_reservation.py` | 5 | pending |
 | `tests/test_sales_order_duplicate_discount_warehouse_1798.py` | 1 | pending |
 | `tests/test_sales_order_exposure_line_relations.py` | 12 | pending |
@@ -9431,6 +9431,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 100 - 25 = 75; solo la entrega del flujo de A es fuente válida. Las pruebas usan relaciones, posting y ruta reales.
 - Capacidad de detección: aceptar la entrega B aplicaría la nota a un documento ajeno y descuadraría el saldo. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.70 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_notes_payment_status_1570.py`
+
+- Módulo: O2C / estado de pago de notas y devoluciones de venta (#1570).
+- Línea base y final: 12 passed en 17.26 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 12. Factura, nota de débito, nota de crédito y devolución con saldo 10 informan `pending_collection`; con saldo 0, `paid`; los tres subtipos con saldo 4, `partially_paid`; `sales_order` sin contrato de saldo devuelve `None`.
+- Recálculo/contrato: el estado debe derivarse del saldo de cada subtipo con saldo AR propio. La prueba aísla `compute_outstanding_amount`.
+- Capacidad de detección: limitar el cálculo a `sales_invoice` dejaría notas en “Abierto” sin cobro pendiente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: prueba pura con monkeypatch; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
