@@ -17,10 +17,9 @@ from sqlalchemy import func, select
 
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.arap_gl_reconciliation import reconcile_arap_to_gl
-from cacao_accounting.contabilidad.arap_ledger_service import post_payment_ar_ap
 from cacao_accounting.contabilidad.posting_service import (
     _cap_payment_references_to_outstanding,
-    post_payment_entry,
+    post_document_to_gl,
     submit_document,
 )
 from cacao_accounting.database import (
@@ -224,8 +223,7 @@ def _post(payment_id: str) -> None:
     payment.docstatus = 1
     admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
     with audit_actor(admin_id, "Admin"), approved_execution(payment, admin_id):
-        entries = post_payment_entry(payment)
-        post_payment_ar_ap(payment, entries)
+        post_document_to_gl(payment)
     database.session.commit()
 
 
