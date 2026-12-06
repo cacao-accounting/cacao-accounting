@@ -23,20 +23,15 @@ def currency_amount_exceeds(amount: Decimal, limit: Decimal, currency_code: str 
     """Compare two monetary amounts after quantizing them to their currency.
 
     La comparación exacta posterior a la cuantización impide que una tolerancia
-    fija acepte sobreasignaciones en monedas de 0, 3 u 8 decimales.
+    fija acepte sobreasignaciones en monedas de 0, 3 u 8 decimales. Una moneda
+    sin precisión configurada falla cerrada con ``CurrencyPrecisionError``.
     """
-    try:
-        return quantize_currency_amount(amount, currency_code) > quantize_currency_amount(limit, currency_code)
-    except CurrencyPrecisionError:
-        return amount > limit
+    return quantize_currency_amount(amount, currency_code) > quantize_currency_amount(limit, currency_code)
 
 
 def currency_amounts_differ(left: Decimal, right: Decimal, currency_code: str | None) -> bool:
     """Return whether two monetary amounts differ at their configured scale."""
-    try:
-        return quantize_currency_amount(left, currency_code) != quantize_currency_amount(right, currency_code)
-    except CurrencyPrecisionError:
-        return left != right
+    return quantize_currency_amount(left, currency_code) != quantize_currency_amount(right, currency_code)
 
 
 def currency_decimals(currency_code: str | None, *, default: int | None = None) -> int:

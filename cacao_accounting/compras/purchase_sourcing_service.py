@@ -170,7 +170,7 @@ def _flush_award(award: PurchaseQuotationAward) -> None:
 
 def open_negotiation_round(rfq_id: str, user_id: str | None) -> PurchaseNegotiationRound:
     """Open a round under the audited sourcing-link scope (#2438)."""
-    with sourcing_link_transition():
+    with sourcing_link_transition(rfq_id):
         return _open_negotiation_round_impl(rfq_id, user_id)
 
 
@@ -411,7 +411,7 @@ def create_purchase_quotation_award(
     reason: str | None = None,
 ) -> PurchaseQuotationAward:
     """Award under the audited sourcing-link scope (#2438)."""
-    with sourcing_link_transition():
+    with sourcing_link_transition(rfq):
         return _create_purchase_quotation_award_impl(rfq, selections, user_id, reason)
 
 
@@ -500,7 +500,7 @@ def close_purchase_quotation_comparison(
     rfq: PurchaseQuotation, user_id: str | None, reason: str | None
 ) -> PurchaseQuotationAward:
     """Close under the audited sourcing-link scope (#2438)."""
-    with sourcing_link_transition():
+    with sourcing_link_transition(rfq):
         return _close_purchase_quotation_comparison_impl(rfq, user_id, reason)
 
 

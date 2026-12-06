@@ -2766,6 +2766,7 @@ def _receipt_initial_header(recepcion_origen, orden_origen, company_id: str | No
         purpose=purpose,
         company=company_id or getattr(source, "company", None),
         include_lines=False,
+        allow_draft=True,
     )
     header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
     header["posting_date"] = str(date.today())
@@ -3278,6 +3279,7 @@ def _purchase_invoice_source_context(
         purpose=purpose,
         company=company_id or getattr(source, "company", None),
         include_lines=False,
+        allow_draft=True,
     )
     header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
     header["posting_date"] = str(date.today())

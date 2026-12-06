@@ -125,6 +125,27 @@ def _seed_request_and_offer(entorno) -> dict[str, str]:
         }
 
 
+def test_sourcing_scope_rejects_writes_to_another_comparison(entorno_contable_aislado):
+    """El scope de sourcing no autoriza filas de otro comparativo."""
+    from cacao_accounting.internal_control_service import sourcing_link_transition
+
+    entorno = entorno_contable_aislado
+    ids = _seed_request_and_offer(entorno)
+    entorno.app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    user_id = _admin_id(entorno)
+    with entorno.app.app_context():
+        solicitud = database.session.get(PurchaseRequest, ids["request_id"])
+        first = create_purchase_request_comparison(solicitud, [ids["quotation_id"]], user_id)
+        second = create_purchase_request_comparison(solicitud, [ids["quotation_id"]], user_id)
+        database.session.commit()
+
+        with pytest.raises(ValueError):
+            with sourcing_link_transition(first):
+                second.used_at = FECHA
+                database.session.flush()
+        database.session.rollback()
+
+
 def test_comparison_lifecycle_with_controls_enforced(entorno_contable_aislado):
     """Create, draft-save and finalize a comparison under enforced guards."""
     entorno = entorno_contable_aislado

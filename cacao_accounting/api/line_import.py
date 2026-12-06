@@ -22,7 +22,7 @@ from openpyxl import load_workbook
 
 from cacao_accounting.api.line_import_registry import LineImportSchemaRegistry
 from cacao_accounting.auth.permisos import Permisos
-from cacao_accounting.currency_precision import currency_amount_exceeds
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amount_exceeds
 from cacao_accounting.database import (
     ARAPOpenItem,
     Accounts,
@@ -89,6 +89,14 @@ class LineValidationPayload:
     doctype: str | None
     context: dict[str, Any]
     rows: list[dict[str, Any]]
+
+
+def _allocation_exceeds(amount: Decimal, limit: Decimal, currency: str | None) -> bool:
+    """Compare allocation limits, failing closed if the currency is undeclared."""
+    try:
+        return currency_amount_exceeds(amount, limit, currency)
+    except CurrencyPrecisionError:
+        return True
 
 
 def _is_decimal(value: Any) -> bool:
@@ -1361,7 +1369,7 @@ def _validate_payment_reconciliation_amounts(
     document_available, document_remaining = _reconciliation_available(
         document_remaining, document_key, compute_outstanding_amount(reference)
     )
-    document_ok = not currency_amount_exceeds(allocated, document_available, getattr(reference, "transaction_currency", None))
+    document_ok = not _allocation_exceeds(allocated, document_available, getattr(reference, "transaction_currency", None))
     if not document_ok:
         _append_payment_reconciliation_error(
             errors, row_no, "allocated_amount", _("El monto aplicado excede el saldo pendiente del documento.")
@@ -1372,7 +1380,7 @@ def _validate_payment_reconciliation_amounts(
     payment_available, payment_remaining = _reconciliation_available(
         payment_remaining, payment_key, compute_payment_unallocated_amount(payment)
     )
-    payment_ok = not currency_amount_exceeds(consumed, payment_available, getattr(payment, "currency", None))
+    payment_ok = not _allocation_exceeds(consumed, payment_available, getattr(payment, "currency", None))
     if not payment_ok:
         _append_payment_reconciliation_error(
             errors, row_no, "allocated_amount", _("El monto aplicado excede el saldo disponible del pago.")

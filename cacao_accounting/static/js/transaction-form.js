@@ -447,6 +447,7 @@
         loadingSource: false,
         sourceHydrationPending: false,
         sourceLoadError: '',
+        sourceConflicts: [],
         submitError: '',
         activeIndex: null,
         modalLine: null,
@@ -1478,6 +1479,13 @@
             if (config.sourcePricingFromApi === true && typeof data.pricing_redacted === 'boolean') {
               this.updateSourcePricingVisibility(context.source_type, data.pricing_redacted);
             }
+            if (data.header && typeof data.header === 'object') {
+              this.applySourceHeader(data.header);
+            }
+            this.sourceConflicts = Array.isArray(data.conflicts) ? data.conflicts : [];
+            if (this.sourceConflicts.length) {
+              this.sourceLoadError = i18n.sourceHeaderConflicts || 'La cabecera capturada entra en conflicto con el origen seleccionado.';
+            }
             this.sourceItems = this.mapSourceItems(data.items);
           } catch (err) {
             if (
@@ -1508,9 +1516,38 @@
               qty: line.qty,
             }));
           if (existingLines.length) {
-            params.append('target_context', JSON.stringify({ lines: existingLines }));
+            params.append('target_context', JSON.stringify({ lines: existingLines, header: this.sourceHeaderContext() }));
+          } else {
+            params.append('target_context', JSON.stringify({ lines: [], header: this.sourceHeaderContext() }));
           }
           return params;
+        },
+
+        sourceHeaderContext() {
+          const header = this.header || {};
+          return {
+            company: header.company || '',
+            party: header.party || header.party_id || '',
+            party_id: header.party_id || header.party || '',
+            party_label: header.party_label || header.party_name || '',
+            supplier_id: header.supplier_id || '',
+            customer_id: header.customer_id || '',
+            transaction_currency: header.transaction_currency || header.currency || '',
+            currency: header.currency || header.transaction_currency || '',
+            base_currency: header.base_currency || '',
+            exchange_rate: header.exchange_rate || '',
+          };
+        },
+
+        applySourceHeader(header) {
+          if (!header || !this.header) return;
+          for (const [key, value] of Object.entries(header)) {
+            if (value === null || value === undefined || value === '') continue;
+            const current = this.header[key];
+            if (current === null || current === undefined || current === '') {
+              this.header[key] = value;
+            }
+          }
         },
 
         applySource() {

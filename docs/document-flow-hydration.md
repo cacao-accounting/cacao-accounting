@@ -75,6 +75,11 @@ prepare_append_source_lines(
 - evita duplicar líneas;
 - no reconstruye ni reemplaza el documento.
 
+El endpoint `/api/document-flow/pending-lines` devuelve `items`, `header` y
+`conflicts`. El formulario envía su cabecera y líneas actuales en
+`target_context`, aplica solo los campos vacíos y conserva los valores editados.
+Si hay conflictos obligatorios, no aplica la carga y muestra el conflicto.
+
 ### `prepare_source_context`
 
 Resuelve solo la cabecera común de una colección de orígenes. Se usa para
@@ -178,10 +183,24 @@ Las regresiones funcionales previas de #2535 permanecen en
 ## Límites reales
 
 - `stock_entry_source_header` conserva su contrato intencional: un origen sin
-  moneda deja la cabecera editable y no se infiere moneda (#1874). No se migró
-  a hidratación para no alterar esa decisión.
+  moneda deja la cabecera editable y no se infiere moneda (#1874). Su cabecera
+  se resuelve con `prepare_source_context` cuando el origen sí declara moneda.
 - Los proveedores de logística y dimensiones siguen perteneciendo a Compras y
   Ventas; hidratación los invoca como reglas del flujo, no los reimplementa.
 - La selección de líneas del frontend se valida de nuevo al persistir/postear
   con los mecanismos de Document Flow existentes.
 - No se añadieron dependencias, migraciones ni cambios de esquema.
+
+## Correcciones derivadas de la revisión QA
+
+- Los campos obligatorios del registro se derivan de las reglas declarativas,
+  no de una lista fija que solo contenía `company`.
+- Las reglas de línea y los campos prohibidos tienen efecto funcional en
+  `create-target`; no son metadatos decorativos.
+- `create-target` recibe la fecha elegida por la persona usuaria y resuelve la
+  tasa del destino con esa fecha. Si no se elige fecha, el formulario usa la
+  fecha actual, conforme a la decisión de producto.
+- Los orígenes de pago y cobro no se mezclan: se valida que todos compartan el
+  mismo perfil de dirección.
+- `import_landed_cost` se clasifica como destino de compra y conserva el
+  proveedor, no un cliente.

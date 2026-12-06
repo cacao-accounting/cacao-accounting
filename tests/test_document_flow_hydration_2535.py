@@ -27,6 +27,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.document_flow.service import DocumentFlowError, create_target_document
+from cacao_accounting.document_flow.hydration import prepare_derived_document, prepare_source_context
 
 CONTRASENA = "AdminPass!123"
 
@@ -321,6 +322,75 @@ def test_create_target_rejects_mixed_currencies(entorno_contable_aislado):
                 ],
             },
             commit=False,
+        )
+
+
+def test_landed_cost_proposal_uses_supplier_party(entorno_contable_aislado):
+    """El contrato del destino clasifica landed cost como compra, no cliente."""
+    supplier = _party("PRV001")
+    invoice = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-LC-PARTY",
+        currency="NIO",
+        total=Decimal("200.00"),
+        party=supplier,
+    )
+
+    proposal = prepare_derived_document(
+        "purchase_invoice",
+        invoice.id,
+        "import_landed_cost",
+        purpose="landed_cost",
+        include_lines=False,
+    )
+
+    assert proposal["header"]["supplier_id"] == supplier.id
+    assert proposal["header"]["supplier_name"] == supplier.name
+    assert proposal["header"].get("customer_id") is None
+
+
+def test_payment_rejects_mixed_pay_and_collect_profiles(entorno_contable_aislado):
+    """No se mezclan orígenes que implican pagar y cobrar en el mismo pago."""
+    party = Party(
+        code="PRV-CLI-MIX",
+        name="Tercero Mixto",
+        is_customer=True,
+        is_supplier=True,
+    )
+    database.session.add(party)
+    database.session.commit()
+    purchase = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-MIX-PROFILE",
+        currency="NIO",
+        total=Decimal("100.00"),
+        party=party,
+    )
+    sale = SalesInvoice(
+        company="cacao",
+        document_type="sales_invoice",
+        document_no="SI-MIX-PROFILE",
+        customer_id=party.id,
+        customer_name=party.name,
+        posting_date=date(2026, 5, 15),
+        docstatus=1,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+        grand_total=Decimal("100.00"),
+        outstanding_amount=Decimal("100.00"),
+    )
+    database.session.add(sale)
+    database.session.commit()
+
+    with pytest.raises(DocumentFlowError):
+        prepare_source_context(
+            "payment_entry",
+            [
+                {"source_type": "purchase_invoice", "source_id": purchase.id},
+                {"source_type": "sales_invoice", "source_id": sale.id},
+            ],
+            company="cacao",
         )
 
 

@@ -404,6 +404,7 @@ def _build_delivery_note_new_context() -> _DeliveryNoteNewContext:
             purpose="reuse" if from_note_id else "delivery",
             company=getattr(source_document, "company", selected_company),
             include_lines=False,
+            allow_draft=True,
         )
         initial_header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
         initial_header["posting_date"] = str(date.today())
@@ -2435,6 +2436,7 @@ def ventas_factura_venta_nuevo():
             purpose=purpose,
             company=company_id or getattr(source_origen, "company", None),
             include_lines=False,
+            allow_draft=True,
         )
         header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
         header["posting_date"] = str(date.today())

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+import json
 
 import pytest
 from sqlalchemy import func, select
@@ -233,6 +234,42 @@ def test_pending_lines_service_uses_existing_target_lines(entorno_contable_aisla
 
     assert len(lines) == 1
     assert Decimal(lines[0]["eligible_qty"]) == Decimal("1")
+
+
+def test_pending_lines_api_returns_header_and_remaining_quantity(entorno_contable_aislado):
+    """El endpoint devuelve cabecera y remanente al formulario abierto."""
+    order = _sales_order(number="SO-HYD-API-CONTEXT")
+    line_id = database.session.execute(select(SalesOrderItem.id).filter_by(sales_order_id=order.id)).scalar_one()
+    client = entorno_contable_aislado.app.test_client()
+    client.post("/login", data={"usuario": "admin", "acceso": "AdminPass!123"}, follow_redirects=True)
+    target_context = {
+        "header": {"company": "cacao", "customer_name": "Nombre editado"},
+        "lines": [
+            {
+                "source_type": "sales_order",
+                "source_id": order.id,
+                "source_item_id": line_id,
+                "qty": "1",
+            }
+        ],
+    }
+
+    response = client.get(
+        "/api/document-flow/pending-lines",
+        query_string={
+            "source_type": "sales_order",
+            "target_type": "sales_invoice",
+            "source_id": order.id,
+            "company": "cacao",
+            "target_context": json.dumps(target_context),
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert Decimal(data["items"][0]["qty"]) == Decimal("1")
+    assert data["header"]["customer_name"] == "Nombre editado"
+    assert data["conflicts"] == []
 
 
 def test_create_target_rejects_payload_party_manipulation(entorno_contable_aislado):

@@ -1603,18 +1603,35 @@ def api_document_flow_pending_lines():
             _pending_line_projection_required(normalized_source_type, normalized_target_type, company) or logistics_projection
         )
     try:
-        lines = get_pending_lines(
+        prepared = get_pending_lines(
             source_document_type=source_type,
             source_document_ids=source_ids,
             target_document_type=target_type,
             company=company,
             target_context=target_context,
+            include_context=True,
         )
     except DocumentFlowError as exc:
         abort(exc.status_code)
+    if isinstance(prepared, dict):
+        lines = prepared.get("lines", [])
+        header = prepared.get("header", {})
+        conflicts = prepared.get("conflicts", [])
+    else:
+        lines = prepared
+        header = {}
+        conflicts = []
     if logistics_projection:
         lines = [_logistics_line_projection(line) for line in lines]
-    return jsonify({"target_type": target_type, "items": lines, "pricing_redacted": logistics_projection})
+    return jsonify(
+        {
+            "target_type": target_type,
+            "items": lines,
+            "header": header,
+            "conflicts": conflicts,
+            "pricing_redacted": logistics_projection,
+        }
+    )
 
 
 def _load_pending_line_source(document_type: str, document_id: str) -> Any:

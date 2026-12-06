@@ -11,7 +11,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select, update
 
-from cacao_accounting.database import ARAPOpenItem, Accounts, Party, database
+from cacao_accounting.database import ARAPOpenItem, Accounts, Party, PurchaseInvoiceReceiptAllocation, database
 
 
 def _open_item() -> ARAPOpenItem:
@@ -56,19 +56,47 @@ def test_open_item_original_amount_rejects_orm_rewrite(entorno_contable_aislado)
         assert persisted.original_amount == Decimal("100.00")
 
 
-def test_open_item_original_amount_rejects_core_rewrite(entorno_contable_aislado):
-    """El camino Core tampoco puede reescribir el saldo original."""
+def test_open_item_original_amount_rejects_core_connection_rewrite(entorno_contable_aislado):
+    """Una sentencia Core ejecutada en conexión tampoco reescribe el original."""
     app = entorno_contable_aislado.app
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     with app.app_context():
         item = _open_item()
         with pytest.raises(ValueError, match="inmutable"):
-            database.session.execute(
-                update(ARAPOpenItem).where(ARAPOpenItem.id == item.id).values(original_amount=Decimal("90.00"))
-            )
-            database.session.commit()
+            with database.engine.begin() as connection:
+                connection.execute(
+                    update(ARAPOpenItem).where(ARAPOpenItem.id == item.id).values(original_amount=Decimal("90.00"))
+                )
         database.session.rollback()
 
         persisted = database.session.get(ARAPOpenItem, item.id)
         assert persisted is not None
         assert persisted.original_amount == Decimal("100.00")
+
+
+def test_allocation_insert_requires_audited_flow_scope(entorno_contable_aislado):
+    """Una asignación ORM no puede insertarse fuera del servicio conciliador."""
+    app = entorno_contable_aislado.app
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    with app.app_context():
+        allocation = PurchaseInvoiceReceiptAllocation(
+            invoice_item_id="invoice-item",
+            receipt_item_id="receipt-item",
+            company="cacao",
+            qty_in_base_uom=Decimal("1"),
+            receipt_amount=Decimal("1"),
+            receipt_base_amount=Decimal("1"),
+            invoice_amount=Decimal("1"),
+            invoice_base_amount=Decimal("1"),
+            price_variance_base=Decimal("0"),
+            exchange_variance_base=Decimal("0"),
+            transaction_currency="NIO",
+            base_currency="NIO",
+            receipt_exchange_rate=Decimal("1"),
+            invoice_exchange_rate=Decimal("1"),
+            status="active",
+        )
+        database.session.add(allocation)
+        with pytest.raises(ValueError, match="flujo"):
+            database.session.flush()
+        database.session.rollback()

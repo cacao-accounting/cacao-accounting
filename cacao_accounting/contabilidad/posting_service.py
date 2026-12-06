@@ -3493,7 +3493,11 @@ def _reconciliation_snapshot(
     if line.target_valuation_rate is None and target_value != 0:
         raise PostingError(_("La conciliación requiere tasa de valuación objetivo."))
     target_rate = _decimal_value(line.target_valuation_rate)
-    if currency_amounts_differ(target_value, counted_qty * target_rate, getattr(document, "base_currency", None)):
+    try:
+        mismatch = currency_amounts_differ(target_value, counted_qty * target_rate, getattr(document, "base_currency", None))
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_("La moneda funcional del inventario requiere precisión decimal configurada.")) from exc
+    if mismatch:
         raise PostingError(_("El valor objetivo de la conciliación no coincide con cantidad por tasa."))
     value_change = target_value - current_value
     if qty_change == 0 and value_change == 0:

@@ -17,7 +17,6 @@ from cacao_accounting.contabilidad.budget_service import (
     _lock_budget_for_line_write,
     _parse_budget_amount,
 )
-from cacao_accounting.currency_precision import currency_amounts_differ
 from cacao_accounting.database import (
     AccountingPeriod,
     Accounts,
@@ -529,6 +528,12 @@ class BudgetImportService:
             total = _parse_budget_amount(total, currency_code=currency_code)
         except BudgetError as exc:
             return str(exc)
-        if currency_amounts_differ(total, row_total, currency_code):
+        from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amounts_differ
+
+        try:
+            differs = currency_amounts_differ(total, row_total, currency_code)
+        except CurrencyPrecisionError as exc:
+            return str(exc)
+        if differs:
             return f"Total {total_val} no coincide con suma {row_total}."
         return None

@@ -1059,11 +1059,15 @@ def get_pending_lines(
     target_document_type: str,
     company: str | None = None,
     target_context: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
+    include_context: bool = False,
+) -> list[dict[str, Any]] | dict[str, Any]:
     """Obtiene líneas pendientes desde uno o varios documentos fuente."""
     from cacao_accounting.document_flow.hydration import prepare_append_source_lines
 
     context = dict(target_context or {})
+    nested_header = context.pop("header", None)
+    if isinstance(nested_header, dict):
+        context = {**nested_header, **context}
     context.setdefault("company", company or "")
     context.setdefault("lines", [])
     prepared = prepare_append_source_lines(
@@ -1072,6 +1076,8 @@ def get_pending_lines(
         [{"source_type": source_document_type, "source_id": source_id} for source_id in source_document_ids],
         company=company,
     )
+    if include_context:
+        return prepared
     return prepared["lines"]
 
 

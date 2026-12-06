@@ -45,7 +45,7 @@ _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
 _PAYMENT_RECONCILIATION_TRANSITION: ContextVar[frozenset[str]] = ContextVar(
     "icfr_payment_reconciliation_transition", default=frozenset()
 )
-_SOURCING_LINK_TRANSITION: ContextVar[bool] = ContextVar("icfr_sourcing_link_transition", default=False)
+_SOURCING_LINK_TRANSITION: ContextVar[frozenset[str]] = ContextVar("icfr_sourcing_link_transition", default=frozenset())
 _SALES_DELIVERY_LINK_TRANSITION: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
     "icfr_sales_delivery_link_transition", default=frozenset()
 )
@@ -119,6 +119,15 @@ FLOW_EVIDENCE_TABLES = frozenset(
         "purchase_receipt_return_allocation",
         "purchase_credit_note_allocation",
         "petty_cash_replenishment_expense",
+    }
+)
+# Allocation rows are append-only evidence created by reconciliation services;
+# they must not be inserted by arbitrary ORM code outside the audited scope.
+ALLOCATION_EVIDENCE_TABLES = frozenset(
+    {
+        "purchase_invoice_receipt_allocation",
+        "purchase_receipt_return_allocation",
+        "purchase_credit_note_allocation",
     }
 )
 # Workflow transitions allowed on flow evidence rows; anything else is the
@@ -312,18 +321,48 @@ def payment_reconciliation_transition(*payments: Any) -> Iterator[None]:
 
 
 @contextmanager
-def sourcing_link_transition() -> Iterator[None]:
-    """Authorize sourcing link rows for the duration of an audited sourcing service."""
-    token = _SOURCING_LINK_TRANSITION.set(True)
+def sourcing_link_transition(*rows: Any) -> Iterator[None]:
+    """Authorize sourcing link rows tied to the exact root documents supplied."""
+    identities = frozenset(str(getattr(row, "id", row)) for row in rows if getattr(row, "id", row) not in (None, ""))
+    if not identities:
+        raise ValueError("A sourcing transition requires at least one root document")
+    token = _SOURCING_LINK_TRANSITION.set(_SOURCING_LINK_TRANSITION.get().union(identities))
     try:
         yield
     finally:
         _SOURCING_LINK_TRANSITION.reset(token)
 
 
-def _sourcing_link_is_authorized(table_name: str) -> bool:
-    """Return whether the active sourcing scope covers this link table."""
-    return table_name in SOURCING_LINK_TABLES and _SOURCING_LINK_TRANSITION.get()
+_SOURCING_LINK_PARENT_FIELDS = (
+    "comparison_id",
+    "purchase_quotation_id",
+    "purchase_request_id",
+    "award_id",
+    "supplier_quotation_id",
+    "selected_supplier_quotation_id",
+    "recommended_supplier_quotation_id",
+)
+
+
+def _sourcing_link_is_authorized(table_name: str, target: Any | None = None) -> bool:
+    """Authorize a sourcing row only when it belongs to the audited roots."""
+    if table_name not in SOURCING_LINK_TABLES or not _SOURCING_LINK_TRANSITION.get():
+        return False
+    if target is None:
+        # Core/bulk statements cannot be row-matched; supported services use ORM.
+        return True
+    identities = _SOURCING_LINK_TRANSITION.get()
+    if not inspect(target).persistent:
+        # New append-only rows are authorized by the audited service scope; the
+        # exact root relation is enforced once the row is persisted.
+        return True
+    if str(getattr(target, "id", "")) in identities:
+        return True
+    for field in _SOURCING_LINK_PARENT_FIELDS:
+        value = getattr(target, field, None)
+        if value not in (None, "") and str(value) in identities:
+            return True
+    return False
 
 
 @contextmanager
@@ -670,11 +709,11 @@ def _guard_evidence_flush(session: Session) -> None:
     if not _structural_enabled():
         return
     for target in session.new:
-        if (
-            target.__table__.name == "petty_cash_replenishment_expense"
-            and id(target) not in _PETTY_CASH_REPLENISHMENT_ASSOCIATION.get()
-        ):
+        table = target.__table__.name
+        if table == "petty_cash_replenishment_expense" and id(target) not in _PETTY_CASH_REPLENISHMENT_ASSOCIATION.get():
             raise ValueError(_("La relación de reposición requiere el servicio autorizado."))
+        if table in ALLOCATION_EVIDENCE_TABLES and id(target) not in _FLOW_TRANSITION.get():
+            raise ValueError(_("La evidencia de flujo requiere el servicio autorizado."))
     for target in set(session.dirty).union(session.deleted):
         table = target.__table__.name
         if table == "balance_confirmation":
@@ -880,7 +919,7 @@ def _allow_new_line_under_posted_parent(session: Session, target: Any, parent: A
         return True
     if _is_authorized_payment_reconciliation_reference(target, parent):
         return True
-    if _sourcing_link_is_authorized(target.__table__.name):
+    if _sourcing_link_is_authorized(target.__table__.name, target):
         return True
     if _is_reconciliation_for_current_invoice_posting(session, target, parent):
         return True
@@ -1081,7 +1120,7 @@ def _guard_line_parents(session: Session, target: Any) -> None:
     permitidas mientras la transacción dura; al terminar, el permiso se
     desactiva y las líneas se protegen contra edición externa.
     """
-    if _sourcing_link_is_authorized(target.__table__.name):
+    if _sourcing_link_is_authorized(target.__table__.name, target):
         return
     for parent_class, parent_id in _line_parents(target):
         parent = session.get(parent_class, parent_id)
@@ -1300,6 +1339,8 @@ def _guard_bulk_insert_statement(
 
 def _guard_bulk_update_statement(connection: Any, clause: Any, multiparams: Any, params: Any, table_name: str | None) -> None:
     """Protect evidence writes and posted documents for bulk update/delete."""
+    if table_name == "ar_ap_open_item":
+        _reject_open_item_original_amount(getattr(clause, "table", None), clause, multiparams, params)
     if table_name == "balance_confirmation":
         _guard_balance_confirmation_statement(connection, clause, multiparams, params)
         return
@@ -1320,7 +1361,9 @@ def _guard_bulk_update_statement(connection: Any, clause: Any, multiparams: Any,
 
 def _is_financial_runtime_table(table_name: str | None) -> bool:
     """Return whether a table is a document header or its financial detail."""
-    return table_name in _document_parent_tables() or table_name in _financial_child_tables()
+    return (
+        table_name == "ar_ap_open_item" or table_name in _document_parent_tables() or table_name in _financial_child_tables()
+    )
 
 
 def _guard_balance_confirmation_statement(connection: Any, clause: Any, multiparams: Any, params: Any) -> None:

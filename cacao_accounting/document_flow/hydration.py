@@ -380,6 +380,9 @@ def get_hydration_spec(
     resolved_purpose = purpose or flow.relation_type
     party_field = "supplier_id" if target_key.startswith("purchase_") else "customer_id"
     party_label_field = "supplier_name" if target_key.startswith("purchase_") else "customer_name"
+    if target_key == "import_landed_cost":
+        party_field = "supplier_id"
+        party_label_field = "supplier_name"
     if target_key == "payment_entry":
         party_field = "supplier_id" if source_key.startswith("purchase_") else "customer_id"
         party_label_field = "supplier_name" if source_key.startswith("purchase_") else "customer_name"
@@ -573,6 +576,15 @@ def _validate_payload_header(header: dict[str, Any], payload: dict[str, Any] | N
             )
 
 
+def _validate_payment_profiles(specs: Sequence[HydrationSpec], target_type: str) -> None:
+    """Rechaza orígenes que impliquen direcciones de pago incompatibles."""
+    if target_type != "payment_entry" or not specs:
+        return
+    profiles = {_payment_profile(spec.source_types[0]) for spec in specs}
+    if len(profiles) > 1:
+        raise _document_flow_error("No se pueden mezclar orígenes de pago y cobro en el mismo documento.", 409)
+
+
 def prepare_source_context(
     target_type: str,
     sources: Sequence[dict[str, Any]],
@@ -593,6 +605,7 @@ def prepare_source_context(
         specs.append(get_hydration_spec(source_key, target_key, purpose=purpose))
     if not documents:
         raise _document_flow_error(_("Debe seleccionar al menos un documento origen."), 400)
+    _validate_payment_profiles(specs, target_key)
     if not specs[0].allow_multiple_sources and len(documents) > 1:
         raise _document_flow_error(_("Este flujo solo admite un documento origen."), 409)
     resolved_company = str(company or getattr(documents[0], "company", "") or "")
@@ -727,6 +740,7 @@ def _append_documents(
         return [], None
     if not specs[0].allow_multiple_sources and len(documents) > 1:
         raise _document_flow_error(_("Este flujo solo admite un documento origen."), 409)
+    _validate_payment_profiles(specs, target_key)
     return documents, specs[0]
 
 
