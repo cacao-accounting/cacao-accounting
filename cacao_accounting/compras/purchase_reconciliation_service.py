@@ -44,6 +44,7 @@ from cacao_accounting.database import (
     obtiene_texto_unico,
 )
 
+from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.i18n import _
 
 RECEIPT_LINE_NOT_FOUND_ERROR = "No existe linea de recepcion compatible para la linea de factura."
@@ -216,6 +217,13 @@ def _line_amount(line: Any) -> Decimal:
     if raw_amount is not None:
         return _decimal_value(raw_amount)
     return _line_qty(line) * _decimal_value(getattr(line, "rate", None) or getattr(line, "valuation_rate", None))
+
+
+def _quantize_allocation_amount(amount: Decimal, currency: str | None) -> Decimal:
+    """Cuantiza un importe de asignación a la escala configurada de su moneda."""
+    if not currency:
+        return amount
+    return quantize_currency_amount(amount, str(currency))
 
 
 def _line_rate(line: Any) -> Decimal:
@@ -462,13 +470,21 @@ def _build_invoice_receipt_allocation(
     invoice_qty_base = _item_qty_in_base_uom(invoice_item)
     if receipt_qty_base <= 0 or invoice_qty_base <= 0:
         raise PurchaseReconciliationError(_("Las líneas de factura y recepción deben tener cantidad positiva."))
-    receipt_amount = _line_amount(receipt_item) * qty_base / receipt_qty_base
-    invoice_amount = _line_amount(invoice_item) * qty_base / invoice_qty_base
+    transaction_currency = invoice.transaction_currency or receipt.transaction_currency or receipt.base_currency
+    base_currency = invoice.base_currency or receipt.base_currency
+    receipt_amount = _quantize_allocation_amount(
+        _line_amount(receipt_item) * qty_base / receipt_qty_base,
+        transaction_currency,
+    )
+    invoice_amount = _quantize_allocation_amount(
+        _line_amount(invoice_item) * qty_base / invoice_qty_base,
+        transaction_currency,
+    )
     receipt_fx = _decimal_value(receipt.exchange_rate) or Decimal("1")
     invoice_fx = _decimal_value(invoice.exchange_rate) or Decimal("1")
-    receipt_base_amount = receipt_amount * receipt_fx
-    invoice_base_amount = invoice_amount * invoice_fx
-    price_base = (invoice_amount - receipt_amount) * invoice_fx
+    receipt_base_amount = _quantize_allocation_amount(receipt_amount * receipt_fx, base_currency)
+    invoice_base_amount = _quantize_allocation_amount(invoice_amount * invoice_fx, base_currency)
+    price_base = _quantize_allocation_amount((invoice_amount - receipt_amount) * invoice_fx, base_currency)
     exchange_base = invoice_base_amount - receipt_base_amount - price_base
     return PurchaseInvoiceReceiptAllocation(
         invoice_item_id=invoice_item.id,
@@ -481,8 +497,8 @@ def _build_invoice_receipt_allocation(
         invoice_base_amount=invoice_base_amount,
         price_variance_base=price_base,
         exchange_variance_base=exchange_base,
-        transaction_currency=invoice.transaction_currency or receipt.transaction_currency or receipt.base_currency,
-        base_currency=invoice.base_currency or receipt.base_currency,
+        transaction_currency=transaction_currency,
+        base_currency=base_currency,
         receipt_exchange_rate=receipt_fx,
         invoice_exchange_rate=invoice_fx,
         status="active",
@@ -639,15 +655,20 @@ def create_purchase_receipt_return_allocations(receipt_id: str) -> list[Purchase
         if qty_in_base_uom + _decimal_value(already_returned) > _item_qty_in_base_uom(original_item):
             raise PurchaseReconciliationError(_("La devolución excede la cantidad recibida original."))
         receipt_fx = _decimal_value(returned_receipt.exchange_rate) or Decimal("1")
+        return_transaction_currency = returned_receipt.transaction_currency or returned_receipt.base_currency
+        return_amount = _quantize_allocation_amount(_line_amount(return_item), return_transaction_currency)
         row = PurchaseReceiptReturnAllocation(
             original_receipt_item_id=original_item.id,
             return_receipt_item_id=return_item.id,
             company=returned_receipt.company,
             qty=qty,
             qty_in_base_uom=qty_in_base_uom,
-            amount=_line_amount(return_item),
-            base_amount=_line_amount(return_item) * receipt_fx,
-            transaction_currency=returned_receipt.transaction_currency or returned_receipt.base_currency,
+            amount=return_amount,
+            base_amount=_quantize_allocation_amount(
+                return_amount * receipt_fx,
+                returned_receipt.base_currency,
+            ),
+            transaction_currency=return_transaction_currency,
             base_currency=returned_receipt.base_currency,
             exchange_rate=receipt_fx,
             status="active",
@@ -862,15 +883,17 @@ def _build_credit_note_allocation(
 ) -> PurchaseCreditNoteAllocation:
     """Build the immutable credit note application row."""
     exchange_rate = _decimal_value(note.exchange_rate) or Decimal("1")
+    transaction_currency = note.transaction_currency or note.base_currency
+    quantized_amount = _quantize_allocation_amount(amount, transaction_currency)
     return PurchaseCreditNoteAllocation(
         credit_note_item_id=note_item.id,
         invoice_item_id=source_item.id,
         return_receipt_item_id=return_item.id if return_item else None,
         company=note.company,
-        amount=amount,
-        base_amount=amount * exchange_rate,
+        amount=quantized_amount,
+        base_amount=_quantize_allocation_amount(quantized_amount * exchange_rate, note.base_currency),
         allocation_type="physical_return" if physical_return else "commercial_adjustment",
-        transaction_currency=note.transaction_currency or note.base_currency,
+        transaction_currency=transaction_currency,
         base_currency=note.base_currency,
         exchange_rate=exchange_rate,
         status="active",
