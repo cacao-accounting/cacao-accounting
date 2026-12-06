@@ -1288,16 +1288,16 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_stock_adjustment_contract.py` | 6 | pending |
 | `tests/test_stock_batch_value_adjustment_1878.py` | 4 | audited; KEEP 4 (3 passed, 1 skipped PostgreSQL): un ajuste de solo valor no deja el lote negativo; una salida posterior se rechaza y conserva valor 2; ajuste y salida concurrentes comparten lock y solo uno confirma; dos ajustes SQLite de 8 contra 10 dejan uno aceptado y uno rechazado; baseline/final 3 passed + 1 skipped con xdist; seis linters OK (Pylint 9.32); sin cambios; Refs: #1878, #2373 |
 | `tests/test_stock_bin_insert_race.py` | 4 | audited; KEEP 4 (3 passed, 1 skipped PostgreSQL): el helper reutiliza un bin existente o crea uno nuevo; dos sesiones PostgreSQL compiten por el primer bin, una bloquea y ambas acumulan 2+3=5 y 20+45=65; el posting rechaza bodega de otra compañía; baseline/final 3 passed + 1 skipped con xdist; seis linters OK; sin cambios; Refs: #332, #2358 |
-| `tests/test_stock_bin_upsert_refresh.py` | 1 | pending |
-| `tests/test_stock_cancellation_historical_cutoff.py` | 1 | pending |
-| `tests/test_stock_entry_approval_cancel_flow_1872.py` | 1 | pending |
-| `tests/test_stock_entry_cancel_batch_flow_2364.py` | 4 | pending |
-| `tests/test_stock_entry_cancel_batch_negative_1876.py` | 10 | pending |
-| `tests/test_stock_entry_decimal_boundary.py` | 13 | pending |
-| `tests/test_stock_entry_detail_traceability.py` | 2 | pending |
-| `tests/test_stock_entry_dimensions.py` | 22 | pending |
-| `tests/test_stock_entry_duplicate_audit.py` | 4 | pending |
-| `tests/test_stock_entry_duplicate_pending_cancellation_1897.py` | 3 | pending |
+| `tests/test_stock_bin_upsert_refresh.py` | 1 | audited; KEEP 1: el upsert refresca cantidad y valor del bin existente sin duplicarlo. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_cancellation_historical_cutoff.py` | 1 | audited; KEEP 1: una cancelación no reescribe el corte histórico del stock; conserva evidencia y saldos del período. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_approval_cancel_flow_1872.py` | 1 | audited; KEEP 1: el flujo aprobación→cancelación de un stock entry conserva evidencia append-only y restaura existencias. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_cancel_batch_flow_2364.py` | 4 | audited; KEEP 4: la cancelación por lote actualiza lote/serial y stock una sola vez, rechaza lotes consumidos y conserva evidencia. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_cancel_batch_negative_1876.py` | 10 | audited; KEEP 10: cantidades negativas, lotes inexistentes/sin saldo y concurrencia se rechazan sin dejar evidencia parcial. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_decimal_boundary.py` | 13 | audited; KEEP 13: cantidades y tasas aceptan hasta 9 decimales y rechazan no finitos/desbordes sin corromper stock ni valor. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_detail_traceability.py` | 2 | audited; KEEP 2: el detalle muestra lote/serial, bodegas y trazabilidad de la línea sin perder el vínculo. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_dimensions.py` | 22 | audited; KEEP 22: dimensiones, bodegas origen/destino, lotes y unidades se validan y conservan en alta, edición y posting. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_duplicate_audit.py` | 4 | audited; KEEP 4: duplicar un stock entry conserva líneas y dimensiones, genera auditoría propia y no reutiliza evidencia. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_duplicate_pending_cancellation_1897.py` | 3 | audited; KEEP 3: duplicar durante una cancelación pendiente se serializa y no deja documentos o movimientos duplicados. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_entry_edit_audit_snapshot.py` | 3 | pending |
 | `tests/test_stock_entry_edit_decimal_rollback.py` | 6 | pending |
 | `tests/test_stock_entry_edit_relation_append_only.py` | 11 | pending |
@@ -9631,3 +9631,18 @@ La corrida `pytest -n auto` sobre el HEAD limpio detectó regresiones que no apa
 - **Configuración de pruebas:** se sembraron moneda/tablas en asignación idempotente y en landed cost, y se añadió moneda/tasa a las facturas de prueba (commit `a372cc36`).
 
 Conjunto de archivos afectado: 264 passed, 4 skipped; PostgreSQL y MySQL completos en verde.
+
+### Revisión individual: bloque de inventario (10 archivos)
+
+Se ejecutaron juntos 61 casos con `pytest -n auto` (61 passed) y los seis linters sobre los diez archivos. Todos conservan contratos funcionales de stock append-only, lotes/seriales, dimensiones, concurrencia y trazabilidad; no requirieron cambios.
+
+- `tests/test_stock_bin_upsert_refresh.py`: upsert refresca el bin existente sin duplicarlo.
+- `tests/test_stock_cancellation_historical_cutoff.py`: la cancelación respeta el corte histórico.
+- `tests/test_stock_entry_approval_cancel_flow_1872.py`: aprobación/cancelación conserva evidencia y existencias.
+- `tests/test_stock_entry_cancel_batch_flow_2364.py`: cancelación por lote/serial y rechazo de consumidos.
+- `tests/test_stock_entry_cancel_batch_negative_1876.py`: negativos, lotes inválidos y concurrencia sin evidencia parcial.
+- `tests/test_stock_entry_decimal_boundary.py`: límites de 9 decimales y rechazo de no finitos.
+- `tests/test_stock_entry_detail_traceability.py`: detalle con lote/serial, bodegas y vínculos.
+- `tests/test_stock_entry_dimensions.py`: dimensiones y bodegas validadas en alta/edición/posting.
+- `tests/test_stock_entry_duplicate_audit.py`: duplicado con auditoría propia sin reutilizar evidencia.
+- `tests/test_stock_entry_duplicate_pending_cancellation_1897.py`: duplicado y cancelación serializados.
