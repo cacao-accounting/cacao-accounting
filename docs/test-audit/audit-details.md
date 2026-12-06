@@ -1217,7 +1217,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_customer_role_writers.py` | 17 | audited; KEEP 17: los cinco writers rechazan un proveedor sin rol de cliente sin persistir, rechazan cliente inactivo o sin vínculo a la compañía, la edición conserva cabecera/línea, y la duplicación no reintroduce el cliente inválido; baseline/final 17 passed con xdist; seis linters OK (Pylint 9.51 por W0621); sin cambios; Refs: #2056 |
 | `tests/test_sales_debit_note_without_source_credit.py` | 5 | audited; REFACTOR 1: elimina reimport y corrige acentos. KEEP 5: una ND sin origen de 100 bloquea por límite 50; la ND vinculada no se cuenta dos veces y pasa con límite 250; una ND vencida bloquea y la vigente no; una ND real de 100 pagada 40 deja 60 y bloquea, pagada 60 deja 0 y libera, y cancelar el pago de 40 reabre 40 y vuelve a bloquear; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.33 por W0621); commit local pendiente de push; Refs: #1616, #2289 |
 | `tests/test_sales_delivery_service_lines_1226.py` | 2 | audited; KEEP 2: una factura mixta con `update_inventory=True` crea DN solo con la línea inventariable y deja stock 5→4, y una factura solo de servicios no crea DN ni exige bodega; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1226 |
-| `tests/test_sales_detail_cta_permissions.py` | 4 | pending |
+| `tests/test_sales_detail_cta_permissions.py` | 4 | audited; REFACTOR 1: `del entorno_contable`. KEEP 4: un lector de ventas ve factura/orden en borrador sin enlaces de edición, duplicación, envío ni carga de adjuntos, y no ve anulación de documentos aprobados; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.78 por W0621); commit local pendiente de push; Refs: #2056 |
 | `tests/test_sales_duplicate_source_relations.py` | 2 | pending |
 | `tests/test_sales_form_decimal_validation.py` | 15 | pending |
 | `tests/test_sales_invoice_customer_name_1805.py` | 1 | pending |
@@ -9292,6 +9292,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: exigir bodega al servicio bloquearía la aprobación; incluirlo en la DN movería stock inexistente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_detail_cta_permissions.py`
+
+- Módulo: O2C / detalle de factura y orden, permisos de acciones (#2056).
+- Línea base y final: 4 passed en 13.59 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se declaró `del entorno_contable`; Pylint 9.78. KEEP 4: un usuario con acceso y vista pero sin crear/editar/autorizar/anular ve factura y orden en borrador sin enlaces de edición, duplicación, envío ni “Subir adjunto”, y no ve la anulación de un documento aprobado.
+- Recálculo/contrato: la UI no debe ofrecer acciones que el rol no puede ejecutar. Las pruebas capturan los permisos entregados y el HTML real.
+- Capacidad de detección: mostrar un botón sin permiso llevaría a un 403 o a una acción no autorizada. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.78 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2056.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
