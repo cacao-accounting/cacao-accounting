@@ -56,16 +56,6 @@
 | `tests/test_smart_select_markup.py` | pending |
 | `tests/test_spreadsheet_export_sanitization.py` | pending |
 | `tests/test_statement_service_contract.py` | pending |
-| `tests/test_stock_adjustment_contract.py` | pending |
-| `tests/test_stock_entry_linked_edit.py` | pending |
-| `tests/test_stock_entry_linked_edit_render.py` | pending |
-| `tests/test_stock_entry_list_currency.py` | pending |
-| `tests/test_stock_entry_outflow_functional_gl.py` | pending |
-| `tests/test_stock_entry_posting_line_updates.py` | pending |
-| `tests/test_stock_entry_purpose_i18n.py` | pending |
-| `tests/test_stock_entry_purpose_titles.py` | pending |
-| `tests/test_stock_entry_reuse_form_traceability_2340.py` | pending |
-| `tests/test_stock_entry_reuse_pending_qty_1894.py` | pending |
 | `tests/test_stock_entry_reuse_traceability_1895.py` | pending |
 | `tests/test_stock_entry_source_header_hydration.py` | pending |
 | `tests/test_stock_entry_source_xss_1867.py` | pending |

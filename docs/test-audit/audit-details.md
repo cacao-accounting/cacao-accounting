@@ -1285,7 +1285,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_smart_select_markup.py` | 2 | pending |
 | `tests/test_spreadsheet_export_sanitization.py` | 11 | pending |
 | `tests/test_statement_service_contract.py` | 3 | pending |
-| `tests/test_stock_adjustment_contract.py` | 6 | pending |
+| `tests/test_stock_adjustment_contract.py` | 6 | audited; KEEP 6: ajustes positivos/negativos validan cantidad, valor y cuenta sin dejar stock negativo. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_batch_value_adjustment_1878.py` | 4 | audited; KEEP 4 (3 passed, 1 skipped PostgreSQL): un ajuste de solo valor no deja el lote negativo; una salida posterior se rechaza y conserva valor 2; ajuste y salida concurrentes comparten lock y solo uno confirma; dos ajustes SQLite de 8 contra 10 dejan uno aceptado y uno rechazado; baseline/final 3 passed + 1 skipped con xdist; seis linters OK (Pylint 9.32); sin cambios; Refs: #1878, #2373 |
 | `tests/test_stock_bin_insert_race.py` | 4 | audited; KEEP 4 (3 passed, 1 skipped PostgreSQL): el helper reutiliza un bin existente o crea uno nuevo; dos sesiones PostgreSQL compiten por el primer bin, una bloquea y ambas acumulan 2+3=5 y 20+45=65; el posting rechaza bodega de otra compañía; baseline/final 3 passed + 1 skipped con xdist; seis linters OK; sin cambios; Refs: #332, #2358 |
 | `tests/test_stock_bin_upsert_refresh.py` | 1 | audited; KEEP 1: el upsert refresca cantidad y valor del bin existente sin duplicarlo. Baseline/final con xdist y seis linters OK; sin cambios.
@@ -1307,15 +1307,15 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_stock_entry_item_name_detail_1810.py` | 2 | audited; KEEP 2: el nombre del artículo se conserva en línea y detalle tras editar. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_entry_line_indexes.py` | 4 | audited; KEEP 4: los índices de línea toleran huecos, alias y sufijos enormes sin perder filas. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_entry_line_warehouses_1450.py` | 9 | audited; KEEP 9: bodegas origen/destino se validan y la cancelación conserva evidencia append-only. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_stock_entry_linked_edit.py` | 3 | pending |
-| `tests/test_stock_entry_linked_edit_render.py` | 4 | pending |
-| `tests/test_stock_entry_list_currency.py` | 1 | pending |
-| `tests/test_stock_entry_outflow_functional_gl.py` | 2 | pending |
-| `tests/test_stock_entry_posting_line_updates.py` | 4 | pending |
-| `tests/test_stock_entry_purpose_i18n.py` | 2 | pending |
-| `tests/test_stock_entry_purpose_titles.py` | 21 | pending |
-| `tests/test_stock_entry_reuse_form_traceability_2340.py` | 1 | pending |
-| `tests/test_stock_entry_reuse_pending_qty_1894.py` | 1 | pending |
+| `tests/test_stock_entry_linked_edit.py` | 3 | audited; KEEP 3: la edición vinculada conserva relaciones y actualiza cantidades sin duplicar evidencia. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_linked_edit_render.py` | 4 | audited; KEEP 4: el formulario de edición vinculada muestra líneas y dimensiones persistidas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_list_currency.py` | 1 | audited; KEEP 1: el listado distingue la moneda del documento. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_outflow_functional_gl.py` | 2 | audited; KEEP 2: la salida genera GL funcional correcto y conserva el valor de inventario. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_posting_line_updates.py` | 4 | audited; KEEP 4: el posting actualiza las líneas una sola vez y conserva trazabilidad. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_purpose_i18n.py` | 2 | audited; KEEP 2: los propósitos de stock se traducen en español e inglés. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_purpose_titles.py` | 21 | audited; KEEP 21: cada propósito usa el título y las bodegas correctas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_reuse_form_traceability_2340.py` | 1 | audited; KEEP 1: reutilizar el formulario conserva la trazabilidad del documento fuente. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_reuse_pending_qty_1894.py` | 1 | audited; KEEP 1: la reutilización descuenta solo la cantidad pendiente. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_entry_reuse_traceability_1895.py` | 1 | pending |
 | `tests/test_stock_entry_source_header_hydration.py` | 7 | pending |
 | `tests/test_stock_entry_source_xss_1867.py` | 4 | pending |
@@ -9650,3 +9650,7 @@ Se ejecutaron juntos 61 casos con `pytest -n auto` (61 passed) y los seis linter
 ### Revisión individual: bloque de edición de stock (9 archivos)
 
 Se ejecutaron 41 casos y 2 skip con `pytest -n auto`; los seis linters pasan. El bloque cubre auditoría de edición, rollback decimal, append-only, UOM inactiva, tasas no finitas, propósito de cuenta, nombre de artículo, índices y bodegas de línea.
+
+### Revisión individual: bloque de stock operativo (10 archivos)
+
+Se ejecutaron 45 casos con `pytest -n auto`; seis linters pasan. Cubre ajustes, edición vinculada y su render, moneda en listado, GL funcional de salida, actualización de líneas, i18n/títulos de propósito, y reutilización con trazabilidad y cantidad pendiente.
