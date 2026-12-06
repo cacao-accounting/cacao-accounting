@@ -3627,9 +3627,7 @@ def _validate_payment_payload_structure(payload: Any) -> PaymentPayload:
 
 def _resolve_payment_exchange_rate(payload: PaymentPayload, payment_currency: str, company: str | None) -> Decimal:
     """Determine the exchange rate for a payment."""
-    company_entity = (
-        database.session.execute(database.select(Entity).filter(Entity.code == company)).scalars().first() if company else None
-    )
+    company_entity = database.session.execute(database.select(Entity).filter(Entity.code == company)).scalars().first()
     company_currency = company_entity.currency if company_entity else None
     posting_date_raw = payload.get("posting_date")
     if company_currency and payment_currency != company_currency and posting_date_raw:

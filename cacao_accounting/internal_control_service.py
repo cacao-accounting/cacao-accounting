@@ -436,7 +436,7 @@ def _snapshot(target: Any, *, previous: bool = False) -> dict[str, Any]:
 def _audit_values_equal(left: Any, right: Any) -> bool:
     """Compare snapshot values without evaluating SQL expressions as booleans."""
     comparison = left == right
-    if isinstance(comparison, bool):
+    if comparison is True or comparison is False:
         return comparison
     return json.dumps(left, default=_json_default, sort_keys=True, ensure_ascii=False) == json.dumps(
         right, default=_json_default, sort_keys=True, ensure_ascii=False

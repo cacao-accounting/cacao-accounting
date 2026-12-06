@@ -1361,7 +1361,7 @@
         sourceLookupSignature(selectedIds = []) {
           return JSON.stringify({
             ...this.sourceLookupContext(),
-            selected_source_ids: [...selectedIds].sort(),
+            selected_source_ids: [...selectedIds].sort((left, right) => String(left).localeCompare(String(right), "en")),
           });
         },
 

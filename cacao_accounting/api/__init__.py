@@ -716,8 +716,9 @@ def token_requerido(f):  # pragma: no cover
         """Protege la API con un token."""
         token = None
 
-        if "Authorization" in request.headers:
-            parts = request.headers["Authorization"].split(" ")
+        authorization = request.headers.get("Authorization")
+        if authorization:
+            parts = authorization.split(" ")
             if len(parts) > 1:
                 token = parts[1]
 
