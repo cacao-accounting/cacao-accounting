@@ -1226,7 +1226,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_invoice_document_type_validation.py` | 6 | audited; KEEP 6: el allowlist acepta factura, notas y devolución; el POST con `unknown_type` redirige sin persistir; un borrador legado con tipo desconocido falla la validación pre-submit y el submit lo deja en `docstatus=0`; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1225 |
 | `tests/test_sales_invoice_duplicate_discounts.py` | 1 | audited; KEEP 1: duplicar la factura conserva descuento 10 %/10 y neto 90, y la validación de importes del duplicado pasa; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.57 por W0621); sin cambios; Refs: #1618 |
 | `tests/test_sales_invoice_duplicate_fiscal_inventory.py` | 17 | audited; REFACTOR 1: variable no usada. KEEP 17: el duplicado conserva snapshot fiscal (IVA 15) y `update_inventory`, no hereda entrega/orden ni consume stock/GL, respeta 2-way/3-way, y al aprobar genera impuesto/GL/stock propios (30) y usa la tasa heredada 36.50 (547.50 NIO) sin reemplazar el snapshot; baseline/final 17 passed con xdist; seis linters OK (Pylint 9.89 por R0914/R0915); commit local pendiente de push; Refs: #2260, #2309 |
-| `tests/test_sales_invoice_edit_discounts.py` | 2 | pending |
+| `tests/test_sales_invoice_edit_discounts.py` | 2 | audited; REFACTOR 1: `del entorno_contable`. KEEP 2: la edición carga `discount_percentage=10` y `discount_amount=10`, y guardar sin cambios conserva 10/10 y neto 90; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.75 por W0621); commit local pendiente de push; Refs: #2112 |
 | `tests/test_sales_invoice_item_category_tax_flow.py` | 3 | pending |
 | `tests/test_sales_line_indexes.py` | 3 | pending |
 | `tests/test_sales_lists_zero_total.py` | 6 | pending |
@@ -9382,6 +9382,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: heredar vínculos duplicaría consumo; recalcular con otra tasa o reemplazar el snapshot rompería impuestos y GL. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.89 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2260.
+
+### Revisión individual: `tests/test_sales_invoice_edit_discounts.py`
+
+- Módulo: O2C / edición de factura, descuentos de línea (#2112).
+- Línea base y final: 2 passed en 18.02 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se declaró `del entorno_contable`; Pylint 9.75. KEEP 2: el formulario de edición expone descuento 10 %/10 y el POST sin cambios conserva 10/10 y neto 90.
+- Recálculo/contrato: 100 - 10 % = 90; editar no debe perder ni duplicar el descuento. Las pruebas usan la ruta real.
+- Capacidad de detección: recargar la línea sin descuento cambiaría el neto a 100. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.75 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2112.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 

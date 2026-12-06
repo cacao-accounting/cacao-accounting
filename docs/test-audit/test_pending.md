@@ -13,7 +13,6 @@
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_r2r_journal_http_reports_2438.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
-| `tests/test_sales_invoice_edit_discounts.py` | pending |
 | `tests/test_sales_invoice_item_category_tax_flow.py` | pending |
 | `tests/test_sales_line_indexes.py` | pending |
 | `tests/test_sales_lists_zero_total.py` | pending |
