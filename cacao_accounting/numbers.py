@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Any
 
 from cacao_accounting.i18n import _
@@ -30,8 +30,12 @@ def money_quantum(currency_decimals: int) -> Decimal:
 
 
 def quantize_money(amount: Decimal, currency_decimals: int) -> Decimal:
-    """Quantize a final monetary amount using its destination currency."""
-    return amount.quantize(money_quantum(currency_decimals))
+    """Quantize a final monetary amount using its destination currency.
+
+    El modo es explícito para que un ``localcontext`` accidental no cambie
+    cifras contables de forma silenciosa.
+    """
+    return amount.quantize(money_quantum(currency_decimals), rounding=ROUND_HALF_EVEN)
 
 
 def coerce_decimal(

@@ -29028,3 +29028,114 @@ msgstr "The rounding line requires a book and a currency."
 
 msgid "La moneda funcional requiere precisión decimal configurada."
 msgstr "The functional currency requires configured decimal precision."
+
+msgid "La precisión decimal es obligatoria."
+msgstr "Currency decimal precision is required."
+
+msgid "La precisión decimal debe ser un entero entre 0 y 8."
+msgstr "Currency decimal precision must be an integer between 0 and 8."
+
+msgid "No se pudo convertir el saldo de %(document)s de %(origin)s a %(destination)s: registre una tasa de cambio válida o capture el importe manualmente."
+msgstr "Could not convert the balance of %(document)s from %(origin)s to %(destination)s: register a valid exchange rate or enter the amount manually."
+
+msgid "Capture el importe del pago manualmente; no se sumaron saldos de monedas distintas."
+msgstr "Enter the payment amount manually; balances in different currencies were not added."
+
+msgid "Cada línea debe indicar su documento y fila de origen."
+msgstr "Each line must identify its source document and source row."
+
+msgid "El documento origen debe estar aprobado antes de derivar un destino."
+msgstr "The source document must be approved before deriving a target."
+
+msgid "No se pueden mezclar documentos de compañías distintas."
+msgstr "Documents from different companies cannot be mixed."
+
+msgid "La compañía destino debe coincidir con el documento origen."
+msgstr "The target company must match the source document."
+
+msgid "No se pueden mezclar monedas transaccionales en un mismo destino."
+msgstr "Transactional currencies cannot be mixed in the same target."
+
+msgid "La moneda destino debe coincidir con la moneda del documento origen."
+msgstr "The target currency must match the source document currency."
+
+msgid "No se pueden mezclar monedas base en un mismo destino."
+msgstr "Base currencies cannot be mixed in the same target."
+
+msgid "No se pueden mezclar tasas de cambio en un mismo destino."
+msgstr "Exchange rates cannot be mixed in the same target."
+
+msgid "No se pueden mezclar proveedores en un mismo destino."
+msgstr "Suppliers cannot be mixed in the same target."
+
+msgid "No se pueden mezclar clientes en un mismo destino."
+msgstr "Customers cannot be mixed in the same target."
+
+msgid "No se pueden mezclar bodegas de origen en un mismo destino."
+msgstr "Source warehouses cannot be mixed in the same target."
+
+msgid "No se pueden mezclar bodegas de destino en un mismo destino."
+msgstr "Target warehouses cannot be mixed in the same target."
+
+msgid "La cantidad de la línea debe ser mayor que cero."
+msgstr "The line quantity must be greater than zero."
+
+msgid "El saldo original de una partida abierta es inmutable."
+msgstr "The original amount of an open item is immutable."
+
+msgid "El documento origen es obligatorio."
+msgstr "The source document is required."
+
+msgid "Los documentos origen deben declarar moneda transaccional explícita cuando alguno la declara."
+msgstr "Source documents must declare an explicit transaction currency when any of them declares one."
+
+msgid "Los documentos origen usan monedas distintas."
+msgstr "Source documents use different currencies."
+
+msgid "No se pueden mezclar terceros distintos en un mismo destino."
+msgstr "Different parties cannot be mixed in the same target."
+
+msgid "El campo %(field)s no puede diferir del contexto obligatorio del documento origen."
+msgstr "Field %(field)s cannot differ from the mandatory source document context."
+
+msgid "Debe seleccionar al menos un documento origen."
+msgstr "Select at least one source document."
+
+msgid "Este flujo solo admite un documento origen."
+msgstr "This flow only supports one source document."
+
+msgid "El payload contiene campos no permitidos para el destino."
+msgstr "The payload contains fields that are not allowed for the target."
+
+msgid "La evidencia de flujo requiere el servicio autorizado."
+msgstr "Flow evidence requires the authorized service."
+
+msgid "No se pueden mezclar orígenes de pago y cobro en el mismo documento."
+msgstr "Payment and collection sources cannot be mixed in the same document."
+
+msgid "La moneda funcional del inventario requiere precisión decimal configurada."
+msgstr "The inventory functional currency requires configured decimal precision."
+
+msgid "La cabecera capturada entra en conflicto con el origen seleccionado."
+msgstr "The captured header conflicts with the selected source."
+
+msgid "El documento origen está anulado y no puede derivar un destino."
+msgstr "The source document is cancelled and cannot derive a target document."
+
+msgid "La moneda %(currency)s no tiene una precisión decimal configurada válida."
+msgstr "Currency %(currency)s has no valid configured decimal precision."
+
+msgid "La cuenta de redondeo debe pertenecer a la compañía del documento."
+msgstr "The rounding account must belong to the document company."
+
+msgid "Las partidas abiertas no se eliminan; registre un movimiento compensatorio."
+msgstr "Open items cannot be deleted; record an offsetting movement."
+
+msgid "La identidad y el saldo original de una partida abierta son inmutables."
+msgstr "The identity and original amount of an open item are immutable."
+
+msgid "Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."
+msgstr "Sourcing links must be modified through the audited service."
+
+msgid "La cuenta de redondeo configurada no es una cuenta contable utilizable."
+msgstr "The configured rounding account is not a usable accounting account."

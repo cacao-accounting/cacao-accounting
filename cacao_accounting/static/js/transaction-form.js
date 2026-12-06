@@ -447,6 +447,7 @@
         loadingSource: false,
         sourceHydrationPending: false,
         sourceLoadError: '',
+        sourceConflicts: [],
         submitError: '',
         activeIndex: null,
         modalLine: null,
@@ -1369,6 +1370,7 @@
           this.loadingSource = false;
           this.sourceHydrationPending = false;
           this.sourceLoadError = '';
+          this.sourceConflicts = [];
           this.sourceItems = [];
           this.autofillStep = 1;
         },
@@ -1378,6 +1380,7 @@
           this.loadingSource = false;
           this.sourceHydrationPending = false;
           this.sourceLoadError = '';
+          this.sourceConflicts = [];
           this.sourceDocuments = [];
           this.sourceItems = [];
           this.autofillStep = 1;
@@ -1458,6 +1461,8 @@
           const requestSignature = this.sourceLookupSignature(selectedIds);
           if (!selectedIds.length) {
             this.sourceItems = [];
+            this.sourceConflicts = [];
+            this.sourceLoadError = '';
             this.loadingSource = false;
             return;
           }
@@ -1465,6 +1470,7 @@
           const params = this.buildSourceItemsParams(selectedIds, context);
           this.sourceItems = [];
           this.sourceLoadError = '';
+          this.sourceConflicts = [];
           this.loadingSource = true;
           this.autofillStep = 2;
           try {
@@ -1477,6 +1483,15 @@
             ) return;
             if (config.sourcePricingFromApi === true && typeof data.pricing_redacted === 'boolean') {
               this.updateSourcePricingVisibility(context.source_type, data.pricing_redacted);
+            }
+            this.sourceConflicts = Array.isArray(data.conflicts) ? data.conflicts : [];
+            if (this.sourceConflicts.length) {
+              this.sourceLoadError = this.describeSourceConflicts(this.sourceConflicts);
+              this.sourceItems = [];
+              return;
+            }
+            if (data.header && typeof data.header === 'object') {
+              this.applySourceHeader(data.header);
             }
             this.sourceItems = this.mapSourceItems(data.items);
           } catch (err) {
@@ -1499,11 +1514,68 @@
           for (const id of selectedIds) {
             params.append('source_id', id);
           }
+          const existingLines = (this.lines || [])
+            .filter((line) => line.source_type && line.source_id && line.source_item_id)
+            .map((line) => ({
+              source_type: line.source_type,
+              source_id: line.source_id,
+              source_item_id: line.source_item_id,
+              qty: line.qty,
+            }));
+          if (existingLines.length) {
+            params.append('target_context', JSON.stringify({ lines: existingLines, header: this.sourceHeaderContext() }));
+          } else {
+            params.append('target_context', JSON.stringify({ lines: [], header: this.sourceHeaderContext() }));
+          }
           return params;
         },
 
+        sourceHeaderContext() {
+          const header = this.header || {};
+          return {
+            company: header.company || '',
+            posting_date: header.posting_date || '',
+            party: header.party || header.party_id || '',
+            party_id: header.party_id || header.party || '',
+            party_name: header.party_name || header.party_label || '',
+            party_label: header.party_label || header.party_name || '',
+            party_type: header.party_type || '',
+            payment_type: header.payment_type || '',
+            supplier_id: header.supplier_id || '',
+            customer_id: header.customer_id || '',
+            transaction_currency: header.transaction_currency || header.currency || '',
+            currency: header.currency || header.transaction_currency || '',
+            base_currency: header.base_currency || '',
+            exchange_rate: header.exchange_rate || '',
+          };
+        },
+
+        describeSourceConflicts(conflicts) {
+          const title = i18n.sourceHeaderConflicts || 'La cabecera capturada entra en conflicto con el origen seleccionado.';
+          const details = (conflicts || [])
+            .map((conflict) => {
+              const field = conflict.field || '';
+              const current = conflict.current === undefined || conflict.current === null ? '' : String(conflict.current);
+              const source = conflict.source === undefined || conflict.source === null ? '' : String(conflict.source);
+              return `${field}: ${current} → ${source}`;
+            })
+            .filter((detail) => detail.trim() !== ': →');
+          return details.length ? `${title} ${details.join('; ')}` : title;
+        },
+
+        applySourceHeader(header) {
+          if (!header || !this.header) return;
+          for (const [key, value] of Object.entries(header)) {
+            if (value === null || value === undefined || value === '') continue;
+            const current = this.header[key];
+            if (current === null || current === undefined || current === '') {
+              this.header[key] = value;
+            }
+          }
+        },
+
         applySource() {
-          if (this.loadingSource || this.sourceHydrationPending || this.sourceLoadError) return;
+          if (this.loadingSource || this.sourceHydrationPending || this.sourceLoadError || this.sourceConflicts.length) return;
           this.updateSourcePricingVisibility();
           this.processSelectedSourceItems();
           this.cleanupEmptyLines();
@@ -1542,9 +1614,16 @@
           const line = this.newLine();
           line.item_code = item.item_code || '';
           line.item_name = item.item_name || '';
+          line.description = item.description || line.description || '';
           line.qty = this.normalizeSourceQty(item);
           line.uom = item.uom || '';
           line.rate = toCurrencyString(item.rate, 9);
+          line.warehouse = item.warehouse || item.target_warehouse || line.warehouse || '';
+          line.source_warehouse = item.source_warehouse || line.source_warehouse || '';
+          line.target_warehouse = item.target_warehouse || line.target_warehouse || '';
+          line.cost_center = item.cost_center_code || line.cost_center || '';
+          line.unit = item.unit_code || line.unit || '';
+          line.project = item.project_code || line.project || '';
           line.source_type = item.source_type || '';
           line.source_id = item.source_id || '';
           line.source_document_no = item.source_document_no || '';

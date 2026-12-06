@@ -199,7 +199,14 @@ class FormularioMoneda(FlaskForm):
 
     code = StringField(CODIGO, validators=[DataRequired(), Length(max=10)])
     name = StringField(_l("Nombre"), validators=[DataRequired()])
-    decimals = IntegerField(_l("Decimales"), default=2, validators=[Optional(), NumberRange(min=0, max=8)])
+    decimals = IntegerField(
+        _l("Decimales"),
+        default=2,
+        validators=[
+            InputRequired(message=_l("La precisión decimal es obligatoria.")),
+            NumberRange(min=0, max=8, message=_l("La precisión decimal debe ser un entero entre 0 y 8.")),
+        ],
+    )
     active = BooleanField(_l("Activo"), default=True)
     default = BooleanField(_l("Predeterminada"), default=False)
 

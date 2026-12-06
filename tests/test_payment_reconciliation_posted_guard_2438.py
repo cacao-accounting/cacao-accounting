@@ -13,7 +13,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from cacao_accounting.database import (
     ARAPLedgerEntry,
@@ -29,6 +29,7 @@ from cacao_accounting.document_flow.payment import (
     compute_outstanding_amount,
     compute_payment_unallocated_amount,
 )
+from cacao_accounting.internal_control_service import payment_reconciliation_transition
 
 FECHA = date(2026, 5, 15)
 
@@ -185,3 +186,35 @@ def test_direct_reference_insert_under_posted_payment_stays_blocked(entorno_cont
         with pytest.raises(ValueError, match="inmutables"):
             database.session.flush()
         database.session.rollback()
+
+
+def test_core_reference_insert_is_guarded_and_audited_scope_is_reachable(entorno_contable_aislado):
+    """El camino Core rechaza fuera del scope y acepta el pago exacto autorizado."""
+    app = entorno_contable_aislado.app
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    with app.app_context():
+        payment = _posted_payment(Decimal("100"))
+        invoice = _posted_purchase_invoice(payment, "PI-2438-CORE")
+        database.session.commit()
+        values = {
+            "id": "PR-CORE-2438",
+            "payment_id": payment.id,
+            "reference_type": "purchase_invoice",
+            "reference_id": str(invoice.id),
+            "allocated_amount": Decimal("10"),
+            "payment_amount": Decimal("10"),
+            "party_type": "supplier",
+            "party_id": payment.party_id,
+            "company": "cacao",
+        }
+
+        with pytest.raises(ValueError, match="sensibles"):
+            database.session.execute(insert(PaymentReference).values(**values))
+        database.session.rollback()
+
+        with payment_reconciliation_transition(payment):
+            database.session.execute(insert(PaymentReference).values(**values))
+            database.session.flush()
+        database.session.commit()
+
+        assert database.session.execute(select(PaymentReference).filter_by(id="PR-CORE-2438")).scalar_one()

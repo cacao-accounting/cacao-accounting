@@ -302,9 +302,11 @@ class DocBase(BaseTabla):
 class Currency(database.Model, BaseTabla):  # type: ignore[name-defined]
     """Una moneda para los registros de la entidad."""
 
+    __table_args__ = (CheckConstraint("decimals BETWEEN 0 AND 8", name="ck_currency_decimals_range"),)
+
     code = database.Column(database.String(10), index=True, nullable=False, unique=True)
     name = database.Column(database.String(75), nullable=False)
-    decimals = database.Column(database.Integer(), nullable=True)
+    decimals = database.Column(database.Integer(), nullable=False, default=2, server_default=text("2"))
     active = database.Column(database.Boolean, nullable=True)
     default = database.Column(database.Boolean, nullable=True)
 

@@ -1129,7 +1129,21 @@ def stock_entry_source_header(source_type: str | None, source_id: str | None) ->
     # enumerar IDs por la diferencia entre 403 y 200.
     if not _source_read_allowed(read_modules, str(company)):
         return None
-    return {"company": str(company), "currency": currency}
+    from cacao_accounting.document_flow.hydration import prepare_source_context
+
+    try:
+        context = prepare_source_context(
+            "stock_entry",
+            [{"source_type": source_type, "source_id": source_id}],
+            company=str(company),
+            allow_draft=True,
+        )
+    except ValueError:
+        return {"company": str(company), "currency": currency}
+    return {
+        "company": str(context.get("company") or company),
+        "currency": str(context.get("transaction_currency") or currency),
+    }
 
 
 def _handle_stock_entry_edit_post(registro: StockEntry):

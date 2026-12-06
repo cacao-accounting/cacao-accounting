@@ -19,8 +19,8 @@ from sqlalchemy import and_, func, or_, select
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
-from cacao_accounting.numbers import money_quantum
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amounts_differ, currency_decimals
+from cacao_accounting.numbers import money_quantum, quantize_money
 
 from cacao_accounting.database import (
     Accounts,
@@ -111,6 +111,10 @@ class PostingError(ValueError):
 
 class InvalidExchangeRateError(PostingError):
     """Tasa de cambio invalida (cero o negativa)."""
+
+
+class MissingExchangeRateError(PostingError):
+    """No existe una tasa de cambio aplicable para la fecha indicada."""
 
 
 def _invalid_exchange_rate_error() -> InvalidExchangeRateError:
@@ -789,7 +793,7 @@ def _to_company_currency(amount: Decimal, exchange_rate: Decimal, target_currenc
         decimals = currency_decimals(target_currency)
     except CurrencyPrecisionError as exc:
         raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
-    return (amount * exchange_rate).quantize(money_quantum(decimals))
+    return quantize_money(amount * exchange_rate, decimals)
 
 
 def resolve_rounding_account_id(company: str) -> str | None:
@@ -904,7 +908,7 @@ def _quantize_inventory_value(document: Any, amount: Decimal) -> Decimal:
     if not functional_currency:
         raise PostingError(_("El documento de inventario requiere una moneda funcional configurada."))
     try:
-        return amount.quantize(money_quantum(currency_decimals(functional_currency)))
+        return quantize_money(amount, currency_decimals(functional_currency))
     except CurrencyPrecisionError as exc:
         raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
 
@@ -1045,7 +1049,7 @@ def _lookup_exchange_rate_details(origin: str, destination: str, posting_date: A
             raise _invalid_exchange_rate_error()
         return Decimal("1") / value, inverse.date
 
-    raise PostingError(
+    raise MissingExchangeRateError(
         _("No existe tipo de cambio registrado para %(origin)s -> %(destination)s en la fecha %(posting_date)s.")
         % {"origin": origin, "destination": destination, "posting_date": posting_date}
     )
@@ -2289,9 +2293,9 @@ def _cross_currency_bank_debit_note_entries(
         destination_quantum = money_quantum(currency_decimals(destination_currency))
     except CurrencyPrecisionError as exc:
         raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
-    destination_amount = (amount * bank_rate / destination_rate).quantize(destination_quantum)
+    destination_amount = quantize_money(amount * bank_rate / destination_rate, currency_decimals(destination_currency))
     debit_context = _ledger_context_with_currency(context, destination_currency, destination_rate)
-    return [
+    entries = [
         _create_gl_entry(
             context=debit_context,
             params=GLEntryParams(
@@ -2312,6 +2316,61 @@ def _cross_currency_bank_debit_note_entries(
             ),
         ),
     ]
+    return _append_destination_quantization_rounding(
+        entries,
+        context=context,
+        document=document,
+        destination_quantum=destination_quantum,
+        destination_rate=destination_rate,
+    )
+
+
+def _append_destination_quantization_rounding(
+    entries: list[GLEntry],
+    *,
+    context: LedgerContext,
+    document: PaymentEntry,
+    destination_quantum: Decimal,
+    destination_rate: Decimal,
+) -> list[GLEntry]:
+    """Absorbe el residuo de cuantizar primero la moneda destino.
+
+    La cota global de ``append_book_rounding_entries`` solo cubre la
+    cuantización final del libro. Esta ruta convierte un importe ya cuantizado
+    en la moneda de la cuenta, por lo que su cota debe incluir ese error previo
+    antes de decidir si el residuo es explicable.
+    """
+    debit = sum((_decimal_value(entry.debit) for entry in entries), Decimal("0"))
+    credit = sum((_decimal_value(entry.credit) for entry in entries), Decimal("0"))
+    difference = debit - credit
+    if difference == 0:
+        return entries
+    pre_quantization_bound = destination_quantum * destination_rate / Decimal("2")
+    bound = rounding_difference_bound(context.company_currency, len(entries)) + pre_quantization_bound
+    if abs(difference) > bound:
+        raise PostingError(_("Las entradas GL generadas no balancean por libro contable."))
+    rounding_account_id = resolve_rounding_account_id(_company_for(document))
+    if not rounding_account_id:
+        raise PostingError(_("Configure la cuenta de redondeo antes de contabilizar este documento."))
+    rounding_account = database.session.get(Accounts, rounding_account_id)
+    company = _company_for(document)
+    if rounding_account is None or str(rounding_account.entity) != str(company):
+        raise PostingError(_("La cuenta de redondeo debe pertenecer a la compañía del documento."))
+    if (
+        getattr(rounding_account, "group", False)
+        or not getattr(rounding_account, "active", True)
+        or not getattr(rounding_account, "enabled", True)
+    ):
+        raise PostingError(_("La cuenta de redondeo configurada no es una cuenta contable utilizable."))
+    entries.append(
+        create_book_currency_rounding_entry(
+            context,
+            rounding_account_id,
+            difference,
+            remarks=_("Ajuste de redondeo"),
+        )
+    )
+    return entries
 
 
 def _create_bank_credit_note_entries(
@@ -3448,7 +3507,11 @@ def _reconciliation_snapshot(
     if line.target_valuation_rate is None and target_value != 0:
         raise PostingError(_("La conciliación requiere tasa de valuación objetivo."))
     target_rate = _decimal_value(line.target_valuation_rate)
-    if abs(target_value - counted_qty * target_rate) > Decimal("0.01"):
+    try:
+        mismatch = currency_amounts_differ(target_value, counted_qty * target_rate, getattr(document, "base_currency", None))
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_("La moneda funcional del inventario requiere precisión decimal configurada.")) from exc
+    if mismatch:
         raise PostingError(_("El valor objetivo de la conciliación no coincide con cantidad por tasa."))
     value_change = target_value - current_value
     if qty_change == 0 and value_change == 0:

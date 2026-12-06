@@ -9,6 +9,7 @@
 from functools import wraps
 from datetime import date
 from decimal import Decimal, InvalidOperation
+import json
 from typing import Any, cast
 from urllib.parse import unquote, urlparse
 
@@ -47,7 +48,7 @@ from cacao_accounting.document_flow import (
     close_line_balance,
     create_target_document,
     get_document_flow_items,
-    get_pending_lines,
+    get_pending_lines as get_pending_lines,
     list_source_documents,
     payment_reconciliation_candidates,
     payment_reference_candidates,
@@ -1559,6 +1560,20 @@ def api_document_flow_source_documents():
     return jsonify({"target_type": target_type, "source_documents": fuentes_visibles})
 
 
+def _pending_lines_target_context() -> dict[str, Any]:
+    """Parsea el contexto de destino enviado por el formulario abierto."""
+    raw_target_context = request.args.get("target_context")
+    if not raw_target_context:
+        return {}
+    try:
+        parsed_context = json.loads(raw_target_context)
+    except json.JSONDecodeError:
+        abort(400)
+    if not isinstance(parsed_context, dict):
+        abort(400)
+    return parsed_context
+
+
 @api.route("/api/document-flow/pending-lines")
 @login_required
 def api_document_flow_pending_lines():
@@ -1568,6 +1583,7 @@ def api_document_flow_pending_lines():
     source_ids = request.args.getlist("source_document_ids[]") or request.args.getlist("source_document_ids")
     source_ids = source_ids or request.args.getlist("source_id")
     company = request.args.get("company") or request.args.get("company_id")
+    target_context = _pending_lines_target_context()
     if not source_type or not target_type or not source_ids or not company:
         abort(400)
     normalized_source_type = normalize_doctype(source_type)
@@ -1587,17 +1603,35 @@ def api_document_flow_pending_lines():
             _pending_line_projection_required(normalized_source_type, normalized_target_type, company) or logistics_projection
         )
     try:
-        lines = get_pending_lines(
+        prepared = get_pending_lines(
             source_document_type=source_type,
             source_document_ids=source_ids,
             target_document_type=target_type,
             company=company,
+            target_context=target_context,
+            include_context=True,
         )
     except DocumentFlowError as exc:
         abort(exc.status_code)
+    if isinstance(prepared, dict):
+        lines = prepared.get("lines", [])
+        header = prepared.get("header", {})
+        conflicts = prepared.get("conflicts", [])
+    else:
+        lines = prepared
+        header = {}
+        conflicts = []
     if logistics_projection:
         lines = [_logistics_line_projection(line) for line in lines]
-    return jsonify({"target_type": target_type, "items": lines, "pricing_redacted": logistics_projection})
+    return jsonify(
+        {
+            "target_type": target_type,
+            "items": lines,
+            "header": header,
+            "conflicts": conflicts,
+            "pricing_redacted": logistics_projection,
+        }
+    )
 
 
 def _load_pending_line_source(document_type: str, document_id: str) -> Any:

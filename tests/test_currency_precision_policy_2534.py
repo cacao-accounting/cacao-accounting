@@ -8,6 +8,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.bancos.services import _petty_cash_replenishment_bank_amount
 from cacao_accounting.bancos.services import currency_decimals as bank_currency_decimals
@@ -89,15 +90,13 @@ def test_currency_precision_fallback_is_opt_in_and_invalid_configuration_fails(e
         with pytest.raises(CurrencyPrecisionError, match="Currency code is required"):
             currency_decimals(None)
         missing_precision_code = f"M{uuid4().hex[:6].upper()}"
-        database.session.add(Currency(code=missing_precision_code, name="Sin precisión", decimals=None, active=True))
-        database.session.flush()
         with pytest.raises(CurrencyPrecisionError, match="no configured decimal precision"):
             currency_decimals(missing_precision_code)
         invalid_precision_code = f"I{uuid4().hex[:6].upper()}"
         database.session.add(Currency(code=invalid_precision_code, name="Precisión inválida", decimals=9, active=True))
-        database.session.flush()
-        with pytest.raises(CurrencyPrecisionError, match="between 0 and 8"):
-            currency_decimals(invalid_precision_code, default=2)
+        with pytest.raises(IntegrityError):
+            database.session.flush()
+        database.session.rollback()
         with pytest.raises(CurrencyPrecisionError, match="outside the supported range"):
             currency_decimals("MISSING", default=9)
 
@@ -110,7 +109,6 @@ def test_bank_currency_decimals_require_configured_precision(entorno_contable_ai
         three_decimals_code = f"T{uuid4().hex[:6].upper()}"
         database.session.add(Currency(code=three_decimals_code, name="Tres decimales", decimals=3, active=True))
         missing_precision_code = f"M{uuid4().hex[:6].upper()}"
-        database.session.add(Currency(code=missing_precision_code, name="Sin precisión", decimals=None, active=True))
         database.session.flush()
         assert bank_currency_decimals(three_decimals_code) == 3
         with pytest.raises(CurrencyPrecisionError, match="no configured decimal precision"):
@@ -129,8 +127,6 @@ def test_petty_cash_replenishment_bank_amount_uses_bank_currency_scale(entorno_c
         assert bank_amount == Decimal("10.01")
         assert exchange_rate == Decimal("1")
         missing_precision_code = f"M{uuid4().hex[:6].upper()}"
-        database.session.add(Currency(code=missing_precision_code, name="Sin precisión", decimals=None, active=True))
-        database.session.flush()
         with pytest.raises(ValueError, match="moneda del banco requiere precisión"):
             _petty_cash_replenishment_bank_amount(
                 Decimal("10.00"),

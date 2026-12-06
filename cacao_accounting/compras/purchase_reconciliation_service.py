@@ -49,6 +49,19 @@ from cacao_accounting.i18n import _
 
 RECEIPT_LINE_NOT_FOUND_ERROR = "No existe linea de recepcion compatible para la linea de factura."
 
+
+def _persist_allocation_rows(rows: Sequence[Any]) -> None:
+    """Persist append-only allocations under the audited service scope."""
+    if not rows:
+        return
+    from cacao_accounting.internal_control_service import flow_evidence_transition
+
+    with flow_evidence_transition(*rows):
+        for row in rows:
+            database.session.add(row)
+        database.session.flush()
+
+
 # ---------------------------------------------------------------------------
 # Enums publicos para estados y tipos
 # ---------------------------------------------------------------------------
@@ -562,9 +575,9 @@ def _allocate_invoice_lines(
             if qty_base is None:
                 continue
             row = _build_invoice_receipt_allocation(receipt, invoice, receipt_item, invoice_item, qty_base)
-            database.session.add(row)
             allocations.append(row)
             remaining_invoice_qty -= qty_base
+    _persist_allocation_rows(allocations)
     return allocations
 
 
@@ -673,9 +686,8 @@ def create_purchase_receipt_return_allocations(receipt_id: str) -> list[Purchase
             exchange_rate=receipt_fx,
             status="active",
         )
-        database.session.add(row)
         allocations.append(row)
-    database.session.flush()
+    _persist_allocation_rows(allocations)
     return allocations
 
 
@@ -929,9 +941,8 @@ def create_purchase_credit_note_allocations(credit_note_id: str) -> list[Purchas
             return_item = _resolve_physical_return_item(note_item, return_items_by_code)
             _validate_physical_return_binding(note_item, source_item, return_item, amount)
         row = _build_credit_note_allocation(note, note_item, source_item, return_item, amount, physical_return)
-        database.session.add(row)
         allocations.append(row)
-    database.session.flush()
+    _persist_allocation_rows(allocations)
     return allocations
 
 

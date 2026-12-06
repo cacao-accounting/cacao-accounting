@@ -34,7 +34,7 @@ from cacao_accounting.database import (
     SalesInvoice,
     database,
 )
-from cacao_accounting.numbers import money_quantum
+from cacao_accounting.numbers import quantize_money
 
 
 from cacao_accounting.i18n import _
@@ -131,13 +131,12 @@ def _gl_entry_from_line(
         book_decimals = currency_decimals(book_currency)
     except CurrencyPrecisionError as exc:
         raise PostingError(_("La moneda del documento o del libro requiere precisión decimal configurada.")) from exc
-    transaction_amount = Decimal(line.amount_transaction_currency).quantize(money_quantum(source_decimals))
+    transaction_amount = quantize_money(Decimal(line.amount_transaction_currency), source_decimals)
     book_amount = Decimal(line.amount_company_currency or 0)
     if not book_amount:
         book_amount = debit or credit
-    book_quantum = money_quantum(book_decimals)
-    debit = book_amount.quantize(book_quantum) if debit else Decimal("0")
-    credit = book_amount.quantize(book_quantum) if credit else Decimal("0")
+    debit = quantize_money(book_amount, book_decimals) if debit else Decimal("0")
+    credit = quantize_money(book_amount, book_decimals) if credit else Decimal("0")
     return _create_gl_entry(  # type: ignore[misc]
         context=persistence_context,
         params=GLEntryParams(

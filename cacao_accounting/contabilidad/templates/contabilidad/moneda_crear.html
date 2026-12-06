@@ -34,7 +34,17 @@
       </div>
       <div class="col-md-4">
         <label class="form-label" for="decimals">{{ _('Decimales') }}</label>
-        {{ form.decimals(class="form-control form-control-sm", id="decimals", type="number", min=0, max=8) }}
+        {{ form.decimals(
+            class="form-control form-control-sm" ~ (" is-invalid" if form.decimals.errors else ""),
+            id="decimals",
+            type="number",
+            min=0,
+            max=8,
+            required=True
+        ) }}
+        {% for error in form.decimals.errors %}
+        <div class="invalid-feedback d-block">{{ error }}</div>
+        {% endfor %}
       </div>
       <div class="col-12 mt-3">
         <div class="form-check form-check-inline">

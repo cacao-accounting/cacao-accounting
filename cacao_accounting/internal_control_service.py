@@ -45,7 +45,8 @@ _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
 _PAYMENT_RECONCILIATION_TRANSITION: ContextVar[frozenset[str]] = ContextVar(
     "icfr_payment_reconciliation_transition", default=frozenset()
 )
-_SOURCING_LINK_TRANSITION: ContextVar[bool] = ContextVar("icfr_sourcing_link_transition", default=False)
+_SOURCING_LINK_TRANSITION: ContextVar[frozenset[str]] = ContextVar("icfr_sourcing_link_transition", default=frozenset())
+_SOURCING_LINK_COMPANIES: ContextVar[frozenset[str]] = ContextVar("icfr_sourcing_link_companies", default=frozenset())
 _SALES_DELIVERY_LINK_TRANSITION: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
     "icfr_sales_delivery_link_transition", default=frozenset()
 )
@@ -119,6 +120,15 @@ FLOW_EVIDENCE_TABLES = frozenset(
         "purchase_receipt_return_allocation",
         "purchase_credit_note_allocation",
         "petty_cash_replenishment_expense",
+    }
+)
+# Allocation rows are append-only evidence created by reconciliation services;
+# they must not be inserted by arbitrary ORM code outside the audited scope.
+ALLOCATION_EVIDENCE_TABLES = frozenset(
+    {
+        "purchase_invoice_receipt_allocation",
+        "purchase_receipt_return_allocation",
+        "purchase_credit_note_allocation",
     }
 )
 # Workflow transitions allowed on flow evidence rows; anything else is the
@@ -195,6 +205,9 @@ DERIVED_FLOW_CACHE_FIELDS = {
     "purchase_order_item": frozenset({"received_qty", "billed_qty"}),
     "sales_order_item": frozenset({"delivered_qty", "billed_qty"}),
 }
+# Una partida abierta conserva su identidad y su saldo original; solo se
+# actualizan los saldos derivados que el subledger mantiene como caché.
+OPEN_ITEM_MUTABLE_FIELDS = frozenset({"unallocated_amount", "status", "version", "modified", "modified_by"})
 # Operational link/selection rows that legitimately reference submitted
 # sourcing documents by design. They are authorized only inside the audited
 # sourcing services (sourcing_link_transition), never by direct ORM/Core writes.
@@ -312,18 +325,216 @@ def payment_reconciliation_transition(*payments: Any) -> Iterator[None]:
 
 
 @contextmanager
-def sourcing_link_transition() -> Iterator[None]:
-    """Authorize sourcing link rows for the duration of an audited sourcing service."""
-    token = _SOURCING_LINK_TRANSITION.set(True)
+def sourcing_link_transition(*rows: Any) -> Iterator[None]:
+    """Authorize sourcing link rows tied to the exact root documents supplied."""
+    identities = frozenset(str(getattr(row, "id", row)) for row in rows if getattr(row, "id", row) not in (None, ""))
+    if not identities:
+        raise ValueError("A sourcing transition requires at least one root document")
+    companies = frozenset(str(getattr(row, "company")) for row in rows if getattr(row, "company", None) not in (None, ""))
+    tokens = [
+        _SOURCING_LINK_TRANSITION.set(_SOURCING_LINK_TRANSITION.get().union(identities)),
+        _SOURCING_LINK_COMPANIES.set(_SOURCING_LINK_COMPANIES.get().union(companies)),
+    ]
     try:
         yield
     finally:
-        _SOURCING_LINK_TRANSITION.reset(token)
+        _SOURCING_LINK_COMPANIES.reset(tokens[1])
+        _SOURCING_LINK_TRANSITION.reset(tokens[0])
 
 
-def _sourcing_link_is_authorized(table_name: str) -> bool:
-    """Return whether the active sourcing scope covers this link table."""
-    return table_name in SOURCING_LINK_TABLES and _SOURCING_LINK_TRANSITION.get()
+_SOURCING_LINK_PARENT_FIELDS = (
+    "comparison_id",
+    "purchase_quotation_id",
+    "purchase_request_id",
+    "award_id",
+    "supplier_quotation_id",
+    "selected_supplier_quotation_id",
+    "recommended_supplier_quotation_id",
+)
+_SOURCING_LINK_MUTABLE_FIELDS = {
+    "purchase_request_comparison": frozenset(
+        {
+            "status",
+            "used_at",
+            "authorized_by",
+            "authorized_at",
+            "authorization_reason",
+            "finalized_by",
+            "finalized_at",
+            "document_no",
+            "naming_series_id",
+            "external_counter_id",
+            "external_number",
+            "modified",
+            "modified_by",
+        }
+    ),
+    "purchase_request_comparison_offer": frozenset({"modified", "modified_by"}),
+    "purchase_request_comparison_line": frozenset(
+        {
+            "manual_override",
+            "override_reason",
+            "recommended_supplier_quotation_id",
+            "recommended_supplier_quotation_item_id",
+            "selected_supplier_quotation_id",
+            "selected_supplier_quotation_item_id",
+            "qty",
+            "rate",
+            "amount",
+            "authorized_by",
+            "authorized_at",
+            "modified",
+            "modified_by",
+        }
+    ),
+    "purchase_quotation_award": frozenset({"status", "authorized_by", "authorization_reason", "modified", "modified_by"}),
+    "purchase_quotation_award_item": frozenset({"modified", "modified_by"}),
+    "purchase_negotiation_round": frozenset({"status", "modified", "modified_by"}),
+}
+_SOURCING_LINK_DELETABLE_TABLES = frozenset({"purchase_request_comparison_offer", "purchase_request_comparison_line"})
+_SOURCING_ROOT_MODELS = (
+    "PurchaseRequestComparison",
+    "PurchaseQuotationAward",
+    "PurchaseQuotation",
+    "PurchaseRequest",
+    "PurchaseNegotiationRound",
+)
+
+
+def _sourcing_parent_object(session: Session, value: Any) -> Any | None:
+    """Find an in-memory or persisted sourcing parent by identity."""
+    identity = str(value or "")
+    if not identity:
+        return None
+    candidates = list(session.new) + list(session.identity_map.values())
+    for candidate in candidates:
+        if str(getattr(candidate, "id", "") or "") == identity:
+            return candidate
+    for model_name in _SOURCING_ROOT_MODELS:
+        model = getattr(database, model_name, None)
+        if model is None:
+            continue
+        parent = session.get(model, identity)
+        if parent is not None:
+            return parent
+    return None
+
+
+def _sourcing_row_matches_roots(
+    session: Session,
+    target: Any,
+    identities: frozenset[str],
+    seen: frozenset[str] = frozenset(),
+    depth: int = 3,
+) -> bool:
+    """Follow persisted or pending parents until an authorized root is reached."""
+    target_id = str(getattr(target, "id", "") or "")
+    if target_id and target_id in identities:
+        return True
+    if depth <= 0:
+        return False
+    for field in _SOURCING_LINK_PARENT_FIELDS:
+        value = getattr(target, field, None)
+        if value in (None, ""):
+            continue
+        if str(value) in identities:
+            return True
+        parent = _sourcing_parent_object(session, value)
+        parent_id = str(getattr(parent, "id", "") or "") if parent is not None else ""
+        if parent is None or parent_id in seen:
+            continue
+        if _sourcing_row_matches_roots(session, parent, identities, seen | {parent_id}, depth - 1):
+            return True
+    return False
+
+
+def _sourcing_row_company_matches(target: Any, identities: frozenset[str]) -> bool:
+    """Reject cross-company link rows when the root company is known."""
+    company = getattr(target, "company", None)
+    companies = _SOURCING_LINK_COMPANIES.get()
+    return not company or not companies or str(company) in companies
+
+
+def _sourcing_link_is_authorized(table_name: str, target: Any | None = None) -> bool:
+    """Authorize a sourcing row only when it belongs to the audited roots."""
+    identities = _SOURCING_LINK_TRANSITION.get()
+    if table_name not in SOURCING_LINK_TABLES or not identities or target is None:
+        return False
+    if not _sourcing_row_company_matches(target, identities):
+        return False
+    session = object_session(target) or database.session
+    if target in getattr(session, "deleted", ()):
+        return table_name in _SOURCING_LINK_DELETABLE_TABLES and _sourcing_row_matches_roots(session, target, identities)
+    state = inspect(target)
+    if state.persistent:
+        changed = {attribute.key for attribute in state.attrs if attribute.history.has_changes()}
+        allowed = _SOURCING_LINK_MUTABLE_FIELDS.get(table_name, frozenset())
+        if changed - allowed:
+            return False
+    return _sourcing_row_matches_roots(session, target, identities)
+
+
+def _sourcing_authorized_row_expression(table: Any, identities: frozenset[str]) -> Any | None:
+    """Build the predicate that identifies rows attached to the authorized roots."""
+    columns = [table.c[field] for field in _SOURCING_LINK_PARENT_FIELDS if field in table.c]
+    if not columns:
+        return None
+    return or_(table.c.id.in_(identities), *(column.in_(identities) for column in columns))
+
+
+def _sourcing_insert_rows_are_authorized(rows: list[dict[str, Any]], identities: frozenset[str]) -> bool:
+    """Require every insert row to reference an authorized root and company."""
+    companies = _SOURCING_LINK_COMPANIES.get()
+    for row in rows:
+        if not any(str(row.get(field) or "") in identities for field in _SOURCING_LINK_PARENT_FIELDS):
+            return False
+        if companies and row.get("company") and str(row.get("company")) not in companies:
+            return False
+    return True
+
+
+def _sourcing_update_is_authorized(clause: Any, parameter_set: dict[str, Any], table: Any) -> bool:
+    """Allow only the mutable transition fields and the authorized company."""
+    changed = _statement_values_for_parameters(clause, parameter_set, table)
+    if changed.keys() - _SOURCING_LINK_MUTABLE_FIELDS.get(table.name, frozenset()):
+        return False
+    companies = _SOURCING_LINK_COMPANIES.get()
+    return not (companies and changed.get("company") and str(changed.get("company")) not in companies)
+
+
+def _sourcing_statement_is_authorized(connection: Any, clause: Any, multiparams: Any, params: Any) -> bool | None:
+    """Scope Core/bulk sourcing statements to the exact authorized roots.
+
+    Devuelve ``None`` cuando la tabla no participa del scope de abastecimiento,
+    ``True`` si todas las filas afectadas pertenecen a las raíces auditadas y
+    ``False`` si alguna fila queda fuera o el alcance no puede probarse.
+    """
+    table = getattr(clause, "table", None)
+    identities = _SOURCING_LINK_TRANSITION.get()
+    if table is None or table.name not in SOURCING_LINK_TABLES or not identities:
+        return None
+    if isinstance(clause, Insert):
+        rows = _core_insert_rows(clause, multiparams, params)
+        return bool(rows) and _sourcing_insert_rows_are_authorized(rows, identities)
+    where = tuple(getattr(clause, "_where_criteria", ()) or ())
+    authorized = _sourcing_authorized_row_expression(table, identities)
+    if authorized is None or not where:
+        return False
+    query = select(1).select_from(table).where(*where, ~authorized).limit(1)
+    for parameter_set in _parameter_sets(multiparams, params):
+        if isinstance(clause, Update) and not _sourcing_update_is_authorized(clause, parameter_set, table):
+            return False
+        if connection.execute(query, parameter_set).first() is not None:
+            return False
+    return True
+
+
+def _require_sourcing_scope(connection: Any, clause: Any, multiparams: Any, params: Any) -> bool:
+    """Return whether the statement is authorized, raising when it escapes scope."""
+    authorized = _sourcing_statement_is_authorized(connection, clause, multiparams, params)
+    if authorized is False:
+        raise ValueError(_("Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."))
+    return bool(authorized)
 
 
 @contextmanager
@@ -670,11 +881,11 @@ def _guard_evidence_flush(session: Session) -> None:
     if not _structural_enabled():
         return
     for target in session.new:
-        if (
-            target.__table__.name == "petty_cash_replenishment_expense"
-            and id(target) not in _PETTY_CASH_REPLENISHMENT_ASSOCIATION.get()
-        ):
+        table = target.__table__.name
+        if table == "petty_cash_replenishment_expense" and id(target) not in _PETTY_CASH_REPLENISHMENT_ASSOCIATION.get():
             raise ValueError(_("La relación de reposición requiere el servicio autorizado."))
+        if table in ALLOCATION_EVIDENCE_TABLES and id(target) not in _FLOW_TRANSITION.get():
+            raise ValueError(_("La evidencia de flujo requiere el servicio autorizado."))
     for target in set(session.dirty).union(session.deleted):
         table = target.__table__.name
         if table == "balance_confirmation":
@@ -880,7 +1091,7 @@ def _allow_new_line_under_posted_parent(session: Session, target: Any, parent: A
         return True
     if _is_authorized_payment_reconciliation_reference(target, parent):
         return True
-    if _sourcing_link_is_authorized(target.__table__.name):
+    if _sourcing_link_is_authorized(target.__table__.name, target):
         return True
     if _is_reconciliation_for_current_invoice_posting(session, target, parent):
         return True
@@ -1001,15 +1212,26 @@ def _is_valid_reversal_line(session: Session, target: Any, parent: Any) -> bool:
     return existing is None
 
 
+def _guard_new_sourcing_row(target: Any) -> bool:
+    """Validate a new sourcing row against the exact audited roots."""
+    if target.__table__.name not in SOURCING_LINK_TABLES or not _SOURCING_LINK_TRANSITION.get():
+        return False
+    if not _sourcing_link_is_authorized(target.__table__.name, target):
+        raise ValueError(_("Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."))
+    return True
+
+
+def _skip_new_line_guard(target: Any) -> bool:
+    """Return whether a new row is an authorized association or document header."""
+    if target.__table__.name == "petty_cash_replenishment_expense":
+        return id(target) in _PETTY_CASH_REPLENISHMENT_ASSOCIATION.get()
+    return _guard_new_sourcing_row(target) or _audited_document(target)
+
+
 def _guard_new_lines(session: Session) -> None:
     """Reject additional documentary lines after their header is posted."""
     for target in session.new:
-        if (
-            target.__table__.name == "petty_cash_replenishment_expense"
-            and id(target) in _PETTY_CASH_REPLENISHMENT_ASSOCIATION.get()
-        ):
-            continue
-        if _audited_document(target):
+        if _skip_new_line_guard(target):
             continue
         for parent_class, parent_id in _line_parents(target):
             parent = session.get(parent_class, parent_id)
@@ -1050,6 +1272,11 @@ def _guard_line(session: Session, target: Any, changed: set[str]) -> None:
     """Protect existing financial lines through their mapped parent foreign key."""
     if target.__table__.name in LEDGER_TABLES and "is_cancelled" in changed and not _ledger_cancellation_is_authorized(target):
         raise ValueError(_("La cancelación del ledger debe realizarse mediante el servicio auditado."))
+    if target.__table__.name == "ar_ap_open_item":
+        if target in session.deleted:
+            raise ValueError(_("Las partidas abiertas no se eliminan; registre un movimiento compensatorio."))
+        if changed - OPEN_ITEM_MUTABLE_FIELDS:
+            raise ValueError(_("La identidad y el saldo original de una partida abierta son inmutables."))
     if _audited_document(target):
         return
     if changed.issubset(MUTABLE_STATE) and target not in session.deleted:
@@ -1079,8 +1306,11 @@ def _guard_line_parents(session: Session, target: Any) -> None:
     permitidas mientras la transacción dura; al terminar, el permiso se
     desactiva y las líneas se protegen contra edición externa.
     """
-    if _sourcing_link_is_authorized(target.__table__.name):
-        return
+    if target.__table__.name in SOURCING_LINK_TABLES:
+        if _sourcing_link_is_authorized(target.__table__.name, target):
+            return
+        if _SOURCING_LINK_TRANSITION.get():
+            raise ValueError(_("Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."))
     for parent_class, parent_id in _line_parents(target):
         parent = session.get(parent_class, parent_id)
         if parent is None:
@@ -1260,7 +1490,7 @@ def _guard_raw_sql(connection: Any, cursor: Any, statement: str, parameters: Any
         return
     if raw_sql_mutates_protected_table(statement, STRUCTURAL_EVIDENCE_TABLES, connection.dialect.name):
         raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
-    financial_runtime_tables = set(_document_parent_tables()).union(_financial_child_tables())
+    financial_runtime_tables = set(_document_parent_tables()).union(_financial_child_tables(), {"ar_ap_open_item"})
     if raw_sql_mutates_protected_table(statement, financial_runtime_tables, connection.dialect.name):
         raise ValueError(_("Los cambios financieros deben realizarse mediante el servicio autorizado."))
     if not _enabled():
@@ -1275,6 +1505,8 @@ def _guard_bulk(connection: Any, clause: Any, multiparams: Any, params: Any, exe
         return
     table_name = getattr(getattr(clause, "table", None), "name", None)
     if _is_orm_unit_of_work(execution_options, table_name):
+        return
+    if table_name in SOURCING_LINK_TABLES and _require_sourcing_scope(connection, clause, multiparams, params):
         return
     if isinstance(clause, Insert):
         _guard_bulk_insert_statement(connection, clause, multiparams, params, table_name)
@@ -1298,6 +1530,8 @@ def _guard_bulk_insert_statement(
 
 def _guard_bulk_update_statement(connection: Any, clause: Any, multiparams: Any, params: Any, table_name: str | None) -> None:
     """Protect evidence writes and posted documents for bulk update/delete."""
+    if table_name == "ar_ap_open_item":
+        _reject_open_item_original_amount(getattr(clause, "table", None), clause, multiparams, params)
     if table_name == "balance_confirmation":
         _guard_balance_confirmation_statement(connection, clause, multiparams, params)
         return
@@ -1318,7 +1552,9 @@ def _guard_bulk_update_statement(connection: Any, clause: Any, multiparams: Any,
 
 def _is_financial_runtime_table(table_name: str | None) -> bool:
     """Return whether a table is a document header or its financial detail."""
-    return table_name in _document_parent_tables() or table_name in _financial_child_tables()
+    return (
+        table_name == "ar_ap_open_item" or table_name in _document_parent_tables() or table_name in _financial_child_tables()
+    )
 
 
 def _guard_balance_confirmation_statement(connection: Any, clause: Any, multiparams: Any, params: Any) -> None:
@@ -1373,6 +1609,8 @@ def _guard_bulk_insert(connection: Any, clause: Insert, multiparams: Any, params
         return
     if table_name == "cacao_config" and _config_insert_is_authorized(clause, multiparams, params):
         return
+    if table_name == "payment_reference" and _payment_reference_insert_is_authorized(clause, multiparams, params):
+        return
     protected_tables = EVIDENCE_TABLES.union(
         LEDGER_TABLES,
         FLOW_EVIDENCE_TABLES,
@@ -1387,6 +1625,17 @@ def _guard_bulk_insert(connection: Any, clause: Insert, multiparams: Any, params
         return
     if table_name in _raw_sql_protected_tables():
         raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
+
+
+def _payment_reference_insert_is_authorized(clause: Any, multiparams: Any, params: Any) -> bool:
+    """Allow the append-only reference created by the audited payment scope."""
+    allowed_payments = _PAYMENT_RECONCILIATION_TRANSITION.get()
+    if not allowed_payments:
+        return False
+    rows = _core_insert_rows(clause, multiparams, params)
+    if not rows:
+        return False
+    return all(str(row.get("payment_id") or "") in allowed_payments for row in rows)
 
 
 def _config_insert_is_authorized(clause: Any, multiparams: Any, params: Any) -> bool:
@@ -1536,8 +1785,9 @@ def _parameter_sets(multiparams: Any, params: Any) -> list[dict[str, Any]]:
 def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, params: Any) -> None:
     """Apply posted-parent checks to direct Core updates and deletes."""
     table = clause.table
-    if _sourcing_link_is_authorized(table.name):
+    if _require_sourcing_scope(connection, clause, multiparams, params):
         return
+    _reject_open_item_original_amount(table, clause, multiparams, params)
     parents = _document_parent_tables()
     criterion = _bulk_posted_predicate(table, parents)
     if criterion is None:
@@ -1554,6 +1804,20 @@ def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, 
                 continue
         if connection.execute(query, row).first() is not None:
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
+
+
+def _reject_open_item_original_amount(table: Any, clause: Any, multiparams: Any, params: Any) -> None:
+    """Impide eliminar o reescribir la identidad de una partida abierta por Core/bulk."""
+    if table.name != "ar_ap_open_item":
+        return
+    if isinstance(clause, Delete):
+        raise ValueError(_("Las partidas abiertas no se eliminan; registre un movimiento compensatorio."))
+    if not isinstance(clause, Update):
+        return
+    for row in _parameter_sets(multiparams, params):
+        changed = _statement_values_for_parameters(clause, row, table)
+        if changed.keys() - OPEN_ITEM_MUTABLE_FIELDS:
+            raise ValueError(_("La identidad y el saldo original de una partida abierta son inmutables."))
 
 
 def _normalized_values(values: Any, parameters: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1623,9 +1887,10 @@ def _guard_core_financial_insert(connection: Any, clause: Any, multiparams: Any,
 
 def _guard_core_insert_row(connection: Any, table: Any, row: dict[str, Any], parents: dict[str, Any]) -> None:
     """Reject a single Core INSERT row linked to posted financial evidence."""
-    if _sourcing_link_is_authorized(table.name):
-        return
-    if table.name == "payment_reference" and str(row.get("payment_id") or "") in _PAYMENT_RECONCILIATION_TRANSITION.get():
+    if table.name in SOURCING_LINK_TABLES and _SOURCING_LINK_TRANSITION.get():
+        identities = _SOURCING_LINK_TRANSITION.get()
+        if not any(str(row.get(field) or "") in identities for field in _SOURCING_LINK_PARENT_FIELDS):
+            raise ValueError(_("Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."))
         return
     for foreign_key in table.foreign_keys:
         parent_table = foreign_key.column.table
@@ -1805,10 +2070,17 @@ def _guard_financial_bulk(state: Any) -> None:
     table = getattr(statement, "table", None)
     if table is None:
         return
-    if _sourcing_link_is_authorized(table.name):
+    if table.name in SOURCING_LINK_TABLES and _require_sourcing_scope(
+        state.session.connection(), statement, None, state.parameters or {}
+    ):
         return
     values = getattr(statement, "_values", None) or {}
     changed = {getattr(key, "key", key) for key in values}
+    if table.name == "ar_ap_open_item":
+        if state.is_delete:
+            raise ValueError(_("Las partidas abiertas no se eliminan; registre un movimiento compensatorio."))
+        if state.is_update and changed - OPEN_ITEM_MUTABLE_FIELDS:
+            raise ValueError(_("La identidad y el saldo original de una partida abierta son inmutables."))
     payload = {getattr(key, "key", key): getattr(value, "value", None) for key, value in values.items()}
     restores_draft = payload.get("docstatus") == 0 or payload.get("status") == "draft"
     if state.is_update and changed and changed.issubset(MUTABLE_STATE) and not restores_draft:

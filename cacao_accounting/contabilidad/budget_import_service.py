@@ -528,6 +528,12 @@ class BudgetImportService:
             total = _parse_budget_amount(total, currency_code=currency_code)
         except BudgetError as exc:
             return str(exc)
-        if abs(total - row_total) > Decimal("0.01"):
+        from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amounts_differ
+
+        try:
+            differs = currency_amounts_differ(total, row_total, currency_code)
+        except CurrencyPrecisionError:
+            return _("La moneda %(currency)s no tiene una precisión decimal configurada válida.") % {"currency": currency_code}
+        if differs:
             return f"Total {total_val} no coincide con suma {row_total}."
         return None

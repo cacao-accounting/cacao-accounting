@@ -1467,15 +1467,23 @@ def _build_purchase_order_transaction_config(items_disponibles, uoms_disponibles
         "initialSourceType": initial_source_type,
     }
     if source_origen:
-        source_currency = effective_currency(source_origen)
-        transaction_config["initialHeader"] = {
-            "company": source_origen.company or "",
-            "currency": source_currency or "",
-            "transaction_currency": source_currency or "",
-            "party": getattr(source_origen, "supplier_id", None) or "",
-            "party_label": getattr(source_origen, "supplier_name", None) or "",
-            "posting_date": str(date.today()),
-        }
+        from cacao_accounting.document_flow.hydration import prepare_derived_document
+
+        source_type = initial_source_type or str(
+            getattr(source_origen, "document_type", "") or type(source_origen).__tablename__
+        )
+        proposal = prepare_derived_document(
+            source_type,
+            str(source_origen.id),
+            "purchase_order",
+            purpose="order",
+            company=source_origen.company,
+            include_lines=False,
+            allow_draft=True,
+        )
+        header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
+        header["posting_date"] = str(date.today())
+        transaction_config["initialHeader"] = header
     return transaction_config
 
 

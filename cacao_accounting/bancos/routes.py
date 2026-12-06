@@ -113,7 +113,8 @@ from cacao_accounting.bancos.services import (
     _save_numbering_configs,
     _build_numbering_config_response,
     _form_decimal,
-    _payment_profile_from_source_type,
+    _payment_party_name,
+    _payment_initial_amount,
     _payment_reference_date,
     _reference_outstanding,
     _create_payment_from_request,
@@ -1718,6 +1719,8 @@ def _prefill_expense_form_from_voucher(formulario, voucher) -> None:
     formulario.concept.data = voucher.concept
     formulario.amount.data = str(voucher.amount)
     formulario.cost_center_code.data = voucher.cost_center_code
+    formulario.unit_code.data = voucher.unit_code
+    formulario.project_code.data = voucher.project_code
 
 
 def _submit_petty_cash_expense_form(formulario, funds, title):
@@ -2089,6 +2092,69 @@ def caja_chica_gasto_anular(e_id):
     return redirect(url_for("bancos.caja_chica_gasto_lista"))
 
 
+def _payment_reference_lines_for_initial_payment(source_rows: list[dict[str, object]]) -> list[dict]:
+    """Construye las líneas iniciales de referencia del pago."""
+    lines: list[dict] = []
+    for row in source_rows:
+        document = row["document"]
+        flow_source_type = row.get("flow_source_type", row["reference_type"])
+        outstanding = _reference_outstanding(document, flow_source_type)
+        reference_date_value = _payment_reference_date(document)
+        lines.append(
+            {
+                "reference_type": row["reference_type"],
+                "flow_source_type": flow_source_type,
+                "reference_id": document.id,
+                "document_no": document.document_no or document.id,
+                "reference_date": reference_date_value.isoformat() if reference_date_value else "",
+                "currency": effective_currency(document) or "",
+                "reference_label": row.get("label", ""),
+                # JSON/Alpine must receive the exact decimal representation;
+                # converting to float here loses financial precision before
+                # the user can confirm the allocation.
+                "total_amount": str(Decimal(str(document.grand_total or 0))),
+                "outstanding_amount": str(Decimal(str(outstanding))),
+                "allocated_amount": str(Decimal(str(outstanding))),
+            }
+        )
+    return lines
+
+
+def _initial_payment_from_sources(source_rows: list[dict[str, object]]) -> dict[str, object]:
+    """Hidrata el estado inicial del formulario de pago desde sus orígenes."""
+    from cacao_accounting.document_flow.hydration import prepare_source_context
+
+    first_row = source_rows[0]
+    first = first_row["document"]
+    source_context = prepare_source_context(
+        "payment_entry",
+        [
+            {
+                "source_type": str(row.get("flow_source_type") or row["reference_type"]),
+                "source_id": str(row["document"].id),
+            }
+            for row in source_rows
+        ],
+        company=getattr(first, "company", None),
+    )
+    payment_currency = source_context.get("transaction_currency") or effective_currency(first) or ""
+    initial_amount, conversion_warnings = _payment_initial_amount(source_rows, payment_currency)
+    party_id = source_context.get("party_id") or getattr(first, "supplier_id", None) or getattr(first, "customer_id", None)
+    return {
+        "company": first.company,
+        "flow_locked": True,
+        "party_id": party_id,
+        "party_name": source_context.get("party_name") or _payment_party_name(first, party_id) or "",
+        "party_type": source_context.get("party_type"),
+        "payment_type": source_context.get("payment_type"),
+        "currency": payment_currency,
+        "paid_amount": "" if initial_amount is None else str(initial_amount),
+        "conversion_warnings": conversion_warnings,
+        "lines": _payment_reference_lines_for_initial_payment(source_rows),
+        "advance_mode": any(row["reference_type"] in ("purchase_order", "sales_order") for row in source_rows),
+    }
+
+
 @bancos.route("/payment/new", methods=["GET", "POST"])
 @modulo_activo("cash")
 @login_required
@@ -2106,58 +2172,18 @@ def bancos_pago_nuevo():
         if response is not None:
             return response
 
-    initial_payment = {}
+    companies = obtener_lista_entidades_por_id_razonsocial()
+    initial_payment: dict[str, object] = {}
     if source_rows:
-        first_row = source_rows[0]
-        first = first_row["document"]
-        first_flow_source_type = first_row.get("flow_source_type", first_row["reference_type"])
-        party_type, payment_type = _payment_profile_from_source_type(first_flow_source_type)
-        initial_amount = Decimal("0")
-        lines: list[dict] = []
-        for row in source_rows:
-            document = row["document"]
-            flow_source_type = row.get("flow_source_type", row["reference_type"])
-            outstanding = _reference_outstanding(document, flow_source_type)
-            initial_amount += outstanding
-            reference_date_value = _payment_reference_date(document)
-            lines.append(
-                {
-                    "reference_type": row["reference_type"],
-                    "flow_source_type": flow_source_type,
-                    "reference_id": document.id,
-                    "document_no": document.document_no or document.id,
-                    "reference_date": reference_date_value.isoformat() if reference_date_value else "",
-                    "currency": effective_currency(document) or "",
-                    "reference_label": row.get("label", ""),
-                    # JSON/Alpine must receive the exact decimal representation;
-                    # converting to float here loses financial precision before
-                    # the user can confirm the allocation.
-                    "total_amount": str(Decimal(str(document.grand_total or 0))),
-                    "outstanding_amount": str(Decimal(str(outstanding))),
-                    "allocated_amount": str(Decimal(str(outstanding))),
-                }
-            )
-
-        initial_payment = {
-            "company": first.company,
-            "flow_locked": True,
-            "party_id": getattr(first, "supplier_id", None) or getattr(first, "customer_id", None),
-            "party_type": party_type,
-            "payment_type": payment_type,
-            "currency": effective_currency(first) or "",
-            "paid_amount": str(initial_amount),
-            "lines": lines,
-            "advance_mode": any(row["reference_type"] in ("purchase_order", "sales_order") for row in source_rows),
-        }
-
-    transaction_config = {}
+        initial_payment = _initial_payment_from_sources(source_rows)
+        initial_payment["company_label"] = dict(companies).get(initial_payment["company"], "")
 
     return render_template(
         "bancos/pago_nuevo.html",
         titulo=_("Nuevo Pago") + " - " + APPNAME,
         initial_payment=initial_payment,
-        transaction_config=transaction_config,
-        companies=obtener_lista_entidades_por_id_razonsocial(),
+        transaction_config={},
+        companies=companies,
     )
 
 

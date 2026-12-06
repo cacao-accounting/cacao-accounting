@@ -27,6 +27,7 @@ from cacao_accounting.database import (
     DocumentRelation,
     database,
 )
+from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.document_flow.registry import (
     ALLOWED_FLOWS,
     DOCUMENT_TYPES,
@@ -132,101 +133,17 @@ def _state_quantities(
 
 
 def source_qty_in_base_uom(item: Any) -> Decimal:
-    """Devuelve la cantidad base canonica de una línea origen.
+    """Devuelve la cantidad base canonica de una linea origen."""
+    from cacao_accounting.document_flow.hydration import source_qty_in_base_uom as _source_qty
 
-    El motor de flujo solo admite líneas con ``qty_in_base_uom``. No existe una
-    segunda representación en UOM comercial: una línea sin cantidad base es un
-    dato inválido y se rechaza para evitar mezclar unidades.
-
-    Args:
-        item: Línea origen del flujo documental.
-
-    Returns:
-        Cantidad de la línea expresada en la UOM base del artículo.
-
-    Raises:
-        DocumentFlowError: Si la línea no tiene cantidad en UOM base.
-    """
-    base_qty = getattr(item, "qty_in_base_uom", None)
-    if base_qty is None:
-        raise DocumentFlowError(
-            _("La línea %(item)s no tiene cantidad en la UOM base del artículo.") % {"item": getattr(item, "id", "")},
-            409,
-        )
-    quantity = decimal_or_zero(base_qty)
-    if not quantity.is_finite():
-        raise DocumentFlowError(_("La cantidad en la UOM base debe ser finita."), 409)
-    return quantity
-
-
-def _quantity_in_source_uom(item: Any, base_quantity: Decimal) -> Decimal:
-    """Convierte una cantidad base usando la proporción almacenada en la línea."""
-    source_qty = decimal_or_zero(getattr(item, "qty", 0))
-    source_qty_in_base = source_qty_in_base_uom(item)
-    if source_qty_in_base == 0:
-        return base_quantity
-    return base_quantity * source_qty / source_qty_in_base
+    return _source_qty(item)
 
 
 def _line_payload(source_type: str, source_id: str, item: Any, target_type: str | None = None) -> dict[str, Any]:
     """Construye la respuesta estandar para una línea origen."""
-    source_qty_base = source_qty_in_base_uom(item)
-    parallel_quotations = _allows_parallel_purchase_quotations(source_type, target_type)
-    consumed = (
-        Decimal("0")
-        if not target_type or parallel_quotations
-        else consumed_qty_for_source(
-            source_type,
-            source_id,
-            item.id,
-            target_type,
-            exclude_draft_targets=True,
-        )
-    )
-    cancelled, closed = (
-        _state_quantities(source_type, source_id, item.id, target_type) if target_type else (Decimal("0"), Decimal("0"))
-    )
-    pending_base = source_qty_base - consumed - cancelled - closed
-    if pending_base < Decimal("0"):
-        pending_base = Decimal("0")
-    source_qty = _quantity_in_source_uom(item, source_qty_base)
-    consumed_qty = _quantity_in_source_uom(item, consumed)
-    cancelled_qty = _quantity_in_source_uom(item, cancelled)
-    closed_qty = _quantity_in_source_uom(item, closed)
-    pending = _quantity_in_source_uom(item, pending_base)
-    rate = decimal_or_zero(getattr(item, "rate", 0))
-    amount = pending * rate
-    state = (
-        get_line_flow_state(source_type, source_id, item.id, target_type) if target_type and not parallel_quotations else None
-    )
-    return {
-        "source_type": normalize_doctype(source_type),
-        "source_id": source_id,
-        "source_item_id": item.id,
-        "item_code": getattr(item, "item_code", ""),
-        "item_name": getattr(item, "item_name", "") or "",
-        "source_qty": _to_json_number(source_qty),
-        "source_qty_in_base_uom": _to_json_number(source_qty_base),
-        "consumed_qty": _to_json_number(consumed_qty),
-        "consumed_qty_in_base_uom": _to_json_number(consumed),
-        "processed_qty": _to_json_number(consumed_qty),
-        "processed_qty_in_base_uom": _to_json_number(consumed),
-        "cancelled_qty": _to_json_number(cancelled_qty),
-        "cancelled_qty_in_base_uom": _to_json_number(cancelled),
-        "closed_qty": _to_json_number(closed_qty),
-        "closed_qty_in_base_uom": _to_json_number(closed),
-        "pending_qty": _to_json_number(pending),
-        "pending_qty_in_base_uom": _to_json_number(pending_base),
-        "line_status": state.line_status if state else "open",
-        "qty": _to_json_number(pending),
-        "uom": getattr(item, "uom", "") or "",
-        "rate": _to_json_number(rate),
-        "amount": _to_json_number(amount),
-        # #1895: preserve traceability identity when reusing stock entry lines.
-        "batch_id": getattr(item, "batch_id", None),
-        "serial_no": getattr(item, "serial_no", None),
-        "expiry_date": item.expiry_date.isoformat() if getattr(item, "expiry_date", None) else None,
-    }
+    from cacao_accounting.document_flow.hydration import project_source_line
+
+    return project_source_line(source_type, source_id, item, target_type)
 
 
 def get_source_items(source_type: str, source_id: str, target_type: str | None = None) -> list[dict[str, Any]]:
@@ -285,11 +202,22 @@ LOGISTICS_LINE_FIELDS = (
     "source_document_no",
     "item_code",
     "item_name",
+    "description",
     "uom",
+    "conversion_factor",
     "qty",
     "pending_qty",
     "pending_qty_in_base_uom",
     "line_status",
+    "warehouse",
+    "source_warehouse",
+    "target_warehouse",
+    "cost_center_code",
+    "unit_code",
+    "project_code",
+    "batch_id",
+    "serial_no",
+    "expiry_date",
 )
 
 
@@ -1130,19 +1058,27 @@ def get_pending_lines(
     source_document_ids: list[str],
     target_document_type: str,
     company: str | None = None,
-) -> list[dict[str, Any]]:
+    target_context: dict[str, Any] | None = None,
+    include_context: bool = False,
+) -> list[dict[str, Any]] | dict[str, Any]:
     """Obtiene líneas pendientes desde uno o varios documentos fuente."""
-    lines: list[dict[str, Any]] = []
-    for source_id in source_document_ids:
-        source_company = get_document_company(source_document_type, source_id)
-        if company and source_company and source_company != company:
-            raise DocumentFlowError(_("No se pueden mezclar companias incompatibles."), 409)
-        document = get_document(source_document_type, source_id)
-        document_no = getattr(document, "document_no", None) or source_id
-        for line in get_source_items(source_document_type, source_id, target_document_type):
-            line["source_document_no"] = document_no
-            lines.append(line)
-    return lines
+    from cacao_accounting.document_flow.hydration import prepare_append_source_lines
+
+    context = dict(target_context or {})
+    nested_header = context.pop("header", None)
+    if isinstance(nested_header, dict):
+        context = {**nested_header, **context}
+    context.setdefault("company", company or "")
+    context.setdefault("lines", [])
+    prepared = prepare_append_source_lines(
+        target_document_type,
+        context,
+        [{"source_type": source_document_type, "source_id": source_id} for source_id in source_document_ids],
+        company=company,
+    )
+    if include_context:
+        return prepared
+    return prepared["lines"]
 
 
 O2C_CUSTOMER_TARGETS = {
@@ -1170,15 +1106,85 @@ def _validate_target_customer(target_type: str, company: str, payload: dict[str,
         raise DocumentFlowError(str(exc), 400) from exc
 
 
+def _target_source_context(
+    lines: list[dict[str, Any]],
+    company: str,
+    payload: dict[str, Any],
+    posting_date: Any | None = None,
+) -> dict[str, Any]:
+    """Deriva el contexto comun de las lineas de origen via hidratacion."""
+    from cacao_accounting.document_flow.hydration import prepare_source_context
+
+    target_type = str(payload.get("target_document_type") or "")
+    sources = [
+        {
+            "source_type": normalize_doctype(str(selected.get("source_document_type") or selected.get("source_type") or "")),
+            "source_id": str(selected.get("source_document_id") or selected.get("source_id") or ""),
+        }
+        for selected in lines
+    ]
+    return prepare_source_context(
+        target_type,
+        sources,
+        company=company,
+        posting_date=posting_date,
+    )
+
+
+def _validate_target_supplier(target_type: str, company: str, payload: dict[str, Any]) -> None:
+    """Rechaza un proveedor sin rol, inactivo o ajeno antes de persistir el destino."""
+    from cacao_accounting.database import CompanyParty, Party
+
+    supplier_id = payload.get("supplier_id")
+    if not supplier_id or target_type in O2C_CUSTOMER_TARGETS:
+        return
+    supplier = database.session.get(Party, supplier_id)
+    if supplier is None:
+        raise DocumentFlowError(_("El tercero no existe."), 400)
+    if not supplier.is_active or not supplier.is_supplier:
+        raise DocumentFlowError(_("El tercero seleccionado no está habilitado como proveedor."), 400)
+    membership = database.session.execute(
+        database.select(CompanyParty.id).filter_by(party_id=supplier_id, company=company, is_active=True)
+    ).first()
+    if membership is None:
+        raise DocumentFlowError(_("El tercero no está habilitado para la compañía seleccionada."), 400)
+
+
 def _create_target_header(
     target_spec: Any,
     target_type: str,
     company: str,
     posting_date: Any,
     payload: dict[str, Any],
+    source_context: dict[str, Any] | None = None,
+    hydration_spec: Any | None = None,
 ) -> Any:
     """Crea y persiste el header del documento destino."""
     _validate_target_customer(target_type, company, payload)
+    _validate_target_supplier(target_type, company, payload)
+    context = source_context or {}
+    forbidden = set(getattr(hydration_spec, "forbidden_header", ()))
+    if forbidden.intersection(payload):
+        raise DocumentFlowError(_("El payload contiene campos no permitidos para el destino."), 400)
+    for field in ("company", "transaction_currency", "base_currency", "exchange_rate", "supplier_id", "customer_id"):
+        supplied = payload.get(field)
+        inherited = context.get(field)
+        if supplied not in (None, "") and inherited not in (None, "") and str(supplied) != str(inherited):
+            raise DocumentFlowError(
+                _("El campo %(field)s no puede diferir del contexto obligatorio del documento origen.") % {"field": field},
+                400,
+            )
+    supplied_currency = payload.get("currency")
+    inherited_currency = context.get("transaction_currency")
+    if (
+        supplied_currency not in (None, "")
+        and inherited_currency not in (None, "")
+        and str(supplied_currency) != str(inherited_currency)
+    ):
+        raise DocumentFlowError(
+            _("El campo %(field)s no puede diferir del contexto obligatorio del documento origen.") % {"field": "currency"},
+            400,
+        )
     header_values = {
         "company": company,
         "posting_date": posting_date,
@@ -1187,10 +1193,17 @@ def _create_target_header(
         # el registro debe conservar el subtipo lógico solicitado.
         "document_type": target_type,
         "purpose": payload.get("purpose") or "receipt",
-        "supplier_id": payload.get("supplier_id"),
-        "supplier_name": payload.get("supplier_name"),
-        "customer_id": payload.get("customer_id"),
-        "customer_name": payload.get("customer_name"),
+        "supplier_id": context.get("supplier_id") or payload.get("supplier_id"),
+        "supplier_name": context.get("supplier_name") or payload.get("supplier_name"),
+        "customer_id": context.get("customer_id") or payload.get("customer_id"),
+        "customer_name": context.get("customer_name") or payload.get("customer_name"),
+        "transaction_currency": context.get("transaction_currency")
+        or payload.get("transaction_currency")
+        or payload.get("currency"),
+        "base_currency": context.get("base_currency") or payload.get("base_currency"),
+        "exchange_rate": context.get("exchange_rate") or payload.get("exchange_rate"),
+        "from_warehouse": context.get("from_warehouse") or payload.get("from_warehouse"),
+        "to_warehouse": context.get("to_warehouse") or payload.get("to_warehouse"),
         "remarks": payload.get("remarks"),
     }
     target = target_spec.header_model(
@@ -1228,20 +1241,33 @@ def _process_target_line(
     source_item = get_document_item(source_type, source_item_id)
     if not source_item:
         raise DocumentFlowError(_(_MSG_LINEA_ORIGEN), 404)
+    from cacao_accounting.document_flow.hydration import get_hydration_spec, project_source_line
+
+    projected = project_source_line(source_type, source_id, source_item, target_type)
+    spec = get_hydration_spec(source_type, target_type)
     qty = decimal_or_zero(selected.get("qty"))
-    rate = decimal_or_zero(getattr(source_item, "rate", 0))
+    if qty <= 0:
+        raise DocumentFlowError(_("La cantidad de la línea debe ser mayor que cero."), 400)
+    rate = decimal_or_zero(projected.get("rate"))
     amount = qty * rate
+    target_currency = getattr(target, "transaction_currency", None)
+    if target_currency:
+        amount = quantize_currency_amount(amount, str(target_currency))
     item_values = {
         target_spec.parent_field: target.id,
-        "item_code": getattr(source_item, "item_code", ""),
-        "item_name": getattr(source_item, "item_name", None),
-        "description": getattr(source_item, "description", None),
         "qty": qty,
         "qty_in_base_uom": _relation_qty_in_base_uom(source_item, qty, getattr(source_item, "uom", None)),
-        "uom": getattr(source_item, "uom", None),
         "rate": rate,
         "amount": amount,
     }
+    for rule in spec.line_rules:
+        if not hasattr(target_spec.item_model, rule.target):
+            continue
+        if rule.target in {"qty", "qty_in_base_uom", "amount"}:
+            continue
+        value = projected.get(rule.source_key)
+        if value is not None:
+            item_values[rule.target] = value
     item = target_spec.item_model(
         **{field: value for field, value in item_values.items() if hasattr(target_spec.item_model, field)}
     )
@@ -1288,7 +1314,20 @@ def create_target_document(payload: dict[str, Any], *, commit: bool = True) -> d
         return _create_payment_target(payload, commit=commit)
 
     target_spec = get_document_type(target_type)
-    target = _create_target_header(target_spec, target_type, company, posting_date, payload)
+    source_context = _target_source_context(lines, company, payload, posting_date)
+    from cacao_accounting.document_flow.hydration import get_hydration_spec
+
+    first_source_type = normalize_doctype(str(lines[0].get("source_document_type") or lines[0].get("source_type") or ""))
+    hydration_spec = get_hydration_spec(first_source_type, target_type)
+    target = _create_target_header(
+        target_spec,
+        target_type,
+        company,
+        posting_date,
+        payload,
+        source_context,
+        hydration_spec,
+    )
 
     created_lines = []
     for index, selected in enumerate(lines):

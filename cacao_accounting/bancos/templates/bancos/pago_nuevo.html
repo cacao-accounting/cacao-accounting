@@ -141,14 +141,14 @@
         mode_of_payment: config.initial.mode_of_payment || 'transfer',
         company: config.initial.company || '',
         company_locked: Boolean(config.initial.flow_locked),
-        company_label: '',
+        company_label: config.initial.company_label || '',
         naming_series_id: '',
         party_type: config.initial.party_type || 'customer',
         party_id: config.initial.party_id || '',
-        party_name: '',
+        party_name: config.initial.party_name || '',
         bank_account_id: '',
         currency: config.initial.currency || '',
-        paid_amount: config.initial.paid_amount || 0,
+        paid_amount: config.initial.paid_amount === undefined ? 0 : config.initial.paid_amount,
         reference_no: '',
         reference_date: '',
         cost_center_code: '',
@@ -727,6 +727,7 @@
             doctype: "company",
             name: "company",
             initialValue: "{{ initial_payment.company if initial_payment else "" }}",
+            initialLabel: "{{ (initial_payment.company_label if initial_payment else '')|e }}",
             preload: true,
             preloadOnFocus: true,
             locked: {{ "true" if initial_payment and initial_payment.flow_locked else "false" }},
@@ -889,6 +890,7 @@
                   filterSources: ["#party_type_val"],
                   requiredFilters: ["party_type"],
                   initialValue: "{{ initial_payment.party_id if initial_payment else "" }}",
+                  initialLabel: "{{ (initial_payment.party_name if initial_payment else '')|e }}",
                   preloadOnFocus: true,
                   onSelect: function(opt) { header.party_id = opt.value; header.party_name = opt.display_name; },
                   onClear: function() { header.party_id = ""; header.party_name = ""; }
@@ -908,6 +910,16 @@
           </div>
       </div>
   </section>
+
+  {% if initial_payment and initial_payment.conversion_warnings %}
+  <div class="alert alert-warning" role="alert">
+    <i class="bi bi-exclamation-triangle me-1"></i>
+    {% for warning in initial_payment.conversion_warnings %}
+    <div>{{ warning }}</div>
+    {% endfor %}
+    <div class="small mt-1">{{ _('Capture el importe del pago manualmente; no se sumaron saldos de monedas distintas.') }}</div>
+  </div>
+  {% endif %}
 
   <section class="ca-payment-section">
       <div class="ca-payment-section-title">{{ _('Importe') }}</div>

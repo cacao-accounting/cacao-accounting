@@ -41,7 +41,7 @@ from cacao_accounting.database import (
     SalesOrder,
     database,
 )
-from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amount_exceeds, quantize_currency_amount
 from cacao_accounting.document_flow.registry import normalize_doctype, payment_reference_affects_arap
 from cacao_accounting.document_flow.repository import decimal_or_zero
 
@@ -1266,7 +1266,7 @@ def _discount_allocation_line(
             document_currency, payment_currency, decimal_or_zero(requested_rate), allocation_date
         )
     consumed = _cash_consumed(values.allocated, values.discount, values.gain_loss) * effective_rate
-    if consumed > available + Decimal("0.01"):
+    if currency_amount_exceeds(consumed, available, payment_currency):
         raise _document_flow_error(_MSG_PAGO_EXCEDE_SALDO, 409)
     return AllocationLine(
         document_id=values.document_id,
@@ -1500,7 +1500,7 @@ def _plan_reconciliation_allocation(
         replayed = True
     else:  # pragma: no cover - el planner solo omite líneas en un replay validado
         raise _document_flow_error(_("La asignación del pago no produjo una línea."), 409)
-    if line.source_amount > available + Decimal("0.01"):
+    if currency_amount_exceeds(line.source_amount, available, line.source_currency or payment.currency):
         raise _document_flow_error(_MSG_PAGO_EXCEDE_SALDO, 409)
     return line, replayed
 
@@ -1605,7 +1605,7 @@ def _validate_and_get_outstanding(document: Any, allocated: Decimal, allocation_
     outstanding = compute_outstanding_amount(document, as_of_date=allocation_date)
     if outstanding <= 0:
         raise _document_flow_error(_("El documento referenciado no tiene saldo pendiente."), 409)
-    if allocated > outstanding + Decimal("0.01"):
+    if currency_amount_exceeds(allocated, outstanding, _document_transaction_currency(document)):
         raise _document_flow_error(_("El monto aplicado excede el saldo pendiente del documento."), 409)
     return outstanding
 

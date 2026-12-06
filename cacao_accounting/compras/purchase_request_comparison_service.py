@@ -103,7 +103,7 @@ def create_purchase_request_comparison(
     user_id: str | None,
 ) -> PurchaseRequestComparison:
     """Create a comparison under the audited sourcing-link scope (#2438)."""
-    with sourcing_link_transition():
+    with sourcing_link_transition(purchase_request):
         return _create_purchase_request_comparison_impl(purchase_request, supplier_quotation_ids, user_id)
 
 
@@ -435,7 +435,7 @@ def save_purchase_request_comparison_draft(
     user_id: str | None,
 ) -> list[PurchaseRequestComparisonLine]:
     """Save draft selections under the audited sourcing-link scope (#2438)."""
-    with sourcing_link_transition():
+    with sourcing_link_transition(comparison):
         return _save_purchase_request_comparison_draft_impl(comparison, selections, reasons, user_id)
 
 
@@ -471,7 +471,7 @@ def finalize_purchase_request_comparison(
     is_authorizer: bool,
 ) -> None:
     """Finalize under the audited sourcing-link scope (#2438)."""
-    with sourcing_link_transition():
+    with sourcing_link_transition(comparison):
         _finalize_purchase_request_comparison_impl(comparison, user_id, is_authorizer)
 
 
@@ -869,7 +869,7 @@ def create_purchase_orders_from_comparison(
     comparison: PurchaseRequestComparison, user_id: str | None = None
 ) -> list[PurchaseOrder]:
     """Place orders under the audited sourcing-link scope (#2438)."""
-    with sourcing_link_transition():
+    with sourcing_link_transition(comparison):
         return _create_purchase_orders_from_comparison_impl(comparison, user_id)
 
 
