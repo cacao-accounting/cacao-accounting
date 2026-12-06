@@ -1241,7 +1241,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_order_status_i18n.py` | 4 | audited; KEEP 4: open/partial/closed/cancelled se muestran como Abierta/Parcial/Cerrada/Anulada sin el código crudo, y el catálogo inglés traduce a Open/Partial/Closed/Cancelled; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2054 |
 | `tests/test_sales_order_stock_reservation_api_2435.py` | 5 | audited; KEEP 5: crear con reserva mantiene stock 1/reservado 1 y el reintento no duplica; una línea corta revierte orden y bins; rechazar envío libera y rechazar cancelación conserva 1; una salida POS no consume unidades reservadas; en PostgreSQL dos órdenes compiten por la última unidad y solo una reserva; baseline 4 passed + 1 skipped en SQLite y 5 passed en PostgreSQL; seis linters OK (Pylint 9.75 por C0412); sin cambios; Refs: #2435 |
 | `tests/test_sales_order_structured_creation.py` | 4 | audited; KEEP 4: la integración crea orden 2×100 con 10 % (total 180), conserva bodega y UOM base; rechaza precio manual 99, líneas vacías/cantidad 0/SKU repetido/descuento 101, fecha ausente y bodega ajena; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2435 |
-| `tests/test_sales_order_uom_catalog_1624.py` | 1 | pending |
+| `tests/test_sales_order_uom_catalog_1624.py` | 1 | audited; KEEP 1: el catálogo ofrece la UOM comercial con factor 12 y guarda 2 cajas como 24 unidades base; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1624 |
 | `tests/test_sales_price_editor_active_role.py` | 3 | pending |
 | `tests/test_sales_quotation_discount_import_1448.py` | 2 | pending |
 | `tests/test_sales_quotation_edit_pending_approval_1799.py` | 3 | pending |
@@ -9531,6 +9531,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 200 - 10 % = 180; solo se aceptan precios de catálogo y líneas válidas. Las pruebas usan el servicio real.
 - Capacidad de detección: aceptar precio manual eludiría el catálogo; permitir bodega ajena cruzaría compañías. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_order_uom_catalog_1624.py`
+
+- Módulo: O2C / catálogo de ítems, UOM comercial (#1624).
+- Línea base y final: 1 passed en 13.90 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. El catálogo ofrece la caja con factor 12; la orden guarda 2 cajas, UOM comercial y 24 unidades base.
+- Recálculo/contrato: 2 × 12 = 24; no debe convertir la cantidad comercial a base para mostrarla. La prueba usa el catálogo y el servicio reales.
+- Capacidad de detección: guardar 2 UND perdería el factor y el inventario saldría mal. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
