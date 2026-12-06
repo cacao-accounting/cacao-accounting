@@ -232,9 +232,9 @@ def test_adapter_rejects_a_sequential_duplicate_import(bank_identity_scenario):
     """Repetir la importación no duplica y conserva el mensaje de conflicto."""
     app, company_code, account_id = bank_identity_scenario
     adapter = BankStatementAdapter()
-    document = adapter.build_document([_movement(account_id, reference="IMP-1")], {"company_id": company_code})
 
     with app.app_context():
+        document = adapter.build_document([_movement(account_id, reference="IMP-1")], {"company_id": company_code})
         adapter.persist_document(document)
         database.session.commit()
 

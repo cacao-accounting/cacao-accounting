@@ -27,7 +27,7 @@ def _ensure_bank_account() -> None:
     """Crea la cuenta y moneda de cuatro decimales que usa el adaptador."""
     if database.session.get(BankAccount, ACCOUNT_ID) is not None:
         return
-    if database.session.get(Currency, "B4") is None:
+    if database.session.execute(database.select(Currency).filter_by(code="B4")).scalar_one_or_none() is None:
         database.session.add(Currency(code="B4", name="Moneda bancaria", decimals=4, active=True, default=False))
     if database.session.execute(database.select(Entity).filter_by(code="alpha")).scalar_one_or_none() is None:
         database.session.add(

@@ -17,7 +17,7 @@ import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Currency, Entity, database
+from cacao_accounting.database import Bank, BankAccount, Currency, Entity, database
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.imports.adapters.transaction_documents import (
     PurchaseOrderAdapter,
@@ -55,6 +55,20 @@ def non_finite_scenario():
                     status="default",
                 ),
             ]
+        )
+        database.session.flush()
+        bank = Bank(name="Banco finitos")
+        database.session.add(bank)
+        database.session.flush()
+        database.session.add(
+            BankAccount(
+                id="BA-1",
+                company="alpha",
+                bank_id=bank.id,
+                account_name="Cuenta finitos",
+                currency="NIO",
+                is_active=True,
+            )
         )
         database.session.commit()
 

@@ -9,8 +9,34 @@ normalizarlo a vacío o al valor por defecto (moneda NIO en pronósticos).
 
 from __future__ import annotations
 
+import pytest
+
+from cacao_accounting.database import Bank, BankAccount, Currency, database
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.imports.adapters.cash_forecast_entry import CashForecastEntryAdapter
+
+
+@pytest.fixture(autouse=True)
+def _base_bancaria(app):
+    """Crea la moneda y la cuenta que exigen los adaptadores."""
+    with app.app_context():
+        if database.session.execute(database.select(Currency).filter_by(code="NIO")).scalar_one_or_none() is None:
+            database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
+        if database.session.get(BankAccount, "BA-1") is None:
+            bank = Bank(name="Banco celdas vacías")
+            database.session.add(bank)
+            database.session.flush()
+            database.session.add(
+                BankAccount(
+                    id="BA-1",
+                    company="alpha",
+                    bank_id=bank.id,
+                    account_name="Cuenta celdas vacías",
+                    currency="NIO",
+                    is_active=True,
+                )
+            )
+        database.session.commit()
 
 
 def test_bank_statement_normalizes_empty_description_and_reference():
