@@ -47,7 +47,7 @@ from cacao_accounting.document_flow import (
     close_line_balance,
     create_target_document,
     get_document_flow_items,
-    get_pending_lines,
+    get_pending_lines as get_pending_lines,
     list_source_documents,
     payment_reconciliation_candidates,
     payment_reference_candidates,

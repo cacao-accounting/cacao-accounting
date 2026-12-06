@@ -2365,14 +2365,23 @@ def _build_sales_order_transaction_config(
         "initialSourceType": initial_source_type,
     }
     if source_origen:
-        transaction_config["initialHeader"] = {
-            "company": source_origen.company or "",
-            "currency": effective_currency(source_origen) or "",
-            "party": getattr(source_origen, "customer_id", None) or "",
-            "party_label": getattr(source_origen, "customer_name", None) or "",
-            "posting_date": str(date.today()),
-            **_sales_logistics_values(source_origen),
-        }
+        from cacao_accounting.document_flow.hydration import prepare_derived_document
+
+        source_type = initial_source_type or str(
+            getattr(source_origen, "document_type", "") or type(source_origen).__tablename__
+        )
+        proposal = prepare_derived_document(
+            source_type,
+            str(source_origen.id),
+            "sales_order",
+            purpose="order",
+            company=source_origen.company,
+            include_lines=False,
+            allow_draft=True,
+        )
+        header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
+        header["posting_date"] = str(date.today())
+        transaction_config["initialHeader"] = header
     return transaction_config
 
 

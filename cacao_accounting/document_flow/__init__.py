@@ -29,6 +29,13 @@ from cacao_accounting.document_flow.payment import (
 )
 from cacao_accounting.document_flow.status import calculate_document_status
 from cacao_accounting.document_flow.context import ensure_company
+from cacao_accounting.document_flow.hydration import (
+    hydration_spec_matrix,
+    prepare_append_source_lines,
+    prepare_derived_document,
+    prepare_source_context,
+    project_source_line,
+)
 from cacao_accounting.document_flow.tracing import get_create_actions
 from cacao_accounting.document_flow.validation import (
     assert_currency_contract_or_raise,
@@ -55,10 +62,15 @@ __all__ = [
     "get_document_flow_items",
     "get_pending_lines",
     "get_target_line_source",
+    "hydration_spec_matrix",
     "list_source_documents",
     "lock_document_flow_document",
     "payment_reference_candidates",
     "payment_reconciliation_candidates",
+    "prepare_append_source_lines",
+    "prepare_derived_document",
+    "prepare_source_context",
+    "project_source_line",
     "refresh_outstanding_amount_cache",
     "refresh_source_caches_for_target",
     "require_line_relations",

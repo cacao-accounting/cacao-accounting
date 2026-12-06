@@ -29076,3 +29076,24 @@ msgstr "The line quantity must be greater than zero."
 
 msgid "El saldo original de una partida abierta es inmutable."
 msgstr "The original amount of an open item is immutable."
+
+msgid "El documento origen es obligatorio."
+msgstr "The source document is required."
+
+msgid "Los documentos origen deben declarar moneda transaccional explícita cuando alguno la declara."
+msgstr "Source documents must declare an explicit transaction currency when any of them declares one."
+
+msgid "Los documentos origen usan monedas distintas."
+msgstr "Source documents use different currencies."
+
+msgid "No se pueden mezclar terceros distintos en un mismo destino."
+msgstr "Different parties cannot be mixed in the same target."
+
+msgid "El campo %(field)s no puede diferir del contexto obligatorio del documento origen."
+msgstr "Field %(field)s cannot differ from the mandatory source document context."
+
+msgid "Debe seleccionar al menos un documento origen."
+msgstr "Select at least one source document."
+
+msgid "Este flujo solo admite un documento origen."
+msgstr "This flow only supports one source document."

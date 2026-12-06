@@ -2751,19 +2751,25 @@ def _receipt_catalogs(
 
 
 def _receipt_initial_header(recepcion_origen, orden_origen, company_id: str | None) -> dict[str, str]:
-    """Build the initial header, preferring an order over a receipt source."""
-    source = orden_origen or recepcion_origen
+    """Build the initial header from the authoritative hydration service."""
+    from cacao_accounting.document_flow.hydration import prepare_derived_document
+
+    source = recepcion_origen or orden_origen
     if source is None:
         return {"company": company_id or "", "posting_date": str(date.today())}
-    source_currency = effective_currency(source)
-    return {
-        "company": source.company or "",
-        "currency": source_currency or "",
-        "transaction_currency": source_currency or "",
-        "party": source.supplier_id or "",
-        "party_label": source.supplier_name or "",
-        "posting_date": str(date.today()),
-    }
+    source_type = "purchase_receipt" if recepcion_origen is not None else "purchase_order"
+    purpose = "reuse" if recepcion_origen is not None else "receipt"
+    proposal = prepare_derived_document(
+        source_type,
+        str(source.id),
+        "purchase_receipt",
+        purpose=purpose,
+        company=company_id or getattr(source, "company", None),
+        include_lines=False,
+    )
+    header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
+    header["posting_date"] = str(date.today())
+    return header
 
 
 def _receipt_transaction_config(
@@ -3242,6 +3248,42 @@ def _note_source_invoices_for_form(
     return _note_source_invoices(company_id or None, authorized_companies)
 
 
+def _purchase_invoice_source_context(
+    source,
+    document_type: str,
+    *,
+    from_order_id: str | None,
+    from_receipt_id: str | None,
+    from_invoice_id: str | None,
+    company_id: str | None,
+) -> tuple[str, dict[str, object]]:
+    """Hidrata la cabecera de factura o nota desde su documento fuente."""
+    from cacao_accounting.document_flow.hydration import prepare_derived_document
+
+    initial_source_type = "purchase_invoice"
+    source_type = "purchase_invoice"
+    purpose = "return" if document_type != "purchase_invoice" else "billing"
+    if from_order_id:
+        initial_source_type = "purchase_order"
+        source_type = "purchase_order"
+        purpose = "credit_note" if document_type != "purchase_invoice" else "billing"
+    elif from_receipt_id:
+        initial_source_type = "purchase_receipt"
+        source_type = "purchase_receipt"
+        purpose = "credit_note" if document_type != "purchase_invoice" else "billing"
+    proposal = prepare_derived_document(
+        source_type,
+        str(source.id),
+        document_type,
+        purpose=purpose,
+        company=company_id or getattr(source, "company", None),
+        include_lines=False,
+    )
+    header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
+    header["posting_date"] = str(date.today())
+    return initial_source_type, header
+
+
 @compras.route("/purchase-invoice/new", methods=["GET", "POST"])
 @modulo_activo("purchases")
 @login_required
@@ -3283,23 +3325,16 @@ def compras_factura_compra_nuevo():
         document_type, from_invoice_id, company_id, formulario.company.choices
     )
     if from_order_id or from_receipt_id or from_invoice_id:
-        initial_source_type = "purchase_invoice"
-        if from_order_id:
-            initial_source_type = "purchase_order"
-        elif from_receipt_id:
-            initial_source_type = "purchase_receipt"
+        initial_source_type, header = _purchase_invoice_source_context(
+            source,
+            document_type,
+            from_order_id=from_order_id,
+            from_receipt_id=from_receipt_id,
+            from_invoice_id=from_invoice_id,
+            company_id=company_id,
+        )
         transaction_config["initialSourceType"] = initial_source_type
-        source_currency = effective_currency(source)
-        transaction_config["initialHeader"] = {
-            "company": ensure_company(source, selected_company) or "",
-            "currency": source_currency or "",
-            "transaction_currency": source_currency or "",
-            "posting_date": str(date.today()),
-            "party": getattr(source, "supplier_id", None) or "",
-            "party_label": getattr(source, "supplier_name", None) or "",
-            "tax_template_id": getattr(source, "tax_template_id", None) or "",
-            **_logistics_values(source),
-        }
+        transaction_config["initialHeader"] = header
     if request.method == "POST":
         response = _create_purchase_invoice_from_request()
         if response is not None:
@@ -3791,23 +3826,24 @@ def _load_landed_cost_invoice(from_invoice_id: str | None) -> PurchaseInvoice | 
 
 def _landed_cost_initial_header(invoice: PurchaseInvoice | None, submitted_values, selected_company) -> dict[str, object]:
     """Construye el encabezado inicial desde la factura o los valores del formulario."""
+    from cacao_accounting.document_flow.hydration import prepare_derived_document
+
     header: dict[str, object] = {
         "company": selected_company or "",
         "posting_date": submitted_values.get("posting_date", str(date.today())) or "",
     }
     if invoice is None:
         return header
-    source_currency = effective_currency(invoice)
-    header.update(
-        {
-            "company": invoice.company or "",
-            "currency": source_currency or "",
-            "transaction_currency": source_currency or "",
-            "party": invoice.supplier_id or "",
-            "party_label": invoice.supplier_name or "",
-            **_logistics_values(invoice),
-        }
+    proposal = prepare_derived_document(
+        "purchase_invoice",
+        str(invoice.id),
+        "import_landed_cost",
+        purpose="landed_cost",
+        company=invoice.company,
+        include_lines=False,
     )
+    header.update({key: value for key, value in proposal["header"].items() if value not in (None, "")})
+    header["posting_date"] = submitted_values.get("posting_date", str(date.today())) or ""
     return header
 
 

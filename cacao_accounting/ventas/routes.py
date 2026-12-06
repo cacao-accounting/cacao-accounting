@@ -394,19 +394,35 @@ def _build_delivery_note_new_context() -> _DeliveryNoteNewContext:
         items, uoms, warehouses, initial_source_type, show_pricing=can_read_sales
     )
     if source_document:
-        initial_header = {
-            "company": source_document.company or "",
-            "currency": effective_currency(source_document) or "",
-            "posting_date": str(date.today()),
-        }
-        logistics = _sales_logistics_values(source_document)
+        from cacao_accounting.document_flow.hydration import prepare_derived_document
+
+        source_type = "delivery_note" if from_note_id else "sales_order"
+        proposal = prepare_derived_document(
+            source_type,
+            str(source_document.id),
+            "delivery_note",
+            purpose="reuse" if from_note_id else "delivery",
+            company=getattr(source_document, "company", selected_company),
+            include_lines=False,
+        )
+        initial_header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
+        initial_header["posting_date"] = str(date.today())
         if can_read_sales:
             initial_header.update(
                 {"party": source_document.customer_id or "", "party_label": source_document.customer_name or ""}
             )
         else:
-            logistics = {field: value for field, value in logistics.items() if field in ("delivery_date", "delivery_place")}
-        initial_header.update(logistics)
+            safe_fields = {
+                "company",
+                "currency",
+                "transaction_currency",
+                "posting_date",
+                "base_currency",
+                "exchange_rate",
+                "delivery_date",
+                "delivery_place",
+            }
+            initial_header = {key: value for key, value in initial_header.items() if key in safe_fields}
         transaction_config["initialHeader"] = initial_header
     return _DeliveryNoteNewContext(
         form=formulario,
@@ -2402,15 +2418,27 @@ def ventas_factura_venta_nuevo():
         "initialHeader": {"company": company_id or "", "posting_date": str(date.today()), "warehouse": ""},
     }
     if source_origen:
-        transaction_config["initialHeader"] = {
-            "company": source_origen.company or "",
-            "currency": effective_currency(source_origen) or "",
-            "party": getattr(source_origen, "customer_id", None) or "",
-            "party_label": getattr(source_origen, "customer_name", None) or "",
-            "posting_date": str(date.today()),
-            "warehouse": getattr(source_origen, "warehouse", None) or "",
-            **_sales_logistics_values(source_origen),
-        }
+        from cacao_accounting.document_flow.hydration import prepare_derived_document
+
+        source_type = "sales_invoice"
+        purpose = "return"
+        if src["from_order_id"]:
+            source_type = "sales_order"
+            purpose = "billing"
+        elif src["from_note_id"]:
+            source_type = "delivery_note"
+            purpose = "billing"
+        proposal = prepare_derived_document(
+            source_type,
+            str(source_origen.id),
+            src["document_type"],
+            purpose=purpose,
+            company=company_id or getattr(source_origen, "company", None),
+            include_lines=False,
+        )
+        header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
+        header["posting_date"] = str(date.today())
+        transaction_config["initialHeader"] = header
     if request.method == "POST":
         return _create_sales_invoice_from_form()
     return render_template(
