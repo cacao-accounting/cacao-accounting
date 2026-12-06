@@ -16,7 +16,9 @@ from cacao_accounting.accounting_engine.common.context import (
     LandedCostResult,
     SettlementResult,
 )
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
 from cacao_accounting.i18n import _
+from cacao_accounting.numbers import money_quantum
 
 
 class AccountingMapper:
@@ -484,7 +486,7 @@ class AccountingMapper:
             )
             return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
         rounding_account = context.references.get("default_rounding_account_id")
-        if rounding_account:
+        if rounding_account and self._rounding_residual_is_explainable(context, lines, diff):
             rounding_rate = self._document_exchange_rate(context)
             lines.append(
                 self._build_line(
@@ -500,6 +502,20 @@ class AccountingMapper:
             )
             return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
         return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
+
+    @staticmethod
+    def _rounding_residual_is_explainable(
+        context: CalculationContext,
+        lines: list[JournalEntryLineProforma],
+        difference: Decimal,
+    ) -> bool:
+        """Return whether the imbalance fits final per-line quantization error."""
+        try:
+            quantum = money_quantum(currency_decimals(context.company_currency))
+        except CurrencyPrecisionError:
+            return False
+        line_count = sum(1 for line in lines if line.debit or line.credit)
+        return abs(difference) <= quantum * Decimal(max(line_count, 1)) / Decimal("2")
 
     @staticmethod
     def _company_to_transaction(amount: Decimal, exchange_rate: Decimal) -> Decimal:
