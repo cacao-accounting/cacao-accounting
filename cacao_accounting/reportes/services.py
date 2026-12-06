@@ -448,6 +448,7 @@ def _subledger_document_amounts(
     effective_as_of: date,
 ) -> tuple[Decimal, Decimal]:
     """Resolve paid and outstanding amounts from ledger or legacy allocations."""
+    del company
     original_amount = _decimal_value(document.grand_total)
     ledger_balance = database.session.execute(
         select(func.sum(ARAPLedgerEntry.document_amount)).where(
@@ -3682,6 +3683,7 @@ def _classify_income_account(
     account_name: str,
 ) -> tuple[str, Decimal] | None:
     """Clasifica cuenta para estado de resultado y devuelve seccion y monto."""
+    del account_code, account_name
     if classification in {"ingreso", "income"}:
         return "income", credit - debit
     if classification in {"costo", "cost"}:

@@ -76,6 +76,7 @@ def _write_report_pdf(
     total_rows: list[list[object]] | None = None,
 ) -> bytes:
     """Renderiza la matriz de un reporte como PDF mediante Jinja2 + WeasyPrint."""
+    del report_code
     from flask_weasyprint import HTML
 
     try:
@@ -295,6 +296,7 @@ def _column_label(column: str, ledger_currency: str | None) -> str:
 
 
 def _format_cell(column: str, value: object, ledger_currency: str | None) -> str:
+    del ledger_currency
     if value is None or value == "":
         return _EMPTY_CELL_VALUE
     if isinstance(value, dict):
@@ -773,6 +775,7 @@ def _flatten_section(
     non_account_rows: list[dict[str, object]],
 ) -> list[dict[str, object]]:
     """Flattenea una seccion individual."""
+    del section
     result: list[dict[str, object]] = []
     if not nodes:
         return list(non_account_rows)

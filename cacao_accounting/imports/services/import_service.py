@@ -441,6 +441,7 @@ class ImportService:
 
     def _commit_structural_errors(self, batch: ImportBatch, batch_id: str, errors: List[ImportBatchError]) -> None:
         """Persistir errores estructurales y marca batch como fallido."""
+        del batch_id
         for err in errors:
             database.session.add(err)
         batch.import_status = 7
@@ -867,6 +868,7 @@ class ImportService:
         self, batch_id: str, batch: Any, ref: str, exc: Exception, error_count: int, row_count: int
     ) -> int:
         """Maneja error en procesamiento de documento individual."""
+        del batch
         database.session.rollback()
         error_count += row_count
         err_record = ImportBatchError(batch_id=batch_id, document_ref=ref, error_type="IMPORT_ERROR", message=str(exc))
@@ -891,6 +893,7 @@ class ImportService:
         (7) o una cancelación (8) hayan comprometido entre la lectura y la
         escritura del worker (#1203).
         """
+        del batch
         current_batch = database.session.get(ImportBatch, batch_id)
         if current_batch is None:
             return

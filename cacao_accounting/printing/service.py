@@ -662,6 +662,7 @@ class PrintService:
         classification: str,
     ) -> None:
         """Autorization for portal users (customer/supplier)."""
+        del document_type
         # #1562: el portal navega únicamente la compañía propia del
         # usuario; que el tercero esté compartido con otra compañía no
         # concede la impresión de esa otra compañía.

@@ -2689,6 +2689,7 @@ def _payment_reference_expected_payment_type(flow_source_type: str) -> str | Non
 
 def _load_payment_reference_document(reference_type: str, reference_id: str, flow_source_type: str) -> Any:
     """Obtiene el documento real referenciado para el pago con bloqueo de fila."""
+    del flow_source_type
     model = _payment_reference_model(reference_type)
     document = database.session.get(model, reference_id, with_for_update=True)
     if not document:
@@ -2942,6 +2943,7 @@ def _validate_payment_reference_line(
     processed_keys: set[tuple[str, str]],
 ) -> tuple[str, str, str, Decimal, Decimal]:
     """Valida una línea de referencia y devuelve sus valores normalizados."""
+    del payment
     reference_type = line.get("reference_type", "")
     reference_id = line.get("reference_id", "")
     allocated = coerce_decimal(line.get("allocated_amount", "0"), "monto asignado", max_fractional_digits=8)
