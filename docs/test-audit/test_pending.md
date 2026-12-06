@@ -13,7 +13,6 @@
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_r2r_journal_http_reports_2438.py` | pending |
 | `tests/test_sales_cancellation_lock.py` | pending |
-| `tests/test_sales_credit_limit_concurrency.py` | pending |
 | `tests/test_sales_credit_note_source_links.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
 | `tests/test_sales_customer_role_writers.py` | pending |

@@ -1212,7 +1212,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_cancellation_lock.py` | 3 | pending |
 | `tests/test_sales_catalog_price_currency.py` | 10 | audited; KEEP 10: la lista USD se convierte a NIO con tasa histórica 36.50 (3650) y directo en USD queda 100; la API bloquea sin moneda, sin tasa y con lista sin moneda; el precio unitario conserva 8 decimales y la conversión 0.00000002×36.50=0.00000073; la solicitud persiste rate 1.12345678 y total 1.12; el guardado rechaza el precio origen y acepta el convertido, y bloquea sin tasa; baseline/final 10 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2107 |
 | `tests/test_sales_catalog_price_quantity.py` | 6 | audited; KEEP 6: cantidades `abc`, `NaN`, `Infinity`, `-Infinity`, `0` y `-1` responden 400 en la API de precio de catálogo; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2069 |
-| `tests/test_sales_credit_limit_concurrency.py` | 2 | pending |
+| `tests/test_sales_credit_limit_concurrency.py` | 2 | audited; REFACTOR 1: variable no usada. KEEP 2: dos aprobaciones diferidas de 60 con límite 100 dejan una aprobada y una rechazada, y dos validaciones directas de crédito no confirman ambos documentos; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.78 por W0621); commit local pendiente de push; Refs: #2299 |
 | `tests/test_sales_credit_note_source_links.py` | 8 | pending |
 | `tests/test_sales_customer_role_writers.py` | 17 | pending |
 | `tests/test_sales_debit_note_without_source_credit.py` | 5 | pending |
@@ -9232,6 +9232,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar `NaN` o cantidades no positivas produciría precios o totales inválidos. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: prueba HTTP; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_credit_limit_concurrency.py`
+
+- Módulo: O2C / límite de crédito, concurrencia por compañía y cliente (#2299).
+- Línea base y final: 2 passed en 10.40 s con xdist tras el refactor; la suite completa de motores externos también los ejecuta.
+- Clasificación: REFACTOR 1. Se renombró a `_customer_id` una variable no usada. KEEP 2: dos aprobaciones diferidas de órdenes de 60 con límite 100 dejan una aprobada (`docstatus=1`) y una rechazada (`docstatus=0`); dos validaciones directas de crédito confirman solo una.
+- Recálculo/contrato: 60 + 60 = 120 > 100; el lock debe serializar por compañía/cliente. Las pruebas usan ApprovalEngine, servicio y locks reales.
+- Capacidad de detección: sin serialización ambas aprobaciones pasarían y excederían el límite. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: base SQLite por caso o motor externo bajo `CHECK_DATABASE`; barreras finitas en lugar de sleeps salvo el hold intencional de 0.5 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.78 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2299.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
