@@ -368,12 +368,15 @@ def compute_outstanding_amount(
     as_of_date: date | None = None,
     *,
     signed: bool = False,
+    for_update: bool = False,
 ) -> Decimal:
     """Calcula el saldo vivo de un documento y opcionalmente conserva su signo contable.
 
     El valor predeterminado es positivo para mantener el contrato de los
     flujos de asignación; ``signed=True`` expone como crédito negativo el
-    saldo pendiente de una nota de crédito o devolución.
+    saldo pendiente de una nota de crédito o devolución. ``for_update`` fuerza
+    lecturas bloqueantes en MySQL para que una anulación concurrente observe
+    las aplicaciones ya confirmadas y no escriba cachés sobre una foto previa.
     """
     if as_of_date is None:
         as_of_date = date.today()
@@ -384,15 +387,18 @@ def compute_outstanding_amount(
 
     document_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
     is_return = bool(getattr(document, "is_return", False)) or "credit_note" in document_type or "return" in document_type
+    current_read = for_update and database.engine.dialect.name == "mysql"
     ledger_query = select(func.sum(ARAPLedgerEntry.document_amount)).where(
         ARAPLedgerEntry.document_type == document_type,
         ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
         ARAPLedgerEntry.posting_date <= as_of_date,
     )
+    if current_read:
+        ledger_query = ledger_query.with_for_update()
     grand_total = decimal_or_zero(getattr(document, "grand_total", None))
     ledger_rows = database.session.execute(ledger_query).scalar_one_or_none()
     if ledger_rows is not None:
-        opening_exists = database.session.execute(
+        opening_query = (
             select(ARAPLedgerEntry.id)
             .where(
                 ARAPLedgerEntry.document_type == document_type,
@@ -400,22 +406,24 @@ def compute_outstanding_amount(
                 ARAPLedgerEntry.event_type == "opening",
             )
             .limit(1)
-        ).scalar_one_or_none()
+        )
+        if current_read:
+            opening_query = opening_query.with_for_update()
+        opening_exists = database.session.execute(opening_query).scalar_one_or_none()
         balance = decimal_or_zero(ledger_rows) if opening_exists else grand_total + decimal_or_zero(ledger_rows)
         # Pagos/anticipos legacy pueden haberse aplicado después del posting
         # del documento y todavía no tener un evento documental. Se agregan
         # solo las referencias cuyo pago no aparece ya en el ledger, evitando
         # doble descuento de aplicaciones que sí fueron posteadas.
-        represented_payment_ids = set(
-            database.session.execute(
-                select(ARAPLedgerEntry.reference_id).where(
-                    ARAPLedgerEntry.document_type == document_type,
-                    ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
-                    ARAPLedgerEntry.event_type == "allocation",
-                    ARAPLedgerEntry.posting_date <= as_of_date,
-                )
-            ).scalars()
+        represented_query = select(ARAPLedgerEntry.reference_id).where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
+            ARAPLedgerEntry.event_type == "allocation",
+            ARAPLedgerEntry.posting_date <= as_of_date,
         )
+        if current_read:
+            represented_query = represented_query.with_for_update()
+        represented_payment_ids = set(database.session.execute(represented_query).scalars())
         pending_references = [
             reference
             for reference in _document_payment_references(document, as_of_date=as_of_date)
@@ -790,9 +798,14 @@ def _pending_payment_reference_amount(payment: PaymentEntry, represented_referen
     )
 
 
-def refresh_outstanding_amount_cache(document: Any, as_of_date: date | None = None) -> Decimal:
+def refresh_outstanding_amount_cache(
+    document: Any,
+    as_of_date: date | None = None,
+    *,
+    for_update: bool = False,
+) -> Decimal:
     """Sincroniza los saldos derivados del documento con su saldo abierto efectivo."""
-    outstanding = compute_outstanding_amount(document, as_of_date=as_of_date)
+    outstanding = compute_outstanding_amount(document, as_of_date=as_of_date, for_update=for_update)
     if hasattr(document, "outstanding_amount"):
         document.outstanding_amount = outstanding
     if hasattr(document, "base_outstanding_amount"):

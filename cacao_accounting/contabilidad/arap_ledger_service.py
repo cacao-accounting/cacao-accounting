@@ -2237,4 +2237,4 @@ def _refresh_reversed_payment_targets(originals: list[ARAPLedgerEntry]) -> None:
             model = PurchaseOrder if document_type == "purchase_order" else PurchaseInvoice
         target = database.session.get(model, document_id)
         if target is not None:
-            refresh_outstanding_amount_cache(target)
+            refresh_outstanding_amount_cache(target, for_update=True)
