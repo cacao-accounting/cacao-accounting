@@ -1233,7 +1233,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_note_sibling_delivery_flows_2360.py` | 4 | audited; KEEP 4: una nota contra la factura A que usa la entrega hermana B se rechaza en alta, edición y envío sin mutar líneas, relaciones, saldo AR 100 ni GL; la entrega A vinculada sí se acepta con USD/tasa 36.5, importe 25 y al enviar baja el saldo AR a 75; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.70 por W0621); sin cambios; Refs: #2360 |
 | `tests/test_sales_notes_payment_status_1570.py` | 12 | audited; KEEP 12: factura, nota de débito, nota de crédito y devolución con saldo 10 informan “pending_collection”; con saldo 0 informan “paid”; los tres subtipos con saldo 4 informan “partially_paid”; un tipo sin saldo devuelve `None`; baseline/final 12 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1570 |
 | `tests/test_sales_order_closed_cancel_reservation.py` | 6 | audited; REFACTOR 1: copyright y acentos. KEEP 6: liberar una orden cerrada es idempotente; la cancelación autorizada deja `released` y reserva 5; una aprobación tardía no consume reservas ajenas; cierre/cancelación serializan y dejan 5; una DN no restaura la reserva si el cierre gana; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.27 por R0915/C0411); commit local pendiente de push; Refs: #1820 |
-| `tests/test_sales_order_duplicate_discount_warehouse_1798.py` | 1 | pending |
+| `tests/test_sales_order_duplicate_discount_warehouse_1798.py` | 1 | audited; REFACTOR 1: actualiza la llamada a `_source_line_discount` con la moneda requerida (evita TypeError). KEEP 1: la orden duplicada conserva descuento 10/10, neto 90 y bodega BOD01, y el helper devuelve 10/10/90; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #1798 |
 | `tests/test_sales_order_exposure_line_relations.py` | 12 | pending |
 | `tests/test_sales_order_exposure_real_flow_2300.py` | 1 | pending |
 | `tests/test_sales_order_return_closure.py` | 1 | pending |
@@ -9452,6 +9452,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: una liberación doble o tardía consumiría reservas ajenas y dejaría stock negativo. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: SQLite por caso o motor externo; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.27 pasan. Pylint conserva R0915/C0411. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1820.
+
+### Revisión individual: `tests/test_sales_order_duplicate_discount_warehouse_1798.py`
+
+- Módulo: O2C / duplicación de orden, descuento y bodega por línea (#1798).
+- Línea base y final: fallaba con `TypeError` por firma antigua de `_source_line_discount` (faltaba `currency`); final 1 passed en 15.97 s con xdist.
+- Clasificación: REFACTOR 1. Se actualizó la llamada a `_source_line_discount(0, Decimal("100"), "NIO")`. KEEP 1: el duplicado conserva descuento 10 %, importe 10, neto 90 y bodega BOD01; el helper devuelve 10/10/90.
+- Recálculo/contrato: 100 - 10 % = 90; la copia debe mantener descuento y bodega. La prueba usa la ruta real y el helper.
+- Capacidad de detección: la firma desactualizada impedía ejecutar la verificación; el fix restaura la cobertura del contrato. No se ejecutó mutación nueva porque el producto no cambió.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1798.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
