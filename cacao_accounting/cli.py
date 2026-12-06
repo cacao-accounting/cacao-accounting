@@ -298,7 +298,7 @@ def db_migrate(head: str, revision: str | None) -> None:
                 return
             target = revision or head
             before_revisions = tuple(str(r) for r in (estado.get("revisions") or []))
-            heads_set = set(str(h) for h in (estado.get("heads") or []))
+            heads_set = {str(h) for h in (estado.get("heads") or [])}
             alembic.upgrade(target=target)
             after_revisions = tuple(str(rev) for rev in alembic.current())
             if before_revisions == after_revisions and set(after_revisions) == heads_set:

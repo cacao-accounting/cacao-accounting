@@ -354,7 +354,7 @@ class BudgetService:
             .group_by(BudgetLine.period_id)
             .all()
         )
-        return {period_id: amount for period_id, amount in results}
+        return dict(results)
 
     def resolve_expense_account(self, item_code: str, company: str) -> Accounts | None:
         """Resuelve la cuenta de gastos para un artículo y compañía."""

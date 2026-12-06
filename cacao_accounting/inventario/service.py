@@ -728,7 +728,7 @@ def _inventory_editable_companies() -> set[str] | None:
         return None
     if not permissions.editar:
         return set()
-    return set(str(company) for company in permissions.obtener_companias_autorizadas())
+    return {str(company) for company in permissions.obtener_companias_autorizadas()}
 
 
 def _uom_conversions_changed(item_code: str, rows: list[ItemUOMRow], default_uom: str) -> bool:
@@ -1186,7 +1186,7 @@ def _item_accounts_para(alcanze_editable: bool, item_code: str) -> list[ItemAcco
         return []
     if not permissions.consultar and not permissions.editar:
         return []
-    autorizadas = set(str(company) for company in permissions.obtener_companias_autorizadas())
+    autorizadas = {str(company) for company in permissions.obtener_companias_autorizadas()}
     return [row for row in list_item_account_rows(item_code) if str(row.company) in autorizadas]
 
 

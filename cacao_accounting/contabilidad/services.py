@@ -434,7 +434,7 @@ def _lock_cost_center_companies(company_codes: Sequence[str]) -> None:
     """Serialize cost center hierarchy changes in deterministic company order."""
     from cacao_accounting.database import Entity
 
-    for company_code in sorted(set(code for code in company_codes if code)):
+    for company_code in sorted({code for code in company_codes if code}):
         database.session.execute(
             database.select(Entity.code)
             .where(Entity.code == company_code)

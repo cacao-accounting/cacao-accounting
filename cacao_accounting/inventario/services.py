@@ -1480,10 +1480,7 @@ def _stock_entry_item_names(codes: set[str]) -> dict[str, str]:
     """Devuelve el nombre del artículo para cada código solicitado."""
     if not codes:
         return {}
-    return {
-        code: name
-        for code, name in database.session.execute(database.select(Item.code, Item.name).where(Item.code.in_(codes))).all()
-    }
+    return dict(database.session.execute(database.select(Item.code, Item.name).where(Item.code.in_(codes))).all())
 
 
 def attach_stock_entry_item_names(lineas: list[StockEntryItem]) -> list[StockEntryItem]:

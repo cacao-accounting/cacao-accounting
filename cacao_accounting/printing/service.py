@@ -651,7 +651,6 @@ class PrintService:
         classification = str(getattr(user, "classification", "") or "").lower()
         if classification in {"customer", "supplier"}:
             self._authorize_portal_document(document, document_type, user, company_code, classification)
-            return
 
     def _authorize_portal_document(
         self,

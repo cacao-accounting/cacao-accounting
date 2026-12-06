@@ -4456,15 +4456,14 @@ def naming_series_list():
         .join(Sequence, SeriesSequenceMap.sequence_id == Sequence.id)
         .order_by(SeriesSequenceMap.priority.asc())
     ).all()
-    series_sequences = {series_id: sequence for series_id, sequence in sequence_rows}
-    external_counter_counts = {
-        series_id: count
-        for series_id, count in database.session.execute(
+    series_sequences = dict(sequence_rows)
+    external_counter_counts = dict(
+        database.session.execute(
             database.select(
                 SeriesExternalCounterMap.naming_series_id, database.func.count(SeriesExternalCounterMap.id)
             ).group_by(SeriesExternalCounterMap.naming_series_id)
         ).all()
-    }
+    )
 
     return render_template(
         "contabilidad/naming_series_lista.html",

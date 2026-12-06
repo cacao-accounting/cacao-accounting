@@ -488,7 +488,7 @@ class ExchangeRevaluationService:
             .with_for_update()
             .execution_options(populate_existing=True)
         ).scalars()
-        for prior_run in list(outstanding_runs):
+        for prior_run in outstanding_runs:
             if self._belongs_to_other_period_in_closing_month(prior_run, period):
                 continue
             self._void_outstanding_run(prior_run, user_id, reversal_floor)
