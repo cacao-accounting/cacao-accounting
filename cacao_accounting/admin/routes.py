@@ -161,6 +161,15 @@ from cacao_accounting.contabilidad.ledger_mapping_service import (
 from cacao_accounting.i18n import _, _l
 from cacao_accounting.tax_pricing_service import TaxPricingError, validate_tax_template_applicability
 
+ADMIN_LISTA_IMPUESTOS = "admin.lista_impuestos"
+ADMIN_LISTA_PLANTILLAS_IMPUESTO = "admin.lista_plantillas_impuesto"
+ADMIN_ITEMS_PLANTILLA_IMPUESTO = "admin.items_plantilla_impuesto"
+ADMIN_LISTA_PRECIOS = "admin.lista_precios"
+MENSAJE_TARIFA_DUPLICADA = "Ya existe una tarifa con los mismos criterios para este artículo."
+ADMIN_PRECIOS_ITEM = "admin.precios_item"
+ADMIN_CONFIG_CONCILIACION_COMPRAS = "admin.config_conciliacion_compras"
+ADMIN_CONFIG_CONCILIACION_VENTAS = "admin.config_conciliacion_ventas"
+
 
 def _require_price_list_editor() -> None:
     """Allow catalog maintenance only to system admins and sales managers."""
@@ -506,20 +515,20 @@ def lista_impuestos():
             rate = _decimal_form("rate")
         except ValueError as exc:
             flash(_(str(exc)), "danger")
-            return redirect(url_for("admin.lista_impuestos"))
+            return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
         if not rate.is_finite():
             flash(_("La tasa debe ser finita."), "danger")
-            return redirect(url_for("admin.lista_impuestos"))
+            return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
         tax_type = request.form.get("tax_type") or "percentage"
         if tax_type not in TAX_TYPES:
             flash(_("El tipo de impuesto seleccionado no es válido."), "danger")
-            return redirect(url_for("admin.lista_impuestos"))
+            return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
         account_id = (request.form.get("account_id") or "").strip() or None
         if account_id:
             account = database.session.get(Accounts, account_id)
             if not account or not account.active:
                 flash(_("La cuenta contable seleccionada no es válida."), "danger")
-                return redirect(url_for("admin.lista_impuestos"))
+                return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
         tax = Tax(
             name=request.form.get("name") or "",
             rate=rate,
@@ -536,9 +545,9 @@ def lista_impuestos():
         except IntegrityError:
             database.session.rollback()
             flash(_("No se pudo guardar el impuesto. Verifique las referencias seleccionadas."), "danger")
-            return redirect(url_for("admin.lista_impuestos"))
+            return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
         flash(_("Impuesto o cargo creado correctamente."), "success")
-        return redirect(url_for("admin.lista_impuestos"))
+        return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
     taxes = database.session.execute(database.select(Tax).order_by(Tax.name)).scalars().all()
     return render_template("admin/taxes.html", taxes=taxes, titulo=_("Impuestos y Cargos"))
 
@@ -556,14 +565,14 @@ def lista_plantillas_impuesto():
             entity = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
             if not entity or not bool(getattr(entity, "enabled", False)):
                 flash(_("La compañía seleccionada no es válida."), "danger")
-                return redirect(url_for("admin.lista_plantillas_impuesto"))
+                return redirect(url_for(ADMIN_LISTA_PLANTILLAS_IMPUESTO))
         if currency:
             currency_ok = database.session.execute(
                 database.select(Currency.id).filter_by(code=currency, active=True)
             ).scalar_one_or_none()
             if currency_ok is None:
                 flash(_("La moneda seleccionada no es válida."), "danger")
-                return redirect(url_for("admin.lista_plantillas_impuesto"))
+                return redirect(url_for(ADMIN_LISTA_PLANTILLAS_IMPUESTO))
         template = TaxTemplate(
             name=request.form.get("name") or "",
             company=company,
@@ -577,9 +586,9 @@ def lista_plantillas_impuesto():
         except IntegrityError:
             database.session.rollback()
             flash(_("No se pudo guardar la plantilla de impuestos. Verifique las referencias seleccionadas."), "danger")
-            return redirect(url_for("admin.lista_plantillas_impuesto"))
+            return redirect(url_for(ADMIN_LISTA_PLANTILLAS_IMPUESTO))
         flash(_("Plantilla de impuestos creada correctamente."), "success")
-        return redirect(url_for("admin.lista_plantillas_impuesto"))
+        return redirect(url_for(ADMIN_LISTA_PLANTILLAS_IMPUESTO))
     templates = database.session.execute(database.select(TaxTemplate).order_by(TaxTemplate.name)).scalars().all()
     return render_template("admin/tax_templates.html", templates=templates, titulo=_("Plantillas de Impuestos"))
 
@@ -590,17 +599,17 @@ def _create_tax_template_item_from_post(template: TaxTemplate):
         sequence = int(request.form.get("sequence") or 10)
     except (TypeError, ValueError):
         flash(_("La secuencia debe ser un número entero."), "danger")
-        return redirect(url_for("admin.items_plantilla_impuesto", template_id=template.id))
+        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
     tax_id = (request.form.get("tax_id") or "").strip()
     tax = database.session.get(Tax, tax_id) if tax_id else None
     if not tax or not tax.is_active:
         flash(_("Selecciona un impuesto activo."), "danger")
-        return redirect(url_for("admin.items_plantilla_impuesto", template_id=template.id))
+        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
     try:
         validate_tax_template_applicability(template.template_type, tax.applies_to)
     except TaxPricingError as exc:
         flash(str(exc), "danger")
-        return redirect(url_for("admin.items_plantilla_impuesto", template_id=template.id))
+        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
     item = TaxTemplateItem(
         tax_template_id=template.id,
         tax_id=tax.id,
@@ -611,19 +620,19 @@ def _create_tax_template_item_from_post(template: TaxTemplate):
     )
     if item.calculation_base not in {"net_document", "previous_total"}:
         flash(_("La base de cálculo del impuesto no es válida."), "danger")
-        return redirect(url_for("admin.items_plantilla_impuesto", template_id=template.id))
+        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
     if item.behavior not in {"additive", "deductive"}:
         flash(_("El comportamiento del impuesto no es válido."), "danger")
-        return redirect(url_for("admin.items_plantilla_impuesto", template_id=template.id))
+        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
     database.session.add(item)
     try:
         database.session.commit()
     except IntegrityError:
         database.session.rollback()
         flash(_("No se pudo agregar la línea de impuesto. Verifique las referencias seleccionadas."), "danger")
-        return redirect(url_for("admin.items_plantilla_impuesto", template_id=template.id))
+        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
     flash(_("Linea de impuesto agregada correctamente."), "success")
-    return redirect(url_for("admin.items_plantilla_impuesto", template_id=template.id))
+    return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
 
 
 def _tax_template_item_context(template: TaxTemplate) -> dict[str, Any]:
@@ -1116,7 +1125,7 @@ def lista_precios():
         currency = request.form.get("currency") or None
         if error := _price_list_reference_error(company, currency):
             flash(error, "danger")
-            return redirect(url_for("admin.lista_precios"))
+            return redirect(url_for(ADMIN_LISTA_PRECIOS))
         price_list = PriceList(
             name=request.form.get("name") or "",
             currency=currency,
@@ -1129,7 +1138,7 @@ def lista_precios():
         _require_price_list_company_access(price_list)
         if price_list.is_default and not price_list.is_active:
             flash(_("Una lista inactiva no puede ser predeterminada."), "danger")
-            return redirect(url_for("admin.lista_precios"))
+            return redirect(url_for(ADMIN_LISTA_PRECIOS))
         if price_list.is_default and price_list.is_selling:
             from cacao_accounting.default_scope import lock_default_scope
 
@@ -1165,7 +1174,7 @@ def lista_precios():
                 )
         database.session.commit()
         flash(_("Lista de precios creada correctamente."), "success")
-        return redirect(url_for("admin.lista_precios"))
+        return redirect(url_for(ADMIN_LISTA_PRECIOS))
     price_lists = [
         price_list
         for price_list in database.session.execute(database.select(PriceList).order_by(PriceList.name)).scalars().all()
@@ -1226,7 +1235,7 @@ def _duplicate_item_price_error(
         query = query.where(ItemPrice.id != exclude_id)
     for candidate in database.session.execute(query).scalars().all():
         if _item_price_criteria_match(candidate, min_qty, valid_from, valid_upto):
-            return _("Ya existe una tarifa con los mismos criterios para este artículo.")
+            return _(MENSAJE_TARIFA_DUPLICADA)
     return None
 
 
@@ -1248,16 +1257,16 @@ def precios_item():
             valid_upto = _date_form("valid_upto")
         except ValueError as exc:
             flash(_(str(exc)), "danger")
-            return redirect(url_for("admin.precios_item"))
+            return redirect(url_for(ADMIN_PRECIOS_ITEM))
         if not price_value.is_finite():
             flash(_("El precio debe ser finito."), "danger")
-            return redirect(url_for("admin.precios_item"))
+            return redirect(url_for(ADMIN_PRECIOS_ITEM))
         item_code = request.form.get("item_code") or ""
         uom = request.form.get("uom") or None
         reference_error = _validated_item_price_references(item_code, uom)
         if reference_error:
             flash(reference_error, "danger")
-            return redirect(url_for("admin.precios_item"))
+            return redirect(url_for(ADMIN_PRECIOS_ITEM))
         # SQLite reserva el turno de escritura; PostgreSQL/MySQL bloquean la lista.
         # La consulta de duplicados es corriente para releer tras adquirir el lock.
         _lock_item_price_list(price_list.id)
@@ -1267,7 +1276,7 @@ def precios_item():
         if duplicate_error:
             database.session.rollback()
             flash(duplicate_error, "danger")
-            return redirect(url_for("admin.precios_item"))
+            return redirect(url_for(ADMIN_PRECIOS_ITEM))
         item_price = ItemPrice(
             item_code=item_code,
             price_list_id=request.form.get("price_list_id") or "",
@@ -1282,10 +1291,10 @@ def precios_item():
             database.session.commit()
         except IntegrityError:
             database.session.rollback()
-            flash(_("Ya existe una tarifa con los mismos criterios para este artículo."), "danger")
-            return redirect(url_for("admin.precios_item"))
+            flash(_(MENSAJE_TARIFA_DUPLICADA), "danger")
+            return redirect(url_for(ADMIN_PRECIOS_ITEM))
         flash(_("Precio de item creado correctamente."), "success")
-        return redirect(url_for("admin.precios_item"))
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
     price_lists = [
         price_list
         for price_list in database.session.execute(
@@ -1334,27 +1343,27 @@ def actualizar_precio_item(item_price_id: str):
     reference_error = _validated_item_price_references(item_price.item_code, item_price.uom)
     if reference_error:
         flash(reference_error, "danger")
-        return redirect(url_for("admin.precios_item"))
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
     try:
         price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
     except ValueError as exc:
         flash(_(str(exc)), "danger")
-        return redirect(url_for("admin.precios_item"))
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
     if not price_value.is_finite():
         flash(_("El precio debe ser finito."), "danger")
-        return redirect(url_for("admin.precios_item"))
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
     expected_price = request.form.get("expected_price")
     if not expected_price or not expected_price.strip():
         flash(_("La versión del precio enviada no es válida."), "danger")
-        return redirect(url_for("admin.precios_item"))
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
     try:
         expected = Decimal(expected_price)
     except (InvalidOperation, ValueError):
         flash(_("La versión del precio enviada no es válida."), "danger")
-        return redirect(url_for("admin.precios_item"))
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
     if not expected.is_finite() or expected != item_price.price:
         flash(_("El precio cambió mientras editaba. Recargue la lista antes de guardar."), "danger")
-        return redirect(url_for("admin.precios_item"))
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
     duplicate_error = _duplicate_item_price_error(
         item_price.price_list_id,
         item_price.item_code,
@@ -1367,7 +1376,7 @@ def actualizar_precio_item(item_price_id: str):
     if duplicate_error:
         database.session.rollback()
         flash(duplicate_error, "danger")
-        return redirect(url_for("admin.precios_item"))
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
     # Transición atómica por versión: en SQLite FOR UPDATE no bloquea la fila y
     # dos POST con el mismo expected_price podrían perder una actualización.
     # MySQL no informa filas encontradas cuando el UPDATE no cambia el valor,
@@ -1381,15 +1390,15 @@ def actualizar_precio_item(item_price_id: str):
         if getattr(updated, "rowcount", 0) != 1:
             database.session.rollback()
             flash(_("El precio cambió mientras editaba. Recargue la lista antes de guardar."), "danger")
-            return redirect(url_for("admin.precios_item"))
+            return redirect(url_for(ADMIN_PRECIOS_ITEM))
     try:
         database.session.commit()
     except IntegrityError:
         database.session.rollback()
-        flash(_("Ya existe una tarifa con los mismos criterios para este artículo."), "danger")
-        return redirect(url_for("admin.precios_item"))
+        flash(_(MENSAJE_TARIFA_DUPLICADA), "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
     flash(_("Precio de item actualizado correctamente."), "success")
-    return redirect(url_for("admin.precios_item"))
+    return redirect(url_for(ADMIN_PRECIOS_ITEM))
 
 
 def _matching_config_form_is_complete(model: str) -> bool:
@@ -1473,10 +1482,10 @@ def config_conciliacion_compras():
         company = request.form.get("company") or ""
         if not company:
             flash(_(DEBE_SELECCIONAR_COMPANIA_MSG), "danger")
-            return redirect(url_for("admin.config_conciliacion_compras"))
+            return redirect(url_for(ADMIN_CONFIG_CONCILIACION_COMPRAS))
         if not _matching_config_form_is_complete("purchase"):
             flash(_("El formulario de configuración de matching está incompleto; no se guardaron cambios."), "danger")
-            return redirect(url_for("admin.config_conciliacion_compras", company=company))
+            return redirect(url_for(ADMIN_CONFIG_CONCILIACION_COMPRAS, company=company))
 
         try:
             pending = _save_purchase_matching_config(
@@ -1486,7 +1495,7 @@ def config_conciliacion_compras():
         except ValueError as exc:
             database.session.rollback()
             flash(_(str(exc)), "danger")
-            return redirect(url_for("admin.config_conciliacion_compras", company=company))
+            return redirect(url_for(ADMIN_CONFIG_CONCILIACION_COMPRAS, company=company))
         database.session.commit()
         if isinstance(pending, ApprovalRequest):
             flash(
@@ -1495,7 +1504,7 @@ def config_conciliacion_compras():
             )
         else:
             flash(_("Configuración de conciliación de compras guardada correctamente."), "success")
-        return redirect(url_for("admin.config_conciliacion_compras", company=company))
+        return redirect(url_for(ADMIN_CONFIG_CONCILIACION_COMPRAS, company=company))
 
     configs = (
         database.session.execute(database.select(PurchaseMatchingConfig).order_by(PurchaseMatchingConfig.company))
@@ -1567,10 +1576,10 @@ def config_conciliacion_ventas():
         company = request.form.get("company") or ""
         if not company:
             flash(_(DEBE_SELECCIONAR_COMPANIA_MSG), "danger")
-            return redirect(url_for("admin.config_conciliacion_ventas"))
+            return redirect(url_for(ADMIN_CONFIG_CONCILIACION_VENTAS))
         if not _matching_config_form_is_complete("sales"):
             flash(_("El formulario de configuración de matching está incompleto; no se guardaron cambios."), "danger")
-            return redirect(url_for("admin.config_conciliacion_ventas", company=company))
+            return redirect(url_for(ADMIN_CONFIG_CONCILIACION_VENTAS, company=company))
 
         config = database.session.execute(database.select(SalesMatchingConfig).filter_by(company=company)).scalar_one_or_none()
         if config is None:
@@ -1595,7 +1604,7 @@ def config_conciliacion_ventas():
         except ValueError as exc:
             database.session.rollback()
             flash(_(str(exc)), "danger")
-            return redirect(url_for("admin.config_conciliacion_ventas", company=company))
+            return redirect(url_for(ADMIN_CONFIG_CONCILIACION_VENTAS, company=company))
         database.session.commit()
         if isinstance(pending, ApprovalRequest):
             flash(
@@ -1604,7 +1613,7 @@ def config_conciliacion_ventas():
             )
         else:
             flash(_("Configuración de conciliación de ventas guardada correctamente."), "success")
-        return redirect(url_for("admin.config_conciliacion_ventas", company=company))
+        return redirect(url_for(ADMIN_CONFIG_CONCILIACION_VENTAS, company=company))
 
     configs = (
         database.session.execute(database.select(SalesMatchingConfig).order_by(SalesMatchingConfig.company)).scalars().all()
