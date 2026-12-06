@@ -1219,7 +1219,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_delivery_service_lines_1226.py` | 2 | audited; KEEP 2: una factura mixta con `update_inventory=True` crea DN solo con la línea inventariable y deja stock 5→4, y una factura solo de servicios no crea DN ni exige bodega; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1226 |
 | `tests/test_sales_detail_cta_permissions.py` | 4 | audited; REFACTOR 1: `del entorno_contable`. KEEP 4: un lector de ventas ve factura/orden en borrador sin enlaces de edición, duplicación, envío ni carga de adjuntos, y no ve anulación de documentos aprobados; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.78 por W0621); commit local pendiente de push; Refs: #2056 |
 | `tests/test_sales_duplicate_source_relations.py` | 2 | audited; KEEP 2: duplicar factura conserva descuento 10/10 y elimina vínculos de origen, con validación de importes; duplicar entrega conserva descuento 10/20 y su relación de línea con la orden; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.63 por W0621); sin cambios; Refs: #1617, #1618 |
-| `tests/test_sales_form_decimal_validation.py` | 15 | pending |
+| `tests/test_sales_form_decimal_validation.py` | 15 | audited; REFACTOR 1: `del entorno_contable`. KEEP 15: `abc`, `NaN`, `Infinity` y `-Infinity` en qty/rate lanzan validación, un valor finito conserva 12.75, y el POST real de pedido devuelve el mensaje sin persistir; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.17 por R0913/R0917 del caso parametrizado); commit local pendiente de push; Refs: #1544 |
 | `tests/test_sales_invoice_customer_name_1805.py` | 1 | pending |
 | `tests/test_sales_invoice_delivery_ownership_1812.py` | 5 | pending |
 | `tests/test_sales_invoice_detail_type_label.py` | 4 | pending |
@@ -9312,6 +9312,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: copiar vínculos en la factura duplicaría consumo; perder la relación en la entrega rompería el flujo. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app SQLite estática; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.63 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_form_decimal_validation.py`
+
+- Módulo: O2C / validación decimal de formularios de venta (#1544).
+- Línea base y final: 15 passed en 14.82 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se declaró `del entorno_contable`; Pylint 9.17. KEEP 15: `abc`, `NaN`, `Infinity` y `-Infinity` en cantidad o tarifa lanzan validación con el mensaje esperado; `12.75` conserva precisión; el POST real de pedido responde 200 con el mensaje y no persiste el documento.
+- Recálculo/contrato: un decimal inválido no debe escapar como `InvalidOperation` ni crear el documento. Las pruebas usan el parser y la ruta reales.
+- Capacidad de detección: aceptar `NaN` o infinito rompería importes y totales. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.17 pasan. Pylint conserva R0913/R0917 por la firma parametrizada. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1544.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
