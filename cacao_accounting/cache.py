@@ -47,6 +47,7 @@ class DummyCache:
 
     def set(self, key: str, value: Any, timeout: int = 0) -> None:
         """Guarda un valor en la caché."""
+        del timeout
         self._data[key] = value
 
     def delete(self, key: str) -> None:

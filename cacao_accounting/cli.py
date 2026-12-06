@@ -652,6 +652,7 @@ completion.group = "System"  # type: ignore[attr-defined]
 
 def linea_comandos_main(as_module: bool = False) -> None:  # pragma: no cover
     """Ejecuta la linea de comandos con identidad propia de Cacao Accounting."""
+    del as_module
     linea_comandos.main(prog_name=NOMBRE_PROGRAMA, args=sys.argv[1:])
 
 
