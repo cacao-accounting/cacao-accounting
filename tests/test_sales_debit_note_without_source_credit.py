@@ -194,7 +194,7 @@ def test_nota_debito_sin_origen_al_dia_no_bloquea_la_venta(credit_scene):
 def _post_debit_note_no_source(entorno, *, customer_id: str, suffix: str, posting_date: date, amount: str) -> str:
     from cacao_accounting.approval_engine import approved_execution
     from cacao_accounting.contabilidad.posting_service import submit_document
-    from cacao_accounting.database import Accounts, Item, SalesInvoice, SalesInvoiceItem, UOM, User
+    from cacao_accounting.database import Accounts, Item, SalesInvoiceItem, UOM, User
     from cacao_accounting.internal_control_service import audit_actor
 
     with entorno.app.app_context():
@@ -282,7 +282,7 @@ def _create_and_submit_payment(entorno, *, customer_id: str, invoice_id: str, am
 
 
 def test_nota_debito_sin_origen_vencida_bloquea_y_pago_restaura(entorno_contable_aislado):
-    """#2289: ND sin origen contabilizada real bloquea por vencimiento; pagos/cancelaci?n restauran."""
+    """#2289: ND sin origen contabilizada real bloquea por vencimiento; pagos/cancelación restauran."""
     from cacao_accounting.approval_engine import approved_execution
     from cacao_accounting.contabilidad.posting_service import cancel_document
     from cacao_accounting.database import PaymentEntry, SalesInvoice, User
