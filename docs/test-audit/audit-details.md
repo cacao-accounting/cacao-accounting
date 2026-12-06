@@ -1229,7 +1229,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_invoice_edit_discounts.py` | 2 | audited; REFACTOR 1: `del entorno_contable`. KEEP 2: la edición carga `discount_percentage=10` y `discount_amount=10`, y guardar sin cambios conserva 10/10 y neto 90; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.75 por W0621); commit local pendiente de push; Refs: #2112 |
 | `tests/test_sales_invoice_item_category_tax_flow.py` | 3 | audited; REFACTOR 1: `del entorno_contable`. KEEP 3: la regla restringida calcula IVA 10 sobre el subtotal categorizado 100, lo persiste y restaura la categoría; los subtotales excluyen líneas sin categoría (120 de 200); una segunda categoría fuera de la permitida no se grava (base 60, impuesto 6); baseline/final 3 passed con xdist; seis linters OK (Pylint 9.80); commit local pendiente de push; Refs: #1353 |
 | `tests/test_sales_line_indexes.py` | 3 | audited; KEEP 3: índices con huecos devuelven solo los presentes y deduplican alias `01`, un formulario sin la familia no produce índices y un sufijo de 5000 dígitos se ignora sin romper; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1039 |
-| `tests/test_sales_lists_zero_total.py` | 6 | pending |
+| `tests/test_sales_lists_zero_total.py` | 6 | audited; REFACTOR 1: docstring del caso. KEEP 6: los seis listados de venta renderizan “NIO 0.00” con total cero; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.00 por firma parametrizada); commit local pendiente de push; Refs: #1555 |
 | `tests/test_sales_note_sibling_delivery_flows_2360.py` | 4 | pending |
 | `tests/test_sales_notes_payment_status_1570.py` | 12 | pending |
 | `tests/test_sales_order_closed_cancel_reservation.py` | 5 | pending |
@@ -9412,6 +9412,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: iterar solo índices consecutivos perdería líneas tras un hueco; `int()` sin protección lanzaría excepción. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: prueba pura; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_lists_zero_total.py`
+
+- Módulo: O2C / listados de venta, presentación de total cero (#1555).
+- Línea base y final: 6 passed en 18.76 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se agregó docstring; Pylint 9.00. KEEP 6: solicitud, cotización, orden, entrega, factura y notas de crédito renderizan “NIO 0.00” con total cero.
+- Recálculo/contrato: un total cero debe mostrarse, no ocultarse como si faltara el dato. Las pruebas renderizan las plantillas reales.
+- Capacidad de detección: una condición falsa sobre el importe ocultaría el total cero. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: render puro; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.00 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1555.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
