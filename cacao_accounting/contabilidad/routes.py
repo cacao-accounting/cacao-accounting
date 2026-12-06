@@ -141,7 +141,7 @@ from cacao_accounting.version import APPNAME
 from cacao_accounting.i18n import _, _l
 
 CONFLICTO_AL_GUARDAR = (
-    "No se pudo guardar porque los datos entran en conflicto " "con otro registro. Revise el código y las referencias."
+    "No se pudo guardar porque los datos entran en conflicto " + "con otro registro. Revise el código y las referencias."
 )
 CONTABILIDAD_EDITAR_ENTIDAD = "Contabilidad | Editar Entidad"
 EDITAR_UNIDAD_DE_NEGOCIO = "Editar Unidad de Negocio"
