@@ -9,7 +9,7 @@ import json
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Any, Sequence
+from typing import Any, Sequence, cast
 
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
@@ -174,13 +174,18 @@ def create_journal_draft(
         raise JournalValidationError(_("El cierre fiscal solo puede crearse desde el servicio de cierre."))
     if data.is_fiscal_year_closing and not data.is_closing:
         raise JournalValidationError(_("El cierre fiscal debe marcarse también como comprobante de cierre."))
-    data = replace(
-        data,
-        books=_authorized_journal_books(data.company, data.books, user_id, "crear"),
+    data = cast(
+        JournalDraftInput,
+        replace(
+            data,
+            books=_authorized_journal_books(data.company, data.books, user_id, "crear"),
+        ),
     )
     _validate_journal_lines(data, allow_inactive_accounts=source_economic_line_ids is not None)
     books = _resolve_journal_books(data)
-    data = _apply_journal_rounding(data, books, preserve_existing=source_economic_line_ids is not None)
+    data = cast(
+        JournalDraftInput, _apply_journal_rounding(data, books, preserve_existing=source_economic_line_ids is not None)
+    )
     _validate_balanced_lines(data, books=books, allow_inactive_accounts=source_economic_line_ids is not None)
     _validate_line_books(data.company, data.books, data.lines)
     _validate_ar_ap_lines(data.company, data.lines, validate_references=source_economic_line_ids is None)
