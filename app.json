@@ -53,6 +53,6 @@
     }
   ],
   "scripts": {
-    "postdeploy": "cacaoctl db init"
+    "postdeploy": "python -c \"from cacao_accounting import command; command()\" db init"
   }
 }
