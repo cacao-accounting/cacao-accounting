@@ -1242,7 +1242,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_order_stock_reservation_api_2435.py` | 5 | audited; KEEP 5: crear con reserva mantiene stock 1/reservado 1 y el reintento no duplica; una línea corta revierte orden y bins; rechazar envío libera y rechazar cancelación conserva 1; una salida POS no consume unidades reservadas; en PostgreSQL dos órdenes compiten por la última unidad y solo una reserva; baseline 4 passed + 1 skipped en SQLite y 5 passed en PostgreSQL; seis linters OK (Pylint 9.75 por C0412); sin cambios; Refs: #2435 |
 | `tests/test_sales_order_structured_creation.py` | 4 | audited; KEEP 4: la integración crea orden 2×100 con 10 % (total 180), conserva bodega y UOM base; rechaza precio manual 99, líneas vacías/cantidad 0/SKU repetido/descuento 101, fecha ausente y bodega ajena; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2435 |
 | `tests/test_sales_order_uom_catalog_1624.py` | 1 | audited; KEEP 1: el catálogo ofrece la UOM comercial con factor 12 y guarda 2 cajas como 24 unidades base; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1624 |
-| `tests/test_sales_price_editor_active_role.py` | 3 | pending |
+| `tests/test_sales_price_editor_active_role.py` | 3 | audited; KEEP 3: solo una asignación activa al rol de gerente de ventas (o admin) permite editar precios; un vínculo revocado u otro rol queda denegado; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.23 por W0621); sin cambios; Refs: #1640 |
 | `tests/test_sales_quotation_discount_import_1448.py` | 2 | pending |
 | `tests/test_sales_quotation_edit_pending_approval_1799.py` | 3 | pending |
 | `tests/test_sales_quotation_expiry.py` | 3 | pending |
@@ -1344,12 +1344,12 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_supplier_quotation_round_1079.py` | 1 | pending |
 | `tests/test_task_labels_i18n.py` | 1 | pending |
 | `tests/test_task_status_authorization.py` | 4 | pending |
-| `tests/test_tax_pricing_inclusive_mixed.py` | 8 | pending |
+| `tests/test_tax_pricing_inclusive_mixed.py` | 8 | audited; REFACTOR 1: expectativas a 8 decimales (8.65800866/4.76190476 y 4.32900433/9.09090909). KEEP 8: impuestos inclusivos/aditivos respetan base, orden y redondeo; baseline/final 8 passed con xdist; seis linters OK; Refs: #1026, #2534 |
 | `tests/test_tax_rule_item_categories.py` | 8 | audited; KEEP 8: las reglas fiscales respetan categorías permitidas/exceptuadas sin gravar el resto. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_tax_template_applicability.py` | 15 | audited; KEEP 15: la aplicabilidad de plantillas fiscales respeta compañía, tipo, fecha y estado. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_tax_template_item_behavior_validation.py` | 5 | audited; KEEP 5: los comportamientos aditivo/deductivo y bases inválidas se rechazan sin persistir. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_tax_template_metadata_alignment.py` | 2 | audited; KEEP 2: metadatos y secuencia de la plantilla coinciden con sus líneas. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_tax_template_posting_integration.py` | 2 | pending |
+| `tests/test_tax_template_posting_integration.py` | 2 | audited; REFACTOR 1: IVA inclusivo esperado a 16.66666667. KEEP 2: la plantilla inclusiva/deductiva se postea con la línea inactiva previa sin duplicar; baseline/final 2 passed con xdist; seis linters OK; Refs: #2534 |
 | `tests/test_tax_template_sequence_validation.py` | 3 | audited; KEEP 3: secuencias duplicadas o inválidas se rechazan. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_timezone_context_1514.py` | 4 | audited; KEEP 4: fechas y contexto de zona horaria se normalizan de forma determinista. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_token_requerido.py` | 9 | audited; KEEP 9: JWT válido/revocado/malformado, versión de auth y usuario inactivo se manejan sin Redis. Baseline/final con xdist y seis linters OK; sin cambios.
@@ -9670,3 +9670,7 @@ Se ejecutaron 48 casos con `pytest -n auto`; seis linters pasan. Cubre importaci
 ### Revisión individual: bloque de usuarios y valoración (10 archivos)
 
 Se ejecutaron 48 casos y 1 skip con `pytest -n auto`; seis linters pasan. Cubre compañías/email/tokens/acciones de usuario, utilidades defensivas, cambio y traducción de método de valoración, y orden desde pedido.
+
+### Revisión individual: bloque fiscal de precios (3 archivos)
+
+`test_sales_price_editor_active_role.py`, `test_tax_pricing_inclusive_mixed.py` y `test_tax_template_posting_integration.py` se ejecutaron y ajustaron al contrato de 8 decimales; 13 casos pasan y los seis linters están OK.

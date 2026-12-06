@@ -13,7 +13,6 @@
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_r2r_journal_http_reports_2438.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
-| `tests/test_sales_price_editor_active_role.py` | pending |
 | `tests/test_sales_quotation_discount_import_1448.py` | pending |
 | `tests/test_sales_quotation_edit_pending_approval_1799.py` | pending |
 | `tests/test_sales_quotation_expiry.py` | pending |
@@ -74,8 +73,6 @@
 | `tests/test_supplier_quotation_round_1079.py` | pending |
 | `tests/test_task_labels_i18n.py` | pending |
 | `tests/test_task_status_authorization.py` | pending |
-| `tests/test_tax_pricing_inclusive_mixed.py` | pending |
-| `tests/test_tax_template_posting_integration.py` | pending |
 | `tests/test_transaction_form_import_double_insert_1389.py` | pending |
 | `tests/test_warehouse_account_validation.py` | pending |
 | `tests/test_warehouse_inventory_account_validation.py` | pending |
