@@ -124,6 +124,9 @@ def _seed_landed_cost() -> ImportLandedCost:
         document_no=f"PI-{uuid4().hex[:8]}",
         posting_date=date(2026, 5, 20),
         docstatus=1,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
     )
     database.session.add(invoice)
     database.session.flush()
@@ -133,6 +136,8 @@ def _seed_landed_cost() -> ImportLandedCost:
         posting_date=date(2026, 5, 20),
         document_type="import_landed_cost",
         allocation_method="by_weight",
+        transaction_currency="NIO",
+        base_currency="NIO",
         exchange_rate=Decimal("1"),
     )
     database.session.add(documento)

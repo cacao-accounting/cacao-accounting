@@ -16,7 +16,7 @@ import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import database
+from cacao_accounting.database import Currency, database
 from cacao_accounting.contabilidad.arap_allocation import (
     AllocationIdempotencyError,
     AllocationLine,
@@ -41,6 +41,11 @@ def allocation_scenario_fixture():
             "MODO_ESCRITORIO": False,
         }
     )
+    with app.app_context():
+        database.create_all()
+        if database.session.get(Currency, "NIO") is None:
+            database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
+            database.session.commit()
     item = ARAPOpenItem(
         document_id="INV-1",
         document_type="sales_invoice",
