@@ -134,11 +134,13 @@ PAYMENT_TYPES = ("pay", "receive", "internal_transfer", "debit_note", "credit_no
 
 
 def currency_decimals(currency_code: str | None) -> int:
-    """Devuelve los decimales configurados para una moneda, limitados a 8."""
-    try:
-        return configured_currency_decimals(currency_code, default=2)
-    except ValueError:
-        return 2
+    """Devuelve los decimales configurados para una moneda, limitados a 8.
+
+    Sin precisión configurada la operación se bloquea (#2534), como en el
+    resto de los caminos de posting: nunca se asume una escala de dos
+    decimales para una moneda no configurada.
+    """
+    return configured_currency_decimals(currency_code)
 
 
 def _safe_bank_reconciliation_candidates(transaction: BankTransaction) -> list[Any]:
@@ -1608,7 +1610,7 @@ def petty_cash_ledger_balance_in_fund_currency(petty_cash: PettyCashAccount, as_
     try:
         ledger_balance = petty_cash_ledger_balance(petty_cash, as_of_date)
         return _petty_cash_ledger_balance_in_fund_currency(petty_cash, ledger_balance, as_of_date)
-    except (PostingError, PrimaryLedgerUnavailableError):
+    except (PostingError, PrimaryLedgerUnavailableError, CurrencyPrecisionError):
         return None
 
 
@@ -2151,15 +2153,20 @@ def _petty_cash_replenishment_bank_amount(
             else Decimal("1")
         )
         if bank_currency == fund_currency:
-            return fund_amount, bank_rate
-        fund_rate = (
-            _lookup_exchange_rate(fund_currency, base_currency, posting_date)
-            if fund_currency != base_currency
-            else Decimal("1")
-        )
+            converted_amount = fund_amount
+        else:
+            fund_rate = (
+                _lookup_exchange_rate(fund_currency, base_currency, posting_date)
+                if fund_currency != base_currency
+                else Decimal("1")
+            )
+            converted_amount = (fund_amount * fund_rate) / bank_rate
     except PostingError as exc:
         raise ValueError(str(exc)) from exc
-    bank_amount = ((fund_amount * fund_rate) / bank_rate).quantize(Decimal("0.00000001"))
+    try:
+        bank_amount = converted_amount.quantize(money_quantum(currency_decimals(bank_currency)))
+    except CurrencyPrecisionError as exc:
+        raise ValueError(_("La moneda del banco requiere precisión decimal configurada.")) from exc
     return bank_amount, bank_rate
 
 

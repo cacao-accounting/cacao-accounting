@@ -3,11 +3,14 @@
 
 """Regression coverage for configured currency precision in issue #2534."""
 
+from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 
+from cacao_accounting.bancos.services import _petty_cash_replenishment_bank_amount
+from cacao_accounting.bancos.services import currency_decimals as bank_currency_decimals
 from cacao_accounting.numbers import money_quantum, quantize_money
 from cacao_accounting.contabilidad.posting_service import _to_company_currency
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals, quantize_currency_amount
@@ -97,3 +100,42 @@ def test_currency_precision_fallback_is_opt_in_and_invalid_configuration_fails(e
             currency_decimals(invalid_precision_code, default=2)
         with pytest.raises(CurrencyPrecisionError, match="outside the supported range"):
             currency_decimals("MISSING", default=9)
+
+
+def test_bank_currency_decimals_require_configured_precision(entorno_contable_aislado) -> None:
+    """Caja chica no asume dos decimales: sin configuración configurada bloquea."""
+    env = entorno_contable_aislado
+    with env.app.app_context():
+        assert bank_currency_decimals("NIO") == 2
+        three_decimals_code = f"T{uuid4().hex[:6].upper()}"
+        database.session.add(Currency(code=three_decimals_code, name="Tres decimales", decimals=3, active=True))
+        missing_precision_code = f"M{uuid4().hex[:6].upper()}"
+        database.session.add(Currency(code=missing_precision_code, name="Sin precisión", decimals=None, active=True))
+        database.session.flush()
+        assert bank_currency_decimals(three_decimals_code) == 3
+        with pytest.raises(CurrencyPrecisionError, match="no configured decimal precision"):
+            bank_currency_decimals(missing_precision_code)
+        with pytest.raises(CurrencyPrecisionError, match="no configured decimal precision"):
+            bank_currency_decimals(f"X{uuid4().hex[:6].upper()}")
+
+
+def test_petty_cash_replenishment_bank_amount_uses_bank_currency_scale(entorno_contable_aislado) -> None:
+    """El importe persistido del pago respeta la escala de la moneda del banco."""
+    env = entorno_contable_aislado
+    with env.app.app_context():
+        bank_amount, exchange_rate = _petty_cash_replenishment_bank_amount(
+            Decimal("10.006"), "NIO", "NIO", "NIO", date(2026, 5, 15)
+        )
+        assert bank_amount == Decimal("10.01")
+        assert exchange_rate == Decimal("1")
+        missing_precision_code = f"M{uuid4().hex[:6].upper()}"
+        database.session.add(Currency(code=missing_precision_code, name="Sin precisión", decimals=None, active=True))
+        database.session.flush()
+        with pytest.raises(ValueError, match="moneda del banco requiere precisión"):
+            _petty_cash_replenishment_bank_amount(
+                Decimal("10.00"),
+                missing_precision_code,
+                missing_precision_code,
+                missing_precision_code,
+                date(2026, 5, 15),
+            )
