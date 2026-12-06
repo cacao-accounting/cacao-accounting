@@ -324,6 +324,7 @@ def test_dos_sesiones_concurrentes_dejan_un_nombre_y_un_conflicto(tmp_path, monk
         database.session.remove()
 
     barrier = Barrier(2, timeout=30)
+    nombre_concurrente = f"Caja concurrente {suffix}"
 
     def pasar_prechequeo(*_args, **_kwargs):
         barrier.wait(timeout=10)
@@ -336,7 +337,7 @@ def test_dos_sesiones_concurrentes_dejan_un_nombre_y_un_conflicto(tmp_path, monk
             try:
                 update_petty_cash_account(
                     database.session.get(PettyCashAccount, fondo_id),
-                    name="Caja concurrente",
+                    name=nombre_concurrente,
                     account_id=account_id,
                     currency="NIO",
                     notes="Concurrencia real",
@@ -355,8 +356,8 @@ def test_dos_sesiones_concurrentes_dejan_un_nombre_y_un_conflicto(tmp_path, monk
             fondos = (
                 database.session.execute(database.select(PettyCashAccount).where(PettyCashAccount.id.in_(ids))).scalars().all()
             )
-            assert sum(fondo.name == "Caja concurrente" for fondo in fondos) == 1
-            assert {fondo.name for fondo in fondos} <= {"Caja concurrente", f"Primero {suffix}", f"Segundo {suffix}"}
+            assert sum(fondo.name == nombre_concurrente for fondo in fondos) == 1
+            assert {fondo.name for fondo in fondos} <= {nombre_concurrente, f"Primero {suffix}", f"Segundo {suffix}"}
     finally:
         with app.app_context():
             database.session.remove()
