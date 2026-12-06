@@ -75,17 +75,7 @@
 | `tests/test_task_labels_i18n.py` | pending |
 | `tests/test_task_status_authorization.py` | pending |
 | `tests/test_tax_pricing_inclusive_mixed.py` | pending |
-| `tests/test_tax_rule_item_categories.py` | pending |
-| `tests/test_tax_template_applicability.py` | pending |
-| `tests/test_tax_template_item_behavior_validation.py` | pending |
-| `tests/test_tax_template_metadata_alignment.py` | pending |
 | `tests/test_tax_template_posting_integration.py` | pending |
-| `tests/test_tax_template_sequence_validation.py` | pending |
-| `tests/test_timezone_context_1514.py` | pending |
-| `tests/test_token_requerido.py` | pending |
-| `tests/test_tooling_config_contract.py` | pending |
-| `tests/test_transaction_form_import_1448_1449_1450.py` | pending |
-| `tests/test_transaction_form_import_description_1451.py` | pending |
 | `tests/test_transaction_form_import_double_insert_1389.py` | pending |
 | `tests/test_transaction_form_import_warehouse_1452.py` | pending |
 | `tests/test_transaction_form_item_tracking.py` | pending |

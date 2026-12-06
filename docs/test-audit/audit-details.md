@@ -1345,17 +1345,17 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_task_labels_i18n.py` | 1 | pending |
 | `tests/test_task_status_authorization.py` | 4 | pending |
 | `tests/test_tax_pricing_inclusive_mixed.py` | 8 | pending |
-| `tests/test_tax_rule_item_categories.py` | 8 | pending |
-| `tests/test_tax_template_applicability.py` | 15 | pending |
-| `tests/test_tax_template_item_behavior_validation.py` | 5 | pending |
-| `tests/test_tax_template_metadata_alignment.py` | 2 | pending |
+| `tests/test_tax_rule_item_categories.py` | 8 | audited; KEEP 8: las reglas fiscales respetan categorías permitidas/exceptuadas sin gravar el resto. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_tax_template_applicability.py` | 15 | audited; KEEP 15: la aplicabilidad de plantillas fiscales respeta compañía, tipo, fecha y estado. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_tax_template_item_behavior_validation.py` | 5 | audited; KEEP 5: los comportamientos aditivo/deductivo y bases inválidas se rechazan sin persistir. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_tax_template_metadata_alignment.py` | 2 | audited; KEEP 2: metadatos y secuencia de la plantilla coinciden con sus líneas. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_tax_template_posting_integration.py` | 2 | pending |
-| `tests/test_tax_template_sequence_validation.py` | 3 | pending |
-| `tests/test_timezone_context_1514.py` | 4 | pending |
-| `tests/test_token_requerido.py` | 9 | pending |
-| `tests/test_tooling_config_contract.py` | 2 | pending |
-| `tests/test_transaction_form_import_1448_1449_1450.py` | 4 | pending |
-| `tests/test_transaction_form_import_description_1451.py` | 1 | pending |
+| `tests/test_tax_template_sequence_validation.py` | 3 | audited; KEEP 3: secuencias duplicadas o inválidas se rechazan. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_timezone_context_1514.py` | 4 | audited; KEEP 4: fechas y contexto de zona horaria se normalizan de forma determinista. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_token_requerido.py` | 9 | audited; KEEP 9: JWT válido/revocado/malformado, versión de auth y usuario inactivo se manejan sin Redis. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_tooling_config_contract.py` | 2 | audited; KEEP 2: la configuración de herramientas cubre black/ruff/flake8/mypy y límites del proyecto. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_transaction_form_import_1448_1449_1450.py` | 4 | audited; KEEP 4: la importación al formulario conserva líneas, bodegas y evita duplicados. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_transaction_form_import_description_1451.py` | 1 | audited; KEEP 1: la descripción importada se conserva en la línea del formulario. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_transaction_form_import_double_insert_1389.py` | 1 | pending |
 | `tests/test_transaction_form_import_warehouse_1452.py` | 4 | pending |
 | `tests/test_transaction_form_item_tracking.py` | 3 | pending |
@@ -9658,3 +9658,7 @@ Se ejecutaron 45 casos con `pytest -n auto`; seis linters pasan. Cubre ajustes, 
 ### Revisión individual: bloque de trazabilidad y ledger de stock (10 archivos)
 
 Se ejecutaron 76 casos con `pytest -n auto`; seis linters pasan. Cubre reutilización, hidratación/escape de fuente, bodegas por propósito, valor funcional cero, append-only del libro de stock, ajustes negativos y conciliación (permisos y duplicados).
+
+### Revisión individual: bloque fiscal, tokens y formularios (10 archivos)
+
+Se ejecutaron 53 casos con `pytest -n auto`; seis linters pasan. Cubre reglas/plantillas fiscales, zona horaria, JWT sin Redis, contrato de herramientas e importación al formulario (líneas, bodegas, descripción y duplicados).
