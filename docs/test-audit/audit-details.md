@@ -1210,7 +1210,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_audit_update_inventory.py` | 1 | audited; REFACTOR 1: `del entorno_contable`, Pylint 10/10. KEEP 1: activar `update_inventory` en la edición deja en `AuditTrail` un cambio `before=False`/`after=True`; baseline/final 1 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2111 |
 | `tests/test_sales_cancel_error_message_1801.py` | 3 | audited; REFACTOR 1: parámetros keyword-only. KEEP 3: si `log_cancel` falla por SQLAlchemyError, pedido, cotización y orden no muestran el mensaje de éxito y conservan `docstatus=1`; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.78 por R0913); commit local pendiente de push; Refs: #1801 |
 | `tests/test_sales_cancellation_lock.py` | 3 | pending |
-| `tests/test_sales_catalog_price_currency.py` | 7 | pending |
+| `tests/test_sales_catalog_price_currency.py` | 10 | audited; KEEP 10: la lista USD se convierte a NIO con tasa histórica 36.50 (3650) y directo en USD queda 100; la API bloquea sin moneda, sin tasa y con lista sin moneda; el precio unitario conserva 8 decimales y la conversión 0.00000002×36.50=0.00000073; la solicitud persiste rate 1.12345678 y total 1.12; el guardado rechaza el precio origen y acepta el convertido, y bloquea sin tasa; baseline/final 10 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2107 |
 | `tests/test_sales_catalog_price_quantity.py` | 6 | pending |
 | `tests/test_sales_credit_limit_concurrency.py` | 2 | pending |
 | `tests/test_sales_credit_note_source_links.py` | 8 | pending |
@@ -9212,6 +9212,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: continuar al mensaje de éxito tras el rollback mentiría al usuario. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.78 pasan. Pylint conserva `R0913`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1801.
+
+### Revisión individual: `tests/test_sales_catalog_price_currency.py`
+
+- Módulo: O2C / precios de catálogo, conversión multimoneda y precisión (#2107).
+- Línea base y final: 10 passed en 22.76 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 10. USD→NIO usa tasa histórica 36.50 y da 3650; misma moneda conserva 100 y tasa 1; la API bloquea sin moneda, sin tasa o con lista sin moneda; 1.12345678 conserva 8 decimales y 0.00000002×36.50 = 0.00000073; la solicitud persiste rate 1.12345678 con total 1.12; el guardado rechaza el precio origen y acepta el convertido, y no persiste sin tasa.
+- Recálculo/contrato: 100 × 36.50 = 3650; 0.00000002 × 36.50 = 0.00000073; el total de línea se redondea a la moneda (2 decimales) sin perder el rate unitario. Las pruebas usan servicios, API y persistencia reales.
+- Capacidad de detección: usar el importe origen como NIO inflaría el precio 36.5 veces; redondear el unitario a 4 decimales perdería precisión. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
