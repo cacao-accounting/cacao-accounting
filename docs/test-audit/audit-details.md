@@ -1276,15 +1276,15 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_session_security_lockout_minutes.py` | 11 | audited; KEEP 11: el bloqueo por intentos respeta minutos y no bloquea de más/menos. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_setup_catalog_language_selection.py` | 15 | audited; KEEP 15: el setup selecciona catálogo/idioma y no crea compañía con mapping inválido. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_setup_claim_existing_false.py` | 1 | audited; KEEP 1: el setup no reclama una instalación existente cuando claim está desactivado. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_setup_company_country.py` | 1 | pending |
-| `tests/test_setup_company_errors.py` | 7 | pending |
-| `tests/test_setup_config_guard.py` | 6 | pending |
-| `tests/test_setup_finalize_once.py` | 6 | pending |
-| `tests/test_setup_petty_cash_currency.py` | 1 | pending |
-| `tests/test_smart_select_accessibility_2336.py` | 8 | pending |
-| `tests/test_smart_select_markup.py` | 2 | pending |
-| `tests/test_spreadsheet_export_sanitization.py` | 11 | pending |
-| `tests/test_statement_service_contract.py` | 3 | pending |
+| `tests/test_setup_company_country.py` | 1 | audited; KEEP 1: el país de la compañía se valida/persiste en setup. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_setup_company_errors.py` | 7 | audited; KEEP 7: errores de compañía en setup se muestran sin crear registros parciales. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_setup_config_guard.py` | 6 | audited; KEEP 6: setup no reescribe configuración global existente sin autorización. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_setup_finalize_once.py` | 6 | audited; KEEP 6: finalizar setup es idempotente y crea una sola compañía; reintentos/concurrencia fallan cerrado. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_setup_petty_cash_currency.py` | 1 | audited; KEEP 1: la caja chica de setup usa una moneda válida. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_smart_select_accessibility_2336.py` | 8 | audited; KEEP 8: smart-select mantiene roles/aria y navegación accesible. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_smart_select_markup.py` | 2 | audited; KEEP 2: el markup de smart-select conserva atributos y estructura. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_spreadsheet_export_sanitization.py` | 11 | audited; KEEP 11: la exportación sanitiza fórmulas y valores peligrosos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_statement_service_contract.py` | 3 | audited; KEEP 3: el contrato del servicio de extractos conserva tipos y errores. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_adjustment_contract.py` | 6 | audited; KEEP 6: ajustes positivos/negativos validan cantidad, valor y cuenta sin dejar stock negativo. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_batch_value_adjustment_1878.py` | 4 | audited; KEEP 4 (3 passed, 1 skipped PostgreSQL): un ajuste de solo valor no deja el lote negativo; una salida posterior se rechaza y conserva valor 2; ajuste y salida concurrentes comparten lock y solo uno confirma; dos ajustes SQLite de 8 contra 10 dejan uno aceptado y uno rechazado; baseline/final 3 passed + 1 skipped con xdist; seis linters OK (Pylint 9.32); sin cambios; Refs: #1878, #2373 |
 | `tests/test_stock_bin_insert_race.py` | 4 | audited; KEEP 4 (3 passed, 1 skipped PostgreSQL): el helper reutiliza un bin existente o crea uno nuevo; dos sesiones PostgreSQL compiten por el primer bin, una bloquea y ambas acumulan 2+3=5 y 20+45=65; el posting rechaza bodega de otra compañía; baseline/final 3 passed + 1 skipped con xdist; seis linters OK; sin cambios; Refs: #332, #2358 |
@@ -9694,3 +9694,7 @@ Se ejecutaron 49 casos con `pytest -n auto`; seis linters pasan. Cubre alcance p
 ### Revisión individual: bloque de seriales, servidor y sesión (10 archivos)
 
 Se ejecutaron 58 casos y 2 skip con `pytest -n auto`; seis linters pasan. Cubre seriales/cancelaciones, concurrencia de posting/salida, arranque del servidor, credenciales, seguridad de sesión y setup de catálogo/claim.
+
+### Revisión individual: bloque de setup, UI y exportación (9 archivos)
+
+Se ejecutaron 45 casos con `pytest -n auto`; seis linters pasan. Cubre setup de compañía/configuración/finalización, caja chica, accesibilidad y markup de smart-select, sanitización de exportación y contrato de extractos.

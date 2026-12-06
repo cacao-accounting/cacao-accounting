@@ -16,15 +16,6 @@
 | `tests/test_saved_report_views.py` | pending |
 | `tests/test_schema_contract_i18n.py` | pending |
 | `tests/test_schema_upgrade_contract.py` | pending |
-| `tests/test_setup_company_country.py` | pending |
-| `tests/test_setup_company_errors.py` | pending |
-| `tests/test_setup_config_guard.py` | pending |
-| `tests/test_setup_finalize_once.py` | pending |
-| `tests/test_setup_petty_cash_currency.py` | pending |
-| `tests/test_smart_select_accessibility_2336.py` | pending |
-| `tests/test_smart_select_markup.py` | pending |
-| `tests/test_spreadsheet_export_sanitization.py` | pending |
-| `tests/test_statement_service_contract.py` | pending |
 | `tests/test_warehouse_inventory_account_validation.py` | pending |
 | `tests/test_warehouse_required_inventory_account_1739.py` | pending |
 | `tests/test_withholding_certificate_cancelled_reissue.py` | pending |
