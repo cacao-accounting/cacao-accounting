@@ -519,6 +519,131 @@ def test_cross_currency_debit_note_books_residual_at_eight_decimals(entorno_cont
         )
 
 
+def test_settlement_multireference_uses_independent_oracle(entorno_contable_aislado):
+    """El settlement agrega varias referencias y conserva saldos derivados."""
+    from cacao_accounting.accounting_engine.document_builders import (
+        _payment_build_spec,
+        _payment_settlement_amounts,
+    )
+    from cacao_accounting.accounting_engine.settlement.engine import SettlementEngine, SettlementOptions
+    from cacao_accounting.database import (
+        DocumentRelation,
+        PaymentEntry,
+        PaymentReference,
+        Party,
+        PurchaseInvoice,
+    )
+
+    with entorno_contable_aislado.app.app_context():
+        supplier = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
+        invoices = []
+        references = []
+        payment = PaymentEntry(
+            company="cacao",
+            payment_type="pay",
+            party_type="supplier",
+            party_id=supplier.id,
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            paid_amount=Decimal("100.00"),
+            received_amount=Decimal("100.00"),
+            base_paid_amount=Decimal("100.00"),
+            base_received_amount=Decimal("100.00"),
+            currency="NIO",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            document_no=f"PAY-MULTI-{uuid4().hex[:8]}",
+        )
+        database.session.add(payment)
+        database.session.flush()
+        for index, total in enumerate((Decimal("33.33"), Decimal("66.67")), start=1):
+            invoice = PurchaseInvoice(
+                company="cacao",
+                document_type="purchase_invoice",
+                document_no=f"PI-MULTI-{index}",
+                supplier_id=supplier.id,
+                supplier_name=supplier.name,
+                posting_date=date(2026, 5, 15),
+                docstatus=1,
+                transaction_currency="NIO",
+                base_currency="NIO",
+                exchange_rate=Decimal("1"),
+                grand_total=total,
+                outstanding_amount=total,
+            )
+            database.session.add(invoice)
+            database.session.flush()
+            invoices.append(invoice)
+            reference = PaymentReference(
+                payment_id=payment.id,
+                reference_type="purchase_invoice",
+                reference_id=invoice.id,
+                allocated_amount=total,
+                total_amount=total,
+                outstanding_amount=total,
+                payment_amount=total,
+                party_id=supplier.id,
+            )
+            database.session.add(reference)
+            database.session.flush()
+            references.append(reference)
+            database.session.add(
+                DocumentRelation(
+                    source_type="purchase_invoice",
+                    source_id=str(invoice.id),
+                    target_type="payment_entry",
+                    target_id=str(payment.id),
+                    target_item_id=str(reference.id),
+                    company="cacao",
+                    qty=total,
+                    qty_in_base_uom=total,
+                    uom="UND",
+                    rate=Decimal("1"),
+                    amount=total,
+                    relation_type="payment_allocation",
+                    status="active",
+                )
+            )
+        database.session.flush()
+
+        spec = _payment_build_spec(payment)
+        assert spec is not None
+        amounts = _payment_settlement_amounts(
+            document=payment,
+            spec=spec,
+            settlement_references=references,
+            has_any_reference=True,
+            company="cacao",
+        )
+
+        independent_total = sum((invoice.outstanding_amount for invoice in invoices), Decimal("0"))
+        independent_settlement = sum((reference.allocated_amount for reference in references), Decimal("0"))
+        assert amounts.document_total == independent_total == Decimal("100.00")
+        assert amounts.settlement_amount == independent_settlement == Decimal("100.00")
+        assert amounts.company_open_balance == independent_total
+
+        result = SettlementEngine().calculate(
+            document_total=amounts.document_total,
+            open_balance=amounts.company_open_balance,
+            settlement_amount=amounts.settlement_amount,
+            withholding_rules=[],
+            options=SettlementOptions(
+                transaction_direction="purchase",
+                document_currency="NIO",
+                company_currency="NIO",
+                settlement_currency="NIO",
+                document_exchange_rate=Decimal("1"),
+                settlement_exchange_rate=Decimal("1"),
+            ),
+        )
+        assert result.errors == []
+        assert result.cash_amount == independent_settlement
+        assert result.remaining_balance == Decimal("0")
+        assert result.exchange_difference == Decimal("0")
+        assert result.unrealized_exchange_difference == Decimal("0")
+
+
 def test_settlement_preserves_intermediate_precision_for_eight_decimals():
     """El settlement no descarta precisión antes de la cuantización final."""
     from cacao_accounting.accounting_engine.settlement.engine import SettlementEngine, SettlementOptions
