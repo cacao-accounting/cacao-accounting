@@ -18,6 +18,12 @@ git show fbef114431e603a89599c3c3c3de7e1a1cf5143e:SESSIONS.md
   (`outstanding_amount`, `unallocated_amount`, `status`, `is_cancelled`). La anulación es monotónica.
 - **Multilibro**: los módulos operativos publican en todos los libros activos; solo Contabilidad elige libros. Un
   documento no se duplica por libro.
+- **Libros definidos en el setup inicial**: la persona implementadora es responsable de definir, antes de registrar la
+  primera operación, todos los libros contables que usará la compañía. Crear un libro cuando la compañía ya tiene
+  movimientos (GL, AR/AP o inventario) es un error de implementación/setup: el libro nuevo carecerá de las
+  valoraciones históricas de esos movimientos y el cierre de período lo reportará como inconsistencia entre
+  submayores y GL. La corrección es rehacer el setup desde cero —en Pre-Alpha la base es descartable—, nunca
+  rellenar la evidencia histórica del libro creado tarde.
 - **Multimoneda**: cada libro conserva su moneda funcional y conversión histórica; el importe base de la entidad no
   se reutiliza en otros libros. Si falta una tasa, se bloquea el registro completo.
 - **AR/AP por documento**: el saldo del tercero es la suma de documentos no cerrados. Anular un pago devuelve el
