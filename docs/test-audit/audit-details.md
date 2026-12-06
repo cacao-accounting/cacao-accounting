@@ -1215,7 +1215,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_credit_limit_concurrency.py` | 2 | audited; REFACTOR 1: variable no usada. KEEP 2: dos aprobaciones diferidas de 60 con límite 100 dejan una aprobada y una rechazada, y dos validaciones directas de crédito no confirman ambos documentos; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.78 por W0621); commit local pendiente de push; Refs: #2299 |
 | `tests/test_sales_credit_note_source_links.py` | 8 | audited; KEEP 8: una entrega/orden de otro flujo se rechaza sin crear factura, el flujo válido hereda USD y tasa 36.5, una nota en EUR contra factura USD se rechaza, una entrega hermana de la misma orden no pertenece a la factura A ni al enviar, y una entrega vinculada por `DocumentRelation` sigue siendo válida; baseline/final 8 passed con xdist; seis linters OK (Pylint 8.46 por W0212/W0621 al probar helpers internos); sin cambios; Refs: #1224, #2354 |
 | `tests/test_sales_customer_role_writers.py` | 17 | audited; KEEP 17: los cinco writers rechazan un proveedor sin rol de cliente sin persistir, rechazan cliente inactivo o sin vínculo a la compañía, la edición conserva cabecera/línea, y la duplicación no reintroduce el cliente inválido; baseline/final 17 passed con xdist; seis linters OK (Pylint 9.51 por W0621); sin cambios; Refs: #2056 |
-| `tests/test_sales_debit_note_without_source_credit.py` | 5 | pending |
+| `tests/test_sales_debit_note_without_source_credit.py` | 5 | audited; REFACTOR 1: elimina reimport y corrige acentos. KEEP 5: una ND sin origen de 100 bloquea por límite 50; la ND vinculada no se cuenta dos veces y pasa con límite 250; una ND vencida bloquea y la vigente no; una ND real de 100 pagada 40 deja 60 y bloquea, pagada 60 deja 0 y libera, y cancelar el pago de 40 reabre 40 y vuelve a bloquear; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.33 por W0621); commit local pendiente de push; Refs: #1616, #2289 |
 | `tests/test_sales_delivery_service_lines_1226.py` | 2 | pending |
 | `tests/test_sales_detail_cta_permissions.py` | 4 | pending |
 | `tests/test_sales_duplicate_source_relations.py` | 2 | pending |
@@ -9272,6 +9272,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: permitir un proveedor o cliente inactivo generaría documentos sin contraparte válida. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.51 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_debit_note_without_source_credit.py`
+
+- Módulo: O2C / notas de débito, límite de crédito y vencimiento (#1616, #2289).
+- Línea base y final: 5 passed en 17.44 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se eliminó un reimport de `SalesInvoice` y se corrigieron acentos. KEEP 5: una ND sin origen de 100 bloquea con límite 50; la ND vinculada por relación no se cuenta dos veces y pasa con 250; una ND vencida bloquea y una vigente no; una ND real de 100 con pagos 40 y 60 pasa de 60 a 0 y libera; cancelar el pago de 40 reabre 40 y vuelve a bloquear.
+- Recálculo/contrato: 100 > 50; 100 - 40 = 60; 60 - 60 = 0; la ND sin origen debe contar en crédito y vencimiento, y los pagos/cancelaciones deben restaurar el saldo. Las pruebas usan posteo y cancelación reales.
+- Capacidad de detección: excluir ND sin origen permitiría vender sin control; no revertir el pago dejaría el saldo cerrado. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app SQLite estática por escenario; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.33 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1616.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
