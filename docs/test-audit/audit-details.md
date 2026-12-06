@@ -1220,7 +1220,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_detail_cta_permissions.py` | 4 | audited; REFACTOR 1: `del entorno_contable`. KEEP 4: un lector de ventas ve factura/orden en borrador sin enlaces de edición, duplicación, envío ni carga de adjuntos, y no ve anulación de documentos aprobados; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.78 por W0621); commit local pendiente de push; Refs: #2056 |
 | `tests/test_sales_duplicate_source_relations.py` | 2 | audited; KEEP 2: duplicar factura conserva descuento 10/10 y elimina vínculos de origen, con validación de importes; duplicar entrega conserva descuento 10/20 y su relación de línea con la orden; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.63 por W0621); sin cambios; Refs: #1617, #1618 |
 | `tests/test_sales_form_decimal_validation.py` | 15 | audited; REFACTOR 1: `del entorno_contable`. KEEP 15: `abc`, `NaN`, `Infinity` y `-Infinity` en qty/rate lanzan validación, un valor finito conserva 12.75, y el POST real de pedido devuelve el mensaje sin persistir; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.17 por R0913/R0917 del caso parametrizado); commit local pendiente de push; Refs: #1544 |
-| `tests/test_sales_invoice_customer_name_1805.py` | 1 | pending |
+| `tests/test_sales_invoice_customer_name_1805.py` | 1 | audited; KEEP 1: al crear la factura se guarda el nombre del cliente y al cambiar de tercero se actualiza el snapshot, conservando `customer_id`, nombre y total 10; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1805 |
 | `tests/test_sales_invoice_delivery_ownership_1812.py` | 5 | pending |
 | `tests/test_sales_invoice_detail_type_label.py` | 4 | pending |
 | `tests/test_sales_invoice_document_type_validation.py` | 6 | pending |
@@ -9322,6 +9322,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: aceptar `NaN` o infinito rompería importes y totales. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.17 pasan. Pylint conserva R0913/R0917 por la firma parametrizada. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1544.
+
+### Revisión individual: `tests/test_sales_invoice_customer_name_1805.py`
+
+- Módulo: O2C / factura de venta, snapshot del cliente (#1805).
+- Línea base y final: 1 passed en 10.53 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. El alta guarda `customer_name` del primer cliente; la edición con otro cliente actualiza `customer_id` y `customer_name` y conserva total 10.
+- Recálculo/contrato: el nombre comercial debe seguir al tercero seleccionado sin alterar importes. La prueba usa rutas reales.
+- Capacidad de detección: conservar el nombre anterior mostraría un cliente distinto al documento. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
