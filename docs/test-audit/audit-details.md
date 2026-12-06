@@ -1235,7 +1235,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_order_closed_cancel_reservation.py` | 6 | audited; REFACTOR 1: copyright y acentos. KEEP 6: liberar una orden cerrada es idempotente; la cancelación autorizada deja `released` y reserva 5; una aprobación tardía no consume reservas ajenas; cierre/cancelación serializan y dejan 5; una DN no restaura la reserva si el cierre gana; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.27 por R0915/C0411); commit local pendiente de push; Refs: #1820 |
 | `tests/test_sales_order_duplicate_discount_warehouse_1798.py` | 1 | audited; REFACTOR 1: actualiza la llamada a `_source_line_discount` con la moneda requerida (evita TypeError). KEEP 1: la orden duplicada conserva descuento 10/10, neto 90 y bodega BOD01, y el helper devuelve 10/10/90; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #1798 |
 | `tests/test_sales_order_exposure_line_relations.py` | 12 | audited; REFACTOR 1: docstrings, `del entorno_contable` y acentos, Pylint 10/10. KEEP 12: la exposición 300 baja a 200 por relación total, 260 por relación parcial 40, 200 por cabecera o entrega; la validación previa descuenta la factura actual por línea, multiorden deja 250, cabecera/entrega no duplican, la nota de débito suma 300 y documentos no positivos no descuentan; baseline/final 12 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2122, #2300 |
-| `tests/test_sales_order_exposure_real_flow_2300.py` | 1 | pending |
+| `tests/test_sales_order_exposure_real_flow_2300.py` | 1 | audited; KEEP 1: una orden de 300 aprobada por ApprovalEngine y una factura de 100 posteada reducen la exposición a 200 al crear la relación real; la solicitud queda `Approved` y la relación apunta a la orden/líneas correctas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.62 por W0621); sin cambios; Refs: #2300, #2362 |
 | `tests/test_sales_order_return_closure.py` | 1 | pending |
 | `tests/test_sales_order_service_status_1592.py` | 7 | pending |
 | `tests/test_sales_order_status_i18n.py` | 4 | pending |
@@ -9472,6 +9472,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: descontar dos veces la misma factura liberaría crédito indebido. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2122.
+
+### Revisión individual: `tests/test_sales_order_exposure_real_flow_2300.py`
+
+- Módulo: O2C / exposición con flujo real de aprobación y posting (#2300, #2362).
+- Línea base y final: 1 passed en 16.47 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. Orden de 300 aprobada por ApprovalEngine y factura de 100 posteada: la exposición baja de 300 a 200 al crear la relación; la solicitud queda `Approved` y la relación apunta a la orden y líneas correctas.
+- Recálculo/contrato: 300 - 100 = 200; la exposición debe basarse en líneas reales, no en cabeceras. Las pruebas usan aprobación, posting y relación reales.
+- Capacidad de detección: contar solo la cabecera o ignorar la relación dejaría 300 o descontaría de más. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
