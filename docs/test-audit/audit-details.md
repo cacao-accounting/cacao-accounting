@@ -1213,7 +1213,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_catalog_price_currency.py` | 10 | audited; KEEP 10: la lista USD se convierte a NIO con tasa histórica 36.50 (3650) y directo en USD queda 100; la API bloquea sin moneda, sin tasa y con lista sin moneda; el precio unitario conserva 8 decimales y la conversión 0.00000002×36.50=0.00000073; la solicitud persiste rate 1.12345678 y total 1.12; el guardado rechaza el precio origen y acepta el convertido, y bloquea sin tasa; baseline/final 10 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2107 |
 | `tests/test_sales_catalog_price_quantity.py` | 6 | audited; KEEP 6: cantidades `abc`, `NaN`, `Infinity`, `-Infinity`, `0` y `-1` responden 400 en la API de precio de catálogo; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2069 |
 | `tests/test_sales_credit_limit_concurrency.py` | 2 | audited; REFACTOR 1: variable no usada. KEEP 2: dos aprobaciones diferidas de 60 con límite 100 dejan una aprobada y una rechazada, y dos validaciones directas de crédito no confirman ambos documentos; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.78 por W0621); commit local pendiente de push; Refs: #2299 |
-| `tests/test_sales_credit_note_source_links.py` | 8 | pending |
+| `tests/test_sales_credit_note_source_links.py` | 8 | audited; KEEP 8: una entrega/orden de otro flujo se rechaza sin crear factura, el flujo válido hereda USD y tasa 36.5, una nota en EUR contra factura USD se rechaza, una entrega hermana de la misma orden no pertenece a la factura A ni al enviar, y una entrega vinculada por `DocumentRelation` sigue siendo válida; baseline/final 8 passed con xdist; seis linters OK (Pylint 8.46 por W0212/W0621 al probar helpers internos); sin cambios; Refs: #1224, #2354 |
 | `tests/test_sales_customer_role_writers.py` | 17 | pending |
 | `tests/test_sales_debit_note_without_source_credit.py` | 5 | pending |
 | `tests/test_sales_delivery_service_lines_1226.py` | 2 | pending |
@@ -9242,6 +9242,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: sin serialización ambas aprobaciones pasarían y excederían el límite. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: base SQLite por caso o motor externo bajo `CHECK_DATABASE`; barreras finitas en lugar de sleeps salvo el hold intencional de 0.5 s. Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.78 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2299.
+
+### Revisión individual: `tests/test_sales_credit_note_source_links.py`
+
+- Módulo: O2C / notas de crédito de venta, vínculos al flujo y moneda de la factura origen (#1224, #2354).
+- Línea base y final: 8 passed en 16.07 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 8. Se rechazan entregas de otra factura (misma o distinta moneda), una orden de otro flujo y una entrega hermana de la misma orden; el flujo válido hereda USD y tasa 36.5; una nota EUR contra factura USD se rechaza; una entrega vinculada por `DocumentRelation` es válida; el envío aplica el mismo criterio sin persistir la nota rechazada.
+- Recálculo/contrato: la nota debe usar la moneda/tasa de la factura origen y solo fuentes de su flujo; la validación debe ejecutarse antes de persistir. Las pruebas usan servicios y contexto de request reales.
+- Capacidad de detección: aceptar una entrega hermana o una moneda distinta descuadraría el saldo y la reversa. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 8.46 pasan. Pylint conserva W0212/W0621 por probar helpers internos. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
