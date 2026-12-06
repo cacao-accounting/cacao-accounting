@@ -166,6 +166,7 @@ from cacao_accounting.document_flow.validation import validate_sales_invoice_doc
 
 FACTURA_DE_VENTA = "Factura de Venta"
 
+
 ventas = Blueprint("ventas", __name__, template_folder="templates")
 
 
@@ -2396,7 +2397,7 @@ def ventas_factura_venta_nuevo():
         "availableSourceTypes": [
             {"value": "sales_order", "label": str(_LABEL_ORDEN_VENTA)},
             {"value": "delivery_note", "label": str(_LABEL_NOTA_ENTREGA)},
-            {"value": "sales_invoice", "label": _("Factura de Venta")},
+            {"value": "sales_invoice", "label": _(FACTURA_DE_VENTA)},
         ],
         "initialHeader": {"company": company_id or "", "posting_date": str(date.today()), "warehouse": ""},
     }
@@ -2509,7 +2510,7 @@ def _build_sales_invoice_edit_config(
         "availableSourceTypes": [
             {"value": "sales_order", "label": str(_LABEL_ORDEN_VENTA)},
             {"value": "delivery_note", "label": str(_LABEL_NOTA_ENTREGA)},
-            {"value": "sales_invoice", "label": _("Factura de Venta")},
+            {"value": "sales_invoice", "label": _(FACTURA_DE_VENTA)},
         ],
         "initialHeader": {
             "company": registro.company or "",

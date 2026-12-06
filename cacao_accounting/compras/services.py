@@ -152,6 +152,12 @@ from cacao_accounting.logistics import copy_logistics, logistics_values
 
 from cacao_accounting.i18n import LazyText, _, _l
 
+EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC = (
+    "El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."
+)
+LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG = "La compañía requiere una moneda funcional configurada."
+
+
 logger = getLogger(__name__)
 
 compras = Blueprint("compras", __name__, template_folder="templates")
@@ -163,11 +169,11 @@ PURCHASE_DEBIT_NOTE = "purchase_debit_note"
 PURCHASE_CREDIT_NOTE = "purchase_credit_note"
 
 
-FACTURA_COMPRA_LABEL = _l("Factura de Compra")
+FACTURA_DE_COMPRA = _l("Factura de Compra")
 
 COMPRAS_IMPORT_LANDED_COST_ENDPOINT = "compras.compras_import_landed_cost"
 
-COMPRAS_PROVEEDOR_ENDPOINT = "compras.compras_proveedor"
+ROUTE_COMPRAS_PROVEEDOR = "compras.compras_proveedor"
 
 COMPRAS_COMPARATIVO_OFERTAS_ENDPOINT = "compras.compras_comparativo_ofertas"
 
@@ -175,7 +181,6 @@ DOCUMENT_REQUIRES_LINE_MSG = _l("El documento requiere al menos una línea.")
 
 SOLICITUD_CANCELACION_PENDIENTE_MSG = _l("Solicitud de cancelación enviada para aprobación (Pendiente de Cancelación).")
 
-FACTURA_DE_COMPRA = FACTURA_COMPRA_LABEL
 
 COMPRAS_FACTURA_COMPRA_DEVOLUCION_LISTA_HTML = "compras/factura_compra_devolucion_lista.html"
 
@@ -207,7 +212,6 @@ ROUTE_COMPRAS_SOLICITUD_COTIZACION = "compras.compras_solicitud_cotizacion"
 
 ROUTE_COMPRAS_COTIZACION_PROVEEDOR = "compras.compras_cotizacion_proveedor"
 
-ROUTE_COMPRAS_PROVEEDOR = COMPRAS_PROVEEDOR_ENDPOINT
 
 LABEL_SOLICITUD_COMPRA = _l("Solicitud de Compra")
 
@@ -215,7 +219,7 @@ LABEL_SOLICITUD_COTIZACION = _l("Solicitud de Cotización")
 
 LABEL_ORDEN_COMPRA = _l("Orden de Compra")
 
-LABEL_FACTURA_COMPRA_LONG = FACTURA_COMPRA_LABEL
+LABEL_FACTURA_COMPRA_LONG = FACTURA_DE_COMPRA
 
 IMPORT_LANDED_COST = "import_landed_cost"
 
@@ -656,7 +660,7 @@ def _handle_supplier_quotation_update(registro: SupplierQuotation, form: dict, q
         database.session.commit()
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(ROUTE_COMPRAS_COTIZACION_PROVEEDOR, quotation_id=quotation_id))
     flash(_("Cotizacion de proveedor actualizada correctamente."), "success")
     return redirect(url_for(ROUTE_COMPRAS_COTIZACION_PROVEEDOR, quotation_id=quotation_id))
@@ -2074,7 +2078,7 @@ def _check_optimistic_version(registro: Any) -> str | None:
     if submitted != current:
         database.session.rollback()
         flash(
-            _("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."),
+            _(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC),
             "danger",
         )
         return "stale"
@@ -2310,7 +2314,7 @@ def _handle_purchase_quotation_edit_post(registro):
         database.session.commit()
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COTIZACION, quotation_id=registro.id))
     except ValueError as exc:
         database.session.rollback()
@@ -2367,7 +2371,7 @@ def _create_purchase_receipt_from_form():
 
         base_currency = company_functional_currency(company)
         if not base_currency:
-            raise ValueError(_("La compañía requiere una moneda funcional configurada."))
+            raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
         supplier_id = supplier_id or getattr(source, "supplier_id", None)
         if from_receipt:
             _validate_purchase_return_supplier(source, supplier_id, company)
@@ -2420,7 +2424,7 @@ def _handle_purchase_receipt_edit_post(registro):
         return _apply_purchase_receipt_edit(registro)
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(COMPRAS_COMPRAS_RECEPCION, receipt_id=registro.id))
     except ValueError as exc:
         database.session.rollback()
@@ -2475,7 +2479,7 @@ def _set_purchase_receipt_totals(receipt: PurchaseReceipt, total: Decimal) -> No
         raise ValueError(_("La recepción requiere una moneda transaccional explicita antes de recalcular totales."))
     base_currency_value = company_functional_currency(receipt.company)
     if not base_currency_value:
-        raise ValueError(_("La compañía requiere una moneda funcional configurada."))
+        raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
     receipt.base_currency = base_currency_value
     receipt.exchange_rate = _purchase_exchange_rate(receipt.company, receipt.posting_date, receipt.transaction_currency)
     receipt.total = receipt.grand_total = quantize_currency_amount(total, receipt.transaction_currency)
@@ -2496,7 +2500,7 @@ def _set_purchase_document_totals(document: Any, total: Decimal) -> None:
         raise ValueError(_("El documento de compras requiere una moneda transaccional explicita antes de recalcular totales."))
     base_currency_value = company_functional_currency(document.company)
     if not base_currency_value:
-        raise ValueError(_("La compañía requiere una moneda funcional configurada."))
+        raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
     document.base_currency = base_currency_value
     document.exchange_rate = _purchase_exchange_rate(document.company, document.posting_date, document.transaction_currency)
     exchange_rate = coerce_decimal(document.exchange_rate, "tipo_cambio")
@@ -3985,7 +3989,7 @@ def _handle_purchase_invoice_edit_post(registro):
         return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=registro.id))
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=registro.id))
     except ValueError as exc:
         database.session.rollback()
@@ -4340,7 +4344,7 @@ def _update_import_landed_cost_from_request(registro: ImportLandedCost):
         return _apply_import_landed_cost_edit(registro)
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
     except ValueError as exc:
         # #2382: una línea o cargo inválido revierte la recreación completa;

@@ -42,6 +42,9 @@ from cacao_accounting.inventario.service import convert_item_qty
 from cacao_accounting.numbers import coerce_decimal
 from cacao_accounting.tax_pricing_service import resolve_item_price_record
 
+EL_GRUPO_DE_PRODUCTOS_CODE_S_NO_EXISTE = "El grupo de productos %(code)s no existe."
+CODIGO_DE_GRUPO = "código de grupo"
+
 MAX_CATALOG_CODE_LENGTH = 50
 MAX_CATALOG_AXES = 10
 DEFAULT_CATALOG_PAGE_SIZE = 50
@@ -417,10 +420,10 @@ def _serialize_groups(groups: Sequence[EcommerceProductGroup]) -> list[CatalogGr
 def get_catalog_group(company: str | None, group_code: str) -> CatalogGroup:
     """Lee un grupo por código dentro del ámbito de la compañía."""
     entity = _require_company(company)
-    code = normalize_catalog_code(group_code, _("código de grupo"))
+    code = normalize_catalog_code(group_code, _(CODIGO_DE_GRUPO))
     group = _group_by_company_code(entity.code, code)
     if group is None:
-        raise CatalogNotFound(_("El grupo de productos %(code)s no existe.") % {"code": code})
+        raise CatalogNotFound(_(EL_GRUPO_DE_PRODUCTOS_CODE_S_NO_EXISTE) % {"code": code})
     return _serialize_groups([group])[0]
 
 
@@ -747,7 +750,7 @@ def save_catalog_group(
     registra auditoría y no crea ni modifica artículos, precios o documentos.
     """
     entity = _require_company(company)
-    normalized_code = normalize_catalog_code(code, _("código de grupo"))
+    normalized_code = normalize_catalog_code(code, _(CODIGO_DE_GRUPO))
     normalized_name = str(name or "").strip()
     if not normalized_name:
         raise CatalogError(_("El nombre del grupo es obligatorio."), code="name_required")
@@ -783,10 +786,10 @@ def save_catalog_group(
 def delete_catalog_group(company: str | None, group_code: str) -> None:
     """Elimina la ficha del grupo preservando sus artículos y documentos."""
     entity = _require_company(company)
-    code = normalize_catalog_code(group_code, _("código de grupo"))
+    code = normalize_catalog_code(group_code, _(CODIGO_DE_GRUPO))
     group = _group_by_company_code(entity.code, code, for_update=True)
     if group is None:
-        raise CatalogNotFound(_("El grupo de productos %(code)s no existe.") % {"code": code})
+        raise CatalogNotFound(_(EL_GRUPO_DE_PRODUCTOS_CODE_S_NO_EXISTE) % {"code": code})
     snapshot = _group_snapshot(_serialize_groups([group])[0])
     database.session.delete(group)
     database.session.flush()
@@ -798,10 +801,10 @@ def delete_catalog_group(company: str | None, group_code: str) -> None:
 def remove_catalog_group_member(company: str | None, group_code: str, item_code: str) -> CatalogGroup:
     """Retira un miembro del grupo sin alterar el artículo ni su historial."""
     entity = _require_company(company)
-    code = normalize_catalog_code(group_code, _("código de grupo"))
+    code = normalize_catalog_code(group_code, _(CODIGO_DE_GRUPO))
     group = _group_by_company_code(entity.code, code, for_update=True)
     if group is None:
-        raise CatalogNotFound(_("El grupo de productos %(code)s no existe.") % {"code": code})
+        raise CatalogNotFound(_(EL_GRUPO_DE_PRODUCTOS_CODE_S_NO_EXISTE) % {"code": code})
     member = database.session.execute(
         select(EcommerceProductGroupItem)
         .filter_by(group_id=group.id, item_code=str(item_code or "").strip())

@@ -33,6 +33,9 @@ from cacao_accounting.document_flow.registry import normalize_doctype
 
 from cacao_accounting.i18n import _
 
+LA_SOLICITUD_DE_APROBACION_NO_ESTA_PENDIENTE = "La solicitud de aprobación no está pendiente."
+
+
 _APPROVAL_EXECUTION: ContextVar[tuple[str, str, str, str] | None] = ContextVar("approval_execution", default=None)
 
 
@@ -316,9 +319,9 @@ class ApprovalEngine:
         )
         req = database.session.execute(query).scalar_one_or_none()
         if req is None:
-            raise ValueError(_("La solicitud de aprobación no está pendiente."))
+            raise ValueError(_(LA_SOLICITUD_DE_APROBACION_NO_ESTA_PENDIENTE))
         if req.status not in {PENDING_APPROVAL_STATUS, PENDING_CANCELLATION_STATUS}:
-            raise ValueError(_("La solicitud de aprobación no está pendiente."))
+            raise ValueError(_(LA_SOLICITUD_DE_APROBACION_NO_ESTA_PENDIENTE))
         return req
 
     @staticmethod
@@ -1329,7 +1332,7 @@ class ApprovalEngine:
             raise ValueError(_("No existe ninguna solicitud de aprobación para este documento."))
 
         if req.status not in {PENDING_APPROVAL_STATUS, PENDING_CANCELLATION_STATUS}:
-            raise ValueError(_("La solicitud de aprobación no está pendiente."))
+            raise ValueError(_(LA_SOLICITUD_DE_APROBACION_NO_ESTA_PENDIENTE))
 
         if not cls.can_approve(document, user, req):
             raise ValueError(_("El usuario no cumple los permisos, límites o independencia requeridos para aprobar."))
@@ -1356,7 +1359,7 @@ class ApprovalEngine:
         with approval_request_transition(req):
             # Revalidar bajo el lock: otra transacción pudo aprobar/rechazar.
             if req.status not in {PENDING_APPROVAL_STATUS, PENDING_CANCELLATION_STATUS}:
-                raise ValueError(_("La solicitud de aprobación no está pendiente."))
+                raise ValueError(_(LA_SOLICITUD_DE_APROBACION_NO_ESTA_PENDIENTE))
             req.status = "Rejected"
             if rejected_submission:
                 from cacao_accounting.ventas.services import _release_reservation_for_sales_order
