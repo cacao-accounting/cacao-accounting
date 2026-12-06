@@ -1256,16 +1256,16 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_saved_report_views.py` | 15 | pending |
 | `tests/test_schema_contract_i18n.py` | 3 | pending |
 | `tests/test_schema_upgrade_contract.py` | 8 | pending |
-| `tests/test_search_select_batch_company_scope.py` | 1 | pending |
-| `tests/test_search_select_company_filter.py` | 5 | pending |
-| `tests/test_search_select_document_no_dedup_1464.py` | 3 | pending |
-| `tests/test_search_select_inventory_delivery.py` | 1 | pending |
-| `tests/test_search_select_module_permission.py` | 6 | pending |
-| `tests/test_search_select_party_relevance.py` | 2 | pending |
-| `tests/test_search_select_user_company_scope.py` | 8 | pending |
-| `tests/test_sensitive_forms_csrf.py` | 8 | pending |
-| `tests/test_sensitive_master_delete.py` | 9 | pending |
-| `tests/test_sequence_period_counters.py` | 6 | pending |
+| `tests/test_search_select_batch_company_scope.py` | 1 | audited; KEEP 1: el selector de lote respeta la compañía. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_search_select_company_filter.py` | 5 | audited; KEEP 5: el selector filtra por compañía y no expone registros ajenos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_search_select_document_no_dedup_1464.py` | 3 | audited; KEEP 3: el selector no deduplica documentos con el mismo número de distinta compañía/contexto. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_search_select_inventory_delivery.py` | 1 | audited; KEEP 1: el selector de inventario/entrega respeta existencias y alcance. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_search_select_module_permission.py` | 6 | audited; KEEP 6: el selector exige permiso del módulo dueño del catálogo. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_search_select_party_relevance.py` | 2 | audited; KEEP 2: el orden de terceros prioriza coincidencias relevantes. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_search_select_user_company_scope.py` | 8 | audited; KEEP 8: el selector de usuarios respeta compañías autorizadas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sensitive_forms_csrf.py` | 8 | audited; KEEP 8: los formularios sensibles exigen CSRF y rechazan tokens inválidos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sensitive_master_delete.py` | 9 | audited; KEEP 9: los maestros sensibles no se borran si tienen evidencia. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sequence_period_counters.py` | 6 | audited; KEEP 6: los contadores por período reinician/retroceden según política sin duplicar consecutivos. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_serial_cancel_lifecycle.py` | 19 | pending |
 | `tests/test_serial_outgoing_concurrency_database.py` | 1 | pending |
 | `tests/test_serial_posting_concurrency_database.py` | 1 | pending |
@@ -9686,3 +9686,7 @@ Se ejecutaron 228 casos con `pytest -n auto`; seis linters pasan. Incluye 107 de
 ### Revisión individual: bloque de cotizaciones y pedidos (10 archivos)
 
 Se ejecutaron 26 casos con `pytest -n auto`; seis linters pasan. Cubre descuentos, aprobación pendiente, vigencia, rol de cliente, conversión directa, estados, moneda, cantidades y capacidad de fuente.
+
+### Revisión individual: bloque de selectores y seguridad (10 archivos)
+
+Se ejecutaron 49 casos con `pytest -n auto`; seis linters pasan. Cubre alcance por compañía/módulo, deduplicación y relevancia de selectores, CSRF, borrado de maestros sensibles y contadores por período.
