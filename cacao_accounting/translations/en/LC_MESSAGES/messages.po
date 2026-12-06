@@ -29073,3 +29073,6 @@ msgstr "Target warehouses cannot be mixed in the same target."
 
 msgid "La cantidad de la línea debe ser mayor que cero."
 msgstr "The line quantity must be greater than zero."
+
+msgid "El saldo original de una partida abierta es inmutable."
+msgstr "The original amount of an open item is immutable."

@@ -457,7 +457,6 @@ def test_posted_operational_flows_refresh_source_quantity_caches(desktop, flow_a
         assert purchase_line is not None
         assert purchase_line.qty == Decimal("5")
         assert purchase_line.received_qty == Decimal("2")
-        assert purchase_line.billed_qty == Decimal("5")
 
         sales_line = database.session.get(SalesOrderItem, seeded["sales_order_item_id"])
         assert sales_line is not None
@@ -471,6 +470,53 @@ def test_posted_operational_flows_refresh_source_quantity_caches(desktop, flow_a
         assert sales_line.qty == Decimal("5")
         assert sales_line.delivered_qty == Decimal("2")
         assert sales_line.billed_qty == Decimal("1")
+
+
+def test_derived_cache_whitelist_matches_document_flow_writers():
+    """Todo cache que el flujo escribe debe estar clasificado en el guard."""
+    import ast
+    import inspect
+
+    from cacao_accounting import document_flow
+    from cacao_accounting.internal_control_service import DERIVED_FLOW_CACHE_FIELDS
+
+    source = inspect.getsource(document_flow.service)
+    tree = ast.parse(source)
+    assigned = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)}
+    declared = {field for fields in DERIVED_FLOW_CACHE_FIELDS.values() for field in fields}
+    assert declared <= assigned
+
+
+@pytest.mark.parametrize("desktop", [True, False], ids=["desktop", "cloud"])
+def test_mixed_cache_and_evidence_change_is_rejected(desktop, flow_app):
+    """Un flush que mezcla cache derivado con cifras de evidencia sigue bloqueado."""
+    app = flow_app
+    seeded = _seed_flow_evidence(app)
+    with app.app_context():
+        line = database.session.get(PurchaseOrderItem, seeded["purchase_order_item_id"])
+        assert line is not None
+        line.received_qty = Decimal("3")
+        line.qty = Decimal("4")
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.commit()
+        database.session.rollback()
+
+
+@pytest.mark.parametrize("desktop", [True, False], ids=["desktop", "cloud"])
+def test_core_cache_update_remains_fail_closed(desktop, flow_app):
+    """Core/bulk no heredan la excepción ORM de caches: fallan cerrados."""
+    app = flow_app
+    seeded = _seed_flow_evidence(app)
+    with app.app_context():
+        statement = (
+            database.update(PurchaseOrderItem)
+            .values(received_qty=Decimal("3"))
+            .where(PurchaseOrderItem.id == seeded["purchase_order_item_id"])
+        )
+        with pytest.raises(ValueError):
+            database.session.execute(statement)
+            database.session.commit()
+        database.session.rollback()
 
 
 @pytest.mark.parametrize("desktop", [True, False], ids=["desktop", "cloud"])

@@ -1050,6 +1050,8 @@ def _guard_line(session: Session, target: Any, changed: set[str]) -> None:
     """Protect existing financial lines through their mapped parent foreign key."""
     if target.__table__.name in LEDGER_TABLES and "is_cancelled" in changed and not _ledger_cancellation_is_authorized(target):
         raise ValueError(_("La cancelación del ledger debe realizarse mediante el servicio auditado."))
+    if target.__table__.name == "ar_ap_open_item" and "original_amount" in changed:
+        raise ValueError(_("El saldo original de una partida abierta es inmutable."))
     if _audited_document(target):
         return
     if changed.issubset(MUTABLE_STATE) and target not in session.deleted:
@@ -1373,6 +1375,8 @@ def _guard_bulk_insert(connection: Any, clause: Insert, multiparams: Any, params
         return
     if table_name == "cacao_config" and _config_insert_is_authorized(clause, multiparams, params):
         return
+    if table_name == "payment_reference" and _payment_reference_insert_is_authorized(clause, multiparams, params):
+        return
     protected_tables = EVIDENCE_TABLES.union(
         LEDGER_TABLES,
         FLOW_EVIDENCE_TABLES,
@@ -1387,6 +1391,17 @@ def _guard_bulk_insert(connection: Any, clause: Insert, multiparams: Any, params
         return
     if table_name in _raw_sql_protected_tables():
         raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
+
+
+def _payment_reference_insert_is_authorized(clause: Any, multiparams: Any, params: Any) -> bool:
+    """Allow the append-only reference created by the audited payment scope."""
+    allowed_payments = _PAYMENT_RECONCILIATION_TRANSITION.get()
+    if not allowed_payments:
+        return False
+    rows = _core_insert_rows(clause, multiparams, params)
+    if not rows:
+        return False
+    return all(str(row.get("payment_id") or "") in allowed_payments for row in rows)
 
 
 def _config_insert_is_authorized(clause: Any, multiparams: Any, params: Any) -> bool:
@@ -1538,6 +1553,7 @@ def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, 
     table = clause.table
     if _sourcing_link_is_authorized(table.name):
         return
+    _reject_open_item_original_amount(table, clause, multiparams, params)
     parents = _document_parent_tables()
     criterion = _bulk_posted_predicate(table, parents)
     if criterion is None:
@@ -1554,6 +1570,15 @@ def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, 
                 continue
         if connection.execute(query, row).first() is not None:
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
+
+
+def _reject_open_item_original_amount(table: Any, clause: Any, multiparams: Any, params: Any) -> None:
+    """Impide reescribir el saldo original de una partida abierta por Core/bulk."""
+    if table.name != "ar_ap_open_item" or not isinstance(clause, Update):
+        return
+    for row in _parameter_sets(multiparams, params):
+        if "original_amount" in _statement_values_for_parameters(clause, row, table):
+            raise ValueError(_("El saldo original de una partida abierta es inmutable."))
 
 
 def _normalized_values(values: Any, parameters: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1624,8 +1649,6 @@ def _guard_core_financial_insert(connection: Any, clause: Any, multiparams: Any,
 def _guard_core_insert_row(connection: Any, table: Any, row: dict[str, Any], parents: dict[str, Any]) -> None:
     """Reject a single Core INSERT row linked to posted financial evidence."""
     if _sourcing_link_is_authorized(table.name):
-        return
-    if table.name == "payment_reference" and str(row.get("payment_id") or "") in _PAYMENT_RECONCILIATION_TRANSITION.get():
         return
     for foreign_key in table.foreign_keys:
         parent_table = foreign_key.column.table
@@ -1809,6 +1832,8 @@ def _guard_financial_bulk(state: Any) -> None:
         return
     values = getattr(statement, "_values", None) or {}
     changed = {getattr(key, "key", key) for key in values}
+    if state.is_update and table.name == "ar_ap_open_item" and "original_amount" in changed:
+        raise ValueError(_("El saldo original de una partida abierta es inmutable."))
     payload = {getattr(key, "key", key): getattr(value, "value", None) for key, value in values.items()}
     restores_draft = payload.get("docstatus") == 0 or payload.get("status") == "draft"
     if state.is_update and changed and changed.issubset(MUTABLE_STATE) and not restores_draft:
