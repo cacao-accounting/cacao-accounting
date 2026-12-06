@@ -5665,16 +5665,19 @@ def post_comprobante_contable(document: ComprobanteContable, ledger_code: str | 
         raise PostingError(str(exc)) from exc
     for context in contexts:
         context_book = database.session.get(Book, context.ledger_id) if context.ledger_id else None
-        total_value = Decimal("0")
         for line in lines:
             line_book = str(getattr(line, "book", None) or "")
             if line_book and context_book and line_book not in {context_book.id, context_book.code}:
                 continue
-            entry, company_value = _post_comprobante_line(document, line, context, company, is_fy_closing)
-            total_value += company_value
+            entry, _company_value = _post_comprobante_line(document, line, context, company, is_fy_closing)
             entries.append(entry)
-        if total_value != 0:
-            raise PostingError(_("El comprobante contable no está balanceado en la moneda del libro."))
+
+    # #2534: corregir cualquier residuo de redondeo remanente por libro antes de
+    # la aserción de balance exacto. Cada línea ya se quantizó a la moneda del
+    # libro destino; el residuo acumulado de quantización por línea se absorbe
+    # con una línea de ajuste de redondeo por libro cuando está dentro del bound
+    # explicable. Una diferencia material sigue bloqueando el posting.
+    entries = append_book_rounding_entries(entries, contexts, document)
 
     if not entries:
         raise PostingError(_("El comprobante contable no generó ninguna entrada en los libros activos."))
@@ -6138,12 +6141,21 @@ def submit_document(document: Any, ledger_code: str | None = None) -> list[GLEnt
         raise PostingError(_("Solo se puede aprobar un documento en borrador."))
     if _has_active_gl_entries(document):
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
-    from cacao_accounting.internal_control_service import authorized_posting
+    from cacao_accounting.internal_control_service import (
+        authorized_posting,
+        _remember_posted_document,
+    )
 
-    # #1877: el allowance para escribir líneas internas solo existe dentro
-    # del alcance del servicio de posting, no por una transición ORM cualquiera.
+    # #1877 + #2438: el allowance para escribir líneas internas solo existe dentro
+    # del alcance del servicio de posting. Recordar el documento como posteado
+    # inmediatamente tras asignar docstatus=1 permite que _guard_new_lines
+    # reconozca al padre posteado durante before_flush, sin depender del orden
+    # de los listeners de SQLAlchemy. Así las líneas append-only legítimas
+    # (reconciliaciones 2-way/3-way, reversos, ajustes de redondeo) creadas bajo
+    # un padre posteado en la misma transacción no son rechazadas.
     with authorized_posting(), database.session.begin_nested():
         document.docstatus = 1
+        _remember_posted_document(document)
         entries = post_document_to_gl(document, ledger_code=ledger_code)
         _validate_arap_gl_transition(document)
         # QR Validation support
