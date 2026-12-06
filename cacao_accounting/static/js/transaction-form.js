@@ -25,7 +25,8 @@
       const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
       if (!values.year || !values.month || !values.day) return null;
       return `${values.year}-${values.month}-${values.day}`;
-    } catch (error) {
+    } catch {
+      // Una fecha inválida se descarta; el llamador aplica su valor por defecto.
       return null;
     }
   }
@@ -177,13 +178,6 @@
       .replace(/[_-]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-  }
-
-  function findImportColumnIndex(headers, column) {
-    const candidates = new Set([column.key, column.label, ...(Array.isArray(column.aliases) ? column.aliases : [])]
-      .map((value) => normalizeImportHeader(value))
-      .filter(Boolean));
-    return headers.findIndex((header) => candidates.has(header));
   }
 
   function mapImportedRows(rawRows, schema) {
@@ -1391,9 +1385,12 @@
 
         updateSourcePricingVisibility(sourceType = this.searchCriteria.source_type, pricingRedacted = null) {
           const restrictedSource = this.hidePricingForSourceTypes.includes(sourceType || '');
-          let showPricing = restrictedSource
-            ? false
-            : (sourceType ? config.showPricing !== false : this.showPricingForManual || config.showPricing !== false);
+          let showPricing = false;
+          if (!restrictedSource) {
+            showPricing = sourceType
+              ? config.showPricing !== false
+              : this.showPricingForManual || config.showPricing !== false;
+          }
           if (config.sourcePricingFromApi === true && typeof pricingRedacted === 'boolean') {
             showPricing = !pricingRedacted;
           }
@@ -1917,7 +1914,7 @@
             this.importModal.errors = [
               {
                 message:
-                  err && err.code === "FORMULA_NOT_ALLOWED"
+                  err?.code === "FORMULA_NOT_ALLOWED"
                     ? err.message
                     : "Error al procesar el archivo XLSX.",
               },
