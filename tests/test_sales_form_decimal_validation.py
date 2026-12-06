@@ -54,6 +54,7 @@ def _datos_linea(marcador: str, campo: str, valor: str) -> dict:
 @pytest.mark.parametrize(("campo", "valor", "mensaje"), DECIMALES_INVALIDOS)
 def test_alta_pedido_venta_rechaza_tarifa_no_finita(app, entorno_contable, authenticated_client, campo, valor, mensaje):
     """El POST real devuelve validación y no persiste el pedido."""
+    del entorno_contable
     marcador = f"DEC-SV-{uuid4().hex[:8]}"
     respuesta = authenticated_client().post("/sales/sales-request/new", data=_datos_linea(marcador, campo, valor))
 
