@@ -248,7 +248,7 @@ def _multi_table_update_references_protected_table(code: str, protected: set[str
     """Detect protected tables among sources in multi-table UPDATE statements."""
     if not re.match(r"\s*(?:UPDATE|WITH)\b", code, re.I):
         return False
-    updates = re.finditer(r"\bUPDATE(?:\s+OR\s+\w+|\s+(?:LOW_PRIORITY|IGNORE))*\s+", code, re.I)
+    updates = re.finditer(r"\bUPDATE(?:\s+OR\s+\w+|\s+LOW_PRIORITY|\s+IGNORE)*\s+", code, re.I)
     for update in updates:
         sources = _text_before_top_level_clause(code, update.end(), "SET", dialect_name)
         if any(re.search(rf"(?<!\w)[\"`]?{re.escape(table)}[\"`]?(?!\w)", sources, re.I) for table in protected):

@@ -215,7 +215,7 @@ def _accounting_period_status_label(enabled: bool, is_closed: bool) -> str:
         return "habilitado_abierto"
     if enabled and is_closed:
         return "habilitado_cerrado"
-    if not enabled and not is_closed:
+    if not is_closed:
         return "deshabilitado_abierto"
     return "deshabilitado_cerrado"
 

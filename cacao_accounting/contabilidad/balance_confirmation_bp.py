@@ -44,7 +44,7 @@ from cacao_accounting.i18n import _
 
 balance_confirmations_bp = Blueprint("balance_confirmations", __name__)
 
-EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")
 
 ENDPOINT_VER_CONFIRMACION = "balance_confirmations.ver_confirmacion"
 ENDPOINT_PUBLIC_CONFIRM_BALANCE = "balance_confirmations.public_confirm_balance"
@@ -763,7 +763,7 @@ def _claim_verification_attempt(invitation: BalanceConfirmationInvitation, token
     return claimed
 
 
-def _validate_public_identity_form(invitation: Any) -> tuple[str, str, str, str] | None:
+def _validate_public_identity_form() -> tuple[str, str, str, str] | None:
     """Valida los datos de identidad enviados y devuelve el formulario normalizado."""
     first_name = request.form.get("first_name", "").strip()[:100]
     last_name = request.form.get("last_name", "").strip()[:100]
@@ -826,7 +826,7 @@ def public_confirm_balance_verify(token: str):
         flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
-    identity = _validate_public_identity_form(invitation)
+    identity = _validate_public_identity_form()
     if identity is None:
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
     first_name, last_name, email_input, code_input = identity

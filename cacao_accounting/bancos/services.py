@@ -3830,9 +3830,7 @@ def _payment_base_currency(company: str | None) -> str | None:
     """Return the company functional currency snapshot for a payment."""
     if not company:
         return None
-    company_entity = (
-        database.session.execute(database.select(Entity).filter(Entity.code == company)).scalars().first() if company else None
-    )
+    company_entity = database.session.execute(database.select(Entity).filter(Entity.code == company)).scalars().first()
     return str(company_entity.currency) if company_entity and company_entity.currency else None
 
 
