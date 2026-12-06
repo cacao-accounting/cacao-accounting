@@ -60,7 +60,7 @@
       </tbody>
     </table>
   </div>
-  <nav class="d-flex justify-content-between">
+  <nav class="d-flex justify-content-between" aria-label="{{ _('Paginación del informe') }}">
     {% if report.page > 1 %}<a href="{{ url_for(request.endpoint, **dict(request.args.to_dict(), page=report.page-1)) }}">{{ _('Anterior') }}</a>{% else %}<span></span>{% endif %}
     {% if report.page * report.page_size < report.total_rows %}<a href="{{ url_for(request.endpoint, **dict(request.args.to_dict(), page=report.page+1)) }}">{{ _('Siguiente') }}</a>{% endif %}
   </nav>

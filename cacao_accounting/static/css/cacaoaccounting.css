@@ -40,22 +40,6 @@
 
   /* ── Surface layers ───────────────── */
 
-  /* ── Chrome: near-black with a faint green undertone ──
-     Think "professional charcoal" not "forest app".
-     Navbar is the darkest anchor; sidebar is 1 stop lighter.   */
-  --ca-navbar-text: #F5F8F6;   /* off-white, not stark white                    */
-  --ca-navbar-hover: rgba(255,255,255,.12);
-
-  --ca-sidebar-bg:          #1F2D26;   /* slightly lighter charcoal-green              */
-  --ca-sidebar-border-end:  rgba(8,17,12,.45);   /* right edge shadow — darker than sidebar       */
-  --ca-sidebar-text:        rgba(251,246,242,.75);
-  --ca-sidebar-icon:        rgba(251,246,242,.45);
-  --ca-sidebar-hover-bg:    rgba(255,255,255,.12);
-  --ca-sidebar-hover-text:  #FBF6F2;
-  --ca-sidebar-hover-icon:  rgba(183,221,52,.80);   /* subtle lime on hover   */
-  --ca-sidebar-active-bg:   rgba(183,221,52,.18);
-  --ca-sidebar-active-text: #FFFFFF;
-  --ca-sidebar-active-border: #B7DD34;              /* lime accent stripe     */
   --ca-content-margin-left: var(--ca-sidebar-width);
   --ca-content-padding: 1.25rem 1.5rem;
   --ca-card-padding: 1.25rem 1.5rem;
@@ -872,8 +856,8 @@ nav[aria-label="breadcrumb"] {
 
 [data-theme="dark"] .btn-success:hover,
 [data-theme="dark"] .btn-success:active {
-  background-color: #B8693E !important;
-  border-color: #B8693E !important;
+  background-color: #9A5430 !important;
+  border-color: #9A5430 !important;
   color: #fff !important;
 }
 
@@ -1904,5 +1888,17 @@ nav[aria-label="breadcrumb"] {
   .ca-module-workspace-grid,
   .ca-module-card--primary .ca-module-links {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Respeta la preferencia del sistema por menos movimiento. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
   }
 }

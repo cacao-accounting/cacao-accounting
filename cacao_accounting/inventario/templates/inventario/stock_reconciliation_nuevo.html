@@ -321,7 +321,8 @@ function stockReconciliationForm(config = {}) {
         line.current_stock_value = Number(snapshot.stock_value || 0);
         line.target_stock_value = line.current_stock_value;
         line.snapshot_error = '';
-      } catch (error) {
+      } catch {
+        // El fallo se refleja en snapshot_error; no se propaga al flujo de la línea.
         if (snapshotTokens.get(line.uid) !== token) return;
         if (this.header.company !== company || line.item_code !== itemCode || line.warehouse !== warehouse) {
           this.clearSnapshot(line);

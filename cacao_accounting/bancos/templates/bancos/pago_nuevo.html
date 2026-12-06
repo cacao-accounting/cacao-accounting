@@ -324,7 +324,9 @@
         const scale = Math.max(a.scale, b.scale);
         const av = (a.negative ? -a.digits : a.digits) * (10n ** BigInt(scale - a.scale));
         const bv = (b.negative ? -b.digits : b.digits) * (10n ** BigInt(scale - b.scale));
-        return av < bv ? -1 : av > bv ? 1 : 0;
+        if (av < bv) return -1;
+        if (av > bv) return 1;
+        return 0;
       },
 
       decimalMax: function (left, right) {
