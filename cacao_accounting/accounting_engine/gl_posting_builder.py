@@ -107,7 +107,7 @@ def _rounding_entries_if_needed(
 def _persistence_context(context: CalculationContext, ledger_context: LedgerContext) -> LedgerContext:
     """Pick the persistence context for a foreign-currency ledger."""
     if ledger_context.company_currency != context.company_currency:
-        return replace(ledger_context, document_base_currency=ledger_context.company_currency)
+        return cast(LedgerContext, replace(ledger_context, document_base_currency=ledger_context.company_currency))
     return ledger_context
 
 

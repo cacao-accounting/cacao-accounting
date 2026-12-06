@@ -1638,7 +1638,7 @@ def _preserve_reversal_line_identities(journal: ComprobanteContable, data: Journ
         if source_id is None:
             raise JournalValidationError(_("No se puede cambiar la identidad de las líneas de una reversión."))
         updated_lines.append(replace(line, economic_line_id=source_id))
-    return replace(data, lines=updated_lines)
+    return cast(JournalDraftInput, replace(data, lines=updated_lines))
 
 
 def _validate_reversal_line_currencies(journal: ComprobanteContable, data: JournalDraftInput) -> None:

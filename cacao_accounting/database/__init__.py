@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import hashlib
 import hmac
 import logging
-from typing import Any
+from typing import Any, cast
 
 # ---------------------------------------------------------------------------------------
 # Librerias de terceros
@@ -38,6 +38,8 @@ from ulid import ULID
 from cacao_accounting.dimension_identity import normalize_dimension_value
 from cacao_accounting.email_identity import normalize_user_email
 from cacao_accounting.i18n import _, _l
+
+DDL_DIALECTS = cast(Any, ("sqlite", "postgresql"))
 
 PROJECT_ID = "project.id"
 SEQUENCE_ID = "sequence.id"
@@ -897,18 +899,14 @@ class NamingSeries(database.Model, BaseTabla):  # type: ignore[name-defined]
             unique=True,
             sqlite_where=text("is_default = 1 AND company IS NOT NULL"),
             postgresql_where=text("is_default IS TRUE AND company IS NOT NULL"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
         Index(
             "uq_naming_series_default_global",
             "entity_type",
             unique=True,
             sqlite_where=text("is_default = 1 AND company IS NULL"),
             postgresql_where=text("is_default IS TRUE AND company IS NULL"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
     name = database.Column(database.String(100), nullable=False)
     # Tipo de entidad: sales_invoice, payment_entry, journal_entry, etc.
@@ -1016,9 +1014,7 @@ class GeneratedIdentifierLog(database.Model, BaseTabla):  # type: ignore[name-de
             unique=True,
             sqlite_where=text("company IS NULL"),
             postgresql_where=text("company IS NULL"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
     entity_type = database.Column(database.String(50), nullable=False, index=True)
     entity_id = database.Column(database.String(26), nullable=False, index=True)
@@ -3328,9 +3324,7 @@ class PettyCashAccount(database.Model, BaseTabla):  # type: ignore[name-defined]
             unique=True,
             sqlite_where=text("is_default = 1"),
             postgresql_where=text("is_default IS TRUE"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
     company = database.Column(
         database.String(10),
@@ -4074,9 +4068,7 @@ class DocumentRelation(database.Model, BaseTabla):  # type: ignore[name-defined]
             unique=True,
             sqlite_where=text("status = 'active'"),
             postgresql_where=text("status = 'active'"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
     source_type = database.Column(database.String(50), nullable=False)
     source_id = database.Column(database.String(26), nullable=False)
@@ -6345,9 +6337,7 @@ class ApprovalRequest(database.Model, BaseTabla):  # type: ignore[name-defined]
             unique=True,
             sqlite_where=text("status = 'Pending Approval'"),
             postgresql_where=text("status = 'Pending Approval'"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
 
     document_type = database.Column(database.String(50), nullable=False, index=True)
