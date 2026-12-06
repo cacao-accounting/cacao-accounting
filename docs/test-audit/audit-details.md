@@ -1225,7 +1225,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_invoice_detail_type_label.py` | 4 | audited; REFACTOR 1: `del entorno_contable`. KEEP 4: factura, nota de crédito, nota de débito y devolución muestran su título localizado real, no siempre «Factura»; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #2115 |
 | `tests/test_sales_invoice_document_type_validation.py` | 6 | audited; KEEP 6: el allowlist acepta factura, notas y devolución; el POST con `unknown_type` redirige sin persistir; un borrador legado con tipo desconocido falla la validación pre-submit y el submit lo deja en `docstatus=0`; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1225 |
 | `tests/test_sales_invoice_duplicate_discounts.py` | 1 | audited; KEEP 1: duplicar la factura conserva descuento 10 %/10 y neto 90, y la validación de importes del duplicado pasa; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.57 por W0621); sin cambios; Refs: #1618 |
-| `tests/test_sales_invoice_duplicate_fiscal_inventory.py` | 17 | pending |
+| `tests/test_sales_invoice_duplicate_fiscal_inventory.py` | 17 | audited; REFACTOR 1: variable no usada. KEEP 17: el duplicado conserva snapshot fiscal (IVA 15) y `update_inventory`, no hereda entrega/orden ni consume stock/GL, respeta 2-way/3-way, y al aprobar genera impuesto/GL/stock propios (30) y usa la tasa heredada 36.50 (547.50 NIO) sin reemplazar el snapshot; baseline/final 17 passed con xdist; seis linters OK (Pylint 9.89 por R0914/R0915); commit local pendiente de push; Refs: #2260, #2309 |
 | `tests/test_sales_invoice_edit_discounts.py` | 2 | pending |
 | `tests/test_sales_invoice_item_category_tax_flow.py` | 3 | pending |
 | `tests/test_sales_line_indexes.py` | 3 | pending |
@@ -9372,6 +9372,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: perder el descuento dejaría neto 100 y rompería la validación. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app SQLite estática; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.57 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_invoice_duplicate_fiscal_inventory.py`
+
+- Módulo: O2C / duplicación de factura, snapshot fiscal, inventario y multimoneda (#2260, #2309).
+- Línea base y final: 17 passed en 45.16 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se eliminó `orden_id` no usado. KEEP 17: el duplicado conserva IVA 15 y `update_inventory`; no hereda entrega/orden ni relaciones, no consume stock/GL del origen; las notas y devoluciones se duplican aunque la compañía sea 3-way; 2-way exige relación por línea y rechaza una entrega sin orden; al aprobar, la copia calcula impuesto propio (30), genera GL y stock propios y conserva la tasa USD→NIO 36.50 con impuesto 547.50.
+- Recálculo/contrato: 15 % de 100 = 15; 30 % de 200? el segundo caso usa 15 % de 200 = 30; 15 × 36.50 = 547.50. La copia debe ser independiente y conservar el snapshot y la tasa, sin reutilizar evidencia. Las pruebas usan rutas, posteo, GL, stock y snapshots reales.
+- Capacidad de detección: heredar vínculos duplicaría consumo; recalcular con otra tasa o reemplazar el snapshot rompería impuestos y GL. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.89 pasan. Pylint conserva `R0914`/`R0915`. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2260.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
