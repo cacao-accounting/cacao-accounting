@@ -13,7 +13,7 @@ from datetime import date, datetime
 
 from decimal import Decimal, InvalidOperation
 
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Sequence, cast
 
 from sqlalchemy import and_, func, or_, select
 
@@ -820,12 +820,15 @@ def create_book_currency_rounding_entry(
     if not book_currency:
         raise PostingError(_("El libro contable requiere una moneda funcional configurada."))
     amount = abs(difference)
-    rounding_context = replace(
-        context,
-        transaction_currency=book_currency,
-        document_base_currency=book_currency,
-        exchange_rate=Decimal("1"),
-        document_exchange_rate=Decimal("1"),
+    rounding_context = cast(
+        LedgerContext,
+        replace(
+            context,
+            transaction_currency=book_currency,
+            document_base_currency=book_currency,
+            exchange_rate=Decimal("1"),
+            document_exchange_rate=Decimal("1"),
+        ),
     )
     is_debit = difference < 0
     return _create_gl_entry(
