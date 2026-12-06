@@ -6144,21 +6144,17 @@ def submit_document(document: Any, ledger_code: str | None = None) -> list[GLEnt
         raise PostingError(_("Solo se puede aprobar un documento en borrador."))
     if _has_active_gl_entries(document):
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
-    from cacao_accounting.internal_control_service import (
-        authorized_posting,
-        _remember_posted_document,
-    )
+    from cacao_accounting.internal_control_service import authorized_posting
 
     # #1877 + #2438: el allowance para escribir líneas internas solo existe dentro
-    # del alcance del servicio de posting. Recordar el documento como posteado
-    # inmediatamente tras asignar docstatus=1 permite que _guard_new_lines
-    # reconozca al padre posteado durante before_flush, sin depender del orden
-    # de los listeners de SQLAlchemy. Así las líneas append-only legítimas
-    # (reconciliaciones 2-way/3-way, reversos, ajustes de redondeo) creadas bajo
-    # un padre posteado en la misma transacción no son rechazadas.
+    # del alcance del servicio de posting. La guardia resuelve el estado posteado
+    # contra el valor persistido y el listener de transición recuerda el documento
+    # en la transacción al primer flush; las líneas append-only legítimas se
+    # autorizan en _guard_new_lines contra los documentos exactos del posting
+    # (conciliación 2-way/3-way), sin recordar aquí documentos ya posteados en
+    # transacciones anteriores.
     with authorized_posting(), database.session.begin_nested():
         document.docstatus = 1
-        _remember_posted_document(document)
         entries = post_document_to_gl(document, ledger_code=ledger_code)
         _validate_arap_gl_transition(document)
         # QR Validation support
