@@ -1238,7 +1238,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_order_exposure_real_flow_2300.py` | 1 | audited; KEEP 1: una orden de 300 aprobada por ApprovalEngine y una factura de 100 posteada reducen la exposición a 200 al crear la relación real; la solicitud queda `Approved` y la relación apunta a la orden/líneas correctas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.62 por W0621); sin cambios; Refs: #2300, #2362 |
 | `tests/test_sales_order_return_closure.py` | 1 | audited; REFACTOR 1: `del entorno_contable`. KEEP 1: una devolución no cubre la línea y la orden no está lista; una factura positiva sí la cubre con “Factura de Venta” y permite cerrar; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.71 por W0621); commit local pendiente de push; Refs: #2123 |
 | `tests/test_sales_order_service_status_1592.py` | 7 | audited; KEEP 7: servicio facturado completa sin entrega; sin factura queda `pending_billing`; factura parcial queda `partially_billed`; inventario exige entrega; mixta con inventario entregado y servicio facturado queda `partially_billed`; stock completo sin facturar servicio queda `pending_billing`; inventario parcial queda `partially_delivered`; baseline/final 7 passed con xdist; seis linters OK (Pylint 9.10 por W0621); sin cambios; Refs: #1592 |
-| `tests/test_sales_order_status_i18n.py` | 4 | pending |
+| `tests/test_sales_order_status_i18n.py` | 4 | audited; KEEP 4: open/partial/closed/cancelled se muestran como Abierta/Parcial/Cerrada/Anulada sin el código crudo, y el catálogo inglés traduce a Open/Partial/Closed/Cancelled; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2054 |
 | `tests/test_sales_order_stock_reservation_api_2435.py` | 5 | pending |
 | `tests/test_sales_order_structured_creation.py` | 4 | pending |
 | `tests/test_sales_order_uom_catalog_1624.py` | 1 | pending |
@@ -9501,6 +9501,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: las líneas de servicio no exigen entrega; las de inventario sí. Las pruebas usan relaciones y el cálculo de estado reales.
 - Capacidad de detección: exigir entrega al servicio dejaría órdenes abiertas; completar con stock parcial sería incorrecto. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.10 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_order_status_i18n.py`
+
+- Módulo: O2C / detalle de orden, estado operativo traducido (#2054).
+- Línea base y final: 4 passed en 22.73 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. `open`, `partial`, `closed` y `cancelled` se muestran como Abierta/Parcial/Cerrada/Anulada sin el código crudo, y el catálogo inglés los traduce a Open/Partial/Closed/Cancelled.
+- Recálculo/contrato: la ficha debe usar la etiqueta legible y el catálogo inglés debe cubrirla. Las pruebas usan la ruta y `force_locale`.
+- Capacidad de detección: mostrar el código persistido rompería la UX y el catálogo faltante filtraría español. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
