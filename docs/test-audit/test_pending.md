@@ -57,7 +57,6 @@
 | `tests/test_spreadsheet_export_sanitization.py` | pending |
 | `tests/test_statement_service_contract.py` | pending |
 | `tests/test_stock_adjustment_contract.py` | pending |
-| `tests/test_stock_batch_value_adjustment_1878.py` | pending |
 | `tests/test_stock_bin_insert_race.py` | pending |
 | `tests/test_stock_bin_upsert_refresh.py` | pending |
 | `tests/test_stock_cancellation_historical_cutoff.py` | pending |

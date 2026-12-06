@@ -1286,7 +1286,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_spreadsheet_export_sanitization.py` | 11 | pending |
 | `tests/test_statement_service_contract.py` | 3 | pending |
 | `tests/test_stock_adjustment_contract.py` | 6 | pending |
-| `tests/test_stock_batch_value_adjustment_1878.py` | 4 | pending |
+| `tests/test_stock_batch_value_adjustment_1878.py` | 4 | audited; KEEP 4 (3 passed, 1 skipped PostgreSQL): un ajuste de solo valor no deja el lote negativo; una salida posterior se rechaza y conserva valor 2; ajuste y salida concurrentes comparten lock y solo uno confirma; dos ajustes SQLite de 8 contra 10 dejan uno aceptado y uno rechazado; baseline/final 3 passed + 1 skipped con xdist; seis linters OK (Pylint 9.32); sin cambios; Refs: #1878, #2373 |
 | `tests/test_stock_bin_insert_race.py` | 4 | pending |
 | `tests/test_stock_bin_upsert_refresh.py` | 1 | pending |
 | `tests/test_stock_cancellation_historical_cutoff.py` | 1 | pending |
@@ -9541,6 +9541,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 2 × 12 = 24; no debe convertir la cantidad comercial a base para mostrarla. La prueba usa el catálogo y el servicio reales.
 - Capacidad de detección: guardar 2 UND perdería el factor y el inventario saldría mal. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_stock_batch_value_adjustment_1878.py`
+
+- Módulo: I2F / valor de lote, ajustes y salidas concurrentes (#1878, #2373).
+- Línea base y final: 3 passed, 1 skipped en 18.77 s con xdist; el skip es la variante PostgreSQL sin `CHECK_DATABASE`.
+- Clasificación: KEEP 4. Un ajuste de solo valor no deja el lote bajo cero; una salida posterior se rechaza sin evidencia y conserva valor 2; ajuste y salida concurrentes comparten lock y solo uno confirma; dos ajustes SQLite de 8 contra un lote de 10 dejan uno aceptado y uno rechazado.
+- Recálculo/contrato: 10 - 8 = 2; la suma de `stock_value_difference` del lote no puede ser negativa. Las pruebas usan posteo real y locks.
+- Capacidad de detección: permitir dos ajustes concurrentes dejaría el lote en -6. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite por caso y PostgreSQL aislado bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.32 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
