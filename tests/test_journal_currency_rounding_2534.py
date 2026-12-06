@@ -224,11 +224,18 @@ def test_posting_reconstruye_el_corrector_de_un_diario_programatico(entorno_cont
         entries = list(
             database.session.execute(select(GLEntry).filter_by(voucher_type="journal_entry", voucher_id=journal.id)).scalars()
         )
-        assert _rounding_lines(journal.id)
+        persisted_rounding = _rounding_lines(journal.id)
+        assert persisted_rounding
         debit = sum((entry.debit or Decimal("0") for entry in entries), Decimal("0"))
         credit = sum((entry.credit or Decimal("0") for entry in entries), Decimal("0"))
         assert debit == credit
-        assert len([entry for entry in entries if entry.account_id == rounding_id]) == 1
+        rounding_entries = [entry for entry in entries if entry.account_id == rounding_id]
+        assert len(rounding_entries) == 1
+        # El corrector del GL debe provenir de una línea documental persistida:
+        # no se aceptan entradas GL-only sin evidencia en el comprobante.
+        assert len(entries) == len(list_journal_lines(journal.id))
+        gl_value = (rounding_entries[0].debit or Decimal("0")) - (rounding_entries[0].credit or Decimal("0"))
+        assert gl_value == _value(persisted_rounding[0])
 
 
 def _value(line: object) -> Decimal:

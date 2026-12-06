@@ -5671,19 +5671,16 @@ def post_comprobante_contable(document: ComprobanteContable, ledger_code: str | 
         raise PostingError(str(exc)) from exc
     for context in contexts:
         context_book = database.session.get(Book, context.ledger_id) if context.ledger_id else None
+        total_value = Decimal("0")
         for line in lines:
             line_book = str(getattr(line, "book", None) or "")
             if line_book and context_book and line_book not in {context_book.id, context_book.code}:
                 continue
-            entry, _company_value = _post_comprobante_line(document, line, context, company, is_fy_closing)
+            entry, company_value = _post_comprobante_line(document, line, context, company, is_fy_closing)
             entries.append(entry)
-
-    # #2534: corregir cualquier residuo de redondeo remanente por libro antes de
-    # la aserción de balance exacto. Cada línea ya se quantizó a la moneda del
-    # libro destino; el residuo acumulado de quantización por línea se absorbe
-    # con una línea de ajuste de redondeo por libro cuando está dentro del bound
-    # explicable. Una diferencia material sigue bloqueando el posting.
-    entries = append_book_rounding_entries(entries, contexts, document)
+            total_value += company_value
+        if total_value != 0:
+            raise PostingError(_("El comprobante contable no está balanceado en la moneda del libro."))
 
     if not entries:
         raise PostingError(_("El comprobante contable no generó ninguna entrada en los libros activos."))
