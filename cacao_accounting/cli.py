@@ -119,24 +119,15 @@ def _obtener_aplicacion():
     app (por ejemplo, cuando la variable se inyecta tras cargar el módulo).
     Por eso se re-evalúa aquí antes de construir la aplicación.
     """
-    from os import environ
-
     from cacao_accounting import create_app
-    from cacao_accounting.config import (
-        configuracion,
-        normaliza_direccion_base_datos,
-        valida_direccion_base_datos,
-    )
+    from cacao_accounting.config import configuracion, resuelve_direccion_base_datos_entorno
 
     ajustes = dict(configuracion)
-
-    database_url = environ.get("CACAO_DATABASE_URL") or environ.get("CACAO_DB") or environ.get("DATABASE_URL")
-    if database_url:
-        uri_normalizada, opciones_motor = normaliza_direccion_base_datos(database_url)
-        if valida_direccion_base_datos(uri_normalizada):
-            ajustes["SQLALCHEMY_DATABASE_URI"] = uri_normalizada
-            if opciones_motor:
-                ajustes["SQLALCHEMY_ENGINE_OPTIONS"] = opciones_motor
+    resuelta = resuelve_direccion_base_datos_entorno()
+    if resuelta is not None:
+        ajustes["SQLALCHEMY_DATABASE_URI"], opciones_motor = resuelta
+        if opciones_motor:
+            ajustes["SQLALCHEMY_ENGINE_OPTIONS"] = opciones_motor
 
     return create_app(ajustes)
 

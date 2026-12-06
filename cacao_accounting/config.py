@@ -81,28 +81,6 @@ def _database_url_from_environment() -> str | None:
     )
 
 
-if is_testing:
-    env_db = (
-        environ.get("CACAO_DATABASE_URL")
-        or environ.get("CACAO_DB")
-        or environ.get("DATABASE_URL")
-        or _database_url_from_environment()
-    )
-    if env_db and (
-        "mysql" in env_db or "postgresql" in env_db or "mariadb" in env_db or "mssql" in env_db or "sqlite:///" in env_db
-    ):
-        DATABASE_URL = env_db
-    else:
-        DATABASE_URL = "sqlite:///:memory:"
-else:
-    DATABASE_URL = (
-        environ.get("CACAO_DATABASE_URL")
-        or environ.get("CACAO_DB")
-        or environ.get("DATABASE_URL")
-        or _database_url_from_environment()
-        or SQLITE
-    )
-
 SECRET_KEY = environ.get("CACAO_SECRET_KEY") or environ.get("CACAO_KEY") or environ.get("SECRET_KEY")
 
 
@@ -163,14 +141,43 @@ def valida_direccion_base_datos(uri: str) -> bool:
             return False
 
 
+def _environment_database_candidates() -> tuple[tuple[str, str | None], ...]:
+    """Devuelve las variables que pueden contener la URI, en orden de prioridad."""
+    return (
+        ("CACAO_DATABASE_URL", environ.get("CACAO_DATABASE_URL")),
+        ("CACAO_DB", environ.get("CACAO_DB")),
+        ("DATABASE_URL", environ.get("DATABASE_URL")),
+        ("CACAO_DB_PASSWORD", _database_url_from_environment()),
+    )
+
+
+def resuelve_direccion_base_datos_entorno() -> tuple[str, EngineOptions] | None:
+    """Resuelve la primera URI válida del entorno, ignorando valores inválidos.
+
+    Una variable de mayor prioridad con un valor que no es una URI no debe
+    ocultar otra variable válida, por ejemplo ``CACAO_DB`` con un nombre de
+    base de datos frente a ``DATABASE_URL`` con la URI completa.
+    """
+    for nombre, valor in _environment_database_candidates():
+        if not valor:
+            continue
+        normalizada, opciones = normaliza_direccion_base_datos(valor)
+        if valida_direccion_base_datos(normalizada):
+            return normalizada, opciones
+        log.warning("La variable {} no contiene una URI de base de datos válida; se ignora.", nombre)
+    return None
+
+
 configuracion: dict[str, bool | str | int | EngineOptions] = {}
 
-DATABASE_URL_NORMALIZADA, DATABASE_ENGINE_OPTIONS = normaliza_direccion_base_datos(DATABASE_URL)
-
-if valida_direccion_base_datos(DATABASE_URL_NORMALIZADA):
-    configuracion["SQLALCHEMY_DATABASE_URI"] = DATABASE_URL_NORMALIZADA
-    if DATABASE_ENGINE_OPTIONS:
-        configuracion["SQLALCHEMY_ENGINE_OPTIONS"] = DATABASE_ENGINE_OPTIONS
+_resuelta = resuelve_direccion_base_datos_entorno()
+if _resuelta is None:
+    _resuelta = normaliza_direccion_base_datos("sqlite:///:memory:" if is_testing else SQLITE)
+DATABASE_URL_NORMALIZADA, DATABASE_ENGINE_OPTIONS = _resuelta
+DATABASE_URL = DATABASE_URL_NORMALIZADA
+configuracion["SQLALCHEMY_DATABASE_URI"] = DATABASE_URL_NORMALIZADA
+if DATABASE_ENGINE_OPTIONS:
+    configuracion["SQLALCHEMY_ENGINE_OPTIONS"] = DATABASE_ENGINE_OPTIONS
 configuracion["SECRET_KEY"] = SECRET_KEY or ""
 configuracion["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
