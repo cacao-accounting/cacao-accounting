@@ -1214,7 +1214,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_catalog_price_quantity.py` | 6 | audited; KEEP 6: cantidades `abc`, `NaN`, `Infinity`, `-Infinity`, `0` y `-1` responden 400 en la API de precio de catálogo; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2069 |
 | `tests/test_sales_credit_limit_concurrency.py` | 2 | audited; REFACTOR 1: variable no usada. KEEP 2: dos aprobaciones diferidas de 60 con límite 100 dejan una aprobada y una rechazada, y dos validaciones directas de crédito no confirman ambos documentos; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.78 por W0621); commit local pendiente de push; Refs: #2299 |
 | `tests/test_sales_credit_note_source_links.py` | 8 | audited; KEEP 8: una entrega/orden de otro flujo se rechaza sin crear factura, el flujo válido hereda USD y tasa 36.5, una nota en EUR contra factura USD se rechaza, una entrega hermana de la misma orden no pertenece a la factura A ni al enviar, y una entrega vinculada por `DocumentRelation` sigue siendo válida; baseline/final 8 passed con xdist; seis linters OK (Pylint 8.46 por W0212/W0621 al probar helpers internos); sin cambios; Refs: #1224, #2354 |
-| `tests/test_sales_customer_role_writers.py` | 17 | pending |
+| `tests/test_sales_customer_role_writers.py` | 17 | audited; KEEP 17: los cinco writers rechazan un proveedor sin rol de cliente sin persistir, rechazan cliente inactivo o sin vínculo a la compañía, la edición conserva cabecera/línea, y la duplicación no reintroduce el cliente inválido; baseline/final 17 passed con xdist; seis linters OK (Pylint 9.51 por W0621); sin cambios; Refs: #2056 |
 | `tests/test_sales_debit_note_without_source_credit.py` | 5 | pending |
 | `tests/test_sales_delivery_service_lines_1226.py` | 2 | pending |
 | `tests/test_sales_detail_cta_permissions.py` | 4 | pending |
@@ -9262,6 +9262,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: validar antes del lock permitiría crear una relación sobre un documento recién cancelado. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: base SQLite por caso; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2113.
+
+### Revisión individual: `tests/test_sales_customer_role_writers.py`
+
+- Módulo: O2C / writers de venta, rol y vigencia del cliente (#2056).
+- Línea base y final: 17 passed en 20.92 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 17. Pedido, cotización, orden, factura y nota de entrega rechazan un proveedor sin rol de cliente sin persistir; un cliente inactivo da mensaje de rol y uno sin vínculo da mensaje de compañía; la edición conserva nombre/fecha/línea; la duplicación no crea otro documento con el cliente inválido.
+- Recálculo/contrato: el cliente debe ser `is_customer`, `is_active` y tener `CompanyParty` activo en la compañía del documento. Las pruebas usan rutas y modelos reales.
+- Capacidad de detección: permitir un proveedor o cliente inactivo generaría documentos sin contraparte válida. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.51 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
