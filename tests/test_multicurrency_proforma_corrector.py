@@ -85,13 +85,28 @@ def test_corrector_no_absorbe_diferencia_material(entorno_contable_aislado):
     assert not proforma.is_balanced
 
 
-def test_corrector_de_anticipo_cancela_el_residual_real():
+def test_corrector_de_anticipo_no_absorbe_diferencia_material(entorno_contable_aislado):
+    """Un anticipo abierto menor que la diferencia no la absorbe."""
+    with entorno_contable_aislado.app.app_context():
+        proforma = _mapear_proforma(
+            [_linea_debito()],
+            advance_account_id="ACC-ADV",
+            open_payment_amount="1",
+        )
+
+    assert len(proforma.lines) == 1
+    assert proforma.lines[0].account_id == "A1"
+    assert not proforma.is_balanced
+
+
+def test_corrector_de_anticipo_cancela_el_residual_real(entorno_contable_aislado):
     """La rama de anticipo conserva la misma escala de compañía."""
-    proforma = _mapear_proforma(
-        [_linea_debito()],
-        advance_account_id="ACC-ADV",
-        open_payment_amount="100",
-    )
+    with entorno_contable_aislado.app.app_context():
+        proforma = _mapear_proforma(
+            [_linea_debito()],
+            advance_account_id="ACC-ADV",
+            open_payment_amount="100",
+        )
 
     corrector = proforma.lines[-1]
     assert corrector.account_id == "ACC-ADV"
