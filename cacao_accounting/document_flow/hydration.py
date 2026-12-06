@@ -383,20 +383,27 @@ def get_hydration_spec(
     if target_key == "payment_entry":
         party_field = "supplier_id" if source_key.startswith("purchase_") else "customer_id"
         party_label_field = "supplier_name" if source_key.startswith("purchase_") else "customer_name"
+    header_rules = _target_header_rules(target_key, resolved_purpose)
+    required_header = {
+        "company",
+        "transaction_currency",
+        *(rule.target for rule in header_rules if rule.required),
+    }
     return HydrationSpec(
         source_types=(source_key,),
         target_type=target_key,
         purpose=resolved_purpose,
         party_field=party_field,
         party_label_field=party_label_field,
-        header_rules=_target_header_rules(target_key, resolved_purpose),
+        header_rules=header_rules,
         line_rules=_target_line_rules(target_key),
-        required_header=("company",),
+        required_header=tuple(sorted(required_header)),
         preserve_header=("company",),
         recalculate_header=("posting_date", "exchange_rate", "base_currency"),
         forbidden_header=("docstatus", "id", "created", "modified"),
         logistics_provider=_logistics_provider(target_key),
         include_lines=True,
+        line_mode="payment" if target_key == "payment_entry" else "source",
     )
 
 

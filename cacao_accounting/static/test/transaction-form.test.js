@@ -2317,4 +2317,38 @@ describe('transaction-form', function () {
     assert.strictEqual(localDate, '2026-10-31');
   });
 
+  it('sends existing source lines when loading pending lines for the remainder', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'sales.sales_invoice',
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.lines = [
+      {
+        source_type: 'sales_order',
+        source_id: 'SO-1',
+        source_item_id: 'LINE-1',
+        qty: '1',
+      },
+    ];
+
+    const params = component.buildSourceItemsParams(['SO-1'], {
+      source_type: 'sales_order',
+      target_type: 'sales_invoice',
+      company: 'cacao',
+    });
+    const context = JSON.parse(params.get('target_context'));
+
+    assert.deepStrictEqual(context.lines, [
+      {
+        source_type: 'sales_order',
+        source_id: 'SO-1',
+        source_item_id: 'LINE-1',
+        qty: '1',
+      },
+    ]);
+  });
+
 });

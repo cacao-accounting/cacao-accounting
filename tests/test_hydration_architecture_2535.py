@@ -23,7 +23,7 @@ from cacao_accounting.document_flow.hydration import (
     prepare_derived_document,
     prepare_source_context,
 )
-from cacao_accounting.document_flow.service import DocumentFlowError, create_target_document
+from cacao_accounting.document_flow.service import DocumentFlowError, create_target_document, get_pending_lines
 
 
 def _party(code: str) -> Party:
@@ -207,6 +207,32 @@ def test_append_lines_preserves_existing_target_lines(entorno_contable_aislado):
         [{"source_type": "sales_order", "source_id": order.id}],
     )
     assert full["lines"] == []
+
+
+def test_pending_lines_service_uses_existing_target_lines(entorno_contable_aislado):
+    """El endpoint de pendientes descuenta lo ya incorporado al formulario."""
+    order = _sales_order(number="SO-HYD-API-REMAINDER")
+    line_id = database.session.execute(select(SalesOrderItem.id).filter_by(sales_order_id=order.id)).scalar_one()
+
+    lines = get_pending_lines(
+        source_document_type="sales_order",
+        source_document_ids=[order.id],
+        target_document_type="sales_invoice",
+        company="cacao",
+        target_context={
+            "lines": [
+                {
+                    "source_type": "sales_order",
+                    "source_id": order.id,
+                    "source_item_id": line_id,
+                    "qty": "1",
+                }
+            ]
+        },
+    )
+
+    assert len(lines) == 1
+    assert Decimal(lines[0]["eligible_qty"]) == Decimal("1")
 
 
 def test_create_target_rejects_payload_party_manipulation(entorno_contable_aislado):

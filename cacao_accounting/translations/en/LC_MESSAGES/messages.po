@@ -29097,3 +29097,6 @@ msgstr "Select at least one source document."
 
 msgid "Este flujo solo admite un documento origen."
 msgstr "This flow only supports one source document."
+
+msgid "El payload contiene campos no permitidos para el destino."
+msgstr "The payload contains fields that are not allowed for the target."

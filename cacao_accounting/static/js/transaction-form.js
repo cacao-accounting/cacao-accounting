@@ -1499,6 +1499,17 @@
           for (const id of selectedIds) {
             params.append('source_id', id);
           }
+          const existingLines = (this.lines || [])
+            .filter((line) => line.source_type && line.source_id && line.source_item_id)
+            .map((line) => ({
+              source_type: line.source_type,
+              source_id: line.source_id,
+              source_item_id: line.source_item_id,
+              qty: line.qty,
+            }));
+          if (existingLines.length) {
+            params.append('target_context', JSON.stringify({ lines: existingLines }));
+          }
           return params;
         },
 

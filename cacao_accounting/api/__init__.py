@@ -9,6 +9,7 @@
 from functools import wraps
 from datetime import date
 from decimal import Decimal, InvalidOperation
+import json
 from typing import Any, cast
 from urllib.parse import unquote, urlparse
 
@@ -1559,6 +1560,20 @@ def api_document_flow_source_documents():
     return jsonify({"target_type": target_type, "source_documents": fuentes_visibles})
 
 
+def _pending_lines_target_context() -> dict[str, Any]:
+    """Parsea el contexto de destino enviado por el formulario abierto."""
+    raw_target_context = request.args.get("target_context")
+    if not raw_target_context:
+        return {}
+    try:
+        parsed_context = json.loads(raw_target_context)
+    except json.JSONDecodeError:
+        abort(400)
+    if not isinstance(parsed_context, dict):
+        abort(400)
+    return parsed_context
+
+
 @api.route("/api/document-flow/pending-lines")
 @login_required
 def api_document_flow_pending_lines():
@@ -1568,6 +1583,7 @@ def api_document_flow_pending_lines():
     source_ids = request.args.getlist("source_document_ids[]") or request.args.getlist("source_document_ids")
     source_ids = source_ids or request.args.getlist("source_id")
     company = request.args.get("company") or request.args.get("company_id")
+    target_context = _pending_lines_target_context()
     if not source_type or not target_type or not source_ids or not company:
         abort(400)
     normalized_source_type = normalize_doctype(source_type)
@@ -1592,6 +1608,7 @@ def api_document_flow_pending_lines():
             source_document_ids=source_ids,
             target_document_type=target_type,
             company=company,
+            target_context=target_context,
         )
     except DocumentFlowError as exc:
         abort(exc.status_code)
