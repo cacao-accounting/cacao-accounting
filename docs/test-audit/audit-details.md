@@ -1236,7 +1236,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_order_duplicate_discount_warehouse_1798.py` | 1 | audited; REFACTOR 1: actualiza la llamada a `_source_line_discount` con la moneda requerida (evita TypeError). KEEP 1: la orden duplicada conserva descuento 10/10, neto 90 y bodega BOD01, y el helper devuelve 10/10/90; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #1798 |
 | `tests/test_sales_order_exposure_line_relations.py` | 12 | audited; REFACTOR 1: docstrings, `del entorno_contable` y acentos, Pylint 10/10. KEEP 12: la exposición 300 baja a 200 por relación total, 260 por relación parcial 40, 200 por cabecera o entrega; la validación previa descuenta la factura actual por línea, multiorden deja 250, cabecera/entrega no duplican, la nota de débito suma 300 y documentos no positivos no descuentan; baseline/final 12 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2122, #2300 |
 | `tests/test_sales_order_exposure_real_flow_2300.py` | 1 | audited; KEEP 1: una orden de 300 aprobada por ApprovalEngine y una factura de 100 posteada reducen la exposición a 200 al crear la relación real; la solicitud queda `Approved` y la relación apunta a la orden/líneas correctas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.62 por W0621); sin cambios; Refs: #2300, #2362 |
-| `tests/test_sales_order_return_closure.py` | 1 | pending |
+| `tests/test_sales_order_return_closure.py` | 1 | audited; REFACTOR 1: `del entorno_contable`. KEEP 1: una devolución no cubre la línea y la orden no está lista; una factura positiva sí la cubre con “Factura de Venta” y permite cerrar; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.71 por W0621); commit local pendiente de push; Refs: #2123 |
 | `tests/test_sales_order_service_status_1592.py` | 7 | pending |
 | `tests/test_sales_order_status_i18n.py` | 4 | pending |
 | `tests/test_sales_order_stock_reservation_api_2435.py` | 5 | pending |
@@ -9482,6 +9482,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: contar solo la cabecera o ignorar la relación dejaría 300 o descontaría de más. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.62 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_order_return_closure.py`
+
+- Módulo: O2C / cierre de orden de venta y devoluciones (#2123).
+- Línea base y final: 1 passed en 18.82 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se declaró `del entorno_contable`; Pylint 9.71. KEEP 1: una devolución relacionada no cubre la línea y la orden no está lista; una factura positiva relacionada sí la cubre, reporta “Factura de Venta” y permite cerrar.
+- Recálculo/contrato: solo documentos positivos aprobados acreditan cumplimiento; una devolución no debe cerrar la orden. La prueba usa los helpers reales.
+- Capacidad de detección: contar devoluciones como facturación cerraría órdenes sin venta neta. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.71 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2123.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
