@@ -77,16 +77,6 @@
 | `tests/test_tax_pricing_inclusive_mixed.py` | pending |
 | `tests/test_tax_template_posting_integration.py` | pending |
 | `tests/test_transaction_form_import_double_insert_1389.py` | pending |
-| `tests/test_transaction_form_import_warehouse_1452.py` | pending |
-| `tests/test_transaction_form_item_tracking.py` | pending |
-| `tests/test_transaction_form_macros_consumers.py` | pending |
-| `tests/test_transaction_grid_contract.py` | pending |
-| `tests/test_transaction_import_currency_source_1533.py` | pending |
-| `tests/test_transaction_import_party_role_1532.py` | pending |
-| `tests/test_tree_macros_cycle_orphan_1860.py` | pending |
-| `tests/test_trial_balance_opening_balance.py` | pending |
-| `tests/test_ui_navigation_labels.py` | pending |
-| `tests/test_unit_project_company_immutable.py` | pending |
 | `tests/test_user_companies_form_errors.py` | pending |
 | `tests/test_user_company_access_admin.py` | pending |
 | `tests/test_user_email_identity.py` | pending |

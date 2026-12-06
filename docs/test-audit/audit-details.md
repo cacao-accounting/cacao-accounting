@@ -1357,16 +1357,16 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_transaction_form_import_1448_1449_1450.py` | 4 | audited; KEEP 4: la importación al formulario conserva líneas, bodegas y evita duplicados. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_transaction_form_import_description_1451.py` | 1 | audited; KEEP 1: la descripción importada se conserva en la línea del formulario. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_transaction_form_import_double_insert_1389.py` | 1 | pending |
-| `tests/test_transaction_form_import_warehouse_1452.py` | 4 | pending |
-| `tests/test_transaction_form_item_tracking.py` | 3 | pending |
-| `tests/test_transaction_form_macros_consumers.py` | 2 | pending |
-| `tests/test_transaction_grid_contract.py` | 7 | pending |
-| `tests/test_transaction_import_currency_source_1533.py` | 2 | pending |
-| `tests/test_transaction_import_party_role_1532.py` | 5 | pending |
-| `tests/test_tree_macros_cycle_orphan_1860.py` | 7 | pending |
-| `tests/test_trial_balance_opening_balance.py` | 14 | pending |
-| `tests/test_ui_navigation_labels.py` | 2 | pending |
-| `tests/test_unit_project_company_immutable.py` | 2 | pending |
+| `tests/test_transaction_form_import_warehouse_1452.py` | 4 | audited; KEEP 4: la importación respeta/valida la bodega de la línea sin perderla. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_transaction_form_item_tracking.py` | 3 | audited; KEEP 3: el formulario conserva lote/serial y seguimiento del artículo. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_transaction_form_macros_consumers.py` | 2 | audited; KEEP 2: las macros del formulario son consumidas por las plantillas esperadas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_transaction_grid_contract.py` | 7 | audited; KEEP 7: la grilla mantiene índices, filas, columnas y serialización coherentes. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_transaction_import_currency_source_1533.py` | 2 | audited; KEEP 2: la moneda se toma del documento origen y no del formulario. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_transaction_import_party_role_1532.py` | 5 | audited; KEEP 5: el rol de tercero (cliente/proveedor) se valida al importar. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_tree_macros_cycle_orphan_1860.py` | 7 | audited; KEEP 7: el árbol detecta ciclos y huérfanos sin recursión infinita. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_trial_balance_opening_balance.py` | 14 | audited; KEEP 14: el balance de comprobación incluye apertura del libro/cuenta correcta y excluye otro libro. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_ui_navigation_labels.py` | 2 | audited; KEEP 2: las etiquetas de navegación se muestran traducidas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_unit_project_company_immutable.py` | 2 | audited; KEEP 2: la compañía de unidades/proyectos no cambia después de crear. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_user_companies_form_errors.py` | 2 | pending |
 | `tests/test_user_company_access_admin.py` | 3 | pending |
 | `tests/test_user_email_identity.py` | 18 | pending |
@@ -9662,3 +9662,7 @@ Se ejecutaron 76 casos con `pytest -n auto`; seis linters pasan. Cubre reutiliza
 ### Revisión individual: bloque fiscal, tokens y formularios (10 archivos)
 
 Se ejecutaron 53 casos con `pytest -n auto`; seis linters pasan. Cubre reglas/plantillas fiscales, zona horaria, JWT sin Redis, contrato de herramientas e importación al formulario (líneas, bodegas, descripción y duplicados).
+
+### Revisión individual: bloque de formularios, árboles y balance (10 archivos)
+
+Se ejecutaron 48 casos con `pytest -n auto`; seis linters pasan. Cubre importación al formulario (bodega, seguimiento, moneda y rol), macros/grilla, ciclos/huérfanos del árbol, balance de apertura, navegación i18n e inmutabilidad de compañía en unidades/proyectos.
