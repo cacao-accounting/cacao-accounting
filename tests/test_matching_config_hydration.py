@@ -183,8 +183,8 @@ def test_compras_hidrata_configuracion_existente(authenticated_client, matching_
     assert form["matching_type"] == ["2-way"]
     assert form["price_tolerance_type"] == ["absolute"]
     assert form["qty_tolerance_type"] == ["absolute"]
-    assert form["price_tolerance_value"] == ["5.0000"]
-    assert form["qty_tolerance_value"] == ["3.0000"]
+    assert form["price_tolerance_value"] == ["5.00000000"]
+    assert form["qty_tolerance_value"] == ["3.000000000"]
     assert form["require_purchase_order"] == ["_no"]
     assert form["bridge_account_required"] == ["_no"]
     assert form["auto_reconcile"] == ["_no"]
@@ -203,7 +203,7 @@ def test_ventas_hidrata_configuracion_existente(authenticated_client, matching_h
     form = _form_submission(cuerpo, matching_hidratado)
     assert form["matching_type"] == ["2-way"]
     assert form["price_tolerance_type"] == ["absolute"]
-    assert form["price_tolerance_value"] == ["4.5000"]
+    assert form["price_tolerance_value"] == ["4.50000000"]
     assert form["require_sales_order"] == ["_no"]
     assert form["allow_price_difference"] == ["on", "_no"]
 

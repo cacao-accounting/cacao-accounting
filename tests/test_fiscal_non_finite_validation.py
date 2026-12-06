@@ -164,7 +164,7 @@ def test_preview_deduplicates_repeated_included_concepts(monkeypatch):
 
     assert result["errors"] == []
     assert [line["base_amount"] for line in result["tax_lines"]] == ["100"]
-    assert [line["amount"] for line in result["tax_lines"]] == ["10.00"]
+    assert [line["amount"] for line in result["tax_lines"]] == ["10.00000000"]
     assert Decimal(result["summary"]["grand_total"]) == Decimal("110.00")
 
 

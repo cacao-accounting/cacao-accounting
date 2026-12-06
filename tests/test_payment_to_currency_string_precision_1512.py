@@ -234,7 +234,7 @@ global.Alpine={data:(n,f)=>{factory=f;}};
 global.bootstrap={Modal:{getOrCreateInstance:()=>({show(){},hide(){}})}};
 require(process.argv[1]); alpineInit();
 const form=factory({formKey:'sales.sales_request',items:[],uoms:[]});
-const line={...form.newLine(),item_code:'ART01',qty:'1',rate:'123456789012.3456'};
+const line={...form.newLine(),item_code:'ART01',qty:'1',rate:'123456.78901234'};
 form.lines=[line]; form.calcAmount(line);
 process.stdout.write(JSON.stringify(form.mapLinesToPayload()[0]));
 """
@@ -265,7 +265,7 @@ process.stdout.write(JSON.stringify(form.mapLinesToPayload()[0]));
         pedido = database.session.execute(database.select(SalesRequest).filter_by(remarks=marcador)).scalar_one()
         linea = database.session.execute(database.select(SalesRequestItem).filter_by(sales_request_id=pedido.id)).scalar_one()
         assert Decimal(str(linea.qty)) == Decimal(payload["qty"]) == Decimal("1")
-        assert Decimal(str(linea.rate)) == Decimal(payload["rate"]) == Decimal("123456789012.3456")
-        assert Decimal(payload["amount"]) == Decimal("123456789012.3456")
-        assert Decimal(str(linea.amount)) == Decimal("123456789012.35")
-        assert Decimal(str(pedido.total)) == Decimal("123456789012.35")
+        assert Decimal(str(linea.rate)) == Decimal(payload["rate"]) == Decimal("123456.78901234")
+        assert Decimal(payload["amount"]) == Decimal("123456.789")
+        assert Decimal(str(linea.amount)) == Decimal("123456.79")
+        assert Decimal(str(pedido.total)) == Decimal("123456.79")

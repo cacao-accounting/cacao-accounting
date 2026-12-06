@@ -115,4 +115,4 @@ def test_tendencia_filtrada_conserva_el_ano_del_periodo(entorno_contable_aislado
 
         payload = get_sales_data("cacao", "NIO", date(2026, 1, 1), date(2026, 1, 31))
 
-    assert payload["charts"]["trend"] == [{"year": 2026, "month": 1, "total": "200.0000"}]
+    assert payload["charts"]["trend"] == [{"year": 2026, "month": 1, "total": "200.00000000"}]

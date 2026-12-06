@@ -225,7 +225,7 @@ def test_candidates_accept_reader_with_sales_and_cash(candidates_scope_scenario)
                 "party_name": ids["alpha_party_name"],
                 "company": "alpha",
                 "currency": "NIO",
-                "unallocated_amount": "987.6500",
+                "unallocated_amount": "987.65000000",
             }
         ],
     }

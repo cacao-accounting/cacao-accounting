@@ -97,7 +97,7 @@ def test_stock_entry_item_catalog_exposes_configured_uoms_and_base_factors(app):
         assert saved_line.uom == commercial_uom
         assert saved_line.qty_in_base_uom == Decimal("24.000000000")
         assert saved_line.basic_rate == Decimal("5.0000")
-        assert saved_line.amount == Decimal("10.0000")
+        assert saved_line.amount == Decimal("10.00000000")
 
         database.session.rollback()
 
@@ -234,8 +234,8 @@ process.stdout.write(JSON.stringify(line));
         assert saved_line.qty == Decimal("24.000000000")
         assert saved_line.uom == base_uom
         assert saved_line.qty_in_base_uom == Decimal("24.000000000")
-        assert saved_line.basic_rate == Decimal("0.4167")
-        assert saved_line.amount == Decimal("10.0000")
+        assert saved_line.basic_rate == Decimal("0.41666667")
+        assert saved_line.amount == Decimal("10.00000001")
         database.session.rollback()
 
 

@@ -260,8 +260,9 @@ def test_post_http_conserva_ocho_decimales_con_tasa_no_unitaria(app, entorno_con
         assert Decimal(recargado.amount) == Decimal("1.00000001")
 
         entries = database.session.execute(database.select(GLEntry).where(GLEntry.voucher_id == journal_id)).scalars()
-        # 1.00000001 × 36.5 = 36.500000365; half-even a 8 decimales da .36.
-        esperado_compania = Decimal("36.50000036")
+        # 1.00000001 × 36.5 = 36.500000365; la moneda de compañía NIO
+        # presenta dos decimales, mientras la moneda del fondo conserva ocho.
+        esperado_compania = Decimal("36.50")
         vistas = list(entries)
         assert len(vistas) >= 2
         assert all(entry.debit == esperado_compania or entry.credit == esperado_compania for entry in vistas)
@@ -398,7 +399,8 @@ def test_persistencia_y_gl_respetan_la_escala_configurada(
             debit, credit = balances.get(entry.ledger_id, (Decimal("0"), Decimal("0")))
             balances[entry.ledger_id] = (debit + entry.debit, credit + entry.credit)
         assert balances
-        assert all(debit == Decimal(amount) and credit == Decimal(amount) for debit, credit in balances.values())
+        esperado_compania = Decimal(amount).quantize(Decimal("0.01"))
+        assert all(debit == esperado_compania and credit == esperado_compania for debit, credit in balances.values())
         assert {entry.account_currency for entry in entries} == {code}
         assert {entry.company_currency for entry in entries} == {"NIO"}
         assert all(

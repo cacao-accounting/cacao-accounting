@@ -265,7 +265,7 @@ def test_catalog_price_resuelve_lista_uom_cantidad_y_moneda(entorno_contable) ->
         currency="USD",
     )
     assert en_dolares.currency == "USD"
-    assert en_dolares.price == Decimal("2.7397")
+    assert en_dolares.price == Decimal("2.73972600")
 
     database.session.execute(
         database.delete(ExchangeRate).where(ExchangeRate.origin == "NIO", ExchangeRate.destination == "USD")

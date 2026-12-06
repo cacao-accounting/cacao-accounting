@@ -380,8 +380,8 @@ def test_preview_aplica_la_misma_precedencia_que_el_motor() -> None:
             )
 
         assert len(preview["tax_lines"]) == 1
-        assert preview["summary"]["document_tax_total"] == "8.00"
-        assert preview["summary"]["grand_total"] == "108.00"
+        assert preview["summary"]["document_tax_total"] == "8.00000000"
+        assert preview["summary"]["grand_total"] == "108.00000000"
     finally:
         with application.app_context():
             database.session.remove()
