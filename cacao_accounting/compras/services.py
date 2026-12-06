@@ -3354,6 +3354,7 @@ def _validate_purchase_reversal_of(
     receipt_id: str | None = None,
 ) -> None:
     """Valida origen, moneda, enlaces y limite acumulado de una nota de compra."""
+    del posting_date
     source = _load_reversal_source(reversal_of, lock_source)
     _validate_reversal_source(source, supplier_id, company, reversal_of)
     if transaction_currency:
@@ -4184,6 +4185,7 @@ def _link_landed_cost_to_invoice(
     company: str,
 ) -> None:
     """Crea relaciones documentales entre la factura de compra y el costo de importacion."""
+    del company
     from cacao_accounting.document_flow import create_document_relation
 
     invoice_items = _active_invoice_items(from_invoice_id)

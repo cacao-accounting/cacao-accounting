@@ -389,6 +389,7 @@ def _series_choices(entity_type: str, company: str | None) -> list[tuple[str, st
 
 def _party_or_404(party_id: str, party_type: str) -> Party:
     """Obtiene un tercero por tipo o aborta."""
+    del party_type
     party = database.session.execute(
         database.select(Party).filter_by(id=party_id).filter(Party.is_customer.is_(True))
     ).scalar_one_or_none()
@@ -2124,6 +2125,7 @@ def _validate_sales_source_capacity(
     items: list[Any],
 ) -> None:
     """Revalida que las líneas aprobadas no excedan la capacidad del origen."""
+    del items
     target_types = {
         SalesQuotation: "sales_quotation",
         SalesOrder: "sales_order",
@@ -3536,6 +3538,7 @@ def _validate_reversal_of(
     superar el saldo pendiente de la factura considerando notas y pagos ya
     aplicados.
     """
+    del posting_date
     source_query = database.select(SalesInvoice).where(SalesInvoice.id == reversal_of)
     if lock_source:
         source_query = source_query.with_for_update()

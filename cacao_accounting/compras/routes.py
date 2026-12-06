@@ -2770,6 +2770,7 @@ def _receipt_transaction_config(
     initial_header: dict[str, str],
 ) -> dict[str, object]:
     """Build the Alpine transaction config for the receipt form."""
+    del company_id
     if is_return:
         initial_source_type = "purchase_receipt"
     elif from_order_id:
