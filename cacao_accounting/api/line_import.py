@@ -532,7 +532,9 @@ def _validate_complete_journal_import(
 ) -> None:
     """Validate imported lines together with the lines already in the voucher."""
     from cacao_accounting.contabilidad.journal_service import (
+        _apply_journal_rounding,
         _normalize_journal_payload,
+        _resolve_journal_books,
         _validate_ar_ap_lines,
         _validate_balanced_lines,
         _validate_line_books,
@@ -562,7 +564,9 @@ def _validate_complete_journal_import(
                 "lines": normalized_rows,
             }
         )
-        _validate_balanced_lines(data)
+        books = _resolve_journal_books(data)
+        data = _apply_journal_rounding(data, books)
+        _validate_balanced_lines(data, books=books)
         _validate_line_books(company_id, data.books, data.lines)
         _validate_ar_ap_lines(company_id, data.lines)
     except (ValueError, InvalidOperation) as exc:

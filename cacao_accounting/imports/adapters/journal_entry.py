@@ -98,7 +98,9 @@ class JournalEntryAdapter(BaseImportAdapter):
         """Aplica las mismas validaciones de líneas que el formulario de asientos."""
         try:
             from cacao_accounting.contabilidad.journal_service import (
+                _apply_journal_rounding,
                 _normalize_journal_payload,
+                _resolve_journal_books,
                 _validate_ar_ap_lines,
                 _validate_balanced_lines,
                 _validate_line_books,
@@ -122,7 +124,9 @@ class JournalEntryAdapter(BaseImportAdapter):
                 if not account.active or not account.enabled:
                     return [_("La cuenta contable debe estar activa y habilitada.")]
             data = _normalize_journal_payload(payload)
-            _validate_balanced_lines(data)
+            books = _resolve_journal_books(data)
+            data = _apply_journal_rounding(data, books)
+            _validate_balanced_lines(data, books=books)
             _validate_line_books(company, data.books, data.lines)
             _validate_ar_ap_lines(company, data.lines)
         except RuntimeError as exc:

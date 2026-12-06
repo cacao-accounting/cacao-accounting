@@ -754,7 +754,7 @@ def _assert_single_currency_balance(currency: str, curr_entries: list[GLEntry], 
         return
     if num_currencies == 1:
         raise PostingError("Las entradas GL no balancean en moneda de transacción ({0}).".format(currency))
-    if _is_cross_currency_legitimate(curr_entries):
+    if _is_cross_currency_legitimate(currency, curr_entries):
         return
     raise PostingError("Las entradas GL no balancean en moneda de transacción ({0}).".format(currency))
 
@@ -766,12 +766,12 @@ def _is_purchase_receipt(document: Any) -> bool:
     return isinstance(document, PurchaseReceipt)
 
 
-def _is_cross_currency_legitimate(curr_entries: list[GLEntry]) -> bool:
+def _is_cross_currency_legitimate(currency: str, curr_entries: list[GLEntry]) -> bool:
     """Check if imbalance is legitimate in a cross-currency FX scenario."""
     non_fx_entries = [entry for entry in curr_entries if not _is_internal_fx_difference(entry)]
     non_fx_debit = sum((_decimal_value(e.debit_in_account_currency) for e in non_fx_entries), Decimal("0"))
     non_fx_credit = sum((_decimal_value(e.credit_in_account_currency) for e in non_fx_entries), Decimal("0"))
-    if abs(non_fx_debit - non_fx_credit) < Decimal("0.01"):
+    if abs(non_fx_debit - non_fx_credit) <= rounding_difference_bound(currency, len(non_fx_entries)):
         return True
     return non_fx_debit == Decimal("0") or non_fx_credit == Decimal("0")
 
@@ -1886,7 +1886,8 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
         if _payment_has_realized_fx_difference(document.id):
             raise PostingError(_("Los pagos aplicados con diferencia cambiaria requieren el motor de settlement."))
     entries: list[GLEntry] = []
-    for context in _document_contexts(document, ledger_code=ledger_code):
+    contexts = _document_contexts(document, ledger_code=ledger_code)
+    for context in contexts:
         if payment_type == "pay":
             entries.extend(_create_payment_pay_entries(context, document, company, amount))
         elif payment_type == "receive":
@@ -1900,6 +1901,7 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
         else:
             raise PostingError(_("Tipo de pago no soportado para contabilizacion."))
 
+    entries = append_book_rounding_entries(entries, contexts, document)
     posted_entries = _add_entries(entries)
     return posted_entries
 
@@ -2283,7 +2285,11 @@ def _cross_currency_bank_debit_note_entries(
         if destination_currency != context.company_currency
         else Decimal("1")
     )
-    destination_amount = (amount * bank_rate / destination_rate).quantize(Decimal("0.00000001"))
+    try:
+        destination_quantum = money_quantum(currency_decimals(destination_currency))
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
+    destination_amount = (amount * bank_rate / destination_rate).quantize(destination_quantum)
     debit_context = _ledger_context_with_currency(context, destination_currency, destination_rate)
     return [
         _create_gl_entry(
