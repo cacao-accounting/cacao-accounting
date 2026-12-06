@@ -1367,16 +1367,16 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_trial_balance_opening_balance.py` | 14 | audited; KEEP 14: el balance de comprobación incluye apertura del libro/cuenta correcta y excluye otro libro. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_ui_navigation_labels.py` | 2 | audited; KEEP 2: las etiquetas de navegación se muestran traducidas. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_unit_project_company_immutable.py` | 2 | audited; KEEP 2: la compañía de unidades/proyectos no cambia después de crear. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_user_companies_form_errors.py` | 2 | pending |
-| `tests/test_user_company_access_admin.py` | 3 | pending |
-| `tests/test_user_email_identity.py` | 18 | pending |
-| `tests/test_user_form_action_labels.py` | 5 | pending |
-| `tests/test_user_token_cache_unavailable.py` | 7 | pending |
-| `tests/test_utility_hardening_2132.py` | 8 | pending |
-| `tests/test_valuation_method_change.py` | 2 | pending |
-| `tests/test_valuation_method_concurrency.py` | 1 | pending |
-| `tests/test_valuation_method_translation.py` | 2 | pending |
-| `tests/test_ventas_orden_nuevo_from_order.py` | 1 | pending |
+| `tests/test_user_companies_form_errors.py` | 2 | audited; KEEP 2: el formulario de compañías de usuario muestra errores de validación controlados. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_user_company_access_admin.py` | 3 | audited; KEEP 3: el administrador gestiona accesos por compañía respetando aislamiento. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_user_email_identity.py` | 18 | audited; KEEP 18: el correo identifica al usuario, se normaliza y no permite duplicados/colisiones. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_user_form_action_labels.py` | 5 | audited; KEEP 5: las acciones del formulario de usuario usan etiquetas traducidas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_user_token_cache_unavailable.py` | 7 | audited; KEEP 7: los tokens funcionan sin caché, son únicos por segundo y revocan el anterior. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_utility_hardening_2132.py` | 8 | audited; KEEP 8: utilidades rechazan entradas no finitas, vacías o fuera de rango sin efectos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_valuation_method_change.py` | 2 | audited; KEEP 2: cambiar el método de valoración no reescribe stock histórico. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_valuation_method_concurrency.py` | 1 | audited; KEEP 1: el cambio concurrente de método se serializa. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_valuation_method_translation.py` | 2 | audited; KEEP 2: los métodos de valoración se traducen correctamente. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_ventas_orden_nuevo_from_order.py` | 1 | audited; KEEP 1: el alta de orden desde pedido conserva líneas y evita duplicados. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_warehouse_account_validation.py` | 4 | pending |
 | `tests/test_warehouse_inventory_account_validation.py` | 5 | pending |
 | `tests/test_warehouse_required_inventory_account_1739.py` | 3 | pending |
@@ -9666,3 +9666,7 @@ Se ejecutaron 53 casos con `pytest -n auto`; seis linters pasan. Cubre reglas/pl
 ### Revisión individual: bloque de formularios, árboles y balance (10 archivos)
 
 Se ejecutaron 48 casos con `pytest -n auto`; seis linters pasan. Cubre importación al formulario (bodega, seguimiento, moneda y rol), macros/grilla, ciclos/huérfanos del árbol, balance de apertura, navegación i18n e inmutabilidad de compañía en unidades/proyectos.
+
+### Revisión individual: bloque de usuarios y valoración (10 archivos)
+
+Se ejecutaron 48 casos y 1 skip con `pytest -n auto`; seis linters pasan. Cubre compañías/email/tokens/acciones de usuario, utilidades defensivas, cambio y traducción de método de valoración, y orden desde pedido.
