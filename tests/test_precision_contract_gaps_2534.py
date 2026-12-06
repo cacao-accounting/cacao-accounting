@@ -520,21 +520,37 @@ def test_cross_currency_debit_note_books_residual_at_eight_decimals(entorno_cont
 
 
 def test_settlement_multireference_uses_independent_oracle(entorno_contable_aislado):
-    """El settlement agrega varias referencias y conserva saldos derivados."""
+    """El settlement multirreferencia conserva conversiones fraccionarias a escala 8."""
+    from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP
+
     from cacao_accounting.accounting_engine.document_builders import (
         _payment_build_spec,
         _payment_settlement_amounts,
     )
     from cacao_accounting.accounting_engine.settlement.engine import SettlementEngine, SettlementOptions
     from cacao_accounting.database import (
+        Currency,
         DocumentRelation,
         PaymentEntry,
         PaymentReference,
         Party,
         PurchaseInvoice,
     )
+    from cacao_accounting.numbers import quantize_money
+
+    document_rate = Decimal("0.027304277")
+    settlement_rate = Decimal("36.789123458")
+    invoice_rows = (
+        (Decimal("7000.12345678"), Decimal("5000.12345678")),
+        (Decimal("8000.00000000"), Decimal("6619.88654323")),
+    )
 
     with entorno_contable_aislado.app.app_context():
+        for code in ("DOC8", "PAY8"):
+            existing = database.session.execute(select(Currency).filter_by(code=code)).scalar_one_or_none()
+            if existing is None:
+                database.session.add(Currency(code=code, name=code, decimals=8, active=True, default=False))
+        database.session.flush()
         supplier = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
         invoices = []
         references = []
@@ -545,19 +561,19 @@ def test_settlement_multireference_uses_independent_oracle(entorno_contable_aisl
             party_id=supplier.id,
             posting_date=date(2026, 5, 15),
             docstatus=1,
-            paid_amount=Decimal("100.00"),
-            received_amount=Decimal("100.00"),
-            base_paid_amount=Decimal("100.00"),
-            base_received_amount=Decimal("100.00"),
-            currency="NIO",
-            transaction_currency="NIO",
+            paid_amount=Decimal("1000.00000000"),
+            received_amount=Decimal("1000.00000000"),
+            base_paid_amount=Decimal("1000.00000000") * settlement_rate,
+            base_received_amount=Decimal("1000.00000000") * settlement_rate,
+            currency="PAY8",
+            transaction_currency="PAY8",
             base_currency="NIO",
-            exchange_rate=Decimal("1"),
+            exchange_rate=settlement_rate,
             document_no=f"PAY-MULTI-{uuid4().hex[:8]}",
         )
         database.session.add(payment)
         database.session.flush()
-        for index, total in enumerate((Decimal("33.33"), Decimal("66.67")), start=1):
+        for index, (outstanding, allocated) in enumerate(invoice_rows, start=1):
             invoice = PurchaseInvoice(
                 company="cacao",
                 document_type="purchase_invoice",
@@ -566,11 +582,11 @@ def test_settlement_multireference_uses_independent_oracle(entorno_contable_aisl
                 supplier_name=supplier.name,
                 posting_date=date(2026, 5, 15),
                 docstatus=1,
-                transaction_currency="NIO",
+                transaction_currency="DOC8",
                 base_currency="NIO",
-                exchange_rate=Decimal("1"),
-                grand_total=total,
-                outstanding_amount=total,
+                exchange_rate=document_rate,
+                grand_total=outstanding,
+                outstanding_amount=outstanding,
             )
             database.session.add(invoice)
             database.session.flush()
@@ -579,11 +595,17 @@ def test_settlement_multireference_uses_independent_oracle(entorno_contable_aisl
                 payment_id=payment.id,
                 reference_type="purchase_invoice",
                 reference_id=invoice.id,
-                allocated_amount=total,
-                total_amount=total,
-                outstanding_amount=total,
-                payment_amount=total,
+                allocated_amount=allocated,
+                total_amount=outstanding,
+                outstanding_amount=outstanding,
+                payment_amount=allocated,
+                party_type="supplier",
                 party_id=supplier.id,
+                company="cacao",
+                currency="DOC8",
+                payment_currency="PAY8",
+                exchange_rate=document_rate,
+                payment_exchange_rate=settlement_rate,
             )
             database.session.add(reference)
             database.session.flush()
@@ -596,11 +618,11 @@ def test_settlement_multireference_uses_independent_oracle(entorno_contable_aisl
                     target_id=str(payment.id),
                     target_item_id=str(reference.id),
                     company="cacao",
-                    qty=total,
-                    qty_in_base_uom=total,
+                    qty=allocated,
+                    qty_in_base_uom=allocated,
                     uom="UND",
-                    rate=Decimal("1"),
-                    amount=total,
+                    rate=document_rate,
+                    amount=allocated,
                     relation_type="payment_allocation",
                     status="active",
                 )
@@ -619,9 +641,11 @@ def test_settlement_multireference_uses_independent_oracle(entorno_contable_aisl
 
         independent_total = sum((invoice.outstanding_amount for invoice in invoices), Decimal("0"))
         independent_settlement = sum((reference.allocated_amount for reference in references), Decimal("0"))
-        assert amounts.document_total == independent_total == Decimal("100.00")
-        assert amounts.settlement_amount == independent_settlement == Decimal("100.00")
-        assert amounts.company_open_balance == independent_total
+        assert amounts.document_total == independent_total == Decimal("15000.12345678")
+        assert amounts.settlement_amount == independent_settlement == Decimal("11620.01000001")
+        assert amounts.document_exchange_rate == document_rate
+        assert amounts.settlement_exchange_rate == settlement_rate
+        assert amounts.company_open_balance == independent_total * document_rate
 
         result = SettlementEngine().calculate(
             document_total=amounts.document_total,
@@ -630,18 +654,33 @@ def test_settlement_multireference_uses_independent_oracle(entorno_contable_aisl
             withholding_rules=[],
             options=SettlementOptions(
                 transaction_direction="purchase",
-                document_currency="NIO",
+                document_currency="DOC8",
                 company_currency="NIO",
-                settlement_currency="NIO",
-                document_exchange_rate=Decimal("1"),
-                settlement_exchange_rate=Decimal("1"),
+                settlement_currency="PAY8",
+                document_exchange_rate=amounts.document_exchange_rate,
+                settlement_exchange_rate=amounts.settlement_exchange_rate,
             ),
         )
+
+        quantum = Decimal("0.00000001")
+        exact_cash = amounts.settlement_amount * amounts.document_exchange_rate / amounts.settlement_exchange_rate
+        direct_scale_8 = quantize_money(exact_cash, 8)
+        via_nine_decimals = quantize_money(exact_cash.quantize(Decimal("0.000000001"), rounding=ROUND_HALF_EVEN), 8)
+        assert direct_scale_8 != via_nine_decimals
         assert result.errors == []
-        assert result.cash_amount == independent_settlement
-        assert result.remaining_balance == Decimal("0")
-        assert result.exchange_difference == Decimal("0")
-        assert result.unrealized_exchange_difference == Decimal("0")
+        assert result.cash_amount == exact_cash
+        assert quantize_money(result.cash_amount, 8) == direct_scale_8
+
+        proportion = amounts.settlement_amount / amounts.document_total
+        carried = (amounts.company_open_balance * proportion).quantize(quantum, rounding=ROUND_HALF_UP)
+        remaining = amounts.company_open_balance - carried
+        settlement_company = (exact_cash * amounts.settlement_exchange_rate).quantize(quantum, rounding=ROUND_HALF_UP)
+        revalued = ((amounts.document_total - amounts.settlement_amount) * amounts.document_exchange_rate).quantize(
+            quantum, rounding=ROUND_HALF_UP
+        )
+        assert result.remaining_balance == remaining
+        assert result.exchange_difference == carried - settlement_company
+        assert result.unrealized_exchange_difference == remaining - revalued
 
 
 def test_settlement_preserves_intermediate_precision_for_eight_decimals():
