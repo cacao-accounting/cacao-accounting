@@ -1221,7 +1221,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_duplicate_source_relations.py` | 2 | audited; KEEP 2: duplicar factura conserva descuento 10/10 y elimina vínculos de origen, con validación de importes; duplicar entrega conserva descuento 10/20 y su relación de línea con la orden; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.63 por W0621); sin cambios; Refs: #1617, #1618 |
 | `tests/test_sales_form_decimal_validation.py` | 15 | audited; REFACTOR 1: `del entorno_contable`. KEEP 15: `abc`, `NaN`, `Infinity` y `-Infinity` en qty/rate lanzan validación, un valor finito conserva 12.75, y el POST real de pedido devuelve el mensaje sin persistir; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.17 por R0913/R0917 del caso parametrizado); commit local pendiente de push; Refs: #1544 |
 | `tests/test_sales_invoice_customer_name_1805.py` | 1 | audited; KEEP 1: al crear la factura se guarda el nombre del cliente y al cambiar de tercero se actualiza el snapshot, conservando `customer_id`, nombre y total 10; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1805 |
-| `tests/test_sales_invoice_delivery_ownership_1812.py` | 5 | pending |
+| `tests/test_sales_invoice_delivery_ownership_1812.py` | 5 | audited; KEEP 5: la DN automática no se cancela con factura activa y conserva stock 4; cancelar la factura cancela solo su DN, revierte la propiedad y restaura stock 5; una factura desde DN no cancela la entrega origen; no se genera segunda DN si las líneas ya vienen de una; cancelar la DN revierte la relación con la orden y `delivered_qty` a 0; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1812, #1040 |
 | `tests/test_sales_invoice_detail_type_label.py` | 4 | pending |
 | `tests/test_sales_invoice_document_type_validation.py` | 6 | pending |
 | `tests/test_sales_invoice_duplicate_discounts.py` | 1 | pending |
@@ -9330,6 +9330,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Clasificación: KEEP 1. El alta guarda `customer_name` del primer cliente; la edición con otro cliente actualiza `customer_id` y `customer_name` y conserva total 10.
 - Recálculo/contrato: el nombre comercial debe seguir al tercero seleccionado sin alterar importes. La prueba usa rutas reales.
 - Capacidad de detección: conservar el nombre anterior mostraría un cliente distinto al documento. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_invoice_delivery_ownership_1812.py`
+
+- Módulo: O2C / propiedad de la nota de entrega automática y stock (#1812, #1040).
+- Línea base y final: 5 passed en 18.80 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 5. La DN hija no se cancela con factura activa (stock 4); al cancelar la factura se cancela solo su DN, se revierte la relación de propiedad y el stock vuelve a 5; una factura creada desde una DN no cancela la entrega origen; no se crea una segunda DN si las líneas ya provienen de una; al cancelar la DN se revierte la relación con la orden y `delivered_qty` vuelve a 0.
+- Recálculo/contrato: una sola DN automática por factura; el stock 5→4→5 y `delivered_qty` 1→0. Las pruebas usan posteo, cancelación y relaciones reales.
+- Capacidad de detección: cancelar la DN hija con factura activa descuadraría inventario; duplicar la DN restaría stock dos veces. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
