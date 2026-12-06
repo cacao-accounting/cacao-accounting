@@ -1207,7 +1207,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_s2p_purchase_receipt_return_supplier_1755.py` | 4 | audited; REFACTOR 1: aserción de lista vacía, Pylint 10/10. KEEP 4: alta con proveedor ajeno no crea borrador, con el proveedor del origen lo crea con `is_return`, editar a proveedor ajeno o vacío conserva el proveedor original y avisa “compartir compañía y proveedor”; baseline/final 4 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #1755 |
 | `tests/test_s2p_purchase_receipt_source_scope.py` | 24 | audited; KEEP 24: el origen ajeno no expone datos (403), el autorizado precarga proveedor, inventario no ve precios y compras sí, la API de líneas pendientes redacta precios según permiso, el POST resuelve tarifas del origen ignorando valores manipulados, la devolución solo acepta la recepción original, fuentes incompatibles dan 400 sin persistir y la lista relacionada respeta inventario; baseline/final 24 passed con xdist; seis linters OK (Pylint 9.24 por W0621); sin cambios; Refs: #1332, #1411, #2148 |
 | `tests/test_sale_item_eligibility.py` | 21 | audited; KEEP 21: los cinco documentos O2C rechazan artículos inactivos o sin rol de venta sin persistir cabecera/línea, aceptan el artículo activo y vendible, y una aprobación posterior rechaza el borrador si el artículo se deshabilitó, conservando `docstatus=0` y la línea; baseline/final 21 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2124 |
-| `tests/test_sales_audit_update_inventory.py` | 1 | pending |
+| `tests/test_sales_audit_update_inventory.py` | 1 | audited; REFACTOR 1: `del entorno_contable`, Pylint 10/10. KEEP 1: activar `update_inventory` en la edición deja en `AuditTrail` un cambio `before=False`/`after=True`; baseline/final 1 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2111 |
 | `tests/test_sales_cancel_error_message_1801.py` | 3 | pending |
 | `tests/test_sales_cancellation_lock.py` | 3 | pending |
 | `tests/test_sales_catalog_price_currency.py` | 7 | pending |
@@ -9190,6 +9190,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: validar solo al crear permitiría aprobar artículos deshabilitados después. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: la prueba repara el estado compartido del worker (módulo, acceso, series) para no depender del orden; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_audit_update_inventory.py`
+
+- Módulo: O2C / factura de venta, auditoría de `update_inventory` (#2111).
+- Línea base y final: 1 passed en 9.21 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se declaró `del entorno_contable`; Pylint 10/10. KEEP 1: la edición que activa `update_inventory` registra en `AuditTrail` el cambio con `before=False` y `after=True`.
+- Recálculo/contrato: el cambio de una bandera con efecto contable debe quedar auditado con valores antes/después. La prueba usa la ruta real y la bitácora.
+- Capacidad de detección: no registrar el cambio ocultaría por qué la venta afectó inventario. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2111.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
