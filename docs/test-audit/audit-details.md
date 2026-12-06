@@ -1266,16 +1266,16 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sensitive_forms_csrf.py` | 8 | audited; KEEP 8: los formularios sensibles exigen CSRF y rechazan tokens inválidos. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_sensitive_master_delete.py` | 9 | audited; KEEP 9: los maestros sensibles no se borran si tienen evidencia. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_sequence_period_counters.py` | 6 | audited; KEEP 6: los contadores por período reinician/retroceden según política sin duplicar consecutivos. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_serial_cancel_lifecycle.py` | 19 | pending |
-| `tests/test_serial_outgoing_concurrency_database.py` | 1 | pending |
-| `tests/test_serial_posting_concurrency_database.py` | 1 | pending |
-| `tests/test_server_bind_failure.py` | 1 | pending |
-| `tests/test_server_entrypoint_credentials.py` | 5 | pending |
-| `tests/test_session_security_disable_without_smtp.py` | 1 | pending |
-| `tests/test_session_security_fail_closed.py` | 5 | pending |
-| `tests/test_session_security_lockout_minutes.py` | 11 | pending |
-| `tests/test_setup_catalog_language_selection.py` | 15 | pending |
-| `tests/test_setup_claim_existing_false.py` | 1 | pending |
+| `tests/test_serial_cancel_lifecycle.py` | 19 | audited; KEEP 19: cancelación, reclamación y concurrencia de seriales conservan un único dueño y evidencia append-only. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_serial_outgoing_concurrency_database.py` | 1 | audited; KEEP 1: salidas concurrentes no reclaman el mismo serial (motor real). Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_serial_posting_concurrency_database.py` | 1 | audited; KEEP 1: el posting concurrente de seriales deja un ganador utilizable (motor real). Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_server_bind_failure.py` | 1 | audited; KEEP 1: el servidor falla de forma controlada si no puede enlazar el puerto. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_server_entrypoint_credentials.py` | 5 | audited; KEEP 5: el entrypoint valida credenciales/configuración y no arranca con valores inseguros. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_session_security_disable_without_smtp.py` | 1 | audited; KEEP 1: la seguridad de sesión no se desactiva sin SMTP. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_session_security_fail_closed.py` | 5 | audited; KEEP 5: la seguridad de sesión falla cerrado ante configuración incompleta. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_session_security_lockout_minutes.py` | 11 | audited; KEEP 11: el bloqueo por intentos respeta minutos y no bloquea de más/menos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_setup_catalog_language_selection.py` | 15 | audited; KEEP 15: el setup selecciona catálogo/idioma y no crea compañía con mapping inválido. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_setup_claim_existing_false.py` | 1 | audited; KEEP 1: el setup no reclama una instalación existente cuando claim está desactivado. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_setup_company_country.py` | 1 | pending |
 | `tests/test_setup_company_errors.py` | 7 | pending |
 | `tests/test_setup_config_guard.py` | 6 | pending |
@@ -9690,3 +9690,7 @@ Se ejecutaron 26 casos con `pytest -n auto`; seis linters pasan. Cubre descuento
 ### Revisión individual: bloque de selectores y seguridad (10 archivos)
 
 Se ejecutaron 49 casos con `pytest -n auto`; seis linters pasan. Cubre alcance por compañía/módulo, deduplicación y relevancia de selectores, CSRF, borrado de maestros sensibles y contadores por período.
+
+### Revisión individual: bloque de seriales, servidor y sesión (10 archivos)
+
+Se ejecutaron 58 casos y 2 skip con `pytest -n auto`; seis linters pasan. Cubre seriales/cancelaciones, concurrencia de posting/salida, arranque del servidor, credenciales, seguridad de sesión y setup de catálogo/claim.

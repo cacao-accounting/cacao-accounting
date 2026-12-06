@@ -16,16 +16,6 @@
 | `tests/test_saved_report_views.py` | pending |
 | `tests/test_schema_contract_i18n.py` | pending |
 | `tests/test_schema_upgrade_contract.py` | pending |
-| `tests/test_serial_cancel_lifecycle.py` | pending |
-| `tests/test_serial_outgoing_concurrency_database.py` | pending |
-| `tests/test_serial_posting_concurrency_database.py` | pending |
-| `tests/test_server_bind_failure.py` | pending |
-| `tests/test_server_entrypoint_credentials.py` | pending |
-| `tests/test_session_security_disable_without_smtp.py` | pending |
-| `tests/test_session_security_fail_closed.py` | pending |
-| `tests/test_session_security_lockout_minutes.py` | pending |
-| `tests/test_setup_catalog_language_selection.py` | pending |
-| `tests/test_setup_claim_existing_false.py` | pending |
 | `tests/test_setup_company_country.py` | pending |
 | `tests/test_setup_company_errors.py` | pending |
 | `tests/test_setup_config_guard.py` | pending |
