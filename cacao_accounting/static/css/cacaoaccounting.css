@@ -16,11 +16,6 @@
    ═══════════════════════════════════════════════════════ */
 :root {
   /* ── Brand greens (accent only, NOT chrome) ─── */
-  --ca-p800:  #512D21;   /* primary action buttons, active borders */
-  --ca-p600:  #74402D;   /* hover states on buttons                */
-  --ca-p400:  #BB6A40;   /* brand accent / logo companion          */
-  --ca-p300:  #D89B64;   /* secondary accent / active dot          */
-  --ca-p100:  #F7EDE7;   /* tint backgrounds                       */
 
   /* ── Gray scale ───────────────────── */
   --ca-g900: #251713;
@@ -33,7 +28,6 @@
   --ca-g050: #FBF8F6;
 
   /* ── Semantic ─────────────────────── */
-  --ca-success:     #16A34A;
   --ca-success-bg:  #DCFCE7;
   --ca-warning:     #D97706;
   --ca-warning-bg:  #FEF3C7;
@@ -45,14 +39,10 @@
   --ca-disabled-bg: #F3F4F6;
 
   /* ── Surface layers ───────────────── */
-  --ca-bg:            #EEF2F0;   /* body — soft neutral background with lower saturation */
-  --ca-surface:       #FFFFFF;   /* cards — pop above background                  */
-  --ca-surface-hover: #FAF5F1;
 
   /* ── Chrome: near-black with a faint green undertone ──
      Think "professional charcoal" not "forest app".
      Navbar is the darkest anchor; sidebar is 1 stop lighter.   */
-  --ca-navbar-bg:   #17211C;   /* ≈70% black, barely perceptibly greenish       */
   --ca-navbar-text: #F5F8F6;   /* off-white, not stark white                    */
   --ca-navbar-hover: rgba(255,255,255,.12);
 
@@ -119,10 +109,6 @@
   --ca-shadow:    0 12px 32px rgba(16, 32, 51, .12), 0 2px 8px rgba(16, 32, 51, .06);
   --ca-shadow-lg: 0 18px 48px rgba(16, 32, 51, .16), 0 6px 18px rgba(16, 32, 51, .08);
 
-  --ca-border:         #DBE3DF;
-  --ca-text:           #102033;
-  --ca-text-secondary: #526159;
-  --ca-text-muted:     #7C8A82;
 
   --ca-radius: 8px;
 
@@ -131,9 +117,6 @@
   --ca-primary-dark:   var(--ca-p800);
   --ca-primary-light:  var(--ca-p100);
   --ca-secondary:      var(--ca-p300);
-  --ca-accent:         #F5F239;
-  --ca-chrome:         var(--ca-navbar-bg);
-  --ca-chrome-deep:    #1C2421;
   --ca-gray-100:       var(--ca-g100);
   --ca-gray-200:       var(--ca-g300);
   --ca-gray-300:       var(--ca-g300);
