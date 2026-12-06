@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""#1820: cancelaci?n/cierre tard?o no debe consumir reservas ajenas."""
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+"""#1820: cancelación/cierre tardío no debe consumir reservas ajenas."""
 
 from __future__ import annotations
 
@@ -190,7 +191,7 @@ def test_posted_order_cancellation_releases_reservation_under_internal_controls(
 
 @pytest.mark.skipif(DESKTOP, reason="El flujo de aprobación es una función de Cloud.")
 def test_late_cancellation_approval_after_close_does_not_consume_other_reservations(entorno_contable_aislado):
-    """Solicitud+cierre+aprobaci?n tard?a no debe consumir reservas de otras ?rdenes (#1820)."""
+    """Solicitud+cierre+aprobación tardía no debe consumir reservas de otras órdenes (#1820)."""
     app = entorno_contable_aislado.app
     with app.app_context():
         from flask_login import login_user
