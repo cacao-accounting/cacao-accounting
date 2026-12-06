@@ -1237,7 +1237,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_order_exposure_line_relations.py` | 12 | audited; REFACTOR 1: docstrings, `del entorno_contable` y acentos, Pylint 10/10. KEEP 12: la exposición 300 baja a 200 por relación total, 260 por relación parcial 40, 200 por cabecera o entrega; la validación previa descuenta la factura actual por línea, multiorden deja 250, cabecera/entrega no duplican, la nota de débito suma 300 y documentos no positivos no descuentan; baseline/final 12 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2122, #2300 |
 | `tests/test_sales_order_exposure_real_flow_2300.py` | 1 | audited; KEEP 1: una orden de 300 aprobada por ApprovalEngine y una factura de 100 posteada reducen la exposición a 200 al crear la relación real; la solicitud queda `Approved` y la relación apunta a la orden/líneas correctas; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.62 por W0621); sin cambios; Refs: #2300, #2362 |
 | `tests/test_sales_order_return_closure.py` | 1 | audited; REFACTOR 1: `del entorno_contable`. KEEP 1: una devolución no cubre la línea y la orden no está lista; una factura positiva sí la cubre con “Factura de Venta” y permite cerrar; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.71 por W0621); commit local pendiente de push; Refs: #2123 |
-| `tests/test_sales_order_service_status_1592.py` | 7 | pending |
+| `tests/test_sales_order_service_status_1592.py` | 7 | audited; KEEP 7: servicio facturado completa sin entrega; sin factura queda `pending_billing`; factura parcial queda `partially_billed`; inventario exige entrega; mixta con inventario entregado y servicio facturado queda `partially_billed`; stock completo sin facturar servicio queda `pending_billing`; inventario parcial queda `partially_delivered`; baseline/final 7 passed con xdist; seis linters OK (Pylint 9.10 por W0621); sin cambios; Refs: #1592 |
 | `tests/test_sales_order_status_i18n.py` | 4 | pending |
 | `tests/test_sales_order_stock_reservation_api_2435.py` | 5 | pending |
 | `tests/test_sales_order_structured_creation.py` | 4 | pending |
@@ -9492,6 +9492,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: contar devoluciones como facturación cerraría órdenes sin venta neta. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.71 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2123.
+
+### Revisión individual: `tests/test_sales_order_service_status_1592.py`
+
+- Módulo: O2C / estado de orden según servicio e inventario (#1592).
+- Línea base y final: 7 passed en 23.19 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 7. Servicio facturado completa sin entrega; servicio sin factura queda `pending_billing`; factura parcial `partially_billed`; inventario exige entrega; inventario entregado + servicio facturado `partially_billed`; stock completo sin facturar servicio `pending_billing`; inventario parcial `partially_delivered`.
+- Recálculo/contrato: las líneas de servicio no exigen entrega; las de inventario sí. Las pruebas usan relaciones y el cálculo de estado reales.
+- Capacidad de detección: exigir entrega al servicio dejaría órdenes abiertas; completar con stock parcial sería incorrecto. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.10 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
