@@ -1216,7 +1216,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_credit_note_source_links.py` | 8 | audited; KEEP 8: una entrega/orden de otro flujo se rechaza sin crear factura, el flujo válido hereda USD y tasa 36.5, una nota en EUR contra factura USD se rechaza, una entrega hermana de la misma orden no pertenece a la factura A ni al enviar, y una entrega vinculada por `DocumentRelation` sigue siendo válida; baseline/final 8 passed con xdist; seis linters OK (Pylint 8.46 por W0212/W0621 al probar helpers internos); sin cambios; Refs: #1224, #2354 |
 | `tests/test_sales_customer_role_writers.py` | 17 | audited; KEEP 17: los cinco writers rechazan un proveedor sin rol de cliente sin persistir, rechazan cliente inactivo o sin vínculo a la compañía, la edición conserva cabecera/línea, y la duplicación no reintroduce el cliente inválido; baseline/final 17 passed con xdist; seis linters OK (Pylint 9.51 por W0621); sin cambios; Refs: #2056 |
 | `tests/test_sales_debit_note_without_source_credit.py` | 5 | audited; REFACTOR 1: elimina reimport y corrige acentos. KEEP 5: una ND sin origen de 100 bloquea por límite 50; la ND vinculada no se cuenta dos veces y pasa con límite 250; una ND vencida bloquea y la vigente no; una ND real de 100 pagada 40 deja 60 y bloquea, pagada 60 deja 0 y libera, y cancelar el pago de 40 reabre 40 y vuelve a bloquear; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.33 por W0621); commit local pendiente de push; Refs: #1616, #2289 |
-| `tests/test_sales_delivery_service_lines_1226.py` | 2 | pending |
+| `tests/test_sales_delivery_service_lines_1226.py` | 2 | audited; KEEP 2: una factura mixta con `update_inventory=True` crea DN solo con la línea inventariable y deja stock 5→4, y una factura solo de servicios no crea DN ni exige bodega; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1226 |
 | `tests/test_sales_detail_cta_permissions.py` | 4 | pending |
 | `tests/test_sales_duplicate_source_relations.py` | 2 | pending |
 | `tests/test_sales_form_decimal_validation.py` | 15 | pending |
@@ -9282,6 +9282,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: excluir ND sin origen permitiría vender sin control; no revertir el pago dejaría el saldo cerrado. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app SQLite estática por escenario; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.33 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1616.
+
+### Revisión individual: `tests/test_sales_delivery_service_lines_1226.py`
+
+- Módulo: O2C / nota de entrega desde factura, líneas de servicio (#1226).
+- Línea base y final: 2 passed en 12.18 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. La factura mixta (artículo 100 + servicio 50) crea una DN solo con el artículo y mueve stock de 5 a 4; la factura solo de servicios no crea DN ni exige bodega.
+- Recálculo/contrato: solo artículos inventariables generan movimiento; las líneas de servicio se omiten. Las pruebas usan posteo, stock y el servicio real.
+- Capacidad de detección: exigir bodega al servicio bloquearía la aprobación; incluirlo en la DN movería stock inexistente. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
