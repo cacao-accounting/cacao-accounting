@@ -113,11 +113,32 @@ def _obtener_aplicacion():
     La aplicación se construye de forma perezosa para mantener rápida la
     invocación de comandos que no requieren el contexto completo, como
     ``--version``.
-    """
-    from cacao_accounting import create_app
-    from cacao_accounting.config import configuracion
 
-    return create_app(configuracion)
+    ``configuracion`` se resuelve al importar ``cacao_accounting.config``, pero
+    ``cacaoctl`` debe respetar ``DATABASE_URL`` del entorno vigente al crear la
+    app (por ejemplo, cuando la variable se inyecta tras cargar el módulo).
+    Por eso se re-evalúa aquí antes de construir la aplicación.
+    """
+    from os import environ
+
+    from cacao_accounting import create_app
+    from cacao_accounting.config import (
+        configuracion,
+        normaliza_direccion_base_datos,
+        valida_direccion_base_datos,
+    )
+
+    ajustes = dict(configuracion)
+
+    database_url = environ.get("CACAO_DATABASE_URL") or environ.get("CACAO_DB") or environ.get("DATABASE_URL")
+    if database_url:
+        uri_normalizada, opciones_motor = normaliza_direccion_base_datos(database_url)
+        if valida_direccion_base_datos(uri_normalizada):
+            ajustes["SQLALCHEMY_DATABASE_URI"] = uri_normalizada
+            if opciones_motor:
+                ajustes["SQLALCHEMY_ENGINE_OPTIONS"] = opciones_motor
+
+    return create_app(ajustes)
 
 
 def _entorno_actual() -> str:
