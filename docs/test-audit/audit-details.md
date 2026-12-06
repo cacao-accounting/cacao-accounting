@@ -1240,7 +1240,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_order_service_status_1592.py` | 7 | audited; KEEP 7: servicio facturado completa sin entrega; sin factura queda `pending_billing`; factura parcial queda `partially_billed`; inventario exige entrega; mixta con inventario entregado y servicio facturado queda `partially_billed`; stock completo sin facturar servicio queda `pending_billing`; inventario parcial queda `partially_delivered`; baseline/final 7 passed con xdist; seis linters OK (Pylint 9.10 por W0621); sin cambios; Refs: #1592 |
 | `tests/test_sales_order_status_i18n.py` | 4 | audited; KEEP 4: open/partial/closed/cancelled se muestran como Abierta/Parcial/Cerrada/Anulada sin el código crudo, y el catálogo inglés traduce a Open/Partial/Closed/Cancelled; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2054 |
 | `tests/test_sales_order_stock_reservation_api_2435.py` | 5 | audited; KEEP 5: crear con reserva mantiene stock 1/reservado 1 y el reintento no duplica; una línea corta revierte orden y bins; rechazar envío libera y rechazar cancelación conserva 1; una salida POS no consume unidades reservadas; en PostgreSQL dos órdenes compiten por la última unidad y solo una reserva; baseline 4 passed + 1 skipped en SQLite y 5 passed en PostgreSQL; seis linters OK (Pylint 9.75 por C0412); sin cambios; Refs: #2435 |
-| `tests/test_sales_order_structured_creation.py` | 4 | pending |
+| `tests/test_sales_order_structured_creation.py` | 4 | audited; KEEP 4: la integración crea orden 2×100 con 10 % (total 180), conserva bodega y UOM base; rechaza precio manual 99, líneas vacías/cantidad 0/SKU repetido/descuento 101, fecha ausente y bodega ajena; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2435 |
 | `tests/test_sales_order_uom_catalog_1624.py` | 1 | pending |
 | `tests/test_sales_price_editor_active_role.py` | 3 | pending |
 | `tests/test_sales_quotation_discount_import_1448.py` | 2 | pending |
@@ -9521,6 +9521,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: reservado 1 de stock 1; la segunda reserva recibe `insufficient_stock`; `actual_qty` permanece 1. Las pruebas usan servicios, locks y PostgreSQL real.
 - Capacidad de detección: una reserva no atómica dejaría dos órdenes sobre la misma unidad o stock negativo. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite por caso y PostgreSQL bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.75 pasan. Pylint conserva C0412. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_order_structured_creation.py`
+
+- Módulo: O2C / creación estructurada de órdenes para integraciones.
+- Línea base y final: 4 passed en 23.11 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. La orden 2×100 con 10 % queda en 180 y conserva bodega/UOM base; se rechazan precio manual distinto, líneas vacías, cantidad 0, SKU repetido, descuento 101, fecha ausente y bodega ajena.
+- Recálculo/contrato: 200 - 10 % = 180; solo se aceptan precios de catálogo y líneas válidas. Las pruebas usan el servicio real.
+- Capacidad de detección: aceptar precio manual eludiría el catálogo; permitir bodega ajena cruzaría compañías. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
