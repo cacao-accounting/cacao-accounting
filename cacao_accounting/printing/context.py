@@ -14,6 +14,9 @@ from cacao_accounting.database import Bank, BankAccount, Entity, ExternalCounter
 from cacao_accounting.i18n import _get_locale
 from cacao_accounting.num2words import numero_a_letras
 
+MANAGUA_NICARAGUA = "Managua, Nicaragua"
+DOCUMENT_STATUS = "Document status"
+
 SPANISH_MONTHS = [
     "",
     "Enero",
@@ -1087,7 +1090,7 @@ def _sample_common_context() -> dict[str, Any]:
             "name": "Example Company S.A.",
             "legal_name": "Example Company Sociedad Anonima",
             "tax_id": "J0310000000001",
-            "address": "Managua, Nicaragua",
+            "address": MANAGUA_NICARAGUA,
             "phone": "+505 2222 0000",
             "email": "info@example.com",
             "website": "www.example.com",
@@ -1112,7 +1115,7 @@ def _sample_party(party_type: str = "customer") -> dict[str, str]:
             "legal_name": "Example Supplier S.A.",
             "commercial_name": "Example Supplier",
             "tax_id": "J0310000000003",
-            "address": "Managua, Nicaragua",
+            "address": MANAGUA_NICARAGUA,
             "phone": "+505 7777 0000",
             "email": "supplier@example.com",
         }
@@ -1121,7 +1124,7 @@ def _sample_party(party_type: str = "customer") -> dict[str, str]:
         "legal_name": "Example Customer S.A.",
         "commercial_name": "Example Customer",
         "tax_id": "J0310000000002",
-        "address": "Managua, Nicaragua",
+        "address": MANAGUA_NICARAGUA,
         "phone": "+505 8888 0000",
         "email": "buyer@example.com",
     }
@@ -1213,7 +1216,7 @@ JOURNAL_ENTRY_PRINT_SCHEMA = {
     "journal_entry": {
         "number": "Journal entry number",
         "date": "Posting date",
-        "status": "Document status",
+        "status": DOCUMENT_STATUS,
         "currency": _LABEL_CURRENCY_CODE,
         "memo": "Public memo",
         _ITEMS_KEY: {
@@ -1262,7 +1265,7 @@ CHECK_PRINT_SCHEMA = {
         "bank_account_number": "Source bank account number",
         "bank_name": "Bank institution name",
         "memo": "Check memo or remarks",
-        "status": "Document status",
+        "status": DOCUMENT_STATUS,
         "references[]": {"allocated_amount": "Allocated amount", "reference_number": "Reference document number"},
     },
 }
@@ -1275,7 +1278,7 @@ EXCHANGE_REVALUATION_PRINT_SCHEMA = {
     "revaluation": {
         "number": "Revaluation number",
         "date": "Run date",
-        "status": "Document status",
+        "status": DOCUMENT_STATUS,
         "currency": _LABEL_CURRENCY_CODE,
         _ITEMS_KEY: {
             "reference_type": "Source document type",

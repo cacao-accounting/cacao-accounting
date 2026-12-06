@@ -35,6 +35,8 @@ from cacao_accounting.version import APPNAME
 
 from cacao_accounting.i18n import _
 
+FECHA_DE_CREACION = "Fecha de creación"
+
 reportes = Blueprint("reportes", __name__, template_folder="templates")
 
 REPORT_TABLE_HTML = "reportes/report_table.html"
@@ -129,8 +131,8 @@ _COLUMN_LABELS = {
     "qty": "Cantidad",
     "gross_margin_percentage": "Margen bruto (%)",
     "created_by": "Creado por",
-    "created": "Fecha de creación",
-    "created_at": "Fecha de creación",
+    "created": FECHA_DE_CREACION,
+    "created_at": FECHA_DE_CREACION,
     "approved_by": "Aprobado por",
     "approved_at": "Fecha de aprobación",
     "modified_by": "Modificado por",

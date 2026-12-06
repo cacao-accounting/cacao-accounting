@@ -20,6 +20,8 @@ from sqlalchemy.exc import IntegrityError
 from cacao_accounting.database import ApprovalAction, ApprovalRequest, AuditTrail, User, database
 from cacao_accounting.i18n import _
 
+PENDING_APPROVAL = "Pending Approval"
+
 REVIEW_TYPES = frozenset({"bank_reconciliation", "monthly_close", "period_reopen", "config_change"})
 _OPERATION_SCOPE = {
     "bank_reconciliation": ("cash", "edit"),
@@ -115,7 +117,7 @@ def require_review(
         return None
     req = database.session.execute(
         database.select(ApprovalRequest)
-        .filter_by(document_type=kind, document_id=identifier, company_id=company, status="Pending Approval")
+        .filter_by(document_type=kind, document_id=identifier, company_id=company, status=PENDING_APPROVAL)
         .with_for_update()
     ).scalar_one_or_none()
     if req is None and (not ApprovalEngine.requires_different_approver(company) or not ApprovalEngine.is_enabled(company)):
@@ -138,7 +140,7 @@ def require_review(
         requested_by=actor.id,
         current_level=1,
         required_level=1,
-        status="Pending Approval",
+        status=PENDING_APPROVAL,
         review_payload=payload,
         policy_snapshot=policy,
     )
@@ -149,7 +151,7 @@ def require_review(
     except IntegrityError:
         existing = database.session.execute(
             database.select(ApprovalRequest)
-            .filter_by(document_type=kind, document_id=identifier, company_id=company, status="Pending Approval")
+            .filter_by(document_type=kind, document_id=identifier, company_id=company, status=PENDING_APPROVAL)
             .with_for_update()
         ).scalar_one_or_none()
         if existing is not None and _digest(existing.review_payload) == _digest(payload):
@@ -167,7 +169,7 @@ def review_is_allowed(req: Any, user: Any) -> bool:
     return bool(
         not is_desktop_mode()
         and req.document_type in REVIEW_TYPES
-        and req.status == "Pending Approval"
+        and req.status == PENDING_APPROVAL
         and permits_independent_approval(req.policy_snapshot or {}, user, req.company_id)
         and authorized(
             user,
