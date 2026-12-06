@@ -57,15 +57,6 @@
 | `tests/test_spreadsheet_export_sanitization.py` | pending |
 | `tests/test_statement_service_contract.py` | pending |
 | `tests/test_stock_adjustment_contract.py` | pending |
-| `tests/test_stock_entry_edit_audit_snapshot.py` | pending |
-| `tests/test_stock_entry_edit_decimal_rollback.py` | pending |
-| `tests/test_stock_entry_edit_relation_append_only.py` | pending |
-| `tests/test_stock_entry_inactive_uom.py` | pending |
-| `tests/test_stock_entry_infinite_rate_submit_validation.py` | pending |
-| `tests/test_stock_entry_inventory_account_purpose_1827.py` | pending |
-| `tests/test_stock_entry_item_name_detail_1810.py` | pending |
-| `tests/test_stock_entry_line_indexes.py` | pending |
-| `tests/test_stock_entry_line_warehouses_1450.py` | pending |
 | `tests/test_stock_entry_linked_edit.py` | pending |
 | `tests/test_stock_entry_linked_edit_render.py` | pending |
 | `tests/test_stock_entry_list_currency.py` | pending |

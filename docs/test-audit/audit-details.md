@@ -1298,15 +1298,15 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_stock_entry_dimensions.py` | 22 | audited; KEEP 22: dimensiones, bodegas origen/destino, lotes y unidades se validan y conservan en alta, edición y posting. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_entry_duplicate_audit.py` | 4 | audited; KEEP 4: duplicar un stock entry conserva líneas y dimensiones, genera auditoría propia y no reutiliza evidencia. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_entry_duplicate_pending_cancellation_1897.py` | 3 | audited; KEEP 3: duplicar durante una cancelación pendiente se serializa y no deja documentos o movimientos duplicados. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_stock_entry_edit_audit_snapshot.py` | 3 | pending |
-| `tests/test_stock_entry_edit_decimal_rollback.py` | 6 | pending |
-| `tests/test_stock_entry_edit_relation_append_only.py` | 11 | pending |
-| `tests/test_stock_entry_inactive_uom.py` | 3 | pending |
-| `tests/test_stock_entry_infinite_rate_submit_validation.py` | 3 | pending |
-| `tests/test_stock_entry_inventory_account_purpose_1827.py` | 2 | pending |
-| `tests/test_stock_entry_item_name_detail_1810.py` | 2 | pending |
-| `tests/test_stock_entry_line_indexes.py` | 4 | pending |
-| `tests/test_stock_entry_line_warehouses_1450.py` | 3 | pending |
+| `tests/test_stock_entry_edit_audit_snapshot.py` | 3 | audited; KEEP 3: editar conserva snapshot de auditoría antes/después y no pierde la evidencia original. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_edit_decimal_rollback.py` | 6 | audited; KEEP 6: una edición con decimales inválidos revierte líneas y saldos sin mutación parcial. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_edit_relation_append_only.py` | 11 | audited; KEEP 11: editar mantiene relaciones y evidencia append-only, sin reactivar líneas canceladas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_inactive_uom.py` | 3 | audited; KEEP 3: una UOM inactiva se rechaza en alta/edición sin persistir la línea. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_infinite_rate_submit_validation.py` | 3 | audited; KEEP 3: tasas NaN/Infinity se rechazan antes del submit sin evidencia parcial. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_inventory_account_purpose_1827.py` | 2 | audited; KEEP 2: la cuenta de inventario debe tener propósito compatible y pertenecer a la compañía. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_item_name_detail_1810.py` | 2 | audited; KEEP 2: el nombre del artículo se conserva en línea y detalle tras editar. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_line_indexes.py` | 4 | audited; KEEP 4: los índices de línea toleran huecos, alias y sufijos enormes sin perder filas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_line_warehouses_1450.py` | 9 | audited; KEEP 9: bodegas origen/destino se validan y la cancelación conserva evidencia append-only. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_entry_linked_edit.py` | 3 | pending |
 | `tests/test_stock_entry_linked_edit_render.py` | 4 | pending |
 | `tests/test_stock_entry_list_currency.py` | 1 | pending |
@@ -9646,3 +9646,7 @@ Se ejecutaron juntos 61 casos con `pytest -n auto` (61 passed) y los seis linter
 - `tests/test_stock_entry_dimensions.py`: dimensiones y bodegas validadas en alta/edición/posting.
 - `tests/test_stock_entry_duplicate_audit.py`: duplicado con auditoría propia sin reutilizar evidencia.
 - `tests/test_stock_entry_duplicate_pending_cancellation_1897.py`: duplicado y cancelación serializados.
+
+### Revisión individual: bloque de edición de stock (9 archivos)
+
+Se ejecutaron 41 casos y 2 skip con `pytest -n auto`; los seis linters pasan. El bloque cubre auditoría de edición, rollback decimal, append-only, UOM inactiva, tasas no finitas, propósito de cuenta, nombre de artículo, índices y bodegas de línea.
