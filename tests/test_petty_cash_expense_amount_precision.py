@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import inspect
 
 from cacao_accounting.bancos.services import (
+    PettyCashExpenseDetails,
     create_petty_cash_expense,
 )
 from cacao_accounting.database import (
@@ -340,9 +341,11 @@ def test_el_servicio_persiste_tres_decimales_sin_redondear(app, entorno_contable
             concept="Compra precisa",
             amount=Decimal("1.001"),
             cost_center_code="CC2090",
-            posted_date=date(2026, 5, 15),
-            actor_id=str(reference_users["admin"].id),
-            overdraft_reason="Prueba de precisión",
+            details=PettyCashExpenseDetails(
+                posted_date=date(2026, 5, 15),
+                actor_id=str(reference_users["admin"].id),
+                overdraft_reason="Prueba de precisión",
+            ),
         )
         assert gasto.amount == Decimal("1.001")
 
@@ -380,9 +383,11 @@ def test_persistencia_y_gl_respetan_la_escala_configurada(
             concept="Compra con precisión soportada",
             amount=Decimal(amount),
             cost_center_code=cost_center_code,
-            posted_date=date(2026, 5, 15),
-            actor_id=str(reference_users["admin"].id),
-            overdraft_reason="Prueba de precisión",
+            details=PettyCashExpenseDetails(
+                posted_date=date(2026, 5, 15),
+                actor_id=str(reference_users["admin"].id),
+                overdraft_reason="Prueba de precisión",
+            ),
         )
         gasto_id = gasto.id
         journal_id = gasto.journal_id

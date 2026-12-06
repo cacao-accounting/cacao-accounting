@@ -197,7 +197,7 @@ def test_vale_sin_serie_usa_default(caja_series):
 
 def test_gasto_rechaza_serie_ajena(caja_series):
     """#1992: el gasto tampoco acepta una serie de otra compañía."""
-    from cacao_accounting.bancos.services import create_petty_cash_expense
+    from cacao_accounting.bancos.services import PettyCashExpenseDetails, create_petty_cash_expense
 
     application, ids = caja_series
     with application.app_context():
@@ -220,7 +220,9 @@ def test_gasto_rechaza_serie_ajena(caja_series):
                 concept="Gasto",
                 amount=Decimal("10"),
                 cost_center_code="CC-1",
-                naming_series_id=ids["alpha"],
+                details=PettyCashExpenseDetails(
+                    naming_series_id=ids["alpha"],
+                ),
             )
         database.session.rollback()
 

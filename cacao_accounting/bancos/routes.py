@@ -97,6 +97,7 @@ from cacao_accounting.document_versioning import check_document_version, reject_
 from cacao_accounting.audit_trail_service import format_document_timeline, log_cancel, log_submit
 
 from cacao_accounting.bancos.services import (
+    PettyCashExpenseDetails,
     _safe_bank_reconciliation_candidates,
     _validate_bank_account_numbering_defaults,
     _validate_bank_account_references,
@@ -1735,15 +1736,17 @@ def _submit_petty_cash_expense_form(formulario, funds, title):
             concept=request.form.get("concept") or "",
             amount=_form_decimal("amount", "0"),
             cost_center_code=request.form.get("cost_center_code") or "",
-            beneficiary=request.form.get("beneficiary") or None,
-            unit_code=request.form.get("unit_code") or None,
-            project_code=request.form.get("project_code") or None,
-            posted_date=date.fromisoformat(request.form.get("posting_date") or date.today().isoformat()),
-            voucher_id=request.form.get("voucher_id") or None,
-            remarks=request.form.get("remarks") or None,
-            actor_id=str(current_user.id),
-            naming_series_id=request.form.get("naming_series") or None,
-            overdraft_reason=request.form.get("overdraft_reason") or None,
+            details=PettyCashExpenseDetails(
+                beneficiary=request.form.get("beneficiary") or None,
+                unit_code=request.form.get("unit_code") or None,
+                project_code=request.form.get("project_code") or None,
+                posted_date=date.fromisoformat(request.form.get("posting_date") or date.today().isoformat()),
+                voucher_id=request.form.get("voucher_id") or None,
+                remarks=request.form.get("remarks") or None,
+                actor_id=str(current_user.id),
+                naming_series_id=request.form.get("naming_series") or None,
+                overdraft_reason=request.form.get("overdraft_reason") or None,
+            ),
         )
     except ValueError as exc:
         flash(_(str(exc)), "danger")

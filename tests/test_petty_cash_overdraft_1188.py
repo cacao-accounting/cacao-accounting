@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.bancos.services import create_petty_cash_expense
+from cacao_accounting.bancos.services import PettyCashExpenseDetails, create_petty_cash_expense
 from cacao_accounting.database import (
     Accounts,
     CostCenter,
@@ -49,9 +49,11 @@ def _crear(company: str, fondo_id: str, amount: str, *, reason: str | None, acto
         concept="Gasto con sobregiro",
         amount=Decimal(amount),
         cost_center_code="CC-1188",
-        posted_date=FECHA,
-        actor_id=actor_id,
-        overdraft_reason=reason,
+        details=PettyCashExpenseDetails(
+            posted_date=FECHA,
+            actor_id=actor_id,
+            overdraft_reason=reason,
+        ),
     )
 
 

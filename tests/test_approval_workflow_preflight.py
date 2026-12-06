@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting import create_app
 from cacao_accounting.approval_preflight import ApprovalWorkflowRequired
-from cacao_accounting.bancos.services import create_petty_cash_expense
+from cacao_accounting.bancos.services import PettyCashExpenseDetails, create_petty_cash_expense
 from cacao_accounting.config import configuracion
 from cacao_accounting.contabilidad.fiscal_year_closing import FiscalYearClosingError, create_fiscal_year_closing_voucher
 from cacao_accounting.contabilidad.journal_service import (
@@ -314,7 +314,9 @@ def test_independent_approval_rejects_unsupported_postings_before_draft(cloud_ap
                 concept="Gasto de prueba",
                 amount=100,
                 cost_center_code="ADMIN",
-                actor_id="accountant",
+                details=PettyCashExpenseDetails(
+                    actor_id="accountant",
+                ),
             )
 
         assert (
@@ -985,7 +987,9 @@ def test_petty_cash_only_uses_preflight_when_independent_review_is_enabled(cloud
                 concept="Gasto de prueba",
                 amount=100,
                 cost_center_code="ADMIN",
-                actor_id="accountant",
+                details=PettyCashExpenseDetails(
+                    actor_id="accountant",
+                ),
             )
 
         assert (

@@ -3,6 +3,7 @@
 
 """Modulo de Caja y Bancos."""
 
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from decimal import Decimal
@@ -1264,6 +1265,22 @@ def _validate_petty_cash_overdraft(
     return str(actor.id)
 
 
+@dataclass(frozen=True)
+class PettyCashExpenseDetails:
+    """Datos opcionales de un gasto de caja chica."""
+
+    beneficiary: str | None = None
+    unit_code: str | None = None
+    project_code: str | None = None
+    posted_date: date | None = None
+    voucher_id: str | None = None
+    remarks: str | None = None
+    actor_id: str | None = None
+    naming_series_id: str | None = None
+    allow_inactive_fund: bool = False
+    overdraft_reason: str | None = None
+
+
 def create_petty_cash_expense(
     *,
     company: str,
@@ -1272,26 +1289,17 @@ def create_petty_cash_expense(
     concept: str,
     amount: Decimal,
     cost_center_code: str,
-    beneficiary: str | None = None,
-    unit_code: str | None = None,
-    project_code: str | None = None,
-    posted_date=None,
-    voucher_id: str | None = None,
-    remarks: str | None = None,
-    actor_id: str | None = None,
-    naming_series_id: str | None = None,
-    allow_inactive_fund: bool = False,
-    overdraft_reason: str | None = None,
+    details: PettyCashExpenseDetails | None = None,
 ) -> PettyCashExpense:
     """Crea y postea un gasto; solo el flujo de vale puede usar un fondo inactivo."""
     from cacao_accounting.approval_preflight import ensure_approval_flow_supported
 
+    details = details or PettyCashExpenseDetails()
+    posted_date = details.posted_date or date.today()
     ensure_approval_flow_supported(company)
-    if posted_date is None:
-        from datetime import date as _date
-
-        posted_date = _date.today()
-    fund = _validate_petty_cash_fund(petty_cash_id, company, allow_inactive=allow_inactive_fund and voucher_id is not None)
+    fund = _validate_petty_cash_fund(
+        petty_cash_id, company, allow_inactive=details.allow_inactive_fund and details.voucher_id is not None
+    )
     fund = database.session.execute(
         database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
     ).scalar_one()
@@ -1302,25 +1310,25 @@ def create_petty_cash_expense(
         concept=concept,
         amount=amount,
         cost_center_code=cost_center_code,
-        unit_code=unit_code,
-        project_code=project_code,
+        unit_code=details.unit_code,
+        project_code=details.project_code,
     )
-    voucher = _lock_and_validate_petty_cash_voucher(voucher_id, company, petty_cash_id, amount)
+    voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id, amount)
     overdraft_authorized_by = _validate_petty_cash_overdraft(
         fund=fund,
         company=company,
         amount=amount,
         posted_date=posted_date,
         voucher=voucher,
-        overdraft_reason=overdraft_reason,
-        actor_id=actor_id,
+        overdraft_reason=details.overdraft_reason,
+        actor_id=details.actor_id,
     )
     # #1992: honrar la serie elegida en el formulario de gasto; rechazar una
     # serie ajena o inactiva sin consumir el contador default.
-    if naming_series_id:
+    if details.naming_series_id:
         _validate_naming_series_default(
             company=company,
-            naming_series_id=naming_series_id,
+            naming_series_id=details.naming_series_id,
             entity_type="petty_cash_expense",
             error_prefix="La serie del gasto",
             entity_type_error="La serie seleccionada debe ser para gastos de caja chica.",
@@ -1335,7 +1343,7 @@ def create_petty_cash_expense(
             amount=amount,
             cost_center_code=cost_center_code,
             posted_date=posted_date,
-            actor_id=actor_id,
+            actor_id=details.actor_id,
             reference="",
             commit=False,
         )
@@ -1343,22 +1351,22 @@ def create_petty_cash_expense(
         expense = PettyCashExpense(
             company=company,
             petty_cash_id=petty_cash_id,
-            voucher_id=voucher_id or None,
-            beneficiary=beneficiary or None,
+            voucher_id=details.voucher_id or None,
+            beneficiary=details.beneficiary or None,
             concept=concept.strip(),
             expense_account_code=expense_account_code,
             amount=amount,
             cost_center_code=cost_center_code or None,
-            unit_code=unit_code or None,
-            project_code=project_code or None,
-            remarks=remarks or None,
-            overdraft_reason=(overdraft_reason or "").strip() or None,
+            unit_code=details.unit_code or None,
+            project_code=details.project_code or None,
+            remarks=details.remarks or None,
+            overdraft_reason=(details.overdraft_reason or "").strip() or None,
             overdraft_authorized_by=overdraft_authorized_by,
             posting_date=posted_date,
             transaction_currency=fund.currency or _company_currency(company),
             journal_id=str(journal.id),
             docstatus=1,
-            naming_series_id=naming_series_id,
+            naming_series_id=details.naming_series_id,
         )
         database.session.add(expense)
         database.session.flush()
@@ -1367,7 +1375,7 @@ def create_petty_cash_expense(
                 document=expense,
                 entity_type="petty_cash_expense",
                 posting_date_raw=posted_date,
-                naming_series_id=naming_series_id,
+                naming_series_id=details.naming_series_id,
             )
         except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
             pass
@@ -1450,14 +1458,16 @@ def create_petty_cash_expense_from_voucher(
             concept=voucher.concept or "",
             amount=voucher.amount,
             cost_center_code=cost_center_code,
-            beneficiary=voucher.delivered_to or None,
-            unit_code=voucher.unit_code,
-            project_code=voucher.project_code,
-            posted_date=posted_date,
-            voucher_id=voucher.id,
-            remarks=remarks or voucher.comments or None,
-            actor_id=actor_id,
-            allow_inactive_fund=True,
+            details=PettyCashExpenseDetails(
+                beneficiary=voucher.delivered_to or None,
+                unit_code=voucher.unit_code,
+                project_code=voucher.project_code,
+                posted_date=posted_date,
+                voucher_id=voucher.id,
+                remarks=remarks or voucher.comments or None,
+                actor_id=actor_id,
+                allow_inactive_fund=True,
+            ),
         )
     except Exception:
         database.session.rollback()
