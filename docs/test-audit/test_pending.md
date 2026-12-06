@@ -13,12 +13,3 @@
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_r2r_journal_http_reports_2438.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
-| `tests/test_saved_report_views.py` | pending |
-| `tests/test_schema_contract_i18n.py` | pending |
-| `tests/test_schema_upgrade_contract.py` | pending |
-| `tests/test_warehouse_inventory_account_validation.py` | pending |
-| `tests/test_warehouse_required_inventory_account_1739.py` | pending |
-| `tests/test_withholding_certificate_cancelled_reissue.py` | pending |
-| `tests/test_withholding_month_filter_validation.py` | pending |
-| `tests/test_withholding_report_multicurrency_totals.py` | pending |
-| `tests/test_xlsx_formula_reader_rejection.py` | pending |

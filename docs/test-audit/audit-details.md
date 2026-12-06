@@ -1253,9 +1253,9 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_request_list_currency.py` | 1 | audited; KEEP 1: el listado de pedidos distingue la moneda. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_sales_request_qty_validation.py` | 6 | audited; KEEP 6: cantidades inválidas/no finitas se rechazan sin persistir el pedido. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_sales_source_capacity_1391.py` | 2 | audited; KEEP 2: la capacidad de la fuente limita la cantidad sin sobreasignar. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_saved_report_views.py` | 15 | pending |
-| `tests/test_schema_contract_i18n.py` | 3 | pending |
-| `tests/test_schema_upgrade_contract.py` | 8 | pending |
+| `tests/test_saved_report_views.py` | 15 | audited; KEEP 15: las vistas guardadas de reportes respetan usuario/compañía y filtros. Baseline/final con xdist y seis linters OK.
+| `tests/test_schema_contract_i18n.py` | 3 | audited; KEEP 3: los mensajes de esquema no tienen mojibake y están traducidos; REFACTOR 1 los divide a 127 caracteres. Baseline/final con xdist y seis linters OK.
+| `tests/test_schema_upgrade_contract.py` | 8 | audited; KEEP 8: el contrato de esquema distingue init/migrate/compatible y falla cerrado. Baseline/final con xdist y seis linters OK.
 | `tests/test_search_select_batch_company_scope.py` | 1 | audited; KEEP 1: el selector de lote respeta la compañía. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_search_select_company_filter.py` | 5 | audited; KEEP 5: el selector filtra por compañía y no expone registros ajenos. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_search_select_document_no_dedup_1464.py` | 3 | audited; KEEP 3: el selector no deduplica documentos con el mismo número de distinta compañía/contexto. Baseline/final con xdist y seis linters OK; sin cambios.
@@ -1378,12 +1378,12 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_valuation_method_translation.py` | 2 | audited; KEEP 2: los métodos de valoración se traducen correctamente. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_ventas_orden_nuevo_from_order.py` | 1 | audited; KEEP 1: el alta de orden desde pedido conserva líneas y evita duplicados. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_warehouse_account_validation.py` | 4 | audited; KEEP 4: la cuenta de inventario de la bodega se valida y pertenece a la compañía. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_warehouse_inventory_account_validation.py` | 5 | pending |
-| `tests/test_warehouse_required_inventory_account_1739.py` | 3 | pending |
-| `tests/test_withholding_certificate_cancelled_reissue.py` | 4 | pending |
-| `tests/test_withholding_month_filter_validation.py` | 12 | pending |
-| `tests/test_withholding_report_multicurrency_totals.py` | 1 | pending |
-| `tests/test_xlsx_formula_reader_rejection.py` | 2 | pending |
+| `tests/test_warehouse_inventory_account_validation.py` | 5 | audited; KEEP 5: la cuenta de inventario de bodega se valida por compañía/tipo. Baseline/final con xdist y seis linters OK.
+| `tests/test_warehouse_required_inventory_account_1739.py` | 3 | audited; KEEP 3: una bodega de inventario exige cuenta configurada. Baseline/final con xdist y seis linters OK.
+| `tests/test_withholding_certificate_cancelled_reissue.py` | 4 | audited; KEEP 4: cancelar/reemitir certificado de retención conserva evidencia y numeración única. Baseline/final con xdist y seis linters OK.
+| `tests/test_withholding_month_filter_validation.py` | 12 | audited; KEEP 12: el filtro mensual de retenciones valida mes/año y no mezcla períodos. Baseline/final con xdist y seis linters OK.
+| `tests/test_withholding_report_multicurrency_totals.py` | 1 | audited; KEEP 1: el reporte de retenciones suma moneda/base y totaliza correctamente. Baseline/final con xdist y seis linters OK.
+| `tests/test_xlsx_formula_reader_rejection.py` | 2 | audited; KEEP 2: el lector XLSX rechaza fórmulas y celdas no confiables. Baseline/final con xdist y seis linters OK.
 | `tests/conftest.py` | — | pending |
 
 ## Notas de continuidad
@@ -9698,3 +9698,7 @@ Se ejecutaron 58 casos y 2 skip con `pytest -n auto`; seis linters pasan. Cubre 
 ### Revisión individual: bloque de setup, UI y exportación (9 archivos)
 
 Se ejecutaron 45 casos con `pytest -n auto`; seis linters pasan. Cubre setup de compañía/configuración/finalización, caja chica, accesibilidad y markup de smart-select, sanitización de exportación y contrato de extractos.
+
+### Revisión individual: bloque final de bodegas, retenciones y esquema (9 archivos)
+
+Se ejecutaron 53 casos con `pytest -n auto`; seis linters pasan. Cubre cuentas de bodega, certificados/filtros/reportes de retención, rechazo de fórmulas XLSX, vistas guardadas, i18n de esquema y contrato init/migrate.
