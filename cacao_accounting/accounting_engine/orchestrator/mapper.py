@@ -483,9 +483,7 @@ class AccountingMapper:
                         exchange_rate=advance_rate,
                         transaction_amount=self._company_to_transaction(abs(diff), advance_rate),
                         amount_is_company_currency=True,
-                        party_id=context.party_id
-                        if context.references.custom_references.get("has_any_reference")
-                        else None,
+                        party_id=context.party_id if context.references.custom_references.get("has_any_reference") else None,
                     )
                 )
                 return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
