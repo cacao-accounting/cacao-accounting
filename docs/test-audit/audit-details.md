@@ -1218,7 +1218,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_debit_note_without_source_credit.py` | 5 | audited; REFACTOR 1: elimina reimport y corrige acentos. KEEP 5: una ND sin origen de 100 bloquea por límite 50; la ND vinculada no se cuenta dos veces y pasa con límite 250; una ND vencida bloquea y la vigente no; una ND real de 100 pagada 40 deja 60 y bloquea, pagada 60 deja 0 y libera, y cancelar el pago de 40 reabre 40 y vuelve a bloquear; baseline/final 5 passed con xdist; seis linters OK (Pylint 9.33 por W0621); commit local pendiente de push; Refs: #1616, #2289 |
 | `tests/test_sales_delivery_service_lines_1226.py` | 2 | audited; KEEP 2: una factura mixta con `update_inventory=True` crea DN solo con la línea inventariable y deja stock 5→4, y una factura solo de servicios no crea DN ni exige bodega; baseline/final 2 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1226 |
 | `tests/test_sales_detail_cta_permissions.py` | 4 | audited; REFACTOR 1: `del entorno_contable`. KEEP 4: un lector de ventas ve factura/orden en borrador sin enlaces de edición, duplicación, envío ni carga de adjuntos, y no ve anulación de documentos aprobados; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.78 por W0621); commit local pendiente de push; Refs: #2056 |
-| `tests/test_sales_duplicate_source_relations.py` | 2 | pending |
+| `tests/test_sales_duplicate_source_relations.py` | 2 | audited; KEEP 2: duplicar factura conserva descuento 10/10 y elimina vínculos de origen, con validación de importes; duplicar entrega conserva descuento 10/20 y su relación de línea con la orden; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.63 por W0621); sin cambios; Refs: #1617, #1618 |
 | `tests/test_sales_form_decimal_validation.py` | 15 | pending |
 | `tests/test_sales_invoice_customer_name_1805.py` | 1 | pending |
 | `tests/test_sales_invoice_delivery_ownership_1812.py` | 5 | pending |
@@ -9302,6 +9302,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: mostrar un botón sin permiso llevaría a un 403 o a una acción no autorizada. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.78 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2056.
+
+### Revisión individual: `tests/test_sales_duplicate_source_relations.py`
+
+- Módulo: O2C / duplicación de factura y entrega, descuentos y relaciones (#1617, #1618).
+- Línea base y final: 2 passed en 10.76 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 2. La factura duplicada conserva descuento 10 %/10 y no arrastra `sales_order_id`, `delivery_note_id` ni relaciones activas; la entrega duplicada conserva descuento 10 %/20 y una relación de línea hacia la orden, válida para `require_line_relations`.
+- Recálculo/contrato: 100 - 10 % = 90; 200 - 10 % = 180. El duplicado de factura no debe heredar el flujo de origen, el de entrega sí conserva la relación de entrega. Las pruebas usan rutas y helpers reales.
+- Capacidad de detección: copiar vínculos en la factura duplicaría consumo; perder la relación en la entrega rompería el flujo. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app SQLite estática; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.63 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
