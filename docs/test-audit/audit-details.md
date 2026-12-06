@@ -1227,7 +1227,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_invoice_duplicate_discounts.py` | 1 | audited; KEEP 1: duplicar la factura conserva descuento 10 %/10 y neto 90, y la validación de importes del duplicado pasa; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.57 por W0621); sin cambios; Refs: #1618 |
 | `tests/test_sales_invoice_duplicate_fiscal_inventory.py` | 17 | audited; REFACTOR 1: variable no usada. KEEP 17: el duplicado conserva snapshot fiscal (IVA 15) y `update_inventory`, no hereda entrega/orden ni consume stock/GL, respeta 2-way/3-way, y al aprobar genera impuesto/GL/stock propios (30) y usa la tasa heredada 36.50 (547.50 NIO) sin reemplazar el snapshot; baseline/final 17 passed con xdist; seis linters OK (Pylint 9.89 por R0914/R0915); commit local pendiente de push; Refs: #2260, #2309 |
 | `tests/test_sales_invoice_edit_discounts.py` | 2 | audited; REFACTOR 1: `del entorno_contable`. KEEP 2: la edición carga `discount_percentage=10` y `discount_amount=10`, y guardar sin cambios conserva 10/10 y neto 90; baseline/final 2 passed con xdist; seis linters OK (Pylint 9.75 por W0621); commit local pendiente de push; Refs: #2112 |
-| `tests/test_sales_invoice_item_category_tax_flow.py` | 3 | pending |
+| `tests/test_sales_invoice_item_category_tax_flow.py` | 3 | audited; REFACTOR 1: `del entorno_contable`. KEEP 3: la regla restringida calcula IVA 10 sobre el subtotal categorizado 100, lo persiste y restaura la categoría; los subtotales excluyen líneas sin categoría (120 de 200); una segunda categoría fuera de la permitida no se grava (base 60, impuesto 6); baseline/final 3 passed con xdist; seis linters OK (Pylint 9.80); commit local pendiente de push; Refs: #1353 |
 | `tests/test_sales_line_indexes.py` | 3 | pending |
 | `tests/test_sales_lists_zero_total.py` | 6 | pending |
 | `tests/test_sales_note_sibling_delivery_flows_2360.py` | 4 | pending |
@@ -9392,6 +9392,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: recargar la línea sin descuento cambiaría el neto a 100. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.75 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #2112.
+
+### Revisión individual: `tests/test_sales_invoice_item_category_tax_flow.py`
+
+- Módulo: O2C/R2R / regla fiscal restringida por categoría de ítem (#1353).
+- Línea base y final: 3 passed en 16.48 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se declaró `del entorno_contable`; Pylint 9.80. KEEP 3: la factura con línea categorizada 100 y sin categoría 50 calcula IVA 10 sobre 100, lo persiste y restaura la categoría; los subtotales agrupan solo categorizadas (120 de 200); una segunda categoría fuera de la permitida no se grava (base 60, impuesto 6).
+- Recálculo/contrato: 100 × 10 % = 10; 60 × 10 % = 6; 120 + 80 = 200 con solo 120 categorizado. Las pruebas usan FiscalEngine, snapshot y restauración reales.
+- Capacidad de detección: gravar el subtotal completo daría 15 o 26 en lugar de 10/6; perder la condición al restaurar gravaría categorías ajenas. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.80 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #1353.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
