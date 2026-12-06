@@ -11,17 +11,20 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
+from flask import request
+from flask_login import current_user
 
 from cacao_accounting import create_app
-from cacao_accounting.admin import services as admin_services
+from cacao_accounting.admin.services import LAST_ADMIN_REQUIRED_MESSAGE
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import User, database
+from cacao_accounting.database import Modules, User, database
 
 pytestmark = pytest.mark.database
 
 
 @pytest.fixture
 def admin_app(tmp_path, isolated_admin_registry):
+    """App Cloud aislada con dos usuarios administradores activos."""
     uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
     if uri.startswith("sqlite"):
         uri = f"sqlite:///{tmp_path / 'last-admin.sqlite'}"
@@ -46,6 +49,11 @@ def admin_app(tmp_path, isolated_admin_registry):
     with isolated_admin_registry(app):
         with app.app_context():
             database.create_all()
+            admin_module = database.session.execute(database.select(Modules).filter_by(module="admin")).scalar_one_or_none()
+            if admin_module is None:
+                database.session.add(Modules(module="admin", default=False, enabled=True))
+            else:
+                admin_module.enabled = True
             database.session.add_all(
                 [
                     User(
@@ -71,93 +79,46 @@ def admin_app(tmp_path, isolated_admin_registry):
         yield app, ids
 
 
-def _desactivar(app, user_id: str, barrera: Barrier) -> str:
+def _post_toggle(app, user_id: str) -> str:
+    """Solicita el cambio de estado mediante el endpoint administrativo real."""
     with app.app_context():
-        try:
-            # Fija el snapshot consistente antes de competir por el lock.
-            database.session.execute(database.select(User.id).limit(1)).all()
-            barrera.wait(timeout=10)
-            admin_services._lock_last_admin_users(user_id)
-            usuario = database.session.get(User, user_id, populate_existing=True)
-            if admin_services._would_leave_no_admin(usuario, active=False, classification=usuario.classification):
-                database.session.rollback()
-                return "rechazado"
-            usuario.active = False
-            database.session.commit()
-            return "desactivado"
-        except Exception:
-            database.session.rollback()
-            return "error"
+        auth_version = database.session.get(User, user_id).auth_version
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = user_id
+        session["_auth_version"] = auth_version
+        session["_fresh"] = True
+    response = client.post(
+        "/settings/users",
+        data={"user_id": user_id, "action": "toggle"},
+        follow_redirects=True,
+    )
+    content = response.get_data(as_text=True)
+    if str(LAST_ADMIN_REQUIRED_MESSAGE) in content:
+        return "rechazado"
+    if f"Usuario {user_id} deshabilitado correctamente." in content:
+        return "desactivado"
+    return "resultado inesperado"
 
 
 def test_dos_desactivaciones_concurrentes_conservan_un_admin(admin_app):
     """Exactamente una de las dos transiciones puede completarse."""
     app, ids = admin_app
     barrera = Barrier(2, timeout=30)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        resultados = list(pool.map(lambda uid: _desactivar(app, uid, barrera), ids))
 
-    assert resultados.count("desactivado") == 1, resultados
+    @app.before_request
+    def fijar_snapshot_y_arranque_comun():
+        """Asegura que ambas peticiones autenticadas comiencen antes del lock."""
+        if request.path == "/settings/users" and request.method == "POST" and request.form.get("action") == "toggle":
+            assert current_user.is_authenticated
+            database.session.execute(database.select(User.id).limit(1)).all()
+            barrera.wait(timeout=10)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        resultados = list(pool.map(lambda uid: _post_toggle(app, uid), ids))
+
+    assert sorted(resultados) == ["desactivado", "rechazado"], resultados
     with app.app_context():
         consulta = database.select(User).filter_by(active=True, classification="admin")
         activos = database.session.execute(consulta).scalars().all()
         assert len([u for u in activos if u.id in ids]) == 1
-
-
-class _MotorFalso:
-    """Motor que se reporta como PostgreSQL para observar la cláusula sin servidor externo."""
-
-    def __init__(self, nombre: str) -> None:
-        self.dialect = type("_Dialecto", (), {"name": nombre})()
-
-
-def _declaracion_bloqueante(admin_app, monkeypatch, dialecto: str) -> list[str]:
-    """Devuelve las sentencias de decisión compiladas contra PostgreSQL."""
-    from sqlalchemy.dialects import postgresql
-
-    app = admin_app[0]
-    captured: list = []
-    with app.app_context():
-        execute_real = database.session.execute
-
-        def _capturar(consulta, *args, **kwargs):
-            captured.append(consulta)
-            return execute_real(consulta, *args, **kwargs)
-
-        # La sesión se resuelve por contexto de aplicación: parchear fuera no intercepta nada.
-        monkeypatch.setattr(database.session, "execute", _capturar)
-        monkeypatch.setattr(type(database), "engine", property(lambda _self: _MotorFalso(dialecto)))
-        referencia = (
-            database.session.execute(
-                database.select(User.id).where(User.active.is_(True), admin_services._active_admin_filter())
-            )
-            .scalars()
-            .all()
-        )
-        captured.clear()
-        total = admin_services._active_admin_count()
-        otros = admin_services._active_admin_count(exclude_user_id=referencia[0])
-
-    assert total == len(referencia), "la lectura bloqueante no puede alterar el conjunto decidido"
-    assert otros == total - 1, "la exclusión debe seguir aplicándose bajo el mismo bloqueo"
-    # Las dos lecturas de decisión son las que leen la tabla user; la consulta de
-    # roles que arma el filtro no entra en la comparación.
-    cuentas = [
-        sentencia
-        for sentencia in captured
-        if any(getattr(origen, "name", "") == "user" for origen in sentencia.get_final_froms())
-    ]
-    assert len(cuentas) == 2, "las dos cuentas de la decisión deben capturarse"
-    return [str(sentencia.compile(dialect=postgresql.dialect())) for sentencia in cuentas]
-
-
-def test_la_cuenta_de_admins_es_lectura_actual_en_motores_cloud(admin_app, monkeypatch):
-    """#1767: en Cloud la decisión no puede tomarse sobre un snapshot previo al lock."""
-    sentencias = _declaracion_bloqueante(admin_app, monkeypatch, "postgresql")
-    assert all("FOR UPDATE" in sentencia for sentencia in sentencias), sentencias
-
-
-def test_la_cuenta_de_admins_no_bloquea_en_sqlite(admin_app, monkeypatch):
-    """#1767: en Desktop la serialización la da BEGIN IMMEDIATE, no una cláusula inválida."""
-    sentencias = _declaracion_bloqueante(admin_app, monkeypatch, "sqlite")
-    assert all("FOR UPDATE" not in sentencia for sentencia in sentencias), sentencias

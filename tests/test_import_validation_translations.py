@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import gettext
+from pathlib import Path
 
 
 def test_validaciones_de_importacion_estan_traducidas():
     """Los errores visibles de las tres validaciones tienen traducción compilada."""
-    with open("cacao_accounting/translations/en/LC_MESSAGES/messages.mo", "rb") as archivo:
+    catalogo = Path(__file__).resolve().parents[1] / "cacao_accounting/translations/en/LC_MESSAGES/messages.mo"
+    with catalogo.open("rb") as archivo:
         traducciones = gettext.GNUTranslations(archivo)
 
     assert traducciones.gettext("El campo enabled debe ser booleano.") == "The enabled field must be boolean."

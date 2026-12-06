@@ -6,18 +6,17 @@
 from decimal import Decimal
 from typing import List, Dict, Any
 
-from cacao_accounting.bancos.cash_forecast_service import validate_forecast_entry_date
+from cacao_accounting.bancos.cash_forecast_service import quantize_cash_forecast_amount, validate_forecast_entry_date
 from cacao_accounting.database import CashForecast, CashForecastEntry, database
 from cacao_accounting.imports.adapters.base import BaseImportAdapter
 from cacao_accounting.imports.utils.dates import parse_import_date
 from cacao_accounting.i18n import _
-from cacao_accounting.numbers import coerce_decimal
 
 
-def _finite_amount(value: Any) -> Decimal:
-    """Convierte el monto del pronóstico y rechaza valores no finitos."""
+def _finite_amount(value: Any, currency_code: str | None) -> Decimal:
+    """Validate and quantize a forecast amount in its declared currency."""
     raw_amount = value if value not in (None, "") else "0"
-    return coerce_decimal(raw_amount, "monto", positive=True, max_fractional_digits=4)
+    return quantize_cash_forecast_amount(raw_amount, currency_code)
 
 
 def _text(value: Any, default: str = "") -> str:
@@ -53,7 +52,7 @@ class CashForecastEntryAdapter(BaseImportAdapter):
         if self._normalize_entry_type(row_data.get("type")) is None:
             errors.append(_("El tipo debe ser Income o Expense."))
         try:
-            _finite_amount(row_data.get("amount"))
+            _finite_amount(row_data.get("amount"), _text(row_data.get("currency")))
         except ValueError as exc:
             errors.append(str(exc))
         try:
@@ -96,13 +95,14 @@ class CashForecastEntryAdapter(BaseImportAdapter):
             entry_type = self._normalize_entry_type(row.get("type"))
             if entry_type is None:
                 raise ValueError(_("El tipo debe ser Income o Expense."))
+            currency = _text(row.get("currency"), "NIO")
             entries.append(
                 {
                     "forecast_id": _text(row.get("forecast_id")),
                     "type": entry_type,
                     "concept": _text(row.get("concept")),
-                    "currency": _text(row.get("currency"), "NIO"),
-                    "amount": _finite_amount(row.get("amount")),
+                    "currency": currency,
+                    "amount": _finite_amount(row.get("amount"), currency),
                     "estimated_date": estimated_date,
                     "notes": _text(row.get("notes")),
                     "created_by": context.get("created_by"),
@@ -130,14 +130,14 @@ class CashForecastEntryAdapter(BaseImportAdapter):
                 raise ValueError(_("El pronóstico %(forecast)s no está en estado Borrador.") % {"forecast": forecast.id})
             # #1050: la regla amount > 0 también se aplica al persistir, por si
             # el documento se construyó fuera del flujo de validación.
-            if _finite_amount(entry_data.get("amount")) <= 0:
+            if _finite_amount(entry_data.get("amount"), entry_data.get("currency")) <= 0:
                 raise ValueError(_("El monto debe ser mayor que cero."))
             entry = CashForecastEntry(
                 forecast_id=entry_data["forecast_id"],
                 type=entry_data["type"],
                 concept=entry_data["concept"],
                 currency=entry_data["currency"],
-                amount=entry_data["amount"],
+                amount=_finite_amount(entry_data["amount"], entry_data["currency"]),
                 estimated_date=entry_data["estimated_date"],
                 notes=entry_data.get("notes", ""),
                 created_by=entry_data.get("created_by"),

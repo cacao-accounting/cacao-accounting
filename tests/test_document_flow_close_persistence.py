@@ -93,19 +93,22 @@ def close_persistence_scenario():
             )
             database.session.add(order)
             database.session.flush()
-            line = SalesOrderItem(
-                sales_order_id=order.id,
-                item_code=item.code,
-                item_name=item.name,
-                qty=Decimal("50"),
-                qty_in_base_uom=Decimal("50"),
-                uom="Unidad",
-                rate=Decimal("5"),
-                amount=Decimal("250"),
-            )
-            database.session.add(line)
-            database.session.flush()
-            orders.append({"order_id": order.id, "line_id": line.id})
+            lines = []
+            for qty in (Decimal("50"), Decimal("25")):
+                line = SalesOrderItem(
+                    sales_order_id=order.id,
+                    item_code=item.code,
+                    item_name=item.name,
+                    qty=qty,
+                    qty_in_base_uom=qty,
+                    uom="Unidad",
+                    rate=Decimal("5"),
+                    amount=qty * Decimal("5"),
+                )
+                database.session.add(line)
+                database.session.flush()
+                lines.append(line.id)
+            orders.append({"order_id": order.id, "line_ids": lines})
         database.session.add(
             User(
                 id=f"seller-{suffix}",
@@ -147,11 +150,15 @@ def _authenticated_client(app, user_id: str):
     return client
 
 
-def _persisted_state(app, order_id: str, target_type: str) -> DocumentLineFlowState | None:
+def _persisted_state(app, order_id: str, line_id: str, target_type: str) -> DocumentLineFlowState | None:
     """Read the flow state from a fresh session after the request teardown."""
     with app.app_context():
         return database.session.execute(
-            database.select(DocumentLineFlowState).filter_by(source_id=order_id, target_type=target_type)
+            database.select(DocumentLineFlowState).filter_by(
+                source_id=order_id,
+                source_item_id=line_id,
+                target_type=target_type,
+            )
         ).scalar_one_or_none()
 
 
@@ -159,6 +166,7 @@ def test_close_line_persists_the_closed_balance(close_persistence_scenario):
     """The single-line closure survives the request session."""
     app, ids = close_persistence_scenario
     order = ids["orders"][0]
+    line_id = order["line_ids"][0]
     client = _authenticated_client(app, ids["seller"])
 
     response = client.post(
@@ -166,7 +174,7 @@ def test_close_line_persists_the_closed_balance(close_persistence_scenario):
         json={
             "source_document_type": "sales_order",
             "source_document_id": order["order_id"],
-            "source_row_id": order["line_id"],
+            "source_row_id": line_id,
             "target_document_type": "sales_invoice",
             "reason": "Cierre manual",
         },
@@ -174,10 +182,11 @@ def test_close_line_persists_the_closed_balance(close_persistence_scenario):
 
     assert response.status_code == 200
     assert Decimal(str(response.get_json()["state"]["closed_qty"])) == Decimal("50")
-    state = _persisted_state(app, order["order_id"], "sales_invoice")
+    state = _persisted_state(app, order["order_id"], line_id, "sales_invoice")
     assert state is not None
     assert Decimal(str(state.closed_qty)) == Decimal("50")
     assert Decimal(str(state.pending_qty)) == Decimal("0")
+    assert _persisted_state(app, order["order_id"], order["line_ids"][1], "sales_invoice") is None
 
 
 def test_close_document_persists_every_closed_line(close_persistence_scenario):
@@ -197,8 +206,13 @@ def test_close_document_persists_every_closed_line(close_persistence_scenario):
     )
 
     assert response.status_code == 200
-    assert Decimal(str(response.get_json()["states"][0]["closed_qty"])) == Decimal("50")
-    state = _persisted_state(app, order["order_id"], "delivery_note")
-    assert state is not None
-    assert Decimal(str(state.closed_qty)) == Decimal("50")
-    assert Decimal(str(state.pending_qty)) == Decimal("0")
+    response_states = response.get_json()["states"]
+    assert {state["source_item_id"]: Decimal(str(state["closed_qty"])) for state in response_states} == {
+        order["line_ids"][0]: Decimal("50"),
+        order["line_ids"][1]: Decimal("25"),
+    }
+    for line_id, expected_closed in zip(order["line_ids"], (Decimal("50"), Decimal("25")), strict=True):
+        state = _persisted_state(app, order["order_id"], line_id, "delivery_note")
+        assert state is not None
+        assert Decimal(str(state.closed_qty)) == expected_closed
+        assert Decimal(str(state.pending_qty)) == Decimal("0")

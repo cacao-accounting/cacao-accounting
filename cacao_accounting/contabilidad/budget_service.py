@@ -27,6 +27,9 @@ from cacao_accounting.database import (
 
 
 from cacao_accounting.i18n import _
+from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
+
+EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU = "El monto excede el rango permitido para el presupuesto."
 
 
 class BudgetError(Exception):
@@ -35,7 +38,7 @@ class BudgetError(Exception):
     _safe_for_display = True
 
 
-_MAX_BUDGET_AMOUNT = Decimal("9999999999999999.9999")
+_MAX_BUDGET_AMOUNT = Decimal("9999999999999999.99999999")
 
 
 def _lock_budget_for_line_write(budget_id: str) -> Budget | None:
@@ -66,28 +69,32 @@ def _lock_budget_for_line_write(budget_id: str) -> Budget | None:
     ).scalar_one_or_none()
 
 
-def _parse_budget_amount(value: Any, *, dialect_name: str | None = None) -> Decimal:
-    """Convierte el importe y valida el rango NUMERIC(20,4) y el límite SQLite."""
+def _parse_budget_amount(value: Any, *, currency_code: str, dialect_name: str | None = None) -> Decimal:
+    """Quantize a budget amount to its currency and validate NUMERIC(24,8) storage."""
     try:
         amount = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise BudgetError(_("El monto debe ser numérico.")) from exc
     if not amount.is_finite():
         raise BudgetError(_("El monto debe ser finito."))
+    try:
+        amount = quantize_currency_amount(amount, currency_code)
+    except CurrencyPrecisionError as exc:
+        raise BudgetError(_("La moneda del presupuesto requiere precisión decimal configurada.")) from exc
     if amount.copy_abs() > _MAX_BUDGET_AMOUNT:
-        raise BudgetError(_("El monto excede el rango permitido para el presupuesto."))
+        raise BudgetError(_(EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU))
     if dialect_name is None:
         dialect_name = database.session.get_bind().dialect.name
     if dialect_name == "sqlite":
         try:
-            expected_amount = amount.quantize(Decimal("0.0001"))
-            sqlite_amount = Decimal(f"{float(amount):.4f}")
+            expected_amount = amount.quantize(Decimal("0.00000001"))
+            sqlite_amount = Decimal(f"{float(amount):.8f}")
         except (InvalidOperation, OverflowError) as exc:
-            raise BudgetError(_("El monto excede el rango permitido para el presupuesto.")) from exc
+            raise BudgetError(_(EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU)) from exc
         if not sqlite_amount.is_finite() or sqlite_amount.copy_abs() > _MAX_BUDGET_AMOUNT:
-            raise BudgetError(_("El monto excede el rango permitido para el presupuesto."))
+            raise BudgetError(_(EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU))
         if sqlite_amount != expected_amount:
-            raise BudgetError(_("El monto no puede almacenarse con cuatro decimales sin perder precisión."))
+            raise BudgetError(_("El monto no puede almacenarse con ocho decimales sin perder precisión."))
     return amount
 
 
@@ -152,7 +159,7 @@ class BudgetService:
         if not budget or budget.status != "draft":
             raise BudgetError(_("El presupuesto no existe o no está en borrador."))
 
-        amount = _parse_budget_amount(data["amount"])
+        amount = _parse_budget_amount(data["amount"], currency_code=budget.currency_id)
         self._validate_line_data(budget, data)
 
         line = BudgetLine(
@@ -185,7 +192,7 @@ class BudgetService:
         if not budget or budget.status != "draft":
             raise BudgetError(_("Solo se pueden editar líneas de presupuestos en borrador."))
 
-        amount = _parse_budget_amount(data.get("amount", line.amount))
+        amount = _parse_budget_amount(data.get("amount", line.amount), currency_code=budget.currency_id)
         self._validate_line_data(budget, data, exclude_line_id=line_id)
 
         line.account_id = data.get("account_id", line.account_id)
@@ -203,6 +210,7 @@ class BudgetService:
 
     def delete_budget_line(self, line_id: str, user_id: str):
         """Elimina una línea de presupuesto."""
+        del user_id
         line = database.session.get(BudgetLine, line_id)
         if not line:
             return
@@ -348,7 +356,7 @@ class BudgetService:
             .group_by(BudgetLine.period_id)
             .all()
         )
-        return {period_id: amount for period_id, amount in results}
+        return dict(results)
 
     def resolve_expense_account(self, item_code: str, company: str) -> Accounts | None:
         """Resuelve la cuenta de gastos para un artículo y compañía."""
@@ -539,6 +547,7 @@ class BudgetService:
 
         Retorna un diccionario con exceeded, budget, committed, available, requested y excess.
         """
+        del document_id, document_type
         from cacao_accounting.database import AccountingPeriod, Budget
 
         if hasattr(date_val, "date"):

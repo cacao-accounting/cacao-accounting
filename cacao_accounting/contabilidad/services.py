@@ -72,6 +72,8 @@ from cacao_accounting.default_scope import lock_default_scope
 
 from cacao_accounting.i18n import _, _l
 
+EL_PERIODO_YA_SE_ENCUENTRA_CERRADO = "El periodo ya se encuentra cerrado."
+
 contabilidad = Blueprint("contabilidad", __name__, template_folder="templates")
 
 contabilidad.register_blueprint(presupuestos, url_prefix="/presupuestos")
@@ -215,7 +217,7 @@ def _accounting_period_status_label(enabled: bool, is_closed: bool) -> str:
         return "habilitado_abierto"
     if enabled and is_closed:
         return "habilitado_cerrado"
-    if not enabled and not is_closed:
+    if not is_closed:
         return "deshabilitado_abierto"
     return "deshabilitado_cerrado"
 
@@ -434,7 +436,7 @@ def _lock_cost_center_companies(company_codes: Sequence[str]) -> None:
     """Serialize cost center hierarchy changes in deterministic company order."""
     from cacao_accounting.database import Entity
 
-    for company_code in sorted(set(code for code in company_codes if code)):
+    for company_code in sorted({code for code in company_codes if code}):
         database.session.execute(
             database.select(Entity.code)
             .where(Entity.code == company_code)
@@ -888,7 +890,7 @@ def _monthly_ledger_integrity(company: str, period_start: date, period_end: date
     currency_passed, currency_message = _monthly_transaction_currency_integrity(entries)
     if not currency_passed:
         return False, currency_message
-    ledgers = {ledger for ledger, _ in balances}
+    ledgers = {key[0] for key in balances}
     return True, _(
         "GL cuadrado en {ledger_count} libro(s) y {currency_count} combinación(es) de moneda. {currency_message}"
     ).format(ledger_count=len(ledgers), currency_count=len(balances), currency_message=currency_message)
@@ -1057,7 +1059,7 @@ def create_monthly_close_run(company: str, period_id: str) -> tuple[Any, bool]:
     session = database.session
     period = _lock_monthly_close_period(company, period_id)
     if period.is_closed:
-        raise PeriodCloseError(_("El periodo ya se encuentra cerrado."))
+        raise PeriodCloseError(_(EL_PERIODO_YA_SE_ENCUENTRA_CERRADO))
 
     existing = (
         session.execute(
@@ -1082,7 +1084,7 @@ def create_monthly_close_run(company: str, period_id: str) -> tuple[Any, bool]:
         session.rollback()
         period = _lock_monthly_close_period(company, period_id)
         if period.is_closed:
-            raise PeriodCloseError(_("El periodo ya se encuentra cerrado.")) from exc
+            raise PeriodCloseError(_(EL_PERIODO_YA_SE_ENCUENTRA_CERRADO)) from exc
         existing = session.execute(
             select(PeriodCloseRun)
             .where(PeriodCloseRun.company == company, PeriodCloseRun.period_id == period_id)
@@ -1123,7 +1125,7 @@ def finalize_monthly_close(close_run_id: str, user_id: str, *, commit: bool = Tr
         raise PeriodCloseError(_("Cierre mensual no encontrado."))
     close_run, period = locked_state
     if period.is_closed or close_run.run_status == "closed":
-        raise PeriodCloseError(_("El periodo ya se encuentra cerrado."))
+        raise PeriodCloseError(_(EL_PERIODO_YA_SE_ENCUENTRA_CERRADO))
 
     try:
         _record_monthly_integrity_checks(close_run, period)

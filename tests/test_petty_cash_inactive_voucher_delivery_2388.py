@@ -150,6 +150,7 @@ def test_fondo_inactivo_no_admite_vales_nuevos(entorno_contable_aislado):
     fondo_id = _fondo(entorno_contable_aislado)
     _desactivar(entorno_contable_aislado, fondo_id)
     with entorno_contable_aislado.app.app_context():
+        vales_antes = set(database.session.execute(select(PettyCashVoucher.id).filter_by(petty_cash_id=fondo_id)).scalars())
         with pytest.raises(ValueError, match="no esta activa"):
             create_petty_cash_voucher(
                 company="cacao",
@@ -159,3 +160,5 @@ def test_fondo_inactivo_no_admite_vales_nuevos(entorno_contable_aislado):
                 concept="Vale nuevo",
                 amount=Decimal("10"),
             )
+        vales_despues = set(database.session.execute(select(PettyCashVoucher.id).filter_by(petty_cash_id=fondo_id)).scalars())
+        assert vales_despues == vales_antes

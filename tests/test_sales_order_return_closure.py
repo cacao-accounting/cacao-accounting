@@ -42,6 +42,7 @@ def _relacion_orden_factura(order: SalesOrder, item: SalesOrderItem, invoice: Sa
 
 def test_devolucion_no_cierra_la_orden_y_la_factura_positiva_si(app, entorno_contable):
     """Solo una factura positiva aprobada acredita cumplimiento de la línea."""
+    del entorno_contable
     suffix = uuid4().hex[:8]
     with app.app_context():
         order = SalesOrder(

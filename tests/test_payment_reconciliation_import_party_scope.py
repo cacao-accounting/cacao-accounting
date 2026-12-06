@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#1399: la prevalidación de conciliación compara el tercero seleccionado.
-
-Una hoja coherente entre pago y factura, pero de otro cliente, no debe mostrarse
-como válida si la pantalla tiene seleccionado un tercero distinto.
-"""
+"""#1399: el API de importación aplica el tercero elegido al lote conciliado."""
 
 from __future__ import annotations
 
@@ -15,103 +11,62 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting import create_app
-from cacao_accounting.api.line_import import (
-    _payment_reconciliation_party_context,
-    _validate_payment_reconciliation_row,
-)
-from cacao_accounting.config import configuracion
-from cacao_accounting.database import (
-    Currency,
-    Entity,
-    Modules,
-    Party,
-    PaymentEntry,
-    SalesInvoice,
-    database,
-)
+from cacao_accounting.database import CompanyParty, Party, PaymentEntry, SalesInvoice, database
 
 
-@pytest.fixture
-def payment_import_party_scenario():
-    """Create a payment and invoice for Alice plus a Bob party."""
-    app = create_app(
-        {
-            **configuracion,
-            "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
-            "SQLALCHEMY_TRACK_MODIFICATIONS": False,
-            "WTF_CSRF_ENABLED": False,
-            "TESTING": True,
-            "MODO_ESCRITORIO": False,
-        }
-    )
-    suffix = uuid4().hex[:6]
-
+@pytest.fixture(name="party_scope_scenario")
+def seed_party_scope_scenario(app):
+    """Create a coherent Alice payment/invoice and a distinct Bob party."""
+    suffix = uuid4().hex[:8]
+    company = "cacao"
     with app.app_context():
-        database.create_all()
-        database.session.add_all(
-            [
-                Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True),
-                Modules(module="cash", default=True, enabled=True),
-                Entity(
-                    code="alpha",
-                    name="Alpha",
-                    company_name=f"Alpha {suffix}",
-                    tax_id=f"TAX-{suffix}",
-                    currency="NIO",
-                    enabled=True,
-                    status="default",
-                ),
-            ]
-        )
-        database.session.flush()
-        alice = Party(code=f"ALICE-{suffix}", name="Alice", is_customer=True, is_active=True)
-        bob = Party(code=f"BOB-{suffix}", name="Bob", is_customer=True, is_active=True)
+        alice = Party(code=f"ALICE-{suffix}", name=f"Alice {suffix}", is_customer=True, is_active=True)
+        bob = Party(code=f"BOB-{suffix}", name=f"Bob {suffix}", is_customer=True, is_active=True)
         database.session.add_all([alice, bob])
         database.session.flush()
+        database.session.add_all(
+            [
+                CompanyParty(company=company, party_id=alice.id, is_active=True),
+                CompanyParty(company=company, party_id=bob.id, is_active=True),
+            ]
+        )
+        invoice = SalesInvoice(
+            company=company,
+            document_type="sales_invoice",
+            document_no=f"INV-ALICE-{suffix}",
+            customer_id=alice.id,
+            customer_name=alice.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            posting_date=date(2026, 5, 9),
+            docstatus=1,
+            grand_total=Decimal("100"),
+            outstanding_amount=Decimal("100"),
+        )
         payment = PaymentEntry(
-            company="alpha",
+            company=company,
             payment_type="receive",
             party_type="customer",
             party_id=alice.id,
-            party_name="Alice",
+            party_name=alice.name,
             currency="NIO",
-            paid_amount=Decimal("100"),
-            base_paid_amount=Decimal("100"),
-            posting_date=date(2026, 5, 10),
-            docstatus=1,
-        )
-        invoice = SalesInvoice(
-            company="alpha",
-            document_type="sales_invoice",
-            document_no="INV-ALICE",
-            customer_id=alice.id,
-            customer_name="Alice",
             transaction_currency="NIO",
             base_currency="NIO",
-            posting_date=date(2026, 5, 9),
+            exchange_rate=Decimal("1"),
+            paid_amount=Decimal("100"),
+            received_amount=Decimal("100"),
+            posting_date=date(2026, 5, 10),
             docstatus=1,
-            total=Decimal("100"),
-            grand_total=Decimal("100"),
+            document_no=f"PAY-ALICE-{suffix}",
         )
-        database.session.add_all([payment, invoice])
+        database.session.add_all([invoice, payment])
         database.session.commit()
-        ids = {
-            "payment": payment.id,
-            "invoice": invoice.id,
-            "alice": alice.id,
-            "bob": bob.id,
-        }
-
-    yield app, ids
-
-    with app.app_context():
-        database.session.remove()
-        database.engine.dispose()
+        return {"company": company, "payment": payment.id, "invoice": invoice.id, "alice": alice.id, "bob": bob.id}
 
 
-def _row(ids) -> dict[str, str]:
-    """Build one reconciliation import row."""
+def _row(ids: dict[str, str]) -> dict[str, str]:
+    """Build an allocation matching the persisted Alice documents."""
     return {
         "payment_id": ids["payment"],
         "reference_type": "sales_invoice",
@@ -120,42 +75,66 @@ def _row(ids) -> dict[str, str]:
     }
 
 
-def test_row_rejects_selected_party_that_differs_from_payment(payment_import_party_scenario):
-    """A row from Alice is invalid when the screen selects Bob."""
-    app, ids = payment_import_party_scenario
-
-    with app.app_context():
-        errors: list[dict[str, object]] = []
-        _validate_payment_reconciliation_row(_row(ids), 1, "alpha", errors, party_type="customer", party_id=ids["bob"])
-
-    assert any("tercero seleccionado" in str(error["message"]) for error in errors)
-
-
-def test_row_accepts_selected_party_matching_payment(payment_import_party_scenario):
-    """The same row is valid for its own party and for the legacy empty filter."""
-    app, ids = payment_import_party_scenario
-
-    with app.app_context():
-        matching_errors: list[dict[str, object]] = []
-        _validate_payment_reconciliation_row(
-            _row(ids), 1, "alpha", matching_errors, party_type="customer", party_id=ids["alice"]
-        )
-        legacy_errors: list[dict[str, object]] = []
-        _validate_payment_reconciliation_row(_row(ids), 1, "alpha", legacy_errors)
-
-    assert matching_errors == []
-    assert legacy_errors == []
+def _validate(client, ids: dict[str, str], filters: dict[str, str] | None = None):
+    """Submit one row through the line-import validation API."""
+    context: dict[str, object] = {"company_id": ids["company"], "allocation_date": "2026-05-15"}
+    if filters is not None:
+        context["filters"] = filters
+    return client.post(
+        "/api/line-import/validate",
+        json={"doctype": "payment_reconciliation", "context": context, "rows": [_row(ids)]},
+    )
 
 
-def test_party_context_rejects_unknown_selected_type(payment_import_party_scenario):
-    """The validation context only accepts customer or supplier filters."""
-    app, _ids = payment_import_party_scenario
+def test_api_rechaza_pago_que_no_coincide_con_el_tercero_seleccionado(party_scope_scenario, authenticated_client):
+    """Una fila de Alice no valida si el filtro seleccionado es Bob."""
+    ids = party_scope_scenario
+    response = _validate(
+        authenticated_client(),
+        ids,
+        {"party_type": "customer", "party_id": ids["bob"]},
+    )
 
-    with app.app_context():
-        party_type, party_id, error = _payment_reconciliation_party_context(
-            "payment_reconciliation", {"filters": {"party_type": "debtor", "party_id": "X"}}
-        )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["valid"] is False
+    assert payload["rows"] == []
+    assert any(
+        error["row"] == 1 and error["field"] == "payment_id" and "tercero seleccionado" in error["message"]
+        for error in payload["errors"]
+    )
 
-    assert (party_type, party_id) == ("", "")
-    assert error is not None
-    assert error[1] == 400
+
+@pytest.mark.parametrize(
+    "use_selected_filter",
+    [True, False],
+    ids=["party-selected", "legacy-no-filter"],
+)
+def test_api_acepta_tercero_coincidente_y_filtro_legacy_vacio(party_scope_scenario, authenticated_client, use_selected_filter):
+    """El filtro coincidente y la ausencia legacy de filtro conservan validez."""
+    ids = party_scope_scenario
+    selected_filters = {"party_type": "customer", "party_id": ids["alice"]} if use_selected_filter else None
+    response = _validate(authenticated_client(), ids, selected_filters)
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["valid"] is True
+    assert payload["errors"] == []
+    assert payload["rows"][0]["payment_id"] == ids["payment"]
+    assert payload["rows"][0]["reference_id"] == ids["invoice"]
+
+
+def test_api_rechaza_tipo_de_tercero_seleccionado_desconocido(party_scope_scenario, authenticated_client):
+    """Un filtro de tercero fuera de cliente/proveedor produce HTTP 400."""
+    ids = party_scope_scenario
+    response = _validate(
+        authenticated_client(),
+        ids,
+        {"party_type": "debtor", "party_id": "X"},
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert payload["valid"] is False
+    assert payload["errors"][0]["field"] == "party_type"
+    assert "tercero no válido" in payload["errors"][0]["message"]

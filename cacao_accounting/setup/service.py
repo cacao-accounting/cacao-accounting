@@ -259,6 +259,7 @@ def _activate_and_set_default_currency(currency_code: str) -> None:
 
 def _grant_initial_company_access(company_code: str, *, is_initial_entity: bool) -> None:
     """Asegura que la primera compañía quede usable por el admin que la crea."""
+    del is_initial_entity
     from cacao_accounting.database import Entity, Roles, RolesUser, User, UserCompanyAccess, database
 
     company = database.session.execute(database.select(Entity.code).filter_by(code=company_code)).scalar_one_or_none()

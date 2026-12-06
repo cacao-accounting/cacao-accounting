@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 from uuid import uuid4
 
 import pytest
@@ -13,6 +12,7 @@ import pytest
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
+    BalanceConfirmation,
     CompanyParty,
     Contact,
     Currency,
@@ -211,10 +211,12 @@ def test_confirmation_form_separa_consulta_y_creacion(confirmation_party_scope_s
 
     post_response = client.post(
         _form_url(ids["own_party"], ids["company"]),
-        data={"company_id": ids["company"], "cutoff_date": date.today().isoformat(), "emails": ids["own_email"]},
+        data={"company_id": ids["company"], "cutoff_date": "2025-01-15", "emails": ids["own_email"]},
     )
 
     assert post_response.status_code == 403
+    with application.app_context():
+        assert database.session.execute(database.select(BalanceConfirmation)).scalars().all() == []
 
 
 @pytest.mark.parametrize("party_key", ["foreign_party", "unassociated_party"])

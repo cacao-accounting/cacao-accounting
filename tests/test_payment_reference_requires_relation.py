@@ -19,6 +19,7 @@ from cacao_accounting.database import (
     Accounts,
     Bank,
     BankAccount,
+    Book,
     CompanyDefaultAccount,
     DocumentRelation,
     GLEntry,
@@ -71,7 +72,7 @@ def _reference(invoice_id: str) -> PaymentReference:
         party_id=customer_id,
         posting_date=FECHA,
         received_amount=Decimal("40"),
-        paid_amount=Decimal("40"),
+        paid_amount=Decimal("0"),
         currency="NIO",
         transaction_currency="NIO",
         base_currency="NIO",
@@ -297,7 +298,7 @@ def test_posting_con_referencia_huerfana_no_liquida_factura(entorno_contable_ais
             bank_account_id=bank_account.id,
             posting_date=FECHA,
             received_amount=Decimal("40"),
-            paid_amount=Decimal("40"),
+            paid_amount=Decimal("0"),
             currency="NIO",
             transaction_currency="NIO",
             base_currency="NIO",
@@ -342,6 +343,20 @@ def test_posting_con_referencia_huerfana_no_liquida_factura(entorno_contable_ais
         assert receivable.id not in {entry.account_id for entry in payment_gl}
         assert advance.id in {entry.account_id for entry in payment_gl}
         assert bank_gl.id in {entry.account_id for entry in payment_gl}
+        active_book_ids = set(
+            database.session.execute(select(Book.id).where(Book.entity == "cacao", Book.status == "activo")).scalars()
+        )
+        assert {entry.ledger_id for entry in payment_gl} == active_book_ids
+        for ledger_id in active_book_ids:
+            ledger_entries = [entry for entry in payment_gl if entry.ledger_id == ledger_id]
+            assert sum((entry.debit for entry in ledger_entries if entry.account_id == bank_gl.id), Decimal("0")) == Decimal(
+                "40"
+            )
+            assert sum((entry.credit for entry in ledger_entries if entry.account_id == advance.id), Decimal("0")) == Decimal(
+                "40"
+            )
+            assert sum((entry.debit for entry in ledger_entries), Decimal("0")) == Decimal("40")
+            assert sum((entry.credit for entry in ledger_entries), Decimal("0")) == Decimal("40")
         assert (
             database.session.execute(select(DocumentRelation.id).filter_by(target_id=payment.id)).scalar_one_or_none() is None
         )

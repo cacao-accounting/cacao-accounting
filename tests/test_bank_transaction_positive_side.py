@@ -5,12 +5,11 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
-
-import pytest
 
 from cacao_accounting.bancos import statement_service
 from cacao_accounting.bancos.reconciliation_service import BankCandidate
@@ -57,7 +56,12 @@ def test_pantalla_de_conciliacion_muestra_el_retiro_positivo(app, authenticated_
 
     assert response.status_code == 200
     body = response.get_data(as_text=True)
-    assert f'name="amount_{transaction_id}" class="form-control form-control-sm" value="125' in body
+    amount_input = re.search(
+        rf'<input\b(?=[^>]*\bname="amount_{re.escape(transaction_id)}")(?=[^>]*\bvalue="([^"]+)")[^>]*>',
+        body,
+    )
+    assert amount_input is not None
+    assert Decimal(amount_input.group(1)) == Decimal("125")
     assert "<td>125" in body
 
 
@@ -105,11 +109,3 @@ def test_autoconciliacion_usa_el_retiro_positivo(app, monkeypatch):
         assert asignado["amount"] == Decimal("125")
         assert result.allocated_amount == Decimal("125")
         assert result.reconciled is True
-
-
-@pytest.fixture(autouse=True)
-def _sin_transacciones_previas(app):
-    """Aísla la pantalla de otras transacciones pendientes del mismo fixture."""
-    with app.app_context():
-        database.session.execute(database.delete(BankTransaction))
-        database.session.commit()

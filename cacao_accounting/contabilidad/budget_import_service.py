@@ -87,7 +87,8 @@ class BudgetImportService:
         """Parsea un archivo CSV."""
         text_stream = io.StringIO(file_content.decode("utf-8-sig"))
         reader = csv.DictReader(text_stream)
-        return [row for row in reader]
+        self._validate_duplicate_headers(reader.fieldnames or [])
+        return list(reader)
 
     def _parse_xlsx(self, file_content: bytes) -> List[Dict[str, str]]:
         """Parsea un archivo XLSX usando openpyxl."""
@@ -142,6 +143,7 @@ class BudgetImportService:
         period_names: set,
         existing_lines: set,
         row_combs_to_add: list,
+        currency_code: str,
     ) -> tuple[list, Decimal, list]:
         """Procesa los valores por periodo de una fila del presupuesto."""
         row_lines_to_add = []
@@ -160,6 +162,7 @@ class BudgetImportService:
                 period_map,
                 existing_lines,
                 row_combs_to_add,
+                currency_code,
             )
             if row_error:
                 row_errors.append(row_error)
@@ -183,8 +186,9 @@ class BudgetImportService:
         period_map: dict,
         existing_lines: set,
         row_combs_to_add: list,
+        currency_code: str,
     ) -> tuple[dict[str, Any] | None, Decimal, str | None, tuple[str | None, str | None, str | None, str | None, str | None]]:
-        amount, amount_error = self._parse_period_amount(row, period_name)
+        amount, amount_error = self._parse_period_amount(row, period_name, currency_code)
         if amount_error:
             return None, Decimal("0"), amount_error, (None, None, None, None, None)
         if amount is None:
@@ -288,6 +292,7 @@ class BudgetImportService:
             "project_map": project_map,
             "period_map": period_map,
             "period_names": period_names,
+            "currency_code": budget.currency_id,
         }
 
     def _validate_duplicate_headers(self, headers: list[str]) -> None:
@@ -372,10 +377,11 @@ class BudgetImportService:
             caches["period_names"],
             existing_lines,
             row_combs_to_add,
+            caches["currency_code"],
         )
         row_errors.extend(period_errors)
 
-        total_error = self._validate_total_value(row.get("Total", ""), row_total)
+        total_error = self._validate_total_value(row.get("Total", ""), row_total, caches["currency_code"])
         if total_error:
             row_errors.append(total_error)
 
@@ -440,7 +446,7 @@ class BudgetImportService:
                     business_unit_id=sl.business_unit_id,
                     project_id=sl.project_id,
                     period_id=sl.period_id,
-                    amount=_parse_budget_amount(sl.amount),
+                    amount=_parse_budget_amount(sl.amount, currency_code=budget.currency_id),
                     description=sl.description,
                     created_by=user_id,
                 )
@@ -476,7 +482,7 @@ class BudgetImportService:
         else:
             database.session.rollback()
 
-    def _parse_period_amount(self, row: dict, period_name: str) -> tuple[Decimal | None, str | None]:
+    def _parse_period_amount(self, row: dict, period_name: str, currency_code: str) -> tuple[Decimal | None, str | None]:
         raw_value = row.get(period_name, "").strip()
         if not raw_value:
             return None, None
@@ -485,7 +491,7 @@ class BudgetImportService:
         except InvalidOperation:
             return None, f"Monto '{raw_value}' no numérico en {period_name}."
         try:
-            amount = _parse_budget_amount(amount)
+            amount = _parse_budget_amount(amount, currency_code=currency_code)
         except BudgetError:
             if not amount.is_finite():
                 return None, _("El monto del período %(period)s debe ser finito.") % {"period": period_name}
@@ -510,7 +516,7 @@ class BudgetImportService:
             row_errors.append(f"{label} '{key}' no válida.")
         return resolved
 
-    def _validate_total_value(self, total_value: Any, row_total: Decimal) -> str | None:
+    def _validate_total_value(self, total_value: Any, row_total: Decimal, currency_code: str) -> str | None:
         total_val = str(total_value or "").strip()
         if not total_val:
             return None
@@ -519,7 +525,7 @@ class BudgetImportService:
         except InvalidOperation:
             return f"Total '{total_val}' no numérico."
         try:
-            total = _parse_budget_amount(total)
+            total = _parse_budget_amount(total, currency_code=currency_code)
         except BudgetError as exc:
             return str(exc)
         if abs(total - row_total) > Decimal("0.01"):

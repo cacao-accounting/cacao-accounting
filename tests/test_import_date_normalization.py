@@ -16,7 +16,7 @@ import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Currency, Entity, database
+from cacao_accounting.database import Bank, BankAccount, Currency, Entity, database
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
 from cacao_accounting.imports.adapters.transaction_documents import (
@@ -27,6 +27,29 @@ from cacao_accounting.imports.adapters.transaction_documents import (
 from cacao_accounting.imports.utils.dates import parse_import_date
 
 EXCEL_SERIAL = 46152  # 2026-05-10 con el sistema de fechas de Excel
+
+
+@pytest.fixture(autouse=True)
+def _base_bancaria(app):
+    """Crea la cuenta que exige el adaptador bancario."""
+    with app.app_context():
+        if database.session.execute(database.select(Currency).filter_by(code="NIO")).scalar_one_or_none() is None:
+            database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
+        if database.session.get(BankAccount, "BA-1") is None:
+            bank = Bank(name="Banco fechas")
+            database.session.add(bank)
+            database.session.flush()
+            database.session.add(
+                BankAccount(
+                    id="BA-1",
+                    company="alpha",
+                    bank_id=bank.id,
+                    account_name="Cuenta fechas",
+                    currency="NIO",
+                    is_active=True,
+                )
+            )
+        database.session.commit()
 
 
 @pytest.fixture(name="date_import_scenario")
@@ -57,6 +80,20 @@ def date_import_scenario_fixture():
                     status="default",
                 ),
             ]
+        )
+        database.session.flush()
+        bank = Bank(name="Banco fechas")
+        database.session.add(bank)
+        database.session.flush()
+        database.session.add(
+            BankAccount(
+                id="BA-1",
+                company="alpha",
+                bank_id=bank.id,
+                account_name="Cuenta fechas",
+                currency="NIO",
+                is_active=True,
+            )
         )
         database.session.commit()
 
@@ -117,7 +154,7 @@ def test_transaction_validation_rejects_different_dates(date_import_scenario):
             {"company_id": "alpha"},
         )
 
-    assert any("fecha" in error and "no coincide" in error for error in errors)
+    assert "El campo 'fecha' no coincide en la fila 2 del documento 'PR-DATE-1'." in errors
 
 
 def test_transaction_validation_accepts_equivalent_date_formats(date_import_scenario):
@@ -176,22 +213,34 @@ def test_transaction_validation_accepts_an_excel_datetime(date_import_scenario):
             {"company_id": "alpha"},
         )
 
-    assert not any("fecha válida" in error for error in errors)
+    assert "La fecha debe ser una fecha válida." not in errors
 
 
 def test_journal_period_validation_accepts_an_excel_datetime(date_import_scenario):
-    """The journal prevalidation parses the datetime instead of ignoring it."""
+    """The journal validator parses the datetime before checking its period."""
     app = date_import_scenario
     adapter = JournalEntryAdapter()
+    document = [
+        {
+            "document_ref": "JE-1",
+            "fecha": datetime(2026, 5, 10, 0, 0),
+            "cuenta": "1101",
+            "debito": "10",
+            "credito": "0",
+        },
+        {
+            "document_ref": "JE-1",
+            "fecha": datetime(2026, 5, 10, 0, 0),
+            "cuenta": "4101",
+            "debito": "0",
+            "credito": "10",
+        },
+    ]
 
     with app.app_context():
-        errors = adapter._validate_period(
-            [{"document_ref": "JE-1", "fecha": datetime(2026, 5, 10, 0, 0)}],
-            {"company_id": "alpha"},
-        )
+        errors = adapter.validate_document(document, {"company_id": "alpha"})
 
-    assert errors
-    assert not any("formato válido" in error for error in errors)
+    assert errors == ["El periodo contable para la fecha 2026-05-10 está cerrado o no existe."]
 
 
 def test_journal_validation_rejects_malformed_date_before_execution(date_import_scenario):
@@ -206,7 +255,7 @@ def test_journal_validation_rejects_malformed_date_before_execution(date_import_
     with app.app_context():
         errors = adapter.validate_document(document, {"company_id": "alpha"})
 
-    assert any("fecha" in error.lower() and "válid" in error.lower() for error in errors)
+    assert errors == ["La fecha debe usar un formato válido."]
 
 
 def test_purchase_order_validation_rejects_malformed_date_before_execution(date_import_scenario):
@@ -227,7 +276,7 @@ def test_purchase_order_validation_rejects_malformed_date_before_execution(date_
     with app.app_context():
         errors = adapter.validate_document(document, {"company_id": "alpha"})
 
-    assert any("fecha" in error.lower() and "válid" in error.lower() for error in errors)
+    assert "La fecha debe ser una fecha válida." in errors
 
 
 def test_bank_statement_build_accepts_datetime_and_serial():
@@ -285,4 +334,4 @@ def test_transaction_document_reports_a_huge_numeric_date(date_import_scenario):
             {"company_id": "alpha"},
         )
 
-    assert any("fecha válida" in error for error in errors)
+    assert "La fecha debe ser una fecha válida." in errors

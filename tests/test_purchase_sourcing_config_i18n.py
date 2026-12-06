@@ -23,6 +23,7 @@ def modulo_admin_activo(app):
     """Habilita el módulo administrativo durante la prueba."""
     with app.app_context():
         modulo = database.session.execute(database.select(Modules).filter_by(module="admin")).scalar_one_or_none()
+        anterior = False
         if modulo is None:
             modulo = Modules(module="admin", default=False, enabled=True)
             database.session.add(modulo)
@@ -52,6 +53,7 @@ def _valores(app) -> dict[str, str | None]:
         return {fila.key: fila.value for fila in filas}
 
 
+@pytest.mark.usefixtures("modulo_admin_activo")
 @pytest.mark.parametrize(
     ("valor", "mensaje"),
     [
@@ -59,7 +61,7 @@ def _valores(app) -> dict[str, str | None]:
         ("0", "El mínimo de ofertas debe ser mayor o igual a uno."),
     ],
 )
-def test_minimo_invalido_no_persiste_y_muestra_mensaje(app, authenticated_client, modulo_admin_activo, valor, mensaje):
+def test_minimo_invalido_no_persiste_y_muestra_mensaje(app, authenticated_client, valor, mensaje):
     """El valor inválido conserva la configuración y evita el error interno."""
     antes = _valores(app)
 

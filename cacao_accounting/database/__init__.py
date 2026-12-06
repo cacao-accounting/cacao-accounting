@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import hashlib
 import hmac
 import logging
-from typing import Any
+from typing import Any, cast
 
 # ---------------------------------------------------------------------------------------
 # Librerias de terceros
@@ -38,6 +38,12 @@ from ulid import ULID
 from cacao_accounting.dimension_identity import normalize_dimension_value
 from cacao_accounting.email_identity import normalize_user_email
 from cacao_accounting.i18n import _, _l
+
+DDL_DIALECTS = cast(Any, ("sqlite", "postgresql"))
+
+PROJECT_ID = "project.id"
+SEQUENCE_ID = "sequence.id"
+UNIT_ID = "unit.id"
 
 _UNIT_CODE_FK = "unit.code"
 _PROJECT_CODE_FK = "project.code"
@@ -550,7 +556,7 @@ class Unit(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.UniqueConstraint("entity", "id", name="uq_unit_entity_id"),
         database.ForeignKeyConstraint(
             ["entity", "parent_id"],
-            ["unit.entity", "unit.id"],
+            ["unit.entity", UNIT_ID],
             name="fk_unit_parent_same_entity",
             ondelete=FK_RESTRICT,
             onupdate=FK_RESTRICT,
@@ -563,7 +569,7 @@ class Unit(database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     enabled = database.Column(database.Boolean(), nullable=True)
     parent_id = database.Column(
-        database.String(26), database.ForeignKey("unit.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+        database.String(26), database.ForeignKey(UNIT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     level = database.Column(database.Integer(), default=0)
     path = database.Column(database.String(500), nullable=True)
@@ -808,7 +814,7 @@ class Project(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.UniqueConstraint("entity", "id", name="uq_project_entity_id"),
         database.ForeignKeyConstraint(
             ["entity", "parent_id"],
-            ["project.entity", "project.id"],
+            ["project.entity", PROJECT_ID],
             name="fk_project_parent_same_entity",
             ondelete=FK_RESTRICT,
             onupdate=FK_RESTRICT,
@@ -827,7 +833,7 @@ class Project(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     parent_id = database.Column(
-        database.String(26), database.ForeignKey("project.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+        database.String(26), database.ForeignKey(PROJECT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     level = database.Column(database.Integer(), default=0)
     path = database.Column(database.String(500), nullable=True)
@@ -893,18 +899,14 @@ class NamingSeries(database.Model, BaseTabla):  # type: ignore[name-defined]
             unique=True,
             sqlite_where=text("is_default = 1 AND company IS NOT NULL"),
             postgresql_where=text("is_default IS TRUE AND company IS NOT NULL"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
         Index(
             "uq_naming_series_default_global",
             "entity_type",
             unique=True,
             sqlite_where=text("is_default = 1 AND company IS NULL"),
             postgresql_where=text("is_default IS TRUE AND company IS NULL"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
     name = database.Column(database.String(100), nullable=False)
     # Tipo de entidad: sales_invoice, payment_entry, journal_entry, etc.
@@ -956,7 +958,7 @@ class SequencePeriodCounter(database.Model, BaseTabla):  # type: ignore[name-def
     __table_args__ = (database.UniqueConstraint("sequence_id", "period_key", name="uq_sequence_period_counter"),)
     sequence_id = database.Column(
         database.String(26),
-        database.ForeignKey("sequence.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(SEQUENCE_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
         index=True,
     )
@@ -977,7 +979,7 @@ class SeriesSequenceMap(database.Model, BaseTabla):  # type: ignore[name-defined
     )
     sequence_id = database.Column(
         database.String(26),
-        database.ForeignKey("sequence.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(SEQUENCE_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
         index=True,
     )
@@ -1012,15 +1014,13 @@ class GeneratedIdentifierLog(database.Model, BaseTabla):  # type: ignore[name-de
             unique=True,
             sqlite_where=text("company IS NULL"),
             postgresql_where=text("company IS NULL"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
     entity_type = database.Column(database.String(50), nullable=False, index=True)
     entity_id = database.Column(database.String(26), nullable=False, index=True)
     full_identifier = database.Column(database.String(200), nullable=False)
     sequence_id = database.Column(
-        database.String(26), database.ForeignKey("sequence.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+        database.String(26), database.ForeignKey(SEQUENCE_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     # Periodo de numeracion consumido: YYYY, YYYY-MM o global.
     sequence_period = database.Column(database.String(20), nullable=True, index=True)
@@ -1363,7 +1363,7 @@ class CompanyParty(database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     party = database.relationship("Party", foreign_keys=[party_id])
     is_active = database.Column(database.Boolean(), default=True, nullable=False)
-    credit_limit = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    credit_limit = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     payment_terms_id = database.Column(
         database.String(26),
         database.ForeignKey(PAYMENT_TERMS_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -1464,11 +1464,11 @@ class Item(database.Model, BaseTabla):  # type: ignore[name-defined]
         index=True,
     )
     allow_negative_stock = database.Column(database.Boolean(), default=False, nullable=False)
-    min_stock_qty = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    max_stock_qty = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    reorder_level = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    standard_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    last_purchase_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    min_stock_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
+    max_stock_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
+    reorder_level = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
+    standard_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    last_purchase_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     currency = database.Column(
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -1683,7 +1683,7 @@ class StockEntry(database.Model, DocBase):  # type: ignore[name-defined]
     to_warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    total_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     adjustment_account_id = database.Column(
         database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -1725,8 +1725,8 @@ class StockEntryItem(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=False
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    basic_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    basic_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     batch_id = database.Column(
         database.String(26), database.ForeignKey(BATCH_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -1745,9 +1745,9 @@ class StockEntryItem(database.Model, BaseTabla):  # type: ignore[name-defined]
     qty_difference = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     current_valuation_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     target_valuation_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    current_stock_value = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    target_stock_value = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    stock_value_difference = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    current_stock_value = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    target_stock_value = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    stock_value_difference = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
 
     @property
     def rate(self) -> Decimal | None:
@@ -1790,8 +1790,8 @@ class StockLedgerEntry(database.Model):  # type: ignore[name-defined]
     qty_change = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
     qty_after_transaction = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     valuation_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    stock_value_difference = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    stock_value = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    stock_value_difference = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    stock_value = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     voucher_type = database.Column(database.String(50), nullable=False, index=True)
     voucher_id = database.Column(database.String(26), nullable=False, index=True)
     batch_id = database.Column(
@@ -1901,7 +1901,7 @@ class StockBin(database.Model, BaseTabla):  # type: ignore[name-defined]
     reserved_qty = database.Column(database.Numeric(precision=20, scale=9), default=0, nullable=False)
     ordered_qty = database.Column(database.Numeric(precision=20, scale=9), default=0, nullable=True)
     valuation_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    stock_value = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    stock_value = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
 
 
 class StockValuationLayer(database.Model):  # type: ignore[name-defined]
@@ -1947,9 +1947,9 @@ class StockValuationLayer(database.Model):  # type: ignore[name-defined]
     )
     qty = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
     rate = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
-    stock_value_difference = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    stock_value_difference = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     remaining_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    remaining_stock_value = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    remaining_stock_value = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     voucher_type = database.Column(database.String(50), nullable=False, index=True)
     voucher_id = database.Column(database.String(26), nullable=False, index=True)
     posting_date = database.Column(database.Date(), nullable=False, index=True)
@@ -2018,7 +2018,7 @@ class StockLedgerBookEntry(database.Model):  # type: ignore[name-defined]
     book_currency = database.Column(
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=False
     )
-    book_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    book_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     exchange_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
 
 
@@ -2057,9 +2057,9 @@ class LandedCostAllocation(database.Model, BaseTabla):  # type: ignore[name-defi
         index=True,
     )
     posting_date = database.Column(database.Date(), nullable=False, index=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    allocated_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    final_inventory_cost = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    allocated_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    final_inventory_cost = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     unit_inventory_cost = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
     allocation_method = database.Column(database.String(30), nullable=True)
     allocation_detail_json = database.Column(database.Text(), nullable=True)
@@ -2097,13 +2097,13 @@ class PurchaseOrder(database.Model, DocBase):  # type: ignore[name-defined]
     )
     supplier_name = database.Column(database.String(200), nullable=True)
     supplier_invoice_no = database.Column(database.String(50), nullable=True)
-    total_qty = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    net_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    tax_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    net_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    tax_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     tax_template_id = database.Column(
         database.String(26),
         database.ForeignKey(TAX_TEMPLATE_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -2174,10 +2174,10 @@ class PurchaseOrderItem(database.Model, BaseTabla):  # type: ignore[name-defined
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     received_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     billed_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     warehouse = database.Column(
@@ -2201,9 +2201,9 @@ class PurchaseQuotation(database.Model, DocBase):  # type: ignore[name-defined]
         index=True,
     )
     supplier_name = database.Column(database.String(200), nullable=True)
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
     incoterm_code = database.Column(database.String(20), nullable=True, index=True)
     incoterm_version = database.Column(database.String(10), nullable=True)
@@ -2240,10 +2240,10 @@ class PurchaseQuotationItem(database.Model, BaseTabla):  # type: ignore[name-def
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2255,9 +2255,9 @@ class PurchaseRequest(database.Model, DocBase):  # type: ignore[name-defined]
     __tablename__ = "purchase_request"
     status = database.Column(database.String(20), nullable=False, default="open", index=True)
     requested_by = database.Column(database.String(100), nullable=True)
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
 
 
@@ -2285,10 +2285,10 @@ class PurchaseRequestItem(database.Model, BaseTabla):  # type: ignore[name-defin
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2337,9 +2337,9 @@ class SupplierQuotation(database.Model, DocBase):  # type: ignore[name-defined]
         nullable=True,
         index=True,
     )
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
     incoterm_code = database.Column(database.String(20), nullable=True, index=True)
     incoterm_version = database.Column(database.String(10), nullable=True)
@@ -2377,10 +2377,10 @@ class SupplierQuotationItem(database.Model, BaseTabla):  # type: ignore[name-def
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_rate = database.Column(database.Numeric(20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2476,8 +2476,8 @@ class PurchaseRequestComparisonLine(database.Model, BaseTabla):  # type: ignore[
         index=True,
     )
     qty = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     manual_override = database.Column(database.Boolean(), nullable=False, default=False)
     override_reason = database.Column(database.Text(), nullable=True)
     authorized_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_SET_NULL), nullable=True)
@@ -2546,8 +2546,8 @@ class PurchaseQuotationAwardItem(database.Model):  # type: ignore[name-defined]
         index=True,
     )
     qty = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     manual_override = database.Column(database.Boolean(), nullable=False, default=False)
     override_reason = database.Column(database.Text(), nullable=True)
 
@@ -2570,9 +2570,9 @@ class PurchaseReceipt(database.Model, DocBase):  # type: ignore[name-defined]
         index=True,
     )
     is_return = database.Column(database.Boolean(), default=False, nullable=False)
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
     incoterm_code = database.Column(database.String(20), nullable=True, index=True)
     incoterm_version = database.Column(database.String(10), nullable=True)
@@ -2610,9 +2610,9 @@ class PurchaseReceiptItem(database.Model, BaseTabla):  # type: ignore[name-defin
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2673,13 +2673,13 @@ class PurchaseInvoice(database.Model, DocBase):  # type: ignore[name-defined]
         nullable=True,
         index=True,
     )
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    tax_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    outstanding_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_outstanding_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    tax_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    outstanding_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_outstanding_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     billing_address_id = database.Column(
         database.String(26), database.ForeignKey(ADDRESS_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2737,10 +2737,10 @@ class PurchaseInvoiceItem(database.Model, BaseTabla):  # type: ignore[name-defin
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     expense_account_id = database.Column(
         database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2780,10 +2780,10 @@ class ImportLandedCost(database.Model, DocBase):  # type: ignore[name-defined]
     supplier_name = database.Column(database.String(200), nullable=True)
     document_type = database.Column(database.String(50), nullable=False, default="import_landed_cost")
     allocation_method = database.Column(database.String(30), nullable=False, default="by_value")
-    total_base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    total_charges_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    total_inventory_value = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total_base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    total_charges_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    total_inventory_value = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2816,11 +2816,11 @@ class ImportLandedCostItem(database.Model, BaseTabla):  # type: ignore[name-defi
     uom = database.Column(
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    allocated_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    allocated_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     weight = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     weight_uom = database.Column(
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
@@ -2829,7 +2829,7 @@ class ImportLandedCostItem(database.Model, BaseTabla):  # type: ignore[name-defi
     volume_uom = database.Column(
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    final_inventory_cost = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    final_inventory_cost = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     unit_inventory_cost = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
@@ -2849,8 +2849,8 @@ class ImportLandedCostCharge(database.Model, BaseTabla):  # type: ignore[name-de
     )
     concept = database.Column(database.String(200), nullable=False)
     charge_type = database.Column(database.String(30), nullable=False, default="charge")
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     allocation_method = database.Column(database.String(30), nullable=True)
     accounting_treatment = database.Column(database.String(50), nullable=False, default="capitalizable_inventory_cost")
     account_id = database.Column(
@@ -2883,10 +2883,10 @@ class SalesOrder(database.Model, DocBase):  # type: ignore[name-defined]
         index=True,
     )
     is_pos = database.Column(database.Boolean(), default=False, nullable=False)
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    tax_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    tax_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     billing_address_id = database.Column(
         database.String(26), database.ForeignKey(ADDRESS_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2916,9 +2916,9 @@ class SalesRequest(database.Model, DocBase):  # type: ignore[name-defined]
         index=True,
     )
     customer_name = database.Column(database.String(200), nullable=True)
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
 
 
@@ -2950,12 +2950,12 @@ class SalesRequestItem(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    discount_percentage = database.Column(database.Numeric(precision=10, scale=4), nullable=True)
-    discount_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2978,9 +2978,9 @@ class SalesQuotation(database.Model, DocBase):  # type: ignore[name-defined]
         nullable=True,
         index=True,
     )
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
     incoterm_code = database.Column(database.String(20), nullable=True, index=True)
     incoterm_version = database.Column(database.String(10), nullable=True)
@@ -3018,11 +3018,11 @@ class SalesQuotationItem(database.Model, BaseTabla):  # type: ignore[name-define
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(20, scale=4), nullable=True)
-    discount_percentage = database.Column(database.Numeric(precision=10, scale=4), nullable=True)
-    discount_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -3056,11 +3056,11 @@ class SalesOrderItem(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    discount_percentage = database.Column(database.Numeric(precision=10, scale=4), nullable=True)
-    discount_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -3093,10 +3093,10 @@ class DeliveryNote(database.Model, DocBase):  # type: ignore[name-defined]
         database.String(26), database.ForeignKey(CONTACT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     reservation_released = database.Column(database.Boolean(), default=False, nullable=False)
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
     incoterm_code = database.Column(database.String(20), nullable=True, index=True)
     incoterm_version = database.Column(database.String(10), nullable=True)
@@ -3133,8 +3133,8 @@ class DeliveryNoteItem(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -3142,8 +3142,8 @@ class DeliveryNoteItem(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(26), database.ForeignKey(BATCH_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     serial_no = database.Column(database.String(100), nullable=True)
-    discount_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    discount_percentage = database.Column(database.Numeric(precision=10, scale=4), nullable=True)
+    discount_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
 
 
 class SalesInvoice(database.Model, DocBase):  # type: ignore[name-defined]
@@ -3181,13 +3181,13 @@ class SalesInvoice(database.Model, DocBase):  # type: ignore[name-defined]
         nullable=True,
         index=True,
     )
-    total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    tax_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    outstanding_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_outstanding_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    tax_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    outstanding_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_outstanding_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     billing_address_id = database.Column(
         database.String(26), database.ForeignKey(ADDRESS_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -3232,11 +3232,11 @@ class SalesInvoiceItem(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    discount_percentage = database.Column(database.Numeric(precision=10, scale=4), nullable=True)
-    discount_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     income_account_id = database.Column(
         database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -3324,9 +3324,7 @@ class PettyCashAccount(database.Model, BaseTabla):  # type: ignore[name-defined]
             unique=True,
             sqlite_where=text("is_default = 1"),
             postgresql_where=text("is_default IS TRUE"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
     company = database.Column(
         database.String(10),
@@ -3605,12 +3603,12 @@ class PaymentEntry(database.Model, DocBase):  # type: ignore[name-defined]
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     exchange_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    paid_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_paid_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    received_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_received_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    paid_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_paid_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    received_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_received_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     # Caché de consulta rápida; el saldo canónico vive en ARAPLedgerEntry.
-    unallocated_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    unallocated_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     paid_from_account_id = database.Column(
         database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -3649,21 +3647,21 @@ class PaymentReference(database.Model, BaseTabla):  # type: ignore[name-defined]
     currency = database.Column(
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    total_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    outstanding_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    outstanding_amount_after = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    allocated_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    total_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    outstanding_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    outstanding_amount_after = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    allocated_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     payment_currency = database.Column(database.String(10), nullable=True)
-    payment_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    payment_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     payment_exchange_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    base_allocated_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    base_payment_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    fx_difference_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    base_allocated_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    base_payment_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    fx_difference_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     exchange_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    difference_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    difference_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     allocation_date = database.Column(database.Date(), nullable=True, index=True)
-    discount_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    gain_loss_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    discount_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    gain_loss_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     notes = database.Column(database.Text(), nullable=True)
     # #1836: la clave y su huella permiten verificar el contenido persistido
     # antes de tratar una asignación como repetición. create_all() las crea en
@@ -3774,8 +3772,8 @@ class ARAPOpenItem(database.Model, BaseTabla):  # type: ignore[name-defined]
     currency = database.Column(
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=False
     )
-    original_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    unallocated_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    original_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    unallocated_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     direction = database.Column(database.String(10), nullable=False)
     status = database.Column(database.String(20), nullable=False, default="open", index=True)
     source_voucher_type = database.Column(database.String(50), nullable=True, index=True)
@@ -3832,7 +3830,7 @@ class ARAPLedgerEntry(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
     )
-    document_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    document_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     # Línea económica que originó el movimiento (necesaria para reconstruir
     # saldos por línea de comprobantes contables sin mutar la evidencia).
     economic_line_id = database.Column(database.String(26), nullable=True, index=True)
@@ -3933,11 +3931,11 @@ class ARAPLedgerBookEntry(database.Model, BaseTabla):  # type: ignore[name-defin
     book_currency = database.Column(
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=False
     )
-    document_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    book_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    document_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    book_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     exchange_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=False, default=Decimal("1"))
-    debit = database.Column(database.Numeric(precision=20, scale=4), nullable=False, default=Decimal("0"))
-    credit = database.Column(database.Numeric(precision=20, scale=4), nullable=False, default=Decimal("0"))
+    debit = database.Column(database.Numeric(precision=24, scale=8), nullable=False, default=Decimal("0"))
+    credit = database.Column(database.Numeric(precision=24, scale=8), nullable=False, default=Decimal("0"))
     account_id = database.Column(
         database.String(26),
         database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -4029,9 +4027,9 @@ class WithholdingCertificate(database.Model, DocBase):  # type: ignore[name-defi
     supplier_name = database.Column(database.String(200), nullable=False)
     certificate_no = database.Column(database.String(100), nullable=False, index=True)
     currency = database.Column(database.String(10), nullable=True)
-    gross_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False, default=0)
-    withheld_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False, default=0)
-    cash_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False, default=0)
+    gross_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False, default=0)
+    withheld_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False, default=0)
+    cash_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False, default=0)
     lines_json = database.Column(database.Text(), nullable=False)
     status = database.Column(database.String(30), nullable=False, default="issued", index=True)
 
@@ -4070,9 +4068,7 @@ class DocumentRelation(database.Model, BaseTabla):  # type: ignore[name-defined]
             unique=True,
             sqlite_where=text("status = 'active'"),
             postgresql_where=text("status = 'active'"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")  # type: ignore[arg-type]
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
     source_type = database.Column(database.String(50), nullable=False)
     source_id = database.Column(database.String(26), nullable=False)
@@ -4100,8 +4096,8 @@ class DocumentRelation(database.Model, BaseTabla):  # type: ignore[name-defined]
     uom = database.Column(
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    rate = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     relation_type = database.Column(database.String(50), nullable=False, index=True)
     revision = database.Column(database.Integer(), nullable=False, default=1)
     # active, reverted, closed. Reverted/closed relations remain as historical trace.
@@ -4225,8 +4221,8 @@ class BankTransaction(database.Model, BaseTabla):  # type: ignore[name-defined]
         index=True,
     )
     posting_date = database.Column(database.Date(), nullable=False, index=True)
-    deposit = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    withdrawal = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    deposit = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    withdrawal = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     description = database.Column(database.Text(), nullable=True)
     reference_number = database.Column(database.String(100), nullable=True)
     # Procedencia de importación para movimientos sin referencia bancaria:
@@ -4946,7 +4942,7 @@ class Tax(database.Model, BaseTabla):  # type: ignore[name-defined]
 
     __tablename__ = "tax"
     name = database.Column(database.String(100), nullable=False)
-    rate = database.Column(database.Numeric(precision=10, scale=4), nullable=True)
+    rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     # percentage, fixed
     tax_type = database.Column(database.String(20), nullable=False)
     # purchase, sales, both
@@ -5024,7 +5020,7 @@ class TaxRule(database.Model, BaseTabla):  # type: ignore[name-defined]
     tax_type = database.Column(database.String(20), default="tax", nullable=False)
     calculation_method = database.Column(database.String(20), default="percentage", nullable=False)
     rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     base_mode = database.Column(database.String(30), default="goods", nullable=False)
     include_concepts = database.Column(database.Text(), nullable=True)
     exclude_concepts = database.Column(database.Text(), nullable=True)
@@ -5066,12 +5062,12 @@ class DocumentTaxSummary(database.Model, BaseTabla):  # type: ignore[name-define
     currency = database.Column(
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    subtotal = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    document_tax_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    capitalizable_tax_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    separate_tax_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    withholding_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    grand_total = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    subtotal = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    document_tax_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    capitalizable_tax_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    separate_tax_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    withholding_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    grand_total = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     source_payload_json = database.Column(database.Text(), nullable=True)
 
 
@@ -5093,7 +5089,7 @@ class DocumentTaxLine(database.Model, BaseTabla):  # type: ignore[name-defined]
     calculation_method = database.Column(database.String(30), nullable=False, default="manual")
     base_amount = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     accounting_treatment = database.Column(database.String(50), nullable=False, default="separate_tax_account")
     account_id = database.Column(
         database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
@@ -5148,7 +5144,7 @@ class ItemPrice(database.Model, BaseTabla):  # type: ignore[name-defined]
     uom = database.Column(
         database.String(20), database.ForeignKey(UOM_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    price = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    price = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     min_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     valid_from = database.Column(database.Date(), nullable=True)
     valid_upto = database.Column(database.Date(), nullable=True)
@@ -5172,7 +5168,7 @@ class BankMatchingRule(database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     name = database.Column(database.String(100), nullable=False)
     days_tolerance = database.Column(database.Integer(), default=7, nullable=False)
-    amount_tolerance = database.Column(database.Numeric(precision=20, scale=4), default=0, nullable=False)
+    amount_tolerance = database.Column(database.Numeric(precision=24, scale=8), default=0, nullable=False)
     reference_contains = database.Column(database.String(100), nullable=True)
     priority = database.Column(database.Integer(), default=100, nullable=False, index=True)
     is_active = database.Column(database.Boolean(), default=True, nullable=False, index=True)
@@ -5220,8 +5216,8 @@ class ReconciliationItem(database.Model, BaseTabla):  # type: ignore[name-define
     )
     reference_type = database.Column(database.String(50), nullable=False)
     reference_id = database.Column(database.String(26), nullable=False, index=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    allocated_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    allocated_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     reconciliation_date = database.Column(database.Date(), nullable=True, index=True)
     # draft, partial, reconciled, cancelled
     status = database.Column(database.String(20), default="reconciled", nullable=False, index=True)
@@ -5269,10 +5265,10 @@ class PurchaseMatchingConfig(database.Model, BaseTabla):  # type: ignore[name-de
     matching_type = database.Column(database.String(10), default="3-way", nullable=False)
     # percentage | absolute
     price_tolerance_type = database.Column(database.String(10), default="percentage", nullable=False)
-    price_tolerance_value = database.Column(database.Numeric(precision=10, scale=4), default=0, nullable=False)
+    price_tolerance_value = database.Column(database.Numeric(precision=24, scale=8), default=0, nullable=False)
     # percentage | absolute
     qty_tolerance_type = database.Column(database.String(10), default="percentage", nullable=False)
-    qty_tolerance_value = database.Column(database.Numeric(precision=10, scale=4), default=0, nullable=False)
+    qty_tolerance_value = database.Column(database.Numeric(precision=20, scale=9), default=0, nullable=False)
     # Si True, toda factura debe referenciar una OC
     require_purchase_order = database.Column(database.Boolean(), default=True, nullable=False)
     # Si True, se requiere cuenta puente configurada en CompanyDefaultAccount
@@ -5301,7 +5297,7 @@ class SalesMatchingConfig(database.Model, BaseTabla):  # type: ignore[name-defin
     matching_type = database.Column(database.String(10), default="3-way", nullable=False)
     # percentage | absolute
     price_tolerance_type = database.Column(database.String(10), default="percentage", nullable=False)
-    price_tolerance_value = database.Column(database.Numeric(precision=10, scale=4), default=0, nullable=False)
+    price_tolerance_value = database.Column(database.Numeric(precision=24, scale=8), default=0, nullable=False)
     # Si True, toda factura debe referenciar una OV
     require_sales_order = database.Column(database.Boolean(), default=True, nullable=False)
     # Si False, diferencias de precio fuera de tolerancia rechazan; True -> permiten con warning
@@ -5377,10 +5373,10 @@ class PurchaseReconciliation(database.Model, BaseTabla):  # type: ignore[name-de
     # matching_type snapshot from config at the time of reconciliation
     matching_type = database.Column(database.String(10), default="3-way", nullable=False)
     price_tolerance_type = database.Column(database.String(10), nullable=True)
-    price_tolerance_value = database.Column(database.Numeric(precision=10, scale=4), nullable=True)
+    price_tolerance_value = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     qty_tolerance_type = database.Column(database.String(10), nullable=True)
-    qty_tolerance_value = database.Column(database.Numeric(precision=10, scale=4), nullable=True)
-    matched_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    qty_tolerance_value = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
+    matched_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     matched_date = database.Column(database.Date(), nullable=True)
     # pending_receipt | pending_invoice | partial | reconciled | disputed | cancelled
     status = database.Column(database.String(20), default="pending_receipt", nullable=False, index=True)
@@ -5437,10 +5433,10 @@ class PurchaseReconciliationItem(database.Model, BaseTabla):  # type: ignore[nam
     received_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
     invoiced_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
     matched_qty = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
-    received_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    invoiced_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    matched_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    price_difference = database.Column(database.Numeric(precision=20, scale=4), nullable=False, default=0)
+    received_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    invoiced_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    matched_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    price_difference = database.Column(database.Numeric(precision=24, scale=8), nullable=False, default=0)
     # partial, reconciled, cancelled
     status = database.Column(database.String(20), default="reconciled", nullable=False, index=True)
 
@@ -5471,8 +5467,8 @@ class PurchaseReceiptReturnAllocation(database.Model, BaseTabla):  # type: ignor
     )
     qty = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     transaction_currency = database.Column(database.String(10), nullable=False)
     base_currency = database.Column(database.String(10), nullable=False)
     exchange_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
@@ -5502,12 +5498,12 @@ class PurchaseInvoiceReceiptAllocation(database.Model, BaseTabla):  # type: igno
         database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT), nullable=False, index=True
     )
     qty_in_base_uom = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
-    receipt_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    receipt_base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    invoice_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    invoice_base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    price_variance_base = database.Column(database.Numeric(precision=20, scale=4), nullable=False, default=0)
-    exchange_variance_base = database.Column(database.Numeric(precision=20, scale=4), nullable=False, default=0)
+    receipt_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    receipt_base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    invoice_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    invoice_base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    price_variance_base = database.Column(database.Numeric(precision=24, scale=8), nullable=False, default=0)
+    exchange_variance_base = database.Column(database.Numeric(precision=24, scale=8), nullable=False, default=0)
     transaction_currency = database.Column(database.String(10), nullable=False)
     base_currency = database.Column(database.String(10), nullable=False)
     receipt_exchange_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=False)
@@ -5537,8 +5533,8 @@ class PurchaseCreditNoteAllocation(database.Model, BaseTabla):  # type: ignore[n
     company = database.Column(
         database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT), nullable=False, index=True
     )
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
-    base_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
+    base_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     allocation_type = database.Column(database.String(30), nullable=False)
     transaction_currency = database.Column(database.String(10), nullable=False)
     base_currency = database.Column(database.String(10), nullable=False)
@@ -5573,8 +5569,8 @@ class ExchangeRevaluation(database.Model, DocBase):  # type: ignore[name-defined
     void_reason = database.Column(database.Text(), nullable=True)
     processed_documents_count = database.Column(database.Integer(), default=0, nullable=False)
     affected_documents_count = database.Column(database.Integer(), default=0, nullable=False)
-    total_gain = database.Column(database.Numeric(precision=20, scale=4), default=0, nullable=False)
-    total_loss = database.Column(database.Numeric(precision=20, scale=4), default=0, nullable=False)
+    total_gain = database.Column(database.Numeric(precision=24, scale=8), default=0, nullable=False)
+    total_loss = database.Column(database.Numeric(precision=24, scale=8), default=0, nullable=False)
 
 
 class ExchangeRevaluationItem(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -5591,7 +5587,7 @@ class ExchangeRevaluationItem(database.Model, BaseTabla):  # type: ignore[name-d
     reference_id = database.Column(database.String(26), nullable=False, index=True)
     old_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
     new_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    difference_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    difference_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     source_document_type = database.Column(database.String(50), nullable=True, index=True)
     source_document_id = database.Column(database.String(26), nullable=True, index=True)
     source_document_no = database.Column(database.String(100), nullable=True, index=True)
@@ -5617,11 +5613,11 @@ class ExchangeRevaluationItem(database.Model, BaseTabla):  # type: ignore[name-d
     ledger_currency_id = database.Column(
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    open_amount_original = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    previous_ledger_balance = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    open_amount_original = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    previous_ledger_balance = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     closing_rate = database.Column(database.Numeric(precision=20, scale=9), nullable=True)
-    revalued_balance = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    exchange_difference = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    revalued_balance = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    exchange_difference = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     journal_line_id = database.Column(
         database.String(26),
         database.ForeignKey(GL_ENTRY_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -5927,13 +5923,13 @@ class BudgetLine(database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     business_unit_id = database.Column(
         database.String(26),
-        database.ForeignKey("unit.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(UNIT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
         index=True,
     )
     project_id = database.Column(
         database.String(26),
-        database.ForeignKey("project.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(PROJECT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
         index=True,
     )
@@ -5943,7 +5939,7 @@ class BudgetLine(database.Model, BaseTabla):  # type: ignore[name-defined]
         nullable=False,
         index=True,
     )
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     description = database.Column(database.String(200), nullable=True)
 
 
@@ -5981,7 +5977,7 @@ class BudgetImportLine(database.Model, BaseTabla):  # type: ignore[name-defined]
     business_unit_id = database.Column(database.String(26), nullable=True)
     project_id = database.Column(database.String(26), nullable=True)
     period_id = database.Column(database.String(26), nullable=True)
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     description = database.Column(database.String(255), nullable=True)
 
 
@@ -6293,7 +6289,7 @@ class CashForecastEntry(database.Model, BaseTabla):  # type: ignore[name-defined
         database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
     )
-    amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False)
+    amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False)
     estimated_date = database.Column(database.Date(), nullable=False)
     notes = database.Column(database.Text(), nullable=True)
 
@@ -6322,8 +6318,8 @@ class ApprovalMatrix(database.Model, BaseTabla):  # type: ignore[name-defined]
         nullable=True,
         index=True,
     )
-    min_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=False, default=0)
-    max_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    min_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=False, default=0)
+    max_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     approval_level = database.Column(database.Integer(), nullable=False, default=1)
     enabled = database.Column(database.Boolean(), default=True, nullable=False)
 
@@ -6341,9 +6337,7 @@ class ApprovalRequest(database.Model, BaseTabla):  # type: ignore[name-defined]
             unique=True,
             sqlite_where=text("status = 'Pending Approval'"),
             postgresql_where=text("status = 'Pending Approval'"),
-        ).ddl_if(
-            dialect=("sqlite", "postgresql")
-        ),  # type: ignore[arg-type]
+        ).ddl_if(dialect=DDL_DIALECTS),
     )
 
     document_type = database.Column(database.String(50), nullable=False, index=True)
@@ -6399,8 +6393,8 @@ class ApprovalAction(database.Model, BaseTabla):  # type: ignore[name-defined]
         nullable=True,
         index=True,
     )
-    limit_allowed = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
-    document_amount = database.Column(database.Numeric(precision=20, scale=4), nullable=True)
+    limit_allowed = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
+    document_amount = database.Column(database.Numeric(precision=24, scale=8), nullable=True)
     action = database.Column(database.String(50), nullable=False)  # "approve", "reject"
     comments = database.Column(database.Text(), nullable=True)
     level = database.Column(database.Integer(), nullable=True)

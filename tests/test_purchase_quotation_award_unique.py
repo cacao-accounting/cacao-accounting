@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: 2025 - 2026 William Jos? Moreno Reyes
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#2140/#2294: un comparativo finalizado admite una ?nica adjudicaci?n, aislado."""
+"""#2140/#2294: un comparativo finalizado admite una única adjudicación, aislado."""
 
 from datetime import date
 
@@ -25,7 +25,7 @@ def isolated_app():
     )
     with app.app_context():
         database.create_all()
-        database.session.add(Currency(code="NIO", name="C?rdoba", decimals=2, active=True, default=True))
+        database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
         database.session.add(
             Entity(
                 code="A2140",
@@ -44,7 +44,7 @@ def isolated_app():
 
 
 def test_award_unico_por_comparativo(isolated_app):
-    """Dos adjudicaciones sobre el mismo comparativo violan la restricci?n ?nica (#2140)."""
+    """Dos adjudicaciones sobre el mismo comparativo violan la restricción única (#2140)."""
     with isolated_app.app_context():
         rfq = PurchaseQuotation(company="A2140", posting_date=date(2026, 5, 15), docstatus=1, document_no="RFQ-2140A")
         database.session.add(rfq)

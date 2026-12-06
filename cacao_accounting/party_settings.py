@@ -246,6 +246,7 @@ def _resolve_party_role(party_id: str, role: str | None) -> str:
 
 def _resolve_party_accounts(party_id: str, company: str, company_party: CompanyParty | None, role: str):
     """Resuelve las cuentas AR/AP efectivas del tercero."""
+    del company_party
     party_account = _party_account_record(party_id, company) if party_id else None
     default_account = _default_company_account(company, role)
     if role == "customer":

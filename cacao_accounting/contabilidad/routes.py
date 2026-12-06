@@ -140,6 +140,18 @@ from cacao_accounting.version import APPNAME
 
 from cacao_accounting.i18n import _, _l
 
+CONFLICTO_AL_GUARDAR = (
+    "No se pudo guardar porque los datos entran en conflicto " + "con otro registro. Revise el código y las referencias."
+)
+CONTABILIDAD_EDITAR_ENTIDAD = "Contabilidad | Editar Entidad"
+EDITAR_UNIDAD_DE_NEGOCIO = "Editar Unidad de Negocio"
+YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON = "Ya existe una tasa de cambio para ese par de monedas y fecha."
+
+PENDING_APPROVAL = "Pending Approval"
+CONTABILIDAD_NAMING_SERIES_NUEVA_HTML = "contabilidad/naming_series_nueva.html"
+CONTABILIDAD_ENTIDAD_EDITAR_HTML = "contabilidad/entidad_editar.html"
+CONTABILIDAD_CASH_FLOW_CONFIG = "contabilidad.cash_flow_config"
+
 
 def _accounting_company_scope(query, company_column, action: str = "consultar"):
     """Limit an accounting master-data query to assigned active companies."""
@@ -862,10 +874,10 @@ def editar_entidad(id_entidad):
         if identity_error:
             flash(identity_error, "danger")
             return render_template(
-                "contabilidad/entidad_editar.html",
+                CONTABILIDAD_ENTIDAD_EDITAR_HTML,
                 entidad=ENTIDAD,
                 form=formulario,
-                titulo=_("Contabilidad | Editar Entidad") + f" {ENTIDAD.code} - " + APPNAME,
+                titulo=_(CONTABILIDAD_EDITAR_ENTIDAD) + f" {ENTIDAD.code} - " + APPNAME,
             )
         habilitado = bool(request.form.get("habilitado"))
         if ENTIDAD.enabled and not habilitado:
@@ -890,10 +902,10 @@ def editar_entidad(id_entidad):
             database.session.rollback()
             flash(_("Ya existe otra entidad con esa identificación fiscal o razón social."), "danger")
             return render_template(
-                "contabilidad/entidad_editar.html",
+                CONTABILIDAD_ENTIDAD_EDITAR_HTML,
                 entidad=ENTIDAD,
                 form=formulario,
-                titulo=_("Contabilidad | Editar Entidad") + f" {ENTIDAD.code} - " + APPNAME,
+                titulo=_(CONTABILIDAD_EDITAR_ENTIDAD) + f" {ENTIDAD.code} - " + APPNAME,
             )
         invalidate_cache("companies")
         invalidate_cache("smart-select-master-data")
@@ -914,10 +926,10 @@ def editar_entidad(id_entidad):
         formulario = FormularioEntidad(data=DATA)
         formulario.moneda.choices = obtener_lista_monedas()
         return render_template(
-            "contabilidad/entidad_editar.html",
+            CONTABILIDAD_ENTIDAD_EDITAR_HTML,
             entidad=ENTIDAD,
             form=formulario,
-            titulo=_("Contabilidad | Editar Entidad") + f" {ENTIDAD.code} - " + APPNAME,
+            titulo=_(CONTABILIDAD_EDITAR_ENTIDAD) + f" {ENTIDAD.code} - " + APPNAME,
         )
 
 
@@ -1207,10 +1219,7 @@ def nueva_unidad():
         database.session.add(DATA)
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(DATA)):
             flash(
-                _(
-                    "No se pudo guardar porque los datos entran en conflicto "
-                    "con otro registro. Revise el código y las referencias."
-                ),
+                _(CONFLICTO_AL_GUARDAR),
                 "danger",
             )
             return render_template(_TPL_UNIDAD_CREAR, titulo=TITULO, form=formulario)
@@ -1267,7 +1276,7 @@ def editar_unidad(id_unidad):
             flash_error(error)
             return render_template(
                 _TPL_UNIDAD_CREAR,
-                titulo=_("Editar Unidad de Negocio") + " - " + APPNAME,
+                titulo=_(EDITAR_UNIDAD_DE_NEGOCIO) + " - " + APPNAME,
                 form=formulario,
                 edit=True,
                 entity_initial_label=entity_initial_label,
@@ -1279,15 +1288,12 @@ def editar_unidad(id_unidad):
         registro.parent_id = parent_id
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(registro)):
             flash(
-                _(
-                    "No se pudo guardar porque los datos entran en conflicto "
-                    "con otro registro. Revise el código y las referencias."
-                ),
+                _(CONFLICTO_AL_GUARDAR),
                 "danger",
             )
             return render_template(
                 _TPL_UNIDAD_CREAR,
-                titulo=_("Editar Unidad de Negocio") + " - " + APPNAME,
+                titulo=_(EDITAR_UNIDAD_DE_NEGOCIO) + " - " + APPNAME,
                 form=formulario,
                 edit=True,
                 entity_initial_label=entity_initial_label,
@@ -1298,7 +1304,7 @@ def editar_unidad(id_unidad):
 
     return render_template(
         _TPL_UNIDAD_CREAR,
-        titulo=_("Editar Unidad de Negocio") + " - " + APPNAME,
+        titulo=_(EDITAR_UNIDAD_DE_NEGOCIO) + " - " + APPNAME,
         form=formulario,
         edit=True,
         entity_initial_label=entity_initial_label,
@@ -1314,7 +1320,8 @@ def libros():
     """Listado de libros de contabilidad."""
     from cacao_accounting.database import Book, database
 
-    query = database.select(Book)
+    companias = authorized_company_codes("accounting")
+    query = database.select(Book).where(Book.entity.in_(companias))
     search = request.args.get("search")
     if search:
         query = query.filter(or_(Book.code.ilike(f"%{search}%"), Book.name.ilike(f"%{search}%")))
@@ -1346,6 +1353,7 @@ def libro(id_unidad):
     REGISTRO = database.session.execute(database.select(Book).filter_by(code=id_unidad)).scalar_one_or_none()
     if REGISTRO is None:
         abort(404)
+    exige_acceso_compania("accounting", REGISTRO.entity, "consultar")
     return render_template(
         "contabilidad/book.html",
         registro=REGISTRO,
@@ -1670,6 +1678,38 @@ def cuenta(id_cta):
     )
 
 
+def _configure_account_currency_choices(formulario: Any, current_code: str | None = None) -> None:
+    """Expose active currencies while preserving the account's current value."""
+    from cacao_accounting.database import Currency
+
+    choices = [("", _("Moneda de la Compañía")), *obtener_lista_monedas_activas()]
+    active_codes = {code for code, _label in choices}
+    if current_code and current_code not in active_codes:
+        currency = database.session.execute(database.select(Currency).filter_by(code=current_code)).scalar_one_or_none()
+        if currency is not None:
+            choices.append((currency.code, currency.name))
+    formulario.currency.choices = choices
+
+
+def _validate_account_currency_change(account: Any, currency_code: str | None) -> None:
+    """Keep a used GL account's currency stable for existing references and history."""
+    if account.currency == currency_code:
+        return
+
+    from cacao_accounting.database import BankAccount, GLEntry
+
+    has_bank_account = database.session.execute(
+        database.select(BankAccount.id).where(BankAccount.gl_account_id == account.id).limit(1)
+    ).scalar_one_or_none()
+    has_ledger_entry = database.session.execute(
+        database.select(GLEntry.id).where(GLEntry.account_id == account.id).limit(1)
+    ).scalar_one_or_none()
+    if has_bank_account or has_ledger_entry:
+        raise ValueError(
+            _("No se puede cambiar la moneda de una cuenta con cuentas bancarias o movimientos contables asociados.")
+        )
+
+
 @contabilidad.route("/account/new", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
@@ -1682,6 +1722,7 @@ def nueva_cuenta():
     formulario = FormularioCuenta()
     formulario.entidad.choices = obtener_lista_entidades_por_id_razonsocial()
     formulario.padre.choices = [("", SIN_PADRE)]
+    _configure_account_currency_choices(formulario)
     entity_initial_label = _company_label(formulario.entidad.data) if formulario.entidad.data else ""
     parent_initial_label = ""
     if request.method == "POST" and request.form.get("padre"):
@@ -1696,6 +1737,9 @@ def nueva_cuenta():
     if formulario.validate_on_submit():
         try:
             _validate_active_entity_submission(formulario.entidad.data)
+            currency_code = formulario.currency.data or None
+            if currency_code:
+                CurrencyGuard().validate_active_currency(currency_code)
         except ValueError as error:
             flash_error(error)
             return render_template(
@@ -1725,7 +1769,7 @@ def nueva_cuenta():
             name=formulario.name.data,
             group=bool(formulario.grupo.data),
             parent=parent_code,
-            currency=None,
+            currency=currency_code,
             classification=formulario.clasificacion.data or None,
             type_=None,
             account_type=formulario.account_type.data or None,
@@ -1758,6 +1802,7 @@ def editar_cuenta(id_cta):
 
     entity = registro.entity
     formulario, entity_initial_label, parent_initial_label = _build_account_edit_form(registro, entity)
+    _configure_account_currency_choices(formulario, registro.currency)
     TITULO = _("Contabilidad | Editar Cuenta Contable") + " - " + APPNAME
 
     if not formulario.validate_on_submit():
@@ -1790,6 +1835,21 @@ def editar_cuenta(id_cta):
     registro = _lock_account_row(registro.entity, registro.id)
     if registro is None:
         abort(404)
+    currency_code = formulario.currency.data or None
+    try:
+        if currency_code and currency_code != registro.currency:
+            CurrencyGuard().validate_active_currency(currency_code)
+        _validate_account_currency_change(registro, currency_code)
+    except ValueError as error:
+        flash_error(error)
+        return render_template(
+            _TPL_CUENTA_CREAR,
+            titulo=TITULO,
+            form=formulario,
+            edit=True,
+            entity_initial_label=entity_initial_label,
+            parent_initial_label=parent_initial_label,
+        )
     try:
         parent_code = _validate_account_parent(
             formulario.entidad.data,
@@ -1826,6 +1886,7 @@ def editar_cuenta(id_cta):
     registro.name = formulario.name.data
     registro.group = bool(formulario.grupo.data)
     registro.parent = parent_code
+    registro.currency = currency_code
     registro.classification = formulario.clasificacion.data or None
     registro.account_type = formulario.account_type.data or None
     registro.active = bool(formulario.activo.data)
@@ -2292,10 +2353,7 @@ def nuevo_proyecto():
         database.session.add(DATA)
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(DATA)):
             flash(
-                _(
-                    "No se pudo guardar porque los datos entran en conflicto "
-                    "con otro registro. Revise el código y las referencias."
-                ),
+                _(CONFLICTO_AL_GUARDAR),
                 "danger",
             )
             return render_template(
@@ -2369,10 +2427,7 @@ def editar_proyecto(project_id):
         _update_project_from_form(proyecto, formulario, budget_amount, budget_currency)
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(proyecto)):
             flash(
-                _(
-                    "No se pudo guardar porque los datos entran en conflicto "
-                    "con otro registro. Revise el código y las referencias."
-                ),
+                _(CONFLICTO_AL_GUARDAR),
                 "danger",
             )
             return _render_project_edit_form(formulario, TITULO, proyecto, entity_initial_label)
@@ -2943,7 +2998,7 @@ def nueva_tasa_cambio():
             )
         assert rate is not None
         if _exchange_rate_conflicts(formulario.origin.data, formulario.destination.data, formulario.date.data):
-            flash(_("Ya existe una tasa de cambio para ese par de monedas y fecha."), "danger")
+            flash(_(YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON), "danger")
         else:
             DATA = ExchangeRate(
                 origin=formulario.origin.data,
@@ -3069,7 +3124,7 @@ def _handle_exchange_rate_integrity_error(
     """Distinguish a concurrent duplicate rate from another persistence failure."""
     database.session.rollback()
     if _exchange_rate_conflicts(origin, destination, rate_date, exclude_id):
-        flash(_("Ya existe una tasa de cambio para ese par de monedas y fecha."), "danger")
+        flash(_(YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON), "danger")
     else:
         flash_error(error)
 
@@ -3122,7 +3177,7 @@ def editar_tasa_cambio(rate_id):
                 formulario.date.data,
                 registro_id,
             ):
-                flash(_("Ya existe una tasa de cambio para ese par de monedas y fecha."), "danger")
+                flash(_(YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON), "danger")
             else:
                 registro.origin = formulario.origin.data
                 registro.destination = formulario.destination.data
@@ -4053,7 +4108,7 @@ def contabilizar_comprobante(identifier: str):
 
     try:
         if ApprovalEngine.is_enabled(journal.entity):
-            journal.status = "Pending Approval"
+            journal.status = PENDING_APPROVAL
             approval_request = ApprovalEngine.request_approval(journal, actor=current_user)
             if approval_request is None:
                 journal.status = "draft"
@@ -4074,7 +4129,7 @@ def contabilizar_comprobante(identifier: str):
                 database.session.commit()
                 flash(_("Comprobante contable aprobado."), "success")
             else:
-                journal.status = "Pending Approval"
+                journal.status = PENDING_APPROVAL
                 database.session.commit()
                 flash(_("Comprobante contable enviado para aprobación (Pendiente de Aprobación)."), "info")
             return redirect(url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=identifier))
@@ -4396,15 +4451,14 @@ def naming_series_list():
         .join(Sequence, SeriesSequenceMap.sequence_id == Sequence.id)
         .order_by(SeriesSequenceMap.priority.asc())
     ).all()
-    series_sequences = {series_id: sequence for series_id, sequence in sequence_rows}
-    external_counter_counts = {
-        series_id: count
-        for series_id, count in database.session.execute(
+    series_sequences = dict(sequence_rows)
+    external_counter_counts = dict(
+        database.session.execute(
             database.select(
                 SeriesExternalCounterMap.naming_series_id, database.func.count(SeriesExternalCounterMap.id)
             ).group_by(SeriesExternalCounterMap.naming_series_id)
         ).all()
-    }
+    )
 
     return render_template(
         "contabilidad/naming_series_lista.html",
@@ -4439,7 +4493,7 @@ def naming_series_new():
         except ValueError as exc:
             flash(_(str(exc)), "danger")
             return render_template(
-                "contabilidad/naming_series_nueva.html",
+                CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
                 form=form,
                 titulo=_("Nueva Serie de Numeracion") + " - " + APPNAME,
             )
@@ -4485,7 +4539,7 @@ def naming_series_new():
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
 
     return render_template(
-        "contabilidad/naming_series_nueva.html",
+        CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
         form=form,
         titulo=_("Nueva Serie de Numeracion") + " - " + APPNAME,
     )
@@ -4550,7 +4604,7 @@ def naming_series_edit(series_id: str):
 
     if not form.validate_on_submit():
         return render_template(
-            "contabilidad/naming_series_nueva.html",
+            CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
             form=form,
             titulo=_("Editar Serie de Numeracion") + " - " + APPNAME,
             edit=True,
@@ -4562,7 +4616,7 @@ def naming_series_edit(series_id: str):
     except ValueError as exc:
         flash(_(str(exc)), "danger")
         return render_template(
-            "contabilidad/naming_series_nueva.html",
+            CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
             form=form,
             titulo=_("Editar Serie de Numeracion") + " - " + APPNAME,
             edit=True,
@@ -4945,7 +4999,7 @@ def fiscal_year_closing_new():
                     database.select(ApprovalRequest.id).where(
                         ApprovalRequest.document_type == "journal_entry",
                         ApprovalRequest.document_id == journal.id,
-                        ApprovalRequest.status == "Pending Approval",
+                        ApprovalRequest.status == PENDING_APPROVAL,
                     )
                 ).first()
                 if has_pending_request:
@@ -5042,17 +5096,17 @@ def cash_flow_config(company):
         account_ids = request.form.getlist("account_ids")
         if not account_ids:
             flash(_("No se recibieron cuentas para actualizar la clasificación."), "danger")
-            return redirect(url_for("contabilidad.cash_flow_config", company=selected_company))
+            return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
         expected_ids = {str(row["id"]) for row in get_cash_flow_config_overview(selected_company)["rows"]}
         if set(account_ids) != expected_ids:
             flash(_("La clasificación debe enviarse completa para evitar borrados accidentales."), "danger")
-            return redirect(url_for("contabilidad.cash_flow_config", company=selected_company))
+            return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
         if any(request.form.get(f"section_{account_id}") is None for account_id in account_ids):
             # Un formulario que enumera las cuentas pero omite su sección no es
             # una edición explícita: tratarlo como borrado permitiría destruir
             # el mapeo NIC-7 con un payload incompleto (#1789).
             flash(_("Cada cuenta debe incluir su sección de flujo de efectivo."), "danger")
-            return redirect(url_for("contabilidad.cash_flow_config", company=selected_company))
+            return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
         overrides = {account_id: request.form.get(f"section_{account_id}") for account_id in account_ids}
         try:
             save_cash_flow_mappings(selected_company, overrides)
@@ -5061,7 +5115,7 @@ def cash_flow_config(company):
         except ValueError as exc:
             database.session.rollback()
             flash(str(exc), "danger")
-        return redirect(url_for("contabilidad.cash_flow_config", company=selected_company))
+        return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
 
     return render_template(
         "contabilidad_cash_flow_config.html",

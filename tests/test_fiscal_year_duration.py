@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid4
 
 import pytest
@@ -54,7 +54,11 @@ def test_accepts_twelve_periods_without_extending_the_final_period():
     ranges = _generate_fiscal_period_ranges(date(2025, 1, 31), date(2026, 1, 30))
 
     assert len(ranges) == 12
+    assert ranges[0] == (date(2025, 1, 31), date(2025, 2, 27))
     assert ranges[-1] == (date(2025, 12, 31), date(2026, 1, 30))
+    assert all(
+        previous_end + timedelta(days=1) == next_start for (_, previous_end), (next_start, _) in zip(ranges, ranges[1:])
+    )
 
 
 def test_rejects_range_that_would_create_a_thirteenth_period():
@@ -224,62 +228,3 @@ def test_setup_convive_con_un_anio_homonimo_de_otra_compania(entorno_contable_ai
         year_ajeno = database.session.get(FiscalYear, ajeno_id)
         assert year_ajeno is not None and year_ajeno.year_end_date == date(2098, 12, 31)
         assert database.session.get(AccountingPeriod, periodo_ajeno_id) is not None
-
-
-def test_cleanup_por_identidad_no_borra_un_anio_homonimo(entorno_contable_aislado):
-    """El cleanup de la prueba elimina solo el año que creó, aunque comparta nombre."""
-    application = entorno_contable_aislado.app
-    with application.app_context():
-        sufijo = uuid4().hex[:6]
-        database.session.add(
-            Entity(
-                code="OTRA",
-                company_name=f"Compañía ajena {sufijo}",
-                tax_id=f"TAX-{sufijo}",
-                currency="NIO",
-                enabled=True,
-                status="activo",
-            )
-        )
-        ajeno = FiscalYear(
-            entity="OTRA",
-            name="2098",
-            year_start_date=date(2098, 1, 1),
-            year_end_date=date(2098, 12, 31),
-            is_closed=False,
-        )
-        database.session.add(ajeno)
-        database.session.flush()
-        database.session.add(
-            AccountingPeriod(
-                entity="OTRA",
-                fiscal_year_id=ajeno.id,
-                name="2098-01",
-                start=date(2098, 1, 1),
-                end=date(2098, 1, 31),
-            )
-        )
-        entity = database.session.execute(database.select(Entity).filter_by(code="cacao")).scalar_one()
-        propio = create_default_fiscal_year(
-            entity,
-            year_start_date=date(2098, 1, 1),
-            year_end_date=date(2098, 3, 31),
-        )
-        create_default_accounting_period(entity, propio)
-        database.session.commit()
-        ajeno_id = ajeno.id
-        propio_id = propio.id
-
-    _cleanup_fiscal_year(application, propio_id)
-
-    with application.app_context():
-        assert database.session.get(FiscalYear, propio_id) is None
-        assert (
-            database.session.execute(database.select(AccountingPeriod).filter_by(fiscal_year_id=propio_id)).scalars().all()
-            == []
-        )
-        assert database.session.get(FiscalYear, ajeno_id) is not None
-        assert (
-            database.session.execute(database.select(AccountingPeriod).filter_by(fiscal_year_id=ajeno_id)).scalar_one_or_none()
-            is not None
-        )

@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 import os
-import re
 from datetime import date
+from html.parser import HTMLParser
 from uuid import uuid4
 
 import pytest
@@ -15,6 +15,36 @@ from sqlalchemy import inspect
 
 from cacao_accounting.bancos import cash_forecast_service
 from cacao_accounting.database import CashForecast, FiscalYear, database
+
+
+class _SelectOptionsParser(HTMLParser):
+    """Collect option values for the named selector in a rendered form."""
+
+    def __init__(self, select_name: str) -> None:
+        super().__init__()
+        self.select_name = select_name
+        self.values: list[str] = []
+        self._inside_target = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "select":
+            self._inside_target = attributes.get("name") == self.select_name
+        elif tag == "option" and self._inside_target:
+            value = attributes.get("value")
+            if value is not None:
+                self.values.append(value)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "select" and self._inside_target:
+            self._inside_target = False
+
+
+def _select_option_values(html: str, select_name: str) -> list[str]:
+    """Extract option values from one semantic selector."""
+    parser = _SelectOptionsParser(select_name)
+    parser.feed(html)
+    return parser.values
 
 
 def _create_fiscal_year(company: str, name: str, year: int) -> FiscalYear:
@@ -115,13 +145,12 @@ def test_comparison_page_filters_incompatible_calendar_options(entorno_contable_
         session["_fresh"] = True
     response = client.get(f"/cash_management/cash-forecast/compare?company=cacao&base_id={base_id}")
     html = response.get_data(as_text=True)
-    compare_selector = re.search(r'<select name="compare_id".*?</select>', html, re.DOTALL)
 
     assert response.status_code == 200
-    assert compare_selector is not None
-    assert f'value="{compatible_id}"' in compare_selector.group()
-    assert f'value="{wrong_year_id}"' not in compare_selector.group()
-    assert f'value="{wrong_periodicity_id}"' not in compare_selector.group()
+    compare_options = _select_option_values(html, "compare_id")
+    assert compatible_id in compare_options
+    assert wrong_year_id not in compare_options
+    assert wrong_periodicity_id not in compare_options
 
 
 def test_comparison_page_displays_incompatibility_for_tampered_request(entorno_contable_aislado):

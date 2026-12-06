@@ -8,6 +8,9 @@ consultables del módulo; las rutas de escritura exigen la acción del módulo y
 autorización sobre cada compañía que intentan modificar.
 """
 
+# Pytest injects the scenario fixture using its declared argument name.
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 from uuid import uuid4
@@ -38,6 +41,91 @@ SUPPLIER_LIST_PATH = "/buying/supplier/list"
 CUSTOMER_LIST_PATH = "/sales/customer/list"
 
 
+def _seed_scope_parties(suffix: str, companies: dict[str, str]) -> dict[str, Party]:
+    """Create parties and active/inactive links used by company-scope cases."""
+    specs = {
+        "supplier_alpha": (f"SUP-A-{suffix}", f"Proveedor Alfa {suffix}", False, True),
+        "supplier_beta": (f"SUP-B-{suffix}", f"Proveedor Beta {suffix}", False, True),
+        "customer_alpha": (f"CUS-A-{suffix}", f"Cliente Alfa {suffix}", True, False),
+        "customer_beta": (f"CUS-B-{suffix}", f"Cliente Beta {suffix}", True, False),
+        "supplier_shared": (f"SUP-SH-{suffix}", f"Proveedor Compartido {suffix}", False, True),
+        "supplier_stale": (f"SUP-ST-{suffix}", f"Proveedor Vínculo Inactivo {suffix}", False, True),
+        "customer_shared": (f"CUS-SH-{suffix}", f"Cliente Compartido {suffix}", True, False),
+    }
+    parties = {
+        key: Party(code=code, name=name, is_customer=is_customer, is_supplier=is_supplier, is_active=True)
+        for key, (code, name, is_customer, is_supplier) in specs.items()
+    }
+    database.session.add_all(parties.values())
+    database.session.flush()
+
+    links = [
+        ("supplier_alpha", "alpha", True),
+        ("supplier_beta", "beta", True),
+        ("customer_alpha", "alpha", True),
+        ("customer_beta", "beta", True),
+        ("supplier_shared", "alpha", True),
+        ("supplier_shared", "beta", True),
+        ("supplier_stale", "alpha", True),
+        ("supplier_stale", "beta", False),
+        ("customer_shared", "alpha", True),
+        ("customer_shared", "beta", True),
+    ]
+    database.session.add_all(
+        CompanyParty(company=companies[company], party_id=parties[party].id, is_active=active)
+        for party, company, active in links
+    )
+    return parties
+
+
+def _seed_scope_users(suffix: str, company: str) -> dict[str, str]:
+    """Create view/edit users and role grants for both operational modules."""
+    specs = {
+        "purchases_viewer": ("purchases", "Consulta de Compras", False),
+        "purchases_editor": ("purchases", "Edición de Compras", True),
+        "sales_viewer": ("sales", "Consulta de Ventas", False),
+        "sales_editor": ("sales", "Edición de Ventas", True),
+        "denied": (None, "Sin Roles", False),
+    }
+    users = {
+        key: User(
+            id=f"{key}-{suffix}",
+            user=f"{key}-{suffix}",
+            name=name,
+            password=b"unused",
+            active=True,
+            company=company,
+        )
+        for key, (_, name, _) in specs.items()
+    }
+    database.session.add_all(users.values())
+    database.session.flush()
+
+    modules = {
+        module: database.session.execute(database.select(Modules.id).filter_by(module=module)).scalar_one()
+        for module in ("purchases", "sales")
+    }
+    role_specs = {key: (module, can_edit) for key, (module, _, can_edit) in specs.items() if module}
+    roles = {key: Roles(name=f"{key}-{suffix}", note=name) for key, (module, name, _) in specs.items() if module is not None}
+    database.session.add_all(roles.values())
+    database.session.flush()
+
+    access_rows = [
+        RolesAccess(
+            rol_id=roles[key].id,
+            module_id=modules[module],
+            access=True,
+            view=True,
+            edit=can_edit,
+        )
+        for key, (module, can_edit) in role_specs.items()
+    ]
+    assignments = [RolesUser(user_id=users[key].id, role_id=roles[key].id, active=True) for key in roles]
+    company_access = [UserCompanyAccess(user_id=user.id, company_code=company) for user in users.values()]
+    database.session.add_all([*access_rows, *assignments, *company_access])
+    return {key: user.id for key, user in users.items()}
+
+
 @pytest.fixture
 def party_scope_scenario():
     """Create suppliers and customers linked to different companies."""
@@ -52,12 +140,7 @@ def party_scope_scenario():
         }
     )
     suffix = uuid4().hex[:6]
-    company_alpha = f"a{suffix}"
-    company_beta = f"b{suffix}"
-    supplier_alpha_name = f"Proveedor Alfa {suffix}"
-    supplier_beta_name = f"Proveedor Beta {suffix}"
-    customer_alpha_name = f"Cliente Alfa {suffix}"
-    customer_beta_name = f"Cliente Beta {suffix}"
+    companies = {"alpha": f"a{suffix}", "beta": f"b{suffix}"}
 
     with app.app_context():
         database.create_all()
@@ -67,7 +150,7 @@ def party_scope_scenario():
                 Modules(module="purchases", default=False, enabled=True),
                 Modules(module="sales", default=False, enabled=True),
                 Entity(
-                    code=company_alpha,
+                    code=companies["alpha"],
                     name="Alfa",
                     company_name=f"Compañía Alfa {suffix}",
                     tax_id=f"TAX-A-{suffix}",
@@ -75,7 +158,7 @@ def party_scope_scenario():
                     enabled=True,
                 ),
                 Entity(
-                    code=company_beta,
+                    code=companies["beta"],
                     name="Beta",
                     company_name=f"Compañía Beta {suffix}",
                     tax_id=f"TAX-B-{suffix}",
@@ -85,134 +168,15 @@ def party_scope_scenario():
             ]
         )
         database.session.flush()
-        supplier_alpha = Party(code=f"SUP-A-{suffix}", name=supplier_alpha_name, is_supplier=True, is_active=True)
-        supplier_beta = Party(code=f"SUP-B-{suffix}", name=supplier_beta_name, is_supplier=True, is_active=True)
-        customer_alpha = Party(code=f"CUS-A-{suffix}", name=customer_alpha_name, is_customer=True, is_active=True)
-        customer_beta = Party(code=f"CUS-B-{suffix}", name=customer_beta_name, is_customer=True, is_active=True)
-        supplier_shared = Party(
-            code=f"SUP-SH-{suffix}", name=f"Proveedor Compartido {suffix}", is_supplier=True, is_active=True
-        )
-        supplier_stale = Party(
-            code=f"SUP-ST-{suffix}", name=f"Proveedor Vínculo Inactivo {suffix}", is_supplier=True, is_active=True
-        )
-        customer_shared = Party(code=f"CUS-SH-{suffix}", name=f"Cliente Compartido {suffix}", is_customer=True, is_active=True)
-        database.session.add_all(
-            [
-                supplier_alpha,
-                supplier_beta,
-                customer_alpha,
-                customer_beta,
-                supplier_shared,
-                customer_shared,
-                supplier_stale,
-            ]
-        )
-        database.session.flush()
-        database.session.add_all(
-            [
-                CompanyParty(company=company_alpha, party_id=supplier_alpha.id, is_active=True),
-                CompanyParty(company=company_beta, party_id=supplier_beta.id, is_active=True),
-                CompanyParty(company=company_alpha, party_id=customer_alpha.id, is_active=True),
-                CompanyParty(company=company_beta, party_id=customer_beta.id, is_active=True),
-                CompanyParty(company=company_alpha, party_id=supplier_shared.id, is_active=True),
-                CompanyParty(company=company_beta, party_id=supplier_shared.id, is_active=True),
-                CompanyParty(company=company_alpha, party_id=supplier_stale.id, is_active=True),
-                CompanyParty(company=company_beta, party_id=supplier_stale.id, is_active=False),
-                CompanyParty(company=company_alpha, party_id=customer_shared.id, is_active=True),
-                CompanyParty(company=company_beta, party_id=customer_shared.id, is_active=True),
-            ]
-        )
-        database.session.add_all(
-            [
-                User(
-                    id=f"purchases-viewer-{suffix}",
-                    user=f"purchases-viewer-{suffix}",
-                    name="Consulta de Compras",
-                    password=b"unused",
-                    active=True,
-                    company=company_alpha,
-                ),
-                User(
-                    id=f"purchases-editor-{suffix}",
-                    user=f"purchases-editor-{suffix}",
-                    name="Edición de Compras",
-                    password=b"unused",
-                    active=True,
-                    company=company_alpha,
-                ),
-                User(
-                    id=f"sales-viewer-{suffix}",
-                    user=f"sales-viewer-{suffix}",
-                    name="Consulta de Ventas",
-                    password=b"unused",
-                    active=True,
-                    company=company_alpha,
-                ),
-                User(
-                    id=f"sales-editor-{suffix}",
-                    user=f"sales-editor-{suffix}",
-                    name="Edición de Ventas",
-                    password=b"unused",
-                    active=True,
-                    company=company_alpha,
-                ),
-                User(
-                    id=f"denied-{suffix}",
-                    user=f"denied-{suffix}",
-                    name="Sin Roles",
-                    password=b"unused",
-                    active=True,
-                    company=company_alpha,
-                ),
-            ]
-        )
-        database.session.flush()
-
-        purchases_module = database.session.execute(database.select(Modules.id).filter_by(module="purchases")).scalar_one()
-        sales_module = database.session.execute(database.select(Modules.id).filter_by(module="sales")).scalar_one()
-        purchases_viewer_role = Roles(name=f"purchases-viewer-{suffix}", note="Consulta de compras")
-        purchases_editor_role = Roles(name=f"purchases-editor-{suffix}", note="Edición de compras")
-        sales_viewer_role = Roles(name=f"sales-viewer-{suffix}", note="Consulta de ventas")
-        sales_editor_role = Roles(name=f"sales-editor-{suffix}", note="Edición de ventas")
-        database.session.add_all([purchases_viewer_role, purchases_editor_role, sales_viewer_role, sales_editor_role])
-        database.session.flush()
-        database.session.add_all(
-            [
-                RolesAccess(rol_id=purchases_viewer_role.id, module_id=purchases_module, access=True, view=True),
-                RolesAccess(rol_id=purchases_editor_role.id, module_id=purchases_module, access=True, view=True, edit=True),
-                RolesAccess(rol_id=sales_viewer_role.id, module_id=sales_module, access=True, view=True),
-                RolesAccess(rol_id=sales_editor_role.id, module_id=sales_module, access=True, view=True, edit=True),
-                RolesUser(user_id=f"purchases-viewer-{suffix}", role_id=purchases_viewer_role.id, active=True),
-                RolesUser(user_id=f"purchases-editor-{suffix}", role_id=purchases_editor_role.id, active=True),
-                RolesUser(user_id=f"sales-viewer-{suffix}", role_id=sales_viewer_role.id, active=True),
-                RolesUser(user_id=f"sales-editor-{suffix}", role_id=sales_editor_role.id, active=True),
-                UserCompanyAccess(user_id=f"purchases-viewer-{suffix}", company_code=company_alpha),
-                UserCompanyAccess(user_id=f"purchases-editor-{suffix}", company_code=company_alpha),
-                UserCompanyAccess(user_id=f"sales-viewer-{suffix}", company_code=company_alpha),
-                UserCompanyAccess(user_id=f"sales-editor-{suffix}", company_code=company_alpha),
-                UserCompanyAccess(user_id=f"denied-{suffix}", company_code=company_alpha),
-            ]
-        )
+        parties = _seed_scope_parties(suffix, companies)
+        user_ids = _seed_scope_users(suffix, companies["alpha"])
         database.session.commit()
         ids = {
-            "company_alpha": company_alpha,
-            "company_beta": company_beta,
-            "supplier_alpha": supplier_alpha.id,
-            "supplier_alpha_name": supplier_alpha_name,
-            "supplier_beta": supplier_beta.id,
-            "supplier_beta_name": supplier_beta_name,
-            "customer_alpha": customer_alpha.id,
-            "customer_alpha_name": customer_alpha_name,
-            "customer_beta": customer_beta.id,
-            "customer_beta_name": customer_beta_name,
-            "supplier_shared": supplier_shared.id,
-            "supplier_stale": supplier_stale.id,
-            "customer_shared": customer_shared.id,
-            "purchases_viewer": f"purchases-viewer-{suffix}",
-            "purchases_editor": f"purchases-editor-{suffix}",
-            "sales_viewer": f"sales-viewer-{suffix}",
-            "sales_editor": f"sales-editor-{suffix}",
-            "denied": f"denied-{suffix}",
+            "company_alpha": companies["alpha"],
+            "company_beta": companies["beta"],
+            **{key: party.id for key, party in parties.items()},
+            **{f"{key}_name": party.name for key, party in parties.items()},
+            **user_ids,
         }
 
     yield app, ids
@@ -328,7 +292,11 @@ def test_supplier_contacts_require_edit_permission(party_scope_scenario):
     allowed = editor.post(f"/buying/supplier/{ids['supplier_alpha']}/contacts", data={"first_name": "Contacto Propio"})
     assert allowed.status_code == 302
     with app.app_context():
-        assert database.session.execute(database.select(Contact).filter_by(first_name="Contacto Propio")).first() is not None
+        contact = database.session.execute(database.select(Contact).filter_by(first_name="Contacto Propio")).scalar_one()
+        link = database.session.execute(
+            database.select(PartyContact).filter_by(party_id=ids["supplier_alpha"], contact_id=contact.id)
+        ).scalar_one()
+        assert link.company == ids["company_alpha"]
 
 
 def test_supplier_customer_role_toggle_requires_sales_edit(party_scope_scenario):
@@ -388,6 +356,7 @@ def test_supplier_contact_and_address_routes_require_authorized_link(party_scope
     assert foreign_address.status_code == 403
     with app.app_context():
         assert database.session.execute(database.select(Contact).filter_by(first_name="Contacto Ajeno")).first() is None
+        assert database.session.execute(database.select(Address).filter_by(address_line1="Calle Ajena 1")).first() is None
 
     reader_contact = reader.post(
         f"/buying/supplier/{ids['supplier_alpha']}/contacts",
@@ -399,6 +368,9 @@ def test_supplier_contact_and_address_routes_require_authorized_link(party_scope
         data={"address_line1": "Calle Lector 1"},
     )
     assert reader_address.status_code == 403
+    with app.app_context():
+        assert database.session.execute(database.select(Contact).filter_by(first_name="Contacto Lector")).first() is None
+        assert database.session.execute(database.select(Address).filter_by(address_line1="Calle Lector 1")).first() is None
 
 
 def test_customer_contact_and_address_routes_require_authorized_link(party_scope_scenario):
@@ -412,17 +384,34 @@ def test_customer_contact_and_address_routes_require_authorized_link(party_scope
         data={"first_name": "Contacto Cliente Ajeno"},
     )
     assert foreign_contact.status_code == 403
+    with app.app_context():
+        assert (
+            database.session.execute(database.select(Contact).filter_by(first_name="Contacto Cliente Ajeno")).first() is None
+        )
     reader_address = reader.post(
         f"/sales/customer/{ids['customer_alpha']}/addresses",
         data={"address_line1": "Calle Cliente Lector 1"},
     )
     assert reader_address.status_code == 403
+    with app.app_context():
+        assert (
+            database.session.execute(database.select(Address).filter_by(address_line1="Calle Cliente Lector 1")).first()
+            is None
+        )
 
     allowed = editor.post(
         f"/sales/customer/{ids['customer_alpha']}/addresses",
         data={"address_line1": "Calle Cliente Autorizada 1"},
     )
     assert allowed.status_code == 302
+    with app.app_context():
+        address = database.session.execute(
+            database.select(Address).filter_by(address_line1="Calle Cliente Autorizada 1")
+        ).scalar_one()
+        link = database.session.execute(
+            database.select(PartyAddress).filter_by(party_id=ids["customer_alpha"], address_id=address.id)
+        ).scalar_one()
+        assert link.party_id == ids["customer_alpha"]
 
 
 def test_supplier_edit_rejects_foreign_company_and_requires_edit(party_scope_scenario):
@@ -569,6 +558,7 @@ def test_supplier_contact_edit_and_deactivate_require_edit(party_scope_scenario)
         contact = database.session.get(Contact, contact_id)
         assert contact.first_name == "Contacto Editable"
         assert contact.is_active is True
+        assert database.session.get(PartyContact, link_id) is not None
 
 
 def test_customer_address_edit_and_deactivate_require_edit(party_scope_scenario):
@@ -598,6 +588,7 @@ def test_customer_address_edit_and_deactivate_require_edit(party_scope_scenario)
         address = database.session.get(Address, address_id)
         assert address.address_line1 == "Calle Editable 1"
         assert address.is_active is True
+        assert database.session.get(PartyAddress, link_id) is not None
 
 
 def test_supplier_settings_ignore_inactive_foreign_link(party_scope_scenario):

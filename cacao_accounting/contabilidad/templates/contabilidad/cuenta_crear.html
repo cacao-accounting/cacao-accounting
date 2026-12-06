@@ -74,6 +74,11 @@
         {{ form.account_type(class="form-select form-select-sm", id="account_type") }}
       </div>
 
+      <div class="col-md-6">
+        <label class="form-label" for="currency">{{ form.currency.label }}</label>
+        {{ form.currency(class="form-select form-select-sm", id="currency") }}
+      </div>
+
       <div class="col-md-12">
         <label class="form-label" for="padre">{{ _('Cuenta Padre') }}</label>
         <div class="ca-smart-select" x-data='smartSelect({

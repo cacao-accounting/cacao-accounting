@@ -105,6 +105,8 @@ def kpi_ledger_scenario():
             "alpha_book_id": alpha_book.id,
             "beta_book_code": beta_book.code,
             "beta_book_id": beta_book.id,
+            "journal_voucher_id": f"JE-{suffix}",
+            "petty_cash_voucher_id": f"JE-PETTY-CASH-{suffix}",
         }
 
     yield app, ids
@@ -210,7 +212,7 @@ def test_kpi_snapshot_uses_only_the_primary_of_multiple_active_ledgers(kpi_ledge
                 ledger_id=secondary_book.id,
                 account_code=account.code,
                 voucher_type="journal_entry",
-                voucher_id="JE-SECONDARY-BOOK",
+                voucher_id=ids["journal_voucher_id"],
                 posting_date=date(2026, 5, 10),
                 debit=Decimal("0"),
                 credit=Decimal("50"),
@@ -271,7 +273,7 @@ def test_petty_cash_balance_uses_one_book_when_posting_has_multiple_books(kpi_le
                     ledger_id=primary.id,
                     account_code=account.code,
                     voucher_type="journal_entry",
-                    voucher_id="JE-PETTY-CASH-PRIMARY",
+                    voucher_id=ids["petty_cash_voucher_id"],
                     posting_date=date(2026, 5, 10),
                     debit=Decimal("100"),
                     credit=Decimal("0"),
@@ -285,7 +287,7 @@ def test_petty_cash_balance_uses_one_book_when_posting_has_multiple_books(kpi_le
                     ledger_id=secondary.id,
                     account_code=account.code,
                     voucher_type="journal_entry",
-                    voucher_id="JE-PETTY-CASH-SECONDARY",
+                    voucher_id=ids["petty_cash_voucher_id"],
                     posting_date=date(2026, 5, 10),
                     debit=Decimal("50"),
                     credit=Decimal("0"),

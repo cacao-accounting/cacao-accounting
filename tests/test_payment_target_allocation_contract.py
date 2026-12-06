@@ -4,8 +4,11 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from cacao_accounting.database import (
     DocumentRelation,
+    Entity,
     Party,
     PaymentEntry,
     PaymentReference,
@@ -14,7 +17,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.document_flow.payment import compute_outstanding_amount
-from cacao_accounting.document_flow.service import create_target_document
+from cacao_accounting.document_flow.service import DocumentFlowError, create_target_document
 from cacao_accounting.query_tools.context import QueryContext
 from cacao_accounting.query_tools.handlers.operational import get_payment_applications
 
@@ -101,10 +104,10 @@ def test_pago_destino_suma_importes_por_linea_y_persiste_contexto(entorno_contab
         )
         references_by_id = {reference.reference_id: reference for reference in references}
 
-        assert Decimal(str(payment.received_amount)) == Decimal("17.7397")
-        assert Decimal(str(payment.base_received_amount)) == Decimal("647.4991")
+        assert Decimal(str(payment.received_amount)) == Decimal("17.74")
+        assert Decimal(str(payment.base_received_amount)) == Decimal("647.51")
         assert Decimal(str(references_by_id[invoice_nio.id].allocated_amount)) == Decimal("100")
-        assert Decimal(str(references_by_id[invoice_nio.id].payment_amount)) == Decimal("2.7397")
+        assert Decimal(str(references_by_id[invoice_nio.id].payment_amount)) == Decimal("2.74")
         assert references_by_id[invoice_nio.id].reference_type == "sales_invoice"
         assert references_by_id[invoice_nio.id].flow_source_type == "sales_invoice"
         assert references_by_id[invoice_nio.id].reference_document_no == "V-NIO-1"
@@ -114,8 +117,8 @@ def test_pago_destino_suma_importes_por_linea_y_persiste_contexto(entorno_contab
         assert references_by_id[invoice_nio.id].company == COMPANIA
         assert references_by_id[invoice_nio.id].currency == "NIO"
         assert Decimal(str(references_by_id[invoice_nio.id].outstanding_amount_after)) == Decimal("0")
-        assert Decimal(str(references_by_id[invoice_usd.id].payment_amount)) == Decimal("10.0000")
-        assert Decimal(str(references_by_id[invoice_legacy.id].payment_amount)) == Decimal("5.0000")
+        assert Decimal(str(references_by_id[invoice_usd.id].payment_amount)) == Decimal("10.00")
+        assert Decimal(str(references_by_id[invoice_legacy.id].payment_amount)) == Decimal("5.00")
         assert references_by_id[invoice_legacy.id].company == COMPANIA
 
         assert get_payment_applications.handler is not None
@@ -286,3 +289,57 @@ def test_pago_destino_registra_cuentas_por_pagar_en_moneda_del_pago(entorno_cont
         assert reference.company == COMPANIA
         assert reference.party_type == "supplier"
         assert reference.party_id == supplier_id
+
+
+def test_pago_destino_rechaza_factura_de_otra_compania(entorno_contable):
+    """Una fuente con compañía distinta no se adopta como histórica sin compañía."""
+    with entorno_contable.app.app_context():
+        customer_id = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one().id
+        database.session.add(
+            Entity(
+                code="otra",
+                name="Otra Compañía",
+                company_name="Otra Compañía SA",
+                tax_id=f"J-OTRA-{uuid4().hex[:8]}",
+                currency="NIO",
+                enabled=True,
+                status="activo",
+            )
+        )
+        database.session.flush()
+        invoice = _factura_venta(
+            customer_id,
+            currency="NIO",
+            total="100",
+            rate="1",
+            number=f"V-OTRA-{uuid4().hex[:10]}",
+            company="otra",
+        )
+        database.session.commit()
+        payments_before = database.session.query(PaymentEntry).count()
+
+        with pytest.raises(DocumentFlowError) as excinfo:
+            create_target_document(
+                {
+                    "target_document_type": "payment_entry",
+                    "company": COMPANIA,
+                    "posting_date": FECHA.isoformat(),
+                    "payment_type": "receive",
+                    "party_type": "customer",
+                    "party_id": customer_id,
+                    "currency": "NIO",
+                    "base_currency": "NIO",
+                    "exchange_rate": "1",
+                    "lines": [
+                        {
+                            "source_document_type": "sales_invoice",
+                            "source_document_id": invoice.id,
+                            "allocated_amount": "100",
+                        }
+                    ],
+                }
+            )
+
+        assert excinfo.value.status_code == 409
+        database.session.rollback()
+        assert database.session.query(PaymentEntry).count() == payments_before

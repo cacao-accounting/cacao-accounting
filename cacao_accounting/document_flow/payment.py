@@ -17,10 +17,12 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.orm import aliased
 
 from cacao_accounting.database import (
     Accounts,
+    ARAPOpenItem,
     AuditTrail,
     Book,
     ComprobanteContable,
@@ -39,6 +41,7 @@ from cacao_accounting.database import (
     SalesOrder,
     database,
 )
+from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
 from cacao_accounting.document_flow.registry import normalize_doctype, payment_reference_affects_arap
 from cacao_accounting.document_flow.repository import decimal_or_zero
 
@@ -141,9 +144,23 @@ def _document_exchange_rate(document: Any) -> Decimal:
     return decimal_or_zero(rate) if rate else Decimal("1")
 
 
+def _quantize_reference_amount(amount: Decimal, currency: str | None) -> Decimal:
+    """Cuantiza un importe persistido de referencia a la escala de su moneda."""
+    if not currency:
+        return amount
+    try:
+        return quantize_currency_amount(amount, str(currency))
+    except CurrencyPrecisionError as exc:
+        raise _document_flow_error(
+            _("La moneda de la referencia requiere precisión decimal configurada."),
+            409,
+        ) from exc
+
+
 def _base_amount(amount: Decimal, document: Any) -> Decimal:
     """Convierte un monto en moneda del documento a moneda base."""
-    return amount * _document_exchange_rate(document)
+    converted = amount * _document_exchange_rate(document)
+    return _quantize_reference_amount(converted, getattr(document, "base_currency", None))
 
 
 def _payment_candidate_physical_type(flow_source_type: str) -> str:
@@ -361,17 +378,25 @@ def _document_payment_references(document: Any, as_of_date: date | None = None) 
     return references
 
 
+def _with_current_read(query: Any, enabled: bool) -> Any:
+    """Aplica ``FOR UPDATE`` cuando la lectura debe ver el último commit."""
+    return query.with_for_update() if enabled else query
+
+
 def compute_outstanding_amount(
     document: Any,
     as_of_date: date | None = None,
     *,
     signed: bool = False,
+    for_update: bool = False,
 ) -> Decimal:
     """Calcula el saldo vivo de un documento y opcionalmente conserva su signo contable.
 
     El valor predeterminado es positivo para mantener el contrato de los
     flujos de asignación; ``signed=True`` expone como crédito negativo el
-    saldo pendiente de una nota de crédito o devolución.
+    saldo pendiente de una nota de crédito o devolución. ``for_update`` fuerza
+    lecturas bloqueantes en MySQL para que una anulación concurrente observe
+    las aplicaciones ya confirmadas y no escriba cachés sobre una foto previa.
     """
     if as_of_date is None:
         as_of_date = date.today()
@@ -382,38 +407,44 @@ def compute_outstanding_amount(
 
     document_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
     is_return = bool(getattr(document, "is_return", False)) or "credit_note" in document_type or "return" in document_type
-    ledger_query = select(func.sum(ARAPLedgerEntry.document_amount)).where(
-        ARAPLedgerEntry.document_type == document_type,
-        ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
-        ARAPLedgerEntry.posting_date <= as_of_date,
+    current_read = for_update and database.engine.dialect.name == "mysql"
+    ledger_query = _with_current_read(
+        select(func.sum(ARAPLedgerEntry.document_amount)).where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
+            ARAPLedgerEntry.posting_date <= as_of_date,
+        ),
+        current_read,
     )
     grand_total = decimal_or_zero(getattr(document, "grand_total", None))
     ledger_rows = database.session.execute(ledger_query).scalar_one_or_none()
     if ledger_rows is not None:
-        opening_exists = database.session.execute(
+        opening_query = _with_current_read(
             select(ARAPLedgerEntry.id)
             .where(
                 ARAPLedgerEntry.document_type == document_type,
                 ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
                 ARAPLedgerEntry.event_type == "opening",
             )
-            .limit(1)
-        ).scalar_one_or_none()
+            .limit(1),
+            current_read,
+        )
+        opening_exists = database.session.execute(opening_query).scalar_one_or_none()
         balance = decimal_or_zero(ledger_rows) if opening_exists else grand_total + decimal_or_zero(ledger_rows)
         # Pagos/anticipos legacy pueden haberse aplicado después del posting
         # del documento y todavía no tener un evento documental. Se agregan
         # solo las referencias cuyo pago no aparece ya en el ledger, evitando
         # doble descuento de aplicaciones que sí fueron posteadas.
-        represented_payment_ids = set(
-            database.session.execute(
-                select(ARAPLedgerEntry.reference_id).where(
-                    ARAPLedgerEntry.document_type == document_type,
-                    ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
-                    ARAPLedgerEntry.event_type == "allocation",
-                    ARAPLedgerEntry.posting_date <= as_of_date,
-                )
-            ).scalars()
+        represented_query = _with_current_read(
+            select(ARAPLedgerEntry.reference_id).where(
+                ARAPLedgerEntry.document_type == document_type,
+                ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
+                ARAPLedgerEntry.event_type == "allocation",
+                ARAPLedgerEntry.posting_date <= as_of_date,
+            ),
+            current_read,
         )
+        represented_payment_ids = set(database.session.execute(represented_query).scalars())
         pending_references = [
             reference
             for reference in _document_payment_references(document, as_of_date=as_of_date)
@@ -424,22 +455,21 @@ def compute_outstanding_amount(
         # llevarlo a cero; tratarlo como un pago normal lo alejaba de cero y
         # permitía que el mismo crédito se ofreciera nuevamente.
         balance += pending_amount if is_return else -pending_amount
-        # Las notas de credito/debito vinculadas al documento reducen el saldo
-        # vivo aunque no generen un evento documental propio sobre el mismo
-        # documento; se descuentan aqui para que el corte comun del subledger
-        # (reportes y validaciones de conciliacion) coincida.
-        balance -= _compute_allocated_notes_amount(document, as_of_date=as_of_date)
+        # Una aplicación reduce la factura origen y acerca a cero el saldo
+        # firmado negativo de la nota de crédito aplicada.
+        allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date)
         if is_return:
-            balance += _compute_applied_credit_amount(document, as_of_date=as_of_date)
+            allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date)
+        balance += allocated_notes if is_return else -allocated_notes
         return _outstanding_result(balance, is_return=is_return, signed=signed)
     allocated_payments = sum(
         decimal_or_zero(reference.allocated_amount)
         for reference in _document_payment_references(document, as_of_date=as_of_date)
     )
     allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date)
-    outstanding = grand_total - allocated_payments - allocated_notes
     if is_return:
-        outstanding -= _compute_applied_credit_amount(document, as_of_date=as_of_date)
+        allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date)
+    outstanding = grand_total - allocated_payments - allocated_notes
     return _outstanding_result(outstanding, is_return=is_return, signed=signed)
 
 
@@ -451,109 +481,124 @@ def _outstanding_result(balance: Decimal, *, is_return: bool, signed: bool) -> D
     return outstanding
 
 
+def _note_relation_amount_subquery(
+    *,
+    document_type: str,
+    document_id: str,
+    company: str | None,
+    as_of_date: date,
+    invoice_model: Any,
+    relation_types: tuple[str, ...],
+    target_types: tuple[str, ...],
+):
+    """Construye la subconsulta de importes de notas aplicadas a un documento."""
+    return (
+        select(
+            DocumentRelation.source_id.label("source_id"),
+            DocumentRelation.target_id.label("target_id"),
+            case(
+                (
+                    func.sum(case((DocumentRelation.source_item_id != "", 1), else_=0)) > 0,
+                    func.sum(case((DocumentRelation.source_item_id != "", DocumentRelation.amount), else_=0)),
+                ),
+                (
+                    func.sum(case((DocumentRelation.relation_type == "invoice_reversal", 1), else_=0)) > 0,
+                    func.max(
+                        case((DocumentRelation.relation_type == "invoice_reversal", DocumentRelation.amount), else_=None)
+                    ),
+                ),
+                else_=func.sum(DocumentRelation.amount),
+            ).label("amount"),
+        )
+        .join(
+            invoice_model,
+            (DocumentRelation.target_id == invoice_model.id) & DocumentRelation.target_type.in_(relation_types),
+        )
+        .where(
+            DocumentRelation.source_type == document_type,
+            DocumentRelation.source_id == document_id,
+            _relation_active_at_cutoff(as_of_date),
+            DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+            _document_active_at_cutoff(invoice_model, as_of_date),
+            invoice_model.company == company,
+            invoice_model.document_type.in_(target_types),
+            invoice_model.posting_date <= as_of_date,
+        )
+        .group_by(DocumentRelation.source_id, DocumentRelation.target_id)
+        .subquery()
+    )
+
+
+def _sum_applied_note_amounts(
+    *,
+    document_type: str,
+    document_id: str,
+    company: str | None,
+    as_of_date: date,
+    target_types: tuple[str, ...],
+) -> Decimal:
+    """Suma las notas aplicadas en ventas y compras para los tipos indicados."""
+    total = Decimal("0")
+    invoice_models = (
+        (SalesInvoice, ("sales_invoice", "sales_credit_note", "sales_debit_note", "sales_return")),
+        (PurchaseInvoice, ("purchase_invoice", "purchase_credit_note", "purchase_debit_note")),
+    )
+    for invoice_model, relation_types in invoice_models:
+        subquery = _note_relation_amount_subquery(
+            document_type=document_type,
+            document_id=document_id,
+            company=company,
+            as_of_date=as_of_date,
+            invoice_model=invoice_model,
+            relation_types=relation_types,
+            target_types=target_types,
+        )
+        total += decimal_or_zero(database.session.execute(select(func.sum(subquery.c.amount))).scalar())
+    return total
+
+
 def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
     """Suma el monto de notas de credito/debito aplicadas y posteadas al documento."""
     raw_document_type = getattr(document, "document_type", None) or getattr(document, "__tablename__", "")
     document_type = normalize_doctype(str(raw_document_type or ""))
     document_id = getattr(document, "id", "")
     company = getattr(document, "company", None)
-
-    def _sum_notes(target_types: tuple[str, ...]) -> Decimal:
-        query = (
-            select(func.sum(DocumentRelation.amount))
-            .join(
-                SalesInvoice,
-                (DocumentRelation.target_id == SalesInvoice.id)
-                & DocumentRelation.target_type.in_(("sales_invoice", "sales_credit_note", "sales_debit_note", "sales_return")),
-            )
-            .where(
-                DocumentRelation.source_type == document_type,
-                DocumentRelation.source_id == document_id,
-                _relation_active_at_cutoff(as_of_date),
-                DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
-                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-                _document_active_at_cutoff(SalesInvoice, as_of_date),
-                SalesInvoice.company == company,
-                SalesInvoice.document_type.in_(target_types),
-                SalesInvoice.posting_date <= as_of_date,
-            )
-        )
-        res = database.session.execute(query).scalar() or Decimal("0")
-
-        query_purchase = (
-            select(func.sum(DocumentRelation.amount))
-            .join(
-                PurchaseInvoice,
-                (DocumentRelation.target_id == PurchaseInvoice.id)
-                & DocumentRelation.target_type.in_(("purchase_invoice", "purchase_credit_note", "purchase_debit_note")),
-            )
-            .where(
-                DocumentRelation.source_type == document_type,
-                DocumentRelation.source_id == document_id,
-                _relation_active_at_cutoff(as_of_date),
-                DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
-                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-                _document_active_at_cutoff(PurchaseInvoice, as_of_date),
-                PurchaseInvoice.company == company,
-                PurchaseInvoice.document_type.in_(target_types),
-                PurchaseInvoice.posting_date <= as_of_date,
-            )
-        )
-        res_p = database.session.execute(query_purchase).scalar() or Decimal("0")
-
-        return decimal_or_zero(res) + decimal_or_zero(res_p)
-
-    res_credit = _sum_notes(("sales_credit_note", "sales_return", "purchase_credit_note"))
-    res_debit = _sum_notes(("sales_debit_note", "purchase_debit_note"))
-
-    return res_credit - res_debit
+    credit = _sum_applied_note_amounts(
+        document_type=document_type,
+        document_id=document_id,
+        company=company,
+        as_of_date=as_of_date,
+        target_types=("sales_credit_note", "sales_return", "purchase_credit_note"),
+    )
+    debit = _sum_applied_note_amounts(
+        document_type=document_type,
+        document_id=document_id,
+        company=company,
+        as_of_date=as_of_date,
+        target_types=("sales_debit_note", "purchase_debit_note"),
+    )
+    return credit - debit
 
 
 def _compute_applied_credit_amount(document: Any, as_of_date: date) -> Decimal:
-    """Sum credit-note applications effective by the cutoff date."""
+    """Sum posted credit-note applications recorded against this document."""
     from cacao_accounting.database import ARAPLedgerEntry
 
-    raw_document_type = getattr(document, "document_type", None) or getattr(document, "__tablename__", "")
-    document_type = normalize_doctype(str(raw_document_type or ""))
+    document_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
     document_id = str(getattr(document, "id", ""))
     company = getattr(document, "company", None)
-    amount = Decimal("0")
-
-    sales_source_types = ("sales_invoice", "sales_debit_note")
-    sales_amount = database.session.execute(
-        select(func.sum(DocumentRelation.amount))
-        .join(SalesInvoice, DocumentRelation.source_id == SalesInvoice.id)
+    reversal = aliased(ARAPLedgerEntry)
+    reversed_allocation = (
+        select(reversal.id)
         .where(
-            DocumentRelation.target_type == document_type,
-            DocumentRelation.target_id == document_id,
-            DocumentRelation.source_type.in_(sales_source_types),
-            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-            SalesInvoice.company == company,
-            _relation_active_at_cutoff(as_of_date),
-            DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
-            _document_active_at_cutoff(SalesInvoice, as_of_date),
-            SalesInvoice.posting_date <= as_of_date,
+            reversal.reversal_of == ARAPLedgerEntry.id,
+            reversal.is_reversal.is_(True),
+            reversal.posting_date <= as_of_date,
         )
-    ).scalar_one_or_none()
-    amount += decimal_or_zero(sales_amount)
-
-    purchase_amount = database.session.execute(
-        select(func.sum(DocumentRelation.amount))
-        .join(PurchaseInvoice, DocumentRelation.source_id == PurchaseInvoice.id)
-        .where(
-            DocumentRelation.target_type == document_type,
-            DocumentRelation.target_id == document_id,
-            DocumentRelation.source_type.in_(("purchase_invoice", "purchase_debit_note")),
-            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-            PurchaseInvoice.company == company,
-            _relation_active_at_cutoff(as_of_date),
-            DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
-            _document_active_at_cutoff(PurchaseInvoice, as_of_date),
-            PurchaseInvoice.posting_date <= as_of_date,
-        )
-    ).scalar_one_or_none()
-    amount += decimal_or_zero(purchase_amount)
-
+        .correlate(ARAPLedgerEntry)
+        .exists()
+    )
     represented_amount = database.session.execute(
         select(func.sum(ARAPLedgerEntry.document_amount)).where(
             ARAPLedgerEntry.document_type == document_type,
@@ -561,9 +606,41 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date) -> Decimal:
             ARAPLedgerEntry.event_type == "allocation",
             ARAPLedgerEntry.document_amount > 0,
             ARAPLedgerEntry.posting_date <= as_of_date,
+            ~reversed_allocation,
         )
     ).scalar_one_or_none()
-    return max(amount - decimal_or_zero(represented_amount), Decimal("0"))
+
+    def _sum_applications(source_model: Any, source_type: str, credit_types: tuple[str, ...]) -> Decimal:
+        query = (
+            select(func.sum(DocumentRelation.amount))
+            .join(source_model, DocumentRelation.source_id == source_model.id)
+            .where(
+                DocumentRelation.source_type == source_type,
+                DocumentRelation.target_type == document_type,
+                DocumentRelation.target_id == document_id,
+                DocumentRelation.relation_type == "invoice_reversal",
+                _relation_active_at_cutoff(as_of_date),
+                DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+                _document_active_at_cutoff(source_model, as_of_date),
+                source_model.company == company,
+                source_model.posting_date <= as_of_date,
+                source_model.document_type.notin_(credit_types),
+            )
+        )
+        return decimal_or_zero(database.session.execute(query).scalar_one())
+
+    sales = _sum_applications(
+        SalesInvoice,
+        "sales_invoice",
+        ("sales_credit_note", "sales_debit_note", "sales_return"),
+    )
+    purchases = _sum_applications(
+        PurchaseInvoice,
+        "purchase_invoice",
+        ("purchase_credit_note", "purchase_debit_note"),
+    )
+    return max(sales + purchases - decimal_or_zero(represented_amount), Decimal("0"))
 
 
 def _compute_cash_consumed_from_reference(
@@ -577,6 +654,7 @@ def _compute_cash_consumed_from_reference(
     payment_amount=None,
 ):
     """Calcula el efectivo consumido por una referencia de pago."""
+    del reference_id
     if not payment_reference_affects_arap(
         str(flow_source_type) if flow_source_type else None,
         str(reference_type) if reference_type else None,
@@ -748,14 +826,47 @@ def _pending_payment_reference_amount(payment: PaymentEntry, represented_referen
     )
 
 
-def refresh_outstanding_amount_cache(document: Any, as_of_date: date | None = None) -> Decimal:
-    """Sincroniza el campo cacheado `outstanding_amount` con el valor calculado."""
-    outstanding = compute_outstanding_amount(document, as_of_date=as_of_date)
+def refresh_outstanding_amount_cache(
+    document: Any,
+    as_of_date: date | None = None,
+    *,
+    for_update: bool = False,
+) -> Decimal:
+    """Sincroniza los saldos derivados del documento con su saldo abierto efectivo."""
+    outstanding = _quantize_reference_amount(
+        compute_outstanding_amount(document, as_of_date=as_of_date, for_update=for_update),
+        _document_transaction_currency(document),
+    )
     if hasattr(document, "outstanding_amount"):
         document.outstanding_amount = outstanding
     if hasattr(document, "base_outstanding_amount"):
         document.base_outstanding_amount = _base_amount(outstanding, document)
+    if as_of_date is None:
+        _refresh_open_item_cache(document, outstanding)
     return outstanding
+
+
+def _refresh_open_item_cache(document: Any, outstanding: Decimal) -> None:
+    """Sincroniza la fila documental del selector de partidas abiertas."""
+    document_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
+    document_id = str(getattr(document, "id", ""))
+    row = database.session.execute(
+        select(ARAPOpenItem)
+        .where(
+            ARAPOpenItem.document_type == document_type,
+            ARAPOpenItem.document_id == document_id,
+            ARAPOpenItem.economic_line_id == document_id,
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+    if row is None:
+        return
+    value = abs(outstanding)
+    if row.unallocated_amount == value and row.status == ("open" if value else "closed"):
+        return
+    row.unallocated_amount = value
+    row.status = "open" if value else "closed"
+    row.version = int(row.version or 1) + 1
 
 
 def payment_reference_candidates(
@@ -1513,7 +1624,14 @@ def _create_payment_reference_and_relation(
     from cacao_accounting.contabilidad.arap_allocation import allocation_fingerprint
 
     physical_type = _payment_candidate_physical_type(flow_source_type)
-    outstanding_after = allocation_ctx.outstanding - allocation_ctx.allocated
+    reference_currency = _document_transaction_currency(document) or getattr(payment, "currency", None)
+    payment_currency_code = str(raw_line.get("payment_currency") or getattr(payment, "currency", None) or "")
+    outstanding_amount = _quantize_reference_amount(allocation_ctx.outstanding, reference_currency)
+    allocated_amount = _quantize_reference_amount(allocation_ctx.allocated, reference_currency)
+    outstanding_after = _quantize_reference_amount(
+        outstanding_amount - allocated_amount,
+        reference_currency,
+    )
     reference = PaymentReference(
         payment_id=payment.id,
         reference_type=physical_type or model_type,
@@ -1524,44 +1642,55 @@ def _create_payment_reference_and_relation(
         party_type=payment.party_type,
         party_id=payment.party_id,
         company=payment.company,
-        currency=_document_transaction_currency(document) or getattr(payment, "currency", None),
-        total_amount=getattr(document, "grand_total", None),
-        outstanding_amount=allocation_ctx.outstanding,
+        currency=reference_currency,
+        total_amount=_quantize_reference_amount(
+            decimal_or_zero(getattr(document, "grand_total", None)),
+            reference_currency,
+        ),
+        outstanding_amount=outstanding_amount,
         outstanding_amount_after=outstanding_after,
-        allocated_amount=allocation_ctx.allocated,
+        allocated_amount=allocated_amount,
         payment_currency=raw_line.get("payment_currency"),
-        payment_amount=decimal_or_zero(raw_line.get("payment_amount")),
+        payment_amount=_quantize_reference_amount(
+            decimal_or_zero(raw_line.get("payment_amount")),
+            payment_currency_code or None,
+        ),
         payment_exchange_rate=decimal_or_zero(raw_line.get("payment_exchange_rate")),
         exchange_rate=decimal_or_zero(raw_line.get("exchange_rate"))
         or decimal_or_zero(getattr(document, "exchange_rate", None))
         or Decimal("1"),
-        difference_amount=allocation_ctx.difference,
+        difference_amount=_quantize_reference_amount(allocation_ctx.difference, reference_currency),
         allocation_date=allocation_ctx.allocation_date,
-        discount_amount=allocation_ctx.discount,
-        gain_loss_amount=allocation_ctx.gain_loss,
+        discount_amount=_quantize_reference_amount(allocation_ctx.discount, reference_currency),
+        gain_loss_amount=_quantize_reference_amount(allocation_ctx.gain_loss, reference_currency),
         notes=raw_line.get("notes"),
         idempotency_key=allocation_line.idempotency_key,
         allocation_fingerprint=(allocation_fingerprint(allocation_line) if allocation_line.idempotency_key else None),
     )
-    database.session.add(reference)
-    database.session.flush()
     from cacao_accounting.document_flow.service import create_document_relation
+    from cacao_accounting.internal_control_service import payment_reconciliation_transition
 
-    create_document_relation(
-        source_type=flow_source_type,
-        source_id=document_id,
-        source_item_id=None,
-        target_type="payment_entry",
-        target_id=payment.id,
-        target_item_id=reference.id,
-        qty=Decimal("1"),
-        rate=allocation_ctx.allocated,
-        amount=allocation_ctx.allocated,
-    )
+    with payment_reconciliation_transition(payment):
+        database.session.add(reference)
+        database.session.flush()
+        create_document_relation(
+            source_type=flow_source_type,
+            source_id=document_id,
+            source_item_id=None,
+            target_type="payment_entry",
+            target_id=payment.id,
+            target_item_id=reference.id,
+            qty=Decimal("1"),
+            rate=allocated_amount,
+            amount=allocated_amount,
+        )
 
 
 def _update_document_outstanding(document: Any, outstanding: Decimal, allocated: Decimal) -> None:
-    outstanding_after = outstanding - allocated
+    outstanding_after = _quantize_reference_amount(
+        outstanding - allocated,
+        _document_transaction_currency(document),
+    )
     setattr(document, "outstanding_amount", outstanding_after)
     setattr(document, "base_outstanding_amount", _base_amount(outstanding_after, document))
 
@@ -1699,6 +1828,14 @@ def apply_advance_to_invoice(
     outstanding, outstanding_after, effective_rate = _validate_advance_allocation(
         payment, invoice, party_id, amount, allocation_date, exchange_rate
     )
+    reference_currency = _document_transaction_currency(invoice) or getattr(payment, "currency", None)
+    amount = _quantize_reference_amount(amount, reference_currency)
+    outstanding = _quantize_reference_amount(outstanding, reference_currency)
+    outstanding_after = _quantize_reference_amount(outstanding_after, reference_currency)
+    payment_amount = _quantize_reference_amount(
+        amount * effective_rate,
+        getattr(payment, "currency", None),
+    )
     reference = PaymentReference(
         payment_id=payment.id,
         reference_type=reference_type,
@@ -1708,13 +1845,16 @@ def apply_advance_to_invoice(
         party_type="customer" if reference_type == "sales_invoice" else "supplier",
         party_id=party_id,
         company=invoice.company,
-        currency=_document_transaction_currency(invoice) or getattr(payment, "currency", None),
-        total_amount=getattr(invoice, "grand_total", None),
+        currency=reference_currency,
+        total_amount=_quantize_reference_amount(
+            decimal_or_zero(getattr(invoice, "grand_total", None)),
+            reference_currency,
+        ),
         outstanding_amount=outstanding,
         outstanding_amount_after=outstanding_after,
         allocated_amount=amount,
         payment_currency=getattr(payment, "currency", None),
-        payment_amount=amount * effective_rate,
+        payment_amount=payment_amount,
         payment_exchange_rate=effective_rate,
         allocation_date=allocation_date,
     )
@@ -1740,21 +1880,24 @@ def apply_advance_to_invoice(
             payment,
             invoice,
             document_amount=amount,
-            payment_amount=amount * effective_rate,
+            payment_amount=payment_amount,
             allocation_date=allocation_date,
             reference_type=reference_type,
         )
         from cacao_accounting.contabilidad.posting_service import _validate_arap_gl_transition
 
         _validate_arap_gl_transition(payment, as_of_date=allocation_date)
-    refresh_outstanding_amount_cache(invoice)
+        # Un pago en borrador aún no es evidencia contable: refrescar aquí el
+        # saldo de la factura incluiría la referencia pendiente y luego la
+        # aplicación publicada la descontaría otra vez del open item.
+        refresh_outstanding_amount_cache(invoice)
     _maybe_settle_advance_against_invoice(
         payment,
         invoice,
         reference_type,
         amount,
         allocation_date,
-        payment_amount=amount * effective_rate,
+        payment_amount=payment_amount,
     )
     return reference
 
@@ -1839,7 +1982,7 @@ def _post_advance_settlement_journal(
         date=allocation_date,
         reference=payment.document_no or payment.id,
         memo="Neteo de anticipo contra factura",
-        status="submitted",
+        status="draft",
         voucher_type="journal_entry",
         book_codes=json.dumps([book.code for book in books]) if books else None,
         transaction_currency=payment.transaction_currency or invoice.transaction_currency,
@@ -1873,9 +2016,26 @@ def _post_advance_settlement_journal(
         exchange_gain_account_id=exchange_gain_account_id,
         exchange_loss_account_id=exchange_loss_account_id,
     )
-    post_comprobante_contable(journal, ledger_code=[book.code for book in books] or None)  # type: ignore[misc]
+    from cacao_accounting.approval_engine import approved_child_execution
+
+    with approved_child_execution(payment, journal, "journal_entry"):
+        post_comprobante_contable(journal, ledger_code=[book.code for book in books] or None)  # type: ignore[misc]
     journal.status = "submitted"
     database.session.add(journal)
+    from cacao_accounting.document_flow.service import create_document_relation
+
+    create_document_relation(
+        source_type="payment_entry",
+        source_id=str(payment.id),
+        source_item_id=None,
+        target_type="journal_entry",
+        target_id=str(journal.id),
+        target_item_id=None,
+        qty=Decimal("1"),
+        rate=amount,
+        amount=amount,
+        relation_type="advance_settlement",
+    )
 
 
 def _document_total_for_allocation(document: Any) -> Decimal:
@@ -2008,13 +2168,16 @@ def _create_advance_settlement_lines(
     if not party_account or not advance_account:
         raise _document_flow_error(_("Las cuentas de anticipo y del tercero no son válidas para la compañía."))
 
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     for book in books:
-        party_value = _allocated_carrying_value(invoice, party_account_id, company, book, amount, allocation_date).quantize(
-            Decimal("0.0001")
+        party_value = quantize_currency_amount(
+            _allocated_carrying_value(invoice, party_account_id, company, book, amount, allocation_date), book.currency
         )
-        advance_value = _allocated_carrying_value(
-            payment, advance_account_id, company, book, payment_amount, allocation_date
-        ).quantize(Decimal("0.0001"))
+        advance_value = quantize_currency_amount(
+            _allocated_carrying_value(payment, advance_account_id, company, book, payment_amount, allocation_date),
+            book.currency,
+        )
         debit_account, debit_value, credit_account, credit_value = (
             (party_account, party_value, advance_account, advance_value)
             if is_purchase
@@ -2246,7 +2409,9 @@ def _apply_payment_target_line(
     outstanding = compute_outstanding_amount(invoice)
     _validate_payment_target_allocation(allocated, outstanding)
     _persist_payment_target_allocation(payment, reference_type, reference_id, invoice, allocated, outstanding, effective_rate)
-    return (allocated * effective_rate).quantize(Decimal("0.0001"))
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    return quantize_currency_amount(allocated * effective_rate, payment.currency)
 
 
 def _validate_payment_target_allocation(allocated: Decimal, outstanding: Decimal) -> None:
@@ -2267,13 +2432,16 @@ def _persist_payment_target_allocation(
     exchange_rate: Decimal = Decimal("1"),
 ) -> None:
     """Persist the payment reference and document relation for an allocation."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     document_currency = _document_transaction_currency(invoice) or getattr(payment, "currency", None)
     payment_currency = getattr(payment, "currency", None) or document_currency
-    payment_amount = (allocated * exchange_rate).quantize(Decimal("0.0001"))
+    base_currency = getattr(payment, "base_currency", None) or getattr(invoice, "base_currency", None) or document_currency
+    payment_amount = quantize_currency_amount(allocated * exchange_rate, payment_currency)
     document_rate = _document_exchange_rate(invoice)
     payment_rate = _document_exchange_rate(payment)
-    base_allocated_amount = (allocated * document_rate).quantize(Decimal("0.0001"))
-    base_payment_amount = (payment_amount * payment_rate).quantize(Decimal("0.0001"))
+    base_allocated_amount = quantize_currency_amount(allocated * document_rate, base_currency)
+    base_payment_amount = quantize_currency_amount(payment_amount * payment_rate, base_currency)
     reference = PaymentReference(
         payment_id=payment.id,
         reference_type=_payment_candidate_physical_type(reference_type),
@@ -2337,7 +2505,11 @@ def _persist_payment_target_allocation(
 
 def _update_payment_target_amounts(payment: PaymentEntry, total: Decimal) -> None:
     """Actualiza los importes del pago segun su direccion contable."""
-    base_total = total * (decimal_or_zero(payment.exchange_rate) or Decimal("1"))
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    total = quantize_currency_amount(total, payment.currency)
+    base_currency = payment.base_currency or payment.currency
+    base_total = quantize_currency_amount(total * (decimal_or_zero(payment.exchange_rate) or Decimal("1")), base_currency)
     if payment.payment_type == "pay":
         payment.paid_amount = total
         payment.base_paid_amount = base_total

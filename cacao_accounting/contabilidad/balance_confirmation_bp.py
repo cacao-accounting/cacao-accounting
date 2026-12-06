@@ -7,7 +7,7 @@ import hmac
 import json
 import re
 from datetime import date, datetime, timezone
-from typing import cast
+from typing import Any, cast
 
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for, session
 from flask_login import current_user, login_required
@@ -42,9 +42,13 @@ from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por
 
 from cacao_accounting.i18n import _
 
+ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR = "Esta solicitud de confirmación de saldo ha expirado."
+LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE = "La invitación no se encuentra disponible."
+
+
 balance_confirmations_bp = Blueprint("balance_confirmations", __name__)
 
-EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")
 
 ENDPOINT_VER_CONFIRMACION = "balance_confirmations.ver_confirmacion"
 ENDPOINT_PUBLIC_CONFIRM_BALANCE = "balance_confirmations.public_confirm_balance"
@@ -436,7 +440,7 @@ def enviar_confirmacion(confirmation_id: str):
     exige_acceso_compania("accounting", confirmation.company, "autorizar")
 
     if _mark_expired(confirmation):
-        flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+        flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
 
     if confirmation.status not in ("draft", "sent"):
@@ -444,7 +448,7 @@ def enviar_confirmacion(confirmation_id: str):
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
     if not _claim_confirmation_delivery(confirmation, ("draft", "sent")):
         if _mark_expired(confirmation):
-            flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+            flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         else:
             flash(_("La confirmación de saldo no se encuentra en un estado válido para envío."), "danger")
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
@@ -526,7 +530,7 @@ def reenviar_confirmacion(confirmation_id: str):
     exige_acceso_compania("accounting", confirmation.company, "autorizar")
 
     if _mark_expired(confirmation):
-        flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+        flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
 
     if confirmation.status not in ("sent", "viewed"):
@@ -534,7 +538,7 @@ def reenviar_confirmacion(confirmation_id: str):
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
     if not _claim_confirmation_delivery(confirmation, ("sent", "viewed")):
         if _mark_expired(confirmation):
-            flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+            flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         else:
             flash(_("Solo se pueden reenviar solicitudes ya enviadas o visualizadas."), "danger")
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
@@ -701,7 +705,7 @@ def public_confirm_balance(token: str):
         return render_template(
             TEMPLATE_CONFIRM_BALANCE_STATUS,
             title=_("No disponible"),
-            message=_("La invitación no se encuentra disponible."),
+            message=_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE),
         )
 
     # Verificar si el usuario actual en sesión ya superó el paso de verificación
@@ -763,7 +767,33 @@ def _claim_verification_attempt(invitation: BalanceConfirmationInvitation, token
     return claimed
 
 
-# complexipy: ignore - flujo público preexistente; excepción documentada (AGENTS: complejidad tolerada).
+def _validate_public_identity_form() -> tuple[str, str, str, str] | None:
+    """Valida los datos de identidad enviados y devuelve el formulario normalizado."""
+    first_name = request.form.get("first_name", "").strip()[:100]
+    last_name = request.form.get("last_name", "").strip()[:100]
+    email_input = request.form.get("email", "").strip().lower()
+    code_input = request.form.get("code", "").strip()
+    if not first_name or not last_name or not email_input or not code_input:
+        flash(_("Todos los campos de verificación son requeridos."), "danger")
+        return None
+    if request.form.get("authorized") != "on":
+        flash(_("Debe declarar bajo juramento que se encuentra autorizado para continuar."), "danger")
+        return None
+    return first_name, last_name, email_input, code_input
+
+
+def _validate_public_credentials(invitation: Any, email_input: str, code_input: str) -> str | None:
+    """Valida correo y código; devuelve el mensaje de error o ``None``."""
+    if not _secure_text_equal(email_input, invitation.email or ""):
+        database.session.commit()
+        return _("La dirección de correo electrónico o el código ingresado son incorrectos.")
+    hashed_code = hashlib.sha256(code_input.encode("utf-8")).hexdigest()
+    if not _secure_text_equal(hashed_code, invitation.verification_code_hash or ""):
+        database.session.commit()
+        return _("La dirección de correo electrónico o el código ingresado son incorrectos.")
+    return None
+
+
 @balance_confirmations_bp.route("/confirm-balance/<token>/verify", methods=["POST"])
 def public_confirm_balance_verify(token: str):
     """Procesa el formulario de verificación de identidad externa."""
@@ -776,7 +806,7 @@ def public_confirm_balance_verify(token: str):
         return render_template(TEMPLATE_NOT_FOUND), 404
 
     if invitation.status in ("cancelled", "responded", "expired"):
-        flash(_("La invitación no se encuentra disponible."), "danger")
+        flash(_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     confirmation = database.session.execute(
@@ -792,27 +822,18 @@ def public_confirm_balance_verify(token: str):
         or invitation.status not in ("pending", "viewed")
         or not _invitation_unexpired(invitation)
     ):
-        flash(_("La invitación no se encuentra disponible."), "danger")
+        flash(_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     # Verificar fecha de expiración también en la verificación POST
     if _mark_expired(confirmation):
-        flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+        flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
-    first_name = request.form.get("first_name", "").strip()[:100]
-    last_name = request.form.get("last_name", "").strip()[:100]
-    email_input = request.form.get("email", "").strip().lower()
-    code_input = request.form.get("code", "").strip()
-    authorized_checkbox = request.form.get("authorized") == "on"
-
-    if not first_name or not last_name or not email_input or not code_input:
-        flash(_("Todos los campos de verificación son requeridos."), "danger")
+    identity = _validate_public_identity_form()
+    if identity is None:
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
-
-    if not authorized_checkbox:
-        flash(_("Debe declarar bajo juramento que se encuentra autorizado para continuar."), "danger")
-        return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
+    first_name, last_name, email_input, code_input = identity
 
     # Rate limiting / failed attempts check
     if invitation.failed_attempts >= 5 or not _claim_verification_attempt(invitation, token_hash):
@@ -823,23 +844,15 @@ def public_confirm_balance_verify(token: str):
             or invitation.status not in ("pending", "viewed")
             or not _invitation_unexpired(invitation)
         ):
-            msg = _("La invitación no se encuentra disponible.")
+            msg = _(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE)
         else:
             msg = _("Se ha excedido el número de intentos permitidos para este enlace. Por favor contacte al administrador.")
         flash(msg, "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
-    # Validar correspondencia exacta de correo
-    if not _secure_text_equal(email_input, invitation.email or ""):
-        database.session.commit()
-        flash(_("La dirección de correo electrónico o el código ingresado son incorrectos."), "danger")
-        return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
-
-    # Validar correspondencia del código de verificación
-    hashed_code = hashlib.sha256(code_input.encode("utf-8")).hexdigest()
-    if not _secure_text_equal(hashed_code, invitation.verification_code_hash or ""):
-        database.session.commit()
-        flash(_("La dirección de correo electrónico o el código ingresado son incorrectos."), "danger")
+    credential_error = _validate_public_credentials(invitation, email_input, code_input)
+    if credential_error is not None:
+        flash(credential_error, "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     # El reclamo del intento confirmó su propia transacción. La confirmación
@@ -890,7 +903,7 @@ def public_confirm_balance_verify(token: str):
     )
     if getattr(result, "rowcount", 0) != 1:
         database.session.rollback()
-        flash(_("La invitación no se encuentra disponible."), "danger")
+        flash(_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     # Log audit event
@@ -954,12 +967,12 @@ def public_confirm_balance_respond(token: str):
         or invitation.status not in ("pending", "viewed")
         or not _invitation_unexpired(invitation)
     ):
-        flash(_("La invitación no se encuentra disponible."), "danger")
+        flash(_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     # Verificar fecha de expiración también en la respuesta POST
     if _mark_expired(confirmation):
-        flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+        flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     # Verificar la integridad del snapshot antes de aceptar una respuesta

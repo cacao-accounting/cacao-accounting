@@ -140,14 +140,14 @@ def test_expired_invitation_blocks_public_access_and_verification(confirmation_a
     page = client.get(f"/confirm-balance/{ids['token']}")
     assert page.status_code == 200
     assert b'name="code"' not in page.data
-    _post_verification(app, ids["token"], "123456", client=client)
+    response = _post_verification(app, ids["token"], "123456", client=client)
+    assert response.status_code == 302
 
     with app.app_context():
         invitation = database.session.get(BalanceConfirmationInvitation, ids["invitation"])
         assert invitation.status == "pending"
         assert invitation.verified_at is None
         assert invitation.failed_attempts == 0
-        assert not _claim_verification_attempt(invitation, invitation.token_hash)
 
 
 def test_unexpired_invitation_can_be_verified(confirmation_attempt_scenario):
@@ -157,7 +157,8 @@ def test_unexpired_invitation_can_be_verified(confirmation_attempt_scenario):
         invitation = database.session.get(BalanceConfirmationInvitation, ids["invitation"])
         invitation.expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
         database.session.commit()
-    _post_verification(app, ids["token"], "123456")
+    response = _post_verification(app, ids["token"], "123456")
+    assert response.status_code == 302
     with app.app_context():
         invitation = database.session.get(BalanceConfirmationInvitation, ids["invitation"])
         assert invitation.status == "viewed"
@@ -367,6 +368,8 @@ def test_sixth_wrong_verification_is_rejected_after_five_attempts(confirmation_a
     with app.app_context():
         invitation = database.session.get(BalanceConfirmationInvitation, ids["invitation"])
         assert invitation.failed_attempts == 5
+        assert invitation.status == "pending"
+        assert invitation.verified_at is None
 
 
 @pytest.mark.database
@@ -413,8 +416,8 @@ def test_successful_verification_resets_the_claim_counter(confirmation_attempt_s
         assert invitation.failed_attempts == 0
 
 
-def test_correo_unicode_no_rompe_la_comparacion(confirmation_attempt_scenario):
-    """La comparación en tiempo constante admite direcciones no ASCII."""
+def test_correo_unicode_es_aceptado(confirmation_attempt_scenario):
+    """La verificación admite la dirección Unicode exacta de la invitación."""
     app, ids = confirmation_attempt_scenario
     email = "cliente@exämple.test"
     with app.app_context():
@@ -448,8 +451,7 @@ def test_nombres_largos_se_acotan_al_verificar(confirmation_attempt_scenario):
     assert respuesta.status_code == 302
     with client.session_transaction() as sesion:
         nombres = next(valor for clave, valor in sesion.items() if clave.startswith("verified_confirmation_name_"))
-    assert len(nombres[0]) <= 100
-    assert len(nombres[1]) <= 100
+    assert nombres == ("N" * 100, "A" * 100)
 
 
 def test_pagina_publica_no_se_cachea(confirmation_attempt_scenario):
@@ -512,7 +514,7 @@ def test_invitacion_terminal_no_muta_al_verificar(confirmation_attempt_scenario,
 
     respuesta = _post_verification(app, ids["token"], "123456")
 
-    assert respuesta.status_code in {302, 400, 404, 410}
+    assert respuesta.status_code == 302
     with app.app_context():
         invitacion = database.session.get(BalanceConfirmationInvitation, ids["invitation"])
         assert invitacion.status == status
@@ -755,7 +757,7 @@ def test_dos_respuestas_concurrentes_registran_una_sola(confirmation_1839_scenar
     with ThreadPoolExecutor(max_workers=2) as workers:
         statuses = list(workers.map(lambda args: respond(*args), ((clients[0], "confirmed"), (clients[1], "disputed"))))
 
-    assert all(status in {200, 302} for status in statuses), statuses
+    assert sorted(statuses) == [200, 302], statuses
     with app.app_context():
         confirmation = database.session.get(BalanceConfirmation, ids["confirmation"])
         invitation = database.session.get(BalanceConfirmationInvitation, ids["invitation"])

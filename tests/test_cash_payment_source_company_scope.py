@@ -20,6 +20,7 @@ from cacao_accounting.database import (
     Currency,
     DocumentRelation,
     Entity,
+    GLEntry,
     Modules,
     PaymentEntry,
     PaymentReference,
@@ -233,6 +234,7 @@ def test_payment_post_rejects_unscoped_source_without_persisting(app, entorno_co
         payment_count_before = database.session.query(PaymentEntry).count()
         reference_count_before = database.session.query(PaymentReference).count()
         relation_count_before = database.session.query(DocumentRelation).filter_by(target_type="payment_entry").count()
+        ledger_count_before = database.session.query(GLEntry).filter_by(voucher_type="payment_entry").count()
 
     payload = {
         "payment_type": "pay",
@@ -261,6 +263,7 @@ def test_payment_post_rejects_unscoped_source_without_persisting(app, entorno_co
         assert database.session.query(PaymentEntry).count() == payment_count_before
         assert database.session.query(PaymentReference).count() == reference_count_before
         assert database.session.query(DocumentRelation).filter_by(target_type="payment_entry").count() == relation_count_before
+        assert database.session.query(GLEntry).filter_by(voucher_type="payment_entry").count() == ledger_count_before
 
 
 @pytest.mark.parametrize(

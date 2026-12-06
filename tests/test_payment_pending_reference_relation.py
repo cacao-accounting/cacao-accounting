@@ -35,7 +35,7 @@ def _payment() -> tuple[str, str]:
         party_id=customer_id,
         posting_date=FECHA,
         received_amount=Decimal("100"),
-        paid_amount=Decimal("100"),
+        paid_amount=Decimal("0"),
         currency="NIO",
         transaction_currency="NIO",
         base_currency="NIO",

@@ -19,6 +19,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.form_lines import form_line_items
 
@@ -151,6 +152,12 @@ from cacao_accounting.logistics import copy_logistics, logistics_values
 
 from cacao_accounting.i18n import LazyText, _, _l
 
+EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC = (
+    "El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."
+)
+LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG = "La compañía requiere una moneda funcional configurada."
+
+
 logger = getLogger(__name__)
 
 compras = Blueprint("compras", __name__, template_folder="templates")
@@ -162,11 +169,11 @@ PURCHASE_DEBIT_NOTE = "purchase_debit_note"
 PURCHASE_CREDIT_NOTE = "purchase_credit_note"
 
 
-FACTURA_COMPRA_LABEL = _l("Factura de Compra")
+FACTURA_DE_COMPRA = _l("Factura de Compra")
 
 COMPRAS_IMPORT_LANDED_COST_ENDPOINT = "compras.compras_import_landed_cost"
 
-COMPRAS_PROVEEDOR_ENDPOINT = "compras.compras_proveedor"
+ROUTE_COMPRAS_PROVEEDOR = "compras.compras_proveedor"
 
 COMPRAS_COMPARATIVO_OFERTAS_ENDPOINT = "compras.compras_comparativo_ofertas"
 
@@ -174,7 +181,6 @@ DOCUMENT_REQUIRES_LINE_MSG = _l("El documento requiere al menos una línea.")
 
 SOLICITUD_CANCELACION_PENDIENTE_MSG = _l("Solicitud de cancelación enviada para aprobación (Pendiente de Cancelación).")
 
-FACTURA_DE_COMPRA = FACTURA_COMPRA_LABEL
 
 COMPRAS_FACTURA_COMPRA_DEVOLUCION_LISTA_HTML = "compras/factura_compra_devolucion_lista.html"
 
@@ -206,7 +212,6 @@ ROUTE_COMPRAS_SOLICITUD_COTIZACION = "compras.compras_solicitud_cotizacion"
 
 ROUTE_COMPRAS_COTIZACION_PROVEEDOR = "compras.compras_cotizacion_proveedor"
 
-ROUTE_COMPRAS_PROVEEDOR = COMPRAS_PROVEEDOR_ENDPOINT
 
 LABEL_SOLICITUD_COMPRA = _l("Solicitud de Compra")
 
@@ -214,7 +219,7 @@ LABEL_SOLICITUD_COTIZACION = _l("Solicitud de Cotización")
 
 LABEL_ORDEN_COMPRA = _l("Orden de Compra")
 
-LABEL_FACTURA_COMPRA_LONG = FACTURA_COMPRA_LABEL
+LABEL_FACTURA_COMPRA_LONG = FACTURA_DE_COMPRA
 
 IMPORT_LANDED_COST = "import_landed_cost"
 
@@ -655,7 +660,7 @@ def _handle_supplier_quotation_update(registro: SupplierQuotation, form: dict, q
         database.session.commit()
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(ROUTE_COMPRAS_COTIZACION_PROVEEDOR, quotation_id=quotation_id))
     flash(_("Cotizacion de proveedor actualizada correctamente."), "success")
     return redirect(url_for(ROUTE_COMPRAS_COTIZACION_PROVEEDOR, quotation_id=quotation_id))
@@ -790,6 +795,8 @@ def _add_award_order_lines(order: PurchaseOrder, lines: list[PurchaseQuotationAw
             or not source.uom
         ):
             raise PurchaseSourcingError(_("La línea de oferta adjudicada ya no está disponible."))
+        amount = quantize_currency_amount(award_line.amount, order.transaction_currency)
+        exchange_rate = Decimal(str(order.exchange_rate or "1"))
         line = PurchaseOrderItem(
             purchase_order_id=order.id,
             item_code=award_line.item_code,
@@ -797,7 +804,9 @@ def _add_award_order_lines(order: PurchaseOrder, lines: list[PurchaseQuotationAw
             qty=award_line.qty,
             uom=source.uom if source else None,
             rate=award_line.rate,
-            amount=award_line.amount,
+            amount=amount,
+            base_rate=Decimal(str(award_line.rate or 0)) * exchange_rate,
+            base_amount=quantize_currency_amount(amount * exchange_rate, order.base_currency),
         )
         line.qty_in_base_uom = _award_line_base_quantity(award_line, source, _award_decimal(award_line.qty))
         database.session.add(line)
@@ -813,10 +822,10 @@ def _add_award_order_lines(order: PurchaseOrder, lines: list[PurchaseQuotationAw
             uom=line.uom,
             qty_in_base_uom=line.qty_in_base_uom,
             rate=award_line.rate,
-            amount=award_line.amount,
+            amount=amount,
         )
         total_qty += award_line.qty
-        total += award_line.amount
+        total += amount
     return total_qty, total
 
 
@@ -852,6 +861,7 @@ def _create_purchase_orders_from_award(award: PurchaseQuotationAward) -> list[Pu
         )
         _copy_logistics(order, quotation or rfq)
         order.landed_cost_estimates_json = _landed_cost_snapshot(source=quotation or rfq)
+        order.exchange_rate = _purchase_exchange_rate(order.company, order.posting_date, order.transaction_currency)
         database.session.add(order)
         database.session.flush()
         assign_document_identifier(
@@ -865,8 +875,7 @@ def _create_purchase_orders_from_award(award: PurchaseQuotationAward) -> list[Pu
         order.total = total
         order.net_total = total
         order.grand_total = total
-        order.exchange_rate = _purchase_exchange_rate(order.company, order.posting_date, order.transaction_currency)
-        order.base_total = (total * order.exchange_rate).quantize(Decimal("0.0001"))
+        order.base_total = quantize_currency_amount(total * order.exchange_rate, order.base_currency)
         log_create(order)
         orders.append(order)
     return orders
@@ -1017,86 +1026,95 @@ def _msg_item_no_comprable(item_code: str) -> str:
     return _("El item %(item_code)s no está habilitado para compra.") % {"item_code": item_code}
 
 
-# complexipy: ignore - parser de formulario preexistente; excepción documentada (AGENTS: complejidad tolerada).
+def _save_purchase_order_line(
+    order: Any,
+    i: int,
+    item_code: str,
+    award_items: list[Any],
+    award_source: Any,
+    exchange_rate: Decimal,
+) -> tuple[Decimal, Decimal]:
+    """Valida y persiste una línea de orden de compra."""
+    qty = _form_decimal(f"qty_{i}", "1")
+    if qty <= 0:
+        raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
+    item_obj = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+    if not item_obj:
+        raise DocumentFlowError(_msg_item_inexistente(item_code), 400)
+    if not item_obj.is_active or not item_obj.is_purchase_item:
+        raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
+    rate = _form_decimal(f"rate_{i}", "0")
+    uom = request.form.get(f"uom_{i}") or None
+    if award_items:
+        source_item_id = request.form.get(f"source_item_id_{i}") or ""
+        award_line = _award_line_for_request(item_code, source_item_id, award_items, award_source)
+        if award_line is None or not _award_conditions_match(award_line, uom or "", rate):
+            raise DocumentFlowError(_("La línea debe conservar la UOM y el precio adjudicados."), 400)
+        quotation_line = database.session.get(SupplierQuotationItem, award_line.supplier_quotation_item_id)
+        qty_in_base_uom = _award_line_base_quantity(award_line, quotation_line, qty)
+        rate = _award_decimal(award_line.rate)
+        uom = quotation_line.uom
+    else:
+        qty_in_base_uom = _relation_qty_in_base_uom(item_obj, qty, uom)
+    raw_amount = (qty * rate) if award_items else _line_amount(i)
+    amount = quantize_currency_amount(raw_amount, order.transaction_currency)
+    linea = PurchaseOrderItem(
+        purchase_order_id=order.id,
+        item_code=item_code,
+        item_name=request.form.get(f"item_name_{i}", ""),
+        description=request.form.get(f"description_{i}"),
+        qty=qty,
+        uom=uom,
+        rate=rate,
+        amount=amount,
+    )
+    linea.qty_in_base_uom = qty_in_base_uom
+    linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, order.base_currency)
+    database.session.add(linea)
+    database.session.flush()
+    _create_line_relation(
+        i,
+        "purchase_order",
+        order.id,
+        linea.id,
+        qty,
+        uom,
+        rate,
+        amount,
+        qty_in_base_uom if award_items else None,
+    )
+    _create_purchase_request_relation_from_supplier_quotation(
+        request.form.get(f"source_id_{i}"),
+        request.form.get(f"source_item_id_{i}"),
+        order.id,
+        linea.id,
+        qty,
+        uom,
+        rate,
+        amount,
+    )
+    return qty, amount
+
+
 def _save_purchase_order_items(order_id: str, award_source: Any = None) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una orden de compra desde el formulario."""
     order = database.session.get(PurchaseOrder, order_id)
-    exchange_rate = _purchase_exchange_rate(
-        order.company if order else None,
-        order.posting_date if order else None,
-        order.transaction_currency if order else None,
+    if order is None:
+        raise DocumentFlowError(_("La orden de compra no existe."), 404)
+    exchange_rate = _purchase_exchange_rate(order.company, order.posting_date, order.transaction_currency)
+    award_items = (
+        _award_items(database.session.get(PurchaseQuotationAward, order.purchase_award_id)) if order.purchase_award_id else []
     )
     total_qty = Decimal("0")
     total = Decimal("0")
     line_count = 0
-    award_items = (
-        _award_items(database.session.get(PurchaseQuotationAward, order.purchase_award_id))
-        if order and order.purchase_award_id
-        else []
-    )
     for i, item_code in form_line_items(request.form, "item_code"):
-        if item_code.strip():
-            qty = _form_decimal(f"qty_{i}", "1")
-            if qty <= 0:
-                raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
-            item_obj = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
-            if not item_obj:
-                raise DocumentFlowError(_msg_item_inexistente(item_code), 400)
-            if not item_obj.is_active or not item_obj.is_purchase_item:
-                raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
-            rate = _form_decimal(f"rate_{i}", "0")
-            uom = request.form.get(f"uom_{i}") or None
-            qty_in_base_uom: Decimal
-            if award_items:
-                source_item_id = request.form.get(f"source_item_id_{i}") or ""
-                award_line = _award_line_for_request(item_code, source_item_id, award_items, award_source)
-                if award_line is None or not _award_conditions_match(award_line, uom or "", rate):
-                    raise DocumentFlowError(_("La línea debe conservar la UOM y el precio adjudicados."), 400)
-                quotation_line = database.session.get(SupplierQuotationItem, award_line.supplier_quotation_item_id)
-                qty_in_base_uom = _award_line_base_quantity(award_line, quotation_line, qty)
-                rate = _award_decimal(award_line.rate)
-                uom = quotation_line.uom
-            else:
-                qty_in_base_uom = _relation_qty_in_base_uom(item_obj, qty, uom)
-            amount = (qty * rate).quantize(Decimal("0.0001")) if award_items else _line_amount(i)
-            linea = PurchaseOrderItem(
-                purchase_order_id=order_id,
-                item_code=item_code,
-                item_name=request.form.get(f"item_name_{i}", ""),
-                description=request.form.get(f"description_{i}"),
-                qty=qty,
-                uom=uom,
-                rate=rate,
-                amount=amount,
-            )
-            linea.qty_in_base_uom = qty_in_base_uom
-            linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate)
-            database.session.add(linea)
-            database.session.flush()
-            _create_line_relation(
-                i,
-                "purchase_order",
-                order_id,
-                linea.id,
-                qty,
-                uom,
-                rate,
-                amount,
-                qty_in_base_uom if award_items else None,
-            )
-            _create_purchase_request_relation_from_supplier_quotation(
-                request.form.get(f"source_id_{i}"),
-                request.form.get(f"source_item_id_{i}"),
-                order_id,
-                linea.id,
-                qty,
-                uom,
-                rate,
-                amount,
-            )
-            total_qty += qty
-            total += amount
-            line_count += 1
+        if not item_code.strip():
+            continue
+        qty, amount = _save_purchase_order_line(order, i, item_code, award_items, award_source, exchange_rate)
+        total_qty += qty
+        total += amount
+        line_count += 1
     if line_count == 0:
         raise DocumentFlowError(DOCUMENT_REQUIRES_LINE_MSG, 400)
     return total_qty, total
@@ -1322,7 +1340,9 @@ def _save_purchase_receipt_items(receipt_id: str) -> tuple[Decimal, Decimal]:
             amount = qty * rate
             linea.rate = rate
             linea.amount = amount
-            linea.base_amount, _base_rate = _compute_base_amounts(amount, exchange_rate)
+            amount = quantize_currency_amount(amount, receipt.transaction_currency)
+            linea.amount = amount
+            linea.base_amount, _base_rate = _compute_base_amounts(linea.amount, exchange_rate, receipt.base_currency)
             database.session.add(linea)
             database.session.flush()
             _create_line_relation(i, "purchase_receipt", receipt_id, linea.id, qty, uom, rate, amount)
@@ -1397,7 +1417,9 @@ def _save_purchase_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
                 serial_no=request.form.get(f"serial_no_{i}") or None,
             )
             linea.qty_in_base_uom = _relation_qty_in_base_uom(linea, qty, uom)
-            linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate)
+            amount = quantize_currency_amount(amount, invoice.transaction_currency)
+            linea.amount = amount
+            linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, invoice.base_currency)
             database.session.add(linea)
             database.session.flush()
             _create_line_relation(i, target_type, invoice_id, linea.id, qty, uom, rate, amount)
@@ -2027,7 +2049,7 @@ def _create_purchase_order_from_request(form: dict):
         orden.net_total = total
         orden.grand_total = total
         orden.exchange_rate = _purchase_exchange_rate(company, posting_date, transaction_currency)
-        orden.base_total = (total * orden.exchange_rate).quantize(Decimal("0.0001"))
+        orden.base_total = quantize_currency_amount(total * orden.exchange_rate, orden.base_currency)
         log_create(orden)
         database.session.commit()
         flash(_("Orden de compra creada correctamente."), "success")
@@ -2056,7 +2078,7 @@ def _check_optimistic_version(registro: Any) -> str | None:
     if submitted != current:
         database.session.rollback()
         flash(
-            _("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."),
+            _(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC),
             "danger",
         )
         return "stale"
@@ -2144,7 +2166,7 @@ def _update_purchase_order_from_request(registro: PurchaseOrder):
     registro.net_total = total
     registro.grand_total = total
     registro.exchange_rate = _purchase_exchange_rate(registro.company, registro.posting_date, registro.transaction_currency)
-    registro.base_total = (total * registro.exchange_rate).quantize(Decimal("0.0001"))
+    registro.base_total = quantize_currency_amount(total * registro.exchange_rate, registro.base_currency)
     after_state = _capture_purchase_state(registro)
     log_update(registro, before=before_state, after=after_state)
     try:
@@ -2292,7 +2314,7 @@ def _handle_purchase_quotation_edit_post(registro):
         database.session.commit()
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COTIZACION, quotation_id=registro.id))
     except ValueError as exc:
         database.session.rollback()
@@ -2345,6 +2367,11 @@ def _create_purchase_receipt_from_form():
         from_order = request.form.get("from_order") or None
         source, from_order = _resolve_receipt_creation_source(from_receipt, from_order)
         company, transaction_currency = _validate_purchase_flow_header(source)
+        from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+
+        base_currency = company_functional_currency(company)
+        if not base_currency:
+            raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
         supplier_id = supplier_id or getattr(source, "supplier_id", None)
         if from_receipt:
             _validate_purchase_return_supplier(source, supplier_id, company)
@@ -2361,6 +2388,7 @@ def _create_purchase_receipt_from_form():
             purchase_order_id=getattr(source, "purchase_order_id", None) if from_receipt else from_order,
             remarks=request.form.get("remarks"),
             transaction_currency=transaction_currency,
+            base_currency=base_currency,
             is_return=bool(from_receipt),
             reversal_of=source.id if from_receipt else None,
             docstatus=0,
@@ -2396,7 +2424,7 @@ def _handle_purchase_receipt_edit_post(registro):
         return _apply_purchase_receipt_edit(registro)
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(COMPRAS_COMPRAS_RECEPCION, receipt_id=registro.id))
     except ValueError as exc:
         database.session.rollback()
@@ -2445,22 +2473,24 @@ def _apply_purchase_receipt_edit(registro):
 def _set_purchase_receipt_totals(receipt: PurchaseReceipt, total: Decimal) -> None:
     """Recalcula importes transaccionales y funcionales de una recepción."""
     from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+    from cacao_accounting.currency_precision import quantize_currency_amount
 
-    receipt.total = receipt.grand_total = total
     if not receipt.transaction_currency:
         raise ValueError(_("La recepción requiere una moneda transaccional explicita antes de recalcular totales."))
     base_currency_value = company_functional_currency(receipt.company)
     if not base_currency_value:
-        raise ValueError(_("La compañía requiere una moneda funcional configurada."))
+        raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
     receipt.base_currency = base_currency_value
     receipt.exchange_rate = _purchase_exchange_rate(receipt.company, receipt.posting_date, receipt.transaction_currency)
-    receipt.base_total = (total * receipt.exchange_rate).quantize(Decimal("0.0001"))
+    receipt.total = receipt.grand_total = quantize_currency_amount(total, receipt.transaction_currency)
+    receipt.base_total = quantize_currency_amount(receipt.total * receipt.exchange_rate, base_currency_value)
 
 
 def _set_purchase_document_totals(document: Any, total: Decimal) -> None:
     """Recalcula totales transaccionales y funcionales de documentos de compras."""
     from cacao_accounting.document_flow.currency_resolver import company_functional_currency
     from cacao_accounting.numbers import coerce_decimal
+    from cacao_accounting.currency_precision import quantize_currency_amount
 
     total = coerce_decimal(total, "total")
     document.total = total
@@ -2470,11 +2500,15 @@ def _set_purchase_document_totals(document: Any, total: Decimal) -> None:
         raise ValueError(_("El documento de compras requiere una moneda transaccional explicita antes de recalcular totales."))
     base_currency_value = company_functional_currency(document.company)
     if not base_currency_value:
-        raise ValueError(_("La compañía requiere una moneda funcional configurada."))
+        raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
     document.base_currency = base_currency_value
     document.exchange_rate = _purchase_exchange_rate(document.company, document.posting_date, document.transaction_currency)
     exchange_rate = coerce_decimal(document.exchange_rate, "tipo_cambio")
-    document.base_total = (total * exchange_rate).quantize(Decimal("0.0001"))
+    total = quantize_currency_amount(total, document.transaction_currency)
+    document.total = total
+    if hasattr(document, "grand_total"):
+        document.grand_total = total
+    document.base_total = quantize_currency_amount(total * exchange_rate, base_currency_value)
 
 
 def _validate_purchase_source_link(document: Any, source_type: str, source_id: str, items: Sequence[Any] | None = None) -> Any:
@@ -2878,10 +2912,10 @@ def _purchase_invoice_transaction_config(
     }
 
 
-def _compute_base_amounts(amount: Decimal, exchange_rate: Decimal | None = None) -> tuple[Decimal, Decimal]:
+def _compute_base_amounts(amount: Decimal, exchange_rate: Decimal | None, base_currency: str) -> tuple[Decimal, Decimal]:
     """S2P-09: Calcula monto base aplicando tipo de cambio. Retorna (base_amount, effective_rate)."""
     rate = exchange_rate if exchange_rate and exchange_rate > 0 else Decimal("1")
-    return (amount * rate).quantize(Decimal("0.0001")), rate
+    return quantize_currency_amount(amount * rate, base_currency), rate
 
 
 def _purchase_exchange_rate(company: str | None, posting_date: Any, transaction_currency: str | None) -> Decimal:
@@ -3324,6 +3358,7 @@ def _validate_purchase_reversal_of(
     receipt_id: str | None = None,
 ) -> None:
     """Valida origen, moneda, enlaces y limite acumulado de una nota de compra."""
+    del posting_date
     source = _load_reversal_source(reversal_of, lock_source)
     _validate_reversal_source(source, supplier_id, company, reversal_of)
     if transaction_currency:
@@ -3379,6 +3414,7 @@ def _refresh_purchase_reversal_source(invoice: PurchaseInvoice) -> None:
     """Actualiza el saldo derivado de la factura origen después de una reversión."""
     from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
 
+    refresh_outstanding_amount_cache(invoice)
     source = database.session.get(PurchaseInvoice, invoice.reversal_of)
     if source:
         refresh_outstanding_amount_cache(source)
@@ -3774,11 +3810,14 @@ def _validate_purchase_invoice_source(factura: PurchaseInvoice, items: Sequence[
 
 def _finalize_purchase_invoice(factura: PurchaseInvoice, total: Decimal, context: dict[str, Any]) -> None:
     """Calculate totals, validate reversal limits and persist invoice evidence."""
-    factura.total = total
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     # S2P-09: Aplicar tipo de cambio si transaction_currency está definida
     fx_rate = _purchase_exchange_rate(factura.company, factura.posting_date, factura.transaction_currency)
     factura.exchange_rate = fx_rate
-    base_total, _base = _compute_base_amounts(total, fx_rate)
+    total = quantize_currency_amount(total, factura.transaction_currency)
+    base_total, _base = _compute_base_amounts(total, fx_rate, factura.base_currency)
+    base_total = quantize_currency_amount(base_total, factura.base_currency)
     items = _active_invoice_items(factura.id)
     grand_total = calculate_document_total_with_taxes(
         factura,
@@ -3787,7 +3826,10 @@ def _finalize_purchase_invoice(factura: PurchaseInvoice, total: Decimal, context
         request.form.get("tax_summary_payload"),
         request.form.get("tax_lines_payload"),
     )
-    base_grand_total, _base2 = _compute_base_amounts(grand_total, fx_rate)
+    grand_total = quantize_currency_amount(grand_total, factura.transaction_currency)
+    base_grand_total, _base2 = _compute_base_amounts(grand_total, fx_rate, factura.base_currency)
+    base_grand_total = quantize_currency_amount(base_grand_total, factura.base_currency)
+    factura.total = total
     factura.base_total = base_total
     factura.grand_total = grand_total
     factura.base_grand_total = base_grand_total
@@ -3918,7 +3960,11 @@ def _handle_purchase_invoice_edit_post(registro):
         _validate_purchase_invoice_source(registro, items)
         fx_rate = _purchase_exchange_rate(registro.company, registro.posting_date, registro.transaction_currency)
         registro.exchange_rate = fx_rate
-        base_total, _base = _compute_base_amounts(total, fx_rate)
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
+        total = quantize_currency_amount(total, registro.transaction_currency)
+        base_total, _base = _compute_base_amounts(total, fx_rate, registro.base_currency)
+        base_total = quantize_currency_amount(base_total, registro.base_currency)
         grand_total = calculate_document_total_with_taxes(
             registro,
             total,
@@ -3926,7 +3972,9 @@ def _handle_purchase_invoice_edit_post(registro):
             request.form.get("tax_summary_payload"),
             request.form.get("tax_lines_payload"),
         )
-        base_grand_total, _base2 = _compute_base_amounts(grand_total, fx_rate)
+        grand_total = quantize_currency_amount(grand_total, registro.transaction_currency)
+        base_grand_total, _base2 = _compute_base_amounts(grand_total, fx_rate, registro.base_currency)
+        base_grand_total = quantize_currency_amount(base_grand_total, registro.base_currency)
         registro.total = total
         registro.base_total = base_total
         registro.grand_total = grand_total
@@ -3941,7 +3989,7 @@ def _handle_purchase_invoice_edit_post(registro):
         return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=registro.id))
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=registro.id))
     except ValueError as exc:
         database.session.rollback()
@@ -4043,10 +4091,10 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
             weight_uoms.add(weight_uom)
         if volume > 0:
             volume_uoms.add(volume_uom)
-        amount = qty * rate
+        amount = quantize_currency_amount(qty * rate, registro.transaction_currency)
         exchange_rate = Decimal(str(registro.exchange_rate or "1"))
-        base_rate = (rate * exchange_rate).quantize(Decimal("0.0001"))
-        base_amount = (amount * exchange_rate).quantize(Decimal("0.0001"))
+        base_rate = rate * exchange_rate
+        base_amount = quantize_currency_amount(amount * exchange_rate, registro.base_currency)
         total += amount
         database.session.add(
             ImportLandedCostItem(
@@ -4110,13 +4158,16 @@ def _save_import_landed_cost_charges(registro: ImportLandedCost) -> Decimal:
         )
         if amount <= 0:
             raise ValueError(_("El monto debe ser mayor que cero."))
+        amount = quantize_currency_amount(amount, registro.transaction_currency)
+        if amount <= 0:
+            raise ValueError(_("El monto debe ser mayor que cero después de aplicar la precisión de la moneda."))
         account_id = data.get("account_id") or None
         if account_id:
             account = database.session.get(Accounts, account_id)
             if account is None or account.entity != registro.company:
                 raise ValueError(_("La cuenta contable indicada no existe para la compañía."))
         exchange_rate = Decimal(str(registro.exchange_rate or "1"))
-        base_amount = (amount * exchange_rate).quantize(Decimal("0.0001"))
+        base_amount = quantize_currency_amount(amount * exchange_rate, registro.base_currency)
         total += amount
         database.session.add(
             ImportLandedCostCharge(
@@ -4138,6 +4189,7 @@ def _link_landed_cost_to_invoice(
     company: str,
 ) -> None:
     """Crea relaciones documentales entre la factura de compra y el costo de importacion."""
+    del company
     from cacao_accounting.document_flow import create_document_relation
 
     invoice_items = _active_invoice_items(from_invoice_id)
@@ -4292,7 +4344,7 @@ def _update_import_landed_cost_from_request(registro: ImportLandedCost):
         return _apply_import_landed_cost_edit(registro)
     except StaleDataError:
         database.session.rollback()
-        flash(_("El documento fue modificado por otro usuario. Recargue la página e intente nuevamente."), "danger")
+        flash(_(EL_DOCUMENTO_FUE_MODIFICADO_POR_OTRO_USUARIO_REC), "danger")
         return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
     except ValueError as exc:
         # #2382: una línea o cargo inválido revierte la recreación completa;

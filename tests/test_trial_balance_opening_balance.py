@@ -360,6 +360,7 @@ def test_grupo_grande_limita_las_filas_y_conserva_saldo_acumulado(opening_balanc
 
 def test_detalle_de_movimientos_suma_apertura_del_libro_y_cuenta(opening_balance_scenario, app):
     """El saldo de mayo parte de abril y excluye la apertura de otro libro."""
+    del opening_balance_scenario
     with app.app_context():
         selected_book = database.session.execute(select(Book).where(Book.code == "TB2190")).scalar_one()
         account = database.session.execute(

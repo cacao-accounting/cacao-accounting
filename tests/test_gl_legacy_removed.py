@@ -9,6 +9,8 @@ operativo es el módulo de comprobantes (``/accounting/journal/...``); las rutas
 legacy no deben seguir simulando una pantalla funcional.
 """
 
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 import json
@@ -85,18 +87,20 @@ def test_rutas_gl_legacy_estan_retiradas(contabilidad_admin, ruta):
     assert client.get(ruta).status_code == 404
 
 
-@pytest.mark.parametrize("ruta", ["/accounting/journal/list", "/accounting/journal/new"])
-def test_flujo_canonico_de_comprobantes_sigue_disponible(contabilidad_admin, ruta):
-    """El flujo operativo de comprobantes conserva sus pantallas."""
+def test_formulario_canonico_de_comprobantes_expone_payload(contabilidad_admin):
+    """El formulario canónico presenta el campo que acepta su contrato HTTP."""
     client = contabilidad_admin.test_client()
     _iniciar(client)
 
-    response = client.get(ruta)
+    response = client.get("/accounting/journal/new")
 
     assert response.status_code == 200
+    assert b'<form class="ca-journal-form"' in response.data
+    assert b'name="journal_payload"' in response.data
 
 
-def test_flujo_canonico_crea_y_contabiliza_comprobante_por_http(app, entorno_contable, authenticated_client):
+@pytest.mark.usefixtures("entorno_contable")
+def test_flujo_canonico_crea_y_contabiliza_comprobante_por_http(app, authenticated_client):
     """La ruta canónica permite crear un borrador y publicarlo en GL."""
     from cacao_accounting.database import ComprobanteContable, GLEntry
 
@@ -135,3 +139,8 @@ def test_flujo_canonico_crea_y_contabiliza_comprobante_por_http(app, entorno_con
         assert journal.status == "submitted"
         assert len(entries) == 2
         assert {entry.ledger_id for entry in entries} == {primary_book_id}
+
+    listing = client.get("/accounting/journal/list")
+
+    assert listing.status_code == 200
+    assert reference.encode() in listing.data

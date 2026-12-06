@@ -3,9 +3,9 @@
 
 """Los lectores aplican límites antes de expandir archivos tabulares."""
 
+import builtins
 import csv
 import struct
-from io import StringIO
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import openpyxl
@@ -19,7 +19,6 @@ from cacao_accounting.imports.readers import limits
 from cacao_accounting.imports.readers import ods_reader
 from cacao_accounting.imports.readers import xls_reader
 from cacao_accounting.imports.readers.csv_reader import CSVReader
-from cacao_accounting.imports.readers.csv_reader import _validate_shape
 from cacao_accounting.imports.readers.ods_reader import ODSReader
 from cacao_accounting.imports.readers.limits import ImportReadLimitError, ReadBudget, validate_archive_size
 from cacao_accounting.imports.readers.xls_reader import XLSReader
@@ -50,6 +49,20 @@ def _write_ods(path, header, cells, row_repeat="1"):
     sheet.addElement(data_row)
     document.spreadsheet.addElement(sheet)
     document.save(str(path))
+
+
+def _observe_workbook_close(workbook, monkeypatch):
+    """Observa el cierre sin depender del estado interno de openpyxl."""
+    observed = {"closed": False}
+    original_close = workbook.close
+
+    def close():
+        observed["closed"] = True
+        original_close()
+
+    monkeypatch.setattr(workbook, "close", close)
+    monkeypatch.setattr(openpyxl, "load_workbook", lambda *args, **kwargs: workbook)
+    return observed
 
 
 def test_read_budget_rejects_rows_columns_and_cells(monkeypatch):
@@ -93,6 +106,11 @@ def test_csv_reader_rejects_oversized_file_before_reading(tmp_path, monkeypatch)
     path.write_text("name\nAna\n", encoding="utf-8")
     monkeypatch.setattr(limits, "MAX_IMPORT_FILE_BYTES", 1)
 
+    def forbidden_open(*args, **kwargs):
+        raise AssertionError("El lector no debe abrir un archivo que excede el tamaño permitido")
+
+    monkeypatch.setattr(builtins, "open", forbidden_open)
+
     with pytest.raises(ImportReadLimitError):
         CSVReader().read(str(path))
 
@@ -119,13 +137,19 @@ def test_csv_reader_reads_valid_and_empty_files(tmp_path):
     assert result.rows == [["Ana"]]
 
 
-def test_csv_shape_preflight_counts_delimiters_outside_quoted_fields(monkeypatch):
-    """El preflight limita columnas sin contar separadores dentro de comillas."""
+def test_csv_reader_counts_delimiters_outside_quoted_fields(tmp_path, monkeypatch):
+    """El lector conserva comas citadas y rechaza filas con demasiadas columnas."""
+    path = tmp_path / "quoted.csv"
+    path.write_text('name,detail\nAna,"north,east"\n', encoding="utf-8")
     monkeypatch.setattr(limits, "MAX_IMPORT_COLUMNS", 2)
-    _validate_shape(StringIO('name,detail\nAna,"north,east"\n'), csv.get_dialect("excel"))
+    result = CSVReader().read(str(path))
 
+    assert result.columns == ["name", "detail"]
+    assert result.rows == [["Ana", "north,east"]]
+
+    path.write_text("a,b,c\n", encoding="utf-8")
     with pytest.raises(ImportReadLimitError):
-        _validate_shape(StringIO("a,b,c\n"), csv.get_dialect("excel"))
+        CSVReader().read(str(path))
 
 
 def test_xlsx_reader_checks_dimensions_before_streaming_rows(tmp_path, monkeypatch):
@@ -150,6 +174,11 @@ def test_xlsx_reader_checks_uncompressed_archive_size_before_openpyxl(tmp_path, 
     workbook.active.append(["name", "Ana"])
     workbook.save(path)
     monkeypatch.setattr(limits, "MAX_IMPORT_ARCHIVE_BYTES", 1)
+
+    def forbidden_load(*args, **kwargs):
+        raise AssertionError("Openpyxl no debe abrir un archivo que excede el presupuesto ZIP")
+
+    monkeypatch.setattr(openpyxl, "load_workbook", forbidden_load)
 
     with pytest.raises(ImportReadLimitError):
         XLSXReader().read(str(path))
@@ -225,7 +254,7 @@ def test_archive_preflight_rejects_unsupported_compression(tmp_path):
         validate_archive_size(str(path))
 
 
-def test_xlsx_reader_streams_valid_rows_and_closes_workbook(tmp_path):
+def test_xlsx_reader_streams_valid_rows_and_closes_workbook(tmp_path, monkeypatch):
     """XLSX devuelve una tabla válida desde el lector en modo read-only."""
     path = tmp_path / "valid.xlsx"
     workbook = openpyxl.Workbook()
@@ -233,11 +262,14 @@ def test_xlsx_reader_streams_valid_rows_and_closes_workbook(tmp_path):
     worksheet.append(["name", "group"])
     worksheet.append(["Ana", "A"])
     workbook.save(path)
+    loaded_workbook = openpyxl.load_workbook(path, data_only=False, read_only=True)
+    close_observed = _observe_workbook_close(loaded_workbook, monkeypatch)
 
     result = XLSXReader().read(str(path))
 
     assert result.columns == ["name", "group"]
     assert result.rows == [["Ana", "A"]]
+    assert close_observed["closed"]
 
 
 def test_xlsx_reader_ignores_understated_worksheet_dimension(tmp_path):
@@ -262,15 +294,18 @@ def test_xlsx_reader_ignores_understated_worksheet_dimension(tmp_path):
     assert result.rows == [["Ana", "A"]]
 
 
-def test_xlsx_reader_returns_empty_workbook_and_closes_it(tmp_path):
+def test_xlsx_reader_returns_empty_workbook_and_closes_it(tmp_path, monkeypatch):
     """XLSX mantiene el resultado vacío cuando no existe una fila de encabezado."""
     path = tmp_path / "empty.xlsx"
     openpyxl.Workbook().save(path)
+    loaded_workbook = openpyxl.load_workbook(path, data_only=False, read_only=True)
+    close_observed = _observe_workbook_close(loaded_workbook, monkeypatch)
 
     result = XLSXReader().read(str(path))
 
     assert result.columns == []
     assert result.rows == []
+    assert close_observed["closed"]
 
 
 def test_xls_reader_checks_sheet_dimensions_before_copying_rows(tmp_path, monkeypatch):
@@ -330,10 +365,23 @@ def test_xls_biff_preflight_rejects_large_coordinates_before_sheet_load(monkeypa
         xls_reader._validate_sheet_extent(Workbook())
 
 
-def test_xls_biff_preflight_fails_closed_without_sheet_metadata():
+def test_xls_reader_fails_closed_without_sheet_metadata(tmp_path, monkeypatch):
     """La ausencia de datos para preflight no permite cargar una hoja sin límites."""
+    path = tmp_path / "missing-metadata.xls"
+    path.write_bytes(b"xls")
+
+    class Workbook:
+        released = False
+
+        def release_resources(self):
+            self.released = True
+
+    workbook = Workbook()
+    monkeypatch.setattr(xls_reader.xlrd, "open_workbook", lambda *args, **kwargs: workbook)
+
     with pytest.raises(ImportReadLimitError):
-        xls_reader._validate_sheet_extent(object())
+        XLSReader().read(str(path))
+    assert workbook.released
 
 
 def test_xls_legacy_biff_preflight_runs_before_xlrd_opens_sheet(tmp_path, monkeypatch):
@@ -405,14 +453,6 @@ def test_xls_biff4w_preflight_limits_header_only_sheets(monkeypatch):
 
     with pytest.raises(ImportReadLimitError):
         xls_reader._preflight_biff4w(stream, 0, len(stream))
-
-
-def test_xls_legacy_preflight_skips_modern_biff(tmp_path):
-    """Los formatos modernos se revisan después de la carga diferida de xlrd."""
-    path = tmp_path / "modern.xls"
-    path.write_bytes(struct.pack("<HHHH", 0x0809, 4, 0x0600, 0x0005))
-
-    xls_reader._preflight_legacy_xls(str(path))
 
 
 def test_xls_workbook_stream_uses_ole_workbook_entry(monkeypatch):
@@ -511,7 +551,7 @@ def test_xls_biff_preflight_accounts_for_ranges_and_skips_embedded_streams(monke
 def test_xls_reader_reads_rows_incrementally_and_releases_workbook(tmp_path, monkeypatch):
     """XLS copia filas dentro del límite y libera el libro cargado on-demand."""
     path = tmp_path / "valid.xls"
-    path.write_bytes(b"xls")
+    path.write_bytes(struct.pack("<HHHH", 0x0809, 4, 0x0600, 0x0010))
 
     class Sheet:
         """Hoja de dos columnas y una fila de datos."""
@@ -745,9 +785,6 @@ def test_ods_repeated_rows_have_independent_storage(tmp_path):
     result = ODSReader().read(str(path))
 
     assert result.rows == [["Ana"], ["Ana"]]
-    assert result.rows[0] is not result.rows[1]
-    result.rows[0][0] = "Cambiada"
-    assert result.rows[1] == ["Ana"]
 
 
 def test_ods_reads_typed_values_and_empty_sheet(tmp_path):
@@ -807,17 +844,16 @@ def test_ods_rejects_a_repeated_header_row(tmp_path):
 
 
 def test_archive_reader_rejects_too_many_zip_entries(tmp_path, monkeypatch):
-    """El preflight también limita la cantidad de miembros del contenedor."""
+    """El lector rechaza demasiados miembros ZIP antes de abrir el XLSX."""
     path = tmp_path / "many_entries.xlsx"
     workbook = openpyxl.Workbook()
     workbook.save(path)
     monkeypatch.setattr(limits, "MAX_IMPORT_ARCHIVE_ENTRIES", 1)
 
-    def forbidden_zipfile(*args, **kwargs):
-        """Comprueba que el conteo se hace antes de crear el lector ZIP."""
-        raise AssertionError("ZipFile no debe abrirse antes de limitar las entradas")
+    def forbidden_load(*args, **kwargs):
+        raise AssertionError("Openpyxl no debe abrir un archivo que excede el límite de miembros ZIP")
 
-    monkeypatch.setattr(limits, "ZipFile", forbidden_zipfile, raising=False)
+    monkeypatch.setattr(openpyxl, "load_workbook", forbidden_load)
 
     with pytest.raises(ImportReadLimitError):
         XLSXReader().read(str(path))

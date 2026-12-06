@@ -46,6 +46,7 @@ CASES = [
 
 @pytest.mark.parametrize(("template_name", "path", "extra"), CASES)
 def test_listados_ventas_muestran_total_cero(app, template_name, path, extra):
+    """Cada listado de ventas renderiza NIO 0.00 en lugar de ocultar el total."""
     document = SimpleNamespace(
         id="doc-1",
         docstatus=0,

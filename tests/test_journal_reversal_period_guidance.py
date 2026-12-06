@@ -5,16 +5,50 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
 from datetime import date
 
 from cacao_accounting.contabilidad.journal_service import create_journal_draft, submit_journal
 from cacao_accounting.database import AccountingPeriod, User, database
 
 
+def _rendered_guidance(page: str) -> tuple[str, str]:
+    """Run the rendered reversal guidance and return its same/other-period messages."""
+    node_script = r"""
+const vm = require('node:vm');
+let inputHandler;
+const input = {
+  value: '2026-05-10',
+  addEventListener: (event, handler) => {
+    if (event === 'input') inputHandler = handler;
+  },
+};
+const guidance = { textContent: '' };
+const document = {
+  querySelectorAll: () => [],
+  getElementById: (id) => id === 'reversal_date' ? input : id === 'reversal-period-guidance' ? guidance : null,
+};
+const html = require('node:fs').readFileSync(0, 'utf8');
+const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+  .map((match) => match[1])
+  .find((candidate) => candidate.includes("reversal_date"));
+if (!script) throw new Error('Rendered reversal guidance script is missing');
+vm.runInNewContext(script, { document });
+const samePeriod = guidance.textContent;
+input.value = '2026-05-20';
+inputHandler();
+process.stdout.write(JSON.stringify({ samePeriod, otherPeriod: guidance.textContent }));
+"""
+    result = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, input=page, check=False)
+    assert result.returncode == 0, result.stderr
+    messages = json.loads(result.stdout)
+    return messages["samePeriod"], messages["otherPeriod"]
+
+
 def test_guia_de_reversion_distingue_periodos_personalizados_en_el_mismo_mes(entorno_contable_aislado):
     """Un corte fiscal dentro del mes se representa como dos períodos distintos en la vista."""
-    entorno = entorno_contable_aislado
-    app = entorno.app
+    app = entorno_contable_aislado.app
     with app.app_context():
         original_period = database.session.execute(
             database.select(AccountingPeriod).where(
@@ -57,7 +91,6 @@ def test_guia_de_reversion_distingue_periodos_personalizados_en_el_mismo_mes(ent
         )
         submit_journal(journal.id, user_id=actor_id)
         journal_id = str(journal.id)
-        period_ids = {str(original_period.id), str(next_period.id)}
 
     client = app.test_client()
     with client.session_transaction() as session:
@@ -67,12 +100,6 @@ def test_guia_de_reversion_distingue_periodos_personalizados_en_el_mismo_mes(ent
     response = client.get(f"/accounting/journal/{journal_id}")
 
     assert response.status_code == 200
-    page = response.get_data(as_text=True)
-    assert "periodForDate" in page
-    assert "selectedPeriod.id === originalPeriod.id" in page
-    assert "slice(0, 7)" not in page
-    assert all(period_id in page for period_id in period_ids)
-    assert '"start": "2026-05-01"' in page
-    assert '"end": "2026-05-15"' in page
-    assert '"start": "2026-05-16"' in page
-    assert '"end": "2026-05-31"' in page
+    same_period, other_period = _rendered_guidance(response.get_data(as_text=True))
+    assert "mismo período" in same_period
+    assert "período distinto" in other_period

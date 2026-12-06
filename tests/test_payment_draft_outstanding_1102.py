@@ -5,13 +5,15 @@
 
 from __future__ import annotations
 
+# pylint: disable=protected-access  # La unidad valida la persistencia de referencias de borrador.
+
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
 from cacao_accounting.bancos import services as payment_services
-from cacao_accounting.database import Party, PaymentEntry, SalesInvoice, database
+from cacao_accounting.database import Party, PaymentEntry, PaymentReference, SalesInvoice, database
 from cacao_accounting.document_flow.payment import compute_outstanding_amount
 
 
@@ -64,6 +66,14 @@ def test_pago_borrador_con_referencia_conserva_saldo_canonico(entorno_contable):
         )
 
         assert totals["allocated"] == Decimal("40")
+        reference = database.session.execute(
+            database.select(PaymentReference).filter_by(payment_id=payment.id, reference_id=invoice.id)
+        ).scalar_one()
+        assert reference.allocated_amount == Decimal("40")
+        assert reference.payment_amount == Decimal("40")
+        assert reference.outstanding_amount == Decimal("100")
+        # El saldo proyectado de la referencia descuenta 40, pero el borrador no publica la aplicación.
+        assert reference.outstanding_amount_after == Decimal("60")
         assert invoice.outstanding_amount == Decimal("100")
         assert invoice.base_outstanding_amount == Decimal("100")
         assert compute_outstanding_amount(invoice) == Decimal("100")
@@ -118,3 +128,8 @@ def test_tasa_de_referencia_obsoleta_se_rechaza(entorno_contable):
                     }
                 ],
             )
+
+        references = database.session.scalars(database.select(PaymentReference).filter_by(payment_id=payment.id)).all()
+        assert references == []
+        assert invoice.outstanding_amount == Decimal("100")
+        assert compute_outstanding_amount(invoice) == Decimal("100")

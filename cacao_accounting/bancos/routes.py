@@ -97,6 +97,7 @@ from cacao_accounting.document_versioning import check_document_version, reject_
 from cacao_accounting.audit_trail_service import format_document_timeline, log_cancel, log_submit
 
 from cacao_accounting.bancos.services import (
+    PettyCashExpenseDetails,
     _safe_bank_reconciliation_candidates,
     _validate_bank_account_numbering_defaults,
     _validate_bank_account_references,
@@ -251,6 +252,8 @@ def _cash_creatable_companies() -> list[str]:
 
 
 from cacao_accounting.bancos import cash_forecast as _cf  # noqa: F401, E402
+
+BANCOS_CAJA_CHICA_VALE_LISTA = "bancos.caja_chica_vale_lista"
 
 
 @bancos.route("/")
@@ -1475,7 +1478,7 @@ def caja_chica_vale_nuevo():
                 vale=_voucher_form_state(fondos),
             )
         flash(_("Vale de caja chica creado."), "success")
-        return redirect(url_for("bancos.caja_chica_vale_lista"))
+        return redirect(url_for(BANCOS_CAJA_CHICA_VALE_LISTA))
 
     # Prellenar dimensiones segun la compania seleccionada (requiere JS/alpine del cliente)
     return render_template(BANCOS_CAJA_CHICA_VALE_NUEVO_HTML, form=formulario, fondos=fondos, titulo=titulo)
@@ -1503,7 +1506,7 @@ def _voucher_model_state(voucher: PettyCashVoucher, fondos: list) -> SimpleNames
 def _update_petty_cash_voucher_from_request(voucher: PettyCashVoucher) -> ResponseReturnValue | None:
     """Apply a guarded petty cash voucher edit and return a redirect on completion."""
     if not check_document_version(voucher, request.form.get("version")):
-        return redirect(url_for("bancos.caja_chica_vale_lista"))
+        return redirect(url_for(BANCOS_CAJA_CHICA_VALE_LISTA))
     try:
         update_petty_cash_voucher(
             voucher,
@@ -1520,12 +1523,12 @@ def _update_petty_cash_voucher_from_request(voucher: PettyCashVoucher) -> Respon
         )
     except StaleDataError:
         reject_stale_document_edit()
-        return redirect(url_for("bancos.caja_chica_vale_lista"))
+        return redirect(url_for(BANCOS_CAJA_CHICA_VALE_LISTA))
     except ValueError as exc:
         flash(_(str(exc)), "danger")
         return None
     flash(_("Vale de caja chica actualizado."), "success")
-    return redirect(url_for("bancos.caja_chica_vale_lista"))
+    return redirect(url_for(BANCOS_CAJA_CHICA_VALE_LISTA))
 
 
 @bancos.route("/petty-cash-voucher/<v_id>/edit", methods=["GET", "POST"])
@@ -1541,7 +1544,7 @@ def caja_chica_vale_editar(v_id):
     exige_acceso_compania("cash", voucher.company or "", "editar")
     if (voucher.voucher_status or "borrador") != "borrador":
         flash(_("Solo se pueden editar vales en estado borrador."), "danger")
-        return redirect(url_for("bancos.caja_chica_vale_lista"))
+        return redirect(url_for(BANCOS_CAJA_CHICA_VALE_LISTA))
 
     formulario = FormularioPettyCashVoucher()
     formulario.company.choices = [(code, code) for code in _cash_company_codes()]
@@ -1602,7 +1605,7 @@ def caja_chica_vale_estado(v_id):
         flash(_(str(exc)), "danger")
     else:
         flash(_("Estado del vale actualizado."), "success")
-    return redirect(url_for("bancos.caja_chica_vale_lista"))
+    return redirect(url_for(BANCOS_CAJA_CHICA_VALE_LISTA))
 
 
 @bancos.route("/petty-cash-voucher/<v_id>/liquidate")
@@ -1733,15 +1736,17 @@ def _submit_petty_cash_expense_form(formulario, funds, title):
             concept=request.form.get("concept") or "",
             amount=_form_decimal("amount", "0"),
             cost_center_code=request.form.get("cost_center_code") or "",
-            beneficiary=request.form.get("beneficiary") or None,
-            unit_code=request.form.get("unit_code") or None,
-            project_code=request.form.get("project_code") or None,
-            posted_date=date.fromisoformat(request.form.get("posting_date") or date.today().isoformat()),
-            voucher_id=request.form.get("voucher_id") or None,
-            remarks=request.form.get("remarks") or None,
-            actor_id=str(current_user.id),
-            naming_series_id=request.form.get("naming_series") or None,
-            overdraft_reason=request.form.get("overdraft_reason") or None,
+            details=PettyCashExpenseDetails(
+                beneficiary=request.form.get("beneficiary") or None,
+                unit_code=request.form.get("unit_code") or None,
+                project_code=request.form.get("project_code") or None,
+                posted_date=date.fromisoformat(request.form.get("posting_date") or date.today().isoformat()),
+                voucher_id=request.form.get("voucher_id") or None,
+                remarks=request.form.get("remarks") or None,
+                actor_id=str(current_user.id),
+                naming_series_id=request.form.get("naming_series") or None,
+                overdraft_reason=request.form.get("overdraft_reason") or None,
+            ),
         )
     except ValueError as exc:
         flash(_(str(exc)), "danger")

@@ -115,12 +115,48 @@ def test_edicion_vacia_persiste_compania_libro_y_anio(entorno_contable_aislado):
         assert persisted.name == "Presupuesto destino"
 
 
-def test_edicion_con_lineas_rechaza_cambiar_libro_o_anio(entorno_contable_aislado):
-    """Con líneas, el encabezado estructural no puede cambiar."""
+@pytest.mark.parametrize("campo", ["company", "ledger_id", "fiscal_year_id"])
+def test_edicion_con_lineas_rechaza_cambiar_campo_estructural(entorno_contable_aislado, campo):
+    """Con líneas, cada campo estructural del encabezado es inmutable."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        entity, book, fiscal_year = _escenario_destino()
+        entity, _, _ = _escenario_destino()
         budget = _crear_presupuesto(f"B-{uuid4().hex[:6]}")
+        data = {
+            "company": "cacao",
+            "ledger_id": budget.ledger_id,
+            "fiscal_year_id": budget.fiscal_year_id,
+            "budget_code": budget.budget_code,
+            "name": budget.name,
+            "description": budget.description,
+            "currency_id": budget.currency_id,
+        }
+        if campo == "company":
+            data[campo] = entity.code
+        elif campo == "ledger_id":
+            ledger = Book(
+                entity="cacao",
+                code=f"BOOK-{uuid4().hex[:6]}",
+                name="Libro alternativo",
+                status="activo",
+                currency="NIO",
+            )
+            database.session.add(ledger)
+            database.session.flush()
+            data[campo] = ledger.id
+        else:
+            alternate_year = FiscalYear(
+                id=f"FY-{uuid4().hex[:6]}",
+                entity="cacao",
+                name="2027",
+                year_start_date=date(2027, 1, 1),
+                year_end_date=date(2027, 12, 31),
+                is_closed=False,
+            )
+            database.session.add(alternate_year)
+            database.session.flush()
+            data[campo] = alternate_year.id
+
         account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="4101")).scalar_one()
         center = CostCenter(
             entity="cacao",
@@ -145,14 +181,18 @@ def test_edicion_con_lineas_rechaza_cambiar_libro_o_anio(entorno_contable_aislad
         database.session.flush()
 
         with pytest.raises(BudgetError, match="ya tiene líneas"):
-            BudgetService().update_budget(
-                budget.id,
-                _datos_destino(entity, book, fiscal_year, budget.budget_code),
-                "admin",
-            )
+            BudgetService().update_budget(budget.id, data, "admin")
 
         persisted = database.session.get(Budget, budget.id)
         assert persisted is not None
-        assert persisted.company == "cacao"
-        assert persisted.fiscal_year_id == "FY2026"
-        assert persisted.currency_id == "NIO"
+        assert (persisted.company, persisted.ledger_id, persisted.fiscal_year_id) == (
+            "cacao",
+            budget.ledger_id,
+            "FY2026",
+        )
+        assert (persisted.budget_code, persisted.name, persisted.description, persisted.currency_id) == (
+            budget.budget_code,
+            "Presupuesto original",
+            "Antes",
+            "NIO",
+        )

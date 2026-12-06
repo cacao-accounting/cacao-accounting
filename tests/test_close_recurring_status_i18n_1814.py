@@ -12,7 +12,6 @@ expone los códigos internos.
 from __future__ import annotations
 
 from datetime import date
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -37,9 +36,6 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.i18n import _
-
-RAIZ = Path(__file__).resolve().parent.parent
-CATALOGO = RAIZ / "cacao_accounting" / "translations" / "en" / "LC_MESSAGES" / "messages.po"
 
 ETIQUETAS_CIERRE = {
     "Abierto": "Open",
@@ -69,28 +65,18 @@ ETIQUETAS_RECURRENTE = {
 }
 
 
-def _entrada_catalogo(msgid: str) -> str | None:
-    """Devuelve el msgstr activo de un msgid, o None si no existe."""
-    contenido = CATALOGO.read_text(encoding="utf-8")
-    marcador = f'msgid "{msgid}"\nmsgstr '
-    inicio = contenido.find(marcador)
-    if inicio < 0:
-        return None
-    inicio += len(marcador)
-    fin = contenido.find("\n", inicio)
-    return contenido[inicio:fin].strip().strip('"')
-
-
 @pytest.mark.parametrize("msgid,esperado", sorted(ETIQUETAS_CIERRE.items()))
-def test_catalogo_ingles_cubre_etiquetas_del_cierre(msgid, esperado):
-    """Cada etiqueta visible del asistente tiene traducción inglesa activa."""
-    assert _entrada_catalogo(msgid) == esperado
+def test_gettext_localiza_etiquetas_del_cierre(msgid, esperado):
+    """Cada etiqueta visible del asistente devuelve el texto inglés esperado."""
+    with force_locale("en"):
+        assert _(msgid) == esperado
 
 
 @pytest.mark.parametrize("msgid,esperado", sorted(ETIQUETAS_RECURRENTE.items()))
-def test_catalogo_ingles_cubre_etiquetas_de_recurrentes(msgid, esperado):
-    """Los estados de plantilla e historial recurrente tienen traducción activa."""
-    assert _entrada_catalogo(msgid) == esperado
+def test_gettext_localiza_etiquetas_de_recurrentes(msgid, esperado):
+    """Los estados de plantilla e historial recurrente devuelven su traducción."""
+    with force_locale("en"):
+        assert _(msgid) == esperado
 
 
 @pytest.fixture
@@ -206,11 +192,3 @@ def test_frecuencia_recurrente_localiza_la_etiqueta():
     """La frecuencia usa el catálogo en inglés."""
     with force_locale("en"):
         assert recurring_frequency_label("monthly") == "Monthly"
-
-
-def test_gettext_resuelve_etiquetas_del_cierre_en_ingles():
-    """Las cadenas nuevas resuelven a inglés con el catálogo compilado."""
-    with force_locale("en"):
-        assert _("En progreso") == "In progress"
-        assert _("Omitido") == "Skipped"
-        assert _("Integridad contable") == "Ledger integrity"

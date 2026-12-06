@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gettext
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy.pool import StaticPool
 
@@ -72,8 +73,8 @@ def _crear_app():
             month=10,
             year=2026,
             currency="NIO",
-            total_gain=12.5,
-            total_loss=0,
+            total_gain=Decimal("12.50"),
+            total_loss=Decimal("0"),
             document_no="REV-1",
         )
         anulado = ExchangeRevaluation(
@@ -84,8 +85,8 @@ def _crear_app():
             month=10,
             year=2026,
             currency="NIO",
-            total_gain=0,
-            total_loss=3,
+            total_gain=Decimal("0"),
+            total_loss=Decimal("3.00"),
             document_no="REV-2",
         )
         database.session.add_all([publicado, anulado])

@@ -8,6 +8,8 @@ que la lectura exige `inventory.consultar` y las mutaciones `inventory.editar`.
 Un usuario sin permiso no alcanza el recurso aunque conozca el código.
 """
 
+# pylint: disable=redefined-outer-name  # pytest injects fixtures as test arguments.
+
 from __future__ import annotations
 
 from base64 import b64decode
@@ -21,6 +23,7 @@ from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     Currency,
     Entity,
+    FileAttachment,
     Item,
     Modules,
     Roles,
@@ -169,47 +172,49 @@ def _authenticated_client(app, user_id: str):
 def test_item_image_read_requires_inventory_view(item_image_permission_scenario):
     """A role with module access but no view permission cannot read the image."""
     app, ids = item_image_permission_scenario
+    editor = _authenticated_client(app, ids["editor"])
+    path = f"/api/inventory/items/{ids['item_code']}/image"
+    uploaded = editor.post(path, data={"file": (BytesIO(PNG_IMAGE), "original.png")})
+    assert uploaded.status_code == 200
+
     client = _authenticated_client(app, ids["access_only"])
 
-    response = client.get(f"/api/inventory/items/{ids['item_code']}/image")
+    response = client.get(path)
 
     assert response.status_code == 403
 
 
-def test_item_image_mutations_require_inventory_edit(item_image_permission_scenario):
-    """Access-only and read-only users cannot upload or delete images."""
+def test_item_image_mutations_require_inventory_edit(item_image_permission_scenario):  # pylint: disable=too-many-locals
+    """Access-only and read-only users cannot replace or delete an existing image."""
     app, ids = item_image_permission_scenario
+    editor = _authenticated_client(app, ids["editor"])
+    path = f"/api/inventory/items/{ids['item_code']}/image"
+    delete_path = f"{path}/delete"
+    uploaded = editor.post(path, data={"file": (BytesIO(PNG_IMAGE), "original.png")})
+    assert uploaded.status_code == 200
+    with app.app_context():
+        item = database.session.execute(database.select(Item).filter_by(code=ids["item_code"])).scalar_one()
+        attachment = database.session.execute(
+            database.select(FileAttachment).filter_by(reference_type="item_image", reference_id=ids["item_code"])
+        ).scalar_one()
+        original_state = (item.image_path, attachment.id, attachment.file_id)
+
     access_only = _authenticated_client(app, ids["access_only"])
     viewer = _authenticated_client(app, ids["viewer"])
-    path = f"/api/inventory/items/{ids['item_code']}/image"
-
-    assert access_only.post(path).status_code == 403
-    assert access_only.post(f"{path}/delete").status_code == 403
-    assert viewer.post(path).status_code == 403
-    assert viewer.post(f"{path}/delete").status_code == 403
-
-
-def test_item_image_editor_passes_the_permission_guard(item_image_permission_scenario):
-    """An editor reaches the image service; the missing file is not an ACL error."""
-    app, ids = item_image_permission_scenario
-    client = _authenticated_client(app, ids["editor"])
-    path = f"/api/inventory/items/{ids['item_code']}/image"
-
-    upload = client.post(path)
-    delete = client.post(f"{path}/delete")
-
-    assert upload.status_code != 403
-    assert delete.status_code != 403
-
-
-def test_item_image_reader_passes_the_read_guard(item_image_permission_scenario):
-    """A reader reaches the image lookup and receives 404 when there is no file."""
-    app, ids = item_image_permission_scenario
-    client = _authenticated_client(app, ids["viewer"])
-
-    response = client.get(f"/api/inventory/items/{ids['item_code']}/image")
-
-    assert response.status_code == 404
+    for client in (access_only, viewer):
+        replacement = client.post(path, data={"file": (BytesIO(PNG_IMAGE), "replacement.png")})
+        assert replacement.status_code == 403
+        deletion = client.post(delete_path)
+        assert deletion.status_code == 403
+        with app.app_context():
+            item = database.session.execute(database.select(Item).filter_by(code=ids["item_code"])).scalar_one()
+            attachment = database.session.execute(
+                database.select(FileAttachment).filter_by(reference_type="item_image", reference_id=ids["item_code"])
+            ).scalar_one()
+            assert (item.image_path, attachment.id, attachment.file_id) == original_state
+        visible_image = viewer.get(path)
+        assert visible_image.status_code == 200
+        assert visible_image.data == PNG_IMAGE
 
 
 def test_global_image_permissions_do_not_require_company_assignment(item_image_permission_scenario):

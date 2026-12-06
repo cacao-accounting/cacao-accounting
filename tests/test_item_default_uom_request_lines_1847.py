@@ -123,8 +123,15 @@ def _linea_costo_importacion(item_code: str, base: str) -> None:
     database.session.flush()
 
 
-@pytest.mark.parametrize("constructor", [_linea_compra, _linea_cotizacion_venta, _linea_costo_importacion])
-def test_linea_documental_bloquea_cambio_de_uom_base(entorno_contable_aislado, constructor):
+@pytest.mark.parametrize(
+    ("constructor", "line_model"),
+    [
+        (_linea_compra, PurchaseRequestItem),
+        (_linea_cotizacion_venta, SalesQuotationItem),
+        (_linea_costo_importacion, ImportLandedCostItem),
+    ],
+)
+def test_linea_documental_bloquea_cambio_de_uom_base(entorno_contable_aislado, constructor, line_model):
     """Una línea documental guardada conserva el significado de su cantidad base."""
     with entorno_contable_aislado.app.app_context():
         item_code, base, nueva = _uoms_y_item()
@@ -138,3 +145,9 @@ def test_linea_documental_bloquea_cambio_de_uom_base(entorno_contable_aislado, c
         with pytest.raises(ValueError, match="unidad predeterminada"):
             database.session.flush()
         database.session.rollback()
+
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        persisted_line = database.session.execute(database.select(line_model).filter_by(item_code=item_code)).scalar_one()
+        assert persisted_item.default_uom == base
+        assert persisted_line.qty == Decimal("2")
+        assert persisted_line.uom == base

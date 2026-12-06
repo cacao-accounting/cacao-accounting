@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import importlib
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -102,17 +103,24 @@ def test_compare_periods_permite_solapamiento_y_expone_fechas(app, monkeypatch):
     """#1969 QA2: solapamiento permitido; provenance conserva las cuatro fechas."""
     modulo_obj = importlib.import_module("cacao_accounting.query_tools.handlers.analytics")
     monkeypatch.setattr(modulo_obj, "validate_permission", lambda *a, **k: None)
-    monkeypatch.setattr(
-        modulo_obj,
-        "compare_periods",
-        lambda *a, **k: {
+
+    recibido = {}
+
+    def compare_spy(*args):
+        recibido["argumentos"] = args
+        return {
             "metric": "income",
             "base_period": {"date_from": "2026-01-01", "date_to": "2026-03-31", "value": 10},
             "comparison_period": {"date_from": "2026-03-01", "date_to": "2026-04-30", "value": 8},
             "variance": 2,
             "variance_percentage": 25.0,
             "complete": True,
-        },
+        }
+
+    monkeypatch.setattr(
+        modulo_obj,
+        "compare_periods",
+        compare_spy,
     )
 
     with app.app_context():
@@ -133,4 +141,12 @@ def test_compare_periods_permite_solapamiento_y_expone_fechas(app, monkeypatch):
         "compare_date_from": "2026-03-01",
         "compare_date_to": "2026-04-30",
     }
+    assert recibido["argumentos"] == (
+        "cacao",
+        "income",
+        date(2026, 1, 1),
+        date(2026, 3, 31),
+        date(2026, 3, 1),
+        date(2026, 4, 30),
+    )
     assert result["complete"] is True

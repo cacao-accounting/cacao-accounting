@@ -3,15 +3,28 @@
 
 from __future__ import annotations
 
+import json
+from datetime import date
 from uuid import uuid4
 
 import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import (CompanyParty, Currency, Entity, Modules,
-                                       Party, Roles, RolesAccess, RolesUser,
-                                       User, UserCompanyAccess, database)
+from cacao_accounting.database import (
+    BalanceConfirmation,
+    CompanyParty,
+    Currency,
+    Entity,
+    Modules,
+    Party,
+    Roles,
+    RolesAccess,
+    RolesUser,
+    User,
+    UserCompanyAccess,
+    database,
+)
 
 RUTA = "/accounting/balance-confirmations/new"
 
@@ -68,17 +81,38 @@ def app_confirmacion():
         database.engine.dispose()
 
 
-def test_formulario_usa_tolowercase_en_ambos_controles(app_confirmacion):
+def test_correo_manual_del_formulario_se_normaliza_y_persiste(app_confirmacion, monkeypatch):
+    """El destinatario añadido se recibe y queda en el borrador normalizado."""
     application, ids = app_confirmacion
+    from cacao_accounting.contabilidad import balance_confirmation_bp
+
+    create_confirmation = balance_confirmation_bp.create_balance_confirmation
+    emails_received = []
+
+    def capture_recipients(**kwargs):
+        emails_received.extend(kwargs["emails"])
+        return create_confirmation(**kwargs)
+
+    monkeypatch.setattr(balance_confirmation_bp, "create_balance_confirmation", capture_recipients)
     client = application.test_client()
     with client.session_transaction() as session:
         session["_user_id"] = ids["user"]
         session["_fresh"] = True
 
-    response = client.get(f"{RUTA}?party_id={ids['party']}&party_type=customer&company_id=alpha")
+    response = client.post(
+        f"{RUTA}?party_id={ids['party']}&party_type=customer&company_id=alpha",
+        data={
+            "company_id": "alpha",
+            "cutoff_date": date.today().isoformat(),
+            "emails": "  NueVO@Example.Test  ",
+        },
+    )
 
-    assert response.status_code == 200
-    html = response.get_data(as_text=True)
-    assert "newEmail.trim().toLowerCase()" in html
-    assert "newEmail.trim().lower()" not in html
-    assert html.count("const normalized = newEmail.trim().toLowerCase();") >= 2
+    assert response.status_code == 302
+    assert emails_received == ["nuevo@example.test"]
+    with application.app_context():
+        confirmacion = database.session.execute(database.select(BalanceConfirmation)).scalar_one()
+        snapshot = json.loads(confirmacion.snapshot_json)
+        assert confirmacion.company == "alpha"
+        assert confirmacion.party_id == ids["party"]
+        assert snapshot["emails"] == ["nuevo@example.test"]

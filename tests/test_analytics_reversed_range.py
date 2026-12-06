@@ -23,10 +23,10 @@ FIN = date(2026, 1, 1)
 @pytest.mark.parametrize(
     "consulta",
     [
-        lambda: metric_value("cacao", "income", INICIO, FIN),
-        lambda: get_kpi_snapshot("cacao", INICIO, FIN),
-        lambda: get_trend("cacao", "income", INICIO, FIN),
-        lambda: get_concentration("cacao", "customer", INICIO, FIN),
+        pytest.param(lambda: metric_value("cacao", "income", INICIO, FIN), id="metric_value"),
+        pytest.param(lambda: get_kpi_snapshot("cacao", INICIO, FIN), id="kpi_snapshot"),
+        pytest.param(lambda: get_trend("cacao", "income", INICIO, FIN), id="trend"),
+        pytest.param(lambda: get_concentration("cacao", "customer", INICIO, FIN), id="concentration"),
     ],
 )
 def test_servicios_de_analytics_rechazan_rango_invertido(app, consulta):

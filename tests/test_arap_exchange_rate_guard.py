@@ -17,8 +17,8 @@ from cacao_accounting.contabilidad.arap_ledger_service import _book_exchange_rat
 from cacao_accounting.database import Currency, Entity, ExchangeRate, database
 
 
-@pytest.fixture
-def arap_currency_app():
+@pytest.fixture(name="arap_currency_app")
+def arap_currency_app_fixture():
     """Crea catálogo de monedas aislado para resolver tasas por libro."""
     app = create_app(
         {
@@ -43,8 +43,11 @@ def arap_currency_app():
         database.session.flush()
         database.session.add_all(
             [
+                ExchangeRate(origin="USD", destination="NIO", rate=Decimal("35"), date=date(2026, 7, 31)),
                 ExchangeRate(origin="USD", destination="NIO", rate=Decimal("36"), date=date(2026, 8, 1)),
+                ExchangeRate(origin="USD", destination="NIO", rate=Decimal("99"), date=date(2026, 8, 3)),
                 ExchangeRate(origin="EUR", destination="NIO", rate=Decimal("40"), date=date(2026, 8, 1)),
+                ExchangeRate(origin="GBP", destination="EUR", rate=Decimal("1.2"), date=date(2026, 8, 3)),
             ]
         )
         database.session.commit()
@@ -66,7 +69,7 @@ def test_book_exchange_rate_uses_direct_inverse_and_functional_fallback(arap_cur
 
 
 def test_book_exchange_rate_rejects_missing_nonfunctional_conversion(arap_currency_app):
-    """Sin tasa directa, inversa o funcional no se crea una valoración ficticia."""
+    """A future quote is unusable when there is no rate at the posting date."""
     with arap_currency_app.app_context():
         with pytest.raises(PostingError, match="No existe tipo de cambio registrado"):
             _book_exchange_rate("cacao", "GBP", "EUR", date(2026, 8, 2), Decimal("0"))

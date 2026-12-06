@@ -519,7 +519,9 @@ class AllocationPlanner:
                     _("El importe aplicado a %(document_id)s debe ser mayor que cero.") % {"document_id": item.document_id}
                 )
             rate = self._rate(item.currency, source_currency, request.rate)
-            source_line = (amount * rate).quantize(Decimal("0.0001"))
+            from cacao_accounting.currency_precision import quantize_currency_amount
+
+            source_line = quantize_currency_amount(amount * rate, source_currency)
             line = AllocationLine(
                 document_id=item.document_id,
                 document_type=item.document_type,

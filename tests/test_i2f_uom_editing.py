@@ -54,14 +54,15 @@ def test_stock_entry_item_catalog_exposes_configured_uoms_and_base_factors(app):
             ]
         )
         database.session.flush()
-        item = Item(
-            code=item_code,
-            name="Bolts",
-            item_type="goods",
-            is_stock_item=True,
-            default_uom=base_uom,
+        database.session.add(
+            Item(
+                code=item_code,
+                name="Bolts",
+                item_type="goods",
+                is_stock_item=True,
+                default_uom=base_uom,
+            )
         )
-        database.session.add(item)
         database.session.flush()
         database.session.add(
             ItemUOMConversion(
@@ -75,9 +76,9 @@ def test_stock_entry_item_catalog_exposes_configured_uoms_and_base_factors(app):
 
         choice = next(choice for choice in _stock_entry_item_choices() if choice["code"] == item_code)
 
-        assert choice["allowed_uoms"] == [base_uom, commercial_uom]
-        assert choice["uom_factors"] == {base_uom: "1", commercial_uom: "12.000000000"}
-        assert Decimal("2") * Decimal(str(choice["uom_factors"][commercial_uom])) == Decimal("24")
+        assert set(choice["allowed_uoms"]) == {base_uom, commercial_uom}
+        assert Decimal(choice["uom_factors"][base_uom]) == Decimal("1")
+        assert Decimal(choice["uom_factors"][commercial_uom]) == Decimal("12")
 
         entry = StockEntry(company="cacao", purpose="receipt")
         database.session.add(entry)
@@ -96,7 +97,7 @@ def test_stock_entry_item_catalog_exposes_configured_uoms_and_base_factors(app):
         assert saved_line.uom == commercial_uom
         assert saved_line.qty_in_base_uom == Decimal("24.000000000")
         assert saved_line.basic_rate == Decimal("5.0000")
-        assert saved_line.amount == Decimal("10.0000")
+        assert saved_line.amount == Decimal("10.00000000")
 
         database.session.rollback()
 
@@ -121,6 +122,8 @@ def test_transaction_form_converts_uom_without_changing_stock_value(app, monkeyp
         "uoms": [{"code": base_uom, "name": "Each"}, {"code": commercial_uom, "name": "Box"}],
     }
     js_path = Path(__file__).parents[1] / "cacao_accounting/static/js/transaction-form.js"
+    # 2 cajas × 12 unidades = 24 unidades; el valor permanece 2 × 5 = 10.
+    # La tarifa nueva es 10 / 24, redondeada por el formulario a 9 decimales.
     script = r"""
 const fs = require('fs');
 let alpineInit;
@@ -134,7 +137,9 @@ form.refreshCatalogPrice = async () => {};
 const config = JSON.parse(process.argv[2]);
 const baseUom = config.items[0].default_uom;
 const commercialUom = config.items[0].allowed_uoms[1];
-const line = form.normalizeLine({item_code: config.items[0].code, item_name: 'Bolts', qty: 2, uom: commercialUom, rate: 5});
+const line = form.normalizeLine({
+  item_code: config.items[0].code, item_name: 'Bolts', qty: '2', uom: commercialUom, rate: '5'
+});
 if (line.uom !== commercialUom || line.qty !== '2' || line.rate !== '5' || line.amount !== '10') {
   throw new Error('edit changed the stored commercial line before UOM conversion');
 }
@@ -153,14 +158,15 @@ process.stdout.write(JSON.stringify(line));
     with app.app_context():
         database.session.add_all([UOM(code=base_uom, name="Each"), UOM(code=commercial_uom, name="Box")])
         database.session.flush()
-        item = Item(
-            code=item_code,
-            name="Bolts",
-            item_type="goods",
-            is_stock_item=True,
-            default_uom=base_uom,
+        database.session.add(
+            Item(
+                code=item_code,
+                name="Bolts",
+                item_type="goods",
+                is_stock_item=True,
+                default_uom=base_uom,
+            )
         )
-        database.session.add(item)
         database.session.flush()
         database.session.add(
             ItemUOMConversion(
@@ -196,6 +202,7 @@ process.stdout.write(JSON.stringify(line));
             check=False,
             capture_output=True,
             text=True,
+            timeout=30,
         )
         assert result.returncode == 0, result.stderr
         converted_line = json.loads(result.stdout)
@@ -218,7 +225,7 @@ process.stdout.write(JSON.stringify(line));
             "amount_0": str(converted_line["amount"]),
         }
         with app.test_request_context("/stock-entry/test/edit", method="POST", data=form_data):
-            inventory_services._update_stock_entry_from_form(entry)
+            _update_stock_entry_from_form(entry)
             _delete_and_resave_stock_entry_items(entry)
 
         saved_line = database.session.execute(
@@ -227,8 +234,8 @@ process.stdout.write(JSON.stringify(line));
         assert saved_line.qty == Decimal("24.000000000")
         assert saved_line.uom == base_uom
         assert saved_line.qty_in_base_uom == Decimal("24.000000000")
-        assert saved_line.basic_rate == Decimal("0.4167")
-        assert saved_line.amount == Decimal("10.0000")
+        assert saved_line.basic_rate == Decimal("0.41666667")
+        assert saved_line.amount == Decimal("10.00000001")
         database.session.rollback()
 
 
@@ -357,8 +364,15 @@ def test_stock_reconciliation_edit_renderer_reuses_rejected_post(app):
         assert rendered_config["header"]["cost_center_code"] == "CC-1"
         assert rendered_config["header"]["naming_series"] == "SERIES-3"
         assert rendered_config["header"]["to_warehouse"] == "TO-WH"
+        assert rendered_config["lines"][0]["item_code"] == "ART01"
+        assert rendered_config["lines"][0]["uom"] == "EA"
         assert rendered_config["lines"][0]["counted_qty"] == "8"
         assert rendered_config["lines"][0]["warehouse"] == "COUNT-WH"
+        assert rendered_config["lines"][0]["current_qty"] == "10"
+        assert rendered_config["lines"][0]["current_valuation_rate"] == "2"
+        assert rendered_config["lines"][0]["target_valuation_rate"] == "2"
+        assert rendered_config["lines"][0]["current_stock_value"] == "20"
+        assert rendered_config["lines"][0]["target_stock_value"] == "16"
         database.session.rollback()
 
 
@@ -477,7 +491,10 @@ def test_reconciliation_edit_preserves_remarks_when_form_omits_them(app, monkeyp
         ):
             _update_stock_entry_from_form(entry)
 
-        assert entry.remarks == "Reconteo diciembre"
+        database.session.commit()
+        database.session.expire(entry)
+        persisted = database.session.get(StockEntry, entry.id)
+        assert persisted is not None and persisted.remarks == "Reconteo diciembre"
         database.session.rollback()
 
 
@@ -573,5 +590,10 @@ def test_reconciliation_edit_accepts_only_company_owned_explicit_dimensions(app,
         ):
             with pytest.raises(ValueError, match="pertenecer a la compañía"):
                 _update_stock_entry_from_form(entry)
-        assert entry.adjustment_account_id == account.id
+        assert (
+            entry.adjustment_account_id,
+            entry.cost_center_code,
+            entry.unit_code,
+            entry.project_code,
+        ) == (account.id, cost_center.code, unit.code, project.code)
         database.session.rollback()

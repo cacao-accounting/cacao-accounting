@@ -5,29 +5,69 @@
 
 from __future__ import annotations
 
+import os
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from html.parser import HTMLParser
 from uuid import uuid4
 
 import pytest
+from flask_login import login_user
 from sqlalchemy import select
 
 from cacao_accounting.database import (
     ARAPLedgerEntry,
+    Accounts,
+    ApprovalMatrix,
+    ApprovalRequest,
+    CacaoConfig,
     CompanyParty,
     DocumentRelation,
     Entity,
+    Item,
     Party,
+    PurchaseInvoiceItem,
     PurchaseInvoice,
     SalesInvoice,
+    SalesInvoiceItem,
     PaymentTerms,
     User,
+    Warehouse,
     database,
 )
+from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.query_tools.handlers.aging import AgingQuery, get_aging_result
 from cacao_accounting.reportes.services import AgingFilters, SubledgerFilters, get_aging_report, get_ar_ap_subledger
 
 AS_OF = date(2026, 6, 30)
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+class _ReportRows(HTMLParser):
+    """Capture visible table-row text without depending on markup whitespace."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[str] = []
+        self._current_row: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Start collecting one rendered report row."""
+        del attrs
+        if tag == "tr":
+            self._current_row = []
+
+    def handle_data(self, data: str) -> None:
+        """Collect nonempty text inside the current row."""
+        if self._current_row is not None and data.strip():
+            self._current_row.append(data.strip())
+
+    def handle_endtag(self, tag: str) -> None:
+        """Save a row when its visible cells are complete."""
+        if tag == "tr" and self._current_row is not None:
+            self.rows.append(" ".join(self._current_row))
+            self._current_row = None
 
 
 def _party_id(party_type: str) -> str:
@@ -36,18 +76,29 @@ def _party_id(party_type: str) -> str:
     return str(database.session.execute(select(Party.id).filter_by(code=code)).scalar_one())
 
 
+@dataclass(frozen=True)
+class _DocumentOptions:
+    """Optional credit, company and currency facts for an aging fixture row."""
+
+    credit: bool = False
+    company: str = "cacao"
+    transaction_currency: str = "NIO"
+    base_amount: str | None = None
+    reversal_of: str | None = None
+
+
 def _document(
     party_type: str,
     amount: str,
     posting_date: date,
     *,
-    credit: bool = False,
-    company: str = "cacao",
-    transaction_currency: str = "NIO",
-    base_amount: str | None = None,
-    reversal_of: str | None = None,
+    options: _DocumentOptions = _DocumentOptions(),
 ):
     """Persist one posted invoice or credit note with company-currency amounts."""
+    credit = options.credit
+    company = options.company
+    transaction_currency = options.transaction_currency
+    base_amount = options.base_amount or amount
     party_id = _party_id(party_type)
     document_type = ("sales" if party_type == "customer" else "purchase") + ("_credit_note" if credit else "_invoice")
     fields = {
@@ -58,12 +109,12 @@ def _document(
         "docstatus": 1,
         "total": Decimal(amount),
         "grand_total": Decimal(amount),
-        "base_total": Decimal(base_amount or amount),
-        "base_grand_total": Decimal(base_amount or amount),
+        "base_total": Decimal(base_amount),
+        "base_grand_total": Decimal(base_amount),
         "transaction_currency": transaction_currency,
         "base_currency": "NIO",
-        "exchange_rate": Decimal(base_amount or amount) / Decimal(amount),
-        "reversal_of": reversal_of,
+        "exchange_rate": Decimal(base_amount) / Decimal(amount),
+        "reversal_of": options.reversal_of,
     }
     if party_type == "customer":
         fields["customer_id"] = party_id
@@ -96,6 +147,126 @@ def _document(
     return document
 
 
+def _credit_note_line(party_type: str, note: SalesInvoice | PurchaseInvoice):
+    """Build a 20-unit credit line against the fixture's 100-unit source."""
+    item = database.session.execute(select(Item).filter_by(code="ART01")).scalar_one()
+    warehouse = database.session.execute(select(Warehouse).filter_by(company="cacao")).scalar_one()
+    account_code = "4101" if party_type == "customer" else "5201"
+    account = database.session.execute(select(Accounts).filter_by(entity="cacao", code=account_code)).scalar_one()
+    item_fields = {
+        "item_code": item.code,
+        "item_name": item.name,
+        "qty": Decimal("0.2"),
+        "qty_in_base_uom": Decimal("0.2"),
+        "uom": "UND",
+        "rate": Decimal("100"),
+        "amount": Decimal("20"),
+        "base_amount": Decimal("20"),
+        "warehouse": warehouse.code,
+    }
+    if party_type == "customer":
+        return SalesInvoiceItem(sales_invoice_id=note.id, income_account_id=account.id, **item_fields)
+    return PurchaseInvoiceItem(purchase_invoice_id=note.id, expense_account_id=account.id, **item_fields)
+
+
+def _draft_linked_credit_note(party_type: str, party_id: str, source: SalesInvoice | PurchaseInvoice):
+    """Create a draft credit note whose one line is linked to its source."""
+    document_type = "sales_credit_note" if party_type == "customer" else "purchase_credit_note"
+    common_fields = {
+        "company": "cacao",
+        "posting_date": date(2026, 5, 20),
+        "document_date": date(2026, 5, 20),
+        "docstatus": 0,
+        "document_no": f"NOTE-{uuid4().hex[:8]}",
+        "document_type": document_type,
+        "is_return": True,
+        "reversal_of": str(source.id),
+        "transaction_currency": "NIO",
+        "base_currency": "NIO",
+        "exchange_rate": Decimal("1"),
+        "total": Decimal("20"),
+        "base_total": Decimal("20"),
+        "grand_total": Decimal("20"),
+        "base_grand_total": Decimal("20"),
+        "outstanding_amount": Decimal("20"),
+        "base_outstanding_amount": Decimal("20"),
+    }
+    if party_type == "customer":
+        note = SalesInvoice(
+            customer_id=party_id,
+            customer_name="Cliente de prueba",
+            **common_fields,
+        )
+    else:
+        note = PurchaseInvoice(
+            supplier_id=party_id,
+            supplier_name="Proveedor de prueba",
+            credit_note_type="commercial_adjustment",
+            **common_fields,
+        )
+        supplier_settings = database.session.execute(
+            select(CompanyParty).filter_by(company="cacao", party_id=party_id)
+        ).scalar_one()
+        supplier_settings.allow_purchase_invoice_without_order = True
+        supplier_settings.allow_purchase_invoice_without_receipt = True
+    database.session.add(note)
+    database.session.flush()
+    database.session.add(_credit_note_line(party_type, note))
+    return note, document_type
+
+
+def _approve_linked_credit_note(party_type: str, party_id: str, source: SalesInvoice | PurchaseInvoice) -> str:
+    """Post a sourced credit note through the public approval workflow."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from flask import current_app
+
+    actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+    note, document_type = _draft_linked_credit_note(party_type, party_id, source)
+    database.session.merge(CacaoConfig(key="approval_engine_enabled_cacao", value="true"))
+    database.session.add(
+        ApprovalMatrix(
+            company_id="cacao",
+            document_type=document_type,
+            user_id=actor.id,
+            min_amount=Decimal("0"),
+            max_amount=Decimal("1000"),
+            approval_level=1,
+            enabled=True,
+        )
+    )
+    database.session.flush()
+    with current_app.test_request_context("/"):
+        login_user(actor, force=True)
+        assert ApprovalEngine.handle_submission(note, actor, "Nota vinculada") is True
+    request = database.session.execute(
+        select(ApprovalRequest).where(
+            ApprovalRequest.document_type == document_type,
+            ApprovalRequest.document_id == note.id,
+        )
+    ).scalar_one()
+    relation = database.session.execute(
+        select(DocumentRelation).where(
+            DocumentRelation.source_id == str(source.id),
+            DocumentRelation.target_id == str(note.id),
+            DocumentRelation.status == "active",
+            DocumentRelation.relation_type == "invoice_reversal",
+        )
+    ).scalar_one()
+    assert request.status == "Approved"
+    assert note.docstatus == 1
+    assert relation.amount == Decimal("20.0000")
+    return str(note.id)
+
+
+def _assert_credit_report_row(response, credit_id: str) -> None:
+    """Require the credit amount to appear on the same rendered report row."""
+    rows = _ReportRows()
+    rows.feed(response.get_data(as_text=True))
+    credit_rows = [row for row in rows.rows if credit_id in row]
+    assert len(credit_rows) == 1
+    assert "(20.00)" in credit_rows[0]
+
+
 def _aging(party_type: str, party_id: str):
     """Read the canonical aging output for one party and cutoff."""
     return get_aging_report(AgingFilters(company="cacao", party_type=party_type, party_id=party_id, as_of_date=AS_OF))
@@ -120,7 +291,7 @@ def test_credit_note_uses_its_own_date_and_signed_bucket_totals(entorno_contable
         party_id = _party_id(party_type)
         _set_party_terms(party_id, 30)
         invoice = _document(party_type, "100", date(2026, 3, 17))
-        credit = _document(party_type, "20", date(2026, 6, 20), credit=True)
+        credit = _document(party_type, "20", date(2026, 6, 20), options=_DocumentOptions(credit=True))
         database.session.commit()
 
         report = _aging(party_type, party_id)
@@ -164,7 +335,7 @@ def test_negative_net_credit_is_not_truncated(entorno_contable_aislado, party_ty
     with entorno_contable_aislado.app.app_context():
         party_id = _party_id(party_type)
         _document(party_type, "100", date(2026, 6, 20))
-        _document(party_type, "150", date(2026, 6, 20), credit=True)
+        _document(party_type, "150", date(2026, 6, 20), options=_DocumentOptions(credit=True))
         database.session.commit()
 
         report = _aging(party_type, party_id)
@@ -184,8 +355,7 @@ def test_applied_credit_reduces_invoice_once_and_zero_credit_is_hidden(entorno_c
             party_type,
             "20",
             date(2026, 6, 20),
-            credit=True,
-            reversal_of=str(invoice.id),
+            options=_DocumentOptions(credit=True, reversal_of=str(invoice.id)),
         )
         database.session.add(
             DocumentRelation(
@@ -213,28 +383,45 @@ def test_applied_credit_reduces_invoice_once_and_zero_credit_is_hidden(entorno_c
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])
-def test_posted_linked_credit_closes_once_through_document_service(entorno_contable_aislado, party_type):
-    """Posting a linked return through its document service applies it once in AP and AR."""
+@pytest.mark.skipif(DESKTOP, reason="El flujo de aprobación solo está habilitado en modo Cloud.")
+def test_approved_linked_credit_reduces_aging_once(entorno_contable_aislado, party_type):
+    """Approved linked credit notes reduce the source invoice once in AP and AR."""
     with entorno_contable_aislado.app.app_context():
         party_id = _party_id(party_type)
-        as_of_date = datetime.now(timezone.utc).date()
-        invoice_date = as_of_date.replace(day=1)
+        invoice_date = date(2026, 5, 1)
         invoice = _document(party_type, "100", invoice_date)
-        credit = _document(party_type, "20", as_of_date, credit=True, reversal_of=str(invoice.id))
-        database.session.commit()
-
-        if party_type == "supplier":
-            from cacao_accounting.compras.services import _persist_purchase_reversal_relation
-
-            _persist_purchase_reversal_relation(credit)
+        item = database.session.execute(select(Item).filter_by(code="ART01")).scalar_one()
+        account_code = "4101" if party_type == "customer" else "5201"
+        account = database.session.execute(select(Accounts).filter_by(entity="cacao", code=account_code)).scalar_one()
+        item_fields = {
+            "item_code": item.code,
+            "item_name": item.name,
+            "qty": Decimal("1"),
+            "qty_in_base_uom": Decimal("1"),
+            "uom": "UND",
+            "rate": Decimal("100"),
+            "amount": Decimal("100"),
+            "base_amount": Decimal("100"),
+        }
+        if party_type == "customer":
+            database.session.add(SalesInvoiceItem(sales_invoice_id=invoice.id, income_account_id=account.id, **item_fields))
         else:
-            from cacao_accounting.ventas.services import _persist_sales_reversal_relation
-
-            _persist_sales_reversal_relation(credit)
+            supplier_settings = database.session.execute(
+                select(CompanyParty).filter_by(company="cacao", party_id=party_id)
+            ).scalar_one()
+            supplier_settings.allow_purchase_invoice_without_order = True
+            supplier_settings.allow_purchase_invoice_without_receipt = True
+            database.session.add(
+                PurchaseInvoiceItem(purchase_invoice_id=invoice.id, expense_account_id=account.id, **item_fields)
+            )
+        database.session.commit()
+        _approve_linked_credit_note(party_type, party_id, invoice)
         database.session.commit()
 
         report = get_aging_report(
-            AgingFilters(company="cacao", party_type=party_type, party_id=party_id, as_of_date=as_of_date)
+            # Relation timestamps come from the database clock; use a stable
+            # cutoff after the persisted posting event in every environment.
+            AgingFilters(company="cacao", party_type=party_type, party_id=party_id, as_of_date=date(2099, 12, 31))
         )
 
         assert len(report.rows) == 1
@@ -253,8 +440,7 @@ def test_linked_partial_credit_keeps_only_its_open_remainder(entorno_contable_ai
             party_type,
             "20",
             date(2026, 6, 20),
-            credit=True,
-            reversal_of=str(invoice.id),
+            options=_DocumentOptions(credit=True, reversal_of=str(invoice.id)),
         )
         database.session.add(
             DocumentRelation(
@@ -277,6 +463,8 @@ def test_linked_partial_credit_keeps_only_its_open_remainder(entorno_contable_ai
 
         assert open_amounts == {str(invoice.id): Decimal("90.0000"), str(credit.id): Decimal("-10.0000")}
         assert report.totals["total"] == Decimal("80.0000")
+        assert ARAPLedgerEntry.document_balance(credit.document_type, str(credit.id)) == Decimal("-20.0000")
+        assert compute_outstanding_amount(credit, as_of_date=AS_OF, signed=True) == Decimal("-10.0000")
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])
@@ -298,8 +486,7 @@ def test_credit_posted_after_cutoff_does_not_rewrite_historical_aging(entorno_co
             party_type,
             "20",
             date(2026, 2, 5),
-            credit=True,
-            reversal_of=str(invoice.id),
+            options=_DocumentOptions(credit=True, reversal_of=str(invoice.id)),
         )
         database.session.add(
             DocumentRelation(
@@ -336,7 +523,7 @@ def test_credit_application_after_cutoff_keeps_prior_document_buckets(entorno_co
     with entorno_contable_aislado.app.app_context():
         party_id = _party_id(party_type)
         invoice = _document(party_type, "100", date(2026, 1, 10))
-        credit = _document(party_type, "20", date(2026, 1, 15), credit=True)
+        credit = _document(party_type, "20", date(2026, 1, 15), options=_DocumentOptions(credit=True))
         database.session.commit()
         january_before_application = get_aging_report(
             AgingFilters(
@@ -355,7 +542,7 @@ def test_credit_application_after_cutoff_keeps_prior_document_buckets(entorno_co
                 target_id=str(credit.id),
                 company="cacao",
                 qty=Decimal("1"),
-                amount=Decimal("20"),
+                amount=Decimal("10"),
                 relation_type="invoice_reversal",
                 status="active",
                 created=datetime(2026, 2, 5, tzinfo=timezone.utc),
@@ -373,7 +560,7 @@ def test_credit_application_after_cutoff_keeps_prior_document_buckets(entorno_co
                 posting_date=date(2026, 2, 5),
                 event_type="allocation",
                 currency="NIO",
-                document_amount=Decimal("20"),
+                document_amount=Decimal("5"),
             )
         )
         database.session.commit()
@@ -393,10 +580,15 @@ def test_credit_application_after_cutoff_keeps_prior_document_buckets(entorno_co
                 as_of_date=date(2026, 2, 5),
             )
         )
+        february_open_amounts = {row.source_id: row.values["outstanding_amount"] for row in february_after_application.rows}
 
         assert january_after_application.totals == january_before_application.totals
         assert january_after_application.totals["total"] == Decimal("80")
         assert february_after_application.totals["total"] == Decimal("80")
+        assert february_open_amounts == {
+            str(invoice.id): Decimal("90.0000"),
+            str(credit.id): Decimal("-10.0000"),
+        }
 
 
 @pytest.mark.parametrize(("party_type", "path"), [("supplier", "/reports/ap-aging"), ("customer", "/reports/ar-aging")])
@@ -408,7 +600,7 @@ def test_aging_http_reports_include_credit_rows(entorno_contable_aislado, monkey
     with scenario.app.app_context():
         party_id = _party_id(party_type)
         _document(party_type, "100", date(2026, 4, 16))
-        credit = _document(party_type, "20", date(2026, 6, 20), credit=True)
+        credit = _document(party_type, "20", date(2026, 6, 20), options=_DocumentOptions(credit=True))
         credit_id = str(credit.id)
         database.session.commit()
         admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
@@ -424,8 +616,7 @@ def test_aging_http_reports_include_credit_rows(entorno_contable_aislado, monkey
     response = client.get(f"{path}?company=cacao&party_id={party_id}")
 
     assert response.status_code == 200
-    assert credit_id.encode() in response.data
-    assert b"(20.00)" in response.data
+    _assert_credit_report_row(response, credit_id)
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])
@@ -438,9 +629,7 @@ def test_query_aging_converts_foreign_currency_and_filters_company(entorno_conta
             party_type,
             "10",
             date(2026, 6, 20),
-            credit=True,
-            transaction_currency="USD",
-            base_amount="360",
+            options=_DocumentOptions(credit=True, transaction_currency="USD", base_amount="360"),
         )
         if database.session.execute(select(Entity).filter_by(code="alpha")).scalar_one_or_none() is None:
             database.session.add(
@@ -455,7 +644,7 @@ def test_query_aging_converts_foreign_currency_and_filters_company(entorno_conta
                 )
             )
             database.session.flush()
-        foreign = _document(party_type, "999", date(2026, 6, 20), company="alpha")
+        foreign = _document(party_type, "999", date(2026, 6, 20), options=_DocumentOptions(company="alpha"))
         database.session.commit()
 
         result = get_aging_result(

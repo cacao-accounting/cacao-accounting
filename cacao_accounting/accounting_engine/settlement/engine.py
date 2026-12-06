@@ -352,6 +352,7 @@ class SettlementEngine:
         settlement_rate: Optional[Decimal],
     ) -> Optional[tuple[Decimal, Decimal, Decimal]]:
         """Calcula diferencia realizada, no realizada y saldo remanente."""
+        del settlement_currency
         if not self._uses_foreign_currency(document_currency, company_currency) and not foreign_settlement:
             return Decimal("0"), Decimal("0"), open_balance - settlement_amount
         if foreign_settlement and (not document_rate or not settlement_rate or settlement_rate <= 0):
@@ -426,6 +427,7 @@ class SettlementEngine:
         settlement_exchange_rate: Optional[Decimal],
     ) -> Decimal:
         """Calculate revaluation for the unpaid foreign-currency balance after a partial settlement."""
+        del open_balance
         if settlement_exchange_rate in (None, Decimal("0")) or document_total <= 0:
             return Decimal("0")
         if settlement_exchange_rate is None:

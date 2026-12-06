@@ -163,6 +163,55 @@ def _budget_line_data(scenario, amount: str) -> dict[str, str | None]:
     }
 
 
+@pytest.mark.parametrize(
+    ("decimals", "expected"),
+    [(2, Decimal("12.35")), (8, Decimal("12.34567891"))],
+    ids=["two-decimal-currency", "eight-decimal-currency"],
+)
+def test_budget_line_uses_currency_precision_on_create_and_update(budget_scenario, decimals, expected):
+    """Budget line amounts use the configured ledger currency precision on both writes."""
+    with budget_scenario["app"].app_context():
+        currency = database.session.execute(
+            database.select(Currency).filter_by(code=budget_scenario["currency_code"])
+        ).scalar_one_or_none()
+        assert currency is not None
+        currency.decimals = decimals
+        database.session.commit()
+
+        service = BudgetService()
+        line = service.add_budget_line(budget_scenario["budget_id"], _budget_line_data(budget_scenario, "1"), user_id=None)
+        updated = service.update_budget_line(
+            line.id,
+            _budget_line_data(budget_scenario, "12.34567891"),
+            user_id=None,
+        )
+
+        assert updated.amount == expected
+
+
+def test_budget_import_preserves_eight_decimal_currency_amount(budget_scenario):
+    """The budget import validates, stages, and persists an eight-decimal amount unchanged."""
+    scenario = budget_scenario
+    app = scenario["app"]
+    csv_content = (
+        f"Cuenta,Centro de Costo,Marzo 2026,Total\n"
+        f"{scenario['account_code']},{scenario['center_code']},12.34567891,12.34567891\n"
+    ).encode("utf-8")
+
+    with app.app_context():
+        currency = database.session.execute(database.select(Currency).filter_by(code=scenario["currency_code"])).scalar_one()
+        currency.decimals = 8
+        database.session.commit()
+        batch = scenario["import_service"].validate_import(
+            scenario["budget_id"], "presupuesto-ocho-decimales.csv", csv_content, user_id=None
+        )
+        assert batch.status == "validated"
+        scenario["import_service"].insert_lines(batch.id, user_id=None)
+
+        line = database.session.query(BudgetLine).filter_by(budget_id=scenario["budget_id"]).one()
+        assert line.amount == Decimal("12.34567891")
+
+
 def test_concurrent_expense_authorizations_cannot_duplicate_a_budget_combination(budget_scenario):
     """Two users cannot double the same cost authorization by submitting together."""
     app = budget_scenario["app"]

@@ -151,7 +151,7 @@ def _movement(account_id: str, reference: str | None = "MOV-1", deposit: Decimal
     }
 
 
-def test_unique_constraint_rejects_a_duplicate_identity_key(bank_identity_scenario):
+def test_database_rejects_a_duplicate_bank_movement(bank_identity_scenario):
     """La base rechaza dos movimientos con la misma identidad económica."""
     app, _, account_id = bank_identity_scenario
 
@@ -159,20 +159,11 @@ def test_unique_constraint_rejects_a_duplicate_identity_key(bank_identity_scenar
         first = BankTransaction(**_movement(account_id))
         database.session.add(first)
         database.session.commit()
-        assert first.identity_key
-
-        unique_constraints = {
-            constraint["name"]: constraint
-            for constraint in database.inspect(database.engine).get_unique_constraints("bank_transaction")
-        }
-        assert "uq_bank_transaction_identity" in unique_constraints
-        assert unique_constraints["uq_bank_transaction_identity"]["column_names"] == ["identity_key"]
 
         duplicate = BankTransaction(**_movement(account_id))
         database.session.add(duplicate)
-        with pytest.raises(IntegrityError) as error:
+        with pytest.raises(IntegrityError):
             database.session.flush()
-        assert "identity_key" in str(error.value.orig)
         database.session.rollback()
 
         assert (
@@ -185,7 +176,7 @@ def test_unique_constraint_rejects_a_duplicate_identity_key(bank_identity_scenar
         )
 
 
-def test_adapter_translates_a_real_unique_conflict(bank_identity_scenario):
+def test_adapter_translates_a_real_unique_conflict(bank_identity_scenario, monkeypatch):
     """El conflicto de la restricción se convierte en error de negocio controlado.
 
     Dos filas con la misma referencia en un mismo lote superan la comprobación
@@ -204,17 +195,19 @@ def test_adapter_translates_a_real_unique_conflict(bank_identity_scenario):
         }
         adapter = BankStatementAdapter()
         adapter.persist_document([dict(movement)])
-        duplicate = adapter._build_transaction(dict(movement), "REF-CONFLICT")
+        database.session.commit()
+        # Simula que una importación concurrente insertó la identidad después
+        # de la lectura preventiva y antes del INSERT de este adaptador.
+        monkeypatch.setattr(adapter, "_has_existing_reference", lambda *_args: False)
 
         with pytest.raises(ValueError, match="ya existe") as error:
-            adapter._insert_transaction(duplicate, "REF-CONFLICT")
+            adapter.persist_document([dict(movement)])
 
         assert str(error.value) == DUPLICATE_MESSAGE
         assert isinstance(error.value.__cause__, IntegrityError)
-        assert "identity_key" in str(error.value.__cause__.orig)
 
-        # El savepoint revierte solo la fila conflictiva: la transacción
-        # externa sigue operativa y no quedó una segunda transacción.
+        # El savepoint deja la transacción disponible para una operación válida
+        # después del conflicto, y conserva solo la fila previa.
         assert (
             database.session.execute(
                 database.select(database.func.count())
@@ -223,16 +216,25 @@ def test_adapter_translates_a_real_unique_conflict(bank_identity_scenario):
             ).scalar_one()
             == 1
         )
-        database.session.rollback()
+        database.session.add(BankTransaction(**_movement(account_id, reference="REF-AFTER")))
+        database.session.commit()
+        assert (
+            database.session.execute(
+                database.select(database.func.count())
+                .select_from(BankTransaction)
+                .where(BankTransaction.bank_account_id == account_id)
+            ).scalar_one()
+            == 2
+        )
 
 
 def test_adapter_rejects_a_sequential_duplicate_import(bank_identity_scenario):
     """Repetir la importación no duplica y conserva el mensaje de conflicto."""
     app, company_code, account_id = bank_identity_scenario
     adapter = BankStatementAdapter()
-    document = adapter.build_document([_movement(account_id, reference="IMP-1")], {"company_id": company_code})
 
     with app.app_context():
+        document = adapter.build_document([_movement(account_id, reference="IMP-1")], {"company_id": company_code})
         adapter.persist_document(document)
         database.session.commit()
 

@@ -13,21 +13,25 @@ from cacao_accounting.i18n import _
 #: Precisión monetaria máxima configurable por moneda.
 MAX_CURRENCY_DECIMALS = 8
 
-#: Precisión mínima histórica de las columnas monetarias del sistema.
-MIN_MONEY_DECIMALS = 4
 
+def money_quantum(currency_decimals: int) -> Decimal:
+    """Return the smallest monetary unit configured for a currency.
 
-def money_quantum(amount: Decimal) -> Decimal:
-    """Devuelve el quantum que conserva la precisión monetaria del importe.
-
-    Las operaciones que antes cuantizaban a ``0.0001`` no deben redondear un
-    importe con más decimales cuando la moneda configurada los admite. La
-    escala se mantiene en 4 para valores tradicionales y crece hasta 8 solo
-    cuando el importe lo requiere. La tasa de cambio no influye: su precisión
-    es distinta de la escala monetaria del resultado.
+    The quantum is determined by ``Currency.decimals``. It never depends on
+    the source amount's textual precision or on a global minimum scale.
     """
-    scale = min(MAX_CURRENCY_DECIMALS, max(MIN_MONEY_DECIMALS, _fractional_digits(amount)))
-    return Decimal(1).scaleb(-scale)
+    if (
+        isinstance(currency_decimals, bool)
+        or not isinstance(currency_decimals, int)
+        or not 0 <= currency_decimals <= MAX_CURRENCY_DECIMALS
+    ):
+        raise ValueError(f"currency_decimals must be between 0 and {MAX_CURRENCY_DECIMALS}")
+    return Decimal(1).scaleb(-currency_decimals)
+
+
+def quantize_money(amount: Decimal, currency_decimals: int) -> Decimal:
+    """Quantize a final monetary amount using its destination currency."""
+    return amount.quantize(money_quantum(currency_decimals))
 
 
 def coerce_decimal(

@@ -77,6 +77,7 @@
   {%- macro _tree_node(_node, _all, _pk, _ik, _icon, _seen, _depth_cuts, _depth, _max_depth, _orphan) -%}
     {%- set nid = _node.get(_ik) -%}
     {%- if nid is none -%}
+    {# sonicloud:exclude ItemTagNotWithinContainerTagCheck ? este macro se invoca dentro de <ul> en render_tree #}
     <li class="ca-tree-limit">
       <span class="text-warning small">
         <i class="bi bi-exclamation-triangle-fill me-1"></i>
@@ -86,6 +87,7 @@
     {%- elif _depth >= _max_depth -%}
     {%- if nid not in _seen.ids -%}{%- set _ignored = _seen.ids.append(nid) -%}{%- endif -%}
     {%- if nid not in _depth_cuts.ids -%}{%- set _ignored = _depth_cuts.ids.append(nid) -%}{%- endif -%}
+    {# sonicloud:exclude ItemTagNotWithinContainerTagCheck ? este macro se invoca dentro de <ul> en render_tree #}
     <li class="ca-tree-limit">
       <span class="text-warning small d-inline-flex align-items-center gap-1">
         <i class="bi bi-exclamation-triangle-fill me-1"></i>
@@ -94,6 +96,7 @@
       </span>
     </li>
     {%- elif nid in _seen.ids -%}
+    {# sonicloud:exclude ItemTagNotWithinContainerTagCheck ? este macro se invoca dentro de <ul> en render_tree #}
     <li class="ca-tree-cycle">
       <span class="text-warning small">
         <i class="bi bi-exclamation-triangle-fill me-1"></i>

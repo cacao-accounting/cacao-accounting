@@ -15,17 +15,22 @@ helper oficial de xlrd; el cálculo del serial usa la propia librería.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 import xlrd
-from xlrd.xldate import xldate_from_date_tuple
 
 from cacao_accounting.imports.readers import xls_reader
 from cacao_accounting.imports.utils.dates import parse_import_date
 
 FECHA = (2026, 5, 15)
 FECHA_ESPERADA = datetime(2026, 5, 15)
+EPOCAS = {0: date(1899, 12, 30), 1: date(1904, 1, 1)}
+
+
+def _serial_fecha_esperado(datemode: int) -> int:
+    """Calcula el serial desde el epoch XLS usando solo aritmética de fechas."""
+    return (date(*FECHA) - EPOCAS[datemode]).days
 
 
 class _LibroFalso:
@@ -52,7 +57,7 @@ class _HojaFalsa:
         self.numeric_date = numeric_date
         self._filas = [
             (date_header, "monto"),
-            (xldate_from_date_tuple(FECHA, datemode), 100),
+            (_serial_fecha_esperado(datemode), 100),
         ]
 
     def cell_value(self, row: int, col: int):
@@ -71,7 +76,7 @@ def test_celda_de_fecha_usa_el_epoch_del_libro(datemode):
     """El mismo día se convierte correctamente en ambos sistemas de fecha."""
     libro = _LibroFalso(datemode)
 
-    assert xls_reader._cell_value(libro, xlrd.XL_CELL_DATE, xldate_from_date_tuple(FECHA, datemode)) == FECHA_ESPERADA
+    assert xls_reader._cell_value(libro, xlrd.XL_CELL_DATE, _serial_fecha_esperado(datemode)) == FECHA_ESPERADA
 
 
 def test_celda_numerica_conserva_su_valor():

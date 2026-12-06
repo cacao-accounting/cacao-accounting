@@ -202,7 +202,8 @@ def test_conflicto_con_formulario_completo_se_traduce(app, cuentas_caja_chica, m
         database.session.commit()
         existente_id = existente.id
         fondo_id = cuentas_caja_chica["fondo"]
-        original = database.session.get(PettyCashAccount, fondo_id).name
+        fondo = database.session.get(PettyCashAccount, fondo_id)
+        original = (fondo.name, fondo.account_id, fondo.currency, fondo.float_amount, fondo.notes)
         monkeypatch.setattr(bank_services, "_petty_cash_name_exists", lambda *args, **kwargs: False)
 
         try:
@@ -210,17 +211,27 @@ def test_conflicto_con_formulario_completo_se_traduce(app, cuentas_caja_chica, m
                 update_petty_cash_account(
                     database.session.get(PettyCashAccount, fondo_id),
                     name="Caja duplicada completa",
-                    account_id=cuentas_caja_chica["nio"],
+                    account_id=cuentas_caja_chica["otra_nio"],
                     currency="NIO",
+                    float_amount=Decimal("900"),
                     notes="No debe persistir",
                 )
 
             assert database.session.is_active
+            fondo_tras_error = database.session.get(PettyCashAccount, fondo_id)
+            assert fondo_tras_error is not None
+            assert (
+                fondo_tras_error.name,
+                fondo_tras_error.account_id,
+                fondo_tras_error.currency,
+                fondo_tras_error.float_amount,
+                fondo_tras_error.notes,
+            ) == original
             recuperado = update_petty_cash_account(
                 database.session.get(PettyCashAccount, fondo_id),
                 notes="Sesión recuperada",
             )
-            assert recuperado.name == original
+            assert recuperado.name == original[0]
             assert recuperado.notes == "Sesión recuperada"
         finally:
             database.session.execute(database.delete(PettyCashAccount).where(PettyCashAccount.id == existente_id))
@@ -234,7 +245,8 @@ def test_http_conflicto_de_nombre_devuelve_error_controlado(app, authenticated_c
         database.session.commit()
         existente_id = existente.id
         fondo_id = cuentas_caja_chica["fondo"]
-        original = database.session.get(PettyCashAccount, fondo_id).name
+        fondo = database.session.get(PettyCashAccount, fondo_id)
+        original = (fondo.name, fondo.account_id, fondo.currency, fondo.float_amount, fondo.notes)
 
     monkeypatch.setattr(bank_services, "_petty_cash_name_exists", lambda *args, **kwargs: False)
     try:
@@ -242,7 +254,7 @@ def test_http_conflicto_de_nombre_devuelve_error_controlado(app, authenticated_c
             f"/cash_management/petty-cash/{fondo_id}/edit",
             data={
                 "name": "Caja duplicada HTTP",
-                "account_id": cuentas_caja_chica["nio"],
+                "account_id": cuentas_caja_chica["otra_nio"],
                 "currency": "NIO",
                 "float_amount": "250",
                 "notes": "No debe persistir",
@@ -254,8 +266,8 @@ def test_http_conflicto_de_nombre_devuelve_error_controlado(app, authenticated_c
         assert "Ya existe una caja chica con ese nombre" in response.get_data(as_text=True)
         with app.app_context():
             fondo = database.session.get(PettyCashAccount, fondo_id)
-            assert fondo.name == original
-            assert fondo.notes != "No debe persistir"
+            assert fondo is not None
+            assert (fondo.name, fondo.account_id, fondo.currency, fondo.float_amount, fondo.notes) == original
     finally:
         with app.app_context():
             database.session.execute(database.delete(PettyCashAccount).where(PettyCashAccount.id == existente_id))
@@ -312,6 +324,7 @@ def test_dos_sesiones_concurrentes_dejan_un_nombre_y_un_conflicto(tmp_path, monk
         database.session.remove()
 
     barrier = Barrier(2, timeout=30)
+    nombre_concurrente = f"Caja concurrente {suffix}"
 
     def pasar_prechequeo(*_args, **_kwargs):
         barrier.wait(timeout=10)
@@ -324,7 +337,7 @@ def test_dos_sesiones_concurrentes_dejan_un_nombre_y_un_conflicto(tmp_path, monk
             try:
                 update_petty_cash_account(
                     database.session.get(PettyCashAccount, fondo_id),
-                    name="Caja concurrente",
+                    name=nombre_concurrente,
                     account_id=account_id,
                     currency="NIO",
                     notes="Concurrencia real",
@@ -343,38 +356,32 @@ def test_dos_sesiones_concurrentes_dejan_un_nombre_y_un_conflicto(tmp_path, monk
             fondos = (
                 database.session.execute(database.select(PettyCashAccount).where(PettyCashAccount.id.in_(ids))).scalars().all()
             )
-            assert sum(fondo.name == "Caja concurrente" for fondo in fondos) == 1
-            assert {fondo.name for fondo in fondos} <= {"Caja concurrente", f"Primero {suffix}", f"Segundo {suffix}"}
+            assert sum(fondo.name == nombre_concurrente for fondo in fondos) == 1
+            assert {fondo.name for fondo in fondos} <= {nombre_concurrente, f"Primero {suffix}", f"Segundo {suffix}"}
     finally:
         with app.app_context():
             database.session.remove()
             database.engine.dispose()
 
 
-def test_error_de_integridad_ajeno_no_se_confunde_con_duplicado():
-    """Una violación de FK no se presenta como nombre duplicado."""
-    error = IntegrityError("INSERT", {}, Exception("FOREIGN KEY constraint failed"))
+def test_error_de_integridad_ajeno_se_propaga_sin_mutar_el_fondo(app, cuentas_caja_chica, monkeypatch):
+    """Una falla de persistencia ajena al nombre no se presenta como duplicado."""
+    with app.app_context():
+        fondo = database.session.get(PettyCashAccount, cuentas_caja_chica["fondo"])
+        assert fondo is not None
+        nombre_original = fondo.name
 
-    assert bank_services._is_petty_cash_name_conflict(error) is False
-    assert bank_services._is_petty_cash_name_conflict(
-        IntegrityError(
-            "INSERT", {}, Exception("UNIQUE constraint failed: petty_cash_account.company, petty_cash_account.name")
-        )
-    )
-    assert bank_services._is_petty_cash_name_conflict(
-        IntegrityError(
-            "UPDATE",
-            {},
-            Exception("(1062, \"Duplicate entry 'cacao-Caja' for key 'petty_cash_account.uq_petty_cash_account'\")"),
-        )
-    )
-    assert (
-        bank_services._is_petty_cash_name_conflict(
-            IntegrityError(
-                "INSERT",
+        def falla_de_integridad(*_args, **_kwargs):
+            raise IntegrityError(
+                "UPDATE",
                 {},
                 Exception('duplicate key value violates unique constraint "uq_petty_cash_account_default_company"'),
             )
-        )
-        is False
-    )
+
+        monkeypatch.setattr(database.session, "flush", falla_de_integridad)
+        with pytest.raises(IntegrityError, match="uq_petty_cash_account_default_company"):
+            update_petty_cash_account(fondo, name="Nombre no persistido")
+
+        database.session.refresh(fondo)
+        assert fondo.name == nombre_original
+        assert database.session.is_active

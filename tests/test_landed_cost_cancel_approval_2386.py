@@ -191,7 +191,7 @@ def _seed_landed_cost(app) -> dict[str, str]:
         database.session.add(
             DocumentRelation(
                 source_type="purchase_invoice",
-                source_id=f"inv-{sufijo}",
+                source_id=str(factura.id),
                 target_type="import_landed_cost",
                 target_id=str(documento.id),
                 company="cacao",
@@ -206,6 +206,7 @@ def _seed_landed_cost(app) -> dict[str, str]:
             "documento": str(documento.id),
             "capa": str(capa.id),
             "originales": [str(entry.id) for entry in originales],
+            "factura": str(factura.id),
             "item": item.code,
             "bodega": bodega.code,
         }
@@ -251,6 +252,109 @@ def _approval_users(app) -> tuple[str, str]:
         return solicitante.id, aprobador.id
 
 
+def _assert_gl_append_only_reversal(ids: dict[str, str]) -> None:
+    """Each posted GL line remains intact and receives one exact reversal."""
+    originals = database.session.execute(database.select(GLEntry).where(GLEntry.id.in_(ids["originales"]))).scalars().all()
+    assert len(originals) == 2
+    assert all(entry.is_cancelled for entry in originals)
+    originals_by_id = {str(entry.id): entry for entry in originals}
+    reversals = (
+        database.session.execute(
+            database.select(GLEntry).where(
+                GLEntry.voucher_type == "import_landed_cost",
+                GLEntry.voucher_id == ids["documento"],
+                GLEntry.is_reversal.is_(True),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    reversals_by_source = {str(entry.reversal_of): entry for entry in reversals}
+    assert set(reversals_by_source) == set(ids["originales"])
+    assert all(not entry.is_cancelled for entry in reversals)
+    for original_id, original in originals_by_id.items():
+        reversal = reversals_by_source[original_id]
+        assert (reversal.account_id, reversal.ledger_id) == (original.account_id, original.ledger_id)
+        assert (reversal.debit, reversal.credit) == (original.credit, original.debit)
+        assert reversal.posting_date == FECHA
+        assert (original.debit, original.credit) in {
+            (Decimal("10"), Decimal("0")),
+            (Decimal("0"), Decimal("10")),
+        }
+
+
+def _assert_inventory_value_reversal(ids: dict[str, str]) -> None:
+    """Landed cost cancellation restores stock value without erasing layers."""
+    original_layer = database.session.get(StockValuationLayer, ids["capa"])
+    assert original_layer is not None
+    assert (
+        original_layer.stock_value_difference,
+        original_layer.remaining_qty,
+        original_layer.remaining_stock_value,
+    ) == (Decimal("10"), Decimal("10"), Decimal("110"))
+    layers = (
+        database.session.execute(
+            database.select(StockValuationLayer).where(
+                StockValuationLayer.voucher_type == "import_landed_cost",
+                StockValuationLayer.voucher_id == ids["documento"],
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert original_layer in layers
+    assert any(
+        (layer.stock_value_difference, layer.remaining_qty, layer.remaining_stock_value)
+        == (Decimal("-10"), Decimal("10"), Decimal("100"))
+        for layer in layers
+    )
+    stock_bin = database.session.execute(
+        database.select(StockBin).filter_by(company="cacao", item_code=ids["item"], warehouse=ids["bodega"])
+    ).scalar_one()
+    assert (stock_bin.actual_qty, stock_bin.stock_value, stock_bin.valuation_rate) == (
+        Decimal("10"),
+        Decimal("100"),
+        Decimal("10"),
+    )
+    stock_reversals = (
+        database.session.execute(
+            database.select(StockLedgerEntry).where(
+                StockLedgerEntry.voucher_type == "import_landed_cost",
+                StockLedgerEntry.voucher_id == ids["documento"],
+                StockLedgerEntry.stock_value_difference == Decimal("-10"),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(stock_reversals) == 1
+    stock_reversal = stock_reversals[0]
+    assert (
+        stock_reversal.qty_change,
+        stock_reversal.qty_after_transaction,
+        stock_reversal.stock_value_difference,
+        stock_reversal.stock_value,
+    ) == (Decimal("0"), Decimal("10"), Decimal("-10"), Decimal("100"))
+
+
+def _assert_reverted_allocation_evidence(ids: dict[str, str]) -> None:
+    """The source relation is marked reverted and allocation evidence survives."""
+    relation = database.session.execute(
+        database.select(DocumentRelation).filter_by(target_type="import_landed_cost", target_id=ids["documento"])
+    ).scalar_one()
+    assert (relation.source_type, relation.source_id) == ("purchase_invoice", ids["factura"])
+    assert relation.status == "reverted"
+    assert relation.reversed_at is not None
+    invoice = database.session.get(PurchaseInvoice, ids["factura"])
+    assert invoice is not None and invoice.docstatus == 1
+    allocations = (
+        database.session.execute(database.select(LandedCostAllocation).filter_by(document_id=ids["documento"])).scalars().all()
+    )
+    assert len(allocations) == 1
+    assert allocations[0].stock_valuation_layer_id == ids["capa"]
+    assert allocations[0].allocated_amount == Decimal("10")
+
+
 def test_aprobar_cancelacion_ejecuta_anulacion_append_only(entorno_contable_aislado, monkeypatch):
     """La aprobación real deja docstatus=2, reversos y evidencia original intacta."""
     application = entorno_contable_aislado.app
@@ -279,62 +383,6 @@ def test_aprobar_cancelacion_ejecuta_anulacion_append_only(entorno_contable_aisl
         assert documento is not None and documento.docstatus == 2
         solicitud = database.session.get(type(solicitud), solicitud.id)
         assert solicitud is not None and solicitud.status == "Approved"
-
-        originales = (
-            database.session.execute(database.select(GLEntry).where(GLEntry.id.in_(ids["originales"]))).scalars().all()
-        )
-        assert len(originales) == 2
-        assert all(entry.is_cancelled for entry in originales)
-        reversos = (
-            database.session.execute(
-                database.select(GLEntry).where(
-                    GLEntry.voucher_type == "import_landed_cost",
-                    GLEntry.voucher_id == ids["documento"],
-                    GLEntry.is_reversal.is_(True),
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert {entry.reversal_of for entry in reversos} == set(ids["originales"])
-        assert all(not entry.is_cancelled for entry in reversos)
-
-        capa_original = database.session.get(StockValuationLayer, ids["capa"])
-        assert capa_original is not None
-        capas = (
-            database.session.execute(
-                database.select(StockValuationLayer).where(
-                    StockValuationLayer.voucher_type == "import_landed_cost",
-                    StockValuationLayer.voucher_id == ids["documento"],
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert capa_original in capas
-        assert any(capa.stock_value_difference == Decimal("-10") for capa in capas)
-        movimientos = (
-            database.session.execute(
-                database.select(StockLedgerEntry).where(
-                    StockLedgerEntry.voucher_type == "import_landed_cost",
-                    StockLedgerEntry.voucher_id == ids["documento"],
-                    StockLedgerEntry.stock_value_difference == Decimal("-10"),
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert movimientos
-
-        relacion = database.session.execute(
-            database.select(DocumentRelation).filter_by(target_type="import_landed_cost", target_id=ids["documento"])
-        ).scalar_one()
-        assert relacion.status == "reverted"
-        assert relacion.reversed_at is not None
-        asignaciones = (
-            database.session.execute(database.select(LandedCostAllocation).filter_by(document_id=ids["documento"]))
-            .scalars()
-            .all()
-        )
-        assert len(asignaciones) == 1
-        assert asignaciones[0].stock_valuation_layer_id == ids["capa"]
+        _assert_gl_append_only_reversal(ids)
+        _assert_inventory_value_reversal(ids)
+        _assert_reverted_allocation_evidence(ids)

@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 from cacao_accounting.num2words import num2words
@@ -66,8 +68,8 @@ def test_multiplicador_de_millon_aplica_la_apocope(number: int, expected: str) -
 
 def test_importe_con_centavos_conserva_ambas_formas() -> None:
     """El importe completo combina la apócope del multiplicador y la unidad final."""
-    assert num2words(31000.5, currency="USD", lang="es") == "TREINTA Y UN MIL USD CON 50/100"
-    assert num2words(-31.5, currency="NIO", lang="es") == "MENOS TREINTA Y UNO NIO CON 50/100"
+    assert num2words(Decimal("31000.50"), currency="USD", lang="es") == "TREINTA Y UN MIL USD CON 50/100"
+    assert num2words(Decimal("-31.50"), currency="NIO", lang="es") == "MENOS TREINTA Y UNO NIO CON 50/100"
 
 
 def test_ingles_no_resulta_afectado() -> None:

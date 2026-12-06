@@ -49,8 +49,10 @@ def test_reportes_visibles_con_permiso_reportes(app, entorno_contable):
     """Sin `access` pero con `reportes` los enlaces aparecen."""
     with app.app_context():
         user_id = _usuario(report=True)
-    html = _cliente(app, user_id).get("/cash_management/").get_data(as_text=True)
+    response = _cliente(app, user_id).get("/cash_management/")
 
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
     assert "Resumen de Saldos Bancarios" in html
     assert "Detalle de Movimiento Bancario" in html
 
@@ -59,6 +61,9 @@ def test_reportes_ocultos_sin_permiso(app, entorno_contable):
     """Sin `reportes` los enlaces no se ofrecen."""
     with app.app_context():
         user_id = _usuario(report=False)
-    html = _cliente(app, user_id).get("/cash_management/").get_data(as_text=True)
+    response = _cliente(app, user_id).get("/cash_management/")
 
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
     assert "Resumen de Saldos Bancarios" not in html
+    assert "Detalle de Movimiento Bancario" not in html

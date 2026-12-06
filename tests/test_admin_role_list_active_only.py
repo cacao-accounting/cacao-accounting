@@ -47,10 +47,10 @@ def modulo_admin_activo(app):
             database.session.commit()
 
 
-def _crear_usuario_con_roles(app) -> tuple[str, str, str, str]:
+def _crear_usuario_con_roles(app) -> tuple[str, str, str, str, str]:
     """Crea un usuario interno con un rol activo y otro revocado.
 
-    Devuelve ``(user_id, rol_activo_id, rol_activo_nombre, rol_revocado_nombre)``.
+    Devuelve ids y nombres para el usuario, el rol activo y el revocado.
     """
     sufijo = uuid4().hex[:8]
     with app.app_context():
@@ -73,7 +73,7 @@ def _crear_usuario_con_roles(app) -> tuple[str, str, str, str]:
             ]
         )
         database.session.commit()
-        return usuario.id, rol_activo.id, rol_activo.name, rol_revocado.name
+        return usuario.id, rol_activo.id, rol_activo.name, rol_revocado.id, rol_revocado.name
 
 
 def _casilla_de(html: str, valor: str) -> str | None:
@@ -82,9 +82,21 @@ def _casilla_de(html: str, valor: str) -> str | None:
     return coincidencia.group(0) if coincidencia else None
 
 
-def test_lista_usuarios_omite_roles_revocados(app, authenticated_client, modulo_admin_activo):
+@pytest.fixture
+def usuario_con_roles(app):
+    """Crea roles activos/revocados y elimina todas las filas creadas al terminar."""
+    usuario_id, rol_activo_id, rol_activo, rol_revocado_id, rol_revocado = _crear_usuario_con_roles(app)
+    yield usuario_id, rol_activo_id, rol_activo, rol_revocado_id, rol_revocado
+    with app.app_context():
+        database.session.execute(database.delete(RolesUser).where(RolesUser.user_id == usuario_id))
+        database.session.execute(database.delete(User).where(User.id == usuario_id))
+        database.session.execute(database.delete(Roles).where(Roles.id.in_((rol_activo_id, rol_revocado_id))))
+        database.session.commit()
+
+
+def test_lista_usuarios_omite_roles_revocados(app, authenticated_client, modulo_admin_activo, usuario_con_roles):
     """La columna de roles de la lista de usuarios solo presenta asignaciones vigentes."""
-    _user_id, _rol_activo_id, rol_activo, rol_revocado = _crear_usuario_con_roles(app)
+    _user_id, _rol_activo_id, rol_activo, _rol_revocado_id, rol_revocado = usuario_con_roles
 
     respuesta = authenticated_client().get("/settings/users")
 
@@ -94,28 +106,17 @@ def test_lista_usuarios_omite_roles_revocados(app, authenticated_client, modulo_
     assert rol_revocado not in html
 
 
-def test_formulario_roles_no_preselecciona_roles_revocados(app, authenticated_client, modulo_admin_activo):
-    """El formulario de roles solo marca como seleccionadas las asignaciones activas."""
-    user_id, rol_activo_id, _rol_activo, _rol_revocado = _crear_usuario_con_roles(app)
+def test_formulario_roles_deja_disponible_sin_marcar_el_rol_revocado(
+    app, authenticated_client, modulo_admin_activo, usuario_con_roles
+):
+    """El rol revocado sigue disponible como opción, pero solo el rol activo queda marcado."""
+    user_id, rol_activo_id, _rol_activo, rol_revocado_id, _rol_revocado = usuario_con_roles
 
     respuesta = authenticated_client().get(f"/settings/users/{user_id}/roles")
 
     assert respuesta.status_code == 200
     html = respuesta.get_data(as_text=True)
     casilla_activa = _casilla_de(html, rol_activo_id)
-    assert casilla_activa is not None
-    assert "checked" in casilla_activa
-    opciones = re.findall(r'<input[^>]*name="roles"[^>]*type="checkbox"[^>]*>', html)
-    assert any("checked" in casilla for casilla in opciones)
-    assert any("checked" not in casilla for casilla in opciones)
-
-
-def test_formulario_roles_sigue_listando_el_rol_revocado_como_opcion(app, authenticated_client, modulo_admin_activo):
-    """El rol revocado permanece disponible para reasignarse, sin marcarse como vigente."""
-    user_id, _rol_activo_id, _rol_activo, rol_revocado = _crear_usuario_con_roles(app)
-
-    respuesta = authenticated_client().get(f"/settings/users/{user_id}/roles")
-
-    assert respuesta.status_code == 200
-    html = respuesta.get_data(as_text=True)
-    assert rol_revocado in html
+    casilla_revocada = _casilla_de(html, rol_revocado_id)
+    assert casilla_activa is not None and "checked" in casilla_activa
+    assert casilla_revocada is not None and "checked" not in casilla_revocada

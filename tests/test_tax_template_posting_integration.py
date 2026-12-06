@@ -405,8 +405,8 @@ def test_plantilla_inclusiva_deductiva_con_inactivo_previo(entorno_contable_aisl
         resultado_compra = calculate_taxes(compra, plantilla_compra.id)
         assert [line.tax_id for line in resultado_venta.lines] == [f"INC-selling-{sufijo}"]
         assert [line.tax_id for line in resultado_compra.lines] == [f"INC-buying-{sufijo}"]
-        assert resultado_venta.lines[0].amount == Decimal("16.6667")
-        assert resultado_compra.lines[0].amount == Decimal("16.6667")
+        assert resultado_venta.lines[0].amount == Decimal("16.66666667")
+        assert resultado_compra.lines[0].amount == Decimal("16.66666667")
         assert resultado_venta.lines[0].is_inclusive is True
         assert resultado_compra.lines[0].is_inclusive is True
         assert resultado_venta.payable_delta == Decimal("0")

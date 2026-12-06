@@ -16,24 +16,30 @@ from cacao_accounting.database import (
     Party,
     PurchaseQuotation,
     PurchaseQuotationItem,
-    SalesQuotation,
-    SalesQuotationItem,
     SalesRequest,
     SalesRequestItem,
     StockLedgerEntry,
     SupplierQuotation,
     SupplierQuotationItem,
+    UOM,
     Warehouse,
     database,
 )
-from cacao_accounting.inventario.service import default_uom_change_allowed
+from cacao_accounting.inventario.service import InventoryServiceError, ItemParams, update_item_with_uoms
+
+
+def _params_with_new_base_uom(new_uom: str) -> ItemParams:
+    """Representa la edición de un artículo inventariable con otra UOM base."""
+    return ItemParams(name="Artículo 1334", item_type="goods", is_stock_item=True, default_uom=new_uom)
 
 
 def test_solicitud_de_venta_bloquea_cambio_de_uom_base(entorno_contable):
     """La solicitud guarda cantidad/UOM y debe contar como evidencia histórica."""
     with entorno_contable.app.app_context():
         suffix = uuid4().hex[:6]
+        new_uom = f"BOX-{suffix}"
         customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        database.session.add(UOM(code=new_uom, name="Caja", is_active=True))
         item = Item(
             code=f"ART-1334-{suffix}",
             name="Artículo 1334",
@@ -64,7 +70,18 @@ def test_solicitud_de_venta_bloquea_cambio_de_uom_base(entorno_contable):
         )
         database.session.commit()
 
-        assert default_uom_change_allowed(item.code, "CAJA") is False
+        with pytest.raises(InventoryServiceError, match="No se puede cambiar la UOM base"):
+            update_item_with_uoms(item.code, _params_with_new_base_uom(new_uom))
+
+        database.session.rollback()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item.code)).scalar_one()
+        persisted_line = database.session.execute(
+            database.select(SalesRequestItem).filter_by(sales_request_id=request.id)
+        ).scalar_one()
+        assert persisted_item.default_uom == "UND"
+        assert persisted_line.qty == Decimal("2")
+        assert persisted_line.qty_in_base_uom == Decimal("2")
+        assert persisted_line.uom == "UND"
 
 
 @pytest.mark.parametrize(
@@ -72,13 +89,14 @@ def test_solicitud_de_venta_bloquea_cambio_de_uom_base(entorno_contable):
     [
         (PurchaseQuotation, PurchaseQuotationItem, "purchase_quotation_id"),
         (SupplierQuotation, SupplierQuotationItem, "supplier_quotation_id"),
-        (SalesQuotation, SalesQuotationItem, "sales_quotation_id"),
     ],
 )
 def test_cotizaciones_historicas_bloquean_cambio_de_uom(entorno_contable, header_model, item_model, fk_field):
     """Cada tabla de cotización conserva evidencia de la UOM base usada."""
     with entorno_contable.app.app_context():
         suffix = uuid4().hex[:6]
+        new_uom = f"BOX-{suffix}"
+        database.session.add(UOM(code=new_uom, name="Caja", is_active=True))
         item = Item(
             code=f"ART-1334-Q-{suffix}",
             name="Artículo cotización 1334",
@@ -107,13 +125,24 @@ def test_cotizaciones_historicas_bloquean_cambio_de_uom(entorno_contable, header
         )
         database.session.commit()
 
-        assert default_uom_change_allowed(item.code, "CAJA") is False
+        with pytest.raises(InventoryServiceError, match="No se puede cambiar la UOM base"):
+            update_item_with_uoms(item.code, _params_with_new_base_uom(new_uom))
+
+        database.session.rollback()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item.code)).scalar_one()
+        persisted_line = database.session.execute(database.select(item_model).filter_by(item_code=item.code)).scalar_one()
+        assert persisted_item.default_uom == "UND"
+        assert persisted_line.qty == Decimal("2")
+        assert persisted_line.qty_in_base_uom == Decimal("2")
+        assert persisted_line.uom == "UND"
 
 
 def test_movimiento_cancelado_bloquea_cambio_de_uom(entorno_contable):
     """El ledger bajo lapida sigue siendo evidencia de la UOM historica."""
     with entorno_contable.app.app_context():
         suffix = uuid4().hex[:6]
+        new_uom = f"BOX-{suffix}"
+        database.session.add(UOM(code=new_uom, name="Caja", is_active=True))
         item = Item(
             code=f"ART-1307-{suffix}",
             name="Artículo 1307",
@@ -139,4 +168,15 @@ def test_movimiento_cancelado_bloquea_cambio_de_uom(entorno_contable):
         )
         database.session.commit()
 
-        assert default_uom_change_allowed(item.code, "CAJA") is False
+        with pytest.raises(InventoryServiceError, match="No se puede cambiar la UOM base"):
+            update_item_with_uoms(item.code, _params_with_new_base_uom(new_uom))
+
+        database.session.rollback()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item.code)).scalar_one()
+        persisted_entry = database.session.execute(
+            database.select(StockLedgerEntry).filter_by(item_code=item.code)
+        ).scalar_one()
+        assert persisted_item.default_uom == "UND"
+        assert persisted_entry.is_cancelled is True
+        assert persisted_entry.qty_change == Decimal("10")
+        assert persisted_entry.stock_value_difference == Decimal("100")

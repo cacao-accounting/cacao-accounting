@@ -177,5 +177,5 @@ def test_creation_rejects_third_invoice_before_materializing_legacy_null_key_gro
         invoice_ids = database.session.execute(database.select(PurchaseInvoice.id)).scalars().all()
 
     assert created is None
-    assert constructions == []
+    assert not constructions
     assert len(invoice_ids) == 3

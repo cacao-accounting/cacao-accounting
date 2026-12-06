@@ -15,6 +15,7 @@ from cacao_accounting.contabilidad.recurring_journal_service import apply_recurr
 from cacao_accounting.contabilidad.services import finalize_monthly_close
 from cacao_accounting.database import (
     AccountingPeriod,
+    Accounts,
     Book,
     ComprobanteContable,
     GLEntry,
@@ -115,61 +116,74 @@ def _aplicaciones(period_id: str, template_id: str) -> list[RecurringJournalAppl
     )
 
 
+def _gl_evidence(journal_id: str) -> dict[str, tuple[str, str, Decimal, Decimal, bool]]:
+    """Return persisted GL identity and amounts without relying on row order."""
+    rows = database.session.execute(
+        select(
+            GLEntry.id,
+            Accounts.code,
+            GLEntry.ledger_id,
+            GLEntry.debit,
+            GLEntry.credit,
+            GLEntry.is_cancelled,
+        )
+        .join(Accounts, Accounts.id == GLEntry.account_id)
+        .where(GLEntry.voucher_type == "journal_entry", GLEntry.voucher_id == journal_id)
+    ).all()
+    return {
+        str(entry_id): (str(account_code), str(ledger_id), debit, credit, bool(is_cancelled))
+        for entry_id, account_code, ledger_id, debit, credit, is_cancelled in rows
+    }
+
+
+def _assert_expected_recurring_posting(evidence: dict[str, tuple[str, str, Decimal, Decimal, bool]]) -> None:
+    """Check the template's independently known NIO debit and credit lines."""
+    assert len(evidence) == 2
+    assert {(account, debit, credit, cancelled) for account, _, debit, credit, cancelled in evidence.values()} == {
+        ("5101", Decimal("100"), Decimal("0"), False),
+        ("1101", Decimal("0"), Decimal("100"), False),
+    }
+
+
 def test_replay_sin_ids_no_duplica_recurrentes_ni_gl(entorno_contable_aislado):
     """Una segunda ejecución sin plantillas pendientes registra un no-op."""
     env = entorno_contable_aislado
     template_id = _plantilla(env, f"REPLAY-{uuid4().hex[:6]}")
     run_id, period_id = _cierre(env)
     client = _cliente(env)
-    endpoint = f"/accounting/period-close/monthly/{run_id}/apply-recurring"
 
-    first = client.post(endpoint, data={"template_ids": [template_id]}, follow_redirects=False)
-    assert first.status_code == 302
+    assert (
+        client.post(
+            f"/accounting/period-close/monthly/{run_id}/apply-recurring",
+            data={"template_ids": [template_id]},
+            follow_redirects=False,
+        ).status_code
+        == 302
+    )
     with env.app.app_context():
         application = _aplicaciones(period_id, template_id)[0]
         journal_id = application.journal_id
         assert application.status == "applied"
         assert journal_id is not None
-        original_entries = list(
-            database.session.execute(
-                select(GLEntry).filter_by(
-                    voucher_type="journal_entry",
-                    voucher_id=journal_id,
-                    is_cancelled=False,
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert len(original_entries) == 2
-        assert sum(entry.debit for entry in original_entries) == Decimal("100")
-        assert sum(entry.credit for entry in original_entries) == Decimal("100")
+        original_evidence = _gl_evidence(journal_id)
+        _assert_expected_recurring_posting(original_evidence)
         assert _ultimo_check(run_id).check_status == "passed"
 
-    replay = client.post(endpoint, data={}, follow_redirects=False)
-    assert replay.status_code == 302
+    assert (
+        client.post(
+            f"/accounting/period-close/monthly/{run_id}/apply-recurring",
+            data={},
+            follow_redirects=False,
+        ).status_code
+        == 302
+    )
     with env.app.app_context():
         applications = _aplicaciones(period_id, template_id)
         assert len(applications) == 1
         assert applications[0].journal_id == journal_id
         assert database.session.execute(select(ComprobanteContable.id).filter_by(id=journal_id)).scalar_one() == journal_id
-        replayed_entries = list(
-            database.session.execute(
-                select(GLEntry).filter_by(
-                    voucher_type="journal_entry",
-                    voucher_id=journal_id,
-                    is_cancelled=False,
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert [(entry.id, entry.debit, entry.credit) for entry in replayed_entries] == [
-            (entry.id, entry.debit, entry.credit) for entry in original_entries
-        ]
-        check = _ultimo_check(run_id)
-        assert check.check_status == "skipped"
-        assert "Plantillas aplicadas: 0" in check.message
+        assert _gl_evidence(journal_id) == original_evidence
+        assert _ultimo_check(run_id).check_status == "skipped"
 
         database.session.add_all(
             [
@@ -188,9 +202,13 @@ def test_replay_sin_ids_no_duplica_recurrentes_ni_gl(entorno_contable_aislado):
             ]
         )
         database.session.commit()
-        admin_id = database.session.execute(select(User).filter_by(user="admin")).scalar_one().id
-        closed_run = finalize_monthly_close(run_id, admin_id)
-        assert closed_run.run_status == "closed"
+        assert (
+            finalize_monthly_close(
+                run_id,
+                str(database.session.execute(select(User).filter_by(user="admin")).scalar_one().id),
+            ).run_status
+            == "closed"
+        )
         closed_period = database.session.get(AccountingPeriod, period_id)
         assert closed_period is not None and closed_period.is_closed is True
 
@@ -242,6 +260,7 @@ def test_descubrimiento_no_excluye_aplicaciones_de_otro_periodo(entorno_contable
         current = _aplicaciones(may_period_id, template_id)[0]
         assert original is not None and original.status == "applied"
         assert current.status == "applied"
+        assert original.journal_id is not None and current.journal_id is not None
         assert current.journal_id != original.journal_id
         assert _ultimo_check(run_id).check_status == "passed"
 
@@ -264,6 +283,9 @@ def test_descubrimiento_conserva_aplicaciones_pendientes(entorno_contable_aislad
         assert pending.status == "pending"
         journal_id = pending.journal_id
         assert journal_id is not None
+        draft = database.session.get(ComprobanteContable, journal_id)
+        assert draft is not None and draft.status == "draft"
+        assert _gl_evidence(journal_id) == {}
 
     response = _cliente(env).post(
         f"/accounting/period-close/monthly/{run_id}/apply-recurring",
@@ -279,18 +301,7 @@ def test_descubrimiento_conserva_aplicaciones_pendientes(entorno_contable_aislad
         assert applications[0].journal_id == journal_id
         journal = database.session.get(ComprobanteContable, journal_id)
         assert journal is not None and journal.status == "submitted"
-        entries = list(
-            database.session.execute(
-                select(GLEntry).filter_by(
-                    voucher_type="journal_entry",
-                    voucher_id=journal_id,
-                    is_cancelled=False,
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert len(entries) == 2
+        _assert_expected_recurring_posting(_gl_evidence(journal_id))
         assert _ultimo_check(run_id).check_status == "passed"
 
 
@@ -313,14 +324,25 @@ def test_cierre_aplica_plantillas_en_fechas_distintas_del_periodo(entorno_contab
 
     assert response.status_code == 302
     with env.app.app_context():
-        dates = {
-            app.template_id: app.application_date
-            for app in database.session.execute(
-                select(RecurringJournalApplication).filter_by(accounting_period_id=period_id)
+        application_rows = list(
+            database.session.execute(select(RecurringJournalApplication).filter_by(accounting_period_id=period_id)).scalars()
+        )
+        assert len(application_rows) == 2
+        applications = {application.template_id: application for application in application_rows}
+        expected_dates = {first: date(2026, 5, 5), second: date(2026, 5, 19)}
+        assert set(applications) == set(expected_dates)
+        actual_dates = {template_id: application.application_date for template_id, application in applications.items()}
+        assert actual_dates == expected_dates
+        assert all(application.journal_id is not None for application in applications.values())
+        journals = list(
+            database.session.execute(
+                select(ComprobanteContable).where(ComprobanteContable.recurrent_template_id.in_([first, second]))
             ).scalars()
-        }
-        assert dates[first] == date(2026, 5, 5)
-        assert dates[second] == date(2026, 5, 19)
+        )
+        assert len(journals) == 2
+        assert all(journal.status == "submitted" for journal in journals)
+        journal_dates = {journal.recurrent_template_id: journal.date for journal in journals}
+        assert journal_dates == expected_dates
         assert _ultimo_check(run_id).check_status == "passed"
 
 
@@ -341,5 +363,11 @@ def test_cierre_rechaza_fecha_de_aplicacion_fuera_del_periodo(entorno_contable_a
 
     assert response.status_code == 302
     with env.app.app_context():
-        assert _aplicaciones(period_id, template_id) == []
+        assert not _aplicaciones(period_id, template_id)
+        assert (
+            database.session.execute(
+                select(ComprobanteContable.id).filter_by(recurrent_template_id=template_id)
+            ).scalar_one_or_none()
+            is None
+        )
         assert _ultimo_check(run_id).check_status == "failed"

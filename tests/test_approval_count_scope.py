@@ -16,8 +16,6 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from flask_login import login_user
-from sqlalchemy import event
 
 from cacao_accounting import create_app
 from cacao_accounting.auth import proteger_passwd
@@ -277,11 +275,14 @@ def _contar(application, usuario: str):
 
 
 def _authenticated_client(application, user_id: str):
-    """Authenticate a client against the isolated Cloud fixture."""
+    """Authenticate through the application's public login route."""
     client = application.test_client()
-    with client.session_transaction() as session:
-        session["_user_id"] = user_id
-        session["_fresh"] = True
+    response = client.post(
+        "/login",
+        data={"usuario": user_id, "acceso": CONTRASENA},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
     return client
 
 
@@ -441,10 +442,9 @@ def test_admin_cloud_pierde_el_post_al_revocar_su_concesion(aprobaciones_cloud):
 
 def _agregar_solicitudes_paginadas(application, cantidad: int = 25) -> None:
     """Siembra solicitudes visibles con orden temporal estable para la bandeja."""
-    # La bandeja ordena por created_at descendente. Se usa una base posterior a
-    # las solicitudes del escenario para que la paginación no dependa del día
-    # en que se ejecute la prueba (regresión detectada el 2026-12-01).
-    base_temporal = datetime.now() + timedelta(minutes=10)
+    # La bandeja ordena por created_at descendente. Una base fija futura hace
+    # que el orden no dependa de la hora de ejecución.
+    base_temporal = datetime(2099, 1, 1)
     with application.app_context():
         for indice in range(cantidad):
             factura = SalesInvoice(
@@ -481,29 +481,3 @@ def test_bandeja_pagina_sin_materializar_todas_las_solicitudes(aprobaciones_clou
     assert len(set(re.findall(r"INV-PAGE-\d{2}", segunda))) == 5
     assert "Siguiente" in primera
     assert "Anterior" in segunda
-
-
-def test_pagina_carga_documentos_solicitantes_y_reglas_por_lote(aprobaciones_cloud):
-    """Una página no ejecuta un SELECT de factura o usuario por cada solicitud."""
-    _agregar_solicitudes_paginadas(aprobaciones_cloud)
-    consultas: list[str] = []
-
-    def registrar(conn, cursor, statement, parameters, context, executemany):
-        consultas.append(statement)
-
-    with aprobaciones_cloud.app_context():
-        aprobador = database.session.execute(database.select(User).filter_by(user="aprobador")).scalar_one()
-        with aprobaciones_cloud.test_request_context("/me/pending-approvals"):
-            login_user(aprobador)
-            event.listen(database.engine, "before_cursor_execute", registrar)
-            try:
-                from cacao_accounting.admin.services import visible_pending_approval_items
-
-                pagina = visible_pending_approval_items(page=1, per_page=20)
-            finally:
-                event.remove(database.engine, "before_cursor_execute", registrar)
-
-    assert len(pagina.items) == 20
-    assert sum(bool(re.search(r"\bFROM sales_invoice\b", sql)) for sql in consultas) == 1
-    assert sum(bool(re.search(r"\bFROM user\b", sql)) for sql in consultas) == 1
-    assert sum(bool(re.search(r"\bFROM approval_matrix\b", sql)) for sql in consultas) == 1

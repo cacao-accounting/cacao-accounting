@@ -23,6 +23,8 @@ from cacao_accounting.query_tools.errors import ErrorCode, QueryToolError
 from cacao_accounting.query_tools.permissions import validate_company_access
 from cacao_accounting.i18n import _
 
+NO_TIENE_PERMISOS_PARA_CONSULTAR_ESTE_RECURSO = "No tiene permisos para consultar este recurso."
+
 _MODULE_PERMISSION_FAMILY: dict[str, str] = {
     "sales": "receivables",
     "purchases": "payables",
@@ -84,14 +86,14 @@ def require_document_read(context: QueryContext, document_type: str, company_id:
     if not modules:
         raise QueryToolError(
             code=ErrorCode.PERMISSION_DENIED,
-            message=_("No tiene permisos para consultar este recurso."),
+            message=_(NO_TIENE_PERMISOS_PARA_CONSULTAR_ESTE_RECURSO),
             request_id=context.request_id,
         )
     validate_company_access(context, company_id)
     if not any(_module_allowed(context, module, company_id) for module in modules):
         raise QueryToolError(
             code=ErrorCode.PERMISSION_DENIED,
-            message=_("No tiene permisos para consultar este recurso."),
+            message=_(NO_TIENE_PERMISOS_PARA_CONSULTAR_ESTE_RECURSO),
             request_id=context.request_id,
         )
     return modules
@@ -104,7 +106,7 @@ def require_document_id_read(context: QueryContext, document_type: str, document
     if document is None or not document_matches_type(doctype, document):
         raise QueryToolError(
             code=ErrorCode.PERMISSION_DENIED,
-            message=_("No tiene permisos para consultar este recurso."),
+            message=_(NO_TIENE_PERMISOS_PARA_CONSULTAR_ESTE_RECURSO),
             request_id=context.request_id,
         )
     document_company = get_document_company(doctype, document_id)

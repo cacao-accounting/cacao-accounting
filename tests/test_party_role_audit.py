@@ -12,7 +12,8 @@ from cacao_accounting.database import AuditTrail, Party, User, database
 from cacao_accounting.party_management import toggle_party_supplier_role
 
 
-def test_toggle_supplier_role_records_actor_and_audit(app, entorno_contable):
+def test_toggle_supplier_role_records_actor_and_audit(app, entorno_contable):  # pylint: disable=unused-argument
+    # The fixture creates the admin user queried below.
     """El actor queda en `modified_by` y en el cambio auditado."""
     suffix = uuid4().hex[:8]
     with app.app_context():
@@ -31,16 +32,15 @@ def test_toggle_supplier_role_records_actor_and_audit(app, entorno_contable):
         assert updated.is_supplier is True
         assert updated.modified_by == admin_id
 
-        audit = (
+        audit_rows = (
             database.session.execute(
-                database.select(AuditTrail)
-                .filter_by(document_type="party", document_id=party_id, action="updated")
-                .order_by(AuditTrail.timestamp.desc())
+                database.select(AuditTrail).filter_by(document_type="party", document_id=party_id, action="updated")
             )
             .scalars()
-            .first()
+            .all()
         )
-        assert audit is not None
+        assert len(audit_rows) == 1
+        audit = audit_rows[0]
         assert audit.actor_user_id == admin_id
         assert audit.actor_name == admin_name
         changes = json.loads(audit.changes_json)

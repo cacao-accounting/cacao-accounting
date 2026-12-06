@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import re
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -26,51 +27,125 @@ from cacao_accounting.database import (
 from cacao_accounting.imports.models import ImportBatch
 
 
-@pytest.fixture
-def import_csrf_pages(app, entorno_contable, authenticated_client, tmp_path):
+def _configure_import_module() -> tuple[bool, bool | None]:
+    """Enable the imports module and return its state for fixture cleanup."""
+    module = database.session.execute(database.select(Modules).filter_by(module="imports")).scalar_one_or_none()
+    created = module is None
+    previous_enabled = module.enabled if module else None
+    if module is None:
+        module = Modules(module="imports", default=False, enabled=True)
+        database.session.add(module)
+    module.enabled = True
+    return created, previous_enabled
+
+
+def _snapshot_import_rows() -> dict[str, Any]:
+    """Capture rows and counters that import actions can change."""
+    return {
+        "batches": set(database.session.execute(database.select(ImportBatch.id)).scalars().all()),
+        "parties": set(database.session.execute(database.select(Party.id)).scalars().all()),
+        "series": set(database.session.execute(database.select(NamingSeries.id)).scalars().all()),
+        "entities": set(database.session.execute(database.select(Entity.id)).scalars().all()),
+        "identifiers": set(database.session.execute(database.select(GeneratedIdentifierLog.id)).scalars().all()),
+        "sequences": {row.id: row.current_value for row in database.session.execute(database.select(Sequence)).scalars()},
+        "counters": {
+            row.id: row.current_value for row in database.session.execute(database.select(SequencePeriodCounter)).scalars()
+        },
+    }
+
+
+def _seed_import_batches(tmp_path) -> dict[int, str]:
+    """Create the four batches and source file used by form-action cases."""
+    suffix = uuid4().hex[:8]
+    customer_name = f"Cliente QA {suffix}"
+    source_path = tmp_path / "customer.csv"
+    source_path.write_text(
+        "nombre,nombre_comercial,identificacion_fiscal,clasificacion,grupo\n" f"{customer_name},{customer_name},,,\n",
+        encoding="utf-8",
+    )
+    batches = {}
+    for status in (0, 1, 3, 4):
+        batch = ImportBatch(
+            company_id="cacao",
+            record_type="customer",
+            import_status=status,
+            source_format="csv" if status else None,
+            source_filename="customer.csv" if status else None,
+            source_path=str(source_path) if status else None,
+        )
+        database.session.add(batch)
+        database.session.flush()
+        batches[status] = batch.id
+    return batches
+
+
+def _delete_created_import_rows(initial: dict[str, Any]) -> None:
+    """Remove import-created rows in foreign-key dependency order."""
+    created_batches = set(database.session.execute(database.select(ImportBatch.id)).scalars().all()) - initial["batches"]
+    created_parties = set(database.session.execute(database.select(Party.id)).scalars().all()) - initial["parties"]
+    created_series = set(database.session.execute(database.select(NamingSeries.id)).scalars().all()) - initial["series"]
+    created_entities = set(database.session.execute(database.select(Entity.id)).scalars().all()) - initial["entities"]
+    created_identifiers = (
+        set(database.session.execute(database.select(GeneratedIdentifierLog.id)).scalars().all()) - initial["identifiers"]
+    )
+    if created_parties:
+        database.session.execute(database.delete(CompanyParty).where(CompanyParty.party_id.in_(created_parties)))
+    if created_batches:
+        database.session.execute(database.delete(ImportBatch).where(ImportBatch.id.in_(created_batches)))
+    if created_series:
+        database.session.execute(database.delete(NamingSeries).where(NamingSeries.id.in_(created_series)))
+    if created_parties:
+        database.session.execute(database.delete(Party).where(Party.id.in_(created_parties)))
+    if created_entities:
+        database.session.execute(database.delete(Entity).where(Entity.id.in_(created_entities)))
+    if created_identifiers:
+        database.session.execute(
+            database.delete(GeneratedIdentifierLog).where(GeneratedIdentifierLog.id.in_(created_identifiers))
+        )
+
+
+def _restore_import_counters(initial: dict[str, Any]) -> None:
+    """Restore generated numbering values and delete newly-created counters."""
+    sequences = {row.id: row for row in database.session.execute(database.select(Sequence)).scalars()}
+    counters = {row.id: row for row in database.session.execute(database.select(SequencePeriodCounter)).scalars()}
+    created_sequences = set(sequences) - set(initial["sequences"])
+    created_counters = set(counters) - set(initial["counters"])
+    for identifier, value in initial["sequences"].items():
+        sequence = sequences.get(identifier)
+        if sequence is not None and sequence.current_value != value:
+            sequence.current_value = value
+    for identifier, value in initial["counters"].items():
+        counter = counters.get(identifier)
+        if counter is not None and counter.current_value != value:
+            counter.current_value = value
+    if created_counters:
+        database.session.execute(database.delete(SequencePeriodCounter).where(SequencePeriodCounter.id.in_(created_counters)))
+    if created_sequences:
+        database.session.execute(database.delete(Sequence).where(Sequence.id.in_(created_sequences)))
+
+
+def _restore_import_module(module_state: tuple[bool, bool | None]) -> None:
+    """Restore or remove the imports module row created for this fixture."""
+    module_created, previous_enabled = module_state
+    module = database.session.execute(database.select(Modules).filter_by(module="imports")).scalar_one_or_none()
+    if module is None:
+        return
+    if module_created:
+        database.session.delete(module)
+    else:
+        module.enabled = previous_enabled
+
+
+@pytest.fixture(name="import_csrf_pages")
+def _import_csrf_pages_fixture(app, entorno_contable, authenticated_client, tmp_path):  # pylint: disable=unused-argument
     """Enable real CSRF and seed one batch for each state-specific form."""
     previous_csrf = app.config["WTF_CSRF_ENABLED"]
     previous_desktop = app.config.get("MODO_ESCRITORIO")
     app.config.update(WTF_CSRF_ENABLED=True, MODO_ESCRITORIO=False)
     with app.app_context():
-        imports_module = database.session.execute(database.select(Modules).filter_by(module="imports")).scalar_one_or_none()
-        module_created = imports_module is None
-        previous_module_enabled = imports_module.enabled if imports_module else None
-        if module_created:
-            imports_module = Modules(module="imports", default=False, enabled=True)
-            database.session.add(imports_module)
-        imports_module.enabled = True
-        initial_batches = set(database.session.execute(database.select(ImportBatch.id)).scalars().all())
-        initial_parties = set(database.session.execute(database.select(Party.id)).scalars().all())
-        initial_series = set(database.session.execute(database.select(NamingSeries.id)).scalars().all())
-        initial_entities = set(database.session.execute(database.select(Entity.id)).scalars().all())
-        initial_identifiers = set(database.session.execute(database.select(GeneratedIdentifierLog.id)).scalars().all())
-        initial_sequences = {
-            row.id: row.current_value for row in database.session.execute(database.select(Sequence)).scalars()
-        }
-        initial_counters = {
-            row.id: row.current_value for row in database.session.execute(database.select(SequencePeriodCounter)).scalars()
-        }
-        sufijo = uuid4().hex[:8]
-        nombre_cliente = f"Cliente QA {sufijo}"
-        source_path = tmp_path / "customer.csv"
-        source_path.write_text(
-            "nombre,nombre_comercial,identificacion_fiscal,clasificacion,grupo\n" f"{nombre_cliente},{nombre_cliente},,,\n",
-            encoding="utf-8",
-        )
-        batches = {}
-        for status in (0, 1, 3, 4):
-            batch = ImportBatch(
-                company_id="cacao",
-                record_type="customer",
-                import_status=status,
-                source_format="csv" if status else None,
-                source_filename="customer.csv" if status else None,
-                source_path=str(source_path) if status else None,
-            )
-            database.session.add(batch)
-            database.session.flush()
-            batches[status] = batch.id
+        module_state = _configure_import_module()
+        initial = _snapshot_import_rows()
+        batches = _seed_import_batches(tmp_path)
         database.session.commit()
     client = authenticated_client("admin")
     try:
@@ -81,55 +156,9 @@ def import_csrf_pages(app, entorno_contable, authenticated_client, tmp_path):
         app.config["WTF_CSRF_ENABLED"] = previous_csrf
         app.config["MODO_ESCRITORIO"] = previous_desktop
         with app.app_context():
-            created_batches = set(database.session.execute(database.select(ImportBatch.id)).scalars().all()) - initial_batches
-            created_parties = set(database.session.execute(database.select(Party.id)).scalars().all()) - initial_parties
-            created_series = set(database.session.execute(database.select(NamingSeries.id)).scalars().all()) - initial_series
-            created_entities = set(database.session.execute(database.select(Entity.id)).scalars().all()) - initial_entities
-            created_identifiers = (
-                set(database.session.execute(database.select(GeneratedIdentifierLog.id)).scalars().all()) - initial_identifiers
-            )
-            if created_parties:
-                database.session.execute(database.delete(CompanyParty).where(CompanyParty.party_id.in_(created_parties)))
-            if created_batches:
-                database.session.execute(database.delete(ImportBatch).where(ImportBatch.id.in_(created_batches)))
-            if created_series:
-                database.session.execute(database.delete(NamingSeries).where(NamingSeries.id.in_(created_series)))
-            if created_parties:
-                database.session.execute(database.delete(Party).where(Party.id.in_(created_parties)))
-            if created_entities:
-                database.session.execute(database.delete(Entity).where(Entity.id.in_(created_entities)))
-            if created_identifiers:
-                database.session.execute(
-                    database.delete(GeneratedIdentifierLog).where(GeneratedIdentifierLog.id.in_(created_identifiers))
-                )
-            current_sequences = {row.id: row for row in database.session.execute(database.select(Sequence)).scalars()}
-            current_counters = {
-                row.id: row for row in database.session.execute(database.select(SequencePeriodCounter)).scalars()
-            }
-            created_sequences = set(current_sequences) - set(initial_sequences)
-            created_counters = set(current_counters) - set(initial_counters)
-            for sequence_id, value in initial_sequences.items():
-                sequence = current_sequences.get(sequence_id)
-                if sequence is not None and sequence.current_value != value:
-                    sequence.current_value = value
-            for counter_id, value in initial_counters.items():
-                counter = current_counters.get(counter_id)
-                if counter is not None and counter.current_value != value:
-                    counter.current_value = value
-            if created_counters:
-                database.session.execute(
-                    database.delete(SequencePeriodCounter).where(SequencePeriodCounter.id.in_(created_counters))
-                )
-            if created_sequences:
-                database.session.execute(database.delete(Sequence).where(Sequence.id.in_(created_sequences)))
-            current_module = database.session.execute(
-                database.select(Modules).filter_by(module="imports")
-            ).scalar_one_or_none()
-            if current_module is not None:
-                if module_created:
-                    database.session.delete(current_module)
-                else:
-                    current_module.enabled = previous_module_enabled
+            _delete_created_import_rows(initial)
+            _restore_import_counters(initial)
+            _restore_import_module(module_state)
             database.session.commit()
 
 
@@ -150,7 +179,56 @@ def _form_token(html: str, action: str | None = None, marker: str | None = None)
         token = re.search(r'name="csrf_token"\s+value="([^"]+)"', body)
         if token is not None:
             return token.group(1)
-    pytest.fail(f"No CSRF token found for form action={action!r} marker={marker!r}")
+    return pytest.fail(f"No CSRF token found for form action={action!r} marker={marker!r}")
+
+
+def _import_batch_state(app, batch_id: str) -> tuple:
+    """Return the observable state changed by wizard actions."""
+    with app.app_context():
+        database.session.expire_all()
+        batch = database.session.get(ImportBatch, batch_id)
+        assert batch is not None
+        return (
+            batch.import_status,
+            batch.source_format,
+            batch.source_filename,
+            batch.source_path,
+            batch.success_rows,
+            batch.error_rows,
+            batch.cancel_requested,
+        )
+
+
+def _import_action_payload(token: str, action: str) -> dict[str, Any]:
+    """Build a form payload with the file required by the upload action."""
+    data: dict[str, Any] = {"csrf_token": token}
+    if action == "upload":
+        csv = b"nombre,nombre_comercial,identificacion_fiscal,clasificacion,grupo\n" b"Cliente CSRF,Cliente CSRF,,,\n"
+        data["file"] = (io.BytesIO(csv), "customer.csv", "text/csv")
+    return data
+
+
+def _assert_import_action_succeeded(app, batch_id: str, action: str) -> None:
+    """Check the persisted state produced by the selected wizard action."""
+    with app.app_context():
+        batch = database.session.get(ImportBatch, batch_id)
+        assert batch is not None
+        if action == "upload":
+            assert batch.import_status == 1
+            assert batch.source_filename == "customer.csv"
+        elif action == "validate":
+            assert batch.import_status == 3
+            assert batch.started_at is None
+        elif action == "execute":
+            assert batch.import_status == 5
+            assert batch.success_rows == 1
+            assert batch.error_rows == 0
+            assert batch.completed_at is not None
+            lineas = Path(batch.source_path).read_text(encoding="utf-8").splitlines()
+            nombre = lineas[1].split(",")[0]
+            assert database.session.execute(database.select(Party.id).filter_by(name=nombre)).scalar_one_or_none()
+        else:
+            assert batch.cancel_requested is True
 
 
 def test_new_import_form_rejects_missing_token_and_accepts_valid_token(import_csrf_pages):
@@ -286,39 +364,15 @@ def test_import_detail_forms_carry_csrf_and_reach_their_route(import_csrf_pages,
     url = f"/imports/{batch_id}/{action}"
     token = _form_token(page.get_data(as_text=True), url)
 
-    def payload() -> dict:
-        data: dict = {"csrf_token": token}
-        if action == "upload":
-            csv = b"nombre,nombre_comercial,identificacion_fiscal,clasificacion,grupo\n" b"Cliente CSRF,Cliente CSRF,,,\n"
-            data["file"] = (io.BytesIO(csv), "customer.csv", "text/csv")
-        return data
-
-    data_without_token = payload()
+    state_before_rejection = _import_batch_state(app, batch_id)
+    data_without_token = _import_action_payload(token, action)
     data_without_token.pop("csrf_token")
     rejected = client.post(url, data=data_without_token)
     assert rejected.status_code == 400
+    assert _import_batch_state(app, batch_id) == state_before_rejection
 
-    accepted = client.post(url, data=payload())
+    accepted = client.post(url, data=_import_action_payload(token, action))
     assert accepted.status_code == 302
     assert f"/imports/{batch_id}" in accepted.headers["Location"]
 
-    with app.app_context():
-        database.session.expire_all()
-        batch = database.session.get(ImportBatch, batch_id)
-        assert batch is not None
-        if action == "upload":
-            assert batch.import_status == 1
-            assert batch.source_filename == "customer.csv"
-        elif action == "validate":
-            assert batch.import_status in (2, 3, 7)
-            assert batch.started_at is None
-        elif action == "execute":
-            assert batch.import_status == 5
-            assert batch.success_rows == 1
-            assert batch.error_rows == 0
-            assert batch.completed_at is not None
-            lineas = Path(batch.source_path).read_text(encoding="utf-8").splitlines()
-            nombre = lineas[1].split(",")[0]
-            assert database.session.execute(database.select(Party.id).filter_by(name=nombre)).scalar_one_or_none()
-        else:
-            assert batch.cancel_requested is True
+    _assert_import_action_succeeded(app, batch_id, action)

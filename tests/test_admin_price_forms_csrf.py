@@ -5,9 +5,10 @@
 
 from __future__ import annotations
 
-import re
 from datetime import date
 from decimal import Decimal
+from html.parser import HTMLParser
+from typing import TypedDict
 from uuid import uuid4
 
 import pytest
@@ -50,8 +51,8 @@ _INVALID_ITEM_PRICE_VALUES = (
 )
 
 
-@pytest.fixture
-def csrf_state_snapshot(app):
+@pytest.fixture(name="csrf_state_snapshot")
+def snapshot_csrf_state(app):
     """Verifica al final de la prueba que CSRF y el módulo admin vuelven al estado previo."""
     previous_csrf = app.config["WTF_CSRF_ENABLED"]
     with app.app_context():
@@ -63,8 +64,9 @@ def csrf_state_snapshot(app):
         assert current.enabled == previous_enabled
 
 
-@pytest.fixture
-def csrf_price_forms(app, entorno_contable, authenticated_client, csrf_state_snapshot):
+# pylint: disable=too-many-locals
+@pytest.fixture(name="csrf_price_forms")
+def price_form_environment(app, entorno_contable, authenticated_client, csrf_state_snapshot):
     """Habilita CSRF real y prepara artículos, lista y tarifa de prueba."""
     del entorno_contable, csrf_state_snapshot
     previous_csrf = app.config["WTF_CSRF_ENABLED"]
@@ -143,7 +145,7 @@ def test_fixture_restaura_estado_si_falla_el_cliente_autenticado(app, entorno_co
     def failing_client(_role):
         raise RuntimeError("fallo de setup")
 
-    generator = csrf_price_forms.__wrapped__(app, entorno_contable, failing_client, object())
+    generator = price_form_environment.__wrapped__(app, entorno_contable, failing_client, object())
     with pytest.raises(RuntimeError, match="fallo de setup"):
         next(generator)
 
@@ -160,24 +162,57 @@ def test_fixture_restaura_estado_si_falla_el_cliente_autenticado(app, entorno_co
     assert after == counts
 
 
-def _form_token(html: str, action: str | None = None, marker: str | None = None) -> str:
-    """Devuelve el token del formulario identificado por ``action`` o ``marker``.
+class _ParsedForm(TypedDict):
+    """Fields collected from one browser form."""
 
-    Seleccionar el formulario de forma explícita evita que el token del encabezado
-    enmascare la ausencia del campo oculto en el formulario bajo prueba.
-    """
-    forms = re.findall(r"<form\b([^>]*)>(.*?)</form>", html, flags=re.DOTALL)
-    for attributes, body in forms:
-        if action is not None:
-            form_action = re.search(r'action="([^"]+)"', attributes)
-            if form_action is None or form_action.group(1) != action:
-                continue
-        if marker is not None and marker not in body:
-            continue
-        token = re.search(r'name="csrf_token"\s+value="([^"]+)"', body)
-        if token is not None:
-            return token.group(1)
-    pytest.fail(f"No CSRF token found for form action={action!r} marker={marker!r}")
+    action: str
+    fields: set[str]
+    token: str | None
+
+
+class _FormTokenParser(HTMLParser):
+    """Collect field names and CSRF tokens by rendered form."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.forms: list[_ParsedForm] = []
+        self._form: _ParsedForm | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "form":
+            form: _ParsedForm = {"action": attributes.get("action") or "", "fields": set(), "token": None}
+            self._form = form
+        elif tag == "input" and self._form is not None:
+            name = attributes.get("name")
+            if name:
+                self._form["fields"].add(name)
+                if name == "csrf_token":
+                    self._form["token"] = attributes.get("value")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form" and self._form is not None:
+            self.forms.append(self._form)
+            self._form = None
+
+
+def _form_token(html: str, action: str | None = None, marker_name: str | None = None) -> str:
+    """Return the token from the rendered form selected by action or field name."""
+    parser = _FormTokenParser()
+    parser.feed(html)
+    forms = [
+        form
+        for form in parser.forms
+        if (action is None or form["action"] == action)
+        and (marker_name is None or marker_name in form["fields"])
+        and form["token"]
+    ]
+    assert (
+        len(forms) == 1
+    ), f"No se identificó de forma única un formulario con CSRF: action={action!r}, field={marker_name!r}."
+    token = forms[0]["token"]
+    assert token is not None
+    return token
 
 
 def test_price_list_form_sends_its_own_csrf_token(csrf_price_forms):
@@ -185,13 +220,18 @@ def test_price_list_form_sends_its_own_csrf_token(csrf_price_forms):
     app, client, _ids = csrf_price_forms
     page = client.get("/settings/price-lists")
     assert page.status_code == 200
-    token = _form_token(page.get_data(as_text=True), marker='name="name"')
+    token = _form_token(page.get_data(as_text=True), marker_name="name")
 
     without_token = client.post(
         "/settings/price-lists",
         data={"name": "Lista CSRF rechazada", "company": "cacao", "currency": "NIO", "is_selling": "y"},
     )
     assert without_token.status_code == 400
+    with app.app_context():
+        rejected = database.session.execute(
+            database.select(PriceList).filter_by(name="Lista CSRF rechazada")
+        ).scalar_one_or_none()
+        assert rejected is None
 
     accepted = client.post(
         "/settings/price-lists",
@@ -220,11 +260,20 @@ def test_item_price_creation_form_sends_its_own_csrf_token(csrf_price_forms):
     item_code, price_list_id, _item_price_id = ids
     page = client.get("/settings/item-prices")
     assert page.status_code == 200
-    token = _form_token(page.get_data(as_text=True), marker='name="item_code"')
+    token = _form_token(page.get_data(as_text=True), marker_name="item_code")
 
     # min_qty=2 evita colision con la tarifa fixture (min_qty=0) bajo regla #1687.
     data = {"price_list_id": price_list_id, "item_code": item_code, "price": "12.50", "min_qty": "2"}
     assert client.post("/settings/item-prices", data=data).status_code == 400
+    with app.app_context():
+        rejected = database.session.execute(
+            database.select(ItemPrice).where(
+                ItemPrice.item_code == item_code,
+                ItemPrice.price_list_id == price_list_id,
+                ItemPrice.min_qty == Decimal("2"),
+            )
+        ).scalar_one_or_none()
+        assert rejected is None
 
     accepted = client.post("/settings/item-prices", data={**data, "csrf_token": token})
     assert accepted.status_code == 302
@@ -243,6 +292,37 @@ def test_item_price_creation_form_sends_its_own_csrf_token(csrf_price_forms):
         database.session.commit()
 
 
+def test_item_price_form_accepts_eight_decimal_unit_price(csrf_price_forms):
+    """The price editor accepts the precision supported by ItemPrice storage."""
+    app, client, (item_code, price_list_id, _item_price_id) = csrf_price_forms
+    page = client.get("/settings/item-prices")
+    token = _form_token(page.get_data(as_text=True), marker_name="item_code")
+
+    response = client.post(
+        "/settings/item-prices",
+        data={
+            "price_list_id": price_list_id,
+            "item_code": item_code,
+            "price": "12.12345678",
+            "min_qty": "2",
+            "csrf_token": token,
+        },
+    )
+
+    assert response.status_code == 302
+    with app.app_context():
+        created = database.session.execute(
+            database.select(ItemPrice).filter_by(
+                item_code=item_code,
+                price_list_id=price_list_id,
+                min_qty=Decimal("2"),
+            )
+        ).scalar_one()
+        assert created.price == Decimal("12.12345678")
+        database.session.delete(created)
+        database.session.commit()
+
+
 def test_item_price_update_form_sends_its_own_csrf_token(csrf_price_forms):
     """La edición de tarifas usa el token del formulario de esa fila."""
     app, client, ids = csrf_price_forms
@@ -254,6 +334,7 @@ def test_item_price_update_form_sends_its_own_csrf_token(csrf_price_forms):
 
     data = {"price": "18.75", "expected_price": "10", "min_qty": "0"}
     assert client.post(url, data=data).status_code == 400
+    assert _item_price_snapshot(app, item_price_id)["price"] == Decimal("10")
 
     accepted = client.post(url, data={**data, "csrf_token": token})
     assert accepted.status_code == 302
@@ -274,12 +355,13 @@ def _item_price_snapshot(app, item_price_id: str) -> dict[str, object]:
 
 
 @pytest.mark.parametrize(("field", "value", "messages"), _INVALID_ITEM_PRICE_VALUES)
+# pylint: disable=too-many-locals
 def test_item_price_creation_rejects_invalid_decimal_or_date_without_persisting(csrf_price_forms, field, value, messages):
     """La alta HTTP real informa el campo inválido y no agrega tarifas."""
     app, client, (item_code, price_list_id, _item_price_id) = csrf_price_forms
     page = client.get("/settings/item-prices")
     assert page.status_code == 200
-    token = _form_token(page.get_data(as_text=True), marker='name="item_code"')
+    token = _form_token(page.get_data(as_text=True), marker_name="item_code")
     data = {
         "price_list_id": price_list_id,
         "item_code": item_code,
@@ -316,6 +398,7 @@ _INVALID_QUICK_PRICE_VALUES = tuple(entry for entry in _INVALID_ITEM_PRICE_VALUE
 
 
 @pytest.mark.parametrize(("field", "value", "messages"), _INVALID_QUICK_PRICE_VALUES)
+# pylint: disable=too-many-locals
 def test_item_price_update_rejects_invalid_decimal_without_mutating(csrf_price_forms, field, value, messages):
     """La edición HTTP real no aplica cambios parciales cuando un campo es inválido."""
     app, client, (_item_code, _price_list_id, item_price_id) = csrf_price_forms
@@ -428,7 +511,7 @@ def test_edicion_completa_si_actualiza_criterios(csrf_price_forms):
     """El formulario completo conserva su vía explícita para crear tarifas con vigencias."""
     app, client, (item_code, price_list_id, item_price_id) = csrf_price_forms
     page = client.get("/settings/item-prices")
-    token = _form_token(page.get_data(as_text=True), marker='name="item_code"')
+    token = _form_token(page.get_data(as_text=True), marker_name="item_code")
 
     respuesta = client.post(
         "/settings/item-prices",

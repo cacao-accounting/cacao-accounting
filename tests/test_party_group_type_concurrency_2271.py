@@ -43,6 +43,8 @@ def _app(tmp_path, name):
     )
 
 
+# Los escenarios concurrentes mantienen explícitas barreras, workers y resultados.
+# pylint: disable=too-many-locals, too-many-statements
 def test_assignment_serializes_with_group_type_change(tmp_path):
     """La asignaci?n y el cambio de tipo no pueden producir estado incompatible."""
     app = _app(tmp_path, "2271-race.sqlite")
@@ -115,6 +117,7 @@ def test_assignment_serializes_with_group_type_change(tmp_path):
         database.session.remove()
 
 
+# pylint: disable=too-many-locals
 def test_type_change_serializes_before_incompatible_assignment(tmp_path):
     """Si el tipo cambia primero, la asignaci?n posterior ve el tipo vigente y falla."""
     app = _app(tmp_path, "2271-race2.sqlite")
@@ -143,7 +146,6 @@ def test_type_change_serializes_before_incompatible_assignment(tmp_path):
                 ).first()
                 assert incompatible is None
                 g.group_type = "supplier"
-                g.name = g.name
                 database.session.flush()
                 change_locked.wait()
                 release_change.wait()
@@ -193,7 +195,7 @@ def test_apply_party_group_rejects_incompatible_type(tmp_path):
         party = Party(code=f"C{uuid4().hex[:6]}", name="Cliente", is_customer=True, is_supplier=False)
         database.session.add_all([group, party])
         database.session.commit()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="no corresponde al tercero"):
             apply_party_group(party, group.id, role="customer")
         database.session.rollback()
         refreshed = database.session.get(Party, party.id)
@@ -201,6 +203,7 @@ def test_apply_party_group_rejects_incompatible_type(tmp_path):
         database.session.remove()
 
 
+# pylint: disable=too-many-locals
 def test_ruta_administrativa_espera_el_bloqueo_del_grupo(tmp_path, monkeypatch):
     """El POST administrativo queda bloqueado mientras otra sesión retiene el ancla."""
     app = _app(tmp_path, "2271-route.sqlite")
@@ -266,7 +269,7 @@ def test_ruta_administrativa_espera_el_bloqueo_del_grupo(tmp_path, monkeypatch):
             database.session.rollback()
         database.session.remove()
 
-    assert status in {200, 302}
+    assert status == 302
     with app.app_context():
         group = database.session.get(PartyGroup, group_id)
         party = database.session.get(Party, party_id)

@@ -8,6 +8,9 @@
 valores inválidos se rechazan; nunca se descartan en silencio.
 """
 
+# Pytest injects the scenario fixture using its declared argument name.
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 from uuid import uuid4
@@ -69,7 +72,7 @@ def test_customer_import_maps_group_and_person_type(party_import_scenario):
 
     with app.app_context():
         row = _row("Cliente A", grupo="Minoristas", clasificacion="natural")
-        assert adapter.validate_row(row) == []
+        assert not adapter.validate_row(row)
         document = adapter.build_document([row], {"company_id": None})
         party = document["party"]
         assert party.party_group_id == ids["customer"]
@@ -88,10 +91,16 @@ def test_vendor_import_maps_its_group_and_juridical_person(party_import_scenario
 
     with app.app_context():
         row = _row("Proveedor A", grupo="Mayoristas", clasificacion="juridical")
-        assert adapter.validate_row(row) == []
+        assert not adapter.validate_row(row)
         document = adapter.build_document([row], {"company_id": None})
-        assert document["party"].party_group_id == ids["supplier"]
-        assert document["party"].person_type == "juridical"
+        party = document["party"]
+        assert party.party_group_id == ids["supplier"]
+        assert party.person_type == "juridical"
+        adapter.persist_document(document)
+        database.session.commit()
+        persisted = database.session.get(Party, party.id)
+        assert persisted.party_group_id == ids["supplier"]
+        assert persisted.person_type == "juridical"
 
 
 def test_group_name_is_exact_and_must_be_active_and_compatible(party_import_scenario):
@@ -107,7 +116,7 @@ def test_group_name_is_exact_and_must_be_active_and_compatible(party_import_scen
         for group_name in ("NoExiste", "Clientes inactivos", "Mayoristas"):
             errors = customer.validate_row(_row("Cliente", grupo=group_name))
             assert any("grupo" in error for error in errors), group_name
-            with pytest.raises(ValueError):
+            with pytest.raises(ValueError, match="grupo"):
                 customer.build_document([_row("Cliente", grupo=group_name)], {"company_id": None})
 
 
@@ -121,7 +130,7 @@ def test_invalid_or_noncanonical_classification_is_rejected(party_import_scenari
     with app.app_context():
         errors = adapter.validate_row(_row("Tercero", clasificacion=value))
         assert any("clasificaci" in error.lower() for error in errors)
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="clasificación"):
             adapter.build_document([_row("Tercero", clasificacion=value)], {"company_id": None})
 
 
@@ -144,7 +153,7 @@ def test_invalid_group_is_rejected_for_both_adapters(party_import_scenario, adap
     with app.app_context():
         errors = adapter.validate_row(_row("Tercero", grupo=group_name))
         assert any("grupo" in error.lower() for error in errors), group_name
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="grupo"):
             adapter.build_document([_row("Tercero", grupo=group_name)], {"company_id": None})
 
 

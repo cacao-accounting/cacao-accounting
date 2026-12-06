@@ -9,13 +9,13 @@ referencias del diario debe resolverlo también desde el ledger.
 
 from datetime import date
 from decimal import Decimal
-from types import SimpleNamespace
 
+import pytest
 from sqlalchemy import select
 
 from cacao_accounting.contabilidad.arap_allocation import list_open_items
-from cacao_accounting.contabilidad.journal_service import _find_ar_ap_reference_targets
-from cacao_accounting.database import ARAPLedgerEntry, Party, database
+from cacao_accounting.contabilidad.journal_service import JournalValidationError, create_journal_draft
+from cacao_accounting.database import ARAPLedgerEntry, ComprobanteContable, Party, User, database
 
 FECHA = date(2026, 5, 15)
 
@@ -42,6 +42,36 @@ def _seed_open_item(document_id: str, document_no: str | None, amount: Decimal =
     return party_id
 
 
+def _admin_id() -> str:
+    """Devuelve el administrador del escenario aislado."""
+    return str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+
+
+def _journal_payload(reference: str, reference_name: str) -> dict[str, object]:
+    """Prepara un diario balanceado que acredita una factura AR existente."""
+    return {
+        "company": "cacao",
+        "posting_date": "2026-05-20",
+        "books": ["DEFAULT_BOOK"],
+        "reference": reference,
+        "transaction_currency": "NIO",
+        "base_currency": "NIO",
+        "lines": [
+            {"order": 1, "account": "1101", "debit": "100", "credit": ""},
+            {
+                "order": 2,
+                "account": "1105",
+                "debit": "",
+                "credit": "100",
+                "party_type": "customer",
+                "party": "CLI001",
+                "reference_type": "sales_invoice",
+                "reference_name": reference_name,
+            },
+        ],
+    }
+
+
 def test_list_open_items_conserva_el_numero_documental(entorno_contable_aislado):
     """El DTO reconstruido desde el ledger publica el número visible."""
     app = entorno_contable_aislado.app
@@ -60,21 +90,40 @@ def test_list_open_items_conserva_el_numero_documental(entorno_contable_aislado)
         assert items[0].outstanding == Decimal("100")
 
 
-def test_busqueda_de_referencia_resuelve_el_numero_desde_el_ledger(entorno_contable_aislado):
-    """La referencia del diario encuentra el open item por su número visible."""
+@pytest.mark.parametrize("reference_name", ["FAC-2026-001", "INV-ID-1146"])
+def test_borrador_de_diario_acepta_referencia_resuelta_desde_el_ledger(entorno_contable_aislado, reference_name):
+    """El flujo público valida el número visible o ID al reconstruir desde ledger."""
     app = entorno_contable_aislado.app
     with app.app_context():
         _seed_open_item("INV-ID-1146", "FAC-2026-001")
         database.session.commit()
-        line = SimpleNamespace(party="CLI001")
+        reference = f"REF-{reference_name}"
+        draft = create_journal_draft(_journal_payload(reference, reference_name), user_id=_admin_id(), assign_identifier=False)
 
-        by_number = _find_ar_ap_reference_targets("cacao", line, "customer", "sales_invoice", "FAC-2026-001")
-        by_id = _find_ar_ap_reference_targets("cacao", line, "customer", "sales_invoice", "INV-ID-1146")
-        missing = _find_ar_ap_reference_targets("cacao", line, "customer", "sales_invoice", "FAC-OTRA")
+        stored = database.session.execute(
+            select(ComprobanteContable).where(ComprobanteContable.reference == reference)
+        ).scalar_one()
+        assert stored.id == draft.id
+        assert stored.status == "draft"
 
-        assert [item.document_id for item in by_number] == ["INV-ID-1146"]
-        assert [item.document_id for item in by_id] == ["INV-ID-1146"]
-        assert missing == []
+
+def test_borrador_rechaza_referencia_ausente_sin_persistir(entorno_contable_aislado):
+    """Una referencia sin saldo abierto no deja un borrador incompleto."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        _seed_open_item("INV-ID-1146", "FAC-2026-001")
+        database.session.commit()
+        reference = "REF-FAC-OTRA"
+
+        with pytest.raises(JournalValidationError, match="saldo abierto único"):
+            create_journal_draft(_journal_payload(reference, "FAC-OTRA"), user_id=_admin_id(), assign_identifier=False)
+
+        assert (
+            database.session.execute(
+                select(ComprobanteContable).where(ComprobanteContable.reference == reference)
+            ).scalar_one_or_none()
+            is None
+        )
 
 
 def test_list_open_items_tolera_documento_sin_numero(entorno_contable_aislado):

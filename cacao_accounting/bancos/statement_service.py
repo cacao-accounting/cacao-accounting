@@ -430,6 +430,7 @@ def _validate_difference_accounts(
     reconciliation: Reconciliation, difference_account: Accounts, bank_account: BankAccount
 ) -> Accounts:
     """Load and validate the bank GL account against the reconciliation company."""
+    del difference_account
     bank_gl_account = database.session.get(Accounts, bank_account.gl_account_id)
     if not bank_gl_account or bank_gl_account.entity != reconciliation.company:
         raise BankStatementError(_("La cuenta bancaria GL no pertenece a la compañía."))

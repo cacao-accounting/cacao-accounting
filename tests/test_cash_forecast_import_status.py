@@ -133,25 +133,20 @@ def test_persist_rechecks_status_and_does_not_write(forecast_status_scenario):
     adapter = CashForecastEntryAdapter()
 
     with app.app_context():
-        draft_document = adapter.build_document([_row(ids["draft"])], {"company_id": "alpha"})
-        adapter.persist_document(draft_document)
-        database.session.commit()
-
-        approved_document = adapter.build_document([_row(ids["approved"])], {"company_id": "alpha"})
-        with pytest.raises(ValueError):
-            adapter.persist_document(approved_document)
-        database.session.rollback()
-
+        late_document = adapter.build_document([_row(ids["draft"])], {"company_id": "alpha"})
         forecast = database.session.get(CashForecast, ids["draft"])
+        assert forecast.status == "Draft"
         forecast.status = "Approved"
         database.session.commit()
-        late_document = adapter.build_document([_row(ids["draft"])], {"company_id": "alpha"})
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="no está en estado Borrador"):
             adapter.persist_document(late_document)
         database.session.rollback()
 
-    assert len(_entries(app, ids["draft"])) == 1
+    assert _entries(app, ids["draft"]) == []
     assert _entries(app, ids["approved"]) == []
+    with app.app_context():
+        forecast = database.session.get(CashForecast, ids["draft"])
+        assert forecast.status == "Approved"
 
 
 def test_la_importacion_rechaza_fechas_fuera_del_anio_fiscal(forecast_status_scenario):

@@ -139,7 +139,7 @@ def test_alta_de_devolucion_rechaza_proveedor_ajeno(entorno_contable_aislado):
     )
 
     assert respuesta.status_code != 302
-    assert _devoluciones(app, datos["origen"]) == []
+    assert not _devoluciones(app, datos["origen"])
 
 
 def test_alta_de_devolucion_acepta_el_proveedor_del_origen(entorno_contable_aislado):

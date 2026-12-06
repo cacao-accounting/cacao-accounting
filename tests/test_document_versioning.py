@@ -3,10 +3,21 @@
 
 from __future__ import annotations
 
+from flask import get_flashed_messages
 from types import SimpleNamespace
 
 from cacao_accounting.document_versioning import check_document_version, commit_document_edit
 from cacao_accounting.database import Entity, PurchaseOrder, database
+
+
+def _assert_stale_edit_flash():
+    """Require the user-facing stale-edit conflict, not merely a redirect."""
+    messages = get_flashed_messages(with_categories=True)
+
+    assert len(messages) == 1
+    category, message = messages[0]
+    assert category == "danger"
+    assert "modificado por otro usuario" in message
 
 
 def _purchase_order(app) -> str:
@@ -57,6 +68,7 @@ def test_versioned_commit_reports_concurrent_writer_and_preserves_winner(app):
         stale.remarks = "stale writer"
         with app.test_request_context("/edit", method="POST"):
             assert not commit_document_edit()
+            _assert_stale_edit_flash()
 
         database.session.expire_all()
         persisted = database.session.get(PurchaseOrder, document_id)
@@ -77,6 +89,7 @@ def test_sales_request_stale_form_is_rejected_before_mutation(app):
             document.id,
         )
         assert response.status_code == 302
+        _assert_stale_edit_flash()
 
 
 def test_stock_entry_stale_form_is_rejected_before_validation(app):
@@ -93,6 +106,7 @@ def test_stock_entry_stale_form_is_rejected_before_validation(app):
         document = SimpleNamespace(id="stale-stock-entry", version=2)
         response = inventory_routes._submit_stock_entry_edit(document, UnexpectedFormValidation())
         assert response.status_code == 302
+        _assert_stale_edit_flash()
 
 
 def test_cash_voucher_stale_form_is_rejected_before_service_call(app):
@@ -103,6 +117,7 @@ def test_cash_voucher_stale_form_is_rejected_before_service_call(app):
         document = SimpleNamespace(version=2)
         response = cash_routes._update_petty_cash_voucher_from_request(document)
         assert response.status_code == 302
+        _assert_stale_edit_flash()
 
 
 def test_transaction_form_header_renders_version_only_for_edits(app):

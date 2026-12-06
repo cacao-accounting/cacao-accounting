@@ -17,6 +17,7 @@ from uuid import uuid4
 import pytest
 
 from cacao_accounting.approval_engine import approved_execution
+from cacao_accounting.compras.services import _persist_purchase_reversal_relation
 from cacao_accounting.contabilidad.cancellation_service import active_cancellation_dependencies
 from cacao_accounting.contabilidad.posting_service import (
     PostingError,
@@ -51,7 +52,9 @@ from cacao_accounting.database import (
     WarehouseCompanyAccount,
     database,
 )
+from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.internal_control_service import audit_actor
+from cacao_accounting.reportes.services import AgingFilters, SubledgerFilters, get_aging_report, get_ar_ap_subledger
 
 ITEM_CODE = "ART01"
 WAREHOUSE_CODE = "BOD01"
@@ -406,7 +409,7 @@ def test_cancelar_devolucion_fisica_libera_cancelacion_de_recepcion(entorno_cont
         )
         assert len(historical_return_layers) == 2
         assert sum((row.qty for row in historical_return_layers), Decimal("0")) == Decimal("0")
-        assert active_cancellation_dependencies(original, "purchase_receipt", original.id) == []
+        assert not active_cancellation_dependencies(original, "purchase_receipt", original.id)
 
         with audit_actor(actor.id, actor.name), approved_execution(original, actor.id):
             cancel_document(
@@ -513,7 +516,24 @@ def test_nota_fisica_activa_bloquea_anulacion_de_devolucion(entorno_contable_ais
         database.session.commit()
         with audit_actor(actor.id, actor.name), approved_execution(credit_note, actor.id):
             submit_document(credit_note)
+        _persist_purchase_reversal_relation(credit_note)
         database.session.commit()
+
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", str(source_invoice.id)) == Decimal("100.0000")
+        assert ARAPLedgerEntry.document_balance("purchase_credit_note", str(credit_note.id)) == Decimal("-40.0000")
+        assert compute_outstanding_amount(source_invoice, signed=True) == Decimal("60.0000")
+        assert compute_outstanding_amount(credit_note, signed=True) == Decimal("0")
+        aging = get_aging_report(
+            AgingFilters(company="cacao", party_type="supplier", party_id=supplier.id, as_of_date=date.today())
+        )
+        aging_balances = {row.source_id: row.values["outstanding_amount"] for row in aging.rows}
+        assert aging_balances == {str(source_invoice.id): Decimal("60.0000")}
+        subledger = get_ar_ap_subledger(
+            SubledgerFilters(company="cacao", party_type="supplier", party_id=supplier.id, as_of_date=date.today())
+        )
+        subledger_balances = {row.source_id: row.values["outstanding_amount"] for row in subledger.rows}
+        assert subledger_balances == {str(source_invoice.id): Decimal("60.0000"), str(credit_note.id): Decimal("0")}
+        assert sum(subledger_balances.values(), Decimal("0")) == aging.totals["total"]
 
         allocation = database.session.execute(
             database.select(PurchaseCreditNoteAllocation).filter_by(allocation_type="physical_return", status="active")
@@ -561,6 +581,7 @@ def test_nota_fisica_activa_bloquea_anulacion_de_devolucion(entorno_contable_ais
         database.session.commit()
         assert database.session.get(PurchaseInvoice, credit_note.id).docstatus == 2
         assert database.session.get(PurchaseCreditNoteAllocation, allocation.id).status == "cancelled"
+        assert compute_outstanding_amount(source_invoice, signed=True) == Decimal("100.0000")
         credit_note_ap_after = (
             database.session.execute(database.select(ARAPLedgerEntry).where(ARAPLedgerEntry.document_id == credit_note.id))
             .scalars()

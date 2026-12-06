@@ -1,21 +1,23 @@
 """Business regression for concurrent invoice notification delivery."""
 
+# Fixture arguments are intentionally named after their pytest fixtures.
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
-import os
-from importlib import import_module
 from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
+import os
 from threading import Event, Lock
 from uuid import uuid4
 
 import pytest
-
+from sqlalchemy.orm import Session
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import AuditTrail, Currency, EmailQueue, Entity, Party, SalesInvoice, User, database
 from cacao_accounting.messaging.email import retry_email_queue_item
-
 
 pytestmark = pytest.mark.database
 
@@ -45,7 +47,7 @@ def invoice_email_app(tmp_path):
         actor_id = f"mail-{suffix}"
         customer_code = f"MAIL-{suffix}"
         database.create_all()
-        database.session.add(Currency(code=currency_code, name="Córdoba", decimals=2, active=True, default=True))
+        database.session.add(Currency(code=currency_code, name="Córdoba", decimals=2, active=True, default=False))
         company = Entity(
             code=company_code,
             name=f"Empresa de notificación {suffix}",
@@ -93,6 +95,8 @@ def invoice_email_app(tmp_path):
         database.engine.dispose()
 
 
+# La sincronización explícita mantiene legible el interleaving probado.
+# pylint: disable=too-many-locals
 def test_invoice_request_succeeds_when_retry_delivers_first(invoice_email_app, monkeypatch):
     """The initial O2C request reports success when a retry wins the queue row."""
     application, invoice_id, user_id = invoice_email_app
@@ -188,31 +192,28 @@ def test_commit_fallido_de_auditoria_conserva_la_entrega_confirmada(invoice_emai
     # En producción el fallo de un commit no se propaga al cliente como traceback.
     monkeypatch.setitem(application.config, "PROPAGATE_EXCEPTIONS", False)
 
-    commit_real = database.session.commit
-    llamadas = {"n": 0}
+    commit_real = Session.commit
+    auditoria_fallida = {"intentos": 0}
 
-    def _falla_el_commit_de_auditoria() -> None:
-        """Rompe solo el commit final de la ruta: cola durable y estado enviado ya confirmados."""
-        llamadas["n"] += 1
-        if llamadas["n"] == 3:
+    def _falla_commit_de_auditoria(session: Session) -> None:
+        """Falla solo cuando el commit contiene la evidencia de entrega."""
+        if any(isinstance(item, AuditTrail) and item.action == "email_sent" for item in session.new):
+            auditoria_fallida["intentos"] += 1
             raise RuntimeError("fallo de commit de auditoría")
-        commit_real()
+        commit_real(session)
 
-    monkeypatch.setattr(database.session, "commit", _falla_el_commit_de_auditoria)
-    try:
-        with application.test_client() as client:
-            with client.session_transaction() as session:
-                session["_user_id"] = user_id
-                session["_auth_version"] = 0
-                session["_fresh"] = True
-            status_code = client.post(
-                f"/api/documents/sales_invoice/{invoice_id}/email",
-                json={"recipient": "auditoria@example.com", "subject": "Factura auditada"},
-            ).status_code
-    finally:
-        monkeypatch.setattr(database.session, "commit", commit_real)
+    monkeypatch.setattr(Session, "commit", _falla_commit_de_auditoria)
+    with application.test_client() as client:
+        with client.session_transaction() as session:
+            session["_user_id"] = user_id
+            session["_auth_version"] = 0
+            session["_fresh"] = True
+        status_code = client.post(
+            f"/api/documents/sales_invoice/{invoice_id}/email",
+            json={"recipient": "auditoria@example.com", "subject": "Factura auditada"},
+        ).status_code
 
-    assert llamadas["n"] >= 3, "la ruta nunca llegó al commit de auditoría: la prueba no discrimina"
+    assert auditoria_fallida["intentos"] == 1, "la ruta debe intentar confirmar exactamente una auditoría de entrega"
     assert status_code == 500
 
     database.session.remove()

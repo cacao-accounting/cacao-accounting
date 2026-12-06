@@ -120,7 +120,7 @@ def _candidate(reference_id: str, amount: str) -> BankCandidate:
         amount=Decimal(amount),
         posting_date=date(2026, 10, 15),
         reference_no=reference_id.upper(),
-        score=100,
+        score=85,
         status="exact",
     )
 
@@ -131,7 +131,8 @@ def test_regla_confirmada_durante_la_espera_deja_pendiente(tmp_path, monkeypatch
     suffix = uuid4().hex[:6].upper()
     company, account_id, transaction_id = _seed(app, suffix)
     candidate_a = _candidate("pe-cercana", "100")
-    candidate_b = _candidate("pe-amplia", "105")
+    # El saldo de destino puede ser 105, pero se asignan como máximo los 100 del banco.
+    candidate_b = _candidate("pe-amplia", "100")
     search_started = Event()
 
     def candidates(_id, *, days_tolerance, amount_tolerance):
@@ -143,9 +144,10 @@ def test_regla_confirmada_durante_la_espera_deja_pendiente(tmp_path, monkeypatch
     monkeypatch.setattr(
         statement_service,
         "reconcile_bank_items",
-        lambda request: reconciliations.append(request) or SimpleNamespace(id="rec-1"),
+        lambda request, **_kwargs: reconciliations.append(request) or SimpleNamespace(id="rec-1"),
     )
     second_rule_ready = Event()
+    auto_started = Event()
     release_auto = Event()
 
     def create_second_rule() -> None:
@@ -173,6 +175,7 @@ def test_regla_confirmada_durante_la_espera_deja_pendiente(tmp_path, monkeypatch
 
     def auto_reconcile():
         with app.app_context():
+            auto_started.set()
             try:
                 return statement_service.auto_reconcile_bank_transaction(transaction_id)
             finally:
@@ -182,12 +185,15 @@ def test_regla_confirmada_durante_la_espera_deja_pendiente(tmp_path, monkeypatch
         rule_future = workers.submit(create_second_rule)
         assert second_rule_ready.wait(timeout=15)
         auto_future = workers.submit(auto_reconcile)
-        # Sin lock la búsqueda ocurre de inmediato; con lock el hilo espera.
-        search_started.wait(timeout=0.5)
+        assert auto_started.wait(timeout=15)
+        # La búsqueda solo puede comenzar después de que el escritor libere el scope lock.
+        search_started_before_release = search_started.wait(timeout=0.5)
         release_auto.set()
         rule_future.result(timeout=30)
         result = auto_future.result(timeout=30)
 
+    assert not search_started_before_release
     assert result.reconciled is False
     assert result.reason == "ambiguous"
+    assert result.candidate_reference_id is None
     assert reconciliations == []

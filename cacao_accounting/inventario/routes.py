@@ -103,6 +103,8 @@ from cacao_accounting.inventario.services import (
 
 from cacao_accounting.i18n import _
 
+INVENTARIO_BODEGA_NUEVO_HTML = "inventario/bodega_nuevo.html"
+
 logger = logging.getLogger(__name__)
 
 inventario = Blueprint("inventario", __name__, template_folder="templates")
@@ -705,7 +707,7 @@ def inventario_bodega_nuevo():
         except ValueError as exc:
             flash_error(exc)
             return render_template(
-                "inventario/bodega_nuevo.html",
+                INVENTARIO_BODEGA_NUEVO_HTML,
                 form=formulario,
                 titulo=titulo,
                 warehouse_company_rows=warehouse_company_rows,
@@ -727,13 +729,13 @@ def inventario_bodega_nuevo():
                 raise
             flash(_("El código ya está en uso."), "danger")
             return render_template(
-                "inventario/bodega_nuevo.html",
+                INVENTARIO_BODEGA_NUEVO_HTML,
                 form=formulario,
                 titulo=titulo,
                 warehouse_company_rows=warehouse_company_rows,
             )
     return render_template(
-        "inventario/bodega_nuevo.html",
+        INVENTARIO_BODEGA_NUEVO_HTML,
         form=formulario,
         titulo=titulo,
         warehouse_company_rows=warehouse_company_rows,

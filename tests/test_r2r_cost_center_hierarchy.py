@@ -304,9 +304,6 @@ def test_concurrent_cross_reparenting_cannot_create_a_cycle():
 
 def test_group_cost_center_without_children_can_be_deleted(app, authenticated_client):
     """Un grupo vacío sin dependencias puede eliminarse; la marca no bloquea (#1778/N21)."""
-    from cacao_accounting.database import CostCenter
-    from uuid import uuid4
-
     suffix = uuid4().hex[:6].upper()
     with app.app_context():
         center = CostCenter(

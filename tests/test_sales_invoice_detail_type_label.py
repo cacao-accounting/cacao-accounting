@@ -27,6 +27,7 @@ FECHA = date(2026, 5, 15)
 )
 def test_detalle_muestra_la_etiqueta_del_tipo(app, entorno_contable, authenticated_client, document_type, label):
     """Cada tipo de SalesInvoice usa su título localizado, no siempre «Factura»."""
+    del entorno_contable
     suffix = uuid4().hex[:8]
     with app.app_context():
         cliente = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()

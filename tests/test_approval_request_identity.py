@@ -82,7 +82,7 @@ def bandeja_identidad():
         )
         database.session.flush()
         modulo = database.session.execute(database.select(Modules.id).filter_by(module="purchases")).scalar_one()
-        rol = Roles(name="sales-approver-identity", note="Aprobador de compras")
+        rol = Roles(name="purchase-approver-identity", note="Aprobador de compras")
         database.session.add(rol)
         database.session.flush()
         database.session.add_all(
@@ -152,9 +152,8 @@ def bandeja_identidad():
 
 def _cliente(application):
     client = application.test_client()
-    with client.session_transaction() as session:
-        session["_user_id"] = "aprobador"
-        session["_fresh"] = True
+    response = client.post("/login", data={"usuario": "aprobador", "acceso": CLAVE})
+    assert response.status_code == 302
     return client
 
 
@@ -173,11 +172,12 @@ def _estado(application, request_id: str) -> tuple[str, int]:
         return str(req.status), int(req.current_level)
 
 
-def _acciones(application, request_id: str) -> int:
+def _acciones(application, request_id: str) -> list[str]:
     with application.app_context():
-        return len(
-            database.session.execute(database.select(ApprovalAction).filter_by(approval_request_id=request_id)).scalars().all()
-        )
+        actions = database.session.execute(
+            database.select(ApprovalAction).filter_by(approval_request_id=request_id).order_by(ApprovalAction.id)
+        ).scalars()
+        return [action.action for action in actions]
 
 
 def _docstatus(application, documento_id: str) -> int:
@@ -195,8 +195,8 @@ def test_solicitud_terminal_no_aprueba_la_siguiente(bandeja_identidad):
     assert "no está pendiente" in cuerpo
     assert _estado(application, pendiente_id) == ("Pending Approval", 1)
     assert _estado(application, terminal_id) == ("Approved", 2)
-    assert _acciones(application, pendiente_id) == 0
-    assert _acciones(application, terminal_id) == 0
+    assert _acciones(application, pendiente_id) == []
+    assert _acciones(application, terminal_id) == []
     assert _docstatus(application, documento_id) == 0
 
 
@@ -214,8 +214,8 @@ def test_solicitud_rechazada_no_hereda_el_exito_historico(bandeja_identidad):
     assert "no está pendiente" in cuerpo
     assert _estado(application, pendiente_id) == ("Rejected", 1)
     assert _estado(application, terminal_id) == ("Approved", 2)
-    assert _acciones(application, pendiente_id) == 0
-    assert _acciones(application, terminal_id) == 0
+    assert _acciones(application, pendiente_id) == []
+    assert _acciones(application, terminal_id) == []
     assert _docstatus(application, documento_id) == 0
 
 
@@ -228,7 +228,7 @@ def test_solicitud_pendiente_seleccionada_se_aprueba(bandeja_identidad):
     assert "no cumple" not in cuerpo
     assert _estado(application, pendiente_id) == ("Approved", 1)
     assert _estado(application, terminal_id) == ("Approved", 2)
-    assert _acciones(application, pendiente_id) == 1
+    assert _acciones(application, pendiente_id) == ["approve"]
     assert _docstatus(application, documento_id) == 2
 
 
@@ -252,7 +252,8 @@ def test_el_motor_rechaza_una_solicitud_de_otro_documento(bandeja_identidad):
             document_id=otro.id,
             company_id="alpha",
             requested_by="aprobador",
-            required_level=2,
+            current_level=1,
+            required_level=1,
             status="Pending Approval",
         )
         database.session.add(ajena)
@@ -260,14 +261,15 @@ def test_el_motor_rechaza_una_solicitud_de_otro_documento(bandeja_identidad):
         ajena_id = ajena.id
         propio = database.session.get(PurchaseRequest, documento_id)
         aprobador = database.session.get(User, "aprobador")
-        solicitud = database.session.get(ApprovalRequest, terminal_id)
-        solicitud.status = "Pending Approval"
         database.session.commit()
 
         with pytest.raises(ValueError, match="no está pendiente"):
-            ApprovalEngine.approve(propio, aprobador, request=ajena)
+            ApprovalEngine.reject(propio, aprobador, "Intento sobre otro documento", request=ajena)
 
     assert _estado(application, ajena_id) == ("Pending Approval", 1)
+    assert _estado(application, terminal_id) == ("Approved", 2)
+    assert _acciones(application, ajena_id) == []
+    assert _acciones(application, terminal_id) == []
 
 
 def _confirmar_espera_por_lock(application, pid: int, timeout: float) -> str:

@@ -3,7 +3,6 @@
 
 """Regresiones del importe de candidatos reales de conciliación (#1644)."""
 
-from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -13,14 +12,13 @@ from sqlalchemy import inspect, select
 import pytest
 
 from cacao_accounting.bancos.reconciliation_service import (
-    BankCandidate,
     BankReconciliationError,
     BankReconciliationMatch,
     BankReconciliationRequest,
     find_bank_reconciliation_candidates,
     reconcile_bank_items,
 )
-from cacao_accounting.bancos.statement_service import _accumulate_exact_candidate, auto_reconcile_bank_transaction
+from cacao_accounting.bancos.statement_service import auto_reconcile_bank_transaction
 from cacao_accounting.database import (
     AuditTrail,
     Bank,
@@ -89,7 +87,7 @@ def test_reglas_reales_obtienen_mismo_importe_y_concilian(entorno_contable_aisla
     actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
     with app.test_request_context("/"):
         login_user(database.session.get(User, actor_id))
-        _, transaction, payment = _escenario()
+        account, transaction, payment = _escenario()
 
         candidates = [
             find_bank_reconciliation_candidates(transaction.id, days_tolerance=0, amount_tolerance=Decimal(tol))
@@ -102,7 +100,7 @@ def test_reglas_reales_obtienen_mismo_importe_y_concilian(entorno_contable_aisla
             assert result[0].amount == Decimal("100")
 
         regla_prioritaria = database.session.execute(
-            select(BankMatchingRule).where(BankMatchingRule.priority == 1)
+            select(BankMatchingRule).filter_by(company="cacao", bank_account_id=account.id, priority=1)
         ).scalar_one()
 
         result = auto_reconcile_bank_transaction(transaction.id)
@@ -124,38 +122,6 @@ def test_reglas_reales_obtienen_mismo_importe_y_concilian(entorno_contable_aisla
         ).scalar_one()
         assert regla_prioritaria.name in evento.comment
         assert payment.id in evento.comment
-
-
-def test_importes_distintos_para_mismo_destino_son_ambiguos(entorno_contable_aislado):
-    """El consenso rechaza importes dispares para un mismo destino real.
-
-    El candidato y las reglas salen del escenario persistido; solo se modela
-    directamente la revisión de estado entre evaluaciones que representaría un
-    saldo modificado, sin sustituir funciones del servicio.
-    """
-    app = entorno_contable_aislado.app
-    actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
-    with app.test_request_context("/"):
-        login_user(database.session.get(User, actor_id))
-        cuenta, transaction, _ = _escenario()
-        candidato = find_bank_reconciliation_candidates(transaction.id, days_tolerance=0, amount_tolerance=Decimal("2"))[0]
-        reglas = (
-            database.session.execute(
-                select(BankMatchingRule)
-                .where(BankMatchingRule.company == "cacao", BankMatchingRule.bank_account_id == cuenta.id)
-                .order_by(BankMatchingRule.priority)
-            )
-            .scalars()
-            .all()
-        )
-
-        vistos: dict[tuple[str, str], tuple[BankCandidate, BankMatchingRule]] = {}
-        assert _accumulate_exact_candidate(vistos, candidato, reglas[0]) is True
-        revisado = replace(candidato, amount=candidato.amount - Decimal("10"), score=candidato.score + 10)
-        assert _accumulate_exact_candidate(vistos, revisado, reglas[1]) is False
-
-        assert len(vistos) == 1
-        assert next(iter(vistos.values()))[0].amount == candidato.amount
 
 
 def test_destinos_reales_distintos_quedan_ambiguos(entorno_contable_aislado):
@@ -180,6 +146,7 @@ def test_destinos_reales_distintos_quedan_ambiguos(entorno_contable_aislado):
         result = auto_reconcile_bank_transaction(transaction.id)
         assert result.reconciled is False
         assert result.reason == "ambiguous"
+        assert database.session.get(BankTransaction, transaction.id).is_reconciled is False
         assert (
             database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaction.id)).scalars().all()
             == []
@@ -223,6 +190,8 @@ def test_saldo_cambiado_rechaza_candidato_obsoleto(entorno_contable_aislado):
             database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaction.id)).scalars().all()
             == []
         )
+        assert database.session.get(BankTransaction, transaction.id).is_reconciled is False
+        assert database.session.get(BankTransaction, transaction.id).payment_entry_id is None
         assert auto_reconcile_bank_transaction(transaction.id).reason == "no_unique_exact_match"
 
 
@@ -317,6 +286,7 @@ def test_reglas_reales_con_exactos_disjuntos_quedan_ambiguos(entorno_contable_ai
         assert _ids_exactos(transaction.id, days_tolerance=0, amount_tolerance=Decimal("5")) == {pago_cercano.id}
         assert _ids_exactos(transaction.id, days_tolerance=5, amount_tolerance=Decimal("0")) == {pago_lejano.id}
 
+        reconciliation_ids_before = set(database.session.execute(database.select(Reconciliation.id)).scalars())
         resultado = auto_reconcile_bank_transaction(transaction.id)
 
         assert resultado.reconciled is False
@@ -330,7 +300,7 @@ def test_reglas_reales_con_exactos_disjuntos_quedan_ambiguos(entorno_contable_ai
             database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaction.id)).scalars().all()
             == []
         )
-        assert database.session.execute(database.select(Reconciliation).filter_by(company="cacao")).scalars().all() == []
+        assert set(database.session.execute(database.select(Reconciliation.id)).scalars()) == reconciliation_ids_before
 
 
 def test_asignacion_real_no_crea_segundo_exacto_para_mismo_destino(entorno_contable_aislado):
@@ -380,32 +350,40 @@ def test_asignacion_real_no_crea_segundo_exacto_para_mismo_destino(entorno_conta
         )
 
 
-def test_cambio_persistido_de_importe_para_mismo_destino_es_ambiguo(entorno_contable_aislado):
-    """Dos lecturas reales del mismo pago con importe modificado no se consolidan."""
+def test_cambio_de_importe_entre_reglas_no_concilia_mismo_destino(entorno_contable_aislado, monkeypatch):
+    """Dos lecturas exactas con saldos distintos dejan el movimiento pendiente."""
+    from cacao_accounting.bancos import statement_service
+
     app = entorno_contable_aislado.app
     actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
     with app.test_request_context("/"):
         login_user(database.session.get(User, actor_id))
-        _, transaction, pago, _ = _escenario_reglas_disjuntas()
-        regla = database.session.execute(select(BankMatchingRule).where(BankMatchingRule.priority == 1)).scalar_one()
-        tolerancia = Decimal("5")
+        _, transaction, pago = _escenario()
+        real_find_candidates = statement_service.find_bank_reconciliation_candidates
+        candidate_reads = []
 
-        primeros = find_bank_reconciliation_candidates(transaction.id, days_tolerance=0, amount_tolerance=tolerancia)
-        assert len(primeros) == 1
-        assert primeros[0].status == "exact"
-        assert primeros[0].amount == Decimal("100")
+        def find_candidates_with_changed_balance(*args, **kwargs):
+            candidates = real_find_candidates(*args, **kwargs)
+            candidate_reads.append(candidates)
+            if len(candidate_reads) == 1:
+                pago.received_amount = Decimal("98")
+                database.session.commit()
+            return candidates
 
-        pago.received_amount = Decimal("98")
-        database.session.commit()
-        segundos = find_bank_reconciliation_candidates(transaction.id, days_tolerance=0, amount_tolerance=tolerancia)
-        assert len(segundos) == 1
-        assert segundos[0].status == "exact"
-        assert segundos[0].amount == Decimal("98")
+        monkeypatch.setattr(statement_service, "find_bank_reconciliation_candidates", find_candidates_with_changed_balance)
+        result = auto_reconcile_bank_transaction(transaction.id)
 
-        vistos = {}
-        assert _accumulate_exact_candidate(vistos, primeros[0], regla) is True
-        assert _accumulate_exact_candidate(vistos, segundos[0], regla) is False
-        assert next(iter(vistos.values()))[0].amount == Decimal("100")
+        assert [candidates[0].amount for candidates in candidate_reads] == [Decimal("100"), Decimal("98")]
+        assert all(candidates[0].status == "exact" for candidates in candidate_reads)
+        assert result.reconciled is False
+        assert result.reason == "ambiguous"
+        assert result.candidate_reference_id is None
+        assert database.session.get(BankTransaction, transaction.id).is_reconciled is False
+        assert database.session.get(BankTransaction, transaction.id).payment_entry_id is None
+        assert (
+            database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaction.id)).scalars().all()
+            == []
+        )
 
 
 @pytest.mark.parametrize("alcance", ["inactiva", "otra_cuenta", "otra_compania"])
@@ -418,7 +396,11 @@ def test_reglas_fuera_de_alcance_no_habilitan_matching_automatico(entorno_contab
         account, transaction, _, _ = _escenario_reglas_disjuntas()
 
         if alcance == "inactiva":
-            database.session.execute(database.update(BankMatchingRule).values(is_active=False))
+            database.session.execute(
+                database.update(BankMatchingRule)
+                .filter_by(company="cacao", bank_account_id=account.id)
+                .values(is_active=False)
+            )
         elif alcance == "otra_cuenta":
             otra_cuenta = BankAccount(
                 bank_id=account.bank_id,
@@ -429,19 +411,40 @@ def test_reglas_fuera_de_alcance_no_habilitan_matching_automatico(entorno_contab
             )
             database.session.add(otra_cuenta)
             database.session.flush()
-            database.session.execute(database.update(BankMatchingRule).values(bank_account_id=otra_cuenta.id))
+            database.session.execute(
+                database.update(BankMatchingRule)
+                .filter_by(company="cacao", bank_account_id=account.id)
+                .values(bank_account_id=otra_cuenta.id)
+            )
         else:
+            otra_compania = f"O{uuid4().hex[:7]}"
             database.session.add(
-                Entity(code="otra", name="Otra", company_name="Otra SA", tax_id="OTRA-1", currency="NIO", enabled=True)
+                Entity(
+                    code=otra_compania,
+                    name=f"Otra {otra_compania}",
+                    company_name=f"Otra {otra_compania} SA",
+                    tax_id=f"TAX-{otra_compania}",
+                    currency="NIO",
+                    enabled=True,
+                )
             )
             database.session.flush()
-            database.session.execute(database.update(BankMatchingRule).values(company="otra"))
+            database.session.execute(
+                database.update(BankMatchingRule)
+                .filter_by(company="cacao", bank_account_id=account.id)
+                .values(company=otra_compania)
+            )
         database.session.commit()
 
         resultado = auto_reconcile_bank_transaction(transaction.id)
         assert resultado.reconciled is False
         assert resultado.reason == "no_active_rule"
         assert database.session.get(BankTransaction, transaction.id).is_reconciled is False
+        assert database.session.get(BankTransaction, transaction.id).payment_entry_id is None
+        assert (
+            database.session.execute(database.select(ReconciliationItem).filter_by(source_id=transaction.id)).scalars().all()
+            == []
+        )
 
 
 def test_movimiento_parcialmente_conciliado_limita_el_candidato_al_saldo(entorno_contable_aislado):

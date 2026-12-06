@@ -13,7 +13,7 @@ from cacao_accounting.api.dashboard import get_accounting_data
 from cacao_accounting.reportes.analytics import get_kpi_snapshot
 
 
-def _registrar(entorno, cuenta, fecha, debito, credito, *, reversal=False, reversal_of=None, periodo=None, cancelada=False):
+def _registrar(cuenta, fecha, debito, credito, *, reversal=False, reversal_of=None, periodo=None, cancelada=False):
     libro = database.session.execute(database.select(Book).filter_by(entity="cacao", code="DEFAULT_BOOK")).scalars().first()
     entrada = GLEntry(
         company="cacao",
@@ -65,9 +65,8 @@ def test_kpi_incluye_reversa_interperiodo_en_el_periodo_vigente(entorno_contable
         )
         database.session.add(abril)
         database.session.flush()
-        original = _registrar(entorno, ingresos, date(2026, 4, 15), "0", "100", periodo=abril.id)
+        original = _registrar(ingresos, date(2026, 4, 15), "0", "100", periodo=abril.id)
         _registrar(
-            entorno,
             ingresos,
             date(2026, 5, 10),
             "100",
@@ -113,9 +112,8 @@ def test_kpi_excluye_anulacion_del_mismo_periodo(entorno_contable_aislado):
         periodo = database.session.execute(
             database.select(AccountingPeriod).filter_by(entity="cacao", name="Mayo 2026")
         ).scalar_one()
-        original_ingreso = _registrar(entorno, ingresos, date(2026, 5, 5), "0", "50", periodo=periodo.id, cancelada=True)
+        original_ingreso = _registrar(ingresos, date(2026, 5, 5), "0", "50", periodo=periodo.id, cancelada=True)
         _registrar(
-            entorno,
             ingresos,
             date(2026, 5, 5),
             "50",
@@ -124,9 +122,8 @@ def test_kpi_excluye_anulacion_del_mismo_periodo(entorno_contable_aislado):
             reversal_of=original_ingreso.id,
             periodo=periodo.id,
         )
-        original_gasto = _registrar(entorno, gastos, date(2026, 5, 6), "30", "0", periodo=periodo.id, cancelada=True)
+        original_gasto = _registrar(gastos, date(2026, 5, 6), "30", "0", periodo=periodo.id, cancelada=True)
         _registrar(
-            entorno,
             gastos,
             date(2026, 5, 6),
             "0",
@@ -202,7 +199,6 @@ def test_kpi_incluye_reversiones_interperiodo_en_ingreso_gasto_y_margen(entorno_
             (expense, Decimal("40"), Decimal("0")),
         ):
             original = _registrar(
-                entorno,
                 account,
                 date(2026, 4, 15),
                 str(debit),
@@ -211,7 +207,6 @@ def test_kpi_incluye_reversiones_interperiodo_en_ingreso_gasto_y_margen(entorno_
                 cancelada=True,
             )
             _registrar(
-                entorno,
                 account,
                 date(2026, 5, 10),
                 str(credit),

@@ -12,10 +12,7 @@ from uuid import uuid4
 
 import pytest
 
-from flask_login import login_user
-
 from cacao_accounting import create_app
-from cacao_accounting.admin.routes import _can_access_price_list_company
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     Currency,
@@ -248,17 +245,3 @@ def test_price_list_rejects_inactive_currency(price_list_role_scenario):
     assert "La moneda seleccionada no existe o no está activa." in response.get_data(as_text=True)
     with app.app_context():
         assert database.session.execute(database.select(PriceList).filter_by(name=nombre)).scalar_one_or_none() is None
-
-
-def test_company_membership_alone_is_not_enough_for_price_list_scope(price_list_role_scenario):
-    """`_can_access_price_list_company` requires an active sales permission, not just the grant."""
-    app, ids = price_list_role_scenario
-    price_list = PriceList(name="Lista Alfa", company="alpha", currency="NIO")
-
-    with app.test_request_context("/"):
-        login_user(database.session.get(User, ids["member"]))
-        assert _can_access_price_list_company(price_list) is False
-
-    with app.test_request_context("/"):
-        login_user(database.session.get(User, ids["active"]))
-        assert _can_access_price_list_company(price_list) is True

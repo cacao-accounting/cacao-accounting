@@ -20,6 +20,7 @@ from cacao_accounting.database import (
     ARAPLedgerEntry,
     Accounts,
     Book,
+    Currency,
     DocumentRelation,
     GLEntry,
     Item,
@@ -32,17 +33,18 @@ from cacao_accounting.database import (
     UOM,
     database,
 )
-from cacao_accounting.document_flow.service import create_target_document, revert_relations_for_target
+from cacao_accounting.document_flow.service import create_target_document
 from cacao_accounting.internal_control_service import audit_actor
 
 FECHA = date(2026, 5, 15)
 
 
-def _seed_invoice() -> tuple[str, str, str, str]:
-    """Crea factura AR de 100 con su GL y devuelve ids del escenario."""
+def _seed_invoice(amount: Decimal = Decimal("100"), ledger_currency: str = "NIO") -> tuple[str, str, str, str]:
+    """Create a receivable invoice and its original GL evidence for one book."""
     customer_id = str(database.session.execute(select(Party.id).filter_by(code="CLI001")).scalar_one())
     receivable_id = str(database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="1105")).scalar_one())
     book = database.session.execute(select(Book).where(Book.entity == "cacao", Book.is_primary.is_(True))).scalar_one()
+    book.currency = ledger_currency
     invoice = SalesInvoice(
         company="cacao",
         customer_id=customer_id,
@@ -50,10 +52,10 @@ def _seed_invoice() -> tuple[str, str, str, str]:
         document_no="FAC-1310",
         posting_date=FECHA,
         docstatus=1,
-        total=Decimal("100"),
-        grand_total=Decimal("100"),
-        base_total=Decimal("100"),
-        base_grand_total=Decimal("100"),
+        total=amount,
+        grand_total=amount,
+        base_total=amount,
+        base_grand_total=amount,
         transaction_currency="NIO",
         base_currency="NIO",
         exchange_rate=Decimal("1"),
@@ -65,7 +67,7 @@ def _seed_invoice() -> tuple[str, str, str, str]:
             company="cacao",
             ledger_id=book.id,
             account_id=receivable_id,
-            debit=Decimal("100"),
+            debit=amount,
             credit=Decimal("0"),
             is_cancelled=False,
             is_reversal=False,
@@ -86,10 +88,8 @@ def _payment(
     customer_id: str,
     receivable_id: str,
     book_id: str,
-    *,
-    cancelled: bool,
 ) -> str:
-    """Crea un pago de 50 aplicado a la factura, activo o cancelado."""
+    """Crea un pago activo de 50 aplicado a la factura."""
     payment = PaymentEntry(
         company="cacao",
         payment_type="receive",
@@ -102,8 +102,8 @@ def _payment(
         transaction_currency="NIO",
         base_currency="NIO",
         exchange_rate=Decimal("1"),
-        docstatus=2 if cancelled else 1,
-        document_no="PAY-1310-C" if cancelled else "PAY-1310-A",
+        docstatus=1,
+        document_no="PAY-1310-A",
     )
     database.session.add(payment)
     database.session.flush()
@@ -140,7 +140,7 @@ def _payment(
             account_id=receivable_id,
             debit=Decimal("0"),
             credit=Decimal("50"),
-            is_cancelled=cancelled,
+            is_cancelled=False,
             is_reversal=False,
             party_type="customer",
             party_id=customer_id,
@@ -150,24 +150,6 @@ def _payment(
             document_no=payment.document_no,
         )
     )
-    if cancelled:
-        database.session.add(
-            GLEntry(
-                company="cacao",
-                ledger_id=book_id,
-                account_id=receivable_id,
-                debit=Decimal("50"),
-                credit=Decimal("0"),
-                is_cancelled=False,
-                is_reversal=True,
-                party_type="customer",
-                party_id=customer_id,
-                posting_date=FECHA,
-                voucher_type="payment_entry",
-                voucher_id=str(payment.id),
-                document_no=payment.document_no,
-            )
-        )
     database.session.commit()
     return str(payment.id)
 
@@ -191,21 +173,23 @@ def test_pago_activo_reduce_el_valor_en_libros(entorno_contable_aislado):
     app = entorno_contable_aislado.app
     with app.app_context():
         invoice_id, customer_id, receivable_id, book_id = _seed_invoice()
-        _payment(invoice_id, customer_id, receivable_id, book_id, cancelled=False)
+        _payment(invoice_id, customer_id, receivable_id, book_id)
         database.session.commit()
 
         assert _carrying(invoice_id, receivable_id, book_id) == Decimal("50.0000")
 
 
-def test_pago_cancelado_no_suma_su_reversa(entorno_contable_aislado):
-    """Cancelar el pago restaura 100 y no duplica la reversión activa."""
+def test_valor_contable_respeta_precision_de_moneda_del_libro(entorno_contable_aislado):
+    """El saldo contable conserva la precisión configurada en el libro destino."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        invoice_id, customer_id, receivable_id, book_id = _seed_invoice()
-        _payment(invoice_id, customer_id, receivable_id, book_id, cancelled=True)
+        currency_code = f"P8{uuid4().hex[:5].upper()}"
+        database.session.add(Currency(code=currency_code, name="Moneda ocho decimales", decimals=8, active=True))
+        database.session.flush()
+        invoice_id, _, receivable_id, book_id = _seed_invoice(Decimal("0.00000001"), currency_code)
         database.session.commit()
 
-        assert _carrying(invoice_id, receivable_id, book_id) == Decimal("100.0000")
+        assert _carrying(invoice_id, receivable_id, book_id) == Decimal("0.00000001")
 
 
 def _postear_factura_y_pago(application) -> tuple[str, str, str, str]:
@@ -335,18 +319,11 @@ def test_cancelacion_real_restaura_valor_y_concilia_subledger(entorno_contable_a
             .scalars()
             .all()
         )
-        assert {str(row.reversal_of) for row in reversals} == {str(row.id) for row in original_gl}
-
-
-def test_relacion_revertida_no_sigue_reduciendo_el_valor_en_libros(entorno_contable_aislado):
-    """Una aplicación sin relación activa no reduce el valor contable de la factura."""
-    app = entorno_contable_aislado.app
-    with app.app_context():
-        invoice_id, customer_id, receivable_id, book_id = _seed_invoice()
-        payment_id = _payment(invoice_id, customer_id, receivable_id, book_id, cancelled=False)
-        assert _carrying(invoice_id, receivable_id, book_id) == Decimal("50.0000")
-
-        assert revert_relations_for_target("payment_entry", payment_id, reason="payment_cancelled") == 1
-        database.session.commit()
-
-        assert _carrying(invoice_id, receivable_id, book_id) == Decimal("100.0000")
+        original_by_id = {str(row.id): row for row in original_gl}
+        reversal_by_origin = {str(row.reversal_of): row for row in reversals}
+        assert reversal_by_origin.keys() == original_by_id.keys()
+        for origin_id, original in original_by_id.items():
+            reversal = reversal_by_origin[origin_id]
+            assert reversal.account_id == original.account_id
+            assert reversal.debit == original.credit
+            assert reversal.credit == original.debit

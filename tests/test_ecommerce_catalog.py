@@ -12,6 +12,7 @@ import pytest
 
 from cacao_accounting.database import (
     EcommerceProductGroup,
+    ExchangeRate,
     Item,
     ItemPrice,
     ItemProperty,
@@ -155,8 +156,8 @@ def test_save_catalog_group_persiste_ejes_y_miembros(entorno_contable) -> None:
     assert duplicated.value.code == "combination_duplicate"
 
 
-def test_save_catalog_group_rechaza_miembros_incompletos_y_ajenos(entorno_contable) -> None:
-    """La composición exige propiedades completas y pertenencia única por compañía."""
+def test_save_catalog_group_rechaza_miembros_incompletos_y_repetidos(entorno_contable) -> None:
+    """La composición exige propiedades completas y un solo grupo por SKU y compañía."""
     _crear_item("SIN-SIZE")
     save_item_properties("SIN-SIZE", [_propiedad("Color", "Negro")])
     with pytest.raises(CatalogError) as incomplete:
@@ -170,18 +171,15 @@ def test_save_catalog_group_rechaza_miembros_incompletos_y_ajenos(entorno_contab
     assert incomplete.value.code == "member_incomplete"
 
     _crear_item("CAM-A")
-    _crear_item("CAM-B")
-    for code in ("CAM-A", "CAM-B"):
-        save_item_properties(code, [_propiedad("Color", "Negro"), _propiedad("Size", "M")])
+    save_item_properties("CAM-A", [_propiedad("Color", "Negro"), _propiedad("Size", "M")])
     save_catalog_group("cacao", "grupo-a", "Grupo A", ["color", "size"], [{"item_code": "CAM-A"}])
     with pytest.raises(CatalogError) as conflict:
         save_catalog_group("cacao", "grupo-b", "Grupo B", ["color", "size"], [{"item_code": "CAM-A"}])
     assert conflict.value.code == "member_conflict"
 
-    # El mismo código de grupo puede existir en otra compañía sin mezclar miembros.
-    save_catalog_group("alpha", "grupo-a", "Grupo Alpha", ["color", "size"], [{"item_code": "CAM-B"}])
-    with pytest.raises(CatalogNotFound):
-        get_catalog_group("alpha", "grupo-b")
+    # La exclusividad de membresía se evalúa por compañía, no globalmente.
+    alpha = save_catalog_group("alpha", "grupo-alpha", "Grupo Alpha", ["color", "size"], [{"item_code": "CAM-A"}])
+    assert alpha.members[0].item.code == "CAM-A"
     assert get_catalog_group("cacao", "grupo-a").members[0].item.code == "CAM-A"
 
 
@@ -267,7 +265,25 @@ def test_catalog_price_resuelve_lista_uom_cantidad_y_moneda(entorno_contable) ->
         currency="USD",
     )
     assert en_dolares.currency == "USD"
-    assert en_dolares.price == Decimal("2.7397")
+    assert en_dolares.price == Decimal("2.73972600")
+
+    database.session.execute(
+        database.delete(ExchangeRate).where(ExchangeRate.origin == "NIO", ExchangeRate.destination == "USD")
+    )
+    database.session.execute(
+        database.delete(ExchangeRate).where(ExchangeRate.origin == "USD", ExchangeRate.destination == "NIO")
+    )
+    with pytest.raises(CatalogError) as missing_rate:
+        get_catalog_price(
+            "cacao",
+            price_list.id,
+            "ART01",
+            qty=1,
+            uom="UND",
+            pricing_date=date(2026, 5, 10),
+            currency="USD",
+        )
+    assert missing_rate.value.code == "price_currency_unavailable"
 
     with pytest.raises(CatalogError) as missing:
         get_catalog_price("cacao", price_list.id, "SIN-PRECIO", qty=1, uom="CAJA", pricing_date=date(2026, 5, 10))
@@ -406,4 +422,8 @@ def test_catalog_group_code_es_unico_por_compania(entorno_contable) -> None:
     alpha = save_catalog_group("alpha", "grupo único", "Único", ["color"], [{"item_code": "UNICO-B"}])
     assert alpha.code == "grupo único"
     assert alpha.company == "alpha"
-    assert get_catalog_group("cacao", "grupo único").members[0].item.code == "UNICO-A"
+    cacao = get_catalog_group("cacao", "GRUPO ÚNICO")
+    alpha_por_codigo = get_catalog_group("alpha", "Grupo Único")
+    assert cacao.id != alpha_por_codigo.id == alpha.id
+    assert cacao.members[0].item.code == "UNICO-A"
+    assert alpha_por_codigo.members[0].item.code == "UNICO-B"

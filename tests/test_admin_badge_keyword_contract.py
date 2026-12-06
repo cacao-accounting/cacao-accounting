@@ -1,16 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#1912: el badge de permisos usa el keyword real de module_badge.
+"""#1912: la configuración renderiza correctamente el badge de permisos.
 
-El contrato estático se conserva como segunda barrera; la regresión principal
-renderiza el índice de Configuración en Cloud y Desktop y exige el badge real,
-de modo que un keyword incompatible vuelva a producir un 500.
+Las páginas reales de Cloud y Desktop deben completar el render y mostrar el
+badge, de modo que un keyword incompatible vuelva a producir un error HTTP.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -18,16 +16,6 @@ import pytest
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, Modules, User, database
-
-RAIZ = Path(__file__).resolve().parents[1] / "cacao_accounting"
-
-
-def test_plantilla_admin_usa_required():
-    """admin.html no puede llamar module_badge con required_permission."""
-    plantilla = (RAIZ / "admin" / "templates" / "admin.html").read_text(encoding="utf-8")
-
-    assert "module_badge(" in plantilla
-    assert "required_permission=" not in plantilla
 
 
 @pytest.fixture

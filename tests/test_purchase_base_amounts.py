@@ -107,6 +107,7 @@ def test_orden_guarda_base_amount_y_el_presupuesto_usa_esa_moneda(compras_usd):
             company="cacao",
             posting_date=FECHA,
             transaction_currency="USD",
+            base_currency="NIO",
             docstatus=0,
         )
         database.session.add(order)
@@ -132,6 +133,7 @@ def test_recepcion_guarda_base_amount(compras_usd):
             company="cacao",
             posting_date=FECHA,
             transaction_currency="USD",
+            base_currency="NIO",
             docstatus=0,
         )
         database.session.add(receipt)
@@ -156,6 +158,7 @@ def test_factura_guarda_base_amount_y_base_rate(compras_usd):
             company="cacao",
             posting_date=FECHA,
             transaction_currency="USD",
+            base_currency="NIO",
             docstatus=0,
             document_type="purchase_invoice",
         )
@@ -183,6 +186,7 @@ def test_factura_guarda_lineas_despues_de_fila_vacia(compras_usd):  # pylint: di
             company="cacao",
             posting_date=FECHA,
             transaction_currency="USD",
+            base_currency="NIO",
             docstatus=0,
             document_type="purchase_invoice",
         )

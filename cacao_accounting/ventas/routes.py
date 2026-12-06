@@ -57,7 +57,12 @@ from cacao_accounting.document_flow import (
     validate_submit_prerequisites,
 )
 
-from cacao_accounting.document_flow.context import company_currency, effective_currency, validate_immutable_header
+from cacao_accounting.document_flow.context import (
+    company_currency,
+    effective_currency,
+    ensure_company,
+    validate_immutable_header,
+)
 
 from cacao_accounting.document_flow.repository import has_active_source_relations
 
@@ -158,6 +163,9 @@ from cacao_accounting.ventas.services import (
 
 from cacao_accounting.i18n import _, _l
 from cacao_accounting.document_flow.validation import validate_sales_invoice_document_type
+
+FACTURA_DE_VENTA = "Factura de Venta"
+
 
 ventas = Blueprint("ventas", __name__, template_folder="templates")
 
@@ -2279,6 +2287,7 @@ def ventas_entrega_submit(note_id: str):
             return redirect(url_for(_ENDPOINT_ENTREGA, note_id=note_id))
 
         submit_document(registro)  # type: ignore[misc]
+        refresh_source_caches_for_target("delivery_note", registro.id)
         _release_reservation_for_delivery_note(registro)
         log_submit(registro)
         database.session.commit()
@@ -2347,25 +2356,20 @@ def ventas_factura_venta_nuevo():
 
     formulario = FormularioFacturaVenta()
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
-    selected_company = request.values.get("company") or (
+    requested_company = request.values.get("company") or (
         formulario.company.choices[0][0] if formulario.company.choices else None
     )
-    formulario.naming_series.choices = _series_choices("sales_invoice", selected_company)
+    src = _sales_invoice_sources_and_type(formulario)
+    source_origen = src["orden_origen"] or src["entrega_origen"] or src["factura_origen"]
+    company_id = ensure_company(source_origen, requested_company)
+    formulario.naming_series.choices = _series_choices("sales_invoice", company_id)
     formulario.customer_id.choices = [("", "")] + [
         (str(p[0].id), p[0].name)
         for p in database.session.execute(database.select(Party).filter(Party.is_customer.is_(True))).all()
     ]
 
-    src = _sales_invoice_sources_and_type(formulario)
     items_disponibles, uoms_disponibles = _sales_invoice_catalogs()
     titulo = _("Nueva Factura de Venta") + " - " + APPNAME
-
-    company_id = (
-        next((o.company for o in (src["orden_origen"], src["entrega_origen"], src["factura_origen"]) if o), None)
-        or request.args.get("company")
-        or selected_company
-    )
-    source_origen = src["orden_origen"] or src["entrega_origen"] or src["factura_origen"]
     initial_source_type = ""
     if src["from_order_id"]:
         initial_source_type = "sales_order"
@@ -2393,7 +2397,7 @@ def ventas_factura_venta_nuevo():
         "availableSourceTypes": [
             {"value": "sales_order", "label": str(_LABEL_ORDEN_VENTA)},
             {"value": "delivery_note", "label": str(_LABEL_NOTA_ENTREGA)},
-            {"value": "sales_invoice", "label": _("Factura de Venta")},
+            {"value": "sales_invoice", "label": _(FACTURA_DE_VENTA)},
         ],
         "initialHeader": {"company": company_id or "", "posting_date": str(date.today()), "warehouse": ""},
     }
@@ -2429,7 +2433,7 @@ def ventas_factura_venta_nuevo():
 
 
 SALES_DOCUMENT_TYPE_LABELS = {
-    "sales_invoice": _l("Factura de Venta"),
+    "sales_invoice": _l(FACTURA_DE_VENTA),
     "sales_credit_note": _l("Nota de Crédito de Venta"),
     "sales_debit_note": _l("Nota de Débito de Venta"),
     "sales_return": _l("Devolución de Venta"),
@@ -2506,7 +2510,7 @@ def _build_sales_invoice_edit_config(
         "availableSourceTypes": [
             {"value": "sales_order", "label": str(_LABEL_ORDEN_VENTA)},
             {"value": "delivery_note", "label": str(_LABEL_NOTA_ENTREGA)},
-            {"value": "sales_invoice", "label": _("Factura de Venta")},
+            {"value": "sales_invoice", "label": _(FACTURA_DE_VENTA)},
         ],
         "initialHeader": {
             "company": registro.company or "",
@@ -2754,6 +2758,7 @@ def ventas_factura_venta_submit(invoice_id: str):
 
         submit_document(registro)  # type: ignore[misc]
         _persist_sales_reversal_relation(registro)
+        refresh_source_caches_for_target(registro.document_type or "sales_invoice", registro.id)
         if (
             registro.update_inventory
             and registro.document_type != "sales_debit_note"
@@ -2827,9 +2832,10 @@ def ventas_factura_venta_cancel(invoice_id: str):
         target_type = registro.document_type or "sales_invoice"
         revert_relations_for_target(target_type, invoice_id)
         refresh_source_caches_for_target(target_type, invoice_id)
-        if registro.reversal_of:
-            from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
+        from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
 
+        refresh_outstanding_amount_cache(registro)
+        if registro.reversal_of:
             source = database.session.get(SalesInvoice, registro.reversal_of)
             if source:
                 refresh_outstanding_amount_cache(source)

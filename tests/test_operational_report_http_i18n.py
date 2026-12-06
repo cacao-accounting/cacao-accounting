@@ -45,7 +45,8 @@ def factura_venta(app, entorno_contable):
         database.session.commit()
 
 
-def test_la_tabla_operativa_muestra_encabezados_en_espanol(app, authenticated_client, factura_venta):
+@pytest.mark.usefixtures("factura_venta")
+def test_la_tabla_operativa_muestra_encabezados_en_espanol(authenticated_client):
     """La ruta activa no imprime las claves técnicas en español."""
     response = authenticated_client("admin").get(RUTA)
 
@@ -53,11 +54,13 @@ def test_la_tabla_operativa_muestra_encabezados_en_espanol(app, authenticated_cl
     cuerpo = response.get_data(as_text=True)
     assert ">Cliente<" in cuerpo
     assert ">Importe<" in cuerpo
+    assert "50.00" in cuerpo
     assert "customer_id" not in cuerpo
     assert ">amount<" not in cuerpo
 
 
-def test_la_tabla_operativa_muestra_encabezados_en_ingles(app, authenticated_client, reference_users, factura_venta):
+@pytest.mark.usefixtures("factura_venta")
+def test_la_tabla_operativa_muestra_encabezados_en_ingles(app, authenticated_client, reference_users):
     """El mismo camino usa el catálogo inglés cuando el usuario lo selecciona."""
     user_id = str(reference_users["admin"].id)
     with app.app_context():
@@ -77,5 +80,6 @@ def test_la_tabla_operativa_muestra_encabezados_en_ingles(app, authenticated_cli
     cuerpo = response.get_data(as_text=True)
     assert ">Customer<" in cuerpo
     assert ">Amount<" in cuerpo
+    assert "50.00" in cuerpo
     assert "customer_id" not in cuerpo
     assert ">amount<" not in cuerpo

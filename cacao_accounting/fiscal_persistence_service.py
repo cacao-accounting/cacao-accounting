@@ -35,6 +35,7 @@ def calculate_document_total_with_taxes(
     persistible es la suma server-side de las líneas; el resumen del cliente
     nunca modifica el importe contable.
     """
+    del summary_payload
     template_id = getattr(document, "tax_template_id", None)
     if template_id:
         from cacao_accounting.fiscal_resolution_service import (

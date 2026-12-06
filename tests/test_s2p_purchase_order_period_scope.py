@@ -386,10 +386,8 @@ def test_selector_de_periodo_rechaza_usuario_sin_alcance(listado_oc_periodo):
 
 def test_opciones_de_compania_del_administrador_cloud_usa_concesiones(listado_oc_periodo):
     """#2142: el administrador Cloud solo ve las compañías con concesión explícita."""
-    from cacao_accounting.database import User as UserModel
-
     with listado_oc_periodo.app_context():
-        admin = database.session.execute(database.select(UserModel).filter_by(user="admin_beta")).scalar_one()
+        admin = database.session.execute(database.select(User).filter_by(user="admin_beta")).scalar_one()
         choices = list_filters.company_choices_for_module("purchases", current_user=admin)
 
     assert [code for code, _nombre in choices] == ["", "beta"]

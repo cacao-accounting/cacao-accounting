@@ -112,27 +112,6 @@ def _token(client, ruta: str, campo: str) -> str:
     return match.group(1)
 
 
-def test_validacion_externa_renderiza_token(admin_csrf_scenario):
-    """La configuración de validación externa expone el token."""
-    application, user_id, _ = admin_csrf_scenario
-
-    assert _token(_cliente(application, user_id), "/settings/external-document-validation", "base_url")
-
-
-def test_plantillas_de_impuesto_renderizan_token(admin_csrf_scenario):
-    """El alta de plantillas fiscales expone el token."""
-    application, user_id, _ = admin_csrf_scenario
-
-    assert _token(_cliente(application, user_id), "/settings/tax-templates", "template_type")
-
-
-def test_items_de_plantilla_renderizan_token(admin_csrf_scenario):
-    """Las líneas de plantilla fiscal exponen el token."""
-    application, user_id, ids = admin_csrf_scenario
-
-    assert _token(_cliente(application, user_id), f"/settings/tax-templates/{ids['template']}/items", "calculation_base")
-
-
 def test_plantilla_fiscal_persiste_con_token_valido(admin_csrf_scenario):
     """El POST con token crea la plantilla; sin token responde 400."""
     application, user_id, ids = admin_csrf_scenario
@@ -141,6 +120,10 @@ def test_plantilla_fiscal_persiste_con_token_valido(admin_csrf_scenario):
 
     sin_token = client.post("/settings/tax-templates", data={"name": "Sin token"})
     assert sin_token.status_code == 400
+    with application.app_context():
+        assert (
+            database.session.execute(database.select(TaxTemplate.id).filter_by(name="Sin token")).scalar_one_or_none() is None
+        )
 
     con_token = client.post(
         "/settings/tax-templates",
@@ -153,8 +136,11 @@ def test_plantilla_fiscal_persiste_con_token_valido(admin_csrf_scenario):
     )
     assert con_token.status_code == 302
     with application.app_context():
-        nombres = database.session.execute(database.select(TaxTemplate.name)).scalars().all()
-        assert f"Nueva plantilla {ids['suffix']}" in nombres
+        plantilla = database.session.execute(
+            database.select(TaxTemplate).filter_by(name=f"Nueva plantilla {ids['suffix']}")
+        ).scalar_one()
+        assert plantilla.company == "cacao"
+        assert plantilla.template_type == "selling"
 
 
 def test_linea_fiscal_persiste_con_token_valido(admin_csrf_scenario):
@@ -166,6 +152,13 @@ def test_linea_fiscal_persiste_con_token_valido(admin_csrf_scenario):
 
     sin_token = client.post(ruta, data={"tax_id": ids["tax"], "sequence": "10"})
     assert sin_token.status_code == 400
+    with application.app_context():
+        assert (
+            database.session.execute(
+                database.select(TaxTemplateItem.id).filter_by(tax_template_id=ids["template"])
+            ).scalar_one_or_none()
+            is None
+        )
 
     con_token = client.post(
         ruta,
@@ -181,12 +174,13 @@ def test_linea_fiscal_persiste_con_token_valido(admin_csrf_scenario):
     with application.app_context():
         template = database.session.get(TaxTemplate, ids["template"])
         assert template is not None
-        assert (
-            database.session.execute(
-                database.select(TaxTemplateItem.id).filter_by(tax_template_id=ids["template"])
-            ).scalar_one_or_none()
-            is not None
-        )
+        item = database.session.execute(
+            database.select(TaxTemplateItem).filter_by(tax_template_id=ids["template"])
+        ).scalar_one()
+        assert item.tax_id == ids["tax"]
+        assert item.sequence == 10
+        assert item.calculation_base == "net_document"
+        assert item.behavior == "additive"
 
 
 def test_validacion_externa_persiste_con_token_valido(admin_csrf_scenario):
@@ -197,9 +191,15 @@ def test_validacion_externa_persiste_con_token_valido(admin_csrf_scenario):
     client = _cliente(application, user_id)
     ruta = "/settings/external-document-validation"
     token = _token(client, ruta, "base_url")
+    with application.app_context():
+        previous_enabled = external_validation_enabled()
+        previous_url = external_validation_base_url()
 
-    sin_token = client.post(ruta, data={"enabled": "on", "base_url": "https://validacion.example"})
+    sin_token = client.post(ruta, data={"enabled": "", "base_url": "https://sin-token.example"})
     assert sin_token.status_code == 400
+    with application.app_context():
+        assert external_validation_enabled() is previous_enabled
+        assert external_validation_base_url() == previous_url
 
     con_token = client.post(
         ruta,

@@ -8,6 +8,8 @@ configuración nueva (alta o cambio de unidad) no puede seleccionar una UOM
 inactiva. El backend aplica la misma política que el selector.
 """
 
+# pylint: disable=redefined-outer-name  # pytest inyecta la fixture parametrizada.
+
 from __future__ import annotations
 
 from uuid import uuid4
@@ -18,7 +20,8 @@ from cacao_accounting.database import Item, UOM, database
 from cacao_accounting.inventario.service import (
     InventoryServiceError,
     ItemParams,
-    validate_item_uom_policy,
+    create_item_with_uoms,
+    update_item_with_uoms,
 )
 
 
@@ -40,7 +43,7 @@ def uoms_activas_e_inactivas(app, entorno_contable):
         database.session.commit()
 
 
-def test_alta_de_articulo_no_ofrece_uom_inactiva(app, authenticated_client, uoms_activas_e_inactivas):
+def test_alta_de_articulo_no_ofrece_uom_inactiva(authenticated_client, uoms_activas_e_inactivas):
     """El selector de un artículo nuevo solo contiene unidades activas."""
     ids = uoms_activas_e_inactivas
 
@@ -55,11 +58,14 @@ def test_alta_de_articulo_no_ofrece_uom_inactiva(app, authenticated_client, uoms
 def test_el_servicio_rechaza_uom_inactiva_en_alta(app, uoms_activas_e_inactivas):
     """Aunque se fuerce el POST, el servicio no crea el artículo."""
     ids = uoms_activas_e_inactivas
+    item_code = f"INVALID-{uuid4().hex[:8]}"
     with app.app_context():
         with pytest.raises(InventoryServiceError, match="inactiva"):
-            from cacao_accounting.inventario.service import create_item_with_uoms
-
-            create_item_with_uoms(ItemParams(name="Artículo inválido", default_uom=ids["inactiva"]))
+            create_item_with_uoms(
+                ItemParams(name="Artículo inválido", item_type="goods", is_stock_item=True, default_uom=ids["inactiva"]),
+                code=item_code,
+            )
+        assert database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none() is None
 
 
 def test_edicion_conserva_uom_historica_inactiva(app, authenticated_client, uoms_activas_e_inactivas):
@@ -71,21 +77,49 @@ def test_edicion_conserva_uom_historica_inactiva(app, authenticated_client, uoms
             code=f"HIST-{sufijo}",
             name="Artículo histórico",
             item_type="goods",
-            is_stock_item=False,
+            is_stock_item=True,
             default_uom=ids["inactiva"],
         )
         database.session.add(item)
         database.session.commit()
         item_code = item.code
 
-        validate_item_uom_policy(ItemParams(name=item.name, default_uom=ids["inactiva"]), item=item)
+        update_item_with_uoms(
+            item_code,
+            ItemParams(name=item.name, item_type="goods", is_stock_item=True, default_uom=ids["inactiva"]),
+        )
+        database.session.commit()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+        assert persisted_item is not None
+        assert persisted_item.default_uom == ids["inactiva"]
+
+        response = authenticated_client("admin").get(f"/inventory/item/{item_code}/edit")
+        assert response.status_code == 200
+        assert ids["inactiva"] in response.get_data(as_text=True)
+
         with pytest.raises(InventoryServiceError, match="inactiva"):
-            validate_item_uom_policy(ItemParams(name=item.name, default_uom=ids["otra"]), item=item)
+            update_item_with_uoms(
+                item_code,
+                ItemParams(name=item.name, item_type="goods", is_stock_item=True, default_uom=ids["otra"]),
+            )
+        database.session.rollback()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+        assert persisted_item is not None
+        assert persisted_item.default_uom == ids["inactiva"]
+
+        update_item_with_uoms(
+            item_code,
+            ItemParams(name=item.name, item_type="goods", is_stock_item=True, default_uom=ids["activa"]),
+        )
+        database.session.commit()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+        assert persisted_item is not None
+        assert persisted_item.default_uom == ids["activa"]
 
     try:
         response = authenticated_client("admin").get(f"/inventory/item/{item_code}/edit")
         assert response.status_code == 200
-        assert ids["inactiva"] in response.get_data(as_text=True)
+        assert ids["activa"] in response.get_data(as_text=True)
     finally:
         with app.app_context():
             database.session.execute(database.delete(Item).where(Item.code == item_code))

@@ -1,5 +1,9 @@
 """Escenarios adicionales de #2333: AP, multilibro, bajas y reversas."""
 
+# Pylint counts explicit ledger/account values in fixture builders as args.
+# Keeping those values at call sites makes each accounting scenario auditable.
+# pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -40,30 +44,121 @@ def _cuenta(application, code: str, tipo: str) -> tuple[str, str]:
         return libro.id, cuenta.id
 
 
-def _gl(application, *, libro_id, cuenta_id, debit, credit, fecha, voucher_type, voucher_id, cancelada=False, modified=None):
-    """Inserta una partida GL con la firma indicada."""
+def _offset(application, code: str, classification: str, account_type: str) -> str:
+    """Crea y devuelve la cuenta de contrapartida de un voucher de prueba."""
     with application.app_context():
-        partida = GLEntry(
+        account = Accounts(
+            entity="cacao",
+            code=code,
+            name=f"Cuenta {code}",
+            classification=classification,
+            account_type=account_type,
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(account)
+        database.session.commit()
+        return str(account.id)
+
+
+def _nuevas_lineas_gl(
+    *,
+    libro_id,
+    cuenta_id,
+    contra_id,
+    debit,
+    credit,
+    fecha,
+    voucher_type,
+    voucher_id,
+    cancelada=False,
+    modified=None,
+) -> tuple[GLEntry, GLEntry]:
+    """Construye las dos líneas balanceadas de un voucher en un libro."""
+    entries = tuple(
+        GLEntry(
             company="cacao",
             posting_date=fecha,
             ledger_id=libro_id,
-            account_id=cuenta_id,
+            account_id=account_id,
             debit=Decimal(debit),
             credit=Decimal(credit),
             voucher_type=voucher_type,
             voucher_id=voucher_id,
             is_cancelled=cancelada,
         )
-        if modified is not None:
-            partida.modified = modified
-        database.session.add(partida)
-        database.session.commit()
+        for account_id, debit, credit in ((cuenta_id, debit, credit), (contra_id, credit, debit))
+    )
+    primary, counterpart = entries
+    if modified is not None:
+        primary.modified = modified
+        counterpart.modified = modified
+    return primary, counterpart
 
 
-def _pago(application, *, libro_id, cuenta_id, fecha, monto, factura=FACTURA):
-    """Crea un pago aplicado al documento con su partida GL."""
+def _par_gl(
+    application,
+    *,
+    libro_id,
+    cuenta_id,
+    contra_id,
+    debit,
+    credit,
+    fecha,
+    voucher_type,
+    voucher_id,
+    cancelada=False,
+    modified=None,
+) -> tuple[str, str]:
+    """Persiste ambas líneas GL balanceadas en una misma transacción."""
     with application.app_context():
-        pago = PaymentEntry(company="cacao", payment_type="receive", posting_date=fecha, currency="NIO", docstatus=1)
+        entries = _nuevas_lineas_gl(
+            libro_id=libro_id,
+            cuenta_id=cuenta_id,
+            contra_id=contra_id,
+            debit=debit,
+            credit=credit,
+            fecha=fecha,
+            voucher_type=voucher_type,
+            voucher_id=voucher_id,
+            cancelada=cancelada,
+            modified=modified,
+        )
+        database.session.add_all(entries)
+        database.session.flush()
+        entry_ids = str(entries[0].id), str(entries[1].id)
+        database.session.commit()
+        return entry_ids
+
+
+def _pago(
+    application,
+    *,
+    libro_id,
+    cuenta_id,
+    contra_id,
+    fecha,
+    monto,
+    factura=FACTURA,
+    monto_asignado=None,
+    otros_libros=None,
+):
+    """Crea un cobro aplicado y sus pares GL en los libros seleccionados."""
+    allocated = Decimal(monto_asignado if monto_asignado is not None else monto)
+    amounts = [(libro_id, Decimal(monto))]
+    amounts.extend((other_ledger_id, Decimal(other_amount)) for other_ledger_id, other_amount in (otros_libros or {}).items())
+    with application.app_context():
+        pago = PaymentEntry(
+            company="cacao",
+            payment_type="receive",
+            posting_date=fecha,
+            currency="NIO",
+            exchange_rate=Decimal("5"),
+            received_amount=Decimal(monto),
+            base_received_amount=Decimal(monto),
+            docstatus=1,
+        )
         database.session.add(pago)
         database.session.flush()
         referencia = PaymentReference(
@@ -71,7 +166,7 @@ def _pago(application, *, libro_id, cuenta_id, fecha, monto, factura=FACTURA):
             reference_type="sales_invoice",
             reference_id=factura,
             company="cacao",
-            allocated_amount=Decimal(monto),
+            allocated_amount=allocated,
         )
         database.session.add(referencia)
         database.session.flush()
@@ -83,26 +178,67 @@ def _pago(application, *, libro_id, cuenta_id, fecha, monto, factura=FACTURA):
                 target_id=str(pago.id),
                 target_item_id=str(referencia.id),
                 company="cacao",
-                qty=Decimal(monto),
-                amount=Decimal(monto),
+                qty=allocated,
+                amount=allocated,
                 relation_type="payment_allocation",
                 status="active",
                 created=datetime.combine(fecha, datetime.min.time()),
             )
         )
+        payment_id = str(pago.id)
+        for ledger_id, ledger_amount in amounts:
+            database.session.add_all(
+                _nuevas_lineas_gl(
+                    libro_id=ledger_id,
+                    cuenta_id=cuenta_id,
+                    contra_id=contra_id,
+                    debit="0",
+                    credit=ledger_amount,
+                    fecha=fecha,
+                    voucher_type="payment_entry",
+                    voucher_id=payment_id,
+                )
+            )
         database.session.commit()
-        pago_id = pago.id
-    _gl(
-        application,
-        libro_id=libro_id,
-        cuenta_id=cuenta_id,
-        debit="0",
-        credit=monto,
-        fecha=fecha,
-        voucher_type="payment_entry",
-        voucher_id=pago_id,
-    )
-    return pago_id
+        return payment_id
+
+
+def _reversar_par(application, original_ids: tuple[str, str], fecha: date) -> None:
+    """Agrega las dos líneas append-only que revierten un voucher."""
+    with application.app_context():
+        originals = [database.session.get(GLEntry, entry_id) for entry_id in original_ids]
+        assert all(entry is not None for entry in originals)
+        primary, counterpart = originals
+        assert primary is not None and counterpart is not None
+        database.session.add_all(
+            [
+                GLEntry(
+                    company=primary.company,
+                    posting_date=fecha,
+                    ledger_id=primary.ledger_id,
+                    account_id=primary.account_id,
+                    debit=primary.credit,
+                    credit=primary.debit,
+                    voucher_type=primary.voucher_type,
+                    voucher_id=primary.voucher_id,
+                    is_reversal=True,
+                    reversal_of=primary.id,
+                ),
+                GLEntry(
+                    company=counterpart.company,
+                    posting_date=fecha,
+                    ledger_id=counterpart.ledger_id,
+                    account_id=counterpart.account_id,
+                    debit=counterpart.credit,
+                    credit=counterpart.debit,
+                    voucher_type=counterpart.voucher_type,
+                    voucher_id=counterpart.voucher_id,
+                    is_reversal=True,
+                    reversal_of=counterpart.id,
+                ),
+            ]
+        )
+        database.session.commit()
 
 
 def _carrying(application, libro_id, cuenta_id, as_of_date, document_type="sales_invoice", receivable=True):
@@ -124,25 +260,18 @@ def test_ap_ignora_pago_posterior_al_corte(entorno_contable_aislado):
     """Una factura por pagar mide su saldo histórico igual que una AR."""
     application = entorno_contable_aislado.app
     libro_id, cuenta_id = _cuenta(application, "2101-2333", "payable")
-    _gl(
+    gastos_id = _offset(application, "5199-2333", "expense", "expense")
+    efectivo_id = _offset(application, "1198-2333", "asset", "cash")
+    _par_gl(
         application,
         libro_id=libro_id,
         cuenta_id=cuenta_id,
+        contra_id=gastos_id,
         debit="0",
         credit="1000",
         fecha=date(2026, 5, 10),
         voucher_type="purchase_invoice",
         voucher_id=FACTURA,
-    )
-    _gl(
-        application,
-        libro_id=libro_id,
-        cuenta_id=cuenta_id,
-        debit="400",
-        credit="0",
-        fecha=PAGO,
-        voucher_type="payment_entry",
-        voucher_id="PAY-AP",
     )
     with application.app_context():
         pago = PaymentEntry(company="cacao", payment_type="pay", posting_date=PAGO, currency="NIO", docstatus=1)
@@ -173,111 +302,132 @@ def test_ap_ignora_pago_posterior_al_corte(entorno_contable_aislado):
             )
         )
         database.session.commit()
+        payment_id = str(pago.id)
+    _par_gl(
+        application,
+        libro_id=libro_id,
+        cuenta_id=cuenta_id,
+        contra_id=efectivo_id,
+        debit="400",
+        credit="0",
+        fecha=PAGO,
+        voucher_type="payment_entry",
+        voucher_id=payment_id,
+    )
 
     assert _carrying(application, libro_id, cuenta_id, CORTE, "purchase_invoice", False) == Decimal("1000")
+    assert _carrying(application, libro_id, cuenta_id, date(2026, 6, 30), "purchase_invoice", False) == Decimal("600")
 
 
 def test_multilibro_conserva_su_propio_corte(entorno_contable_aislado):
     """Cada libro mide su valor con los movimientos de su propia moneda."""
     application = entorno_contable_aislado.app
     libro_id, cuenta_id = _cuenta(application, "1105-2333", "receivable")
+    ventas_id = _offset(application, "4199-2333-B", "income", "income")
+    efectivo_id = _offset(application, "1198-2333-B", "asset", "cash")
     with application.app_context():
         niif = database.session.execute(database.select(Book).filter_by(code="NIIF")).scalar_one()
         niif.currency = "USD"
         database.session.commit()
         niif_id = niif.id
-    _gl(
+    _par_gl(
         application,
         libro_id=libro_id,
         cuenta_id=cuenta_id,
+        contra_id=ventas_id,
         debit="1000",
         credit="0",
         fecha=date(2026, 5, 10),
         voucher_type="sales_invoice",
         voucher_id=FACTURA,
     )
-    _gl(
+    _par_gl(
         application,
         libro_id=niif_id,
         cuenta_id=cuenta_id,
+        contra_id=ventas_id,
         debit="200",
         credit="0",
         fecha=date(2026, 5, 10),
         voucher_type="sales_invoice",
         voucher_id=FACTURA,
     )
-    _pago(application, libro_id=libro_id, cuenta_id=cuenta_id, fecha=PAGO, monto="400")
-
-    assert _carrying(application, libro_id, cuenta_id, CORTE) == Decimal("1000")
-    assert _carrying(application, niif_id, cuenta_id, CORTE) == Decimal("200")
-    assert _carrying(application, libro_id, cuenta_id, date(2026, 6, 30)) == Decimal("600")
-    assert _carrying(application, niif_id, cuenta_id, date(2026, 6, 30)) == Decimal("200")
-
-
-def test_anulacion_posterior_no_altera_el_corte(entorno_contable_aislado):
-    """Una factura anulada después del corte conserva su valor en el histórico."""
-    application = entorno_contable_aislado.app
-    libro_id, cuenta_id = _cuenta(application, "1105-2333-C", "receivable")
-    _gl(
+    _pago(
         application,
         libro_id=libro_id,
         cuenta_id=cuenta_id,
+        contra_id=efectivo_id,
+        fecha=PAGO,
+        monto="400",
+        monto_asignado="80",
+        otros_libros={niif_id: "80"},
+    )
+
+    assert _carrying(application, libro_id, cuenta_id, CORTE) == Decimal("1000")
+    assert _carrying(application, niif_id, cuenta_id, CORTE) == Decimal("200")
+    # 400 NIO ÷ 5 NIO/USD = 80 USD en el segundo libro.
+    assert _carrying(application, libro_id, cuenta_id, date(2026, 6, 30)) == Decimal("600")
+    assert _carrying(application, niif_id, cuenta_id, date(2026, 6, 30)) == Decimal("120")
+
+
+def test_anulacion_posterior_no_altera_el_corte(entorno_contable_aislado):
+    """Una anulación del mismo período conserva el saldo previo al corte."""
+    application = entorno_contable_aislado.app
+    libro_id, cuenta_id = _cuenta(application, "1105-2333-C", "receivable")
+    ventas_id = _offset(application, "4199-2333-C", "income", "income")
+    original_ids = _par_gl(
+        application,
+        libro_id=libro_id,
+        cuenta_id=cuenta_id,
+        contra_id=ventas_id,
         debit="1000",
         credit="0",
-        fecha=date(2026, 5, 10),
+        fecha=date(2026, 7, 10),
         voucher_type="sales_invoice",
         voucher_id=FACTURA,
         cancelada=True,
         modified=datetime(2026, 7, 15, 12, 0),
     )
+    _reversar_par(application, original_ids, date(2026, 7, 15))
 
-    assert _carrying(application, libro_id, cuenta_id, CORTE) == Decimal("1000")
-    assert _carrying(application, libro_id, cuenta_id, date(2026, 8, 31)) is None
+    assert _carrying(application, libro_id, cuenta_id, date(2026, 7, 14)) == Decimal("1000")
+    assert _carrying(application, libro_id, cuenta_id, date(2026, 7, 31)) is None
 
 
 def test_reversion_posterior_no_contamina_el_valor_historico(entorno_contable_aislado):
     """La partida de reversa posterior no se suma al valor del corte."""
     application = entorno_contable_aislado.app
     libro_id, cuenta_id = _cuenta(application, "1105-2333-R", "receivable")
-    _gl(
+    ventas_id = _offset(application, "4199-2333-R", "income", "income")
+    original_ids = _par_gl(
         application,
         libro_id=libro_id,
         cuenta_id=cuenta_id,
+        contra_id=ventas_id,
         debit="1000",
         credit="0",
         fecha=date(2026, 5, 10),
         voucher_type="sales_invoice",
         voucher_id=FACTURA,
+        cancelada=True,
+        modified=datetime(2026, 6, 20, 12, 0),
     )
-    with application.app_context():
-        database.session.add(
-            GLEntry(
-                company="cacao",
-                posting_date=date(2026, 6, 20),
-                ledger_id=libro_id,
-                account_id=cuenta_id,
-                debit=Decimal("0"),
-                credit=Decimal("1000"),
-                voucher_type="sales_invoice",
-                voucher_id=FACTURA,
-                is_cancelled=False,
-                is_reversal=True,
-            )
-        )
-        database.session.commit()
+    _reversar_par(application, original_ids, date(2026, 6, 20))
 
     assert _carrying(application, libro_id, cuenta_id, CORTE) == Decimal("1000")
-    assert _carrying(application, libro_id, cuenta_id, date(2026, 6, 30)) == Decimal("1000")
+    assert _carrying(application, libro_id, cuenta_id, date(2026, 6, 30)) is None
 
 
 def test_factura_sin_pagos_mantiene_su_total(entorno_contable_aislado):
     """Sin pagos, el valor en libros es el total original en cualquier corte."""
     application = entorno_contable_aislado.app
     libro_id, cuenta_id = _cuenta(application, "1105-2333-N", "receivable")
-    _gl(
+    ventas_id = _offset(application, "4199-2333-N", "income", "income")
+    _par_gl(
         application,
         libro_id=libro_id,
         cuenta_id=cuenta_id,
+        contra_id=ventas_id,
         debit="750",
         credit="0",
         fecha=date(2026, 5, 10),

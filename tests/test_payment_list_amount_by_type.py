@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from html.parser import HTMLParser
 from uuid import uuid4
 
 import pytest
@@ -148,20 +149,58 @@ def _create_payment_rows(app, prefix: str, accounts: dict[str, str]) -> list[str
         return [payment.id for payment in payments]
 
 
-def _assert_payment_listings(client) -> None:
+class _PaymentRows(HTMLParser):
+    """Extract visible table cells for row-scoped payment assertions."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        """Start collecting table rows and cells."""
+        if tag == "tr":
+            self._row = []
+        elif tag in {"td", "th"} and self._row is not None:
+            self._cell = []
+
+    def handle_data(self, data):
+        """Collect text visible inside the current table cell."""
+        if self._cell is not None:
+            self._cell.append(data)
+
+    def handle_endtag(self, tag):
+        """Finish the current cell or table row."""
+        if tag in {"td", "th"} and self._row is not None and self._cell is not None:
+            self._row.append(" ".join("".join(self._cell).split()))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
+
+
+def _assert_payment_listings(client, prefix: str) -> None:
     """Assert amount and label for each payment type's list route."""
     expectations = {
-        "/cash_management/payment/list": ("321.00", "654.00", "NIO"),
-        "/cash_management/payment/credit-note/list": ("87.50", "Nota de crédito", "NIO"),
-        "/cash_management/payment/debit-note/list": ("98.75", "Nota de débito", "NIO"),
-        "/cash_management/transfer/list": ("100.00 NIO → 110.00 USD", "Transferencia interna"),
+        "/cash_management/payment/list": (
+            (f"{prefix}-REC", "Recibir", "321.00 NIO"),
+            (f"{prefix}-PAY", "Pagar", "654.00 NIO"),
+        ),
+        "/cash_management/payment/credit-note/list": ((f"{prefix}-CR", "Nota de crédito", "87.50 NIO"),),
+        "/cash_management/payment/debit-note/list": ((f"{prefix}-DR", "Nota de débito", "98.75 NIO"),),
+        "/cash_management/transfer/list": ((f"{prefix}-TR", "Transferencia interna", "100.00 NIO → 110.00 USD"),),
     }
-    for path, expected_values in expectations.items():
+    for path, expected_rows in expectations.items():
         response = client.get(path)
         assert response.status_code == 200
-        html = response.get_data(as_text=True)
-        for expected_value in expected_values:
-            assert expected_value in html
+        rows = _PaymentRows()
+        rows.feed(response.get_data(as_text=True))
+        rows_by_number = {row[0]: row for row in rows.rows if row}
+        for document_no, expected_type, expected_amount in expected_rows:
+            row = rows_by_number[document_no]
+            assert row[1] == expected_type
+            assert row[4] == expected_amount
 
 
 def _assert_payment_details(client, payment_ids: list[str]) -> None:
@@ -206,10 +245,10 @@ def test_montos_por_tipo_y_dos_monedas_de_transferencia(app, authenticated_clien
     suffix = uuid4().hex[:8]
     prefix = f"QA1949-{suffix}"
     accounts = _create_transfer_accounts(app, suffix)
-    payment_ids = _create_payment_rows(app, prefix, accounts)
     try:
+        payment_ids = _create_payment_rows(app, prefix, accounts)
         client = authenticated_client("admin")
-        _assert_payment_listings(client)
+        _assert_payment_listings(client, prefix)
         _assert_payment_details(client, payment_ids)
     finally:
         _delete_payment_scenario(app, prefix, accounts)

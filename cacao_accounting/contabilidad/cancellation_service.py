@@ -41,6 +41,8 @@ from cacao_accounting.document_identifiers import IdentifierConfigurationError, 
 
 from cacao_accounting.i18n import _
 
+EL_DOCUMENTO_YA_TIENE_UNA_ANULACION_O_UNA_REVERS = "El documento ya tiene una anulación o una reversion registrada."
+
 
 class CancellationPolicyError(ValueError):
     """Error de dominio producido por una solicitud de anulación inválida."""
@@ -186,18 +188,18 @@ def _ensure_no_previous_cancellation(source_type: str, source_id: str) -> None:
     ).scalars()
     for transition in transitions:
         if transition.transition_type == "cancellation":
-            raise CancellationPolicyError(_("El documento ya tiene una anulación o una reversion registrada."))
+            raise CancellationPolicyError(_(EL_DOCUMENTO_YA_TIENE_UNA_ANULACION_O_UNA_REVERS))
         if transition.transition_type != "reversal" and not transition.transition_type.startswith(
             JOURNAL_REVERSAL_RETRY_PREFIX
         ):
             continue
         if transition.target_type != "journal_entry" or not transition.target_id:
-            raise CancellationPolicyError(_("El documento ya tiene una anulación o una reversion registrada."))
+            raise CancellationPolicyError(_(EL_DOCUMENTO_YA_TIENE_UNA_ANULACION_O_UNA_REVERS))
         target_status = database.session.execute(
             select(ComprobanteContable.status).where(ComprobanteContable.id == transition.target_id)
         ).scalar_one_or_none()
         if target_status != "rejected":
-            raise CancellationPolicyError(_("El documento ya tiene una anulación o una reversion registrada."))
+            raise CancellationPolicyError(_(EL_DOCUMENTO_YA_TIENE_UNA_ANULACION_O_UNA_REVERS))
 
 
 def active_cancellation_dependencies(document: Any, source_type: str, source_id: str) -> list[CancellationDependency]:

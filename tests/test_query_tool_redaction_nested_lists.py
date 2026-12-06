@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+
 """#2178/#2238: redacta secretos en listas y listas anidadas."""
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from cacao_accounting.query_tools.context import QueryContext
 
 
 def test_serialize_parameters_redacts_sensitive_keys_inside_nested_lists():
+    """La serialización redacta secretos en listas, diccionarios y listas anidadas."""
     payload = {
         "filters": [
             {
@@ -36,6 +40,7 @@ def test_serialize_parameters_redacts_sensitive_keys_inside_nested_lists():
 
 
 def test_log_query_tool_event_persists_redacted_nested_lists():
+    """La evidencia persistida conserva la estructura y redacta secretos anidados en listas."""
     app = create_app(
         {
             **configuracion,

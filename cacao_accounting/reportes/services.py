@@ -448,6 +448,7 @@ def _subledger_document_amounts(
     effective_as_of: date,
 ) -> tuple[Decimal, Decimal]:
     """Resolve paid and outstanding amounts from ledger or legacy allocations."""
+    del company
     original_amount = _decimal_value(document.grand_total)
     ledger_balance = database.session.execute(
         select(func.sum(ARAPLedgerEntry.document_amount)).where(
@@ -2320,10 +2321,13 @@ def _bank_opening_balance(
             opening.setdefault(account.currency, Decimal("0"))
     if effective_filters.date_from is None:
         return opening
-    prior_filters = replace(
-        effective_filters,
-        date_from=None,
-        date_to=effective_filters.date_from - timedelta(days=1),
+    prior_filters = cast(
+        BankingFilters,
+        replace(
+            effective_filters,
+            date_from=None,
+            date_to=effective_filters.date_from - timedelta(days=1),
+        ),
     )
     prior_rows = _bank_movement_rows(prior_filters, bank_accounts, party_names)
     for row in prior_rows:
@@ -3108,7 +3112,7 @@ def _movement_detail_opening_balances(
     if not filters.include_running_balance or period_start is None:
         return {}
 
-    opening_filters = replace(filters, accounting_period=None, period_from=None, period_to=None)
+    opening_filters = cast(FinancialReportFilters, replace(filters, accounting_period=None, period_from=None, period_to=None))
     query = select(
         GLEntry.account_code,
         Accounts.code,
@@ -3480,7 +3484,7 @@ def _grouped_account_gl_query(
     ).join(Accounts, Accounts.id == GLEntry.account_id, isouter=True)
     # El filtro controla los cierres del movimiento, no su efecto histórico en
     # el saldo inicial del siguiente período.
-    query_filters = replace(filters, include_closing=True)
+    query_filters = cast(FinancialReportFilters, replace(filters, include_closing=True))
     query = _apply_gl_filters(query, query_filters, None, None, None).where(GLEntry.ledger_id == ledger_id)
     query = query.group_by(account_code, Accounts.name, Accounts.account_type, Accounts.classification, Accounts.currency)
     return query.having(
@@ -3682,6 +3686,7 @@ def _classify_income_account(
     account_name: str,
 ) -> tuple[str, Decimal] | None:
     """Clasifica cuenta para estado de resultado y devuelve seccion y monto."""
+    del account_code, account_name
     if classification in {"ingreso", "income"}:
         return "income", credit - debit
     if classification in {"costo", "cost"}:
@@ -3987,7 +3992,7 @@ def get_balance_sheet_report(filters: FinancialReportFilters) -> PaginatedReport
     if selected_ledger is None:
         return PaginatedReport(rows=[], totals={}, columns=[])
     # For balance sheet, query with include_closing=True to retrieve the closing entries (e.g. for retained earnings)
-    query_filters: FinancialReportFilters = replace(filters, include_closing=True)
+    query_filters = cast(FinancialReportFilters, replace(filters, include_closing=True))
     posting_year = func.extract("year", GLEntry.posting_date).label("posting_year")
     base_query = select(
         Accounts.code.label("account_code"),

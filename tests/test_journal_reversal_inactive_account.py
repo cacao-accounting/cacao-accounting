@@ -24,6 +24,7 @@ from cacao_accounting.contabilidad.journal_service import (
 from cacao_accounting.database import (
     AccountingPeriod,
     Accounts,
+    Book,
     ComprobanteContable,
     ComprobanteContableDetalle,
     Currency,
@@ -67,14 +68,39 @@ def _payload() -> dict[str, object]:
     }
 
 
-def _gl(journal_id: str) -> list[tuple[str, str, object, object, bool]]:
+def _gl(journal_id: str) -> list[tuple[str, str, str, object, object, bool]]:
     """Filas GL relevantes para comparar el original antes y después."""
     return [
-        (entry.id, str(entry.account_id), entry.debit, entry.credit, bool(entry.is_cancelled))
+        (entry.id, str(entry.ledger_id), str(entry.account_id), entry.debit, entry.credit, bool(entry.is_cancelled))
         for entry in database.session.execute(
             database.select(GLEntry).where(GLEntry.voucher_id == journal_id).order_by(GLEntry.id)
         ).scalars()
     ]
+
+
+def _assert_primary_amounts(
+    entries: list[tuple[str, str, str, object, object, bool]], account_ids: dict[str, str], primary_book_id: str
+) -> None:
+    """Confirma importes y naturaleza por cuenta en el libro NIO primario."""
+    primary_entries = {entry[2]: entry for entry in entries if entry[1] == primary_book_id}
+    assert set(primary_entries) == set(account_ids.values())
+    assert primary_entries[account_ids["1101"]][3:5] == (3650, 0)
+    assert primary_entries[account_ids["4101"]][3:5] == (0, 3650)
+
+
+def _assert_exact_reversal(
+    original_entries: list[tuple[str, str, str, object, object, bool]],
+    reversal_entries: list[tuple[str, str, str, object, object, bool]],
+) -> None:
+    """Cada ledger conserva las cuentas y revierte exactamente los importes."""
+    original_by_key = {(entry[1], entry[2]): entry for entry in original_entries}
+    reversal_by_key = {(entry[1], entry[2]): entry for entry in reversal_entries}
+    assert set(reversal_by_key) == set(original_by_key)
+    for key, source in original_by_key.items():
+        reversal = reversal_by_key[key]
+        assert reversal[3] == source[4]
+        assert reversal[4] == source[3]
+        assert reversal[5] is False
 
 
 def test_reversion_historica_permite_cuenta_desactivada(entorno_contable_aislado):
@@ -93,6 +119,9 @@ def test_reversion_historica_permite_cuenta_desactivada(entorno_contable_aislado
                 database.select(Accounts).where(Accounts.entity == "cacao", Accounts.code.in_(["1101", "4101"]))
             ).scalars()
         }
+        primary_book_id = str(database.session.execute(select(Book.id).filter_by(code="DEFAULT_BOOK")).scalar_one())
+        # 100 USD × 36.5 NIO/USD = 3,650 NIO en el libro primario.
+        _assert_primary_amounts(original_gl, cuentas, primary_book_id)
 
         cuenta = database.session.get(Accounts, cuentas["1101"])
         cuenta.active = False
@@ -114,7 +143,7 @@ def test_reversion_historica_permite_cuenta_desactivada(entorno_contable_aislado
         assert reversa.status == JOURNAL_STATUS_SUBMITTED
         reversa_gl = _gl(reversa.id)
         assert len(reversa_gl) == len(original_gl)
-        assert {entry[1] for entry in reversa_gl} == set(cuentas.values())
+        _assert_exact_reversal(original_gl, reversa_gl)
         assert _gl(original.id) == original_gl
         assert database.session.get(ComprobanteContable, original.id).status == JOURNAL_STATUS_SUBMITTED
 
@@ -183,12 +212,14 @@ def test_edicion_reversa_legacy_usa_moneda_de_cabecera(entorno_contable_aislado)
         payload["lines"][1]["currency"] = "USD"
         payload["lines"][1]["credit"] = "100"
         original = create_journal_draft(payload, user_id=actor_id, assign_identifier=False)
-        submit_journal(original.id, user_id=actor_id)
         source_line = database.session.execute(
             select(ComprobanteContableDetalle).filter_by(transaction_id=original.id, order=1)
         ).scalar_one()
+        # Representa un borrador legacy antes de que sus líneas sean evidencia posteada.
         source_line.currency_id = None
         database.session.commit()
+        submit_journal(original.id, user_id=actor_id)
+        original_gl = _gl(original.id)
 
         reversal = duplicate_journal_as_reversal_draft(
             original.id,
@@ -208,3 +239,7 @@ def test_edicion_reversa_legacy_usa_moneda_de_cabecera(entorno_contable_aislado)
             .order_by(ComprobanteContableDetalle.order)
         ).scalars()
         assert list(monedas) == ["USD", "USD"]
+        submit_journal(reversal.id, user_id=actor_id)
+        reversal_gl = _gl(reversal.id)
+        _assert_exact_reversal(original_gl, reversal_gl)
+        assert _gl(original.id) == original_gl

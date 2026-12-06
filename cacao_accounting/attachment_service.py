@@ -37,8 +37,15 @@ from cacao_accounting.i18n import _
 from cacao_accounting.logs import log
 from cacao_accounting.runtime_mode import is_desktop_mode
 
+ARCHIVO_NO_ENCONTRADO = "Archivo no encontrado."
+TIPO_DE_ARCHIVO_NO_PERMITIDO = "Tipo de archivo no permitido."
+
+
+WEBP = ".webp"
+JPEG = ".jpeg"
+
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
-ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", JPEG, ".png", WEBP}
 
 # Límites de seguridad para archivos con estructura ZIP interna (DOCX/XLSX/ODS).
 MAX_ZIP_ENTRIES = 500
@@ -49,9 +56,9 @@ MAX_ZIP_RATIO = 100
 _EXTENSION_KIND = {
     ".pdf": "pdf",
     ".jpg": "jpeg",
-    ".jpeg": "jpeg",
+    JPEG: "jpeg",
     ".png": "png",
-    ".webp": "webp",
+    WEBP: "webp",
     ".csv": "csv",
     ".xlsx": "xlsx",
     ".xls": "xls",
@@ -385,10 +392,10 @@ def _validate_file_content(path: str, declared_kind: str) -> str:
     """Valida que el contenido real corresponda a la extensión declarada."""
     header = _read_head(path)
     if _has_dangerous_signature(header):
-        raise AttachmentError(_("Tipo de archivo no permitido."))
+        raise AttachmentError(_(TIPO_DE_ARCHIVO_NO_PERMITIDO))
     actual_kind = _detect_kind(path, header)
     if actual_kind == "markup":
-        raise AttachmentError(_("Tipo de archivo no permitido."))
+        raise AttachmentError(_(TIPO_DE_ARCHIVO_NO_PERMITIDO))
     if actual_kind == "text" and declared_kind in {"csv", "txt"}:
         return _KIND_MIME[declared_kind]
     if actual_kind != declared_kind:
@@ -409,7 +416,7 @@ def validate_upload(upload: Any, *, max_bytes: int | None = None) -> ValidatedUp
     extension = os.path.splitext(raw_name)[1].lower()
     declared_kind = _EXTENSION_KIND.get(extension)
     if declared_kind is None:
-        raise AttachmentError(_("Tipo de archivo no permitido."), 400)
+        raise AttachmentError(_(TIPO_DE_ARCHIVO_NO_PERMITIDO), 400)
     filename = _safe_filename(raw_name, extension)
     limit = max_bytes if max_bytes is not None else _configured_max_file_size()
     temp_path = os.path.join(_get_upload_folder(), f".upload-{uuid.uuid4().hex}.tmp")
@@ -758,7 +765,7 @@ def upload_attachment(
         )
         file_record = database.session.get(File, stored.file_id)
     if file_record is None:
-        raise AttachmentError(_("Archivo no encontrado."), 404)
+        raise AttachmentError(_(ARCHIVO_NO_ENCONTRADO), 404)
     return {
         "file_id": file_record.id,
         "attachment_id": stored.attachment_id,
@@ -829,7 +836,7 @@ def get_attachment_file(file_id: str) -> tuple[File, str]:
     """Retrieve File model and verified file path for download."""
     file_record = database.session.get(File, file_id)
     if file_record is None:
-        raise AttachmentError(_("Archivo no encontrado."), 404)
+        raise AttachmentError(_(ARCHIVO_NO_ENCONTRADO), 404)
     if not file_record.file_path or not os.path.exists(file_record.file_path):
         raise AttachmentError(_("El archivo físico no se encuentra en el servidor."), 404)
     _verify_file_integrity(file_record, file_record.file_path)
@@ -1147,7 +1154,7 @@ def update_attachment_metadata(
     _ensure_cloud_mode()
     file_record = database.session.get(File, file_id)
     if file_record is None:
-        raise AttachmentError(_("Archivo no encontrado."), 404)
+        raise AttachmentError(_(ARCHIVO_NO_ENCONTRADO), 404)
 
     before = {"file_name": file_record.file_name, "remarks": file_record.remarks}
     changed = False
@@ -1285,9 +1292,9 @@ def _has_valid_image_signature(header: bytes, extension: str) -> bool:
     """Check the file signature instead of trusting multipart metadata alone."""
     if extension == ".png":
         return header.startswith(b"\x89PNG\r\n\x1a\n")
-    if extension in {".jpg", ".jpeg"}:
+    if extension in {".jpg", JPEG}:
         return header.startswith(b"\xff\xd8\xff")
-    if extension == ".webp":
+    if extension == WEBP:
         return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
     return False
 

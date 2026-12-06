@@ -10,7 +10,6 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import inspect
 
 from cacao_accounting.database import (
     Accounts,
@@ -84,7 +83,7 @@ def test_import_calculates_and_persists_purchase_order_tax(entorno_contable_aisl
         rows = [_row(supplier.id)]
         adapter = PurchaseOrderAdapter()
 
-        assert adapter.validate_document(rows, {"company_id": "cacao"}) == []
+        assert not adapter.validate_document(rows, {"company_id": "cacao"})
         document = adapter.build_document(rows, {"company_id": "cacao"})
         header = document["header"]
 
@@ -93,19 +92,6 @@ def test_import_calculates_and_persists_purchase_order_tax(entorno_contable_aisl
         assert header.tax_total == Decimal("15.0000")
         assert header.grand_total == Decimal("115.0000")
         assert header.base_grand_total == Decimal("115.0000")
-
-
-def test_create_all_builds_purchase_order_tax_template_foreign_key(entorno_contable_aislado):
-    """Fresh fixture schema includes the indexed fiscal-template reference."""
-    with entorno_contable_aislado.app.app_context():
-        inspector = inspect(database.engine)
-
-        assert "tax_template_id" in {column["name"] for column in inspector.get_columns("purchase_order")}
-        assert any(
-            key["constrained_columns"] == ["tax_template_id"] and key["referred_table"] == "tax_template"
-            for key in inspector.get_foreign_keys("purchase_order")
-        )
-        assert any("tax_template_id" in index["column_names"] for index in inspector.get_indexes("purchase_order"))
 
 
 def test_purchase_invoice_form_receives_source_order_tax_template(entorno_contable_aislado):

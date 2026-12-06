@@ -30,7 +30,7 @@ def test_configured_database_engine_persists_a_currency(tmp_path):
             "SECRET_KEY": "database-engine-smoke-test",
         }
     )
-    currency_code = f"QA{token_hex(2).upper()}"
+    currency_code = f"QA{token_hex(4).upper()}"
 
     with app.app_context():
         assert database.engine.dialect.name == expected_dialect
@@ -40,7 +40,7 @@ def test_configured_database_engine_persists_a_currency(tmp_path):
         try:
             database.session.add(currency)
             database.session.commit()
-            database.session.expire_all()
+            database.session.remove()
 
             persisted = database.session.execute(select(Currency).where(Currency.code == currency_code)).scalar_one()
             assert persisted.name == "Moneda de verificación"

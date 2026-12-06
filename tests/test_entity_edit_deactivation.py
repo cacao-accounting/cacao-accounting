@@ -25,7 +25,7 @@ def desktop_entity_app(tmp_path):
             "WTF_CSRF_ENABLED": False,
             "TESTING": True,
             "MODO_ESCRITORIO": True,
-            "SECRET_KEY": "desktop-entity-test",
+            "SECRET_KEY": "desktop-entity-test-secret-key-with-at-least-32-bytes",
         }
     )
     with app.app_context():

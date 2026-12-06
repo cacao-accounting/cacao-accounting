@@ -46,6 +46,5 @@ def test_sin_lineas_devuelve_lista_vacia():
 
 def test_indices_pueden_leerse_de_un_formulario_explicito():
     """Los validadores que reciben un form pueden usar la misma enumeración robusta."""
-    form = {"item_code_0": "A", "item_code_2": "B", "item_code_02": "alias"}
-    assert form_line_indexes(form, "item_code") == [0, 2]
-    assert form_line_items(form, "item_code") == [(0, "A"), (2, "B")]
+    form = {"item_code_0": "", "item_code_1": "A", "item_code_01": "alias", "item_code_2": "B"}
+    assert form_line_items(form, "item_code") == [(1, "A"), (2, "B")]

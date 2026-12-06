@@ -62,9 +62,13 @@ def test_la_paginacion_conserva_ruta_y_filtros(entorno_contable_aislado, payment
         assert f"search={sufijo}" in cuerpo
         for otra in {item[1] for item in LISTADOS if item[1] != ruta}:
             assert otra not in cuerpo
+        primera_html = primera.get_data(as_text=True)
+        assert f"PAG-{sufijo}-10" not in primera_html
 
         assert segunda.status_code == 200
-        assert f"PAG-{sufijo}-10" in segunda.get_data(as_text=True)
+        segunda_html = segunda.get_data(as_text=True)
+        assert f"PAG-{sufijo}-10" in segunda_html
+        assert f"PAG-{sufijo}-00" not in segunda_html
     finally:
         with app.app_context():
             database.session.execute(database.delete(PaymentEntry).where(PaymentEntry.id.in_(ids)))

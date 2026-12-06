@@ -108,33 +108,48 @@ def _cliente(app):
     return client
 
 
-def _payload(invoice_id: str, payment_id: str, customer_id: str, amount: str) -> dict:
+def _payload(
+    invoice_id: str,
+    payment_id: str,
+    customer_id: str,
+    amount: str,
+    field_name: str = "allocated_amount",
+) -> dict:
     """Construye el formulario JSON que consume la ruta de conciliación."""
+    line = {
+        "payment_id": payment_id,
+        "reference_type": "sales_invoice",
+        "reference_id": invoice_id,
+        "allocated_amount": "25.00",
+    }
+    line[field_name] = amount
     return {
         "company": "cacao",
         "party_type": "customer",
         "party_id": customer_id,
         "allocation_date": FECHA.isoformat(),
-        "lines": [
-            {
-                "payment_id": payment_id,
-                "reference_type": "sales_invoice",
-                "reference_id": invoice_id,
-                "allocated_amount": amount,
-            }
-        ],
+        "lines": [line],
     }
 
 
-@pytest.mark.parametrize("amount", ["NaN", "Infinity", "-Infinity"])
-def test_ruta_rechaza_no_finitos_sin_500_ni_persistencia(entorno_contable_aislado, amount: str):
-    """NaN e infinitos se devuelven como validación y revierten toda la fila."""
+@pytest.mark.parametrize(
+    ("field_name", "amount"),
+    [
+        (field_name, amount)
+        for field_name in ("allocated_amount", "discount_amount", "gain_loss_amount", "difference_amount")
+        for amount in ("NaN", "Infinity", "-Infinity")
+    ],
+    ids=lambda value: value,
+)
+def test_ruta_rechaza_importes_no_finitos_sin_500_ni_persistencia(entorno_contable_aislado, field_name: str, amount: str):
+    """La ruta rechaza importes no finitos antes de persistir cualquier asignación."""
     app = entorno_contable_aislado.app
     with app.app_context():
         invoice_id, payment_id, customer_id = _escenario()
 
     response = _cliente(app).post(
-        PATH, data={"payment_reconciliation_payload": json.dumps(_payload(invoice_id, payment_id, customer_id, amount))}
+        PATH,
+        data={"payment_reconciliation_payload": json.dumps(_payload(invoice_id, payment_id, customer_id, amount, field_name))},
     )
 
     assert response.status_code == 200

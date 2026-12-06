@@ -169,10 +169,21 @@ def test_la_variacion_separa_unidad_y_no_duplica_el_real(entorno_contable):
 
     reporte = get_budget_variance(_filtros(contexto, codigo))
 
-    reales = sorted(row.values["actual_amount"] for row in reporte.rows)
-    assert reales == [Decimal("100"), Decimal("900")]
+    por_presupuesto = {
+        row.values["budget_amount"]: (
+            row.values["actual_amount"],
+            row.values["variance"],
+            row.values["utilization_pct"],
+        )
+        for row in reporte.rows
+    }
+    assert por_presupuesto == {
+        Decimal("200"): (Decimal("100"), Decimal("-100"), Decimal("50")),
+        Decimal("800"): (Decimal("900"), Decimal("100"), Decimal("112.5")),
+    }
     assert reporte.totals["actual"] == Decimal("1000")
     assert reporte.totals["budget"] == Decimal("1000")
+    assert reporte.totals["variance"] == Decimal("0")
 
 
 def test_la_variacion_usa_el_saldo_normal_de_la_cuenta(entorno_contable):
@@ -226,6 +237,13 @@ def test_la_linea_sin_dimension_suma_todas_las_unidades(entorno_contable):
     reporte = get_budget_variance(_filtros(contexto, codigo))
 
     assert reporte.rows[0].values["actual_amount"] == Decimal("1000")
+    assert reporte.rows[0].values["variance"] == Decimal("0")
+    assert reporte.rows[0].values["utilization_pct"] == Decimal("100")
+    assert reporte.totals == {
+        "budget": Decimal("1000"),
+        "actual": Decimal("1000"),
+        "variance": Decimal("0"),
+    }
 
 
 def test_la_variacion_separa_proyectos_y_no_duplica_el_real(entorno_contable):
@@ -264,8 +282,13 @@ def test_la_variacion_separa_proyectos_y_no_duplica_el_real(entorno_contable):
 
     reporte = get_budget_variance(_filtros(contexto, codigo))
 
-    reales = {fila.values["budget_amount"]: fila.values["actual_amount"] for fila in reporte.rows}
-    assert reales == {Decimal("200"): Decimal("100"), Decimal("800"): Decimal("900")}
+    por_presupuesto = {
+        fila.values["budget_amount"]: (fila.values["actual_amount"], fila.values["variance"]) for fila in reporte.rows
+    }
+    assert por_presupuesto == {
+        Decimal("200"): (Decimal("100"), Decimal("-100")),
+        Decimal("800"): (Decimal("900"), Decimal("100")),
+    }
     assert reporte.totals["actual"] == Decimal("1000")
     assert reporte.totals["budget"] == Decimal("1000")
 

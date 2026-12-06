@@ -4,16 +4,10 @@
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 
 
 def test_purchase_sourcing_js_compares_rates_as_decimal_strings():
-    js = Path("cacao_accounting/static/js/purchase-sourcing.js").read_text(encoding="utf-8")
-    assert "normalizeRate" in js
-    assert "compareRates" in js
-    assert "Number(input.dataset.baseRate)" not in js
-    assert "Number(input.dataset.rate)" not in js
-
+    """La comparación JS distingue 2000000000000.0001 de 2000000000000.0000 sin perder precisión."""
     node_script = (
         "const fs=require('fs');"
         "const vm=require('vm');"

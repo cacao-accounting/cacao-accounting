@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -12,14 +13,15 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from cacao_accounting.approval_engine import approved_execution
-from cacao_accounting.contabilidad.cancellation_service import active_cancellation_dependencies
 from cacao_accounting.contabilidad.posting_service import cancel_document, submit_document
 from cacao_accounting.database import (
     Accounts,
+    AuditTrail,
     GLEntry,
     Item,
     Party,
     PaymentEntry,
+    PaymentReference,
     PurchaseInvoice,
     PurchaseInvoiceItem,
     UOM,
@@ -133,8 +135,18 @@ def test_anular_pago_cancela_certificado_propio(entorno_contable_aislado):
         database.session.commit()
         certificate_id = certificate.id
 
-        dependencies = active_cancellation_dependencies(payment, "payment_entry", payment.id)
-        assert all(dependency.kind != "withholding_certificate" for dependency in dependencies)
+        original_entries = (
+            database.session.execute(
+                select(GLEntry).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == payment_id,
+                    GLEntry.is_reversal.is_(False),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert original_entries
 
         actor = database.session.get(User, actor_id)
         assert actor is not None
@@ -165,4 +177,84 @@ def test_anular_pago_cancela_certificado_propio(entorno_contable_aislado):
             .scalars()
             .all()
         )
-        assert reversals
+        reversals_by_origin = {entry.reversal_of: entry for entry in reversals}
+        assert set(reversals_by_origin) == {entry.id for entry in original_entries}
+        for original in original_entries:
+            reversal = reversals_by_origin[original.id]
+            assert reversal.account_id == original.account_id
+            assert reversal.ledger_id == original.ledger_id
+            assert reversal.debit == original.credit
+            assert reversal.credit == original.debit
+
+
+def test_cancelar_pago_cloud_audita_timestamp_sql_y_revierte_saldo(entorno_contable_aislado):
+    """La auditoría Cloud tolera expresiones SQL en el snapshot de cancelación."""
+    app = entorno_contable_aislado.app
+    payment_id, _supplier_id, actor_id = _posted_supplier_payment(app)
+    app.config["MODO_ESCRITORIO"] = False
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+
+    with app.app_context():
+        references_before = database.session.execute(select(PaymentReference).filter_by(payment_id=payment_id)).scalars().all()
+        invoice_id = references_before[0].reference_id
+        reference_ids_before = {reference.id for reference in references_before}
+        original_entry_ids = (
+            database.session.execute(
+                select(GLEntry.id).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == payment_id,
+                    GLEntry.is_reversal.is_(False),
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    client = app.test_client()
+    with app.app_context():
+        actor = database.session.get(User, actor_id)
+        assert actor is not None
+        auth_version = actor.auth_version
+    with client.session_transaction() as session:
+        session["_user_id"] = actor_id
+        session["_auth_version"] = auth_version
+        session["_fresh"] = True
+    response = client.post(
+        f"/cash_management/payment/{payment_id}/cancel",
+        data={"reason": "Anular pago en Cloud con controles activos", "cancellation_date": FECHA.isoformat()},
+    )
+    assert response.status_code == 302
+
+    with app.app_context():
+        original_entries = database.session.execute(select(GLEntry).where(GLEntry.id.in_(original_entry_ids))).scalars().all()
+        references_after = database.session.execute(select(PaymentReference).filter_by(payment_id=payment_id)).scalars().all()
+        reference_ids_after = {reference.id for reference in references_after}
+        cancelled_payment = database.session.get(PaymentEntry, payment_id)
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        audit_events = (
+            database.session.execute(
+                select(AuditTrail)
+                .filter_by(document_type="payment_entry", document_id=payment_id, action="updated")
+                .order_by(AuditTrail.timestamp.desc(), AuditTrail.id.desc())
+            )
+            .scalars()
+            .all()
+        )
+        reversals = (
+            database.session.execute(
+                select(GLEntry).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == payment_id,
+                    GLEntry.is_reversal.is_(True),
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        assert cancelled_payment is not None and cancelled_payment.docstatus == 2
+        assert invoice is not None and invoice.outstanding_amount == Decimal("100")
+        assert reference_ids_after == reference_ids_before
+        assert original_entries and all(entry.is_cancelled for entry in original_entries)
+        assert len(reversals) == len(original_entries)
+        assert any("cancelled_at" in json.loads(event.changes_json or "{}") for event in audit_events)

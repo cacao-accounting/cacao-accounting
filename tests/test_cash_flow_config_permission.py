@@ -151,7 +151,10 @@ def test_editor_guarda_la_clasificacion(escenario_efe):
             database.select(CashFlowAccountMapping).filter_by(company="cacao", account_id=ids["account"])
         ).scalar_one()
         assert mapping.flow_section == "operating"
-        assert get_cash_flow_config_overview("cacao")["rows"][0]["section"] in ("operating", "")
+        overview = get_cash_flow_config_overview("cacao")
+        mapped_row = next(row for row in overview["rows"] if row["id"] == ids["account"])
+        assert mapped_row["section"] == "operating"
+        assert overview["mapped_count"] == 1
 
 
 def test_sin_permiso_configurar_no_accede_a_la_vista(escenario_efe):
@@ -182,9 +185,7 @@ def test_post_vacio_conserva_mapeos_existentes(escenario_efe):
     """Un POST sin account_ids no borra la clasificación ya guardada (#1789)."""
     application, ids = escenario_efe
     with application.app_context():
-        database.session.add(
-            CashFlowAccountMapping(company="cacao", account_id=ids["account"], flow_section="investing")
-        )
+        database.session.add(CashFlowAccountMapping(company="cacao", account_id=ids["account"], flow_section="investing"))
         database.session.commit()
     client = _login(application, ids["editor"])
 

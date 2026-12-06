@@ -221,7 +221,7 @@ def test_muestra_bom_crlf_normaliza_antes_de_recortar(tmp_path):
         CSVReader().read(str(ruta))
 
 
-def test_upload_y_lector_rechazan_tab_fuera_de_la_muestra(tmp_path, monkeypatch, app):
+def test_fallback_y_lector_rechazan_tab_fuera_de_la_muestra(tmp_path, monkeypatch, app):
     """Una tabulación no citada tardía no pasa el MIME ni la lectura CSV."""
     contenido = "h1;h2\n" + "x;y\n" * 520 + "a\tb;c\n"
     bytes_csv = contenido.encode("utf-8")
@@ -230,7 +230,8 @@ def test_upload_y_lector_rechazan_tab_fuera_de_la_muestra(tmp_path, monkeypatch,
     monkeypatch.setattr(import_routes, "_load_magic", lambda: None)
 
     with app.test_request_context("/imports/upload"):
-        assert import_routes._validate_mime_type(archivo_subido) is False
+        assert import_routes._validate_mime_type(archivo_subido) is False  # pylint: disable=protected-access
+        assert archivo_subido.stream.tell() == 0
 
     ruta = tmp_path / "tab_tardia.csv"
     ruta.write_bytes(bytes_csv)
@@ -238,7 +239,7 @@ def test_upload_y_lector_rechazan_tab_fuera_de_la_muestra(tmp_path, monkeypatch,
         CSVReader().read(str(ruta))
 
 
-def test_upload_y_lector_aceptan_tab_citada_fuera_de_la_muestra(tmp_path, monkeypatch, app):
+def test_fallback_y_lector_aceptan_tab_citada_fuera_de_la_muestra(tmp_path, monkeypatch, app):
     """Una tabulación tardía dentro de comillas sigue siendo contenido CSV válido."""
     contenido = "h1;h2\n" + "x;y\n" * 520 + '"a\tb";c\n'
     bytes_csv = contenido.encode("utf-8")
@@ -247,7 +248,8 @@ def test_upload_y_lector_aceptan_tab_citada_fuera_de_la_muestra(tmp_path, monkey
     monkeypatch.setattr(import_routes, "_load_magic", lambda: None)
 
     with app.test_request_context("/imports/upload"):
-        assert import_routes._validate_mime_type(archivo_subido) is True
+        assert import_routes._validate_mime_type(archivo_subido) is True  # pylint: disable=protected-access
+        assert archivo_subido.stream.tell() == 0
 
     ruta = tmp_path / "tab_citada_tardia.csv"
     ruta.write_bytes(bytes_csv)

@@ -124,7 +124,7 @@ def _agregar_orden_que_cubre(request_id: str, line_id: str) -> None:
 
 def test_oferta_cancelada_no_cierra_la_solicitud(solicitud):
     """Sin orden vigente, la oferta anulada no puede cerrar la línea."""
-    app, request, line_id = solicitud
+    app, request, _line_id = solicitud
     with app.app_context():
         assert purchase_request_comparison_covered_item_ids(request) == set()
         assert purchase_request_line_closure_reasons(request) == {}

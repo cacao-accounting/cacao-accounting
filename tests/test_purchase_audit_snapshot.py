@@ -322,7 +322,7 @@ def test_snapshot_incluye_evidencia_fiscal_antes_de_editar(app, authenticated_cl
 
     _cambios, antes, despues = _ultimo_cambio_de_factura(app, ids["factura"])
     assert antes["tax_summary"]["document_id"] == ids["factura"]
-    assert antes["tax_summary"]["document_tax_total"] == "2.0000"
+    assert Decimal(antes["tax_summary"]["document_tax_total"]) == Decimal("2")
     assert antes["tax_lines"][0]["concept"] == "IVA de prueba"
     assert "tax_summary" in despues
 

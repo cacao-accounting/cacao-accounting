@@ -16,7 +16,7 @@ import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import database
+from cacao_accounting.database import Currency, database
 from cacao_accounting.contabilidad.arap_allocation import (
     AllocationIdempotencyError,
     AllocationLine,
@@ -28,8 +28,8 @@ from cacao_accounting.contabilidad.arap_allocation import (
 )
 
 
-@pytest.fixture
-def allocation_scenario():
+@pytest.fixture(name="allocation_scenario")
+def allocation_scenario_fixture():
     """Create an open item worth 100 in its document currency."""
     app = create_app(
         {
@@ -41,6 +41,11 @@ def allocation_scenario():
             "MODO_ESCRITORIO": False,
         }
     )
+    with app.app_context():
+        database.create_all()
+        if database.session.get(Currency, "NIO") is None:
+            database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
+            database.session.commit()
     item = ARAPOpenItem(
         document_id="INV-1",
         document_type="sales_invoice",
@@ -72,6 +77,8 @@ def test_duplicate_idempotency_keys_are_rejected(allocation_scenario):
                 "NIO",
                 [_request("50", "PAY-1"), _request("50", "PAY-1")],
             )
+
+    assert planner.resolver.resolve("INV-1").outstanding == Decimal("100")
 
 
 def test_distinct_keys_plan_the_full_amount(allocation_scenario):
@@ -114,6 +121,9 @@ def test_repeated_key_already_applied_is_an_idempotent_replay(allocation_scenari
 
     assert plan.lines == ()
     assert plan.allocated_source_amount == Decimal("0")
+    assert len(plan.replayed_lines) == 1
+    assert plan.replayed_lines[0].idempotency_key == "PAY-1"
+    assert plan.replayed_lines[0].document_amount == Decimal("50")
 
 
 def test_existing_key_without_content_is_rejected(allocation_scenario):

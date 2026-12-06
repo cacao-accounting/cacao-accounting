@@ -70,7 +70,7 @@ def _setup_two_books_usd(app):
         database.session.commit()
 
 
-def _import_and_get_journal(app, lote_id):
+def _import_and_get_journal(app, lote_id, reference):
     with app.app_context():
         svc = ImportService()
         assert svc.validate(lote_id)
@@ -82,18 +82,47 @@ def _import_and_get_journal(app, lote_id):
         assert lote.import_status == 5
         journal = (
             database.session.execute(
-                select(ComprobanteContable)
-                .where(ComprobanteContable.entity == "cacao")
-                .order_by(ComprobanteContable.created.desc())
+                select(ComprobanteContable).where(
+                    ComprobanteContable.entity == "cacao", ComprobanteContable.reference == reference
+                )
             )
             .scalars()
-            .first()
+            .one()
         )
-        assert journal is not None
         return journal.id
 
 
+def _assert_multibook_entries(entries: list[GLEntry], default_book_id: str, niif_book_id: str) -> None:
+    """Assert exact source accounts and independently converted amounts per book."""
+    by_book: dict[str | None, list[GLEntry]] = {}
+    for entry in entries:
+        by_book.setdefault(entry.ledger_id, []).append(entry)
+
+    assert set(by_book) == {default_book_id, niif_book_id}
+    for book_id, expected in (
+        (
+            default_book_id,
+            [
+                ("1101", Decimal("3650.0000"), Decimal("0")),
+                ("4101", Decimal("0"), Decimal("3650.0000")),
+            ],
+        ),
+        (
+            niif_book_id,
+            [
+                ("1101", Decimal("100.0000"), Decimal("0")),
+                ("4101", Decimal("0"), Decimal("100.0000")),
+            ],
+        ),
+    ):
+        actual = sorted(
+            (entry.account_code, Decimal(str(entry.debit)), Decimal(str(entry.credit))) for entry in by_book[book_id]
+        )
+        assert actual == expected
+
+
 def test_import_multilibro_dos_monedas_publica_gl_por_libro(entorno_contable_aislado, tmp_path):
+    """Publica débitos y créditos correctos en los libros NIO y USD."""
     app = entorno_contable_aislado.app
     _setup_two_books_usd(app)
     encabezados = ["document_ref", "fecha", "cuenta", "debito", "credito", "moneda", "tipo_cambio", "descripcion"]
@@ -102,7 +131,7 @@ def test_import_multilibro_dos_monedas_publica_gl_por_libro(entorno_contable_ais
         ["AS-2287", "2026-05-15", "4101", "0", "3650", "NIO", "1", "Ingreso NIO"],
     ]
     lote_id = _crear_lote(app, tmp_path, encabezados, filas)
-    journal_id = _import_and_get_journal(app, lote_id)
+    journal_id = _import_and_get_journal(app, lote_id, "AS-2287")
 
     with app.app_context():
         actor = database.session.execute(select(User.id).filter_by(user="admin")).scalar_one()
@@ -120,19 +149,8 @@ def test_import_multilibro_dos_monedas_publica_gl_por_libro(entorno_contable_ais
             .scalars()
             .all()
         )
-        by_book = {}
-        for e in entries:
-            by_book.setdefault(e.ledger_id, []).append(e)
-        assert set(by_book) == {default_book.id, niif_book.id}
-        # DEFAULT_BOOK NIO: 100 USD * 36.5 = 3650 NIO debit, 3650 NIO credit
-        nio = sorted(by_book[default_book.id], key=lambda x: (x.debit, x.credit))
-        assert [(e.debit, e.credit) for e in nio] == [
-            (Decimal("0"), Decimal("3650.0000")),
-            (Decimal("3650.0000"), Decimal("0")),
-        ]
-        # NIIF USD: 100 USD debit, 3650 NIO / 36.5 = 100 USD credit
-        usd = sorted(by_book[niif_book.id], key=lambda x: (x.debit, x.credit))
-        assert [(e.debit, e.credit) for e in usd] == [(Decimal("0"), Decimal("100.0000")), (Decimal("100.0000"), Decimal("0"))]
+        # DEFAULT_BOOK: 100 USD × 36.50 = 3,650 NIO; NIIF: 3,650 NIO / 36.50 = 100 USD.
+        _assert_multibook_entries(entries, default_book.id, niif_book.id)
 
 
 def test_import_multilibro_tasa_ausente_sin_historica_rechaza_atomico(entorno_contable_aislado, tmp_path):
@@ -169,14 +187,13 @@ def test_import_multilibro_tasa_ausente_sin_historica_rechaza_atomico(entorno_co
             if lote.import_status == 5:
                 journal = (
                     database.session.execute(
-                        select(ComprobanteContable)
-                        .where(ComprobanteContable.entity == "cacao")
-                        .order_by(ComprobanteContable.created.desc())
+                        select(ComprobanteContable).where(
+                            ComprobanteContable.entity == "cacao", ComprobanteContable.reference == "AS-2287-NR"
+                        )
                     )
                     .scalars()
-                    .first()
+                    .one()
                 )
-                assert journal is not None
                 actor = database.session.execute(select(User.id).filter_by(user="admin")).scalar_one()
                 with pytest.raises((JournalValidationError, PostingError)) as exc_info:
                     submit_journal(journal.id, user_id=actor)
@@ -194,9 +211,11 @@ def test_import_multilibro_tasa_ausente_sin_historica_rechaza_atomico(entorno_co
         detalle = " | ".join(f"{error.error_type}: {error.message}" for error in errors).lower()
         assert "cambio" in detalle or "exchange" in detalle or "tasa" in detalle, detalle
         assert (
-            database.session.execute(select(ComprobanteContable.id).where(ComprobanteContable.entity == "cacao"))
-            .scalars()
-            .first()
+            database.session.execute(
+                select(ComprobanteContable.id).where(
+                    ComprobanteContable.entity == "cacao", ComprobanteContable.reference == "AS-2287-NR"
+                )
+            ).scalar_one_or_none()
             is None
         ), "El rechazo por FX no debe dejar un comprobante en borrador"
         assert database.session.execute(select(GLEntry.id)).scalar_one_or_none() is None
@@ -212,7 +231,7 @@ def test_import_multilibro_tasa_historica_sin_explicita_publica(entorno_contable
         ["AS-2287-H", "2026-05-15", "4101", "0", "100", "USD", "", "Ingreso USD"],
     ]
     lote_id = _crear_lote(app, tmp_path, encabezados, filas)
-    journal_id = _import_and_get_journal(app, lote_id)
+    journal_id = _import_and_get_journal(app, lote_id, "AS-2287-H")
 
     with app.app_context():
         actor = database.session.execute(select(User.id).filter_by(user="admin")).scalar_one()
@@ -232,23 +251,11 @@ def test_import_multilibro_tasa_historica_sin_explicita_publica(entorno_contable
             .scalars()
             .all()
         )
-        by_book = {}
-        for e in entries:
-            by_book.setdefault(e.ledger_id, []).append(e)
-        assert set(by_book) == {default_book.id, niif_book.id}
-        nio = sorted(by_book[default_book.id], key=lambda x: (x.debit, x.credit))
-        assert [(e.debit, e.credit) for e in nio] == [
-            (Decimal("0"), Decimal("3650.0000")),
-            (Decimal("3650.0000"), Decimal("0")),
-        ]
-        usd = sorted(by_book[niif_book.id], key=lambda x: (x.debit, x.credit))
-        assert [(e.debit, e.credit) for e in usd] == [
-            (Decimal("0"), Decimal("100.0000")),
-            (Decimal("100.0000"), Decimal("0")),
-        ]
+        _assert_multibook_entries(entries, default_book.id, niif_book.id)
 
 
-def test_import_multilibro_tasa_invalida_y_descuadre_rechaza(entorno_contable_aislado, tmp_path):
+def test_import_multilibro_tasa_invalida_rechaza_sin_publicar(entorno_contable_aislado, tmp_path):
+    """A nonnumeric line rate rejects validation before journal or GL creation."""
     app = entorno_contable_aislado.app
     _setup_two_books_usd(app)
     encabezados = ["document_ref", "fecha", "cuenta", "debito", "credito", "moneda", "tipo_cambio", "descripcion"]
@@ -261,7 +268,30 @@ def test_import_multilibro_tasa_invalida_y_descuadre_rechaza(entorno_contable_ai
             ["AS-2287-BR", "2026-05-15", "4101", "0", "3650", "NIO", "1", "Ingreso"],
         ],
     )
-    lote_unbalanced = _crear_lote(
+    with app.app_context():
+        svc = ImportService()
+        assert svc.validate(lote_bad_rate)
+        lote = database.session.get(ImportBatch, lote_bad_rate)
+        assert lote.import_status == 2
+        bad_errors = ImportBatchError.query.filter_by(batch_id=lote_bad_rate).all()
+        assert [error.error_type for error in bad_errors] == ["BUSINESS_RULE"]
+        assert database.session.execute(select(GLEntry.id)).scalar_one_or_none() is None
+        assert (
+            database.session.execute(
+                select(ComprobanteContable.id).where(
+                    ComprobanteContable.entity == "cacao", ComprobanteContable.reference == "AS-2287-BR"
+                )
+            ).scalar_one_or_none()
+            is None
+        )
+
+
+def test_import_multilibro_desbalance_rechaza_sin_publicar(entorno_contable_aislado, tmp_path):
+    """A functional-currency mismatch cannot produce a draft or GL evidence."""
+    app = entorno_contable_aislado.app
+    _setup_two_books_usd(app)
+    encabezados = ["document_ref", "fecha", "cuenta", "debito", "credito", "moneda", "tipo_cambio", "descripcion"]
+    lote_id = _crear_lote(
         app,
         tmp_path,
         encabezados,
@@ -270,18 +300,21 @@ def test_import_multilibro_tasa_invalida_y_descuadre_rechaza(entorno_contable_ai
             ["AS-2287-UB", "2026-05-15", "4101", "0", "3000", "NIO", "1", "Ingreso"],
         ],
     )
+
     with app.app_context():
-        svc = ImportService()
-        assert svc.validate(lote_bad_rate)
-        bad_errors = ImportBatchError.query.filter_by(batch_id=lote_bad_rate).all()
-        assert any(e.error_type == "BUSINESS_RULE" for e in bad_errors)
-        assert svc.validate(lote_unbalanced)
-        unbalanced_errors = ImportBatchError.query.filter_by(batch_id=lote_unbalanced).all()
-        assert any("no esta balanceado" in e.message.lower() for e in unbalanced_errors)
+        assert ImportService().validate(lote_id)
+        lote = database.session.get(ImportBatch, lote_id)
+        assert lote.import_status == 2
+        errors = ImportBatchError.query.filter_by(batch_id=lote_id).all()
+        assert [(error.error_type, error.message) for error in errors] == [
+            ("BUSINESS_RULE", "El comprobante contable no esta balanceado por libro.")
+        ]
         assert database.session.execute(select(GLEntry.id)).scalar_one_or_none() is None
         assert (
-            database.session.execute(select(ComprobanteContable.id).where(ComprobanteContable.entity == "cacao"))
-            .scalars()
-            .first()
+            database.session.execute(
+                select(ComprobanteContable.id).where(
+                    ComprobanteContable.entity == "cacao", ComprobanteContable.reference == "AS-2287-UB"
+                )
+            ).scalar_one_or_none()
             is None
         )

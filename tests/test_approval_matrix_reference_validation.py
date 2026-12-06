@@ -11,13 +11,13 @@ dejar filas ni provocar HTTP 500. La regla válida sí se guarda.
 from __future__ import annotations
 
 import os
+from html.parser import HTMLParser
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.approval_engine import APPROVAL_SUBMIT_DOCTYPES
-from cacao_accounting.database import ApprovalMatrix, Modules, Roles, User, database
+from cacao_accounting.database import ApprovalMatrix, Modules, Roles, database
 from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
 
 pytestmark = pytest.mark.skipif(
@@ -28,10 +28,8 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def matriz_entorno(app):
-    """Habilita admin y crea un rol/usuario exclusivos para la prueba."""
+    """Enable the admin module and create an isolated approval role."""
     sufijo = uuid4().hex[:6]
-    role_id = None
-    user_id = f"matriz-user-{sufijo}"
     with app.app_context():
         modulo = database.session.execute(database.select(Modules).filter_by(module="admin")).scalar_one_or_none()
         if modulo is None:
@@ -44,24 +42,14 @@ def matriz_entorno(app):
             modulo.enabled = True
         rol = Roles(name=f"matriz-rol-{sufijo}", note="Receptor de matriz")
         database.session.add(rol)
-        database.session.add(
-            User(
-                id=user_id,
-                user=user_id,
-                name="Receptor de Matriz",
-                password=b"unused",
-                active=True,
-            )
-        )
         database.session.flush()
         role_id = rol.id
         database.session.commit()
-    yield role_id, user_id
+    yield role_id
     with app.app_context():
         database.session.execute(
             database.delete(ApprovalMatrix).where(ApprovalMatrix.company_id == "cacao", ApprovalMatrix.role_id == role_id)
         )
-        database.session.execute(database.delete(User).where(User.id == user_id))
         database.session.execute(database.delete(Roles).where(Roles.id == role_id))
         modulo = database.session.execute(database.select(Modules).filter_by(module="admin")).scalar_one_or_none()
         if modulo is not None:
@@ -93,6 +81,20 @@ def _reglas(app, **filtros) -> list[ApprovalMatrix]:
         return list(database.session.execute(consulta).scalars())
 
 
+class _OptionValues(HTMLParser):
+    """Collect option values from the rendered approval form."""
+
+    def __init__(self):
+        super().__init__()
+        self.values: set[str] = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "option":
+            value = dict(attrs).get("value")
+            if value is not None:
+                self.values.add(value)
+
+
 @pytest.mark.parametrize(
     ("overrides", "mensaje"),
     [
@@ -108,7 +110,7 @@ def _reglas(app, **filtros) -> list[ApprovalMatrix]:
 )
 def test_regla_con_referencia_invalida_no_persiste(app, authenticated_client, matriz_entorno, overrides, mensaje):
     """Cada referencia inválida responde con error controlado y sin filas nuevas."""
-    role_id, _user_id = matriz_entorno
+    role_id = matriz_entorno
     antes = len(_reglas(app))
     datos = _payload(**{clave: role_id if valor == "__ROLE__" else valor for clave, valor in overrides.items()})
 
@@ -122,7 +124,7 @@ def test_regla_con_referencia_invalida_no_persiste(app, authenticated_client, ma
 
 def test_regla_valida_persiste(app, authenticated_client, matriz_entorno):
     """El receptor existente y el tipo de documento válido sí crean la regla."""
-    role_id, _user_id = matriz_entorno
+    role_id = matriz_entorno
     tipo = "purchase_order"
 
     response = authenticated_client("admin").post(
@@ -135,12 +137,18 @@ def test_regla_valida_persiste(app, authenticated_client, matriz_entorno):
     assert "Regla de aprobación creada correctamente." in response.get_data(as_text=True)
     reglas = _reglas(app, role_id=role_id, document_type=tipo)
     assert len(reglas) == 1
+    regla = reglas[0]
+    assert regla.user_id is None
+    assert regla.enabled is True
+    assert regla.approval_level == 1
+    assert regla.min_amount == 0
+    assert regla.max_amount is None
 
 
 def test_tipo_registrado_sin_despacho_no_crea_regla(app, authenticated_client, matriz_entorno, monkeypatch):
     """Un tipo futuro sin implementación se rechaza aunque exista en el registro."""
     monkeypatch.setitem(DOCUMENT_TYPES, "bank_transaction", SimpleNamespace(label="Transacción bancaria"))
-    role_id, _user_id = matriz_entorno
+    role_id = matriz_entorno
     antes = len(_reglas(app))
 
     response = authenticated_client("admin").post(
@@ -157,20 +165,21 @@ def test_tipo_registrado_sin_despacho_no_crea_regla(app, authenticated_client, m
 
 
 def test_selector_solo_ofrece_tipos_con_despacho(app, authenticated_client, matriz_entorno, monkeypatch):
-    """El formulario no ofrece tipos que dejarían una solicitud sin acción posible."""
+    """The form keeps supported choices and hides a registered unsupported type."""
     monkeypatch.setitem(DOCUMENT_TYPES, "bank_transaction", SimpleNamespace(label="Transacción bancaria"))
     response = authenticated_client("admin").get("/settings/approval-matrix?company=cacao")
     cuerpo = response.get_data(as_text=True)
+    options = _OptionValues()
+    options.feed(cuerpo)
 
     assert response.status_code == 200
-    for doctype in APPROVAL_SUBMIT_DOCTYPES:
-        assert f'<option value="{doctype}">' in cuerpo
-    assert '<option value="bank_transaction">' not in cuerpo
+    assert {"purchase_order", "sales_invoice"} <= options.values
+    assert "bank_transaction" not in options.values
 
 
 def test_regla_historica_sin_despacho_no_se_puede_habilitar(app, authenticated_client, matriz_entorno):
     """Una regla legada se muestra y puede deshabilitarse, pero no reactivarse."""
-    role_id, _user_id = matriz_entorno
+    role_id = matriz_entorno
     with app.app_context():
         regla = ApprovalMatrix(
             company_id="cacao",

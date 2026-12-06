@@ -9,7 +9,8 @@ habilitar la ejecución y no dejar documentos parcialmente confirmados.
 
 from __future__ import annotations
 
-from datetime import date
+# pylint: disable=redefined-outer-name
+
 from decimal import Decimal
 from uuid import uuid4
 
@@ -17,8 +18,9 @@ import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Currency, Entity, database
+from cacao_accounting.database import Currency, Entity, Item, UOM, database
 from cacao_accounting.imports.adapters.transaction_documents import (
+    PurchaseRequestAdapter,
     PurchaseOrderAdapter,
     TransactionDocumentAdapter,
     TransactionImportConfig,
@@ -83,7 +85,7 @@ def test_transaction_row_rejects_negative_unit_price(negative_rate_scenario, rat
     with app.app_context():
         errors = _transaction_adapter().validate_row({"document_ref": "PR-1", "cantidad": "1", "precio_unitario": rate})
 
-    assert any("negativo" in error for error in errors)
+    assert "El precio unitario no puede ser negativo." in errors
 
 
 def test_purchase_order_validation_rejects_negative_price(negative_rate_scenario):
@@ -101,17 +103,17 @@ def test_purchase_order_validation_rejects_negative_price(negative_rate_scenario
     with app.app_context():
         errors = PurchaseOrderAdapter().validate_row(row)
 
-    assert any("negativo" in error for error in errors)
+    assert "El precio unitario no puede ser negativo." in errors
 
 
 @pytest.mark.parametrize(
-    ("currency_code", "active", "message"),
+    ("currency_code", "active"),
     [
-        ("OFF", False, "inactiva"),
-        ("NOPE", None, "no existe"),
+        ("OFF", False),
+        ("NOPE", None),
     ],
 )
-def test_transaction_currency_must_exist_and_be_active(negative_rate_scenario, currency_code, active, message):
+def test_transaction_currency_must_exist_and_be_active(negative_rate_scenario, currency_code, active):
     """Explicit exchange rates cannot bypass the active currency catalog."""
     app = negative_rate_scenario
     with app.app_context():
@@ -134,15 +136,47 @@ def test_transaction_currency_must_exist_and_be_active(negative_rate_scenario, c
             {"company_id": "alpha"},
         )
 
-    assert any(message in error for error in errors)
+    expected = (
+        f"La moneda transaccional '{currency_code}' está inactiva."
+        if active is False
+        else f"La moneda transaccional '{currency_code}' no existe en el catálogo."
+    )
+    assert expected in errors
 
 
-def test_active_functional_currency_is_validated_before_same_currency_shortcut(negative_rate_scenario):
-    """A valid active functional currency still resolves to a unit rate."""
+def test_same_currency_import_uses_unit_rate(negative_rate_scenario):
+    """A same-currency document keeps a unit exchange rate despite the payload rate."""
     app = negative_rate_scenario
     with app.app_context():
-        result = _transaction_adapter()._currency_and_rate(
-            {"moneda": "NIO", "tipo_cambio": "99"}, None, "alpha", date(2026, 5, 10)
+        database.session.add(UOM(code="UND", name="Unidad", is_active=True))
+        database.session.flush()
+        database.session.add(
+            Item(
+                code="ITEM-SAME-CURRENCY",
+                name="Artículo de prueba",
+                item_type="goods",
+                is_stock_item=False,
+                is_purchase_item=True,
+                default_uom="UND",
+            )
+        )
+        database.session.flush()
+        document = PurchaseRequestAdapter().build_document(
+            [
+                {
+                    "document_ref": "PR-SAME-CURRENCY",
+                    "fecha": "2026-05-10",
+                    "producto": "ITEM-SAME-CURRENCY",
+                    "cantidad": "1",
+                    "precio_unitario": "1",
+                    "moneda": "NIO",
+                    "tipo_cambio": "99",
+                }
+            ],
+            {"company_id": "alpha"},
         )
 
-    assert result == ("NIO", "NIO", Decimal("1"))
+    assert document["header"].transaction_currency == "NIO"
+    assert document["header"].base_currency == "NIO"
+    assert document["header"].exchange_rate == Decimal("1")
+    assert document["items"][0].amount == Decimal("1")

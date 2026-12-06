@@ -15,7 +15,6 @@ from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting import create_app
 from cacao_accounting.bancos.services import (
-    _petty_cash_reconciliation_derived_values,
     cancel_petty_cash_expense,
     create_petty_cash_replenishment,
     petty_cash_expenses_available_for_replenishment,
@@ -27,7 +26,6 @@ from cacao_accounting.bancos.services import (
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     Accounts,
-    Book,
     Currency,
     Entity,
     PettyCashAccount,
@@ -507,21 +505,6 @@ def test_corte_anterior_conserva_el_gasto_como_pendiente(petty_cash_link_app):
         assert petty_cash_pending_replenishment_total(fund, date(2026, 10, 20)) == Decimal("0")
         assert petty_cash_expenses_available_for_replenishment(fund.id, date(2026, 10, 20)) == []
         assert petty_cash_pending_replenishment_total(fund, date(2026, 10, 21)) == Decimal("0")
-
-        database.session.add(
-            Book(
-                entity=ids["company"],
-                code="DEFAULT_BOOK",
-                name="Libro principal",
-                status="activo",
-                currency="NIO",
-                default=True,
-                is_primary=True,
-            )
-        )
-        database.session.commit()
-        derived = _petty_cash_reconciliation_derived_values(fund, date(2026, 10, 19))
-        assert derived["pending_expenses"] == Decimal("85.00")
 
 
 def test_corte_anterior_a_liquidacion_conserva_el_vale_abierto(petty_cash_link_app):

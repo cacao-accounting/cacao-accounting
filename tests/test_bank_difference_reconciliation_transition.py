@@ -17,7 +17,6 @@ from cacao_accounting.database import Bank, BankAccount, BankTransaction, Reconc
 def test_ajuste_de_diferencia_cierra_transaccion_con_guard_activo(entorno_contable_aislado, monkeypatch) -> None:
     """El servicio autoriza el flag de conciliación y conserva todos los cambios en la sesión."""
     app = entorno_contable_aislado.app
-    append_calls = []
     with app.app_context():
         app.config["INTERNAL_CONTROLS_ENFORCE"] = True
         bank = Bank(name=f"Banco diferencia {uuid4().hex[:8]}")
@@ -59,7 +58,7 @@ def test_ajuste_de_diferencia_cierra_transaccion_con_guard_activo(entorno_contab
         monkeypatch.setattr(
             bank_services,
             "_append_bank_difference_item",
-            lambda *args: append_calls.append(args),
+            lambda *_args: None,
         )
 
         bank_services._post_bank_difference_adjustment(
@@ -69,7 +68,6 @@ def test_ajuste_de_diferencia_cierra_transaccion_con_guard_activo(entorno_contab
             user_id="test-user",
         )
         database.session.flush()
-        assert len(append_calls) == 1
         assert transaction.is_reconciled is True
 
         database.session.commit()

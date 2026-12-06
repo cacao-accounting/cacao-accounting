@@ -264,7 +264,7 @@ def timezone_choices() -> list[tuple[str, str]]:
     """Devuelve las opciones de zona horaria disponibles en zoneinfo."""
     import zoneinfo
 
-    tzs = sorted(list(zoneinfo.available_timezones()))
+    tzs = sorted(zoneinfo.available_timezones())
     choices = []
     for tz in tzs:
         if "/" in tz or tz == "UTC":

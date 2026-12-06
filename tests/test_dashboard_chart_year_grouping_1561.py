@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from cacao_accounting.api.dashboard import _accounting_monthly_result, _sales_trend
+from cacao_accounting.api.dashboard import get_accounting_data, get_sales_data
 from cacao_accounting.database import Accounts, Book, GLEntry, Party, SalesInvoice, database
 
 
@@ -83,8 +83,9 @@ def test_resultado_mensual_separa_eneros_de_anos_distintos(entorno_contable_aisl
         _add_income_entry(date(2026, 1, 15), Decimal("200"))
         database.session.commit()
 
-        rows = _accounting_monthly_result("cacao", None, None)
+        payload = get_accounting_data("cacao", "NIO", None, None, include_pending_vouchers=False)
 
+    rows = payload["charts"]["monthly_result"]
     assert [(row["year"], row["month"]) for row in rows] == [(2025, 1), (2026, 1)]
     assert [Decimal(str(row["income"])) for row in rows] == [Decimal("100"), Decimal("200")]
 
@@ -97,8 +98,9 @@ def test_tendencia_ventas_separa_eneros_de_anos_distintos(entorno_contable_aisla
         _add_sale(date(2026, 1, 20), Decimal("200"))
         database.session.commit()
 
-        rows = _sales_trend("cacao", None, None)
+        payload = get_sales_data("cacao", "NIO", None, None)
 
+    rows = payload["charts"]["trend"]
     assert [(row["year"], row["month"]) for row in rows] == [(2025, 1), (2026, 1)]
     assert [Decimal(str(row["total"])) for row in rows] == [Decimal("100"), Decimal("200")]
 
@@ -111,6 +113,6 @@ def test_tendencia_filtrada_conserva_el_ano_del_periodo(entorno_contable_aislado
         _add_sale(date(2026, 1, 20), Decimal("200"))
         database.session.commit()
 
-        rows = _sales_trend("cacao", date(2026, 1, 1), date(2026, 1, 31))
+        payload = get_sales_data("cacao", "NIO", date(2026, 1, 1), date(2026, 1, 31))
 
-    assert rows == [{"year": 2026, "month": 1, "total": "200.0000"}]
+    assert payload["charts"]["trend"] == [{"year": 2026, "month": 1, "total": "200.00000000"}]

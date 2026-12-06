@@ -19,7 +19,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.pool import StaticPool
@@ -210,18 +210,33 @@ def test_edicion_rechaza_tasa_usada_por_gl_en_fecha_posterior():
     application, ids = _crear_app()
     try:
         with application.app_context():
-            database.session.add(
-                GLEntry(
-                    posting_date=date(2026, 1, 15),
-                    company="cacao",
-                    debit=Decimal("37"),
-                    credit=Decimal("0"),
-                    account_currency="USD",
-                    company_currency="NIO",
-                    exchange_rate=Decimal("37"),
-                    voucher_type="journal_entry",
-                    voucher_id="posted-journal",
-                )
+            database.session.add_all(
+                [
+                    GLEntry(
+                        posting_date=date(2026, 1, 15),
+                        company="cacao",
+                        debit=Decimal("37"),
+                        credit=Decimal("0"),
+                        debit_in_account_currency=Decimal("1"),
+                        account_currency="USD",
+                        company_currency="NIO",
+                        exchange_rate=Decimal("37"),
+                        voucher_type="journal_entry",
+                        voucher_id="posted-journal",
+                    ),
+                    GLEntry(
+                        posting_date=date(2026, 1, 15),
+                        company="cacao",
+                        debit=Decimal("0"),
+                        credit=Decimal("37"),
+                        credit_in_account_currency=Decimal("37"),
+                        account_currency="NIO",
+                        company_currency="NIO",
+                        exchange_rate=Decimal("1"),
+                        voucher_type="journal_entry",
+                        voucher_id="posted-journal",
+                    ),
+                ],
             )
             database.session.commit()
 
@@ -433,27 +448,15 @@ def test_posting_y_edicion_se_serializan_sobre_la_tasa_usada(postgres_rate_app):
     from cacao_accounting.contabilidad.posting_service import _lookup_exchange_rate_details
 
     application, ids = postgres_rate_app
-    with application.app_context():
-        engine = database.engine
 
     rate_selected = threading.Event()
-    editor_lock_issued = threading.Event()
+    editor_started = threading.Event()
+    editor_done = threading.Event()
     release_posting = threading.Event()
-    thread_state = threading.local()
     result: dict[str, object] = {}
-
-    def observe_rate_row_lock(connection, cursor, statement, parameters, context, executemany):
-        del connection, cursor, parameters, context, executemany
-        if "FOR UPDATE" not in statement.upper() or "EXCHANGE_RATE" not in statement.upper():
-            return
-        if getattr(thread_state, "role", None) == "posting":
-            result["posting_locked_rate"] = True
-        elif getattr(thread_state, "role", None) == "editor":
-            editor_lock_issued.set()
 
     def post_gl_snapshot() -> None:
         with application.app_context():
-            thread_state.role = "posting"
             try:
                 connection = database.session.connection()
                 result["posting_pid"] = connection.execute(text("SELECT pg_backend_pid()")).scalar_one()
@@ -462,18 +465,33 @@ def test_posting_y_edicion_se_serializan_sobre_la_tasa_usada(postgres_rate_app):
                 rate_selected.set()
                 if not release_posting.wait(timeout=15):
                     raise TimeoutError("La prueba no liberó el posting.")
-                database.session.add(
-                    GLEntry(
-                        posting_date=date(2026, 1, 15),
-                        company="cacao",
-                        debit=Decimal("37"),
-                        credit=Decimal("0"),
-                        account_currency="USD",
-                        company_currency="NIO",
-                        exchange_rate=rate,
-                        voucher_type="journal_entry",
-                        voucher_id="rate-lock-posting",
-                    )
+                database.session.add_all(
+                    [
+                        GLEntry(
+                            posting_date=date(2026, 1, 15),
+                            company="cacao",
+                            debit=Decimal("37"),
+                            credit=Decimal("0"),
+                            debit_in_account_currency=Decimal("1"),
+                            account_currency="USD",
+                            company_currency="NIO",
+                            exchange_rate=rate,
+                            voucher_type="journal_entry",
+                            voucher_id="rate-lock-posting",
+                        ),
+                        GLEntry(
+                            posting_date=date(2026, 1, 15),
+                            company="cacao",
+                            debit=Decimal("0"),
+                            credit=Decimal("37"),
+                            credit_in_account_currency=Decimal("37"),
+                            account_currency="NIO",
+                            company_currency="NIO",
+                            exchange_rate=Decimal("1"),
+                            voucher_type="journal_entry",
+                            voucher_id="rate-lock-posting",
+                        ),
+                    ],
                 )
                 database.session.commit()
             except Exception as error:  # pragma: no cover - diagnostics for thread failures
@@ -484,10 +502,10 @@ def test_posting_y_edicion_se_serializan_sobre_la_tasa_usada(postgres_rate_app):
 
     def edit_rate() -> None:
         with application.app_context():
-            thread_state.role = "editor"
             try:
                 connection = database.session.connection()
                 result["editor_pid"] = connection.execute(text("SELECT pg_backend_pid()")).scalar_one()
+                editor_started.set()
                 response = _cliente(application).post(
                     f"/accounting/exchange/{ids['segunda']}/edit",
                     data={"origin": "USD", "destination": "NIO", "rate": "38", "date": "2026-01-12"},
@@ -498,20 +516,19 @@ def test_posting_y_edicion_se_serializan_sobre_la_tasa_usada(postgres_rate_app):
                 result["editor_error"] = repr(error)
             finally:
                 database.session.remove()
+                editor_done.set()
 
-    event.listen(engine, "before_cursor_execute", observe_rate_row_lock)
     monitor_engine = create_engine(application.config["SQLALCHEMY_DATABASE_URI"])
     with ThreadPoolExecutor(max_workers=2) as executor:
         posting_future = executor.submit(post_gl_snapshot)
         try:
             assert rate_selected.wait(timeout=10), "El posting no resolvió la tasa histórica."
-            assert result.get("posting_locked_rate") is True, "El posting no bloqueó la tasa seleccionada."
             editor_future = executor.submit(edit_rate)
-            assert editor_lock_issued.wait(timeout=10), "La edición no intentó bloquear la tasa histórica."
+            assert editor_started.wait(timeout=10), "La edición no inició la solicitud."
 
             blocked_by_posting = False
             deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
+            while time.monotonic() < deadline and not editor_done.is_set():
                 editor_pid = result.get("editor_pid")
                 posting_pid = result.get("posting_pid")
                 if editor_pid and posting_pid:
@@ -543,7 +560,6 @@ def test_posting_y_edicion_se_serializan_sobre_la_tasa_usada(postgres_rate_app):
         finally:
             release_posting.set()
             monitor_engine.dispose()
-            event.remove(engine, "before_cursor_execute", observe_rate_row_lock)
 
     assert "posting_error" not in result, result.get("posting_error")
     assert "editor_error" not in result, result.get("editor_error")
@@ -554,6 +570,9 @@ def test_posting_y_edicion_se_serializan_sobre_la_tasa_usada(postgres_rate_app):
         assert rate is not None
         assert (rate.date, rate.rate) == (date(2026, 1, 11), Decimal("37.000000000"))
         snapshot = database.session.execute(
-            database.select(GLEntry.exchange_rate).filter_by(voucher_id="rate-lock-posting")
+            database.select(GLEntry.exchange_rate).filter_by(
+                voucher_id="rate-lock-posting",
+                account_currency="USD",
+            )
         ).scalar_one()
         assert snapshot == Decimal("37")

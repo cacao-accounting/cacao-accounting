@@ -156,3 +156,4 @@ def test_authorized_role_reaches_the_accounting_route(accounting_write_scenario,
     response = getattr(client, method)(path)
 
     assert response.status_code != 403
+    assert response.status_code < 500

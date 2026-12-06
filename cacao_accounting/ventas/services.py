@@ -302,6 +302,7 @@ def _set_sales_document_totals(document: Any, total: Decimal) -> None:
     """Calcula totales funcionales de un documento comercial de ventas."""
     from cacao_accounting.document_flow.currency_resolver import company_functional_currency
     from cacao_accounting.numbers import coerce_decimal
+    from cacao_accounting.currency_precision import quantize_currency_amount
 
     transaction_currency = getattr(document, "transaction_currency", None)
     if not transaction_currency:
@@ -312,10 +313,10 @@ def _set_sales_document_totals(document: Any, total: Decimal) -> None:
     document.transaction_currency = transaction_currency
     document.base_currency = base_currency_value
     document.exchange_rate = _sales_exchange_rate(document.company, document.posting_date, transaction_currency)
-    total = coerce_decimal(total, "total")
+    total = quantize_currency_amount(coerce_decimal(total, "total"), transaction_currency)
     exchange_rate = coerce_decimal(document.exchange_rate, "tipo_cambio")
     document.total = total
-    document.base_total = (total * exchange_rate).quantize(Decimal("0.0001"))
+    document.base_total = quantize_currency_amount(total * exchange_rate, base_currency_value)
     document.grand_total = total
     if hasattr(document, "base_grand_total"):
         document.base_grand_total = document.base_total
@@ -352,14 +353,16 @@ def _set_sales_invoice_totals(invoice: SalesInvoice, total: Decimal, grand_total
     transaction_currency, base_currency, exchange_rate = _sales_invoice_currency_and_rate(
         invoice.company, invoice.posting_date, source, requested_currency
     )
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     invoice.transaction_currency = transaction_currency
     invoice.base_currency = base_currency
     invoice.exchange_rate = exchange_rate
-    invoice.total = total
-    invoice.base_total = (total * exchange_rate).quantize(Decimal("0.0001"))
-    invoice.grand_total = grand_total
-    invoice.base_grand_total = (grand_total * exchange_rate).quantize(Decimal("0.0001"))
-    invoice.outstanding_amount = grand_total
+    invoice.total = quantize_currency_amount(total, transaction_currency)
+    invoice.base_total = quantize_currency_amount(invoice.total * exchange_rate, base_currency)
+    invoice.grand_total = quantize_currency_amount(grand_total, transaction_currency)
+    invoice.base_grand_total = quantize_currency_amount(invoice.grand_total * exchange_rate, base_currency)
+    invoice.outstanding_amount = invoice.grand_total
     invoice.base_outstanding_amount = invoice.base_grand_total
 
 
@@ -386,6 +389,7 @@ def _series_choices(entity_type: str, company: str | None) -> list[tuple[str, st
 
 def _party_or_404(party_id: str, party_type: str) -> Party:
     """Obtiene un tercero por tipo o aborta."""
+    del party_type
     party = database.session.execute(
         database.select(Party).filter_by(id=party_id).filter(Party.is_customer.is_(True))
     ).scalar_one_or_none()
@@ -1158,7 +1162,9 @@ def _source_line_rate(index: int, submitted_rate: Decimal) -> Decimal:
     return Decimal(str(source_item.rate or "0"))
 
 
-def _source_line_discount(index: int, gross_amount: Decimal) -> tuple[Decimal | None, Decimal | None, Decimal] | None:
+def _source_line_discount(
+    index: int, gross_amount: Decimal, currency: str
+) -> tuple[Decimal | None, Decimal | None, Decimal] | None:
     """Resolve a discount inherited from a sales source line, when available."""
     source_type = request.form.get(f"source_type_{index}")
     source_id = request.form.get(f"source_id_{index}")
@@ -1173,18 +1179,24 @@ def _source_line_discount(index: int, gross_amount: Decimal) -> tuple[Decimal | 
     if source_item is None or getattr(source_item, model_data[1]) != source_id:
         return None
     percentage = Decimal(str(getattr(source_item, "discount_percentage", None) or "0"))
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     if percentage:
-        amount = (gross_amount * percentage / Decimal("100")).quantize(Decimal("0.0001"))
+        amount = quantize_currency_amount(gross_amount * percentage / Decimal("100"), currency)
     else:
         source_gross = Decimal(str(source_item.qty or "0")) * Decimal(str(source_item.rate or "0"))
         stored_discount = getattr(source_item, "discount_amount", None)
         if stored_discount is None and source_type == "delivery_note":
             stored_discount = source_gross - Decimal(str(source_item.amount or "0"))
-        amount = (gross_amount * Decimal(str(stored_discount or "0")) / source_gross) if source_gross else Decimal("0")
+        amount = (
+            quantize_currency_amount(gross_amount * Decimal(str(stored_discount or "0")) / source_gross, currency)
+            if source_gross
+            else Decimal("0")
+        )
     return percentage or None, amount or None, gross_amount - amount
 
 
-def _form_line_discount(index: int, gross_amount: Decimal) -> tuple[Decimal | None, Decimal | None, Decimal]:
+def _form_line_discount(index: int, gross_amount: Decimal, currency: str) -> tuple[Decimal | None, Decimal | None, Decimal]:
     """Validate and calculate a discount entered directly in the form."""
     percentage = _form_decimal(f"discount_percentage_{index}", "0")
     amount = _form_decimal(f"discount_amount_{index}", "0")
@@ -1193,15 +1205,25 @@ def _form_line_discount(index: int, gross_amount: Decimal) -> tuple[Decimal | No
     if percentage and amount:
         raise ValueError(_("Indique descuento por porcentaje o por importe, no ambos."))
     if percentage:
-        amount = (gross_amount * percentage / Decimal("100")).quantize(Decimal("0.0001"))
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
+        amount = quantize_currency_amount(gross_amount * percentage / Decimal("100"), currency)
     if amount > gross_amount:
         raise ValueError(_("El descuento de línea no puede exceder el importe bruto."))
     return percentage or None, amount or None, gross_amount - amount
 
 
-def _line_discount(index: int, gross_amount: Decimal) -> tuple[Decimal | None, Decimal | None, Decimal]:
+def _line_discount(index: int, gross_amount: Decimal, currency: str) -> tuple[Decimal | None, Decimal | None, Decimal]:
     """Resolve a valid line discount and return percentage, amount and net amount."""
-    return _source_line_discount(index, gross_amount) or _form_line_discount(index, gross_amount)
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    gross_amount = quantize_currency_amount(gross_amount, currency)
+    discount = _source_line_discount(index, gross_amount, currency) or _form_line_discount(index, gross_amount, currency)
+    percentage, amount, net = discount
+    if amount is not None:
+        amount = quantize_currency_amount(amount, currency)
+        net = gross_amount - amount
+    return percentage, amount, quantize_currency_amount(net, currency)
 
 
 def validate_sales_quotation_expiry(quotation: SalesQuotation, conversion_date: date | None) -> None:
@@ -1259,7 +1281,7 @@ def _save_sales_order_items(order_id: str) -> tuple[Decimal, Decimal]:
             qty = _form_decimal(f"qty_{i}", "1")
             _require_positive_qty(item_code, qty)
             rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0"))
-            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate)
+            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate, order.transaction_currency)
             uom = request.form.get(f"uom_{i}") or None
             item_obj = _require_sale_item(item_code)
             _validate_sales_catalog_rate(order, i, item_code, qty, uom, rate)
@@ -1303,6 +1325,8 @@ def _save_sales_request_items(request_id: str) -> tuple[Decimal, Decimal]:
     sales_request = database.session.get(SalesRequest, request_id)
     if sales_request is None:
         raise ValueError(_("El pedido de venta no existe."))
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     total_qty = Decimal("0")
     total = Decimal("0")
     line_count = 0
@@ -1316,7 +1340,10 @@ def _save_sales_request_items(request_id: str) -> tuple[Decimal, Decimal]:
             _require_positive_qty(item_code, qty)
             _require_sale_item(item_code)
             rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0"))
-            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate)
+            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate, sales_request.transaction_currency)
+            amount = quantize_currency_amount(amount, sales_request.transaction_currency)
+            if discount_amount is not None:
+                discount_amount = quantize_currency_amount(discount_amount, sales_request.transaction_currency)
             uom = request.form.get(f"uom_{i}") or None
             _validate_sales_catalog_rate(sales_request, i, item_code, qty, uom, rate)
             linea = SalesRequestItem(
@@ -1361,7 +1388,7 @@ def _save_sales_quotation_items(quotation_id: str) -> tuple[Decimal, Decimal]:
             _require_positive_qty(item_code, qty)
             _require_sale_item(item_code)
             rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0"))
-            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate)
+            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate, quotation.transaction_currency)
             uom = request.form.get(f"uom_{i}") or None
             _validate_sales_catalog_rate(quotation, i, item_code, qty, uom, rate)
             linea = SalesQuotationItem(
@@ -1406,7 +1433,7 @@ def _save_delivery_note_items(note_id: str) -> tuple[Decimal, Decimal]:
             _require_positive_qty(item_code, qty)
             _require_sale_item(item_code)
             rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0"))
-            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate)
+            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate, delivery_note.transaction_currency)
             uom = request.form.get(f"uom_{i}") or None
             _validate_sales_catalog_rate(delivery_note, i, item_code, qty, uom, rate)
             warehouse = (
@@ -1464,7 +1491,7 @@ def _save_sales_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
             _require_positive_qty(item_code, qty)
             _require_sale_item(item_code)
             rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0"))
-            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate)
+            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate, invoice.transaction_currency)
             uom = request.form.get(f"uom_{i}") or None
             _validate_sales_catalog_rate(invoice, i, item_code, qty, uom, rate)
             warehouse = (
@@ -1672,7 +1699,9 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote | 
     dn.total = total
     dn.grand_total = total
     exchange_rate = Decimal(str(invoice.exchange_rate or "1"))
-    dn.base_total = (total * exchange_rate).quantize(Decimal("0.0001"))
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    dn.base_total = quantize_currency_amount(total * exchange_rate, base_currency_value)
     dn.base_grand_total = dn.base_total
 
     _validate_delivery_quantities_against_so(dn.id)
@@ -1680,11 +1709,16 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote | 
 
     with approved_child_execution(invoice, dn, "delivery_note"):
         submit_document(dn)  # type: ignore[misc]
+    refresh_source_caches_for_target("delivery_note", dn.id)
     _link_delivery_note_to_invoice(invoice, dn, delivery_links)
     _release_reservation_for_delivery_note(dn)
     log_submit(dn)
 
-    invoice.delivery_note_id = dn.id
+    from cacao_accounting.internal_control_service import sales_delivery_link_transition
+
+    with sales_delivery_link_transition(invoice, dn.id):
+        invoice.delivery_note_id = dn.id
+        database.session.flush()
     return dn
 
 
@@ -1848,7 +1882,7 @@ def resolve_sales_catalog_price(
     source_price = Decimal(str(item_price.price))
     if list_currency == transaction_currency:
         rate = Decimal("1")
-        price = source_price.quantize(Decimal("0.0001"))
+        price = source_price
     else:
         from cacao_accounting.contabilidad.posting_service import _lookup_exchange_rate
 
@@ -1856,7 +1890,7 @@ def resolve_sales_catalog_price(
             rate = _lookup_exchange_rate(list_currency, transaction_currency, pricing_date)
         except PostingError as error:
             raise ValueError(str(error)) from error
-        price = (source_price * rate).quantize(Decimal("0.0001"))
+        price = source_price * rate
     return SalesCatalogPrice(price, price_list, list_currency, transaction_currency, rate)
 
 
@@ -2000,14 +2034,20 @@ def _validate_sales_invoice_quantities(invoice_id: str) -> None:
             _validate_sales_invoice_relation(rel, invoice_id=invoice_id)
 
 
-def _discounted_line_amount(item: Any, gross_amount: Decimal) -> Decimal:
+def _discounted_line_amount(item: Any, gross_amount: Decimal, currency: str) -> Decimal:
     """Calculate a line's net amount for models with optional discount fields."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    gross_amount = quantize_currency_amount(gross_amount, currency)
     discount_percentage = getattr(item, "discount_percentage", None)
     if discount_percentage:
-        discount_amount = (gross_amount * Decimal(str(discount_percentage)) / Decimal("100")).quantize(Decimal("0.0001"))
+        discount_amount = quantize_currency_amount(
+            gross_amount * Decimal(str(discount_percentage)) / Decimal("100"),
+            currency,
+        )
     else:
-        discount_amount = Decimal(str(getattr(item, "discount_amount", None) or 0))
-    return gross_amount - discount_amount
+        discount_amount = quantize_currency_amount(Decimal(str(getattr(item, "discount_amount", None) or 0)), currency)
+    return quantize_currency_amount(gross_amount - discount_amount, currency)
 
 
 def _validate_sales_invoice_line_amounts(invoice: Any, items: Sequence[Any]) -> None:
@@ -2023,7 +2063,7 @@ def _validate_sales_invoice_line_amounts(invoice: Any, items: Sequence[Any]) -> 
         rate = Decimal(str(item.rate or 0))
         amount = Decimal(str(item.amount or 0))
         gross_amount = qty * rate
-        expected = _discounted_line_amount(item, gross_amount)
+        expected = _discounted_line_amount(item, gross_amount, str(invoice.transaction_currency or ""))
         if amount <= 0:
             raise ValueError(_("La línea %(item)s debe tener un monto positivo.") % {"item": item.item_code})
         if abs(amount - expected) > tolerance:
@@ -2085,6 +2125,7 @@ def _validate_sales_source_capacity(
     items: list[Any],
 ) -> None:
     """Revalida que las líneas aprobadas no excedan la capacidad del origen."""
+    del items
     target_types = {
         SalesQuotation: "sales_quotation",
         SalesOrder: "sales_order",
@@ -2433,8 +2474,10 @@ def _create_sales_order_line_from_mapping(
     _require_positive_qty(item_code, qty)
     uom = str(line.get("uom") or "").strip() or item.default_uom
     rate = _structured_sales_line_rate(order, item_code, qty, uom, line, strict_prices=strict_prices)
-    gross_amount = (qty * rate).quantize(Decimal("0.0001"))
-    discount_percentage, discount_amount, amount = _structured_line_discount(line, gross_amount)
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    gross_amount = quantize_currency_amount(qty * rate, order.transaction_currency)
+    discount_percentage, discount_amount, amount = _structured_line_discount(line, gross_amount, order.transaction_currency)
     warehouse = str(line.get("warehouse") or "").strip() or None
     if warehouse:
         _require_sales_warehouse(order.company, warehouse)
@@ -2485,14 +2528,14 @@ def _structured_sales_line_rate(
                 % {"item_code": item_code}
             )
         return resolved.price
-    rate = coerce_decimal(supplied_rate, _("precio"), non_negative=True, max_fractional_digits=4)
+    rate = coerce_decimal(supplied_rate, _("precio"), non_negative=True, max_fractional_digits=8)
     if strict_prices and (resolved is None or rate != resolved.price):
         raise ValueError(_("El precio de la línea no coincide con el catálogo de ventas vigente."))
     return rate
 
 
 def _structured_line_discount(
-    line: Mapping[str, Any], gross_amount: Decimal
+    line: Mapping[str, Any], gross_amount: Decimal, currency: str
 ) -> tuple[Decimal | None, Decimal | None, Decimal]:
     """Valida descuentos porcentuales o por importe de una línea estructurada."""
     percentage = coerce_decimal(line.get("discount_percentage") or "0", _("descuento"))
@@ -2502,10 +2545,15 @@ def _structured_line_discount(
     if percentage and amount:
         raise ValueError(_("Indique descuento por porcentaje o por importe, no ambos."))
     if percentage:
-        amount = (gross_amount * percentage / Decimal("100")).quantize(Decimal("0.0001"))
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
+        amount = quantize_currency_amount(gross_amount * percentage / Decimal("100"), currency)
     if amount > gross_amount:
         raise ValueError(_("El descuento de línea no puede exceder el importe bruto."))
-    return percentage or None, amount or None, gross_amount - amount
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    amount = quantize_currency_amount(amount, currency)
+    return percentage or None, amount or None, quantize_currency_amount(gross_amount - amount, currency)
 
 
 def _handle_sales_order_new_post(from_quotation_id, from_request_id):
@@ -3024,6 +3072,7 @@ def _refresh_sales_reversal_source(invoice: SalesInvoice) -> None:
     """Refresh the derived AP/AR balance after appending a reversal link."""
     from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
 
+    refresh_outstanding_amount_cache(invoice)
     source = database.session.get(SalesInvoice, invoice.reversal_of)
     if source:
         refresh_outstanding_amount_cache(source)
@@ -3279,16 +3328,23 @@ def _sales_base_amount(document: Any, amount: Decimal, *, use_stored_total: bool
     factura. ``use_stored_total=False`` fuerza la conversión del monto recibido
     usando la tasa histórica del documento.
     """
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    base_currency = company_currency(getattr(document, "company", None))
     if use_stored_total:
         base_amount = getattr(document, "base_grand_total", None)
         if base_amount is None:
             base_amount = getattr(document, "base_total", None)
         if base_amount is not None:
-            return Decimal(str(base_amount))
+            value = Decimal(str(base_amount))
+            return quantize_currency_amount(value, base_currency) if base_currency else value
     transaction_currency = effective_currency(document) or company_currency(getattr(document, "company", None))
-    base_currency = company_currency(getattr(document, "company", None))
     if not transaction_currency or transaction_currency == base_currency:
-        return Decimal(str(amount))
+        value = Decimal(str(amount))
+        target_currency = base_currency or transaction_currency
+        if target_currency:
+            return quantize_currency_amount(value, target_currency)
+        return value
     exchange_rate = getattr(document, "exchange_rate", None)
     if exchange_rate is None or Decimal(str(exchange_rate)) <= 0:
         raise ValueError(
@@ -3302,7 +3358,7 @@ def _sales_base_amount(document: Any, amount: Decimal, *, use_stored_total: bool
                 "base_currency": base_currency,
             }
         )
-    return (Decimal(str(amount)) * Decimal(str(exchange_rate))).quantize(Decimal("0.0001"))
+    return quantize_currency_amount(Decimal(str(amount)) * Decimal(str(exchange_rate)), base_currency)
 
 
 def _current_document_is_positive(current_document: Any | None) -> bool:
@@ -3482,6 +3538,7 @@ def _validate_reversal_of(
     superar el saldo pendiente de la factura considerando notas y pagos ya
     aplicados.
     """
+    del posting_date
     source_query = database.select(SalesInvoice).where(SalesInvoice.id == reversal_of)
     if lock_source:
         source_query = source_query.with_for_update()

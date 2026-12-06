@@ -4,29 +4,38 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from cacao_accounting.api.line_import import (
-    _validate_bank_account_reference,
-    _validate_project_reference,
-    _validate_unit_reference,
+    _validate_import_row,
 )
+from cacao_accounting.api.line_import_registry import LineImportSchemaRegistry
 from cacao_accounting.contabilidad.journal_service import (
     JournalValidationError,
-    _normalize_journal_payload,
-    _validate_journal_line,
+    create_journal_draft,
 )
 from cacao_accounting.contabilidad.posting_service import (
     PostingError,
-    _validate_manual_journal_dimensions,
+    post_comprobante_contable,
     post_payment_entry,
 )
-from cacao_accounting.database import Bank, BankAccount, Entity, GLEntry, PaymentEntry, Project, Unit, User, database
-from cacao_accounting.document_flow.payment import _resolve_payment_target_gl_accounts
-from cacao_accounting.document_flow.service import DocumentFlowError
+from cacao_accounting.database import (
+    Bank,
+    BankAccount,
+    Accounts,
+    ComprobanteContable,
+    ComprobanteContableDetalle,
+    Entity,
+    GLEntry,
+    PaymentEntry,
+    Project,
+    Unit,
+    User,
+    database,
+)
+from cacao_accounting.document_flow.service import DocumentFlowError, create_target_document
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.internal_control_service import audit_actor
 
@@ -67,65 +76,125 @@ def _foreign_reference(dimension: str) -> str:
     return str(reference.id) if dimension == "bank_account" else reference.code
 
 
-@pytest.mark.parametrize("company", ["cacao", None])
-def test_pago_destino_rechaza_cuenta_sin_propiedad_verificable(entorno_contable, company):
-    """A payment rejects a foreign bank account or missing company context."""
+@pytest.mark.parametrize(("company", "error_text"), [("cacao", "cuenta bancaria"), (None, "compañía")])
+def test_pago_destino_rechaza_cuenta_ajena_o_contexto_ausente(entorno_contable, company, error_text):
+    """The payment service rejects a foreign bank account or missing company."""
     with entorno_contable.app.app_context():
         account_id = _foreign_reference("bank_account")
+        payment_count = database.session.query(PaymentEntry).count()
 
-        with pytest.raises(DocumentFlowError, match="cuenta bancaria"):
-            _resolve_payment_target_gl_accounts(company, {"payment_type": "receive", "bank_account_id": account_id})
+        with pytest.raises(DocumentFlowError, match=error_text):
+            create_target_document(
+                {
+                    "target_document_type": "payment_entry",
+                    "company": company,
+                    "posting_date": "2026-05-15",
+                    "payment_type": "receive",
+                    "bank_account_id": account_id,
+                    "lines": [{}],
+                }
+            )
+
+        assert database.session.query(PaymentEntry).count() == payment_count
 
 
 @pytest.mark.parametrize("dimension", ["bank_account", "unit", "project"])
 def test_diario_rechaza_dimensiones_ajenas_al_validar_linea(entorno_contable, dimension):
-    """Manual journal draft validation enforces company ownership per line."""
+    """Journal creation rejects a foreign dimension before persisting a draft."""
     with entorno_contable.app.app_context():
         value = _foreign_reference(dimension)
-        journal = _normalize_journal_payload(
-            {
-                "company": "cacao",
-                "posting_date": "2026-05-15",
-                "transaction_currency": "NIO",
-                "lines": [
-                    {"account": "1101", "debit": "10", "credit": "0", dimension: value},
-                    {"account": "4101", "debit": "0", "credit": "10"},
-                ],
-            }
-        )
+        actor_id = str(database.session.query(User.id).filter_by(user="admin").scalar())
+        journal_count = database.session.query(ComprobanteContable).count()
 
         with pytest.raises(JournalValidationError, match="compañía del comprobante"):
-            _validate_journal_line("cacao", journal.lines[0], {})
+            create_journal_draft(
+                {
+                    "company": "cacao",
+                    "posting_date": "2026-05-15",
+                    "transaction_currency": "NIO",
+                    "lines": [
+                        {"account": "1101", "debit": "10", "credit": "0", dimension: value},
+                        {"account": "4101", "debit": "0", "credit": "10"},
+                    ],
+                },
+                user_id=actor_id,
+                assign_identifier=False,
+            )
+
+        assert database.session.query(ComprobanteContable).count() == journal_count
 
 
 @pytest.mark.parametrize("dimension", ["bank_account", "unit", "project"])
 def test_importacion_de_diario_rechaza_dimension_ajena(entorno_contable, dimension):
-    """The import validator reports foreign references on the affected row."""
+    """The row-import contract reports a foreign reference on its source field."""
     with entorno_contable.app.app_context():
         value = _foreign_reference(dimension)
-        row = {dimension: value}
-        errors: list[dict] = []
-        if dimension == "bank_account":
-            _validate_bank_account_reference(row, row.copy(), 2, "cacao", errors)
-        elif dimension == "unit":
-            _validate_unit_reference(row, 2, "cacao", errors)
-        else:
-            _validate_project_reference(row, 2, "cacao", errors)
+        account_code = (
+            database.session.query(Accounts.code).filter_by(entity="cacao", active=True, enabled=True, group=False).first()[0]
+        )
+        row = {"account": account_code, "debit": "10", dimension: value}
+        schema = LineImportSchemaRegistry.get_schema("journal_entry")
+        assert schema is not None
+        errors, _validated = _validate_import_row(
+            row=row,
+            row_no=2,
+            schema=schema,
+            doctype="journal_entry",
+            company_id="cacao",
+        )
 
         assert len(errors) == 1
         assert errors[0]["row"] == 2
         assert errors[0]["field"] == dimension
+        assert "no existe" in errors[0]["message"].casefold()
 
 
 @pytest.mark.parametrize("dimension", ["bank_account", "unit", "project"])
 def test_posting_defense_de_diario_rechaza_dimension_ajena(entorno_contable, dimension):
-    """The GL posting boundary blocks legacy or bypassed invalid journal lines."""
+    """Posting rejects a persisted journal with a foreign dimension and creates no GL."""
     with entorno_contable.app.app_context():
         value = _foreign_reference(dimension)
         field = {"bank_account": "bank_account_id", "unit": "unit", "project": "project"}[dimension]
+        journal = ComprobanteContable(
+            entity="cacao",
+            date=date(2026, 5, 15),
+            status="submitted",
+            document_no=f"MANUAL-{uuid4().hex[:8]}",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add(journal)
+        database.session.flush()
+        database.session.add_all(
+            [
+                ComprobanteContableDetalle(
+                    entity="cacao",
+                    transaction="journal_entry",
+                    transaction_id=journal.id,
+                    date=journal.date,
+                    account="1101",
+                    value=Decimal("10"),
+                    **{field: value},
+                ),
+                ComprobanteContableDetalle(
+                    entity="cacao",
+                    transaction="journal_entry",
+                    transaction_id=journal.id,
+                    date=journal.date,
+                    account="4101",
+                    value=Decimal("-10"),
+                ),
+            ]
+        )
+        database.session.flush()
+        actor_id = str(database.session.query(User.id).filter_by(user="admin").scalar())
 
-        with pytest.raises(PostingError, match="compañía del comprobante"):
-            _validate_manual_journal_dimensions("cacao", [SimpleNamespace(**{field: value})])
+        with audit_actor(actor_id, "Administrador"), approved_execution(journal, actor_id):
+            with pytest.raises(PostingError, match="compañía del comprobante"):
+                post_comprobante_contable(journal)
+
+        assert database.session.query(GLEntry).filter_by(voucher_id=journal.id).count() == 0
 
 
 @pytest.mark.parametrize("field", ["bank_account_id", "target_bank_account_id"])

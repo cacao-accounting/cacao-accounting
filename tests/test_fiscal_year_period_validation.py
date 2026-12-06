@@ -19,13 +19,15 @@ from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import database
 
-HOY = date.today()
-AÑO_CERRADO = HOY.year - 1
-FECHA_PERIODO_CERRADO = date(HOY.year, 6, 15)
+# pylint: disable=redefined-outer-name
+
+ANIO_ACTUAL = 2026
+ANIO_CERRADO = ANIO_ACTUAL - 1
+FECHA_PERIODO_CERRADO = date(ANIO_ACTUAL, 6, 15)
 
 
 @pytest.fixture
-def empresa_con_año_cerrado():
+def closed_fiscal_year_scenario():
     """Aplicación con año fiscal cerrado y períodos vigentes sin superposición."""
     application = create_app(
         {
@@ -55,17 +57,17 @@ def empresa_con_año_cerrado():
                 ),
                 FiscalYear(
                     entity="cacao",
-                    name=f"AF{AÑO_CERRADO}",
-                    year_start_date=date(AÑO_CERRADO, 1, 1),
-                    year_end_date=date(AÑO_CERRADO, 12, 31),
+                    name=f"AF{ANIO_CERRADO}",
+                    year_start_date=date(ANIO_CERRADO, 1, 1),
+                    year_end_date=date(ANIO_CERRADO, 12, 31),
                     is_closed=True,
                     financial_closed=False,
                 ),
                 FiscalYear(
                     entity="cacao",
-                    name=f"AF{HOY.year}",
-                    year_start_date=date(HOY.year, 1, 1),
-                    year_end_date=date(HOY.year, 12, 31),
+                    name=f"AF{ANIO_ACTUAL}",
+                    year_start_date=date(ANIO_ACTUAL, 1, 1),
+                    year_end_date=date(ANIO_ACTUAL, 12, 31),
                     is_closed=False,
                     financial_closed=False,
                 ),
@@ -75,19 +77,19 @@ def empresa_con_año_cerrado():
         from sqlalchemy import select
 
         año_cerrado_id = database.session.execute(
-            select(FiscalYear.id).filter_by(entity="cacao", name=f"AF{AÑO_CERRADO}")
+            select(FiscalYear.id).filter_by(entity="cacao", name=f"AF{ANIO_CERRADO}")
         ).scalar_one()
         año_actual_id = database.session.execute(
-            select(FiscalYear.id).filter_by(entity="cacao", name=f"AF{HOY.year}")
+            select(FiscalYear.id).filter_by(entity="cacao", name=f"AF{ANIO_ACTUAL}")
         ).scalar_one()
         database.session.add_all(
             [
                 AccountingPeriod(
                     entity="cacao",
                     fiscal_year_id=año_cerrado_id,
-                    name=f"{AÑO_CERRADO}-ANUAL",
-                    start=date(AÑO_CERRADO, 1, 1),
-                    end=date(AÑO_CERRADO, 12, 31),
+                    name=f"{ANIO_CERRADO}-ANUAL",
+                    start=date(ANIO_CERRADO, 1, 1),
+                    end=date(ANIO_CERRADO, 12, 31),
                     is_closed=False,
                     enabled=True,
                     status="open",
@@ -95,9 +97,9 @@ def empresa_con_año_cerrado():
                 AccountingPeriod(
                     entity="cacao",
                     fiscal_year_id=año_actual_id,
-                    name=f"{HOY.year}-01-05",
-                    start=date(HOY.year, 1, 1),
-                    end=date(HOY.year, 6, 9),
+                    name=f"{ANIO_ACTUAL}-01-05",
+                    start=date(ANIO_ACTUAL, 1, 1),
+                    end=date(ANIO_ACTUAL, 6, 9),
                     is_closed=False,
                     enabled=True,
                     status="open",
@@ -105,9 +107,9 @@ def empresa_con_año_cerrado():
                 AccountingPeriod(
                     entity="cacao",
                     fiscal_year_id=año_actual_id,
-                    name=f"{HOY.year}-06-CERRADO",
-                    start=date(HOY.year, 6, 10),
-                    end=date(HOY.year, 6, 20),
+                    name=f"{ANIO_ACTUAL}-06-CERRADO",
+                    start=date(ANIO_ACTUAL, 6, 10),
+                    end=date(ANIO_ACTUAL, 6, 20),
                     is_closed=True,
                     enabled=True,
                     status="closed",
@@ -115,9 +117,9 @@ def empresa_con_año_cerrado():
                 AccountingPeriod(
                     entity="cacao",
                     fiscal_year_id=año_actual_id,
-                    name=f"{HOY.year}-07-12",
-                    start=date(HOY.year, 6, 21),
-                    end=date(HOY.year, 12, 31),
+                    name=f"{ANIO_ACTUAL}-07-12",
+                    start=date(ANIO_ACTUAL, 6, 21),
+                    end=date(ANIO_ACTUAL, 12, 31),
                     is_closed=False,
                     enabled=True,
                     status="open",
@@ -131,38 +133,38 @@ def empresa_con_año_cerrado():
         database.engine.dispose()
 
 
-def test_año_fiscal_cerrado_bloquea_movimientos_normales(empresa_con_año_cerrado):
+def test_closed_fiscal_year_blocks_normal_movements(closed_fiscal_year_scenario):
     """Un documento operativo no publica dentro del año fiscal cerrado."""
-    application = empresa_con_año_cerrado
+    application = closed_fiscal_year_scenario
     with application.app_context():
         from cacao_accounting.document_identifiers import IdentifierConfigurationError, validate_accounting_period
 
         with pytest.raises(IdentifierConfigurationError):
-            validate_accounting_period("cacao", date(AÑO_CERRADO, 7, 15))
+            validate_accounting_period("cacao", date(ANIO_CERRADO, 7, 15))
 
 
-def test_allow_closing_no_desbloquea_el_año_fiscal_cerrado(empresa_con_año_cerrado):
+def test_allow_closing_does_not_unlock_closed_fiscal_year(closed_fiscal_year_scenario):
     """Regresión del issue: allow_closing ya no entra al año fiscal sellado."""
-    application = empresa_con_año_cerrado
+    application = closed_fiscal_year_scenario
     with application.app_context():
         from cacao_accounting.document_identifiers import IdentifierConfigurationError, validate_accounting_period
 
         with pytest.raises(IdentifierConfigurationError):
-            validate_accounting_period("cacao", date(AÑO_CERRADO, 7, 15), allow_closing=True)
+            validate_accounting_period("cacao", date(ANIO_CERRADO, 7, 15), allow_closing=True)
 
 
-def test_el_asiento_de_cierre_de_año_numeracion_dentro_del_año_sellado(empresa_con_año_cerrado):
+def test_fiscal_year_closing_validation_allows_the_sealed_year(closed_fiscal_year_scenario):
     """Solo el servicio de cierre (allow_fiscal_year_closing) publica en el año cerrado."""
-    application = empresa_con_año_cerrado
+    application = closed_fiscal_year_scenario
     with application.app_context():
         from cacao_accounting.document_identifiers import validate_accounting_period
 
-        validate_accounting_period("cacao", date(AÑO_CERRADO, 7, 15), allow_fiscal_year_closing=True)
+        validate_accounting_period("cacao", date(ANIO_CERRADO, 7, 15), allow_fiscal_year_closing=True)
 
 
-def test_periodo_cerrado_admite_solo_comprobantes_de_cierre(empresa_con_año_cerrado):
+def test_closed_period_only_allows_closing_vouchers(closed_fiscal_year_scenario):
     """El comportamiento histórico del cierre operativo de período se conserva."""
-    application = empresa_con_año_cerrado
+    application = closed_fiscal_year_scenario
     with application.app_context():
         from cacao_accounting.document_identifiers import IdentifierConfigurationError, validate_accounting_period
 
@@ -174,19 +176,19 @@ def test_periodo_cerrado_admite_solo_comprobantes_de_cierre(empresa_con_año_cer
         # Dentro del año cerrado, incluso el cierre operativo queda bloqueado
         # salvo el asiento de cierre de año.
         with pytest.raises(IdentifierConfigurationError):
-            validate_accounting_period("cacao", date(AÑO_CERRADO, 12, 15), allow_closing=True)
+            validate_accounting_period("cacao", date(ANIO_CERRADO, 12, 15), allow_closing=True)
 
 
-def test_numeracion_del_comprobante_de_cierre_de_año_ocurre_dentro_del_año_sellado(empresa_con_año_cerrado):
+def test_fiscal_year_closing_voucher_is_numbered_within_the_sealed_year(closed_fiscal_year_scenario):
     """El voucher de cierre se numera en el año cerrado vía su bandera exclusiva."""
-    application = empresa_con_año_cerrado
+    application = closed_fiscal_year_scenario
     with application.app_context():
         from cacao_accounting.contabilidad.journal_service import _assign_identifier_if_needed
         from cacao_accounting.database import ComprobanteContable
 
         journal = ComprobanteContable(
             entity="cacao",
-            date=date(AÑO_CERRADO, 12, 31),
+            date=date(ANIO_CERRADO, 12, 31),
             is_closing=True,
             is_fiscal_year_closing=True,
         )
@@ -196,14 +198,20 @@ def test_numeracion_del_comprobante_de_cierre_de_año_ocurre_dentro_del_año_sel
         assert journal.document_no, "El asiento de cierre debe numerarse dentro del año fiscal que cierra."
 
 
-def test_comprobante_manual_no_se_numerar_en_año_fiscal_cerrado(empresa_con_año_cerrado):
+def test_manual_journal_is_not_numbered_in_a_closed_fiscal_year(closed_fiscal_year_scenario):
     """Un comprobante manual retroactivo queda fuera del año sellado."""
-    application = empresa_con_año_cerrado
+    application = closed_fiscal_year_scenario
     with application.app_context():
         from cacao_accounting.contabilidad.journal_service import _assign_identifier_if_needed
         from cacao_accounting.database import ComprobanteContable
 
-        journal = ComprobanteContable(entity="cacao", date=date(AÑO_CERRADO, 7, 1), is_closing=False)
+        journal_abierto = ComprobanteContable(entity="cacao", date=date(ANIO_ACTUAL, 7, 1), is_closing=False)
+        database.session.add(journal_abierto)
+        database.session.flush()
+        _assign_identifier_if_needed(journal_abierto, naming_series_id=None)
+        assert journal_abierto.document_no
+
+        journal = ComprobanteContable(entity="cacao", date=date(ANIO_CERRADO, 7, 1), is_closing=False)
         database.session.add(journal)
         database.session.flush()
         _assign_identifier_if_needed(journal, naming_series_id=None)

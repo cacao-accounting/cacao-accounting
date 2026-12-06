@@ -2,6 +2,9 @@
 # SPDX-FileCopyrightText: 2026 William José Moreno Reyes
 """#1300: AR/AP accounts must remain postable after configuration."""
 
+# Pytest fixture arguments intentionally activate setup and are injected by name.
+# pylint: disable=redefined-outer-name, unused-argument
+
 from __future__ import annotations
 
 from datetime import date
@@ -11,7 +14,7 @@ import pytest
 
 from cacao_accounting.accounting_engine.document_builders import (
     CalculationContextBuilderError,
-    _party_account_id,
+    build_calculation_context,
 )
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.posting_service import (
@@ -25,7 +28,9 @@ from cacao_accounting.database import (
     GLEntry,
     Party,
     PartyAccount,
+    PurchaseInvoiceItem,
     PurchaseInvoice,
+    SalesInvoiceItem,
     SalesInvoice,
     User,
     database,
@@ -113,6 +118,24 @@ def _posting_document(kind: str, company: str, party_id: str, party_name: str, p
     )
 
 
+def _assert_posting_rejected_without_gl(document, post, expected_message: str) -> None:
+    """Reject an invalid control account without persisting general-ledger evidence."""
+    before = database.session.execute(
+        database.select(database.func.count()).select_from(GLEntry).where(GLEntry.voucher_id == document.id)
+    ).scalar_one()
+    actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+    with audit_actor(actor.id, actor.name):
+        with approved_execution(document, actor.id):
+            with pytest.raises(PostingError, match=expected_message):
+                post(document)
+
+    after = database.session.execute(
+        database.select(database.func.count()).select_from(GLEntry).where(GLEntry.voucher_id == document.id)
+    ).scalar_one()
+    assert after == before == 0
+    database.session.rollback()
+
+
 @pytest.mark.parametrize("defect", INVALID_ACCOUNT_STATES)
 def test_account_validator_rejects_invalid_control_accounts(party_control_context, defect):
     """The shared validator rejects unusable leaves, missing types, and wrong types."""
@@ -131,7 +154,7 @@ def test_account_validator_accepts_only_valid_account_and_empty_fallback(party_c
     account = database.session.execute(database.select(Accounts).filter_by(entity=COMPANY, code="1105")).scalar_one()
     validated = validate_party_control_account(COMPANY, account.id, "receivable")
 
-    assert validated is account
+    assert validated.id == account.id
     assert validate_party_control_account(COMPANY, None, "receivable") is None
 
 
@@ -177,6 +200,10 @@ def test_party_settings_rejects_invalid_control_account(party_control_context, d
     """Party settings cannot persist a group, inactive, disabled, or mistyped AR/AP account."""
     account = _new_control_account(COMPANY, expected_type, defect)
     party = _party(role)
+    mapping = database.session.execute(
+        database.select(PartyAccount).filter_by(party_id=party.id, company=COMPANY)
+    ).scalar_one()
+    previous_account_id = mapping.receivable_account_id if role == "customer" else mapping.payable_account_id
     expected_message = (
         "activa, habilitada y ser una cuenta hoja" if defect in {"inactive", "disabled", "group"} else "debe ser de tipo"
     )
@@ -189,6 +216,9 @@ def test_party_settings_rejects_invalid_control_account(party_control_context, d
             _settings_params(role, account.id),
         )
     database.session.rollback()
+    database.session.refresh(mapping)
+    persisted_account_id = mapping.receivable_account_id if role == "customer" else mapping.payable_account_id
+    assert persisted_account_id == previous_account_id
 
 
 @pytest.mark.parametrize("defect", INVALID_ACCOUNT_STATES)
@@ -210,32 +240,17 @@ def test_posting_revalidates_party_account_before_writing_gl(party_control_conte
     document = _posting_document(kind, company, party.id, party.name, date(2026, 5, 1))
     database.session.add(document)
     database.session.commit()
-    before = database.session.execute(
-        database.select(database.func.count()).select_from(GLEntry).where(GLEntry.voucher_id == document.id)
-    ).scalar_one()
-    actor_id = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one().id
     post = post_sales_invoice if receivable else post_purchase_invoice
     expected_message = (
         "activa, habilitada y ser una cuenta hoja" if defect in {"inactive", "disabled", "group"} else "debe ser de tipo"
     )
 
-    actor = database.session.get(User, actor_id)
-    assert actor is not None
-    with audit_actor(actor.id, actor.name):
-        with approved_execution(document, actor.id):
-            with pytest.raises(PostingError, match=expected_message):
-                post(document)
-    database.session.rollback()
-
-    after = database.session.execute(
-        database.select(database.func.count()).select_from(GLEntry).where(GLEntry.voucher_id == document.id)
-    ).scalar_one()
-    assert after == before == 0
+    _assert_posting_rejected_without_gl(document, post, expected_message)
 
 
 @pytest.mark.parametrize("receivable", [True, False])
 def test_accounting_engine_resolver_revalidates_party_mapping(party_control_context, receivable):
-    """The calculation-engine path applies the same guard as direct posting."""
+    """Building a document's accounting context enforces usable party accounts."""
     company = COMPANY
     party = _party("customer" if receivable else "supplier")
     expected_type = "receivable" if receivable else "payable"
@@ -245,8 +260,38 @@ def test_accounting_engine_resolver_revalidates_party_mapping(party_control_cont
     ).scalar_one()
     if receivable:
         mapping.receivable_account_id = account.id
+        document = _posting_document("sales", company, party.id, party.name, date(2026, 5, 1))
+        database.session.add(document)
+        database.session.flush()
+        income = database.session.execute(database.select(Accounts).filter_by(entity=company, code="4101")).scalar_one()
+        database.session.add(
+            SalesInvoiceItem(
+                sales_invoice_id=document.id,
+                item_code="ART01",
+                qty=1,
+                rate=10,
+                amount=10,
+                uom="UND",
+                income_account_id=income.id,
+            )
+        )
     else:
         mapping.payable_account_id = account.id
+        document = _posting_document("purchase", company, party.id, party.name, date(2026, 5, 1))
+        database.session.add(document)
+        database.session.flush()
+        expense = database.session.execute(database.select(Accounts).filter_by(entity=company, code="5201")).scalar_one()
+        database.session.add(
+            PurchaseInvoiceItem(
+                purchase_invoice_id=document.id,
+                item_code="ART01",
+                qty=1,
+                rate=10,
+                amount=10,
+                uom="UND",
+                expense_account_id=expense.id,
+            )
+        )
 
     with pytest.raises(CalculationContextBuilderError, match="activa, habilitada y ser una cuenta hoja"):
-        _party_account_id(party.id, company, receivable=receivable)
+        build_calculation_context(document)

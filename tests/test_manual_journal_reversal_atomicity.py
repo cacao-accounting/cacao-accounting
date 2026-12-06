@@ -4,6 +4,7 @@
 """La reversión manual no deja borradores huérfanos ante conflictos."""
 
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -34,7 +35,7 @@ from cacao_accounting.database import (
 
 
 def _create_submitted_journal(
-    entorno_contable,
+    _entorno_contable,
     naming_series_id: str | None = None,
     fiscal_year_id: str = "FY2026",
     year: int = 2026,
@@ -127,10 +128,36 @@ def _create_submitted_journal(
     return str(journal.id), created_reversal_period_id
 
 
+def _gl_snapshot(voucher_id: str) -> tuple[tuple[object, ...], ...]:
+    """Return persisted ledger facts without depending on ORM identity state."""
+    entries = database.session.execute(select(GLEntry).where(GLEntry.voucher_id == voucher_id).order_by(GLEntry.id)).scalars()
+    return tuple(
+        (
+            entry.id,
+            entry.ledger_id,
+            entry.account_code,
+            entry.debit,
+            entry.credit,
+            entry.debit_in_account_currency,
+            entry.credit_in_account_currency,
+            entry.account_currency,
+            entry.company_currency,
+            entry.reversal_of,
+            entry.is_reversal,
+            entry.is_cancelled,
+        )
+        for entry in entries
+    )
+
+
 def test_reversal_transition_conflict_rolls_back_the_draft(app, entorno_contable, monkeypatch):
     """A failed unique transition insert rolls back its reversal journal and lines."""
     with app.app_context():
-        source_id, created_reversal_period_id = _create_submitted_journal(entorno_contable)
+        source_id, _created_reversal_period_id = _create_submitted_journal(entorno_contable)
+        source_journal_ids = tuple(
+            database.session.execute(select(ComprobanteContable.id).order_by(ComprobanteContable.id)).scalars()
+        )
+        source_gl = _gl_snapshot(source_id)
         user_id = database.session.execute(select(User.id).where(User.user == "admin")).scalar_one()
         reversal_period_id = database.session.execute(
             select(AccountingPeriod.id)
@@ -171,9 +198,9 @@ def test_reversal_transition_conflict_rolls_back_the_draft(app, entorno_contable
                 reason="Rollback on competing transition",
             )
 
-        orphaned_draft = database.session.execute(
-            select(ComprobanteContable.id).where(ComprobanteContable.reversal_of == source_id)
-        ).scalar_one_or_none()
+        journal_ids_after_failure = tuple(
+            database.session.execute(select(ComprobanteContable.id).order_by(ComprobanteContable.id)).scalars()
+        )
         transition_id = database.session.execute(
             select(DocumentTransition.id).where(
                 DocumentTransition.source_type == "journal_entry",
@@ -182,11 +209,10 @@ def test_reversal_transition_conflict_rolls_back_the_draft(app, entorno_contable
             )
         ).scalar_one_or_none()
 
-        assert orphaned_draft is None
+        assert journal_ids_after_failure == source_journal_ids
+        assert _gl_snapshot(source_id) == source_gl
+        assert database.session.get(ComprobanteContable, source_id).status == "submitted"
         assert transition_id is None
-        if created_reversal_period_id:
-            database.session.delete(database.session.get(AccountingPeriod, created_reversal_period_id))
-            database.session.commit()
 
 
 def test_invalid_reversal_request_releases_sqlite_writer(app, entorno_contable):
@@ -194,7 +220,8 @@ def test_invalid_reversal_request_releases_sqlite_writer(app, entorno_contable):
     with app.app_context():
         if database.engine.dialect.name != "sqlite":
             pytest.skip("La reserva BEGIN IMMEDIATE solo aplica a SQLite.")
-        source_id, created_reversal_period_id = _create_submitted_journal(entorno_contable)
+        source_id, _created_reversal_period_id = _create_submitted_journal(entorno_contable)
+        source_gl = _gl_snapshot(source_id)
         user_id = database.session.execute(select(User.id).where(User.user == "admin")).scalar_one()
 
         with pytest.raises(JournalValidationError, match="Debe indicar el motivo"):
@@ -204,12 +231,22 @@ def test_invalid_reversal_request_releases_sqlite_writer(app, entorno_contable):
                 reversal_date_raw=date(2026, 6, 15),
                 reason="   ",
             )
+        assert _gl_snapshot(source_id) == source_gl
 
-        raw_connection = database.session.connection().connection.driver_connection
-        assert raw_connection is not None and not raw_connection.in_transaction
-        if created_reversal_period_id:
-            database.session.delete(database.session.get(AccountingPeriod, created_reversal_period_id))
-            database.session.commit()
+        retry = duplicate_journal_as_reversal_draft(
+            source_id,
+            user_id=user_id,
+            reversal_date_raw=date(2026, 6, 15),
+            reason="Reintento después de validar el motivo",
+        )
+        transition = database.session.execute(
+            select(DocumentTransition).where(DocumentTransition.target_id == retry.id)
+        ).scalar_one()
+        assert retry.status == "draft"
+        assert retry.reversal_of == source_id
+        assert transition.reason == "Reintento después de validar el motivo"
+        assert not _gl_snapshot(str(retry.id))
+        assert _gl_snapshot(source_id) == source_gl
 
 
 def test_submit_rejects_orphaned_reversal_draft(app, entorno_contable):
@@ -237,6 +274,7 @@ def test_submit_rejects_orphaned_reversal_draft(app, entorno_contable):
         )
         orphaned_draft.reversal_of = source_id
         database.session.commit()
+        source_gl = _gl_snapshot(source_id)
 
         with pytest.raises(JournalValidationError, match="no tiene una transición válida"):
             submit_journal(orphaned_draft.id, user_id=user_id)
@@ -247,113 +285,184 @@ def test_submit_rejects_orphaned_reversal_draft(app, entorno_contable):
         ).scalar_one_or_none()
         assert persisted_draft is not None and persisted_draft.status == "draft"
         assert gl_entry_id is None
+        assert database.session.get(ComprobanteContable, source_id).status == "submitted"
+        assert _gl_snapshot(source_id) == source_gl
+        transition_id = database.session.execute(
+            select(DocumentTransition.id).where(DocumentTransition.target_id == orphaned_draft.id)
+        ).scalar_one_or_none()
+        assert transition_id is None
         if created_reversal_period_id:
             database.session.delete(database.session.get(AccountingPeriod, created_reversal_period_id))
             database.session.commit()
 
 
+def _create_named_source_journal(entorno_contable, test_year: int) -> tuple[str, str, dict[str, tuple[object, ...]]]:
+    """Create an isolated named source and capture its independently known GL facts."""
+    suffix = uuid4().hex[:8]
+    fiscal_year_id = f"FY-REVERSAL-{suffix}"
+    naming_series = NamingSeries(
+        name=f"Reversal retry test {suffix}",
+        entity_type="journal_entry",
+        company="cacao",
+        prefix_template=f"RETRY-{suffix}-*YYYY*-*MM*-",
+        is_active=True,
+        is_default=False,
+    )
+    sequence = Sequence(
+        name=f"Reversal retry sequence {suffix}", current_value=0, increment=1, padding=5, reset_policy="monthly"
+    )
+    database.session.add_all([naming_series, sequence])
+    database.session.flush()
+    database.session.add(SeriesSequenceMap(naming_series_id=naming_series.id, sequence_id=sequence.id, priority=0))
+    database.session.commit()
+    source_id, _ = _create_submitted_journal(
+        entorno_contable, str(naming_series.id), fiscal_year_id=fiscal_year_id, year=test_year
+    )
+    user_id = database.session.execute(select(User.id).where(User.user == "admin")).scalar_one()
+    entries = database.session.execute(select(GLEntry).where(GLEntry.voucher_id == source_id)).scalars().all()
+    assert {(entry.account_code, entry.debit, entry.credit) for entry in entries} == {
+        ("1101", Decimal("25.00"), Decimal("0.00")),
+        ("1102", Decimal("0.00"), Decimal("25.00")),
+    }
+    facts = {
+        entry.id: (
+            entry.ledger_id,
+            entry.account_code,
+            entry.debit,
+            entry.credit,
+            entry.debit_in_account_currency,
+            entry.credit_in_account_currency,
+            entry.account_currency,
+            entry.company_currency,
+        )
+        for entry in entries
+    }
+    assert len(facts) == 2
+    return str(source_id), str(user_id), facts
+
+
+def _transition_snapshot(transition: DocumentTransition) -> tuple[object, ...]:
+    """Capture immutable business facts for a reversal attempt."""
+    return (
+        transition.id,
+        transition.target_id,
+        transition.transition_type,
+        transition.posting_date,
+        transition.reason,
+    )
+
+
+def _reject_first_reversal_attempt(source_id: str, user_id: str, test_year: int, authenticated_client):
+    """Reject a reversal draft and ensure it creates no ledger evidence."""
+    draft = duplicate_journal_as_reversal_draft(
+        source_id,
+        user_id=user_id,
+        reversal_date_raw=date(test_year, 6, 15),
+        reason="Intento rechazado",
+    )
+    transition = database.session.execute(
+        select(DocumentTransition).where(DocumentTransition.target_id == draft.id)
+    ).scalar_one()
+    snapshot = _transition_snapshot(transition)
+    client = authenticated_client()
+    source_view = client.get(f"/accounting/journal/{source_id}")
+    assert source_view.status_code == 200
+    assert b'data-bs-target="#reversalModal"' in source_view.data
+    reject_journal_draft(str(draft.id), user_id=user_id)
+    rejected_view = client.get(f"/accounting/journal/{draft.id}")
+    assert rejected_view.status_code == 200
+    assert b'data-bs-target="#reversalModal"' not in rejected_view.data
+    assert not database.session.execute(select(GLEntry.id).where(GLEntry.voucher_id == draft.id)).first()
+    return draft, transition, snapshot
+
+
+def _create_reversal_retry(
+    source_id: str,
+    user_id: str,
+    test_year: int,
+    first_document_no: str,
+    first_attempt: tuple[DocumentTransition, tuple[object, ...]],
+):
+    """Create the next append-only attempt while preserving the rejected event."""
+    first_transition, first_snapshot = first_attempt
+    retry = duplicate_journal_as_reversal_draft(
+        source_id,
+        user_id=user_id,
+        reversal_date_raw=date(test_year, 6, 15),
+        reason="Intento corregido",
+    )
+    transition = database.session.execute(
+        select(DocumentTransition).where(DocumentTransition.target_id == retry.id)
+    ).scalar_one()
+    assert retry.document_no != first_document_no
+    assert transition.transition_type == "reversal_retry_00001"
+    assert _transition_snapshot(first_transition) == first_snapshot
+    assert first_transition.reason == "Intento rechazado"
+    return retry, transition
+
+
+def _assert_posted_reversal_matches_original(
+    source_id: str,
+    reversal_id: str,
+    original_facts: dict[str, tuple[object, ...]],
+) -> None:
+    """Verify exact debit/credit inversion and append-only source amounts."""
+    originals = database.session.execute(select(GLEntry).where(GLEntry.voucher_id == source_id)).scalars().all()
+    reversals = database.session.execute(select(GLEntry).where(GLEntry.voucher_id == reversal_id)).scalars().all()
+    assert {entry.id for entry in originals} == set(original_facts)
+    assert len(reversals) == len(original_facts)
+    reversals_by_source = {entry.reversal_of: entry for entry in reversals}
+    assert set(reversals_by_source) == set(original_facts)
+
+    for original in originals:
+        original_fact = (
+            original.ledger_id,
+            original.account_code,
+            original.debit,
+            original.credit,
+            original.debit_in_account_currency,
+            original.credit_in_account_currency,
+            original.account_currency,
+            original.company_currency,
+        )
+        assert original_fact == original_facts[original.id]
+        assert original.is_cancelled is False
+        assert original.is_reversal is False
+
+        reversal = reversals_by_source[original.id]
+        assert reversal.is_reversal is True
+        assert reversal.is_cancelled is False
+        assert reversal.ledger_id == original.ledger_id
+        assert reversal.account_code == original.account_code
+        assert (reversal.debit, reversal.credit) == (original.credit, original.debit)
+        assert (reversal.debit_in_account_currency, reversal.credit_in_account_currency) == (
+            original.credit_in_account_currency,
+            original.debit_in_account_currency,
+        )
+        assert reversal.account_currency == original.account_currency
+        assert reversal.company_currency == original.company_currency
+
+
 def test_rejected_reversal_draft_can_be_retried_append_only(app, entorno_contable, authenticated_client):
     """A rejected attempt remains immutable while a later attempt can post once."""
-    from cacao_accounting.reportes.services import _movement_cancellation_metadata
-
     with app.app_context():
-        suffix = uuid4().hex[:8]
         test_year = 2090
-        fiscal_year_id = f"FY-REVERSAL-{suffix}"
-        naming_series = NamingSeries(
-            name=f"Reversal retry test {suffix}",
-            entity_type="journal_entry",
-            company="cacao",
-            prefix_template=f"RETRY-{suffix}-*YYYY*-*MM*-",
-            is_active=True,
-            is_default=False,
+        source_id, user_id, original_facts = _create_named_source_journal(entorno_contable, test_year)
+        first_draft, first_transition, first_snapshot = _reject_first_reversal_attempt(
+            source_id, user_id, test_year, authenticated_client
         )
-        sequence = Sequence(
-            name=f"Reversal retry sequence {suffix}", current_value=0, increment=1, padding=5, reset_policy="monthly"
+        retry, retry_transition = _create_reversal_retry(
+            source_id, user_id, test_year, first_draft.document_no, (first_transition, first_snapshot)
         )
-        database.session.add_all([naming_series, sequence])
-        database.session.flush()
-        database.session.add(SeriesSequenceMap(naming_series_id=naming_series.id, sequence_id=sequence.id, priority=0))
-        database.session.commit()
-        source_id, _created_reversal_period_id = _create_submitted_journal(
-            entorno_contable, str(naming_series.id), fiscal_year_id=fiscal_year_id, year=test_year
-        )
-        user_id = database.session.execute(select(User.id).where(User.user == "admin")).scalar_one()
-        original_entry = (
-            database.session.execute(select(GLEntry).where(GLEntry.voucher_id == source_id).order_by(GLEntry.id))
-            .scalars()
-            .first()
-        )
-        first_draft = duplicate_journal_as_reversal_draft(
-            source_id,
-            user_id=user_id,
-            reversal_date_raw=date(test_year, 6, 15),
-            reason="Intento rechazado",
-        )
-        first_transition = database.session.execute(
-            select(DocumentTransition).where(
-                DocumentTransition.source_id == source_id,
-                DocumentTransition.target_id == first_draft.id,
-            )
-        ).scalar_one()
-        first_transition_snapshot = (
-            first_transition.id,
-            first_transition.target_id,
-            first_transition.transition_type,
-            first_transition.posting_date,
-            first_transition.reason,
-        )
-        client = authenticated_client()
-        source_view = client.get(f"/accounting/journal/{source_id}")
-        assert source_view.status_code == 200
-        assert b'data-bs-target="#reversalModal"' in source_view.data
-        reject_journal_draft(str(first_draft.id), user_id=str(user_id))
 
-        rejected_view = client.get(f"/accounting/journal/{first_draft.id}")
-        assert rejected_view.status_code == 200
-        assert b'data-bs-target="#reversalModal"' not in rejected_view.data
-
-        assert original_entry is not None
-        assert _movement_cancellation_metadata(original_entry)["cancellation_reason"] is None
-
-        retry = duplicate_journal_as_reversal_draft(
-            source_id,
-            user_id=user_id,
-            reversal_date_raw=date(test_year, 6, 15),
-            reason="Intento corregido",
-        )
-        assert retry.document_no != first_draft.document_no
-        retry_transition = database.session.execute(
-            select(DocumentTransition).where(
-                DocumentTransition.source_id == source_id,
-                DocumentTransition.target_id == retry.id,
-            )
-        ).scalar_one()
-        assert retry_transition.transition_type == "reversal_retry_00001"
-        assert (
-            first_transition.id,
-            first_transition.target_id,
-            first_transition.transition_type,
-            first_transition.posting_date,
-            first_transition.reason,
-        ) == first_transition_snapshot
-
-        submit_journal(str(retry.id), user_id=str(user_id))
+        submit_journal(str(retry.id), user_id=user_id)
         assert database.session.get(ComprobanteContable, first_draft.id).status == "rejected"
         assert database.session.get(ComprobanteContable, retry.id).status == "submitted"
-        assert _movement_cancellation_metadata(original_entry)["cancellation_reason"] == "Intento corregido"
-        assert (
-            database.session.execute(
-                select(GLEntry.id).where(
-                    GLEntry.voucher_id == retry.id,
-                    GLEntry.is_reversal.is_(True),
-                    GLEntry.is_cancelled.is_(False),
-                )
-            )
-            .scalars()
-            .all()
-        )
+        assert first_transition.reason == "Intento rechazado"
+        assert retry_transition.reason == "Intento corregido"
+        _assert_posted_reversal_matches_original(source_id, str(retry.id), original_facts)
 
+        posted_gl_before_duplicate = _gl_snapshot(str(retry.id))
         with pytest.raises(JournalValidationError, match="ya tiene una reversión registrada"):
             duplicate_journal_as_reversal_draft(
                 source_id,
@@ -361,3 +470,4 @@ def test_rejected_reversal_draft_can_be_retried_append_only(app, entorno_contabl
                 reversal_date_raw=date(test_year, 6, 15),
                 reason="No duplicar la reversión contabilizada",
             )
+        assert _gl_snapshot(str(retry.id)) == posted_gl_before_duplicate

@@ -89,15 +89,29 @@ def _fila(identifiers: dict, deposit=None) -> dict:
 @pytest.mark.parametrize(
     ("locale", "expected"),
     [
-        ("es", ["Monto bancario inválido en columna 'deposit'", "12.345"]),
-        ("en", ["Invalid bank amount in column 'deposit'", "12.345"]),
+        (
+            "es",
+            [
+                "Monto bancario inválido en columna 'deposit'",
+                "12.345678901",
+                "El campo monto admite como máximo 8 decimales.",
+            ],
+        ),
+        (
+            "en",
+            [
+                "Invalid bank amount in column 'deposit'",
+                "12.345678901",
+                "The amount field supports at most 8 decimal places.",
+            ],
+        ),
     ],
 )
 def test_error_de_precision_incluye_campo_y_valor(extracto_2267, locale, expected):
     """El error de precisión conserva el campo, el valor y el detalle traducidos."""
     app, identifiers = extracto_2267
     with app.app_context(), force_locale(locale):
-        errores = BankStatementAdapter().validate_row(_fila(identifiers, "12.345"))
+        errores = BankStatementAdapter().validate_row(_fila(identifiers, "12.345678901"))
 
     assert any(all(fragment in error for fragment in expected) for error in errores)
 
@@ -121,14 +135,14 @@ def test_error_de_monto_negativo_se_traduce(extracto_2267, locale, expected):
 @pytest.mark.parametrize(
     ("locale", "expected"),
     [
-        ("es", "El campo monto admite como máximo 4 decimales."),
-        ("en", "The amount field supports at most 4 decimal places."),
+        ("es", "El campo monto admite como máximo 8 decimales."),
+        ("en", "The amount field supports at most 8 decimal places."),
     ],
 )
 def test_detalle_de_precision_traduce_el_nombre_del_campo(extracto_2267, locale, expected):
     """Las rutas textual y numérica muestran el detalle en el idioma activo."""
     app, identifiers = extracto_2267
-    valores = ("1.00001", NumericCellValue.from_number("1.00001"))
+    valores = ("1.000000001", NumericCellValue.from_number("1.000000001"))
     with app.app_context(), force_locale(locale):
         for valor in valores:
             errores = BankStatementAdapter().validate_row(_fila(identifiers, valor))

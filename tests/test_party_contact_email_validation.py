@@ -11,6 +11,9 @@ persistir el contacto ni alterar el correo previamente guardado.
 
 from __future__ import annotations
 
+# pylint: disable=redefined-outer-name
+# Pytest tests intentionally use fixture names as injected arguments.
+
 from uuid import uuid4
 
 import pytest
@@ -107,7 +110,8 @@ def test_correo_vacio_es_aceptado_en_cliente(app, authenticated_client, cliente_
 def test_correo_valido_persiste_en_cliente(app, authenticated_client, cliente_qa):
     """Un correo con formato válido se guarda normalizado."""
     marcador = f"QA-{uuid4().hex[:8]}"
-    email = f"contacto.{marcador}@example.com"
+    email = f"contacto.{marcador}@Example.COM"
+    email_normalizado = f"contacto.{marcador}@example.com"
 
     response = authenticated_client().post(
         f"/sales/customer/{cliente_qa.id}/contacts",
@@ -118,7 +122,7 @@ def test_correo_valido_persiste_en_cliente(app, authenticated_client, cliente_qa
     with app.app_context():
         contactos = _contactos_del_tercero(cliente_qa.id)
         assert len(contactos) == 1
-        assert contactos[0].email == email
+        assert contactos[0].email == email_normalizado
 
 
 def test_correo_invalido_en_proveedor_responde_controlado_y_no_persiste(app, authenticated_client, proveedor_qa):

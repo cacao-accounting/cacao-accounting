@@ -45,6 +45,7 @@ from cacao_accounting.document_flow.repository import (
     get_document_items,
     get_item_parent_id,
     get_line_flow_state,
+    iter_active_relations_for_source,
     recompute_line_flow_state,
     save_relation,
 )
@@ -234,13 +235,12 @@ def get_source_items(source_type: str, source_id: str, target_type: str | None =
     target_key = normalize_doctype(target_type) if target_type else None
     if target_key and not is_allowed_flow(source_key, target_key):
         raise DocumentFlowError(
-            _("Relación no permitida: %(source_key)s -> %(target_key)s")
-            % {"source_key": source_key, "target_key": target_key},
+            _(RELACION_NO_PERMITIDA_SOURCE_KEY_S_TARGET_KEY_S) % {"source_key": source_key, "target_key": target_key},
             400,
         )
     source = get_document(source_key, source_id)
     if not source:
-        raise DocumentFlowError(_("Documento origen no encontrado."), 404)
+        raise DocumentFlowError(_(DOCUMENTO_ORIGEN_NO_ENCONTRADO), 404)
     if getattr(source, "docstatus", 0) != 1:
         return []
     if getattr(source, "status", None) == "closed":
@@ -448,6 +448,76 @@ def _update_transitive_source_cache(source_key: str, source_id: str, source_item
         _propagate_billed_qty(source_key, source_id, source_item_id, "purchase_order")
 
 
+def _relation_quantities_by_target_line(relations: Sequence[DocumentRelation]) -> dict[tuple[str, str], Decimal]:
+    """Suma cantidades base por línea destino para evitar contar rutas duplicadas."""
+    quantities: dict[tuple[str, str], Decimal] = {}
+    for relation in relations:
+        if relation.qty_in_base_uom is None:
+            raise DocumentFlowError(
+                _("La relación %(relation_id)s no tiene cantidad en la UOM base.") % {"relation_id": relation.id},
+                409,
+            )
+        key = (str(relation.target_id), str(relation.target_item_id or ""))
+        quantities[key] = quantities.get(key, Decimal("0")) + decimal_or_zero(relation.qty_in_base_uom)
+    return quantities
+
+
+def _relation_quantities_for_source_flow(
+    source_type: str,
+    source_id: str,
+    source_item_id: str | None,
+    target_type: str,
+) -> dict[tuple[str, str], Decimal]:
+    """Devuelve cantidades por línea destino en una rama activa del flujo."""
+    relations = iter_active_relations_for_source(
+        source_type,
+        source_id,
+        source_item_id,
+        target_type,
+        exclude_draft_targets=True,
+    )
+    return _relation_quantities_by_target_line(relations)
+
+
+def _indirect_invoice_quantities(
+    parent_type: str,
+    parent_id: str,
+    parent_item_id: str,
+    invoice_type: str,
+) -> dict[tuple[str, str], Decimal]:
+    """Suma las líneas facturadas desde entregas o recepciones del documento padre."""
+    intermediary_type = "delivery_note" if parent_type == "sales_order" else "purchase_receipt"
+    intermediaries = database.session.execute(
+        select(DocumentRelation).where(
+            DocumentRelation.source_type == parent_type,
+            DocumentRelation.source_id == parent_id,
+            DocumentRelation.source_item_id == parent_item_id,
+            DocumentRelation.target_type == intermediary_type,
+            DocumentRelation.status == "active",
+        )
+    ).scalars()
+    quantities: dict[tuple[str, str], Decimal] = {}
+    for intermediary in intermediaries:
+        invoice_quantities = _relation_quantities_for_source_flow(
+            intermediary_type,
+            intermediary.target_id,
+            intermediary.target_item_id,
+            invoice_type,
+        )
+        for key, quantity in invoice_quantities.items():
+            quantities[key] = quantities.get(key, Decimal("0")) + quantity
+    return quantities
+
+
+def _unique_billed_quantity(direct: dict[tuple[str, str], Decimal], indirect: dict[tuple[str, str], Decimal]) -> Decimal:
+    """Cuenta cada línea facturada una vez aunque exista ruta directa e intermedia."""
+    target_lines = direct.keys() | indirect.keys()
+    return sum(
+        (max(direct.get(key, Decimal("0")), indirect.get(key, Decimal("0"))) for key in target_lines),
+        Decimal("0"),
+    )
+
+
 def _propagate_billed_qty(source_type: str, source_id: str, source_item_id: str | None, parent_type: str) -> None:
     """Suma facturacion de documentos intermedios y la asigna al campo billed_qty del padre."""
     relations = database.session.execute(
@@ -465,37 +535,17 @@ def _propagate_billed_qty(source_type: str, source_id: str, source_item_id: str 
         parent_item = get_document_item(parent_type, rel.source_item_id)
         if parent_item and hasattr(parent_item, "billed_qty"):
             invoice_type = "sales_invoice" if parent_type == "sales_order" else "purchase_invoice"
-            direct_billed = consumed_qty_for_source(
+            direct = _relation_quantities_for_source_flow(
                 parent_type,
                 rel.source_id,
                 rel.source_item_id,
                 invoice_type,
-                exclude_draft_targets=True,
             )
-
-            intermediary_type = "delivery_note" if parent_type == "sales_order" else "purchase_receipt"
-
-            indirect_billed = Decimal("0")
-            intermediaries = database.session.execute(
-                select(DocumentRelation).where(
-                    DocumentRelation.source_type == parent_type,
-                    DocumentRelation.source_id == rel.source_id,
-                    DocumentRelation.source_item_id == rel.source_item_id,
-                    DocumentRelation.target_type == intermediary_type,
-                    DocumentRelation.status == "active",
-                )
-            ).scalars()
-
-            for inter_rel in intermediaries:
-                indirect_billed += consumed_qty_for_source(
-                    intermediary_type,
-                    inter_rel.target_id,
-                    inter_rel.target_item_id,
-                    invoice_type,
-                    exclude_draft_targets=True,
-                )
-
-            parent_item.billed_qty = direct_billed + indirect_billed
+            indirect = _indirect_invoice_quantities(parent_type, rel.source_id, rel.source_item_id, invoice_type)
+            parent_item.billed_qty = _unique_billed_quantity(
+                direct,
+                indirect,
+            )
 
 
 def refresh_source_caches_for_target(target_type: str, target_id: str) -> None:
@@ -730,8 +780,7 @@ def _validate_relation_documents(source_key, source_id, source_item_id, target_k
     """
     if not is_allowed_flow(source_key, target_key):
         raise DocumentFlowError(
-            _("Relación no permitida: %(source_key)s -> %(target_key)s")
-            % {"source_key": source_key, "target_key": target_key},
+            _(RELACION_NO_PERMITIDA_SOURCE_KEY_S_TARGET_KEY_S) % {"source_key": source_key, "target_key": target_key},
             400,
         )
     source_item = get_document_item(source_key, source_item_id) if source_item_id else None
@@ -756,7 +805,7 @@ def _validate_relation_status(source_key: str, source_id: str, target_key: str, 
     source_doc = get_document_fresh(source_key, source_id)
     target_doc = get_document_fresh(target_key, target_id)
     if source_doc is None:
-        raise DocumentFlowError(_("Documento origen no encontrado."), 404)
+        raise DocumentFlowError(_(DOCUMENTO_ORIGEN_NO_ENCONTRADO), 404)
     if target_doc is None:
         raise DocumentFlowError(_("Documento destino no encontrado."), 404)
     if getattr(source_doc, "docstatus", None) != 1:
@@ -926,13 +975,12 @@ def close_line_balance(
         raise DocumentFlowError(_("Debe indicar el motivo del cierre de saldo."), 409)
     if not is_allowed_flow(source_key, target_key):
         raise DocumentFlowError(
-            _("Relación no permitida: %(source_key)s -> %(target_key)s")
-            % {"source_key": source_key, "target_key": target_key},
+            _(RELACION_NO_PERMITIDA_SOURCE_KEY_S_TARGET_KEY_S) % {"source_key": source_key, "target_key": target_key},
             400,
         )
     source_document = get_document(source_key, source_id)
     if source_document is None:
-        raise DocumentFlowError(_("Documento origen no encontrado."), 404)
+        raise DocumentFlowError(_(DOCUMENTO_ORIGEN_NO_ENCONTRADO), 404)
     if getattr(source_document, "docstatus", None) != 1:
         raise DocumentFlowError(_("El documento origen debe estar aprobado para cerrar saldos."), 409)
     source_item = get_document_item(source_key, source_item_id)
@@ -1266,6 +1314,9 @@ from cacao_accounting.document_flow.payment import (  # noqa: E402
     payment_reconciliation_candidates,
     refresh_outstanding_amount_cache,
 )
+
+DOCUMENTO_ORIGEN_NO_ENCONTRADO = "Documento origen no encontrado."
+RELACION_NO_PERMITIDA_SOURCE_KEY_S_TARGET_KEY_S = "Relación no permitida: %(source_key)s -> %(target_key)s"
 
 __all__ = [
     "DocumentFlowError",

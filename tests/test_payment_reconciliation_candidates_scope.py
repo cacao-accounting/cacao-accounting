@@ -7,8 +7,12 @@ El endpoint expone IDs, tercero y saldos de pagos; además del módulo comercial
 del tercero, debe exigir consulta de Caja en la compañía solicitada.
 """
 
+# pylint: disable=redefined-outer-name  # Pytest inyecta estas fixtures en cada caso.
+
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -16,9 +20,12 @@ import pytest
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
+    ARAPLedgerEntry,
     Currency,
     Entity,
     Modules,
+    Party,
+    PaymentEntry,
     Roles,
     RolesAccess,
     RolesUser,
@@ -72,6 +79,49 @@ def candidates_scope_scenario():
             ]
         )
         database.session.flush()
+        payments: dict[str, PaymentEntry] = {}
+        party_ids = {}
+        for company in ("alpha", "beta"):
+            customer = Party(
+                code=f"CUSTOMER-{company}-{suffix}",
+                name=f"Cliente Confidencial {company} {suffix}",
+                is_customer=True,
+                is_active=True,
+            )
+            database.session.add(customer)
+            database.session.flush()
+            payment = PaymentEntry(
+                company=company,
+                payment_type="receive",
+                posting_date=date(2026, 5, 15),
+                docstatus=1,
+                party_type="customer",
+                party_id=customer.id,
+                party_name=customer.name,
+                currency="NIO",
+                transaction_currency="NIO",
+                received_amount=Decimal("987.65"),
+                document_no=f"PAY-SECRET-{company}-{suffix}",
+            )
+            database.session.add(payment)
+            database.session.flush()
+            database.session.add(
+                ARAPLedgerEntry(
+                    company=company,
+                    ledger_type="AR",
+                    party_type="customer",
+                    party_id=customer.id,
+                    document_type="payment_entry",
+                    document_id=payment.id,
+                    document_no=payment.document_no,
+                    posting_date=date(2026, 5, 15),
+                    event_type="opening",
+                    currency="NIO",
+                    document_amount=Decimal("-987.65"),
+                )
+            )
+            payments[company] = payment
+            party_ids[company] = str(customer.id)
         database.session.add_all(
             [
                 User(
@@ -111,7 +161,17 @@ def candidates_scope_scenario():
             ]
         )
         database.session.commit()
-        ids = {"sales": f"sales-{suffix}", "sales_cash": f"sales-cash-{suffix}"}
+        ids = {
+            "sales": f"sales-{suffix}",
+            "sales_cash": f"sales-cash-{suffix}",
+            "alpha_payment": payments["alpha"].id,
+            "alpha_party_id": party_ids["alpha"],
+            "alpha_document_no": payments["alpha"].document_no,
+            "alpha_party_name": payments["alpha"].party_name,
+            "beta_document_no": payments["beta"].document_no,
+            "beta_party_id": party_ids["beta"],
+            "beta_party_name": payments["beta"].party_name,
+        }
 
     yield app, ids
 
@@ -134,9 +194,14 @@ def test_candidates_reject_sales_reader_without_cash(candidates_scope_scenario):
     app, ids = candidates_scope_scenario
     client = _authenticated_client(app, ids["sales"])
 
-    response = client.get(f"{PATH}?company=alpha&party_type=customer")
+    response = client.get(f"{PATH}?company=alpha&party_type=customer&party_id={ids['alpha_party_id']}")
 
     assert response.status_code == 403
+    body = response.get_data(as_text=True)
+    assert ids["alpha_document_no"] not in body
+    assert ids["alpha_party_id"] not in body
+    assert ids["alpha_party_name"] not in body
+    assert "987.65" not in body
 
 
 def test_candidates_accept_reader_with_sales_and_cash(candidates_scope_scenario):
@@ -144,10 +209,26 @@ def test_candidates_accept_reader_with_sales_and_cash(candidates_scope_scenario)
     app, ids = candidates_scope_scenario
     client = _authenticated_client(app, ids["sales_cash"])
 
-    response = client.get(f"{PATH}?company=alpha&party_type=customer")
+    response = client.get(f"{PATH}?company=alpha&party_type=customer&party_id={ids['alpha_party_id']}")
 
     assert response.status_code == 200
-    assert response.get_json() == {"documents": [], "payments": []}
+    assert response.get_json() == {
+        "documents": [],
+        "payments": [
+            {
+                "payment_id": ids["alpha_payment"],
+                "document_no": ids["alpha_document_no"],
+                "payment_type": "receive",
+                "posting_date": "2026-05-15",
+                "party_type": "customer",
+                "party_id": ids["alpha_party_id"],
+                "party_name": ids["alpha_party_name"],
+                "company": "alpha",
+                "currency": "NIO",
+                "unallocated_amount": "987.65000000",
+            }
+        ],
+    }
 
 
 def test_candidates_reject_company_outside_scope(candidates_scope_scenario):
@@ -155,6 +236,11 @@ def test_candidates_reject_company_outside_scope(candidates_scope_scenario):
     app, ids = candidates_scope_scenario
     client = _authenticated_client(app, ids["sales_cash"])
 
-    response = client.get(f"{PATH}?company=beta&party_type=customer")
+    response = client.get(f"{PATH}?company=beta&party_type=customer&party_id={ids['beta_party_id']}")
 
     assert response.status_code == 403
+    body = response.get_data(as_text=True)
+    assert ids["beta_document_no"] not in body
+    assert ids["beta_party_id"] not in body
+    assert ids["beta_party_name"] not in body
+    assert "987.65" not in body

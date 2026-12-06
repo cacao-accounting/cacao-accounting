@@ -16,9 +16,8 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from cacao_accounting.database import ComprobanteContable, GLEntry, User, database
+from cacao_accounting.database import ComprobanteContable, ExchangeRevaluation, GLEntry, User, database
 
-REVALUATION_RUN_ID = "run-2390-revaluacion"
 REVALUATION_TYPE = "exchange_revaluation"
 
 
@@ -40,6 +39,27 @@ def _journal(entity: str, voucher_type: str, voucher_id: str | None = None) -> C
     return journal
 
 
+def _revaluation_with_journal() -> tuple[ExchangeRevaluation, ComprobanteContable]:
+    """Crea una corrida real y su journal vinculado para probar el flujo dedicado."""
+    run = ExchangeRevaluation(
+        company="cacao",
+        status="posted",
+        docstatus=1,
+        run_date=date(2026, 5, 31),
+        month=5,
+        year=2026,
+        currency="NIO",
+        generated_journal=True,
+        total_gain=Decimal("0"),
+        total_loss=Decimal("0"),
+    )
+    database.session.add(run)
+    database.session.flush()
+    journal = _journal("cacao", REVALUATION_TYPE, run.id)
+    run.journal_entry_id = journal.id
+    return run, journal
+
+
 def _client(app) -> tuple:
     """Cliente autenticado y app listos para las peticiones HTTP."""
     client = app.test_client()
@@ -55,7 +75,8 @@ def test_revaluacion_no_ofrece_la_anulacion_generica(entorno_contable_aislado):
     """El detalle enlaza al flujo dedicado en lugar del POST genérico."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        journal = _journal("cacao", REVALUATION_TYPE, REVALUATION_RUN_ID)
+        _run, journal = _revaluation_with_journal()
+        run_id = journal.voucher_id
         journal_id = journal.id
         database.session.commit()
     client, _admin_id = _client(app)
@@ -66,7 +87,7 @@ def test_revaluacion_no_ofrece_la_anulacion_generica(entorno_contable_aislado):
     html = response.get_data(as_text=True)
     assert f"/accounting/journal/{journal_id}/cancel" not in html
     assert "Anular comprobante" not in html
-    assert f"/accounting/exchange-revaluation/{REVALUATION_RUN_ID}" in html
+    assert f"/accounting/exchange-revaluation/{run_id}" in html
 
 
 def test_journal_manual_conserva_la_anulacion_generica(entorno_contable_aislado):
@@ -90,7 +111,8 @@ def test_post_generico_sobre_revaluacion_no_muta_el_journal(entorno_contable_ais
     """El guard del servidor sigue rechazando la anulación genérica."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        journal = _journal("cacao", REVALUATION_TYPE, REVALUATION_RUN_ID)
+        run, journal = _revaluation_with_journal()
+        run_id = run.id
         journal_id = journal.id
         database.session.commit()
     client, _admin_id = _client(app)
@@ -102,9 +124,14 @@ def test_post_generico_sobre_revaluacion_no_muta_el_journal(entorno_contable_ais
 
     assert response.status_code == 302
     assert response.headers["Location"].endswith(f"/accounting/journal/{journal_id}")
+    with client.session_transaction() as session:
+        flashes = [message for _category, message in session.get("_flashes", [])]
+    assert any("se anula desde su flujo dedicado" in message for message in flashes)
     with app.app_context():
         journal = database.session.get(ComprobanteContable, journal_id)
         assert journal is not None and journal.status == "submitted"
+        run = database.session.get(ExchangeRevaluation, run_id)
+        assert run is not None and run.status == "posted"
         assert (
             database.session.execute(
                 select(GLEntry.id).where(GLEntry.voucher_type == "journal_entry", GLEntry.voucher_id == journal_id)

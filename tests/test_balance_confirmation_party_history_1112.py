@@ -15,33 +15,38 @@ def test_cliente_y_proveedor_muestran_confirmaciones(entorno_contable, authentic
     monkeypatch.setitem(entorno_contable.app.config, "MODO_ESCRITORIO", False)
     with entorno_contable.app.app_context():
         customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
-        supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
-        database.session.add_all(
-            [
-                BalanceConfirmation(
-                    company="cacao",
-                    document_no="BC-CLI-1112",
-                    party_type="customer",
-                    party_id=customer.id,
-                    cutoff_date=date(2026, 5, 15),
-                ),
-                BalanceConfirmation(
-                    company="cacao",
-                    document_no="BC-PRV-1112",
-                    party_type="supplier",
-                    party_id=supplier.id,
-                    cutoff_date=date(2026, 5, 15),
-                ),
-            ]
+        customer.is_supplier = True
+        customer_confirmation = BalanceConfirmation(
+            company="cacao",
+            document_no="BC-CLI-1112",
+            party_type="customer",
+            party_id=customer.id,
+            cutoff_date=date(2026, 5, 15),
         )
+        supplier_confirmation = BalanceConfirmation(
+            company="cacao",
+            document_no="BC-PRV-1112",
+            party_type="supplier",
+            party_id=customer.id,
+            cutoff_date=date(2026, 5, 15),
+        )
+        database.session.add_all([customer_confirmation, supplier_confirmation])
         database.session.commit()
-        customer_id, supplier_id = customer.id, supplier.id
+        customer_id = supplier_id = customer.id
+        customer_confirmation_id = customer_confirmation.id
+        supplier_confirmation_id = supplier_confirmation.id
 
     client = authenticated_client("admin")
     customer_page = client.get(f"/sales/customer/{customer_id}")
     supplier_page = client.get(f"/buying/supplier/{supplier_id}")
+    customer_body = customer_page.get_data(as_text=True)
+    supplier_body = supplier_page.get_data(as_text=True)
 
     assert customer_page.status_code == 200
-    assert "BC-CLI-1112" in customer_page.get_data(as_text=True)
+    assert "BC-CLI-1112" in customer_body
+    assert "BC-PRV-1112" not in customer_body
+    assert f"/accounting/balance-confirmations/{customer_confirmation_id}" in customer_body
     assert supplier_page.status_code == 200
-    assert "BC-PRV-1112" in supplier_page.get_data(as_text=True)
+    assert "BC-PRV-1112" in supplier_body
+    assert "BC-CLI-1112" not in supplier_body
+    assert f"/accounting/balance-confirmations/{supplier_confirmation_id}" in supplier_body

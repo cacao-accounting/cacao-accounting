@@ -561,11 +561,11 @@ def cargar_permisos_predeterminados() -> None:
         validate=False,
     )
     CONTROLLER = []
-    for MODULO in MODULOS:
+    for modulo in MODULOS:
         CONTROLLER.append(
             RolesAccess(
                 rol_id=obtener_id_rol_por_monbre("comptroller"),
-                module_id=obtener_id_modulo_por_nombre(MODULO),
+                module_id=obtener_id_modulo_por_nombre(modulo),
                 access=True,
                 update=False,
                 set_null=False,
@@ -584,11 +584,11 @@ def cargar_permisos_predeterminados() -> None:
             )
         )
     BI = []
-    for MODULO in MODULOS:
+    for modulo in MODULOS:
         BI.append(
             RolesAccess(
                 rol_id=obtener_id_rol_por_monbre("business_analyst"),
-                module_id=obtener_id_modulo_por_nombre(MODULO),
+                module_id=obtener_id_modulo_por_nombre(modulo),
                 access=True,
                 update=False,
                 set_null=False,

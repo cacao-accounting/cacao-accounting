@@ -18,6 +18,7 @@ import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.bancos.services import (
+    PettyCashExpenseDetails,
     create_petty_cash_expense,
     create_petty_cash_expense_from_voucher,
     create_petty_cash_voucher,
@@ -331,9 +332,11 @@ def test_gasto_rechaza_centro_de_costo_ajeno(caja_dimensiones):
                 concept="Gasto con dimensión ajena",
                 amount=Decimal("10"),
                 cost_center_code=ajenas["centro"],
-                unit_code=ajenas["unidad"],
-                project_code=ajenas["proyecto"],
-                posted_date=FECHA,
+                details=PettyCashExpenseDetails(
+                    unit_code=ajenas["unidad"],
+                    project_code=ajenas["proyecto"],
+                    posted_date=FECHA,
+                ),
             )
         assert database.session.execute(database.select(PettyCashExpense)).scalars().all() == []
 
@@ -353,9 +356,11 @@ def test_gasto_rechaza_unidad_ajena_con_centro_propio(caja_dimensiones):
                 concept="Gasto con unidad ajena",
                 amount=Decimal("10"),
                 cost_center_code=propias["centro"],
-                unit_code=ajenas["unidad"],
-                project_code=propias["proyecto"],
-                posted_date=FECHA,
+                details=PettyCashExpenseDetails(
+                    unit_code=ajenas["unidad"],
+                    project_code=propias["proyecto"],
+                    posted_date=FECHA,
+                ),
             )
         assert database.session.execute(database.select(PettyCashExpense)).scalars().all() == []
 
@@ -375,9 +380,11 @@ def test_gasto_rechaza_proyecto_ajeno_con_dimensiones_propias(caja_dimensiones):
                 concept="Gasto con proyecto ajeno",
                 amount=Decimal("10"),
                 cost_center_code=propias["centro"],
-                unit_code=propias["unidad"],
-                project_code=ajenas["proyecto"],
-                posted_date=FECHA,
+                details=PettyCashExpenseDetails(
+                    unit_code=propias["unidad"],
+                    project_code=ajenas["proyecto"],
+                    posted_date=FECHA,
+                ),
             )
         assert database.session.execute(database.select(PettyCashExpense)).scalars().all() == []
 
@@ -493,7 +500,9 @@ def test_vale_entregado_se_liquida_con_fondo_inactivo(caja_dimensiones):
                 concept="Gasto nuevo",
                 amount=Decimal("10"),
                 cost_center_code=propias["centro"],
-                posted_date=FECHA,
+                details=PettyCashExpenseDetails(
+                    posted_date=FECHA,
+                ),
             )
         with pytest.raises(ValueError, match="no esta activa"):
             _crear_vale(ids, propias)

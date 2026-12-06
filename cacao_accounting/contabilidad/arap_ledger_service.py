@@ -19,6 +19,8 @@ from typing import Any, Iterable, cast
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm.attributes import set_committed_value
 
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
+from cacao_accounting.numbers import money_quantum
 from cacao_accounting.database import (
     ARAPLedgerBookEntry,
     ARAPLedgerEntry,
@@ -43,8 +45,6 @@ from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_do
 
 from cacao_accounting.i18n import _
 
-BOOK_AMOUNT_QUANT = Decimal("0.0001")
-
 
 def _decimal(value: Any) -> Decimal:
     """Normaliza valores ORM y evita cálculos con ``None``."""
@@ -55,6 +55,14 @@ def _positive_finite_rate(value: Any) -> Decimal | None:
     """Return a positive finite rate or ``None`` for unusable stored values."""
     rate = _decimal(value)
     return rate if rate.is_finite() and rate > 0 else None
+
+
+def _book_quantum(currency: str) -> Decimal:
+    """Resolve the book's configured monetary unit for final valuation."""
+    try:
+        return money_quantum(currency_decimals(currency))
+    except CurrencyPrecisionError as exc:
+        raise ValueError(f"Book currency {currency} has no configured precision") from exc
 
 
 def _document_type(document: Any) -> str:
@@ -212,7 +220,7 @@ def _add_synthetic_opening_books(movement: ARAPLedgerEntry, party_id: str | None
         _add_book_entry(
             movement,
             book=book,
-            amount=(document_amount * rate).quantize(Decimal("0.0001")),
+            amount=(document_amount * rate).quantize(_book_quantum(str(book.currency or movement.currency))),
             gl_entry=None,
         )
 
@@ -578,7 +586,7 @@ def _populate_existing_payment_opening_books(
             _add_book_entry(
                 existing_opening,
                 book=book,
-                amount=(payment_sign * total * rate).quantize(Decimal("0.0001")),
+                amount=(payment_sign * total * rate).quantize(_book_quantum(str(book.currency or payment_currency))),
                 gl_entry=opening_gl,
             )
 
@@ -664,7 +672,7 @@ def _process_payment_reference(
             document_rate_date,
             _decimal(target.exchange_rate),
         )
-        book_amount = (target_delta * target_rate).quantize(Decimal("0.0001"))
+        book_amount = (target_delta * target_rate).quantize(_book_quantum(str(book.currency or target_currency)))
         candidates = _book_entries_for(str(book.id), party_entries)
         _add_book_entry(target_movement, book=book, amount=book_amount, gl_entry=candidates[0] if candidates else None)
     applied = _new_movement(
@@ -716,7 +724,7 @@ def _add_payment_reference_book_entries(
         _add_book_entry(
             movement,
             book=book,
-            amount=(-payment_sign * payment_amount * rate).quantize(Decimal("0.0001")),
+            amount=(-payment_sign * payment_amount * rate).quantize(_book_quantum(str(book.currency or payment_currency))),
             gl_entry=None,
         )
 
@@ -853,7 +861,7 @@ def _value_payment_movement_in_books(
         _add_book_entry(
             movement,
             book=book,
-            amount=(signed_amount * rate).quantize(Decimal("0.0001")),
+            amount=(signed_amount * rate).quantize(_book_quantum(str(book.currency or context.payment_currency))),
             gl_entry=gl_entry,
         )
 
@@ -1288,8 +1296,9 @@ def _build_application_movements(context: ApplicationMovementContext) -> list[AR
             allocation_date=context.allocation_date,
             fallback=_decimal(getattr(context.payment, "exchange_rate", None)),
         )
-        target_book_amount = (target_delta * target_rate).quantize(BOOK_AMOUNT_QUANT)
-        payment_book_amount = (-payment_sign * context.consumed * payment_rate).quantize(BOOK_AMOUNT_QUANT)
+        book_quantum = _book_quantum(str(book.currency or context.document_currency))
+        target_book_amount = (target_delta * target_rate).quantize(book_quantum)
+        payment_book_amount = (-payment_sign * context.consumed * payment_rate).quantize(book_quantum)
         _add_book_entry(target_movement, book=book, amount=target_book_amount, gl_entry=None)
         _add_book_entry(payment_movement, book=book, amount=payment_book_amount, gl_entry=None)
         difference = target_book_amount + payment_book_amount
@@ -1705,6 +1714,7 @@ def _apply_journal_open_item(
     source_consumed: Decimal,
 ) -> ARAPLedgerEntry:
     """Registra la aplicación de una línea de diario a un open item."""
+    del line
     if source_cache.direction == target.direction:
         raise ValueError(_("La referencia AP/AR debe tener sentido contrario al movimiento del diario."))
     _consume_open_item_cache(target, amount)
@@ -1906,7 +1916,7 @@ def _process_journal_line_reference(
         if rate <= 0:
             raise ValueError(_("La referencia AP/AR requiere una tasa positiva entre monedas."))
     amount = min(_decimal(target.unallocated_amount), source_amount / rate)
-    source_consumed = (amount * rate).quantize(Decimal("0.0001"))
+    source_consumed = amount * rate
     if amount <= 0 or source_consumed <= 0:
         raise ValueError(_("El documento de referencia AP/AR no tiene saldo disponible."))
     return _apply_journal_open_item(
@@ -2228,4 +2238,4 @@ def _refresh_reversed_payment_targets(originals: list[ARAPLedgerEntry]) -> None:
             model = PurchaseOrder if document_type == "purchase_order" else PurchaseInvoice
         target = database.session.get(model, document_id)
         if target is not None:
-            refresh_outstanding_amount_cache(target)
+            refresh_outstanding_amount_cache(target, for_update=True)

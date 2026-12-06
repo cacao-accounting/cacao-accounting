@@ -10,6 +10,9 @@ otra serie. Los identificadores internos sin compañía conservan su unicidad
 global.
 """
 
+# pytest injects the ``folios`` fixture by its parameter name.
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -73,8 +76,8 @@ def _serie(company: str | None, entity_type: str, prefix: str, suffix: str) -> t
 @pytest.fixture
 def folios(tmp_path: Path):
     """Base con dos compañías y series con el mismo prefijo."""
-    aplicación = _app(f"sqlite:///{tmp_path / 'folios.sqlite'}")
-    with aplicación.app_context():
+    app_local = _app(f"sqlite:///{tmp_path / 'folios.sqlite'}")
+    with app_local.app_context():
         database.create_all()
         database.session.add_all(
             [
@@ -113,8 +116,8 @@ def folios(tmp_path: Path):
             "d": (serie_d.id, secuencia_d.id),
             "global": (serie_global.id, secuencia_global.id),
         }
-    yield aplicación, ids
-    with aplicación.app_context():
+    yield app_local, ids
+    with app_local.app_context():
         database.session.remove()
         database.engine.dispose()
 
@@ -177,8 +180,8 @@ def test_identificadores_internos_conservan_unicidad_global(folios):
 
 def test_dos_companias_pueden_generar_el_mismo_folio_a_la_vez(tmp_path: Path):
     """La concurrencia entre compañías distintas no bloquea el mismo folio."""
-    aplicación = _app(f"sqlite:///{tmp_path / 'concurrente-companias.sqlite'}")
-    with aplicación.app_context():
+    app_local = _app(f"sqlite:///{tmp_path / 'concurrente-companias.sqlite'}")
+    with app_local.app_context():
         database.create_all()
         database.session.add_all(
             [
@@ -213,7 +216,7 @@ def test_dos_companias_pueden_generar_el_mismo_folio_a_la_vez(tmp_path: Path):
 
     def ejecutar(indice: int):
         company, series_id, sequence_id = ids[indice]
-        with aplicación.app_context():
+        with app_local.app_context():
             barrier.wait(timeout=10)
             try:
                 generate_identifier(
@@ -236,7 +239,7 @@ def test_dos_companias_pueden_generar_el_mismo_folio_a_la_vez(tmp_path: Path):
         resultados = list(workers.map(ejecutar, range(2)))
 
     assert resultados == ["ok", "ok"]
-    with aplicación.app_context():
+    with app_local.app_context():
         filas = database.session.execute(
             database.select(GeneratedIdentifierLog.company, GeneratedIdentifierLog.full_identifier)
         ).all()
@@ -247,8 +250,8 @@ def test_dos_companias_pueden_generar_el_mismo_folio_a_la_vez(tmp_path: Path):
 
 def test_guard_interno_no_depende_del_indice_parcial(tmp_path: Path):
     """La unicidad global interna se conserva aunque el motor no tenga índice parcial."""
-    aplicación = _app(f"sqlite:///{tmp_path / 'sin-indice-global.sqlite'}")
-    with aplicación.app_context():
+    app_local = _app(f"sqlite:///{tmp_path / 'sin-indice-global.sqlite'}")
+    with app_local.app_context():
         database.create_all()
         database.session.add(Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True))
         database.session.flush()

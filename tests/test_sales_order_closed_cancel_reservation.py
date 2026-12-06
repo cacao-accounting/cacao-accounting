@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""#1820: cancelaci?n/cierre tard?o no debe consumir reservas ajenas."""
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+"""#1820: cancelación/cierre tardío no debe consumir reservas ajenas."""
 
 from __future__ import annotations
 
@@ -169,9 +170,28 @@ def test_release_is_idempotent_for_closed_order(app, entorno_contable):
         assert Decimal(str(bin_row.reserved_qty)) == before
 
 
+def test_posted_order_cancellation_releases_reservation_under_internal_controls(reservation_race_app):
+    """The authorized cancellation path can update operational reservation state after posting."""
+    so_id, _other_order_id = _seed_two_orders(reservation_race_app)
+    with reservation_race_app.app_context():
+        reservation_race_app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+        order = database.session.get(SalesOrder, so_id)
+        assert order is not None and order.docstatus == 1
+
+        _release_reservation_for_sales_order(order)
+        database.session.commit()
+
+        saved_order = database.session.get(SalesOrder, so_id)
+        bin_row = database.session.execute(
+            database.select(StockBin).filter_by(company="cacao", item_code="ITM1820", warehouse="WH1820")
+        ).scalar_one()
+        assert saved_order is not None and saved_order.stock_reservation_status == "released"
+        assert Decimal(str(bin_row.reserved_qty)) == Decimal("5")
+
+
 @pytest.mark.skipif(DESKTOP, reason="El flujo de aprobación es una función de Cloud.")
 def test_late_cancellation_approval_after_close_does_not_consume_other_reservations(entorno_contable_aislado):
-    """Solicitud+cierre+aprobaci?n tard?a no debe consumir reservas de otras ?rdenes (#1820)."""
+    """Solicitud+cierre+aprobación tardía no debe consumir reservas de otras órdenes (#1820)."""
     app = entorno_contable_aislado.app
     with app.app_context():
         from flask_login import login_user

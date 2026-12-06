@@ -218,14 +218,18 @@ def test_logistica_ve_flujo_sin_importes_comerciales(document_acl_scenario):
         database.session.commit()
         inventario = _context({"documents.reports.read", "inventory.reports.read"})
         compras = _context({"documents.reports.read", "payables.reports.read"})
-        for contexto, esperado in ((inventario, None), (compras, "123.4500")):
+        for contexto, esperado in ((inventario, None), (compras, Decimal("123.45"))):
             flujo = get_document_flow.handler(
                 context=contexto, company_id="alpha", document_type="purchase_order", document_id=orden.id
             )
             busqueda = search_document_relations.handler(context=contexto, company_id="alpha", document_id=orden.id)
             assert len(flujo["items"]) == len(busqueda["items"]) == 1
-            assert flujo["items"][0]["amount"] == esperado
-            assert busqueda["items"][0]["amount"] == esperado
+            if esperado is None:
+                assert flujo["items"][0]["amount"] is None
+                assert busqueda["items"][0]["amount"] is None
+            else:
+                assert Decimal(flujo["items"][0]["amount"]) == esperado
+                assert Decimal(busqueda["items"][0]["amount"]) == esperado
             assert Decimal(flujo["items"][0]["qty"]) == 2
 
         usuario = User(user="logistica", name="Logística", password=b"unused", active=True)
@@ -300,10 +304,10 @@ def test_sales_scope_reads_lines_and_status(document_acl_scenario):
         linea = lineas["items"][0]
         assert linea["item_code"] == "ART-2252"
         assert linea["item_name"] == "Artículo consultado"
-        assert linea["qty"] == "2.000000000"
+        assert Decimal(linea["qty"]) == Decimal("2")
         assert linea["uom"] == "UND"
-        assert linea["rate"] == "50.0000"
-        assert linea["amount"] == "100.0000"
+        assert Decimal(linea["rate"]) == Decimal("50")
+        assert Decimal(linea["amount"]) == Decimal("100")
         assert lineas["page"]["total_items"] == 1
         assert estado["found"] is True
         assert detalle["found"] is True
@@ -348,7 +352,7 @@ def test_flow_hides_relations_to_modules_without_permission(document_acl_scenari
             document_id=ids["sale"],
         )
         assert len(visible["items"]) == 1
-        assert visible["items"][0]["amount"] == "0.0000"
+        assert Decimal(visible["items"][0]["amount"]) == Decimal("0")
 
         relation = database.session.execute(database.select(DocumentRelation).filter_by(source_id=ids["sale"])).scalar_one()
         relation.amount = None

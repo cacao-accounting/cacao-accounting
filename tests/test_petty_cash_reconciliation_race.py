@@ -46,13 +46,21 @@ def test_creacion_serializa_y_rechaza_duplicado(app, entorno_contable, monkeypat
         fondo_id = fondo.id
 
     llamadas: list[tuple] = []
+    orden: list[str] = []
     original = bank_services.lock_default_scope
+    original_existing = getattr(bank_services, "_existing_petty_cash_reconciliation")
 
     def tracking(*args, **kwargs):
         llamadas.append(args)
+        orden.append("lock")
         original(*args, **kwargs)
 
+    def tracking_existing(*args, **kwargs):
+        orden.append("check")
+        return original_existing(*args, **kwargs)
+
     monkeypatch.setattr(bank_services, "lock_default_scope", tracking)
+    monkeypatch.setattr(bank_services, "_existing_petty_cash_reconciliation", tracking_existing)
     with app.app_context():
         bank_services.create_petty_cash_reconciliation(
             company="cacao",
@@ -69,6 +77,7 @@ def test_creacion_serializa_y_rechaza_duplicado(app, entorno_contable, monkeypat
             )
 
     assert any(args and args[0] == "petty_cash_reconciliation" for args in llamadas)
+    assert orden == ["lock", "check", "lock", "check"]
 
 
 @pytest.mark.database

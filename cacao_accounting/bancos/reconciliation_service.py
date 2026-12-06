@@ -26,6 +26,8 @@ from cacao_accounting.database import (
     ReconciliationItem,
     database,
 )
+from cacao_accounting.currency_precision import currency_decimals
+from cacao_accounting.numbers import money_quantum
 from cacao_accounting.cancellation_scope import effective_gl_scope
 from cacao_accounting.ledger_queries import primary_ledger_id
 from cacao_accounting.numbers import coerce_decimal
@@ -232,7 +234,7 @@ def _convert_gl_amount_to_bank_currency(entry: GLEntry, bank_currency: str, comp
                 "posting_date": entry.posting_date,
             }
         )
-    return (company_amount * rate).quantize(Decimal("0.0001"))
+    return (company_amount * rate).quantize(money_quantum(currency_decimals(bank_currency)))
 
 
 def _bank_company(transaction: BankTransaction) -> str:
@@ -573,7 +575,7 @@ def _resolve_rule_tolerances(transaction: BankTransaction, company: str) -> tupl
                 rule_amount if rule_amount is not None else 0,
                 "tolerancia de monto",
                 non_negative=True,
-                max_fractional_digits=4,
+                max_fractional_digits=8,
             )
         except (TypeError, ValueError) as exc:
             raise BankReconciliationError(_("La regla de matching contiene tolerancias inválidas.")) from exc
@@ -584,9 +586,9 @@ def _resolve_rule_tolerances(transaction: BankTransaction, company: str) -> tupl
     return days, amount_tolerance
 
 
-# Límites de representación (#1688), alineados con Integer y Numeric(20, 4).
+# Límites de representación (#1688), alineados con Integer y Numeric(24, 8).
 _MAX_DAYS_TOLERANCE = 3660
-_MAX_AMOUNT_TOLERANCE = Decimal("9999999999999999.9999")
+_MAX_AMOUNT_TOLERANCE = Decimal("9999999999999999.99999999")
 
 
 def _candidate_tolerances(
@@ -609,7 +611,7 @@ def _candidate_tolerances(
             amount_tolerance,
             "tolerancia de monto",
             non_negative=True,
-            max_fractional_digits=4,
+            max_fractional_digits=8,
         )
         if amount > _MAX_AMOUNT_TOLERANCE:
             raise ValueError("amount tolerance out of range")

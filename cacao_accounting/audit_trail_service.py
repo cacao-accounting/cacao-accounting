@@ -459,6 +459,7 @@ def log_balance_confirmation_event(
 
 def log_login_failed(user_id: str, username: str, attempt_count: int, ip_address: str | None = None) -> AuditTrail:
     """Log a failed login attempt for audit purposes."""
+    del ip_address
     from cacao_accounting.database import User
 
     fake_doc = User(id=user_id, user=username)

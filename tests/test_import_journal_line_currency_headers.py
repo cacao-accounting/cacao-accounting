@@ -9,8 +9,7 @@ import csv
 from decimal import Decimal
 from uuid import uuid4
 
-from cacao_accounting.database import ComprobanteContableDetalle, User, database
-from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
+from cacao_accounting.database import ComprobanteContable, ComprobanteContableDetalle, User, database
 from cacao_accounting.imports.models import ImportBatch, ImportBatchError
 from cacao_accounting.imports.services.import_service import ImportService
 
@@ -47,10 +46,31 @@ def _filas(credito: str, tasa: str = "36") -> list[list[str]]:
     ]
 
 
-def test_plantilla_ofrece_moneda_y_tasa_en_ambos_idiomas():
-    """Los encabezados que consume el adaptador también se descargan."""
-    assert {"moneda", "tipo_cambio"}.issubset(JournalEntryAdapter().localized_columns("es"))
-    assert {"currency", "exchange_rate"}.issubset(JournalEntryAdapter().localized_columns("en"))
+def _lineas_persistidas(referencia: str) -> list[tuple[str, Decimal, str, Decimal]]:
+    """Return account, signed transaction amount, and the line currency/rate."""
+    comprobante = database.session.execute(
+        database.select(ComprobanteContable).where(ComprobanteContable.reference == referencia)
+    ).scalar_one()
+    detalles = database.session.execute(
+        database.select(ComprobanteContableDetalle)
+        .where(ComprobanteContableDetalle.transaction_id == comprobante.id)
+        .order_by(ComprobanteContableDetalle.order)
+    ).scalars()
+    return [
+        (
+            detalle.account,
+            Decimal(str(detalle.value)),
+            detalle.currency_id,
+            Decimal(str(detalle.exchange_rate)),
+        )
+        for detalle in detalles
+    ]
+
+
+LINEAS_BALANCEADAS = [
+    ("1101", Decimal("100"), "USD", Decimal("36")),
+    ("4101", Decimal("-3600"), "NIO", Decimal("1")),
+]
 
 
 def test_importacion_real_conserva_moneda_y_tasa_por_linea(entorno_contable_aislado, tmp_path):
@@ -73,19 +93,7 @@ def test_importacion_real_conserva_moneda_y_tasa_por_linea(entorno_contable_aisl
         lote = database.session.get(ImportBatch, lote_id)
         assert lote.import_status == 5
 
-        detalles = (
-            database.session.execute(
-                database.select(ComprobanteContableDetalle)
-                .filter_by(entity="cacao")
-                .order_by(ComprobanteContableDetalle.order)
-            )
-            .scalars()
-            .all()
-        )
-        assert [(detalle.currency_id, detalle.exchange_rate) for detalle in detalles] == [
-            ("USD", Decimal("36")),
-            ("NIO", Decimal("1")),
-        ]
+        assert _lineas_persistidas("AS-2269") == LINEAS_BALANCEADAS
 
 
 def test_importacion_acepta_encabezados_localizados_de_moneda_y_tasa(entorno_contable_aislado, tmp_path):
@@ -103,6 +111,11 @@ def test_importacion_acepta_encabezados_localizados_de_moneda_y_tasa(entorno_con
         lote = database.session.get(ImportBatch, lote_id)
         assert lote.import_status == 3
         assert ImportBatchError.query.filter_by(batch_id=lote_id).count() == 0
+        assert ImportService().execute(lote_id)
+        database.session.remove()
+        lote = database.session.get(ImportBatch, lote_id)
+        assert lote.import_status == 5
+        assert _lineas_persistidas("AS-2269-EN") == LINEAS_BALANCEADAS
 
 
 def test_importacion_rechaza_desbalance_en_moneda_funcional(entorno_contable_aislado, tmp_path):
@@ -113,9 +126,12 @@ def test_importacion_rechaza_desbalance_en_moneda_funcional(entorno_contable_ais
 
     with app.app_context():
         assert ImportService().validate(lote_id)
+        lote = database.session.get(ImportBatch, lote_id)
+        assert lote.import_status == 2
         errores = ImportBatchError.query.filter_by(batch_id=lote_id).all()
-        assert any("no esta balanceado por libro" in error.message for error in errores)
-        assert not any(error.error_type == "UNKNOWN_COLUMN" for error in errores)
+        assert [(error.error_type, error.message) for error in errores] == [
+            ("BUSINESS_RULE", "El comprobante contable no esta balanceado por libro.")
+        ]
 
 
 def test_importacion_rechaza_tasa_invalida(entorno_contable_aislado, tmp_path):
@@ -126,6 +142,7 @@ def test_importacion_rechaza_tasa_invalida(entorno_contable_aislado, tmp_path):
 
     with app.app_context():
         assert ImportService().validate(lote_id)
+        lote = database.session.get(ImportBatch, lote_id)
+        assert lote.import_status == 2
         errores = ImportBatchError.query.filter_by(batch_id=lote_id).all()
-        assert any(error.error_type == "BUSINESS_RULE" for error in errores)
-        assert not any(error.error_type == "UNKNOWN_COLUMN" for error in errores)
+        assert [error.error_type for error in errores] == ["BUSINESS_RULE"]

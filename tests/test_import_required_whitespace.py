@@ -9,31 +9,33 @@ fila antes de persistir una cuenta sin código, nombre ni clasificación útiles
 
 from __future__ import annotations
 
+import pytest
+
 from cacao_accounting.imports.adapters.chart_of_accounts import ChartOfAccountsAdapter
 
 
-def test_whitespace_only_required_fields_are_rejected():
-    """Spaces in every required column produce the missing-column errors."""
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param({"codigo": " ", "nombre": "   ", "clasificacion": "\t"}, id="solo-espacios"),
+        pytest.param({"codigo": None, "nombre": "", "clasificacion": "  "}, id="vacios-y-espacios"),
+    ],
+)
+def test_required_fields_with_only_blanks_are_rejected(row):
+    """Whitespace and empty values produce the exact required-field errors."""
     adapter = ChartOfAccountsAdapter()
 
-    errors = adapter.validate_row({"codigo": " ", "nombre": "   ", "clasificacion": "\t"})
+    errors = adapter.validate_row(row)
 
-    assert any("codigo" in error for error in errors)
-    assert any("nombre" in error for error in errors)
-    assert any("clasificacion" in error for error in errors)
-
-
-def test_mixed_missing_and_whitespace_fields_are_rejected():
-    """None, empty and whitespace values share the same validation."""
-    adapter = ChartOfAccountsAdapter()
-
-    errors = adapter.validate_row({"codigo": None, "nombre": "", "clasificacion": "  "})
-
-    assert len(errors) == 3
+    assert errors == [
+        "Columna requerida faltante: codigo",
+        "Columna requerida faltante: nombre",
+        "Columna requerida faltante: clasificacion",
+    ]
 
 
 def test_valid_required_fields_still_pass():
     """A fully populated row has no missing-column errors."""
     adapter = ChartOfAccountsAdapter()
 
-    assert adapter.validate_row({"codigo": "1101", "nombre": "Caja", "clasificacion": "activo"}) == []
+    assert not adapter.validate_row({"codigo": "1101", "nombre": "Caja", "clasificacion": "activo"})

@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
+from html.parser import HTMLParser
+from importlib import import_module
 from uuid import uuid4
 
 from cacao_accounting.database import (
@@ -20,6 +23,23 @@ from cacao_accounting.database import (
     PurchaseReceiptItem,
     database,
 )
+
+
+class _TransactionConfig(HTMLParser):
+    """Capture the serialized public configuration passed to the form component."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.value: dict | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Decode the transaction form configuration from its root element."""
+        del tag
+        for name, value in attrs:
+            if name != "x-data" or not value or not value.startswith("transactionForm("):
+                continue
+            self.value = json.loads(value[len("transactionForm(") : -1])
+            return
 
 
 def _limpiar(recepcion_id: str) -> None:
@@ -140,6 +160,7 @@ def _factura() -> PurchaseInvoice:
 
 def test_edicion_cambia_moneda_y_recalcula_base_y_tasa(app, authenticated_client, entorno_contable):
     """Cambiar NIO→USD persiste USD, base NIO y la tasa histórica."""
+    del entorno_contable
     with app.app_context():
         recepcion = _recepcion()
         recepcion_id = recepcion.id
@@ -181,6 +202,7 @@ def test_edicion_cambia_moneda_y_recalcula_base_y_tasa(app, authenticated_client
 
 def test_formulario_de_edicion_precarga_la_moneda(app, authenticated_client, entorno_contable):
     """El initialHeader de la edición incluye la moneda persistida."""
+    del entorno_contable
     with app.app_context():
         recepcion = _recepcion()
         recepcion_id = recepcion.id
@@ -194,6 +216,7 @@ def test_formulario_de_edicion_precarga_la_moneda(app, authenticated_client, ent
 
 def test_formulario_de_factura_precarga_la_moneda(app, authenticated_client, entorno_contable):
     """El initialHeader de la factura incluye la moneda persistida."""
+    del entorno_contable
     with app.app_context():
         factura = _factura()
         factura_id = factura.id
@@ -205,8 +228,40 @@ def test_formulario_de_factura_precarga_la_moneda(app, authenticated_client, ent
         _limpiar_factura(factura_id)
 
 
+def test_factura_desde_recepcion_hidrata_la_compania(app, authenticated_client, entorno_contable, monkeypatch):
+    """The receipt company initializes company-scoped invoice form context."""
+    del entorno_contable
+    with app.app_context():
+        recepcion = _recepcion()
+        recepcion_id = recepcion.id
+
+    series_company: list[tuple[str, str | None]] = []
+
+    def capture_series_company(document_type: str, company: str | None) -> list:
+        """Capture the company used to prepare the new invoice's series."""
+        series_company.append((document_type, company))
+        return []
+
+    purchase_routes = import_module("cacao_accounting.compras.routes")
+    monkeypatch.setattr(purchase_routes, "_series_choices", capture_series_company)
+    try:
+        response = authenticated_client("admin").get(f"/buying/purchase-invoice/new?from_receipt={recepcion_id}")
+        assert response.status_code == 200
+        transaction_config = _TransactionConfig()
+        transaction_config.feed(response.get_data(as_text=True))
+
+        assert transaction_config.value is not None
+        assert transaction_config.value["initialSourceType"] == "purchase_receipt"
+        assert transaction_config.value["initialHeader"]["company"] == "cacao"
+        assert ("purchase_invoice", "cacao") in series_company
+    finally:
+        with app.app_context():
+            _limpiar(recepcion_id)
+
+
 def test_moneda_inactiva_rechaza_sin_500_y_conserva_la_recepcion(app, authenticated_client, entorno_contable):
     """Una moneda inactiva devuelve feedback y no deja cambios parciales."""
+    del entorno_contable
     with app.app_context():
         recepcion = _recepcion_con_linea()
         recepcion_id = recepcion.id

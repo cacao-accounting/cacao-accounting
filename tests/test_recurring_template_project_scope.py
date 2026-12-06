@@ -123,6 +123,7 @@ def test_ruta_rechaza_proyecto_ajeno_sin_persistir_plantilla(app, authenticated_
 
 def test_ruta_acepta_proyecto_propio_y_persiste_plantilla(app, authenticated_client, proyectos_qa, entorno_contable):
     """POST con proyecto de cacao persiste la plantilla y su línea asociada al proyecto."""
+    del entorno_contable
     codigo = f"RT{uuid4().hex[:6].upper()}"
     proyectos_qa["plantillas_creadas"].append(codigo)
     cuenta_cargo, cuenta_abono = _cuentas_qa(app)

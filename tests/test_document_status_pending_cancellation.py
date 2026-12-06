@@ -12,7 +12,7 @@ from cacao_accounting.database import ApprovalRequest, SalesInvoice, User, datab
 from cacao_accounting.document_flow.status import calculate_document_status, document_status_payload
 
 
-def _factura_pendiente() -> tuple[str, str]:
+def _factura_pendiente() -> str:
     sufijo = uuid4().hex[:6]
     usuario = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
     factura = SalesInvoice(
@@ -39,43 +39,32 @@ def _factura_pendiente() -> tuple[str, str]:
     )
     database.session.add(solicitud)
     database.session.commit()
-    return factura.id, solicitud.id
+    return factura.id
 
 
 def test_estado_calculado_reconoce_la_solicitud_cancel(app, entorno_contable):
     """La fila cancel_<doctype> gobierna el estado visible del documento original."""
     del entorno_contable
     with app.app_context():
-        factura_id, solicitud_id = _factura_pendiente()
-        try:
-            factura = database.session.get(SalesInvoice, factura_id)
-            estado = calculate_document_status("sales_debit_note", factura)
-            payload = document_status_payload("sales_debit_note", factura_id)
+        factura_id = _factura_pendiente()
+        factura = database.session.get(SalesInvoice, factura_id)
+        estado = calculate_document_status("sales_debit_note", factura)
+        payload = document_status_payload("sales_debit_note", factura_id)
 
-            assert estado.code == "pending_cancellation"
-            assert estado.label == "Anulación Pendiente"
-            assert payload["code"] == "pending_cancellation"
-        finally:
-            database.session.execute(database.delete(ApprovalRequest).where(ApprovalRequest.id == solicitud_id))
-            database.session.execute(database.delete(SalesInvoice).where(SalesInvoice.id == factura_id))
-            database.session.commit()
+        assert estado.code == "pending_cancellation"
+        assert estado.label == "Anulación Pendiente"
+        assert payload["code"] == "pending_cancellation"
 
 
 def test_detalle_muestra_el_badge_y_oculta_anular(app, authenticated_client, entorno_contable):
     """Con la anulación pendiente no se ofrece otra acción de anulación."""
     del entorno_contable
     with app.app_context():
-        factura_id, solicitud_id = _factura_pendiente()
+        factura_id = _factura_pendiente()
 
-    try:
-        response = authenticated_client("admin").get(f"/sales/sales-invoice/{factura_id}")
+    response = authenticated_client("admin").get(f"/sales/sales-invoice/{factura_id}")
 
-        assert response.status_code == 200
-        cuerpo = response.get_data(as_text=True)
-        assert "Anulación Pendiente" in cuerpo
-        assert f"/sales/sales-invoice/{factura_id}/cancel" not in cuerpo
-    finally:
-        with app.app_context():
-            database.session.execute(database.delete(ApprovalRequest).where(ApprovalRequest.id == solicitud_id))
-            database.session.execute(database.delete(SalesInvoice).where(SalesInvoice.id == factura_id))
-            database.session.commit()
+    assert response.status_code == 200
+    cuerpo = response.get_data(as_text=True)
+    assert "Anulación Pendiente" in cuerpo
+    assert f"/sales/sales-invoice/{factura_id}/cancel" not in cuerpo

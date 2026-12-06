@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from cacao_accounting.bancos.services import _petty_cash_reconciliation_derived_values
+from cacao_accounting.bancos.services import create_petty_cash_reconciliation
 from cacao_accounting.database import (
     Accounts,
     Book,
@@ -117,11 +117,17 @@ def test_convierte_el_saldo_del_libro_a_la_moneda_del_fondo(app, entorno_contabl
         )
         database.session.commit()
 
-        valores = _petty_cash_reconciliation_derived_values(fondo, FECHA)
+        reconciliacion = create_petty_cash_reconciliation(
+            company="cacao",
+            petty_cash_id=fondo.id,
+            reconciliation_date=FECHA,
+            counted_cash=Decimal("0"),
+        )
 
-        assert valores["ledger_balance"] == Decimal("10.0000")
-        assert valores["open_vouchers"] == Decimal("10")
-        assert valores["expected_cash"] == Decimal("0")
+        assert reconciliacion.ledger_balance == Decimal("10.0000")
+        assert reconciliacion.open_vouchers == Decimal("10")
+        assert reconciliacion.expected_cash == Decimal("0")
+        assert reconciliacion.difference == Decimal("0E-8")
 
 
 def test_bloquea_la_conciliacion_si_falta_la_tasa(app, entorno_contable):
@@ -133,7 +139,19 @@ def test_bloquea_la_conciliacion_si_falta_la_tasa(app, entorno_contable):
         database.session.commit()
 
         with pytest.raises(ValueError, match="tipo de cambio"):
-            _petty_cash_reconciliation_derived_values(fondo, FECHA)
+            create_petty_cash_reconciliation(
+                company="cacao",
+                petty_cash_id=fondo.id,
+                reconciliation_date=FECHA,
+                counted_cash=Decimal("10"),
+            )
+
+        assert (
+            database.session.execute(select(PettyCashReconciliation).where(PettyCashReconciliation.petty_cash_id == fondo.id))
+            .scalars()
+            .all()
+            == []
+        )
 
 
 def _voucher_entregado(fondo: PettyCashAccount, amount: Decimal) -> None:

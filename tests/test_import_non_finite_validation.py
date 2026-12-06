@@ -9,14 +9,15 @@ importes; el adaptador devuelve errores accionables por fila.
 
 from __future__ import annotations
 
-from datetime import date
+# pylint: disable=redefined-outer-name
+
 from uuid import uuid4
 
 import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Currency, Entity, database
+from cacao_accounting.database import Bank, BankAccount, Currency, Entity, database
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.imports.adapters.transaction_documents import (
     PurchaseOrderAdapter,
@@ -55,6 +56,20 @@ def non_finite_scenario():
                 ),
             ]
         )
+        database.session.flush()
+        bank = Bank(name="Banco finitos")
+        database.session.add(bank)
+        database.session.flush()
+        database.session.add(
+            BankAccount(
+                id="BA-1",
+                company="alpha",
+                bank_id=bank.id,
+                account_name="Cuenta finitos",
+                currency="NIO",
+                is_active=True,
+            )
+        )
         database.session.commit()
 
     yield app
@@ -82,10 +97,18 @@ def test_transaction_amounts_reject_non_finite_values(non_finite_scenario, value
     app = non_finite_scenario
 
     with app.app_context():
-        errors = _transaction_adapter().validate_row({"document_ref": "PR-1", "cantidad": value, "precio_unitario": value})
+        errors = _transaction_adapter().validate_row(
+            {
+                "document_ref": "PR-1",
+                "fecha": "2026-05-10",
+                "producto": "ITEM-1",
+                "cantidad": value,
+                "precio_unitario": value,
+            }
+        )
 
-    assert any("'cantidad'" in error for error in errors)
-    assert any("'precio_unitario'" in error for error in errors)
+    assert "Valor numérico inválido en columna 'cantidad'." in errors
+    assert "Valor numérico inválido en columna 'precio_unitario'." in errors
 
 
 @pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
@@ -94,13 +117,22 @@ def test_transaction_exchange_rate_rejects_non_finite_values(non_finite_scenario
     app = non_finite_scenario
 
     with app.app_context():
-        with pytest.raises(ValueError):
-            _transaction_adapter()._currency_and_rate(
-                {"moneda": "USD", "tipo_cambio": value},
-                None,
-                "alpha",
-                date(2026, 5, 10),
-            )
+        errors = _transaction_adapter().validate_document(
+            [
+                {
+                    "document_ref": "PR-RATE",
+                    "fecha": "2026-05-10",
+                    "producto": "ITEM-1",
+                    "cantidad": "1",
+                    "precio_unitario": "1",
+                    "moneda": "USD",
+                    "tipo_cambio": value,
+                }
+            ],
+            {"company_id": "alpha"},
+        )
+
+    assert "tipo de cambio debe ser finito." in errors
 
 
 @pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
@@ -113,7 +145,8 @@ def test_bank_row_amounts_reject_non_finite_values(non_finite_scenario, value):
             {"bank_account_id": "BA-1", "posting_date": "2026-05-10", "deposit": value}
         )
 
-    assert any("Monto bancario inválido en columna 'deposit'" in error for error in errors)
+    expected_error = f"Monto bancario inválido en columna 'deposit': {value} " "(El campo monto debe ser un número finito.)."
+    assert expected_error in errors
 
 
 def test_purchase_order_adapter_rejects_non_finite_quantity_and_price(non_finite_scenario):
@@ -124,8 +157,8 @@ def test_purchase_order_adapter_rejects_non_finite_quantity_and_price(non_finite
         errors_qty = PurchaseOrderAdapter().validate_document([{**row, "cantidad": "NaN", "precio_unitario": "1"}])
         errors_price = PurchaseOrderAdapter().validate_row({**row, "cantidad": "1", "precio_unitario": "Infinity"})
 
-    assert any("finito" in error for error in errors_qty)
-    assert any("precio_unitario" in error for error in errors_price)
+    assert "cantidad debe ser finito." in errors_qty
+    assert "Valor numérico inválido en columna 'precio_unitario'." in errors_price
 
 
 @pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
@@ -143,8 +176,9 @@ def test_purchase_order_adapter_rejects_non_finite_exchange_rate(non_finite_scen
         "tipo_cambio": value,
     }
     with app.app_context():
-        with pytest.raises(ValueError):
-            PurchaseOrderAdapter()._currency_and_rate(row, None, "alpha", date(2026, 5, 10))
+        errors = PurchaseOrderAdapter().validate_document([row], {"company_id": "alpha"})
+
+    assert "tipo de cambio debe ser finito." in errors
 
 
 def test_cash_forecast_adapter_rejects_non_finite_amount(non_finite_scenario):
@@ -166,4 +200,4 @@ def test_cash_forecast_adapter_rejects_non_finite_amount(non_finite_scenario):
         with pytest.raises(ValueError):
             adapter.build_document([{**row, "amount": "Infinity"}], {"company_id": "alpha"})
 
-    assert any("finito" in error for error in errors)
+    assert "El campo monto debe ser un número finito." in errors

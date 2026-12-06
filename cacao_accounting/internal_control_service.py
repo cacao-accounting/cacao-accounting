@@ -23,6 +23,13 @@ from cacao_accounting.internal_control_sql import raw_sql_mutates_protected_tabl
 from cacao_accounting.i18n import _
 from cacao_accounting.runtime_mode import is_cloud_mode, is_desktop_mode
 
+LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE = "La evidencia de auditoría es inmutable."
+LAS_LINEAS_FINANCIERAS_DEBEN_REGISTRARSE_MEDIANT = "Las líneas financieras deben registrarse mediante el servicio auditado."
+LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_ = "Los cambios sensibles deben realizarse mediante el servicio auditado."
+LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U = (
+    "Los datos financieros posteados son inmutables; use una reversión o ajuste."
+)
+
 _ACTOR: ContextVar[tuple[str | None, str] | None] = ContextVar("icfr_actor", default=None)
 _USER_COMPANY_ACCESS_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_user_company_access_transition", default=frozenset()
@@ -34,6 +41,13 @@ _PETTY_CASH_REPLENISHMENT_ASSOCIATION: ContextVar[frozenset[int]] = ContextVar(
 )
 _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_bank_reconciliation_transition", default=frozenset()
+)
+_PAYMENT_RECONCILIATION_TRANSITION: ContextVar[frozenset[str]] = ContextVar(
+    "icfr_payment_reconciliation_transition", default=frozenset()
+)
+_SOURCING_LINK_TRANSITION: ContextVar[bool] = ContextVar("icfr_sourcing_link_transition", default=False)
+_SALES_DELIVERY_LINK_TRANSITION: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
+    "icfr_sales_delivery_link_transition", default=frozenset()
 )
 _CONFIG_VALUE_TRANSITION: ContextVar[frozenset[str]] = ContextVar("icfr_config_value_transition", default=frozenset())
 _AUDIT_TRAIL_INSERT_ACTIVE: ContextVar[bool] = ContextVar("icfr_audit_trail_insert_active", default=False)
@@ -173,6 +187,25 @@ MUTABLE_STATE = frozenset(
         "supplier_invoice_key",
         "capitalized_by_id",
         "capitalization_origin_id",
+        "stock_reservation_status",
+        "reservation_released",
+    }
+)
+DERIVED_FLOW_CACHE_FIELDS = {
+    "purchase_order_item": frozenset({"received_qty", "billed_qty"}),
+    "sales_order_item": frozenset({"delivered_qty", "billed_qty"}),
+}
+# Operational link/selection rows that legitimately reference submitted
+# sourcing documents by design. They are authorized only inside the audited
+# sourcing services (sourcing_link_transition), never by direct ORM/Core writes.
+SOURCING_LINK_TABLES = frozenset(
+    {
+        "purchase_request_comparison",
+        "purchase_request_comparison_offer",
+        "purchase_request_comparison_line",
+        "purchase_quotation_award",
+        "purchase_quotation_award_item",
+        "purchase_negotiation_round",
     }
 )
 
@@ -264,6 +297,36 @@ def petty_cash_replenishment_association(*rows: Any) -> Iterator[None]:
 
 
 @contextmanager
+def payment_reconciliation_transition(*payments: Any) -> Iterator[None]:
+    """Authorize append-only payment references for the exact payments supplied."""
+    payment_ids = {str(getattr(payment, "id", "") or "") for payment in payments}
+    payment_ids.discard("")
+    if not payment_ids:
+        raise ValueError("A payment reconciliation transition requires payments")
+    allowed = _PAYMENT_RECONCILIATION_TRANSITION.get().union(payment_ids)
+    token = _PAYMENT_RECONCILIATION_TRANSITION.set(frozenset(allowed))
+    try:
+        yield
+    finally:
+        _PAYMENT_RECONCILIATION_TRANSITION.reset(token)
+
+
+@contextmanager
+def sourcing_link_transition() -> Iterator[None]:
+    """Authorize sourcing link rows for the duration of an audited sourcing service."""
+    token = _SOURCING_LINK_TRANSITION.set(True)
+    try:
+        yield
+    finally:
+        _SOURCING_LINK_TRANSITION.reset(token)
+
+
+def _sourcing_link_is_authorized(table_name: str) -> bool:
+    """Return whether the active sourcing scope covers this link table."""
+    return table_name in SOURCING_LINK_TABLES and _SOURCING_LINK_TRANSITION.get()
+
+
+@contextmanager
 def bank_reconciliation_transition(*rows: Any) -> Iterator[None]:
     """Authorize reconciliation-link state changes for the supplied bank rows."""
     allowed = _BANK_RECONCILIATION_TRANSITION.get().union(id(row) for row in rows)
@@ -272,6 +335,52 @@ def bank_reconciliation_transition(*rows: Any) -> Iterator[None]:
         yield
     finally:
         _BANK_RECONCILIATION_TRANSITION.reset(token)
+
+
+@contextmanager
+def sales_delivery_link_transition(invoice: Any, delivery_note_id: str) -> Iterator[None]:
+    """Authorize the generated delivery link after its active flow relation exists."""
+    if not delivery_note_id or not isinstance(invoice, DocBase):
+        raise ValueError("A posted sales invoice and delivery note are required")
+    link = (str(invoice.id), str(delivery_note_id))
+    token = _SALES_DELIVERY_LINK_TRANSITION.set(_SALES_DELIVERY_LINK_TRANSITION.get().union({link}))
+    try:
+        yield
+    finally:
+        _SALES_DELIVERY_LINK_TRANSITION.reset(token)
+
+
+def _is_authorized_sales_delivery_link(target: Any, changed: set[str]) -> bool:
+    """Allow only the generated invoice pointer backed by active flow evidence."""
+    if changed != {"delivery_note_id"} or not getattr(target, "delivery_note_id", None) or not _posted(target):
+        return False
+    if (str(target.id), str(target.delivery_note_id)) not in _SALES_DELIVERY_LINK_TRANSITION.get():
+        return False
+    from cacao_accounting.database import DocumentRelation, SalesInvoice
+
+    if not isinstance(target, SalesInvoice):
+        return False
+
+    return (
+        database.session.execute(
+            select(DocumentRelation.id)
+            .where(
+                DocumentRelation.source_type == "delivery_note",
+                DocumentRelation.source_id == str(target.delivery_note_id),
+                DocumentRelation.target_type == "sales_invoice",
+                DocumentRelation.target_id == str(target.id),
+                DocumentRelation.status == "active",
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        is not None
+    )
+
+
+def _is_derived_flow_cache_change(target: Any, changed: set[str]) -> bool:
+    """Identify cache-only updates on operational source lines."""
+    fields = DERIVED_FLOW_CACHE_FIELDS.get(target.__table__.name)
+    return bool(fields and changed and changed.issubset(fields))
 
 
 @contextmanager
@@ -378,6 +487,21 @@ def _snapshot(target: Any, *, previous: bool = False) -> dict[str, Any]:
     return result
 
 
+def _is_plain_bool(value: Any) -> bool:
+    """Indica si el valor es un booleano real y no una expresión SQL."""
+    return type(value) is bool
+
+
+def _audit_values_equal(left: Any, right: Any) -> bool:
+    """Compare snapshot values without evaluating SQL expressions as booleans."""
+    comparison = left == right
+    if _is_plain_bool(comparison):
+        return comparison
+    return json.dumps(left, default=_json_default, sort_keys=True, ensure_ascii=False) == json.dumps(
+        right, default=_json_default, sort_keys=True, ensure_ascii=False
+    )
+
+
 def _audited_document(target: Any) -> bool:
     """Include operational documents and the legacy manual journal header."""
     return isinstance(target, DocBase) or target.__table__.name == "comprobante_contable"
@@ -439,9 +563,9 @@ def _write_event(mapper: Any, connection: Any, target: Any, action: str) -> None
         company = _config_company(target.key, before)
     before_values = before or {}
     changes = {
-        key: {"before": before_values.get(key), "after": after.get(key)}
-        for key in before_values
-        if after is not None and before_values[key] != after.get(key)
+        key: {"before": before_value, "after": after.get(key)}
+        for key, before_value in before_values.items()
+        if after is not None and not _audit_values_equal(before_value, after.get(key))
     }
     values: dict[str, Any] = {
         "id": obtiene_texto_unico(),
@@ -531,9 +655,9 @@ def _guard_lifecycle(target: Any) -> None:
     if not _posted(target):
         return
     if isinstance(target, DocBase) and target.docstatus == 0:
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
     if target.__table__.name == "comprobante_contable" and target.status == "draft":
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _guard_evidence_flush(session: Session) -> None:
@@ -564,7 +688,7 @@ def _guard_evidence_flush(session: Session) -> None:
         changed = {attr.key for attr in inspect(target).attrs if attr.history.has_changes()}
         deleted = target in session.deleted
         if table in EVIDENCE_TABLES and (deleted or changed):
-            raise ValueError(_("La evidencia de auditoría es inmutable."))
+            raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
         _guard_flow_evidence(target, table, changed, deleted)
         _guard_authorized_transition(target, table, changed)
 
@@ -582,14 +706,18 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
         table = target.__table__.name
         changed = {attr.key for attr in inspect(target).attrs if attr.history.has_changes()}
         if table in EVIDENCE_TABLES and (target in session.deleted or changed):
-            raise ValueError(_("La evidencia de auditoría es inmutable."))
+            raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
         _guard_sensitive_delete(target, target in session.deleted)
         _guard_flow_evidence(target, table, changed, target in session.deleted)
         _guard_approval_request(target, table, changed, target in session.deleted)
         _guard_authorized_transition(target, table, changed)
         _guard_lifecycle(target)
-        if _posted(target) and (target in session.deleted or changed.difference(MUTABLE_STATE)):
-            raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        if (
+            _posted(target)
+            and (target in session.deleted or changed.difference(MUTABLE_STATE))
+            and not (target not in session.deleted and _is_authorized_sales_delivery_link(target, changed))
+        ):
+            raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
 
 
@@ -600,8 +728,12 @@ def _guard_desktop_financial_flush(session: Session) -> None:
         changed = {attr.key for attr in inspect(target).attrs if attr.history.has_changes()}
         deleted = target in session.deleted
         _guard_lifecycle(target)
-        if _posted(target) and (deleted or changed.difference(MUTABLE_STATE)):
-            raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        if (
+            _posted(target)
+            and (deleted or changed.difference(MUTABLE_STATE))
+            and not (not deleted and _is_authorized_sales_delivery_link(target, changed))
+        ):
+            raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
 
 
@@ -673,8 +805,9 @@ def _posted_in_current_transaction(session: Session, target: Any) -> bool:
 
 def _guard_approval_request(target: Any, table: str, changed: set[str], deleted: bool) -> None:
     """Protect immutable approval evidence fields from ORM changes."""
+    del target
     if table == "approval_request" and (deleted or changed.intersection(PROTECTED_REQUEST_FIELDS)):
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
 
 
 def _guard_sensitive_delete(target: Any, deleted: bool) -> None:
@@ -683,7 +816,7 @@ def _guard_sensitive_delete(target: Any, deleted: bool) -> None:
         return
     if isinstance(target, UserCompanyAccess) and id(target) in _USER_COMPANY_ACCESS_TRANSITION.get():
         return
-    raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+    raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _guard_authorized_transition(target: Any, table: str, changed: set[str]) -> None:
@@ -745,11 +878,102 @@ def _allow_new_line_under_posted_parent(session: Session, target: Any, parent: A
     """Allow only append-only references or same-transaction posted lines."""
     if _is_posted_advance_reference(target, parent):
         return True
+    if _is_authorized_payment_reconciliation_reference(target, parent):
+        return True
+    if _sourcing_link_is_authorized(target.__table__.name):
+        return True
+    if _is_reconciliation_for_current_invoice_posting(session, target, parent):
+        return True
     if getattr(target, "is_reversal", False) and _is_valid_reversal_line(session, target, parent):
         # Un contraasiento nuevo no reescribe evidencia: revierte una línea
         # posteada del mismo documento y queda enlazado por `reversal_of`.
         return True
     return _posted_in_current_transaction(session, parent) and target.__table__.name != "payment_reference"
+
+
+def _current_reconciliation_invoice(session: Session, target: Any) -> tuple[Any, str] | None:
+    """Resolve the invoice being posted for an authorized match insert."""
+    from cacao_accounting.database import PurchaseInvoice, PurchaseReconciliation
+
+    if not _POSTING_AUTHORIZATION.get() or not isinstance(target, PurchaseReconciliation):
+        return None
+    invoice_id = str(getattr(target, "purchase_invoice_id", None) or "")
+    if not invoice_id:
+        return None
+    invoice = session.get(PurchaseInvoice, invoice_id)
+    if (
+        invoice is None
+        or str(invoice.company or "") != str(target.company or "")
+        or not _posted_in_current_transaction(session, invoice)
+    ):
+        return None
+    return invoice, str(invoice.purchase_receipt_id or "")
+
+
+def _reconciliation_receipt(
+    session: Session,
+    invoice: Any,
+    target: Any,
+    invoice_receipt_id: str,
+) -> tuple[bool, Any | None]:
+    """Resolve and validate the receipt branch of the match row."""
+    from cacao_accounting.database import PurchaseReceipt
+
+    receipt_id = str(getattr(target, "purchase_receipt_id", None) or "")
+    raw_matching_type = getattr(target, "matching_type", None)
+    matching_type = str(getattr(raw_matching_type, "value", raw_matching_type) or "")
+    if not receipt_id:
+        return matching_type == "2-way" and not invoice_receipt_id, None
+    if matching_type != "3-way" or invoice_receipt_id != receipt_id:
+        return False, None
+    receipt = session.get(PurchaseReceipt, receipt_id)
+    if receipt is None or str(receipt.company or "") != str(invoice.company or ""):
+        return False, None
+    return True, receipt
+
+
+def _reconciliation_posting_documents(session: Session, target: Any) -> tuple[Any, Any | None] | None:
+    """Resolve the invoice (and optional receipt) authorized for a match insert."""
+    resolved = _current_reconciliation_invoice(session, target)
+    if resolved is None:
+        return None
+    invoice, invoice_receipt_id = resolved
+    valid, receipt = _reconciliation_receipt(session, invoice, target, invoice_receipt_id)
+    if not valid:
+        return None
+    return invoice, receipt
+
+
+def _reconciliation_order_matches(invoice: Any, receipt: Any | None, target: Any, parent: Any) -> bool:
+    """Check the match row against the exact order linked by its documents."""
+    order_ids = {str(invoice.purchase_order_id or "")}
+    if receipt is not None:
+        order_ids.add(str(receipt.purchase_order_id or ""))
+    order_ids.discard("")
+    return bool(order_ids and str(target.purchase_order_id or "") == str(parent.id) and str(parent.id) in order_ids)
+
+
+def _is_reconciliation_for_current_invoice_posting(session: Session, target: Any, parent: Any) -> bool:
+    """Allow its append-only match row under the exact documents being posted.
+
+    Cubre matching 3-way (factura + recepción posteadas) y 2-way (factura contra
+    una OC posteada, sin recepción). La fila solo puede insertarse durante el
+    posting de su propia factura y contra el documento exacto ya vinculado;
+    fuera de ese scope los inserts bajo padres posteados siguen rechazados.
+    """
+    from cacao_accounting.database import PurchaseInvoice, PurchaseOrder, PurchaseReceipt
+
+    documents = _reconciliation_posting_documents(session, target)
+    if documents is None:
+        return False
+    invoice, receipt = documents
+    if isinstance(parent, PurchaseInvoice):
+        return str(parent.id) == str(invoice.id)
+    if isinstance(parent, PurchaseReceipt):
+        return receipt is not None and str(parent.id) == str(receipt.id)
+    if not isinstance(parent, PurchaseOrder):
+        return False
+    return _reconciliation_order_matches(invoice, receipt, target, parent)
 
 
 def _is_valid_reversal_line(session: Session, target: Any, parent: Any) -> bool:
@@ -796,7 +1020,7 @@ def _guard_new_lines(session: Session) -> None:
                 continue
             if _allow_new_line_under_posted_parent(session, target, parent):
                 continue
-            raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+            raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _is_posted_advance_reference(target: Any, parent: Any) -> bool:
@@ -808,6 +1032,17 @@ def _is_posted_advance_reference(target: Any, parent: Any) -> bool:
         and isinstance(parent, PaymentEntry)
         and parent.docstatus == 1
         and parent.is_advance
+    )
+
+
+def _is_authorized_payment_reconciliation_reference(target: Any, parent: Any) -> bool:
+    """Allow a late reference only for the exact payment authorized by the service."""
+    from cacao_accounting.database import PaymentEntry, PaymentReference
+
+    return (
+        isinstance(target, PaymentReference)
+        and isinstance(parent, PaymentEntry)
+        and str(parent.id) in _PAYMENT_RECONCILIATION_TRANSITION.get()
     )
 
 
@@ -831,6 +1066,8 @@ def _guard_line(session: Session, target: Any, changed: set[str]) -> None:
             raise ValueError(_("Los vínculos de conciliación bancaria requieren el servicio autorizado."))
         if target in session.deleted or _has_bank_reconciliation_evidence(session, target):
             raise ValueError(_("Los datos financieros conciliados son inmutables."))
+    if target not in session.deleted and _is_derived_flow_cache_change(target, changed):
+        return
     _guard_line_parents(session, target)
 
 
@@ -842,6 +1079,8 @@ def _guard_line_parents(session: Session, target: Any) -> None:
     permitidas mientras la transacción dura; al terminar, el permiso se
     desactiva y las líneas se protegen contra edición externa.
     """
+    if _sourcing_link_is_authorized(target.__table__.name):
+        return
     for parent_class, parent_id in _line_parents(target):
         parent = session.get(parent_class, parent_id)
         if parent is None:
@@ -851,7 +1090,7 @@ def _guard_line_parents(session: Session, target: Any) -> None:
             continue
         if _posted_in_current_transaction(session, parent):
             continue
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _has_bank_reconciliation_evidence(session: Session, target: Any) -> bool:
@@ -1020,14 +1259,14 @@ def _guard_raw_sql(connection: Any, cursor: Any, statement: str, parameters: Any
     if context.compiled is not None and isinstance(context.compiled.statement, (Insert, Update, Delete)):
         return
     if raw_sql_mutates_protected_table(statement, STRUCTURAL_EVIDENCE_TABLES, connection.dialect.name):
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     financial_runtime_tables = set(_document_parent_tables()).union(_financial_child_tables())
     if raw_sql_mutates_protected_table(statement, financial_runtime_tables, connection.dialect.name):
         raise ValueError(_("Los cambios financieros deben realizarse mediante el servicio autorizado."))
     if not _enabled():
         return
     if raw_sql_mutates_protected_table(statement, _raw_sql_protected_tables(), connection.dialect.name):
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _guard_bulk(connection: Any, clause: Any, multiparams: Any, params: Any, execution_options: Any) -> None:
@@ -1052,7 +1291,7 @@ def _guard_bulk_insert_statement(
     if table_name == "audit_trail" and _AUDIT_TRAIL_INSERT_ACTIVE.get():
         return
     if table_name in STRUCTURAL_EVIDENCE_TABLES:
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     if _enabled() or _is_financial_runtime_table(table_name):
         _guard_bulk_insert(connection, clause, multiparams, params, table_name)
 
@@ -1066,13 +1305,13 @@ def _guard_bulk_update_statement(connection: Any, clause: Any, multiparams: Any,
         _guard_stock_valuation_statement(clause, multiparams, params)
         return
     if table_name in POLYMORPHIC_EVIDENCE_TABLES:
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     if table_name in LEDGER_TABLES:
         _guard_ledger_statement(clause, multiparams, params)
     if table_name in FLOW_EVIDENCE_TABLES:
         _guard_flow_evidence_statement(clause, multiparams, params)
     if table_name in EVIDENCE_TABLES:
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     if _enabled() or _is_financial_runtime_table(table_name):
         _guard_bulk_update(connection, clause, multiparams, params, table_name)
 
@@ -1142,12 +1381,12 @@ def _guard_bulk_insert(connection: Any, clause: Insert, multiparams: Any, params
         _document_parent_tables(),
     )
     if table_name in protected_tables or _is_sensitive_table(table_name):
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     if table_name in _financial_child_tables():
         _guard_core_financial_insert(connection, clause, multiparams, params)
         return
     if table_name in _raw_sql_protected_tables():
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _config_insert_is_authorized(clause: Any, multiparams: Any, params: Any) -> bool:
@@ -1174,7 +1413,7 @@ def _guard_bulk_update(
     if table_name == "bank_transaction":
         _guard_bank_transaction_statement(connection, clause, multiparams, params)
     if table_name in POLYMORPHIC_EVIDENCE_TABLES:
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     if table_name in _financial_child_tables() or table_name in _document_parent_tables():
         _guard_core_financial_write(connection, clause, multiparams, params)
     if table_name in LEDGER_TABLES:
@@ -1182,13 +1421,13 @@ def _guard_bulk_update(
     if table_name in FLOW_EVIDENCE_TABLES:
         _guard_flow_evidence_statement(clause, multiparams, params)
     if table_name in EVIDENCE_TABLES:
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     if table_name == "approval_request":
         _guard_approval_request_statement(clause, multiparams, params)
     if table_name == "cacao_config":
         _guard_cacao_config_statement(clause, multiparams, params)
     if _is_sensitive_table(table_name):
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _guard_bank_transaction_statement(connection: Any, clause: Any, multiparams: Any, params: Any) -> None:
@@ -1244,7 +1483,7 @@ def _guard_cacao_config_statement(clause: Any, multiparams: Any, params: Any) ->
     unit-of-work queda exento por _is_orm_unit_of_work).
     """
     del clause, multiparams, params
-    raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+    raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _statement_changed_values(clause: Any, multiparams: Any, params: Any, table: Any) -> dict[str, Any]:
@@ -1297,6 +1536,8 @@ def _parameter_sets(multiparams: Any, params: Any) -> list[dict[str, Any]]:
 def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, params: Any) -> None:
     """Apply posted-parent checks to direct Core updates and deletes."""
     table = clause.table
+    if _sourcing_link_is_authorized(table.name):
+        return
     parents = _document_parent_tables()
     criterion = _bulk_posted_predicate(table, parents)
     if criterion is None:
@@ -1312,7 +1553,7 @@ def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, 
             if changed and changed.keys() <= MUTABLE_STATE and not restores_draft:
                 continue
         if connection.execute(query, row).first() is not None:
-            raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+            raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _normalized_values(values: Any, parameters: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1375,13 +1616,17 @@ def _guard_core_financial_insert(connection: Any, clause: Any, multiparams: Any,
     parents = _document_parent_tables()
     rows = _core_insert_rows(clause, multiparams, params)
     if not rows:
-        raise ValueError(_("Las líneas financieras deben registrarse mediante el servicio auditado."))
+        raise ValueError(_(LAS_LINEAS_FINANCIERAS_DEBEN_REGISTRARSE_MEDIANT))
     for row in rows:
         _guard_core_insert_row(connection, clause.table, row, parents)
 
 
 def _guard_core_insert_row(connection: Any, table: Any, row: dict[str, Any], parents: dict[str, Any]) -> None:
     """Reject a single Core INSERT row linked to posted financial evidence."""
+    if _sourcing_link_is_authorized(table.name):
+        return
+    if table.name == "payment_reference" and str(row.get("payment_id") or "") in _PAYMENT_RECONCILIATION_TRANSITION.get():
+        return
     for foreign_key in table.foreign_keys:
         parent_table = foreign_key.column.table
         if parent_table.name not in parents:
@@ -1389,13 +1634,13 @@ def _guard_core_insert_row(connection: Any, table: Any, row: dict[str, Any], par
         parent_id = row.get(foreign_key.parent.key)
         if parent_id is None:
             if not foreign_key.parent.nullable:
-                raise ValueError(_("Las líneas financieras deben registrarse mediante el servicio auditado."))
+                raise ValueError(_(LAS_LINEAS_FINANCIERAS_DEBEN_REGISTRARSE_MEDIANT))
             continue
         if not isinstance(parent_id, str):
-            raise ValueError(_("Las líneas financieras deben registrarse mediante el servicio auditado."))
+            raise ValueError(_(LAS_LINEAS_FINANCIERAS_DEBEN_REGISTRARSE_MEDIANT))
         if not _parent_is_posted(connection, parent_table, parent_id):
             continue
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def stock_valuation_layer_balance_is_authorized(layer: Any) -> bool:
@@ -1500,10 +1745,10 @@ PROTECTED_REQUEST_FIELDS = frozenset(
 def _guard_approval_request_statement(clause: Any, multiparams: Any, params: Any) -> None:
     """Reject Core rewrites of approval provenance while allowing lifecycle moves."""
     if isinstance(clause, Delete):
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     changed = _statement_changed_values(clause, multiparams, params, clause.table)
     if changed and changed.keys() & PROTECTED_REQUEST_FIELDS:
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     if changed:
         raise ValueError(_("Las transiciones de aprobación deben realizarse mediante el servicio autorizado."))
 
@@ -1560,6 +1805,8 @@ def _guard_financial_bulk(state: Any) -> None:
     table = getattr(statement, "table", None)
     if table is None:
         return
+    if _sourcing_link_is_authorized(table.name):
+        return
     values = getattr(statement, "_values", None) or {}
     changed = {getattr(key, "key", key) for key in values}
     payload = {getattr(key, "key", key): getattr(value, "value", None) for key, value in values.items()}
@@ -1576,7 +1823,7 @@ def _guard_financial_bulk(state: Any) -> None:
         return
     query = select(table).where(*statement._where_criteria, criterion).limit(1)
     if state.session.connection().execute(query, state.parameters or {}).first() is not None:
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _guard_sensitive_bulk(state: Any) -> None:
@@ -1590,9 +1837,9 @@ def _guard_sensitive_bulk(state: Any) -> None:
         if mapper.class_.__name__ in SENSITIVE_MODELS
     }
     if table is not None and table.name == "approval_request":
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     if table is not None and table.name in sensitive_tables:
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     _guard_financial_bulk(state)
 
 

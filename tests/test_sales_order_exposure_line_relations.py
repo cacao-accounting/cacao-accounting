@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: 2025 - 2026 William Jos? Moreno Reyes
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#2122/#2300: exposici?n por l?nea con aislamiento de datos."""
+"""#2122/#2300: exposición por línea con aislamiento de datos."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ FECHA = date(2026, 5, 15)
 
 @pytest.fixture(autouse=True)
 def _cleanup_exposure_rows(app, entorno_contable):
+    del entorno_contable
     yield
     with app.app_context():
         for prefix in ("EXP-", "MULTI-"):
@@ -71,7 +72,7 @@ def _cleanup_exposure_rows(app, entorno_contable):
 def _documentos(app, *, document_type="sales_invoice", por_cabecera=False, por_entrega=False, docstatus=1):
     suffix = uuid4().hex[:8]
     with app.app_context():
-        cliente = Party(code=f"EXP-{suffix}", name=f"Cliente exposici?n {suffix}", is_customer=True, is_active=True)
+        cliente = Party(code=f"EXP-{suffix}", name=f"Cliente exposición {suffix}", is_customer=True, is_active=True)
         database.session.add(cliente)
         database.session.flush()
         order = SalesOrder(
@@ -150,6 +151,8 @@ def _relacion(app, order_id: str, invoice_id: str, amount: str) -> None:
 
 
 def test_factura_solo_por_relacion_de_linea_descuenta_la_exposicion(app, entorno_contable):
+    """La factura solo por relación de línea descuenta su importe de la exposición."""
+    del entorno_contable
     cliente_id, order_id, invoice_id = _documentos(app)
     with app.app_context():
         assert _approved_customer_order_exposure("cacao", cliente_id) == Decimal("300")
@@ -159,6 +162,8 @@ def test_factura_solo_por_relacion_de_linea_descuenta_la_exposicion(app, entorno
 
 
 def test_la_relacion_parcial_descuenta_solo_su_importe(app, entorno_contable):
+    """Una relación parcial descuenta solo el importe vinculado."""
+    del entorno_contable
     cliente_id, order_id, invoice_id = _documentos(app)
     _relacion(app, order_id, invoice_id, "40")
     with app.app_context():
@@ -166,18 +171,24 @@ def test_la_relacion_parcial_descuenta_solo_su_importe(app, entorno_contable):
 
 
 def test_factura_vinculada_por_cabecera_descuenta_la_exposicion(app, entorno_contable):
+    """La factura vinculada por cabecera descuenta la exposición."""
+    del entorno_contable
     cliente_id, _order_id, _invoice_id = _documentos(app, por_cabecera=True)
     with app.app_context():
         assert _approved_customer_order_exposure("cacao", cliente_id) == Decimal("200")
 
 
 def test_factura_vinculada_por_entrega_descuenta_la_exposicion(app, entorno_contable):
+    """La factura vinculada por entrega descuenta la exposición."""
+    del entorno_contable
     cliente_id, _order_id, _invoice_id = _documentos(app, por_entrega=True)
     with app.app_context():
         assert _approved_customer_order_exposure("cacao", cliente_id) == Decimal("200")
 
 
 def test_validacion_previa_descuenta_factura_actual_por_linea(app, entorno_contable):
+    """La validación previa descuenta la factura actual enlazada por línea."""
+    del entorno_contable
     cliente_id, order_id, invoice_id = _documentos(app, docstatus=0)
     _relacion(app, order_id, invoice_id, "100")
     with app.app_context():
@@ -190,6 +201,7 @@ def test_validacion_previa_descuenta_factura_actual_por_linea(app, entorno_conta
 
 def test_validacion_previa_descuenta_factura_actual_en_varias_ordenes(app, entorno_contable):
     """Una factura consolidada resta de cada orden solo su importe atribuible."""
+    del entorno_contable
     suffix = uuid4().hex[:8]
     with app.app_context():
         cliente = Party(code=f"MULTI-{suffix}", name="Cliente multiorden", is_customer=True, is_active=True)
@@ -269,6 +281,8 @@ def test_validacion_previa_descuenta_factura_actual_en_varias_ordenes(app, entor
 
 @pytest.mark.parametrize("por_entrega", [False, True])
 def test_validacion_previa_cabecera_o_entrega_no_duplica(app, entorno_contable, por_entrega):
+    """La cabecera y la entrega no duplican el descuento en la validación previa."""
+    del entorno_contable
     cliente_id, _order_id, invoice_id = _documentos(app, docstatus=0, por_cabecera=not por_entrega, por_entrega=por_entrega)
     with app.app_context():
         database.session.add(CompanyParty(company="cacao", party_id=cliente_id, is_active=True, credit_limit=Decimal("350")))
@@ -279,6 +293,8 @@ def test_validacion_previa_cabecera_o_entrega_no_duplica(app, entorno_contable, 
 
 
 def test_validacion_previa_suma_nota_de_debito_actual(app, entorno_contable):
+    """Una nota de débito actual suma a la exposición y bloquea el crédito."""
+    del entorno_contable
     cliente_id, _order_id, invoice_id = _documentos(app, document_type="sales_debit_note", por_cabecera=True, docstatus=0)
     with app.app_context():
         database.session.add(CompanyParty(company="cacao", party_id=cliente_id, is_active=True, credit_limit=Decimal("350")))
@@ -291,6 +307,8 @@ def test_validacion_previa_suma_nota_de_debito_actual(app, entorno_contable):
 
 @pytest.mark.parametrize("document_type", ["sales_credit_note", "sales_return", "sales_debit_note"])
 def test_documento_no_positivo_no_descuenta_la_exposicion(app, entorno_contable, document_type):
+    """Notas de crédito, devoluciones y notas de débito no reducen la exposición."""
+    del entorno_contable
     cliente_id, order_id, invoice_id = _documentos(app, document_type=document_type)
     _relacion(app, order_id, invoice_id, "100")
     with app.app_context():

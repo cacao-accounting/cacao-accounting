@@ -12,14 +12,17 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from flask import get_flashed_messages
 from sqlalchemy import select
 
-from cacao_accounting.compras.services import _validate_supplier_quotation_supplier
+from flask_login import login_user
+
+from cacao_accounting.compras.services import _create_supplier_quotation_from_request
 from cacao_accounting.database import (
+    CompanyParty,
     DocumentRelation,
     Item,
     Party,
@@ -27,7 +30,10 @@ from cacao_accounting.database import (
     PurchaseOrderItem,
     PurchaseReceipt,
     PurchaseReceiptItem,
+    PurchaseQuotation,
+    SupplierQuotation,
     UOM,
+    User,
     database,
 )
 from cacao_accounting.document_flow.service import DocumentFlowError, create_document_relation
@@ -99,6 +105,33 @@ def _crear_relacion(order: PurchaseOrder, receipt: PurchaseReceipt) -> DocumentR
     )
 
 
+def _crear_respuesta_rfq(app, proveedor: Party, rfq: PurchaseQuotation) -> tuple[str | None, list[str]]:
+    """Envía una respuesta real de proveedor al flujo de creación desde RFQ."""
+    with app.app_context():
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with app.test_request_context(
+            "/supplier-quotation/new",
+            method="POST",
+            data={
+                "from_rfq": rfq.id,
+                "company": "cacao",
+                "currency": "NIO",
+                "supplier_id": proveedor.id,
+                "posting_date": "2026-05-12",
+                "item_code_0": "ART01",
+                "item_name_0": "Artículo de prueba",
+                "qty_0": "1",
+                "uom_0": "UND",
+                "rate_0": "10",
+                "amount_0": "10",
+            },
+        ):
+            login_user(admin)
+            result = _create_supplier_quotation_from_request()
+            messages = [str(message) for message in get_flashed_messages()]
+            return result, messages
+
+
 def test_rechaza_recepcion_de_un_proveedor_distinto(entorno_contable_aislado):
     """Una orden de A no puede relacionarse con una recepción de B."""
     with entorno_contable_aislado.app.app_context():
@@ -127,12 +160,43 @@ def test_acepta_recepcion_del_mismo_proveedor(entorno_contable_aislado):
         assert relation.status == "active"
 
 
-def test_cotizacion_desde_rfq_rechaza_otro_proveedor() -> None:
-    """El vínculo directo RFQ → cotización conserva el proveedor del origen."""
-    source = SimpleNamespace(supplier_id="PROV-A")
+def test_cotizacion_desde_rfq_rechaza_otro_proveedor(entorno_contable_aislado):
+    """Una respuesta de RFQ no puede cambiar de proveedor ni persistirse."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        proveedor = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
+        otro = Party(code=f"PRV-RFQ-{uuid4().hex[:6]}", name="Proveedor RFQ", is_supplier=True, is_active=True)
+        database.session.add(otro)
+        database.session.flush()
+        database.session.add(CompanyParty(company="cacao", party_id=otro.id, is_active=True))
+        rfq = PurchaseQuotation(
+            company="cacao",
+            supplier_id=proveedor.id,
+            supplier_name=proveedor.name,
+            transaction_currency="NIO",
+            posting_date=date(2026, 5, 10),
+            docstatus=1,
+        )
+        database.session.add(rfq)
+        database.session.commit()
+        rfq_id = rfq.id
+        otro_id = otro.id
 
-    with pytest.raises(DocumentFlowError, match="mismo proveedor"):
-        _validate_supplier_quotation_supplier(source, "PROV-B")
+    resultado, mensajes = _crear_respuesta_rfq(app, otro, rfq)
+    assert resultado is None
+    assert any("mismo proveedor" in mensaje for mensaje in mensajes)
 
-    _validate_supplier_quotation_supplier(source, "PROV-A")
-    _validate_supplier_quotation_supplier(SimpleNamespace(supplier_id=None), "PROV-B")
+    with app.app_context():
+        assert (
+            database.session.execute(select(SupplierQuotation).filter_by(purchase_quotation_id=rfq_id)).scalars().all() == []
+        )
+        proveedor = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
+        rfq = database.session.get(PurchaseQuotation, rfq_id)
+        assert rfq is not None
+        resultado, mensajes = _crear_respuesta_rfq(app, proveedor, rfq)
+        assert resultado is not None
+        assert any("correctamente" in mensaje for mensaje in mensajes)
+
+        respuesta = database.session.execute(select(SupplierQuotation).filter_by(purchase_quotation_id=rfq_id)).scalar_one()
+        assert respuesta.supplier_id == proveedor.id
+        assert respuesta.supplier_id != otro_id

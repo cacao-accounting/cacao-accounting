@@ -22,8 +22,6 @@ from cacao_accounting.imports.adapters.customer import CustomerAdapter
 from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
 from cacao_accounting.imports.column_labels import canonical_columns
 from cacao_accounting.imports.models import ImportBatch, ImportBatchError
-from cacao_accounting.imports.readers.base import NormalizedTable
-from cacao_accounting.imports.readers.ods_reader import ODSReader
 from cacao_accounting.imports.services.import_service import ImportService
 
 
@@ -68,34 +66,30 @@ def _write_customer_csv(path, extra_cell=None, customer_name="Structural Test Cu
             writer.writerow(["Later Structural Customer", "", "", "", "", extra_cell])
 
 
-def test_ods_reader_preserves_data_under_blank_header(tmp_path):
-    """El servicio debe recibir la celda sin título para poder rechazarla."""
-    path = tmp_path / "customers.ods"
-    _write_ods(path, [["nombre", ""], ["Ana", "contenido sin título"]])
-
-    table = ODSReader().read(str(path))
-    errors = ImportService()._collect_structural_errors("batch-id", table, CustomerAdapter())
-
-    assert table.columns == ["nombre", ""]
-    assert table.rows == [["Ana", "contenido sin título"]]
-    assert [(error.error_type, error.row_number) for error in errors] == [("MISSING_HEADER", 1)]
-
-
 def test_ods_validation_rejects_data_under_blank_header_and_can_recover(app, tmp_path):
     """La validación integral ODS rechaza y permite corregir columnas anónimas."""
     with app.app_context():
         path = tmp_path / "customers.ods"
         headers = [*CustomerAdapter.columns, ""]
-        _write_ods(path, [headers, ["Structural Test Customer", "", "", "", "", "sin encabezado"]])
+        _write_ods(
+            path,
+            [headers, ["Structural Test Customer", "", "", "", "", "sin encabezado", "fuera del esquema"]],
+        )
         batch = _create_customer_batch(path, status=1, source_format="ods")
         service = ImportService()
 
         assert service.validate(batch.id)
         errors = ImportBatchError.query.filter_by(batch_id=batch.id).all()
         assert batch.import_status == 7
-        assert [(error.error_type, error.row_number) for error in errors] == [("MISSING_HEADER", 1)]
+        assert [(error.error_type, error.row_number) for error in errors] == [
+            ("MISSING_HEADER", 1),
+            ("EXTRA_CELLS", 1),
+        ]
         preview = service.preview(batch.id)
-        assert [(error.error_type, error.row_number) for error in preview["errors"]] == [("MISSING_HEADER", 1)]
+        assert [(error.error_type, error.row_number) for error in preview["errors"]] == [
+            ("MISSING_HEADER", 1),
+            ("EXTRA_CELLS", 1),
+        ]
         assert not Party.query.filter_by(name="Structural Test Customer").first()
 
         _write_ods(path, [headers, ["Structural Test Customer", "", "", "", "", ""]])
@@ -104,8 +98,10 @@ def test_ods_validation_rejects_data_under_blank_header_and_can_recover(app, tmp
         assert service.validate(batch.id)
         assert batch.import_status == 3
         historical_errors = ImportBatchError.query.filter_by(batch_id=batch.id).all()
-        assert len(historical_errors) == 1
-        assert historical_errors[0].is_current is False
+        assert [(error.error_type, error.is_current) for error in historical_errors] == [
+            ("MISSING_HEADER", False),
+            ("EXTRA_CELLS", False),
+        ]
 
         database.session.delete(batch)
         database.session.commit()
@@ -420,18 +416,6 @@ def test_journal_batch_with_invalid_date_fails_validation_before_import(app, tmp
 
         database.session.delete(batch)
         database.session.commit()
-
-
-def test_structural_error_detection_reports_unnamed_and_overflow_cells():
-    """Los errores identifican filas con datos sin título o fuera del esquema."""
-    table = NormalizedTable(columns=["nombre", ""], rows=[["Ana", "extra", "overflow"]])
-
-    errors = ImportService()._collect_structural_errors("batch-id", table, CustomerAdapter())
-
-    assert [(error.error_type, error.row_number) for error in errors] == [
-        ("MISSING_HEADER", 1),
-        ("EXTRA_CELLS", 1),
-    ]
 
 
 @pytest.mark.database

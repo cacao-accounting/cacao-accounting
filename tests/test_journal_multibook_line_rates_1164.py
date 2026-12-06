@@ -7,12 +7,13 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
 from cacao_accounting.contabilidad.journal_service import JournalValidationError, create_journal_draft, submit_journal
-from cacao_accounting.database import Accounts, Book, Currency, ExchangeRate, GLEntry, User, database
+from cacao_accounting.database import Accounts, Book, ComprobanteContable, Currency, ExchangeRate, GLEntry, User, database
 
 FECHA = date(2026, 5, 15)
 EUR_BOOK = "EUR1164"
@@ -53,6 +54,7 @@ def _payload() -> dict[str, object]:
         "company": "cacao",
         "posting_date": FECHA.isoformat(),
         "books": ["DEFAULT_BOOK", EUR_BOOK],
+        "reference": f"MULTIBOOK-FX-{uuid4().hex[:10]}",
         "transaction_currency": "USD",
         "base_currency": "NIO",
         "exchange_rate": "36",
@@ -74,7 +76,14 @@ def test_tasas_cruzadas_inconsistentes_rechazan_borrador(entorno_contable_aislad
     with app.app_context():
         _seed_rates("0.02")
         with pytest.raises(JournalValidationError, match="no esta balanceado por libro"):
-            create_journal_draft(_payload(), user_id=_admin_id(), assign_identifier=False)
+            payload = _payload()
+            create_journal_draft(payload, user_id=_admin_id(), assign_identifier=False)
+        assert (
+            database.session.execute(
+                select(ComprobanteContable.id).where(ComprobanteContable.reference == payload["reference"])
+            ).scalar_one_or_none()
+            is None
+        )
 
 
 def test_tasas_consistentes_postean_gl_balanceado_en_dos_libros(entorno_contable_aislado):
@@ -89,6 +98,13 @@ def test_tasas_consistentes_postean_gl_balanceado_en_dos_libros(entorno_contable
         assert len(entries) == 4
         for book_id, expected in ((default_book_id, Decimal("36")), (eur_book_id, Decimal("0.9"))):
             book_entries = [entry for entry in entries if entry.ledger_id == book_id]
-            assert len(book_entries) == 2
-            assert sum((entry.debit for entry in book_entries), Decimal("0")) == expected
-            assert sum((entry.credit for entry in book_entries), Decimal("0")) == expected
+            entries_by_account = {entry.account_code: entry for entry in book_entries}
+            assert set(entries_by_account) == {"1101", "4101"}
+
+            debit = entries_by_account["1101"]
+            assert debit.debit == expected
+            assert debit.credit == Decimal("0")
+
+            credit = entries_by_account["4101"]
+            assert credit.debit == Decimal("0")
+            assert credit.credit == expected

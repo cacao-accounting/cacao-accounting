@@ -47,17 +47,18 @@ def _restaurar(app, valores: dict[str, str]) -> None:
         database.session.commit()
 
 
-@pytest.fixture
-def smtp_entorno(app):
+@pytest.fixture(name="smtp_entorno")
+def smtp_settings_environment(app):
     """Habilita admin y restaura las claves SMTP al finalizar."""
     with app.app_context():
         modulo = database.session.execute(database.select(Modules).filter_by(module="admin")).scalar_one_or_none()
+        creado = False
+        anterior = False
         if modulo is None:
             modulo = Modules(module="admin", default=False, enabled=True)
             database.session.add(modulo)
             creado = True
         else:
-            creado = False
             anterior = modulo.enabled
             modulo.enabled = True
         database.session.commit()
@@ -95,12 +96,14 @@ def _payload(**overrides: str) -> dict[str, str]:
         ({"smtp_from_email": ""}, "El correo remitente SMTP es obligatorio."),
         ({"smtp_from_email": "not-an-email"}, "El correo remitente SMTP no es válido."),
         ({"smtp_port": "nope"}, "El puerto SMTP debe ser un número entero entre 1 y 65535."),
+        ({"smtp_port": "0"}, "El puerto SMTP debe ser un número entero entre 1 y 65535."),
         ({"smtp_port": "70000"}, "El puerto SMTP debe ser un número entero entre 1 y 65535."),
         ({"smtp_server": ""}, "El servidor SMTP es obligatorio."),
     ],
 )
 def test_configuracion_invalida_no_persiste(app, authenticated_client, smtp_entorno, overrides, mensaje):
     """Cada valor inválido muestra su error y conserva la configuración."""
+    del smtp_entorno
     antes = _snapshot(app)
 
     response = authenticated_client("admin").post("/settings/email", data=_payload(**overrides), follow_redirects=True)
@@ -112,9 +115,15 @@ def test_configuracion_invalida_no_persiste(app, authenticated_client, smtp_ento
     assert _snapshot(app) == antes
 
 
-def test_configuracion_valida_persiste(app, authenticated_client, smtp_entorno):
-    """Un remitente y puerto válidos se guardan normalizados."""
-    response = authenticated_client("admin").post("/settings/email", data=_payload(), follow_redirects=True)
+@pytest.mark.parametrize("puerto", ["1", "587", "65535"])
+def test_configuracion_valida_persiste(app, authenticated_client, smtp_entorno, puerto):
+    """Los límites válidos del puerto y la configuración SMTP se guardan."""
+    del smtp_entorno
+    with app.app_context():
+        database.session.add(CacaoConfig(key="smtp_password", value="secreto-guardado"))
+        database.session.commit()
+
+    response = authenticated_client("admin").post("/settings/email", data=_payload(smtp_port=puerto), follow_redirects=True)
 
     assert response.status_code == 200
     cuerpo = response.get_data(as_text=True)
@@ -127,5 +136,9 @@ def test_configuracion_valida_persiste(app, authenticated_client, smtp_entorno):
             ).scalars()
         }
     assert valores["smtp_server"] == "smtp.local"
-    assert valores["smtp_port"] == "587"
+    assert valores["smtp_port"] == puerto
     assert valores["smtp_from_email"] == "noreply@cacao-accounting.com"
+    assert valores["smtp_user"] == ""
+    assert valores["smtp_use_tls"] == "true"
+    assert valores["disable_transaction_emails"] == "false"
+    assert valores["smtp_password"] == "secreto-guardado"

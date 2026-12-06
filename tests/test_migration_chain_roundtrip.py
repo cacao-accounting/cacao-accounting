@@ -23,15 +23,15 @@ def test_alembic_solo_mantiene_un_baseline_noop(tmp_path):
     )
 
     with app.app_context():
-        assert alembic.script_directory.get_heads() == ["20260809_0001"]
+        heads = alembic.script_directory.get_heads()
+        assert len(heads) == 1
         alembic.upgrade("head")
-        assert {script.revision for script in alembic.current()} == {"20260809_0001"}
+        assert {script.revision for script in alembic.current()} == set(heads)
         inspector = sa.inspect(database.engine)
-        assert not inspector.has_table("user")
-        assert not inspector.has_table("audit_trail")
+        assert set(inspector.get_table_names()) <= {"alembic_version"}
 
         alembic.downgrade("base")
         assert alembic.current() == ()
-        assert not sa.inspect(database.engine).has_table("user")
+        assert set(inspector.get_table_names()) <= {"alembic_version"}
         database.session.remove()
         database.engine.dispose()

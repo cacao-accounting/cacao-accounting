@@ -12,6 +12,8 @@ from sqlalchemy import select
 
 from cacao_accounting.database import Accounts, Book, Modules, PettyCashAccount, PettyCashReconciliation, database
 
+FECHA = date(2026, 5, 15)
+
 
 @pytest.fixture
 def cash_module(app):
@@ -106,12 +108,13 @@ def _create_fund(created: dict[str, list[str]], *, company: str = "cacao") -> Pe
 def test_lista_caja_chica_sin_libro_activo_no_falla(app, authenticated_client, isolated_no_active_book):
     client = authenticated_client("admin")
     with app.app_context():
-        _create_fund(isolated_no_active_book)
+        fund = _create_fund(isolated_no_active_book)
+        fund_name = fund.name
 
     resp = client.get("/cash_management/petty-cash/list")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
-    assert "Cajas Chicas" in body or "Caja" in body
+    assert fund_name in body
     assert "Internal Server Error" not in body
 
 
@@ -120,10 +123,12 @@ def test_detalle_caja_chica_sin_libro_activo_no_falla(app, authenticated_client,
     with app.app_context():
         fund = _create_fund(isolated_no_active_book)
         fund_id = fund.id
+        fund_name = fund.name
 
     resp = client.get(f"/cash_management/petty-cash/{fund_id}")
     assert resp.status_code == 200
     body = resp.get_data(as_text=True)
+    assert fund_name in body
     assert "Saldo contable" in body
     assert "Internal Server Error" not in body
 
@@ -140,7 +145,7 @@ def test_crear_conciliacion_sin_libro_activo_rechaza_controlado(app, authenticat
         data={
             "company": company,
             "petty_cash_id": fund_id,
-            "reconciliation_date": date.today().isoformat(),
+            "reconciliation_date": FECHA.isoformat(),
             "counted_cash": "100.00",
             "explanation": "prueba",
         },
@@ -161,8 +166,8 @@ def test_editar_conciliacion_sin_libro_activo_rechaza_controlado(app, authentica
         rec = PettyCashReconciliation(
             company=fund.company,
             petty_cash_id=fund.id,
-            posting_date=date.today(),
-            reconciliation_date=date.today(),
+            posting_date=FECHA,
+            reconciliation_date=FECHA,
             ledger_balance=Decimal("100.00"),
             open_vouchers=Decimal("0"),
             expected_cash=Decimal("100.00"),
@@ -194,7 +199,11 @@ def test_editar_conciliacion_sin_libro_activo_rechaza_controlado(app, authentica
     with app.app_context():
         saved = database.session.get(PettyCashReconciliation, rec_id)
         assert saved is not None
+        assert saved.reconciliation_date == FECHA
         assert Decimal(str(saved.counted_cash)) == Decimal("100.00")
+        assert Decimal(str(saved.difference)) == Decimal("0.00")
+        assert saved.status == "borrador"
+        assert saved.docstatus == 0
 
 
 def test_cash_module_restaura_modulo_previamente_deshabilitado(app, request):

@@ -33,12 +33,12 @@ def test_rechaza_clasificacion_y_tipo_fuera_del_dominio():
 
 def test_acepta_clasificacion_y_tipo_reconocidos():
     """El dominio del formulario manual sigue disponible en la importación."""
-    assert ChartOfAccountsAdapter().validate_document([_fila()], {"company_id": "cacao"}) == []
+    assert not ChartOfAccountsAdapter().validate_document([_fila()], {"company_id": "cacao"})
 
 
 def test_campos_opcionales_vacios_no_fallan():
     """Clasificación y tipo admiten ausencia como en el alta manual."""
-    assert ChartOfAccountsAdapter().validate_document([_fila(clasificacion="", tipo="  ")], {"company_id": "cacao"}) == []
+    assert not ChartOfAccountsAdapter().validate_document([_fila(clasificacion="", tipo="  ")], {"company_id": "cacao"})
 
 
 def test_build_document_normaliza_el_tipo():

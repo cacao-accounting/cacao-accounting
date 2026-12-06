@@ -64,7 +64,7 @@ class LandedCostEngine:
         rounding_policy: Optional[Dict[str, Any]] = None,
     ) -> LandedCostResult:
         """Calculate inventory cost allocations."""
-        rounding_manager = RoundingManager(rounding_policy or {"precision": 4})
+        rounding_manager = RoundingManager(rounding_policy)
         warnings: List[str] = []
         errors: List[str] = []
 
@@ -276,6 +276,7 @@ class LandedCostEngine:
         total_current_value: Optional[Decimal] = None,
     ) -> Decimal:
         """Calculate an item's proportional landed-cost share."""
+        del all_items
         match method:
             case "by_value":
                 return self._ratio(item.net_amount, total_value)

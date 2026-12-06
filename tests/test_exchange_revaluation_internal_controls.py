@@ -20,6 +20,9 @@ from uuid import uuid4
 
 import pytest
 
+# Pylint does not model pytest's fixture-argument injection.
+# pylint: disable=redefined-outer-name
+
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.contabilidad.exchange_revaluation_service import ExchangeRevaluationService
@@ -164,6 +167,16 @@ def _sembrar_exposicion_bancaria(company: str) -> str:
         enabled=True,
         account_type="expense",
     )
+    apertura_gl = Accounts(
+        code="3.01.01.001",
+        name="Saldo inicial de apertura",
+        entity=company,
+        classification="patrimonio",
+        group=False,
+        active=True,
+        enabled=True,
+        account_type="equity",
+    )
     fiscal_year = FiscalYear(
         entity=company,
         name=str(anio),
@@ -172,7 +185,7 @@ def _sembrar_exposicion_bancaria(company: str) -> str:
         is_closed=False,
     )
     bank = Bank(name=f"Banco {company}", is_active=True)
-    database.session.add_all([ledger, banco_gl, ganancia_gl, perdida_gl, fiscal_year, bank])
+    database.session.add_all([ledger, banco_gl, ganancia_gl, perdida_gl, apertura_gl, fiscal_year, bank])
     database.session.flush()
     period = AccountingPeriod(
         entity=company,
@@ -208,23 +221,40 @@ def _sembrar_exposicion_bancaria(company: str) -> str:
         ]
     )
     database.session.flush()
-    database.session.add(
-        GLEntry(
-            company=company,
-            ledger_id=ledger.id,
-            account_id=banco_gl.id,
-            bank_account_id=bank_account.id,
-            voucher_type="bank_transfer",
-            voucher_id=f"OPEN-{company}",
-            posting_date=inicio,
-            debit=Decimal("3600"),
-            credit=Decimal("0"),
-            debit_in_account_currency=Decimal("100"),
-            credit_in_account_currency=Decimal("0"),
-            account_currency="USD",
-            company_currency="NIO",
-            exchange_rate=Decimal("36.00"),
-        )
+    database.session.add_all(
+        [
+            GLEntry(
+                company=company,
+                ledger_id=ledger.id,
+                account_id=banco_gl.id,
+                bank_account_id=bank_account.id,
+                voucher_type="bank_transfer",
+                voucher_id=f"OPEN-{company}",
+                posting_date=inicio,
+                debit=Decimal("3600"),
+                credit=Decimal("0"),
+                debit_in_account_currency=Decimal("100"),
+                credit_in_account_currency=Decimal("0"),
+                account_currency="USD",
+                company_currency="NIO",
+                exchange_rate=Decimal("36.00"),
+            ),
+            GLEntry(
+                company=company,
+                ledger_id=ledger.id,
+                account_id=apertura_gl.id,
+                voucher_type="bank_transfer",
+                voucher_id=f"OPEN-{company}",
+                posting_date=inicio,
+                debit=Decimal("0"),
+                credit=Decimal("3600"),
+                debit_in_account_currency=Decimal("0"),
+                credit_in_account_currency=Decimal("3600"),
+                account_currency="NIO",
+                company_currency="NIO",
+                exchange_rate=Decimal("1"),
+            ),
+        ]
     )
     database.session.commit()
     return period.id
@@ -245,27 +275,28 @@ def test_revaluacion_valida_se_postea_con_controles_internos_activos(business_ap
         assert corrida.document_no
         # 100 USD a 36.60 = 3660 NIO contra 3600 NIO en libros => ganancia de 60 NIO.
         assert corrida.total_gain == Decimal("60.0000")
-        assert corrida.total_loss == 0
+        assert corrida.total_loss == Decimal("0.0000")
 
         persistida = database.session.get(ExchangeRevaluation, str(corrida.id))
         assert persistida is not None
         assert persistida.docstatus == 1
         assert persistida.document_no == corrida.document_no
-        asientos = (
-            database.session.execute(
-                database.select(GLEntry).filter_by(
-                    company=company,
-                    voucher_type="exchange_revaluation",
-                    voucher_id=str(corrida.id),
-                    is_cancelled=False,
-                )
+        asientos = database.session.execute(
+            database.select(GLEntry, Accounts.account_type)
+            .join(Accounts, Accounts.id == GLEntry.account_id)
+            .where(
+                GLEntry.company == company,
+                GLEntry.voucher_type == "exchange_revaluation",
+                GLEntry.voucher_id == str(corrida.id),
+                GLEntry.is_cancelled.is_(False),
+                GLEntry.is_reversal.is_(False),
             )
-            .scalars()
-            .all()
-        )
+        ).all()
         assert len(asientos) == 2
-        assert sum(asiento.debit for asiento in asientos) == Decimal("60.0000")
-        assert sum(asiento.credit for asiento in asientos) == Decimal("60.0000")
+        assert {(account_type, asiento.debit, asiento.credit) for asiento, account_type in asientos} == {
+            ("bank", Decimal("60.0000"), Decimal("0E-8")),
+            ("income", Decimal("0E-8"), Decimal("60.0000")),
+        }
 
 
 def test_corrida_posteada_sigue_siendo_inmutable_para_controles_internos(business_app):
@@ -298,6 +329,19 @@ def test_anulacion_de_revalorizacion_funciona_con_controles_activos(business_app
         usuario_id = database.session.execute(database.select(User.id).filter_by(company=company)).scalar_one()
         corrida = ExchangeRevaluationService().run(company=company, period_id=period_id, user_id=usuario_id)
         run_id = str(corrida.id)
+        originales = (
+            database.session.execute(
+                database.select(GLEntry).filter_by(
+                    company=company,
+                    voucher_type="exchange_revaluation",
+                    voucher_id=run_id,
+                    is_cancelled=False,
+                    is_reversal=False,
+                )
+            )
+            .scalars()
+            .all()
+        )
 
         anulada = ExchangeRevaluationService().void(run_id=run_id, user_id=usuario_id, reason="Prueba de anulación")
 
@@ -334,6 +378,11 @@ def test_anulacion_de_revalorizacion_funciona_con_controles_activos(business_app
         )
         assert activos == []
         assert len(reversos) == 2
+        assert all(linea.is_cancelled for linea in originales)
+        assert sorted((linea.account_id, linea.debit, linea.credit, linea.reversal_of) for linea in reversos) == sorted(
+            (linea.account_id, linea.credit, linea.debit, linea.id) for linea in originales
+        )
+        assert sum(linea.debit for linea in reversos) == sum(linea.credit for linea in reversos) == Decimal("60.0000")
 
 
 def test_segunda_corrida_anula_la_anterior_con_controles_activos(business_app):
@@ -353,6 +402,39 @@ def test_segunda_corrida_anula_la_anterior_con_controles_activos(business_app):
         assert anterior is not None
         assert anterior.status == "voided"
         assert anterior.docstatus == 2
+        corridas = database.session.execute(database.select(ExchangeRevaluation).filter_by(company=company)).scalars().all()
+        assert {(run.id, run.status, run.docstatus) for run in corridas} == {
+            (primera_id, "voided", 2),
+            (str(segunda.id), "posted", 1),
+        }
+        previas = (
+            database.session.execute(
+                database.select(GLEntry).filter_by(company=company, voucher_type="exchange_revaluation", voucher_id=primera_id)
+            )
+            .scalars()
+            .all()
+        )
+        assert len(previas) == 4
+        assert sum(linea.is_reversal for linea in previas) == 2
+        assert sum(not linea.is_cancelled and not linea.is_reversal for linea in previas) == 0
+        vigentes = (
+            database.session.execute(
+                database.select(GLEntry).filter_by(
+                    company=company,
+                    voucher_type="exchange_revaluation",
+                    voucher_id=str(segunda.id),
+                    is_cancelled=False,
+                    is_reversal=False,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(vigentes) == 2
+        assert {(linea.debit, linea.credit) for linea in vigentes} == {
+            (Decimal("60.00000000"), Decimal("0E-8")),
+            (Decimal("0E-8"), Decimal("60.00000000")),
+        }
 
 
 def test_fallo_de_identificador_revierte_la_corrida(business_app, monkeypatch):
@@ -398,8 +480,27 @@ def test_contraasiento_no_puede_revertir_una_linea_ajena(business_app):
             debit=Decimal("1"),
             credit=Decimal("0"),
         )
-        database.session.add(ajeno)
+        cuenta_contra = database.session.execute(
+            database.select(Accounts).filter(Accounts.id != modelo.account_id, Accounts.entity == company).limit(1)
+        ).scalar_one()
+        contraparte_ajena = GLEntry(
+            company=company,
+            ledger_id=modelo.ledger_id,
+            account_id=cuenta_contra.id,
+            voucher_type="sales_invoice",
+            voucher_id=ajeno.voucher_id,
+            posting_date=modelo.posting_date,
+            debit=Decimal("0"),
+            credit=Decimal("1"),
+        )
+        database.session.add_all([ajeno, contraparte_ajena])
         database.session.commit()
+        reversas_antes = database.session.execute(
+            database.select(database.func.count(GLEntry.id)).filter_by(
+                voucher_type="exchange_revaluation", voucher_id=str(corrida.id), is_reversal=True
+            )
+        ).scalar_one()
+        assert reversas_antes == 0
 
         con_reverso_ajeno = GLEntry(
             company=company,
@@ -418,6 +519,14 @@ def test_contraasiento_no_puede_revertir_una_linea_ajena(business_app):
         with pytest.raises(ValueError, match="Los datos financieros posteados son inmutables"):
             database.session.flush()
         database.session.rollback()
+        assert (
+            database.session.execute(
+                database.select(database.func.count(GLEntry.id)).filter_by(
+                    voucher_type="exchange_revaluation", voucher_id=str(corrida.id), is_reversal=True
+                )
+            ).scalar_one()
+            == reversas_antes
+        )
 
         inexistente = GLEntry(
             company=company,
@@ -436,6 +545,14 @@ def test_contraasiento_no_puede_revertir_una_linea_ajena(business_app):
         with pytest.raises(ValueError, match="Los datos financieros posteados son inmutables"):
             database.session.flush()
         database.session.rollback()
+        assert (
+            database.session.execute(
+                database.select(database.func.count(GLEntry.id)).filter_by(
+                    voucher_type="exchange_revaluation", voucher_id=str(corrida.id), is_reversal=True
+                )
+            ).scalar_one()
+            == reversas_antes
+        )
 
 
 def test_no_se_puede_revertir_dos_veces_la_misma_linea(business_app):
@@ -460,12 +577,26 @@ def test_no_se_puede_revertir_dos_veces_la_misma_linea(business_app):
             voucher_id=str(corrida.id),
             exchange_revaluation_run_id=str(corrida.id),
             posting_date=original.posting_date,
-            debit=Decimal("0"),
-            credit=Decimal("1"),
+            debit=original.credit,
+            credit=original.debit,
             is_reversal=True,
             reversal_of=original.id,
         )
+        reversas_antes = database.session.execute(
+            database.select(database.func.count(GLEntry.id)).filter_by(
+                voucher_type="exchange_revaluation", voucher_id=str(corrida.id), is_reversal=True
+            )
+        ).scalar_one()
+        assert reversas_antes == 2
         database.session.add(segundo_reverso)
         with pytest.raises(ValueError, match="Los datos financieros posteados son inmutables"):
             database.session.flush()
         database.session.rollback()
+        assert (
+            database.session.execute(
+                database.select(database.func.count(GLEntry.id)).filter_by(
+                    voucher_type="exchange_revaluation", voucher_id=str(corrida.id), is_reversal=True
+                )
+            ).scalar_one()
+            == reversas_antes
+        )

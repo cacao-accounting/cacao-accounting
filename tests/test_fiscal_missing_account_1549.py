@@ -56,7 +56,7 @@ def _fiscal(
                 amount=tax_amount,
                 recognition_event="sales_invoice_confirmed",
                 accounting_treatment=treatment,
-                affects_inventory=False,
+                affects_inventory=treatment == "capitalizable_inventory_cost",
                 affects_document_total=True,
                 affects_settlement=False,
                 included_in_price=False,
@@ -69,7 +69,8 @@ def _fiscal(
         ],
         net_goods_total=Decimal("100"),
         document_tax_total=tax_amount,
-        separate_tax_total=tax_amount,
+        capitalizable_tax_total=(tax_amount if treatment == "capitalizable_inventory_cost" else Decimal("0")),
+        separate_tax_total=(tax_amount if treatment != "capitalizable_inventory_cost" else Decimal("0")),
     )
 
 
@@ -86,14 +87,19 @@ def test_impuesto_capitalizable_sin_cuenta_rechaza_el_mapa():
 
 
 def test_impuesto_con_cuenta_se_mapea():
-    """La regla con cuenta explícita conserva su línea fiscal."""
+    """La cuenta fiscal conserva la línea de crédito y el balance del asiento."""
     proforma = AccountingMapper().map_to_proforma(_contexto(), _fiscal("2105"))
 
-    assert any(line.account_id == "2105" and line.credit == Decimal("10") for line in proforma.lines)
+    assert {line.account_id: (line.debit, line.credit) for line in proforma.lines} == {
+        "2105": (Decimal("0"), Decimal("10")),
+        "1105": (Decimal("10"), Decimal("0")),
+    }
+    assert sum((line.debit for line in proforma.lines), Decimal("0")) == Decimal("10")
+    assert sum((line.credit for line in proforma.lines), Decimal("0")) == Decimal("10")
 
 
 def test_linea_fiscal_en_cero_sin_cuenta_no_bloquea_el_asiento():
     """Una regla exenta al 0 % no mueve importe y puede omitir cuenta."""
     proforma = AccountingMapper().map_to_proforma(_contexto(), _fiscal(None, amount="0"))
 
-    assert not any(line.account_id is None for line in proforma.lines)
+    assert proforma.lines == []

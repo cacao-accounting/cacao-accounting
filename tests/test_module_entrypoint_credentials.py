@@ -13,14 +13,15 @@ from __future__ import annotations
 import pytest
 
 from cacao_accounting import create_app
+from cacao_accounting.auth import validar_acceso
 from cacao_accounting.__main__ import inicializar_si_hace_falta
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import User, database
 from cacao_accounting.database.helpers import usuarios_creados
 
 
-@pytest.fixture
-def entrypoint_scenario():
+@pytest.fixture(name="entrypoint_scenario")
+def _empty_database_app():
     """Create an app with an empty database for the entrypoint."""
     from sqlalchemy.pool import StaticPool
 
@@ -80,3 +81,6 @@ def test_entrypoint_uses_explicit_credentials(entrypoint_scenario, monkeypatch):
         admin = database.session.execute(database.select(User).filter_by(user="secure-admin")).scalar_one_or_none()
         assert admin is not None
         assert usuarios_creados() is True
+        assert validar_acceso("secure-admin", "clave-segura-2026") is True
+        assert validar_acceso("secure-admin", "cacao") is False
+        assert database.session.execute(database.select(User).filter_by(user="cacao")).scalar_one_or_none() is None

@@ -3,6 +3,7 @@
 
 """Modulo de Caja y Bancos."""
 
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from decimal import Decimal
@@ -18,7 +19,8 @@ from flask import Blueprint, flash, redirect, request, url_for
 from flask_login import current_user
 
 from cacao_accounting.exceptions import flash_error
-from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal, money_quantum
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals as configured_currency_decimals
+from cacao_accounting.numbers import coerce_decimal, money_quantum
 from cacao_accounting.default_scope import lock_default_scope
 
 from cacao_accounting.bancos.reconciliation_service import (
@@ -103,6 +105,12 @@ from cacao_accounting.ledger_queries import primary_ledger_id
 
 from cacao_accounting.audit_trail_service import log_create
 
+LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_ = "La cuenta bancaria seleccionada no tiene moneda configurada."
+LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA = "La estructura del pago no es válida."
+YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO = "Ya existe una caja chica con ese nombre en la compañía."
+YA_EXISTE_UNA_CONCILIACION_PARA_ESA_CAJA_Y_FECHA = "Ya existe una conciliación para esa caja y fecha."
+
+
 bancos = Blueprint("bancos", __name__, template_folder="templates")
 
 BANCOS_TRANSACCION_LISTA_HTML = "bancos/transaccion_lista.html"
@@ -127,12 +135,13 @@ PAYMENT_TYPES = ("pay", "receive", "internal_transfer", "debit_note", "credit_no
 
 
 def currency_decimals(currency_code: str | None) -> int:
-    """Devuelve los decimales configurados para una moneda, limitados a 8."""
-    code = str(currency_code or "")
-    currency = database.session.execute(database.select(Currency).filter_by(code=code)).scalar_one_or_none() if code else None
-    if currency is None or currency.decimals is None:
-        return 2
-    return max(0, min(int(currency.decimals), MAX_CURRENCY_DECIMALS))
+    """Devuelve los decimales configurados para una moneda, limitados a 8.
+
+    Sin precisión configurada la operación se bloquea (#2534), como en el
+    resto de los caminos de posting: nunca se asume una escala de dos
+    decimales para una moneda no configurada.
+    """
+    return configured_currency_decimals(currency_code)
 
 
 def _safe_bank_reconciliation_candidates(transaction: BankTransaction) -> list[Any]:
@@ -275,7 +284,12 @@ def _validate_bank_account_references(
         if not moneda or not moneda.active:
             raise IdentifierConfigurationError(_("La moneda seleccionada no está activa."))
     if gl_account_id:
-        account = database.session.get(Accounts, gl_account_id)
+        account = database.session.execute(
+            database.select(Accounts)
+            .where(Accounts.id == gl_account_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
         if (
             not account
             or account.entity != company
@@ -610,7 +624,7 @@ def create_petty_cash_account(
         database.select(PettyCashAccount).filter_by(company=company, name=name.strip())
     ).scalar_one_or_none()
     if existing:
-        raise ValueError(_("Ya existe una caja chica con ese nombre en la compañía."))
+        raise ValueError(_(YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO))
 
     if is_default:
         _clear_default_petty_cash(company)
@@ -668,7 +682,7 @@ def _validate_petty_cash_name(petty_cash: PettyCashAccount, name: str | None) ->
     if not normalized_name:
         raise ValueError(_("El nombre de la caja chica es obligatorio."))
     if _petty_cash_name_exists(petty_cash.company, normalized_name, petty_cash.id):
-        raise ValueError(_("Ya existe una caja chica con ese nombre en la compañía."))
+        raise ValueError(_(YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO))
     return normalized_name
 
 
@@ -762,7 +776,7 @@ def update_petty_cash_account(
     except IntegrityError as exc:
         database.session.rollback()
         if _is_petty_cash_name_conflict(exc):
-            raise ValueError(_("Ya existe una caja chica con ese nombre en la compañía.")) from exc
+            raise ValueError(_(YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO)) from exc
         raise
     return petty_cash
 
@@ -1251,6 +1265,22 @@ def _validate_petty_cash_overdraft(
     return str(actor.id)
 
 
+@dataclass(frozen=True)
+class PettyCashExpenseDetails:
+    """Datos opcionales de un gasto de caja chica."""
+
+    beneficiary: str | None = None
+    unit_code: str | None = None
+    project_code: str | None = None
+    posted_date: date | None = None
+    voucher_id: str | None = None
+    remarks: str | None = None
+    actor_id: str | None = None
+    naming_series_id: str | None = None
+    allow_inactive_fund: bool = False
+    overdraft_reason: str | None = None
+
+
 def create_petty_cash_expense(
     *,
     company: str,
@@ -1259,26 +1289,17 @@ def create_petty_cash_expense(
     concept: str,
     amount: Decimal,
     cost_center_code: str,
-    beneficiary: str | None = None,
-    unit_code: str | None = None,
-    project_code: str | None = None,
-    posted_date=None,
-    voucher_id: str | None = None,
-    remarks: str | None = None,
-    actor_id: str | None = None,
-    naming_series_id: str | None = None,
-    allow_inactive_fund: bool = False,
-    overdraft_reason: str | None = None,
+    details: PettyCashExpenseDetails | None = None,
 ) -> PettyCashExpense:
     """Crea y postea un gasto; solo el flujo de vale puede usar un fondo inactivo."""
     from cacao_accounting.approval_preflight import ensure_approval_flow_supported
 
+    details = details or PettyCashExpenseDetails()
+    posted_date = details.posted_date or date.today()
     ensure_approval_flow_supported(company)
-    if posted_date is None:
-        from datetime import date as _date
-
-        posted_date = _date.today()
-    fund = _validate_petty_cash_fund(petty_cash_id, company, allow_inactive=allow_inactive_fund and voucher_id is not None)
+    fund = _validate_petty_cash_fund(
+        petty_cash_id, company, allow_inactive=details.allow_inactive_fund and details.voucher_id is not None
+    )
     fund = database.session.execute(
         database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
     ).scalar_one()
@@ -1289,25 +1310,25 @@ def create_petty_cash_expense(
         concept=concept,
         amount=amount,
         cost_center_code=cost_center_code,
-        unit_code=unit_code,
-        project_code=project_code,
+        unit_code=details.unit_code,
+        project_code=details.project_code,
     )
-    voucher = _lock_and_validate_petty_cash_voucher(voucher_id, company, petty_cash_id, amount)
+    voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id, amount)
     overdraft_authorized_by = _validate_petty_cash_overdraft(
         fund=fund,
         company=company,
         amount=amount,
         posted_date=posted_date,
         voucher=voucher,
-        overdraft_reason=overdraft_reason,
-        actor_id=actor_id,
+        overdraft_reason=details.overdraft_reason,
+        actor_id=details.actor_id,
     )
     # #1992: honrar la serie elegida en el formulario de gasto; rechazar una
     # serie ajena o inactiva sin consumir el contador default.
-    if naming_series_id:
+    if details.naming_series_id:
         _validate_naming_series_default(
             company=company,
-            naming_series_id=naming_series_id,
+            naming_series_id=details.naming_series_id,
             entity_type="petty_cash_expense",
             error_prefix="La serie del gasto",
             entity_type_error="La serie seleccionada debe ser para gastos de caja chica.",
@@ -1322,7 +1343,7 @@ def create_petty_cash_expense(
             amount=amount,
             cost_center_code=cost_center_code,
             posted_date=posted_date,
-            actor_id=actor_id,
+            actor_id=details.actor_id,
             reference="",
             commit=False,
         )
@@ -1330,22 +1351,22 @@ def create_petty_cash_expense(
         expense = PettyCashExpense(
             company=company,
             petty_cash_id=petty_cash_id,
-            voucher_id=voucher_id or None,
-            beneficiary=beneficiary or None,
+            voucher_id=details.voucher_id or None,
+            beneficiary=details.beneficiary or None,
             concept=concept.strip(),
             expense_account_code=expense_account_code,
             amount=amount,
             cost_center_code=cost_center_code or None,
-            unit_code=unit_code or None,
-            project_code=project_code or None,
-            remarks=remarks or None,
-            overdraft_reason=(overdraft_reason or "").strip() or None,
+            unit_code=details.unit_code or None,
+            project_code=details.project_code or None,
+            remarks=details.remarks or None,
+            overdraft_reason=(details.overdraft_reason or "").strip() or None,
             overdraft_authorized_by=overdraft_authorized_by,
             posting_date=posted_date,
             transaction_currency=fund.currency or _company_currency(company),
             journal_id=str(journal.id),
             docstatus=1,
-            naming_series_id=naming_series_id,
+            naming_series_id=details.naming_series_id,
         )
         database.session.add(expense)
         database.session.flush()
@@ -1354,7 +1375,7 @@ def create_petty_cash_expense(
                 document=expense,
                 entity_type="petty_cash_expense",
                 posting_date_raw=posted_date,
-                naming_series_id=naming_series_id,
+                naming_series_id=details.naming_series_id,
             )
         except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
             pass
@@ -1437,14 +1458,16 @@ def create_petty_cash_expense_from_voucher(
             concept=voucher.concept or "",
             amount=voucher.amount,
             cost_center_code=cost_center_code,
-            beneficiary=voucher.delivered_to or None,
-            unit_code=voucher.unit_code,
-            project_code=voucher.project_code,
-            posted_date=posted_date,
-            voucher_id=voucher.id,
-            remarks=remarks or voucher.comments or None,
-            actor_id=actor_id,
-            allow_inactive_fund=True,
+            details=PettyCashExpenseDetails(
+                beneficiary=voucher.delivered_to or None,
+                unit_code=voucher.unit_code,
+                project_code=voucher.project_code,
+                posted_date=posted_date,
+                voucher_id=voucher.id,
+                remarks=remarks or voucher.comments or None,
+                actor_id=actor_id,
+                allow_inactive_fund=True,
+            ),
         )
     except Exception:
         database.session.rollback()
@@ -1583,7 +1606,7 @@ def _petty_cash_ledger_balance_in_fund_currency(
     if ledger_currency == fund_currency:
         return ledger_balance
     rate = _lookup_exchange_rate(ledger_currency, fund_currency, as_of_date or date.today())
-    return (ledger_balance * rate).quantize(money_quantum(ledger_balance))
+    return (ledger_balance * rate).quantize(money_quantum(currency_decimals(fund_currency)))
 
 
 def petty_cash_ledger_balance_in_fund_currency(petty_cash: PettyCashAccount, as_of_date: date | None = None) -> Decimal | None:
@@ -1597,7 +1620,7 @@ def petty_cash_ledger_balance_in_fund_currency(petty_cash: PettyCashAccount, as_
     try:
         ledger_balance = petty_cash_ledger_balance(petty_cash, as_of_date)
         return _petty_cash_ledger_balance_in_fund_currency(petty_cash, ledger_balance, as_of_date)
-    except (PostingError, PrimaryLedgerUnavailableError):
+    except (PostingError, PrimaryLedgerUnavailableError, CurrencyPrecisionError):
         return None
 
 
@@ -1627,7 +1650,7 @@ def create_petty_cash_reconciliation(
     lock_default_scope("petty_cash_reconciliation", company, petty_cash_id, str(reconciliation_date))
     duplicate = _existing_petty_cash_reconciliation(company, petty_cash_id, reconciliation_date)
     if duplicate:
-        raise ValueError(_("Ya existe una conciliación para esa caja y fecha."))
+        raise ValueError(_(YA_EXISTE_UNA_CONCILIACION_PARA_ESA_CAJA_Y_FECHA))
     derived = _petty_cash_reconciliation_derived_values(fund, reconciliation_date)
     open_vouchers = derived["open_vouchers"]
     expected_cash = derived["expected_cash"]
@@ -1663,7 +1686,7 @@ def create_petty_cash_reconciliation(
         database.session.commit()
     except IntegrityError as exc:
         database.session.rollback()
-        raise ValueError(_("Ya existe una conciliación para esa caja y fecha.")) from exc
+        raise ValueError(_(YA_EXISTE_UNA_CONCILIACION_PARA_ESA_CAJA_Y_FECHA)) from exc
     return reconciliation
 
 
@@ -1694,7 +1717,7 @@ def update_petty_cash_reconciliation(
         )
     ).scalar_one_or_none()
     if duplicate:
-        raise ValueError(_("Ya existe una conciliación para esa caja y fecha."))
+        raise ValueError(_(YA_EXISTE_UNA_CONCILIACION_PARA_ESA_CAJA_Y_FECHA))
     derived = _petty_cash_reconciliation_derived_values(fund, reconciliation_date)
     open_vouchers = derived["open_vouchers"]
     expected_cash = derived["expected_cash"]
@@ -2132,7 +2155,7 @@ def _petty_cash_replenishment_bank_amount(
     if not base_currency:
         raise ValueError(_("La compañía no tiene una moneda funcional configurada."))
     if not bank_currency:
-        raise ValueError(_("La cuenta bancaria seleccionada no tiene moneda configurada."))
+        raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
     try:
         bank_rate = (
             _lookup_exchange_rate(bank_currency, base_currency, posting_date)
@@ -2140,15 +2163,20 @@ def _petty_cash_replenishment_bank_amount(
             else Decimal("1")
         )
         if bank_currency == fund_currency:
-            return fund_amount, bank_rate
-        fund_rate = (
-            _lookup_exchange_rate(fund_currency, base_currency, posting_date)
-            if fund_currency != base_currency
-            else Decimal("1")
-        )
+            converted_amount = fund_amount
+        else:
+            fund_rate = (
+                _lookup_exchange_rate(fund_currency, base_currency, posting_date)
+                if fund_currency != base_currency
+                else Decimal("1")
+            )
+            converted_amount = (fund_amount * fund_rate) / bank_rate
     except PostingError as exc:
         raise ValueError(str(exc)) from exc
-    bank_amount = ((fund_amount * fund_rate) / bank_rate).quantize(Decimal("0.00000001"))
+    try:
+        bank_amount = converted_amount.quantize(money_quantum(currency_decimals(bank_currency)))
+    except CurrencyPrecisionError as exc:
+        raise ValueError(_("La moneda del banco requiere precisión decimal configurada.")) from exc
     return bank_amount, bank_rate
 
 
@@ -2171,7 +2199,7 @@ def replenish_petty_cash(
         raise ValueError(_("La cuenta bancaria seleccionada no es valida para la compañía."))
     fund_currency = fund.currency or _company_currency(replenishment.company or "")
     if not bank.currency:
-        raise ValueError(_("La cuenta bancaria seleccionada no tiene moneda configurada."))
+        raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
     bank_account = database.session.get(Accounts, bank.gl_account_id) if bank.gl_account_id else None
     if not bank_account:
         raise ValueError(_("La cuenta bancaria no tiene cuenta contable asociada."))
@@ -2183,6 +2211,10 @@ def replenish_petty_cash(
         base_currency,
         replenishment.request_date,
     )
+    try:
+        base_paid_amount = (bank_amount * exchange_rate).quantize(money_quantum(configured_currency_decimals(base_currency)))
+    except CurrencyPrecisionError as exc:
+        raise ValueError(_("La moneda funcional requiere precisión decimal configurada.")) from exc
     payment = PaymentEntry(
         payment_type="debit_note",
         company=replenishment.company,
@@ -2192,7 +2224,7 @@ def replenish_petty_cash(
         base_currency=base_currency,
         exchange_rate=exchange_rate,
         paid_amount=bank_amount,
-        base_paid_amount=(bank_amount * exchange_rate).quantize(money_quantum(bank_amount)),
+        base_paid_amount=base_paid_amount,
         unallocated_amount=bank_amount,
         paid_to_account_id=fund.account_id,
         posting_date=replenishment.request_date,
@@ -2680,6 +2712,7 @@ def _payment_reference_expected_payment_type(flow_source_type: str) -> str | Non
 
 def _load_payment_reference_document(reference_type: str, reference_id: str, flow_source_type: str) -> Any:
     """Obtiene el documento real referenciado para el pago con bloqueo de fila."""
+    del flow_source_type
     model = _payment_reference_model(reference_type)
     document = database.session.get(model, reference_id, with_for_update=True)
     if not document:
@@ -2774,7 +2807,7 @@ def _payment_reference_rate(
 def _payment_reference_currency_context(
     payment: PaymentEntry,
     document: Any,
-) -> tuple[str, str, date, Decimal, Decimal]:
+) -> tuple[str, str, str, date, Decimal, Decimal]:
     """Resuelve monedas, fecha de aplicación y tasas base de una referencia."""
     document_currency = str(
         getattr(document, "transaction_currency", None) or getattr(document, "currency", None) or payment.currency or ""
@@ -2799,7 +2832,7 @@ def _payment_reference_currency_context(
         getattr(payment, "exchange_rate", None),
         allocation_date,
     )
-    return document_currency, payment_currency, allocation_date, document_rate, payment_rate
+    return document_currency, payment_currency, company_currency, allocation_date, document_rate, payment_rate
 
 
 def _payment_reference_amount_context(
@@ -2807,10 +2840,15 @@ def _payment_reference_amount_context(
     allocated: Decimal,
     document_rate: Decimal,
     payment_rate: Decimal,
+    document_currency: str,
+    payment_currency: str,
+    base_currency: str,
 ) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]:
     """Calcula importes documentales, de pago y diferencias de cambio."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     discount_amount = coerce_decimal(
-        line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=4
+        line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8
     )
     gain_loss_amount = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
     difference_amount = coerce_decimal(line.get("difference_amount") or gain_loss_amount or "0", "diferencia")
@@ -2827,14 +2865,19 @@ def _payment_reference_amount_context(
         )
     if cross_rate <= 0:
         raise ValueError(_("La tasa de cambio de la referencia debe ser mayor que cero."))
-    cash_document_amount = allocated - discount_amount - gain_loss_amount
+    discount_amount = quantize_currency_amount(discount_amount, document_currency)
+    gain_loss_amount = quantize_currency_amount(gain_loss_amount, document_currency)
+    difference_amount = quantize_currency_amount(difference_amount, document_currency)
+    cash_document_amount = quantize_currency_amount(allocated - discount_amount - gain_loss_amount, document_currency)
     if cash_document_amount < 0:
         raise ValueError(_("Los ajustes no pueden superar el importe aplicado."))
-    payment_amount = (cash_document_amount * cross_rate).quantize(Decimal("0.0001"))
-    base_allocated_amount = (allocated * document_rate).quantize(Decimal("0.0001"))
-    base_payment_amount = (payment_amount * payment_rate).quantize(Decimal("0.0001"))
-    non_cash_base_amount = ((discount_amount + gain_loss_amount) * document_rate).quantize(Decimal("0.0001"))
-    fx_difference_amount = base_allocated_amount - non_cash_base_amount - base_payment_amount
+    payment_amount = quantize_currency_amount(cash_document_amount * cross_rate, payment_currency)
+    base_allocated_amount = quantize_currency_amount(allocated * document_rate, base_currency)
+    base_payment_amount = quantize_currency_amount(payment_amount * payment_rate, base_currency)
+    non_cash_base_amount = quantize_currency_amount((discount_amount + gain_loss_amount) * document_rate, base_currency)
+    fx_difference_amount = quantize_currency_amount(
+        base_allocated_amount - non_cash_base_amount - base_payment_amount, base_currency
+    )
     return (
         discount_amount,
         gain_loss_amount,
@@ -2859,9 +2902,14 @@ def _build_payment_reference(
     outstanding: Decimal,
 ) -> PaymentReference:
     """Construye la referencia persistible para una línea validada."""
-    document_currency, payment_currency, allocation_date, document_rate, payment_rate = _payment_reference_currency_context(
-        payment, document
-    )
+    (
+        document_currency,
+        payment_currency,
+        base_currency,
+        allocation_date,
+        document_rate,
+        payment_rate,
+    ) = _payment_reference_currency_context(payment, document)
     if document_rate <= 0 or payment_rate <= 0:
         raise ValueError(_("No existe una tasa de cambio positiva para aplicar el documento."))
     (
@@ -2873,7 +2921,9 @@ def _build_payment_reference(
         base_allocated_amount,
         base_payment_amount,
         fx_difference_amount,
-    ) = _payment_reference_amount_context(line, allocated, document_rate, payment_rate)
+    ) = _payment_reference_amount_context(
+        line, allocated, document_rate, payment_rate, document_currency, payment_currency, base_currency
+    )
     reference_date = _payment_reference_date(document)
     outstanding_after = outstanding - allocated
     physical_reference_type = _physical_reference_type(reference_type, flow_source_type)
@@ -2916,10 +2966,11 @@ def _validate_payment_reference_line(
     processed_keys: set[tuple[str, str]],
 ) -> tuple[str, str, str, Decimal, Decimal]:
     """Valida una línea de referencia y devuelve sus valores normalizados."""
+    del payment
     reference_type = line.get("reference_type", "")
     reference_id = line.get("reference_id", "")
-    allocated = coerce_decimal(line.get("allocated_amount", "0"), "monto asignado", max_fractional_digits=4)
-    discount = coerce_decimal(line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=4)
+    allocated = coerce_decimal(line.get("allocated_amount", "0"), "monto asignado", max_fractional_digits=8)
+    discount = coerce_decimal(line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8)
     gain_loss = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
     requested_flow_source_type = str(line.get("flow_source_type") or reference_type)
     reference_key = (_physical_reference_type(reference_type, requested_flow_source_type), reference_id)
@@ -3557,7 +3608,7 @@ def _payment_payload_from_request() -> PaymentPayload:
 def _validate_payment_payload_structure(payload: Any) -> PaymentPayload:
     """Validate JSON container and string field types before payment processing."""
     if not isinstance(payload, dict):
-        raise ValueError(_("La estructura del pago no es válida."))
+        raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
 
     string_fields = (
         "payment_type",
@@ -3582,28 +3633,26 @@ def _validate_payment_payload_structure(payload: Any) -> PaymentPayload:
         "remarks",
     )
     if any(payload.get(field) is not None and not isinstance(payload[field], str) for field in string_fields):
-        raise ValueError(_("La estructura del pago no es válida."))
+        raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
     advance_mode = payload.get("advance_mode")
     if advance_mode is not None and not isinstance(advance_mode, bool):
-        raise ValueError(_("La estructura del pago no es válida."))
+        raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
 
     lines = payload.get("lines")
     if lines is not None and (not isinstance(lines, list) or any(not isinstance(line, dict) for line in lines)):
-        raise ValueError(_("La estructura del pago no es válida."))
+        raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
     line_string_fields = ("reference_id", "flow_source_type", "notes")
     for line in lines or []:
         if "reference_type" in line and not isinstance(line["reference_type"], str):
-            raise ValueError(_("La estructura del pago no es válida."))
+            raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
         if any(line.get(field) is not None and not isinstance(line[field], str) for field in line_string_fields):
-            raise ValueError(_("La estructura del pago no es válida."))
+            raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
     return cast(PaymentPayload, payload)
 
 
 def _resolve_payment_exchange_rate(payload: PaymentPayload, payment_currency: str, company: str | None) -> Decimal:
     """Determine the exchange rate for a payment."""
-    company_entity = (
-        database.session.execute(database.select(Entity).filter(Entity.code == company)).scalars().first() if company else None
-    )
+    company_entity = database.session.execute(database.select(Entity).filter(Entity.code == company)).scalars().first()
     company_currency = company_entity.currency if company_entity else None
     posting_date_raw = payload.get("posting_date")
     if company_currency and payment_currency != company_currency and posting_date_raw:
@@ -3642,7 +3691,9 @@ def _apply_internal_transfer_amounts(
     target_currency = str(target_bank.currency)
     posting_date = payment.posting_date or _parse_payment_date(payload)
     transfer_rate = _internal_transfer_rate(source_currency, target_currency, payload, posting_date)
-    payment.received_amount = (amount * transfer_rate).quantize(Decimal("0.0001"))
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    payment.received_amount = quantize_currency_amount(amount * transfer_rate, target_currency)
     payment.base_received_amount = None
 
 
@@ -3794,7 +3845,7 @@ def _get_payment_currency(bank_account_id: str | None) -> str:
     bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
     payment_currency = bank_account.currency if bank_account else None
     if not payment_currency:
-        raise ValueError(_("La cuenta bancaria seleccionada no tiene moneda configurada."))
+        raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
     return payment_currency
 
 
@@ -3802,9 +3853,7 @@ def _payment_base_currency(company: str | None) -> str | None:
     """Return the company functional currency snapshot for a payment."""
     if not company:
         return None
-    company_entity = (
-        database.session.execute(database.select(Entity).filter(Entity.code == company)).scalars().first() if company else None
-    )
+    company_entity = database.session.execute(database.select(Entity).filter(Entity.code == company)).scalars().first()
     return str(company_entity.currency) if company_entity and company_entity.currency else None
 
 
@@ -3855,13 +3904,18 @@ def _create_payment_entry(
 
 def _update_payment_amounts(payment: PaymentEntry, payment_type: str, amount: Decimal) -> None:
     """Update payment amounts based on payment type and exchange rate."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
     rate = payment.exchange_rate if payment.exchange_rate else Decimal("1")
+    amount = quantize_currency_amount(amount, payment.currency)
+    base_currency = payment.base_currency or _payment_base_currency(payment.company)
+    base_amount = quantize_currency_amount(amount * rate, base_currency)
     if payment_type in ("pay", "debit_note", "internal_transfer"):
         payment.paid_amount = amount
-        payment.base_paid_amount = (amount * rate).quantize(Decimal("0.0001"))
+        payment.base_paid_amount = base_amount
     if payment_type in ("receive", "credit_note", "internal_transfer"):
         payment.received_amount = amount
-        payment.base_received_amount = (amount * rate).quantize(Decimal("0.0001"))
+        payment.base_received_amount = base_amount
 
 
 def _payment_identifier_context(payment: PaymentEntry, mode_of_payment: str) -> dict[str, str]:
@@ -3881,7 +3935,7 @@ def _validate_payment_reference_totals(
     """Validate the totals assigned to payment references."""
     allocated = ref_totals["allocated"]
     payment_amount = ref_totals.get("payment_amount", allocated)
-    if payment_amount > amount + withholding_total + Decimal("0.0001"):
+    if payment_amount > amount + withholding_total:
         raise ValueError(_("El monto aplicado no puede ser mayor al monto total del pago."))
 
 
@@ -3921,6 +3975,7 @@ def _payment_source_rows_from_request() -> list[dict[str, object]]:
 
 def _apply_payment_cancellation_hooks(payment: PaymentEntry) -> None:
     """Revert payment relations and bank reconciliation links atomically."""
+    _cancel_advance_settlement_journals(payment)
     payment.unallocated_amount = Decimal("0")
     revert_relations_for_target("payment_entry", payment.id, reason="payment_cancelled")
     # #1228: el pago puede participar en varias partidas del mismo movimiento;
@@ -3967,6 +4022,31 @@ def _apply_payment_cancellation_hooks(payment: PaymentEntry) -> None:
     }
     for reference_type, reference_id in affected_docs:
         _refresh_payment_reference_document(reference_type, reference_id)
+
+
+def _cancel_advance_settlement_journals(payment: PaymentEntry) -> None:
+    """Cancel automatic GL nettings that depend on the cancelled payment."""
+    from cacao_accounting.contabilidad.journal_service import cancel_submitted_journal
+
+    relations = database.session.scalars(
+        database.select(DocumentRelation).where(
+            DocumentRelation.source_type == "payment_entry",
+            DocumentRelation.source_id == str(payment.id),
+            DocumentRelation.target_type == "journal_entry",
+            DocumentRelation.relation_type == "advance_settlement",
+            DocumentRelation.status == "active",
+        )
+    ).all()
+    for relation in relations:
+        journal = database.session.get(ComprobanteContable, relation.target_id, with_for_update=True)
+        if journal is None or journal.status != "submitted":
+            continue
+        cancel_submitted_journal(
+            str(journal.id),
+            user_id=payment.cancelled_by,
+            reason=f"Cancelación del anticipo {payment.document_no or payment.id}",
+            commit=False,
+        )
 
 
 def _refresh_bank_transaction_reconciliation(transaction: BankTransaction) -> None:

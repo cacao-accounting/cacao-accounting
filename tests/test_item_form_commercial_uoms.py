@@ -12,12 +12,12 @@ from __future__ import annotations
 from decimal import Decimal
 from uuid import uuid4
 
-from cacao_accounting.database import CostCenter, Item, ItemUOMConversion, UOM, database
+from cacao_accounting.database import Accounts, CostCenter, Item, ItemUOMConversion, UOM, database
 
 
-def test_alta_de_articulo_persiste_uom_de_compra_y_venta(app, authenticated_client, entorno_contable):
+def test_alta_de_articulo_persiste_uom_de_compra_y_venta(authenticated_client, entorno_contable):
     """Una UOM comercial válida se acepta en alta y queda guardada."""
-    del entorno_contable
+    app = entorno_contable.app
     sufijo = uuid4().hex[:5].upper()
     base = f"EA{sufijo}"
     comercial = f"BX{sufijo}"
@@ -25,13 +25,19 @@ def test_alta_de_articulo_persiste_uom_de_compra_y_venta(app, authenticated_clie
     with app.app_context():
         database.session.add_all([UOM(code=base, name="Each"), UOM(code=comercial, name="Box", is_active=True)])
         database.session.flush()
-        from cacao_accounting.database import Accounts
-
+        accounts = database.session.execute(
+            database.select(Accounts)
+            .where(
+                Accounts.entity == "cacao",
+                Accounts.account_type.in_(["expense", "income", "cogs", "cost_of_goods_sold"]),
+            )
+            .order_by(Accounts.code)
+        ).scalars()
+        account_ids = {account.account_type: account.id for account in accounts}
         cuentas = {
-            fila.code: fila.id
-            for fila in database.session.execute(
-                database.select(Accounts).where(Accounts.entity == "cacao", Accounts.code.in_(["4101", "5101", "5201"]))
-            ).scalars()
+            "gasto": account_ids["expense"],
+            "ingresos": account_ids["income"],
+            "costo_ventas": account_ids.get("cost_of_goods_sold", account_ids.get("cogs")),
         }
         database.session.add(
             CostCenter(code=f"CC{sufijo}", name="Centro de prueba", entity="cacao", active=True, enabled=True)
@@ -51,10 +57,12 @@ def test_alta_de_articulo_persiste_uom_de_compra_y_venta(app, authenticated_clie
                 "uom_code": comercial,
                 "uom_conversion_factor": "12",
                 "currency": "NIO",
+                "standard_rate": "12.12345678",
+                "last_purchase_rate": "8.12345678",
                 "account_company": "cacao",
-                "expense_account_id": cuentas["5201"],
-                "income_account_id": cuentas["4101"],
-                "cogs_account_id": cuentas["5101"],
+                "expense_account_id": cuentas["gasto"],
+                "income_account_id": cuentas["ingresos"],
+                "cogs_account_id": cuentas["costo_ventas"],
                 "cost_center_code": f"CC{sufijo}",
             },
         )
@@ -65,6 +73,8 @@ def test_alta_de_articulo_persiste_uom_de_compra_y_venta(app, authenticated_clie
             assert item.default_uom == base
             assert item.purchase_uom == comercial
             assert item.sale_uom == comercial
+            assert item.standard_rate == Decimal("12.12345678")
+            assert item.last_purchase_rate == Decimal("8.12345678")
             conversion = database.session.execute(
                 database.select(ItemUOMConversion).filter_by(item_code=item.code, from_uom=comercial)
             ).scalar_one()

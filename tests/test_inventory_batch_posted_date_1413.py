@@ -21,7 +21,7 @@ import pytest
 from cacao_accounting.database import Batch, Item, StockLedgerEntry, database
 from cacao_accounting.inventario.service import InventoryServiceError, validate_batch_serial
 
-MENSAJE_SALDO_INSUFICIENTE = "El lote no tiene saldo suficiente"
+MENSAJE_SALDO_INSUFICIENTE = "El lote no tiene saldo suficiente en la bodega de salida."
 
 
 def _articulo(code: str) -> Item:
@@ -62,6 +62,15 @@ def _sembrar(app, inbound_date: date, qty: Decimal = Decimal("10")) -> dict[str,
         return {"item": codigo, "lote": lote.id}
 
 
+def _limpiar(app, datos: dict[str, str]) -> None:
+    """Remove only the stock evidence and master rows created by this case."""
+    with app.app_context():
+        database.session.execute(database.delete(StockLedgerEntry).where(StockLedgerEntry.batch_id == datos["lote"]))
+        database.session.execute(database.delete(Batch).where(Batch.id == datos["lote"]))
+        database.session.execute(database.delete(Item).where(Item.code == datos["item"]))
+        database.session.commit()
+
+
 def _linea(item_code: str, lote: str, qty: Decimal = Decimal("1")) -> SimpleNamespace:
     """Línea mínima que consume el validador de lote/serial."""
     return SimpleNamespace(
@@ -78,11 +87,18 @@ def test_salida_retroactiva_rechazada_con_entrada_posterior_a_la_fecha(app, ento
     del entorno_contable
     datos = _sembrar(app, inbound_date=date(2026, 11, 10))
 
-    with app.app_context():
-        with pytest.raises(InventoryServiceError, match=MENSAJE_SALDO_INSUFICIENTE):
-            validate_batch_serial(
-                _linea(datos["item"], datos["lote"]), outgoing=True, warehouse="BOD01", posting_date=date(2026, 11, 1)
-            )
+    try:
+        with app.app_context():
+            with pytest.raises(InventoryServiceError) as error:
+                validate_batch_serial(
+                    _linea(datos["item"], datos["lote"]),
+                    outgoing=True,
+                    warehouse="BOD01",
+                    posting_date=date(2026, 11, 1),
+                )
+        assert str(error.value) == MENSAJE_SALDO_INSUFICIENTE
+    finally:
+        _limpiar(app, datos)
 
 
 def test_salida_valida_con_entrada_previa_a_la_fecha(app, entorno_contable) -> None:
@@ -90,7 +106,13 @@ def test_salida_valida_con_entrada_previa_a_la_fecha(app, entorno_contable) -> N
     del entorno_contable
     datos = _sembrar(app, inbound_date=date(2026, 11, 1))
 
-    with app.app_context():
-        validate_batch_serial(
-            _linea(datos["item"], datos["lote"]), outgoing=True, warehouse="BOD01", posting_date=date(2026, 11, 1)
-        )
+    try:
+        with app.app_context():
+            validate_batch_serial(
+                _linea(datos["item"], datos["lote"]),
+                outgoing=True,
+                warehouse="BOD01",
+                posting_date=date(2026, 11, 1),
+            )
+    finally:
+        _limpiar(app, datos)

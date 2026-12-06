@@ -200,21 +200,34 @@ def test_lector_no_ve_acciones_de_escritura(acciones_caja):
 
     detalle = client.get(f"/cash_management/bank-account/{ids['banco']}")
     assert detalle.status_code == 200
-    assert "/cash_management/bank-account/new" not in detalle.get_data(as_text=True)
+    contenido_detalle = detalle.get_data(as_text=True)
+    assert "Cuenta Operativa" in contenido_detalle
+    assert "/cash_management/bank-account/new" not in contenido_detalle
 
-    for ruta, enlaces in (
-        ("/cash_management/petty-cash/list", ("/cash_management/petty-cash/new",)),
+    for ruta, registros, controles in (
+        (
+            "/cash_management/petty-cash/list",
+            ("Fondo de Prueba",),
+            ("/cash_management/petty-cash/new",),
+        ),
         (
             "/cash_management/petty-cash-voucher/list",
+            ("VALE-1981", "Viáticos"),
             ("/cash_management/petty-cash-voucher/new", "Liquidar", "Entregar", "Cancelar"),
         ),
-        ("/cash_management/petty-cash-expense/list", ("/cash_management/petty-cash-expense/new", "Anular")),
+        (
+            "/cash_management/petty-cash-expense/list",
+            ("GTO-1981", "Suministros"),
+            ("/cash_management/petty-cash-expense/new", "Anular"),
+        ),
     ):
         response = client.get(ruta)
         assert response.status_code == 200
         cuerpo = response.get_data(as_text=True)
-        for enlace in enlaces:
-            assert enlace not in cuerpo, f"{enlace} no debe ofrecerse sin permiso en {ruta}."
+        for registro in registros:
+            assert registro in cuerpo, f"El registro {registro} debe permanecer visible en {ruta}."
+        for control in controles:
+            assert control not in cuerpo, f"{control} no debe ofrecerse sin permiso en {ruta}."
 
 
 def test_administrador_conserva_las_acciones(acciones_caja):

@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event, Lock
+from threading import Event
 from typing import Any
 from uuid import uuid4
 
@@ -109,6 +109,7 @@ def concurrent_application(tmp_path) -> Iterator[dict[str, object]]:
         original_defaults = set(
             database.session.execute(database.select(Currency.code).where(Currency.default.is_(True))).scalars()
         )
+        database.session.execute(database.update(Currency).values(default=False))
         admin = User(
             id=f"u{suffix}",
             user=f"currency_admin_{suffix}",
@@ -250,38 +251,30 @@ def test_dos_altas_predeterminadas_concurrentes_dejan_una_sola(concurrent_applic
     assert isinstance(codes, dict)
     original_lock = currency_guard.lock_default_scope
     original_clear = CurrencyGuard._clear_other_defaults
-    state_lock = Lock()
-    lock_calls = 0
-    clear_calls = 0
     first_clearing = Event()
     second_lock_attempted = Event()
     second_clearing = Event()
     release_first = Event()
 
     def observed_lock(category: str, *parts: str | None) -> None:
-        nonlocal lock_calls
-        with state_lock:
-            lock_calls += 1
-            call_number = lock_calls
-        if call_number == 2:
+        if first_clearing.is_set():
             second_lock_attempted.set()
         original_lock(category, *parts)
 
     def controlled_clear(self, code: str) -> None:
-        nonlocal clear_calls
-        with state_lock:
-            clear_calls += 1
-            call_number = clear_calls
-        if call_number == 1:
+        if not first_clearing.is_set():
             first_clearing.set()
             if not release_first.wait(timeout=15):
                 raise AssertionError("La primera normalización no fue liberada.")
-        elif call_number == 2:
+        else:
             second_clearing.set()
         original_clear(self, code)
 
     monkeypatch.setattr(currency_guard, "lock_default_scope", observed_lock)
     monkeypatch.setattr(CurrencyGuard, "_clear_other_defaults", controlled_clear)
+
+    with app.app_context():
+        assert _defaults() == {str(codes["base"])}
 
     def create(code: str) -> int:
         response = _cliente(app, admin_id).post(
@@ -293,15 +286,15 @@ def test_dos_altas_predeterminadas_concurrentes_dejan_una_sola(concurrent_applic
     try:
         with ThreadPoolExecutor(max_workers=2) as workers:
             first = workers.submit(create, str(codes["first"]))
-            assert first_clearing.wait(timeout=10)
-            second = workers.submit(create, str(codes["second"]))
-            assert second_lock_attempted.wait(timeout=10)
-            assert not second_clearing.wait(timeout=0.3), "La segunda transición no esperó el lock global."
-            release_first.set()
+            try:
+                assert first_clearing.wait(timeout=10)
+                second = workers.submit(create, str(codes["second"]))
+                assert second_lock_attempted.wait(timeout=10)
+                assert not second_clearing.wait(timeout=0.3), "La segunda transición no esperó el lock global."
+            finally:
+                release_first.set()
             statuses = [first.result(timeout=20), second.result(timeout=20)]
         assert statuses == [302, 302]
-        assert lock_calls == 2
-        assert clear_calls == 2
         with app.app_context():
             defaults = _defaults()
             assert len(defaults) == 1

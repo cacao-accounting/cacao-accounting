@@ -63,5 +63,12 @@ def test_manual_journal_rejects_unknown_line_currency(app, entorno_contable):
     del entorno_contable
     with app.app_context():
         assert database.session.execute(select(Currency).where(Currency.code == "ZZZ")).scalar_one_or_none() is None
+        payload = _payload("ZZZ")
         with pytest.raises(JournalValidationError, match="moneda de la l\u00ednea no existe"):
-            create_journal_draft(_payload("ZZZ"), user_id=_admin_id(), assign_identifier=False)
+            create_journal_draft(payload, user_id=_admin_id(), assign_identifier=False)
+        assert (
+            database.session.execute(
+                select(ComprobanteContable).where(ComprobanteContable.reference == payload["reference"])
+            ).scalar_one_or_none()
+            is None
+        )

@@ -33,6 +33,7 @@ def _account(code: str, classification: str) -> Accounts:
 
 def test_closing_balances_include_catalog_classifications(app, entorno_contable):
     """Income/Expense/Cost con mayúscula entran al cierre igual que minúsculas."""
+    del entorno_contable
     suffix = uuid4().hex[:4].upper()
     with app.app_context():
         book = database.session.execute(database.select(Book).filter_by(code="DEFAULT_BOOK")).scalar_one()
@@ -64,6 +65,10 @@ def test_closing_balances_include_catalog_classifications(app, entorno_contable)
         database.session.commit()
         fiscal_year = database.session.get(FiscalYear, "FY2026")
         expected_codes = {account.code for account in accounts}
-        codes = {row["account_code"] for row in calculate_closing_balances("cacao", fiscal_year)}
+        balances = {
+            row["account_code"]: Decimal(str(row["balance"]))
+            for row in calculate_closing_balances("cacao", fiscal_year)
+            if row["account_code"] in expected_codes
+        }
 
-    assert expected_codes <= codes
+    assert balances == {code: Decimal("-10") for code in expected_codes}

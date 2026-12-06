@@ -131,8 +131,8 @@ def _login(client) -> None:
     assert response.status_code == 200
 
 
-def test_guardado_de_numeracion_envia_csrf(numeracion_csrf):
-    """El fetch incluye el token y el POST persiste la configuración."""
+def test_guardado_con_csrf_persiste_configuracion(numeracion_csrf):
+    """La configuración persiste cuando el cliente envía el token renderizado."""
     application, cuenta_id = numeracion_csrf
     client = application.test_client()
     _login(client)
@@ -174,8 +174,14 @@ def test_guardado_sin_csrf_es_rechazado(numeracion_csrf):
     assert response.status_code == 400
 
 
-@pytest.mark.parametrize("reference", ["series", "counter"])
-def test_configuracion_rechaza_referencia_inactiva_sin_guardado_parcial(numeracion_csrf, reference):
+@pytest.mark.parametrize(
+    ("reference", "expected_message"),
+    [
+        ("series", "La serie de numeración seleccionada no está activa."),
+        ("counter", "La chequera seleccionada no está activa."),
+    ],
+)
+def test_configuracion_rechaza_referencia_inactiva_sin_guardado_parcial(numeracion_csrf, reference, expected_message):
     """La configuración no persiste ninguna entrada si una referencia está inactiva."""
     application, account_id = numeracion_csrf
     with application.app_context():
@@ -205,11 +211,12 @@ def test_configuracion_rechaza_referencia_inactiva_sin_guardado_parcial(numeraci
     payload["naming_series_id" if reference == "series" else "external_counter_id"] = item_id
     response = client.post(
         f"/cash_management/bank-account/{account_id}/numbering-config",
-        json={"configs": [payload, {"payment_type": "receive", "use_external_counter": False}]},
+        json={"configs": [{"payment_type": "receive", "use_external_counter": False}, payload]},
         headers={"X-CSRFToken": _token(detail.get_data(as_text=True))},
     )
 
     assert response.status_code == 400
+    assert response.get_json() == {"status": "error", "message": expected_message}
     with application.app_context():
         assert (
             database.session.execute(database.select(BankAccountNumberingConfig).filter_by(bank_account_id=account_id))
@@ -219,8 +226,14 @@ def test_configuracion_rechaza_referencia_inactiva_sin_guardado_parcial(numeraci
         )
 
 
-@pytest.mark.parametrize("reference", ["series", "counter"])
-def test_configuracion_rechaza_tipo_incompatible_sin_guardado_parcial(numeracion_csrf, reference):
+@pytest.mark.parametrize(
+    ("reference", "expected_message"),
+    [
+        ("series", "La serie de numeración no corresponde al tipo de pago."),
+        ("counter", "El contador externo seleccionado debe ser una chequera."),
+    ],
+)
+def test_configuracion_rechaza_tipo_incompatible_sin_guardado_parcial(numeracion_csrf, reference, expected_message):
     """Una serie de otro doctype o un contador no-chequera se rechaza completo."""
     application, account_id = numeracion_csrf
     with application.app_context():
@@ -250,11 +263,12 @@ def test_configuracion_rechaza_tipo_incompatible_sin_guardado_parcial(numeracion
     payload["naming_series_id" if reference == "series" else "external_counter_id"] = item_id
     response = client.post(
         f"/cash_management/bank-account/{account_id}/numbering-config",
-        json={"configs": [payload, {"payment_type": "receive", "use_external_counter": False}]},
+        json={"configs": [{"payment_type": "receive", "use_external_counter": False}, payload]},
         headers={"X-CSRFToken": _token(detail.get_data(as_text=True))},
     )
 
     assert response.status_code == 400
+    assert response.get_json() == {"status": "error", "message": expected_message}
     with application.app_context():
         assert (
             database.session.execute(database.select(BankAccountNumberingConfig).filter_by(bank_account_id=account_id))
@@ -517,13 +531,8 @@ def test_la_restriccion_unica_de_configuracion_se_aplica_en_el_motor():
             database.session.add(
                 BankAccountNumberingConfig(bank_account_id=account_id, payment_type="pay", use_external_counter=False)
             )
-            with pytest.raises(IntegrityError) as error:
+            with pytest.raises(IntegrityError):
                 database.session.flush()
-            mensaje = str(error.value).lower()
-            assert "uq_bank_numbering_config" in mensaje or (
-                "bank_account_numbering_config.bank_account_id" in mensaje
-                and "bank_account_numbering_config.payment_type" in mensaje
-            )
             database.session.rollback()
             assert (
                 database.session.execute(

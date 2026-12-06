@@ -5,10 +5,8 @@
 
 from __future__ import annotations
 
-import cacao_accounting
 from html import unescape
 from html.parser import HTMLParser
-from pathlib import Path
 
 
 class _SmartSelectCollector(HTMLParser):
@@ -31,13 +29,6 @@ def _html(cliente, ruta: str) -> str:
     # El navegador decodifica las entidades HTML antes de ejecutar el Alpine;
     # comparar el texto ya decodificado evita depender del escape de Jinja.
     return unescape(respuesta.get_data(as_text=True))
-
-
-def test_macro_smart_select_expone_on_clear():
-    """La macro compartida permite conectar la limpieza del Smart Select."""
-    macro = (Path(cacao_accounting.__file__).parent / "templates" / "transaction_form_macros.html").read_text(encoding="utf-8")
-    assert "on_clear=None" in macro
-    assert 'onClear: {{ on_clear if on_clear else "null" }},' in macro
 
 
 def test_gasto_caja_chica_limpia_moneda_y_paso_del_importe(app, entorno_contable, authenticated_client):

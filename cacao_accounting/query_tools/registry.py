@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from cacao_accounting.i18n import _
 from cacao_accounting.query_tools.decorators import QueryTool
@@ -61,10 +61,13 @@ class Registry:
     @staticmethod
     def _isolated_tool(tool: QueryTool) -> QueryTool:
         """Copia los esquemas mutables para que el consumidor no altere el contrato."""
-        return replace(
-            tool,
-            parameters_schema=deepcopy(tool.parameters_schema),
-            response_schema=deepcopy(tool.response_schema),
+        return cast(
+            QueryTool,
+            replace(
+                tool,
+                parameters_schema=deepcopy(tool.parameters_schema),
+                response_schema=deepcopy(tool.response_schema),
+            ),
         )
 
     def get_tools_for_permissions(self, permissions: set[str]) -> list[dict[str, Any]]:

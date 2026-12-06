@@ -27,12 +27,31 @@ from cacao_accounting.contabilidad.posting import _lookup_exchange_rate
 from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.ledger_queries import primary_ledger_id
 from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS
+from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
 
 
 from cacao_accounting.i18n import _
 
 _EPOCH_DATE = date(1900, 1, 1)
 CASH_FORECAST_PERIODICITIES = frozenset({"weekly", "monthly"})
+
+
+def quantize_cash_forecast_amount(value: object, currency_code: str | None) -> Decimal:
+    """Validate and quantize a projected amount to its explicit currency."""
+    amount = coerce_decimal(
+        value,
+        "monto",
+        positive=True,
+        max_fractional_digits=MAX_CURRENCY_DECIMALS,
+    )
+    try:
+        amount = quantize_currency_amount(amount, currency_code)
+    except CurrencyPrecisionError as exc:
+        raise ValueError(_("La moneda del pronóstico requiere precisión decimal configurada.")) from exc
+    if amount <= 0:
+        raise ValueError(_("El monto debe ser mayor que cero."))
+    return amount
 
 
 class CashForecastConversionError(ValueError):

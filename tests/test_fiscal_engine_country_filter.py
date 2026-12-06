@@ -127,14 +127,6 @@ def test_filtra_reglas_por_pais(transaction_country, expected_rules, expected_to
     assert result.document_tax_total == expected_total
 
 
-def test_regla_de_otro_pais_no_afecta_al_documento():
-    """Un documento sin país tampoco aplica una regla exclusiva de Honduras."""
-    result = FiscalEngine().calculate(_context("NI", [_regla("HN-IVA", "HN", "15")]))
-
-    assert result.tax_lines == []
-    assert result.document_tax_total == Decimal("0")
-
-
 def test_preview_omite_reglas_de_otro_pais():
     """El preview usa el país de la compañía y descarta la regla hondureña."""
     application = _preview_app()

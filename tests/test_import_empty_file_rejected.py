@@ -17,13 +17,14 @@ from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, database
 from cacao_accounting.imports.models import ImportBatch, ImportBatchError
+from cacao_accounting.imports.readers.csv_reader import CSVReader
 from cacao_accounting.imports.services.import_service import ImportService
 
 HEADERS = "document_ref,fecha,cuenta,debito,credito\n"
 
 
 @pytest.fixture
-def empty_import_scenario(tmp_path):
+def empty_import_batch_scenario(tmp_path):
     """Create an empty CSV batch ready to validate or execute."""
     app = create_app(
         {
@@ -92,9 +93,11 @@ def _errors(app, batch_id: str) -> list[ImportBatchError]:
         return list(database.session.execute(database.select(ImportBatchError).filter_by(batch_id=batch_id)).scalars().all())
 
 
-def test_validation_rejects_a_file_without_data_rows(empty_import_scenario):
+def test_validation_rejects_a_file_without_data_rows(  # pylint: disable=redefined-outer-name
+    empty_import_batch_scenario,
+):
     """A header-only file finishes in state 7 with NO_DATA_ROWS."""
-    app, ids = empty_import_scenario
+    app, ids = empty_import_batch_scenario
 
     with app.app_context():
         assert ImportService().validate(ids["validate"]) is True
@@ -106,9 +109,11 @@ def test_validation_rejects_a_file_without_data_rows(empty_import_scenario):
     assert [error.error_type for error in errors] == ["NO_DATA_ROWS"]
 
 
-def test_execution_defensively_rejects_an_empty_legacy_batch(empty_import_scenario):
+def test_execution_defensively_rejects_an_empty_legacy_batch(  # pylint: disable=redefined-outer-name
+    empty_import_batch_scenario,
+):
     """A batch already in state 3 cannot complete with zero documents."""
-    app, ids = empty_import_scenario
+    app, ids = empty_import_batch_scenario
 
     with app.app_context():
         assert ImportService().execute(ids["execute"]) is True
@@ -116,11 +121,12 @@ def test_execution_defensively_rejects_an_empty_legacy_batch(empty_import_scenar
     batch = _batch(app, ids["execute"])
     assert batch.import_status == 7
     errors = _errors(app, ids["execute"])
-    assert len(errors) == 1
-    assert "no contiene filas" in errors[0].message.lower()
+    assert [(error.error_type, error.message) for error in errors] == [
+        ("FATAL_ERROR", "El archivo no contiene filas de datos.")
+    ]
 
 
-def test_worker_rejects_file_that_becomes_empty_after_execute(tmp_path):
+def test_worker_rejects_file_that_becomes_empty_after_execute(tmp_path, monkeypatch):
     """#1200: si el archivo queda vacío entre execute() y la lectura del worker.
 
     `execute()` lee y valida; el worker vuelve a leer. Si en ese intervalo el
@@ -171,20 +177,19 @@ def test_worker_rejects_file_that_becomes_empty_after_execute(tmp_path):
         database.session.commit()
         batch_id = batch.id
 
-        service = ImportService()
-        original_read = service._get_reader("csv").read
+        original_read = CSVReader.read
         calls = {"count": 0}
 
-        def racing_read(path):  # noqa: ANN001 - firma del lector
+        def racing_read(reader, path):  # noqa: ANN001 - firma del lector
             calls["count"] += 1
             # Primera lectura (execute): archivo con filas. Segunda (worker):
             # el archivo ya fue reemplazado por uno con solo encabezados.
             if calls["count"] == 2:
                 source.write_text(HEADERS, encoding="utf-8")
-            return original_read(path)
+            return original_read(reader, path)
 
-        service._get_reader = lambda _fmt: type("R", (), {"read": staticmethod(racing_read)})()  # type: ignore[assignment]
-        assert service.execute(batch_id) is True
+        monkeypatch.setattr(CSVReader, "read", racing_read)
+        assert ImportService().execute(batch_id) is True
 
         database.session.expire_all()
         final = database.session.get(ImportBatch, batch_id)
@@ -194,4 +199,7 @@ def test_worker_rejects_file_that_becomes_empty_after_execute(tmp_path):
     assert calls["count"] >= 2
     assert final.import_status == 7
     assert final.success_rows == 0
-    assert any("no contiene filas" in error.message.lower() for error in errors)
+    assert final.processed_rows == 0
+    assert [(error.error_type, error.message) for error in errors] == [
+        ("FATAL_ERROR", "El archivo no contiene filas de datos.")
+    ]

@@ -125,8 +125,13 @@ def test_admin_sin_asignaciones_no_ve_companias(escenario_admin_cloud):
     client = _login(application, ids["admin"])
     suffix = ids["suffix"]
 
-    ordenes = client.get(LISTA_OC).get_data(as_text=True)
-    proveedores = client.get(LISTA_PROVEEDORES).get_data(as_text=True)
+    respuesta_ordenes = client.get(LISTA_OC)
+    respuesta_proveedores = client.get(LISTA_PROVEEDORES)
+
+    assert respuesta_ordenes.status_code == 200
+    assert respuesta_proveedores.status_code == 200
+    ordenes = respuesta_ordenes.get_data(as_text=True)
+    proveedores = respuesta_proveedores.get_data(as_text=True)
 
     assert f"OC-A-{suffix}" not in ordenes and f"OC-B-{suffix}" not in ordenes
     assert "Proveedor Alpha" not in proveedores and "Proveedor Beta" not in proveedores
@@ -139,8 +144,13 @@ def test_admin_con_asignacion_ve_solo_esa_compania(escenario_admin_cloud):
     client = _login(application, ids["admin"])
     suffix = ids["suffix"]
 
-    ordenes = client.get(LISTA_OC).get_data(as_text=True)
-    proveedores = client.get(LISTA_PROVEEDORES).get_data(as_text=True)
+    respuesta_ordenes = client.get(LISTA_OC)
+    respuesta_proveedores = client.get(LISTA_PROVEEDORES)
+
+    assert respuesta_ordenes.status_code == 200
+    assert respuesta_proveedores.status_code == 200
+    ordenes = respuesta_ordenes.get_data(as_text=True)
+    proveedores = respuesta_proveedores.get_data(as_text=True)
 
     assert f"OC-A-{suffix}" in ordenes and f"OC-B-{suffix}" not in ordenes
     assert "Proveedor Alpha" in proveedores and "Proveedor Beta" not in proveedores

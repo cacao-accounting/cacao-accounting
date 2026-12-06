@@ -10,12 +10,12 @@ sugerencias manuales de conciliación. El 7 debe ser solo el fallback sin reglas
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
-from types import SimpleNamespace
 from uuid import uuid4
 
-from cacao_accounting.bancos.reconciliation_service import _resolve_rule_tolerances
-from cacao_accounting.database import BankMatchingRule, Entity, database
+from cacao_accounting.bancos.reconciliation_service import find_bank_reconciliation_candidates
+from cacao_accounting.database import Bank, BankAccount, BankMatchingRule, BankTransaction, Entity, PaymentEntry, database
 
 
 def _empresa(entorno) -> str:
@@ -38,39 +38,101 @@ def _regla(company: str, *, days: int, amount: str = "0", active: bool = True, a
     )
 
 
-def _transaccion(account: str = "BANCO-1832") -> SimpleNamespace:
-    return SimpleNamespace(bank_account_id=account)
+def _transaccion(company: str) -> tuple[BankTransaction, BankAccount]:
+    """Crea un movimiento real en una cuenta bancaria de la compañía."""
+    suffix = uuid4().hex[:8]
+    bank = Bank(name=f"Banco {suffix}", is_active=True)
+    database.session.add(bank)
+    database.session.flush()
+    account = BankAccount(
+        bank_id=bank.id,
+        company=company,
+        account_name=f"Cuenta {suffix}",
+        account_no=f"CTA-{suffix}",
+        currency="NIO",
+        is_active=True,
+    )
+    database.session.add(account)
+    database.session.flush()
+    transaction = BankTransaction(
+        bank_account_id=account.id,
+        posting_date=date(2026, 5, 15),
+        deposit=Decimal("100"),
+        withdrawal=Decimal("0"),
+        is_reconciled=False,
+    )
+    database.session.add(transaction)
+    database.session.flush()
+    return transaction, account
+
+
+def _pago(account: BankAccount, *, posting_date: date, amount: str) -> PaymentEntry:
+    """Crea un pago confirmado para el movimiento de la cuenta indicada."""
+    payment = PaymentEntry(
+        company=account.company,
+        posting_date=posting_date,
+        docstatus=1,
+        payment_type="receive",
+        bank_account_id=account.id,
+        currency="NIO",
+        received_amount=Decimal(amount),
+    )
+    database.session.add(payment)
+    database.session.flush()
+    return payment
 
 
 def test_la_regla_de_un_dia_goberna_la_ventana(entorno_contable_aislado):
-    """Una regla de 1 día debe devolver 1, no el fallback de 7."""
+    """Un pago dos días después queda fuera de una regla de un día."""
     app = entorno_contable_aislado.app
     empresa = _empresa(entorno_contable_aislado)
     with app.app_context():
-        _regla(empresa, days=1, amount="5")
+        transaction, account = _transaccion(empresa)
+        _regla(empresa, days=1, amount="5", account=account.id)
+        _pago(account, posting_date=date(2026, 5, 17), amount="105")
         database.session.commit()
 
-        assert _resolve_rule_tolerances(_transaccion(), empresa) == (1, Decimal("5"))
+        assert find_bank_reconciliation_candidates(transaction.id) == []
 
 
 def test_sin_reglas_se_conserva_el_fallback_de_siete_dias(entorno_contable_aislado):
-    """Sin reglas aplicables se mantienen los valores históricos."""
+    """Sin reglas aplicables un candidato situado en el séptimo día sigue siendo válido."""
     app = entorno_contable_aislado.app
     empresa = _empresa(entorno_contable_aislado)
     with app.app_context():
-        assert _resolve_rule_tolerances(_transaccion(), empresa) == (7, Decimal("0"))
+        transaction, account = _transaccion(empresa)
+        payment = _pago(account, posting_date=date(2026, 5, 22), amount="100")
+        database.session.commit()
+
+        candidates = find_bank_reconciliation_candidates(transaction.id)
+
+        assert len(candidates) == 1
+        assert (candidates[0].reference_id, candidates[0].amount, candidates[0].status) == (
+            payment.id,
+            Decimal("100"),
+            "exact",
+        )
 
 
 def test_varias_reglas_toman_la_ventana_mayor_entre_ellas(entorno_contable_aislado):
-    """Con dos reglas aplicables se usa la mayor ventana configurada."""
+    """La mayor ventana y tolerancia entre reglas aplicables incluye el candidato."""
     app = entorno_contable_aislado.app
     empresa = _empresa(entorno_contable_aislado)
     with app.app_context():
-        _regla(empresa, days=1, amount="2")
+        transaction, account = _transaccion(empresa)
+        _regla(empresa, days=1, amount="2", account=account.id)
         _regla(empresa, days=3, amount="4")
+        payment = _pago(account, posting_date=date(2026, 5, 17), amount="104")
         database.session.commit()
 
-        assert _resolve_rule_tolerances(_transaccion(), empresa) == (3, Decimal("4"))
+        candidates = find_bank_reconciliation_candidates(transaction.id)
+
+        assert len(candidates) == 1
+        assert (candidates[0].reference_id, candidates[0].amount, candidates[0].status) == (
+            payment.id,
+            Decimal("100"),
+            "exact",
+        )
 
 
 def test_las_reglas_inactivas_o_de_otra_cuenta_no_aplican(entorno_contable_aislado):
@@ -78,11 +140,31 @@ def test_las_reglas_inactivas_o_de_otra_cuenta_no_aplican(entorno_contable_aisla
     app = entorno_contable_aislado.app
     empresa = _empresa(entorno_contable_aislado)
     with app.app_context():
+        transaction, account = _transaccion(empresa)
+        other_account = BankAccount(
+            bank_id=account.bank_id,
+            company=empresa,
+            account_name=f"Otra {uuid4().hex[:8]}",
+            account_no=f"OTRA-{uuid4().hex[:8]}",
+            currency="NIO",
+            is_active=True,
+        )
+        database.session.add(other_account)
+        database.session.flush()
         otra = f"otra-{uuid4().hex[:6]}"
         database.session.add(Entity(code=otra, name="Otra", company_name="Otra SA", tax_id="X", currency="NIO"))
         database.session.flush()
-        _regla(empresa, days=1, active=False)
+        _regla(empresa, days=1, active=False, account=account.id)
+        _regla(empresa, days=2, account=other_account.id)
         _regla(otra, days=2)
+        payment = _pago(account, posting_date=date(2026, 5, 20), amount="100")
         database.session.commit()
 
-        assert _resolve_rule_tolerances(_transaccion(), empresa) == (7, Decimal("0"))
+        candidates = find_bank_reconciliation_candidates(transaction.id)
+
+        assert len(candidates) == 1
+        assert (candidates[0].reference_id, candidates[0].amount, candidates[0].status) == (
+            payment.id,
+            Decimal("100"),
+            "exact",
+        )

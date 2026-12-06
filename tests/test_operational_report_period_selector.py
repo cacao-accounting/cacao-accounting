@@ -39,5 +39,6 @@ def test_reporte_expone_el_ancla_de_compania(authenticated_client):
     """El formulario renderiza #report-company con el valor de la URL."""
     html = authenticated_client("admin").get("/reports/sales-by-customer?company=cacao").get_data(as_text=True)
 
-    assert 'id="report-company"' in html
-    assert 'value="cacao"' in html
+    assert '<input name="company" id="report-company" value="cacao"' in html
+    assert 'filterSources: ["#report-company"]' in html
+    assert 'requiredFilters: ["company"]' in html

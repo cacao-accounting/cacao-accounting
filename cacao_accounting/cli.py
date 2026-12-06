@@ -113,11 +113,23 @@ def _obtener_aplicacion():
     La aplicación se construye de forma perezosa para mantener rápida la
     invocación de comandos que no requieren el contexto completo, como
     ``--version``.
+
+    ``configuracion`` se resuelve al importar ``cacao_accounting.config``, pero
+    ``cacaoctl`` debe respetar ``DATABASE_URL`` del entorno vigente al crear la
+    app (por ejemplo, cuando la variable se inyecta tras cargar el módulo).
+    Por eso se re-evalúa aquí antes de construir la aplicación.
     """
     from cacao_accounting import create_app
-    from cacao_accounting.config import configuracion
+    from cacao_accounting.config import configuracion, resuelve_direccion_base_datos_entorno
 
-    return create_app(configuracion)
+    ajustes = dict(configuracion)
+    resuelta = resuelve_direccion_base_datos_entorno()
+    if resuelta is not None:
+        ajustes["SQLALCHEMY_DATABASE_URI"], opciones_motor = resuelta
+        if opciones_motor:
+            ajustes["SQLALCHEMY_ENGINE_OPTIONS"] = opciones_motor
+
+    return create_app(ajustes)
 
 
 def _entorno_actual() -> str:
@@ -298,7 +310,7 @@ def db_migrate(head: str, revision: str | None) -> None:
                 return
             target = revision or head
             before_revisions = tuple(str(r) for r in (estado.get("revisions") or []))
-            heads_set = set(str(h) for h in (estado.get("heads") or []))
+            heads_set = {str(h) for h in (estado.get("heads") or [])}
             alembic.upgrade(target=target)
             after_revisions = tuple(str(rev) for rev in alembic.current())
             if before_revisions == after_revisions and set(after_revisions) == heads_set:
@@ -652,6 +664,7 @@ completion.group = "System"  # type: ignore[attr-defined]
 
 def linea_comandos_main(as_module: bool = False) -> None:  # pragma: no cover
     """Ejecuta la linea de comandos con identidad propia de Cacao Accounting."""
+    del as_module
     linea_comandos.main(prog_name=NOMBRE_PROGRAMA, args=sys.argv[1:])
 
 

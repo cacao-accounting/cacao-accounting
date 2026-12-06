@@ -43,6 +43,8 @@ from cacao_accounting.database import (
 FECHA = date(2026, 10, 15)
 
 
+# This scenario builder seeds both AR/AP books, GL and no-GL source documents.
+# pylint: disable=too-many-locals
 def _crear_app():
     application = create_app(
         {
@@ -457,6 +459,7 @@ def test_apertura_sintetica_sin_tasa_bloquea_el_registro():
                     FECHA,
                 )
             database.session.rollback()
+            assert _sin_aperturas(ids["factura_sin_gl"])
     finally:
         with application.app_context():
             database.session.remove()
@@ -512,7 +515,7 @@ def test_apertura_sintetica_sin_tasa_de_documento_bloquea_el_registro():
                     FECHA,
                 )
             database.session.rollback()
-            assert database.session.execute(database.select(ARAPLedgerBookEntry.id)).scalar_one_or_none() is None
+            assert _sin_aperturas(ids["factura_usd_sin_gl"])
     finally:
         with application.app_context():
             database.session.remove()
@@ -743,20 +746,7 @@ def test_apertura_sintetica_del_pago_sin_tasa_bloquea_el_registro():
                     FECHA,
                 )
             database.session.rollback()
-            assert (
-                database.session.execute(
-                    database.select(ARAPLedgerEntry.id).filter_by(document_id=ids["pago_usd_sin_gl"])
-                ).scalar_one_or_none()
-                is None
-            )
-            assert (
-                database.session.execute(
-                    database.select(ARAPLedgerBookEntry.id)
-                    .join(ARAPLedgerEntry, ARAPLedgerBookEntry.ledger_entry_id == ARAPLedgerEntry.id)
-                    .where(ARAPLedgerEntry.document_id == ids["pago_usd_sin_gl"])
-                ).scalar_one_or_none()
-                is None
-            )
+            assert _sin_aperturas(ids["pago_usd_sin_gl"])
     finally:
         with application.app_context():
             database.session.remove()

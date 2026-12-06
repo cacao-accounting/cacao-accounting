@@ -182,7 +182,7 @@ def load_cash_flow_mappings(company: str) -> dict[str, str]:
             CashFlowAccountMapping.company == company
         )
     ).all()
-    return {account_id: section for account_id, section in rows}
+    return dict(rows)
 
 
 def save_cash_flow_mappings(company: str, overrides: dict[str, str | None]) -> None:
@@ -212,12 +212,11 @@ def save_cash_flow_mappings(company: str, overrides: dict[str, str | None]) -> N
             raise ValueError(_("Las cuentas de ingresos, costos y gastos no se mapean a secciones del estado de flujo."))
         clean[account_id] = section
 
-    existing = {
-        account_id: mapping
-        for account_id, mapping in database.session.execute(
+    existing: dict[str, CashFlowAccountMapping] = dict(
+        database.session.execute(
             select(CashFlowAccountMapping.account_id, CashFlowAccountMapping).where(CashFlowAccountMapping.company == company)
         ).all()
-    }
+    )
     # Solo se tocan los mapeos de las cuentas presentes en ``overrides``; los
     # omitidos se conservan para que un POST parcial no los elimine.
     for account_id, mapping in existing.items():

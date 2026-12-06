@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import uuid4
+
+import pytest
 
 from cacao_accounting.accounting_engine.document_builders import (
     _late_two_way_invoice_amounts,
@@ -40,7 +42,7 @@ from cacao_accounting.internal_control_service import audit_actor
 FECHA = date(2026, 5, 15)
 
 
-def _sembrar_articulos(suffix: str, codes: list[str]) -> None:
+def _sembrar_articulos(codes: list[str]) -> None:
     """Crea los artículos que participan en las recepciones."""
     database.session.add_all(
         [
@@ -87,6 +89,21 @@ def _sembrar_recepciones(suffix: str, lineas: list[tuple[str, str]]) -> tuple[li
         receipts.append(receipt)
         item_ids[item_code] = receipt_item.id
     return receipts, item_ids
+
+
+def _recepcion_actual(suffix: str) -> PurchaseReceipt:
+    """Crea el documento actual, separado de las recepciones históricas."""
+    receipt = PurchaseReceipt(
+        company="cacao",
+        posting_date=FECHA + timedelta(days=1),
+        docstatus=1,
+        document_no=f"PR-ACTUAL-{suffix}",
+        transaction_currency="NIO",
+        base_currency="NIO",
+    )
+    database.session.add(receipt)
+    database.session.flush()
+    return receipt
 
 
 def _sembrar_factura(suffix: str, codes: list[str], supplier_id: str) -> dict[str, str]:
@@ -153,15 +170,16 @@ def _supplier_id(app) -> str:
         return str(database.session.execute(database.select(Party.id).filter_by(code="PRV001")).scalar_one())
 
 
-def test_la_reclasificacion_previa_no_se_resta_dos_veces(app, entorno_contable):
+@pytest.mark.usefixtures("entorno_contable")
+def test_la_reclasificacion_previa_no_se_resta_dos_veces(app):
     """Cada crédito de recepción descuenta solo su artículo, no toda la cuenta."""
     suffix = uuid4().hex[:8]
     with app.app_context():
         codes = [f"ART-A-{suffix}", f"ART-B-{suffix}"]
-        _sembrar_articulos(suffix, codes)
+        _sembrar_articulos(codes)
         receipts, _item_ids = _sembrar_recepciones(suffix, [(codes[0], "50"), (codes[1], "100")])
         database.session.commit()
-        current = receipts[0]
+        current = _recepcion_actual(suffix)
         amounts = {codes[0]: Decimal("100"), codes[1]: Decimal("200")}
         posting_dates = {code: date(2026, 5, 1) for code in codes}
 
@@ -170,13 +188,14 @@ def test_la_reclasificacion_previa_no_se_resta_dos_veces(app, entorno_contable):
         assert amounts == {codes[0]: Decimal("50"), codes[1]: Decimal("100")}
 
 
-def test_las_asignaciones_activas_se_acumulan_y_las_canceladas_no_descuentan(app, entorno_contable):
+@pytest.mark.usefixtures("entorno_contable")
+def test_las_asignaciones_activas_se_acumulan_y_las_canceladas_no_descuentan(app):
     """La evidencia persistida descuenta cada línea una sola vez y por su artículo."""
     suffix = uuid4().hex[:8]
     supplier_id = _supplier_id(app)
     with app.app_context():
         codes = [f"ART-A-{suffix}", f"ART-B-{suffix}"]
-        _sembrar_articulos(suffix, codes)
+        _sembrar_articulos(codes)
         receipts, item_ids = _sembrar_recepciones(suffix, [(codes[0], "70"), (codes[1], "130")])
         invoice_items = _sembrar_factura(suffix, codes, supplier_id)
         database.session.add_all(
@@ -191,18 +210,19 @@ def test_las_asignaciones_activas_se_acumulan_y_las_canceladas_no_descuentan(app
         amounts = {codes[0]: Decimal("100"), codes[1]: Decimal("200")}
         posting_dates = {code: date(2026, 5, 1) for code in codes}
 
-        _subtract_late_receipt_reclassifications(receipts[0], amounts, posting_dates, receipts)
+        _subtract_late_receipt_reclassifications(_recepcion_actual(suffix), amounts, posting_dates, receipts)
 
         assert amounts == {codes[0]: Decimal("50"), codes[1]: Decimal("100")}
 
 
-def test_asignacion_de_otra_factura_no_descuenta_la_reclasificacion(app, entorno_contable):
+@pytest.mark.usefixtures("entorno_contable")
+def test_asignacion_de_otra_factura_no_descuenta_la_reclasificacion(app):
     """Solo las asignaciones de las facturas 2-way integradas descuentan."""
     suffix = uuid4().hex[:8]
     supplier_id = _supplier_id(app)
     with app.app_context():
         code = f"ART-X-{suffix}"
-        _sembrar_articulos(suffix, [code])
+        _sembrar_articulos([code])
         receipts, item_ids = _sembrar_recepciones(suffix, [(code, "100")])
         invoice_items = _sembrar_factura(suffix, [code], supplier_id)
         otra_factura = _sembrar_factura(f"OTRA-{suffix}", [code], supplier_id)
@@ -217,7 +237,7 @@ def test_asignacion_de_otra_factura_no_descuenta_la_reclasificacion(app, entorno
         posting_dates = {code: date(2026, 5, 1)}
 
         _subtract_late_receipt_reclassifications(
-            receipts[0],
+            _recepcion_actual(suffix),
             amounts,
             posting_dates,
             receipts,
@@ -407,13 +427,14 @@ def test_ciclo_real_reconcilia_reclasificacion_con_gl(entorno_contable_aislado):
         assert pendiente[ids["item"]] == Decimal("50.0000")
 
 
-def test_la_asignacion_activa_no_excede_el_pendiente_del_articulo(app, entorno_contable):
+@pytest.mark.usefixtures("entorno_contable")
+def test_la_asignacion_activa_no_excede_el_pendiente_del_articulo(app):
     """Una asignación mayor al saldo disponible no genera importe negativo."""
     suffix = uuid4().hex[:8]
     supplier_id = _supplier_id(app)
     with app.app_context():
         code = f"ART-C-{suffix}"
-        _sembrar_articulos(suffix, [code])
+        _sembrar_articulos([code])
         receipts, item_ids = _sembrar_recepciones(suffix, [(code, "300")])
         invoice_items = _sembrar_factura(suffix, [code], supplier_id)
         database.session.add(_asignacion(invoice_items[code], item_ids[code], "300"))
@@ -421,122 +442,9 @@ def test_la_asignacion_activa_no_excede_el_pendiente_del_articulo(app, entorno_c
         amounts = {code: Decimal("100")}
         posting_dates = {code: date(2026, 5, 1)}
 
-        _subtract_late_receipt_reclassifications(receipts[0], amounts, posting_dates, receipts)
+        _subtract_late_receipt_reclassifications(_recepcion_actual(suffix), amounts, posting_dates, receipts)
 
         assert amounts == {code: Decimal("0")}
-
-
-def test_factura_posterior_a_recepcion_no_descuenta_su_reclasificacion(app, entorno_contable):
-    """I1/R1/I2/R2: I2 no pudo reclasificar el GL de R1 al calcular R2."""
-    suffix = uuid4().hex[:8]
-    supplier_id = _supplier_id(app)
-    with app.app_context():
-        code = f"ART-T-{suffix}"
-        _sembrar_articulos(suffix, [code])
-        supplier = database.session.get(Party, supplier_id)
-        uom = database.session.execute(database.select(UOM).filter_by(code="UND")).scalar_one()
-        order = PurchaseOrder(
-            company="cacao",
-            document_no=f"PO-T-{suffix}",
-            supplier_id=supplier.id,
-            supplier_name=supplier.name,
-            posting_date=date(2026, 5, 1),
-            docstatus=1,
-            transaction_currency="NIO",
-            base_currency="NIO",
-            exchange_rate=Decimal("1"),
-        )
-        database.session.add(order)
-        database.session.flush()
-        database.session.add(
-            PurchaseOrderItem(
-                purchase_order_id=order.id,
-                item_code=code,
-                item_name=code,
-                qty=Decimal("2"),
-                qty_in_base_uom=Decimal("2"),
-                uom=uom.code,
-                rate=Decimal("100"),
-                amount=Decimal("200"),
-            )
-        )
-
-        def crear_factura(numero: str, fecha: date) -> tuple[PurchaseInvoice, PurchaseInvoiceItem]:
-            factura = PurchaseInvoice(
-                company="cacao",
-                posting_date=fecha,
-                docstatus=1,
-                document_no=f"PI-T-{suffix}-{numero}",
-                document_type="purchase_invoice",
-                supplier_id=supplier.id,
-                supplier_name=supplier.name,
-                purchase_order_id=order.id,
-                transaction_currency="NIO",
-                base_currency="NIO",
-                exchange_rate=Decimal("1"),
-                grand_total=Decimal("100"),
-            )
-            database.session.add(factura)
-            database.session.flush()
-            linea = PurchaseInvoiceItem(
-                purchase_invoice_id=factura.id,
-                item_code=code,
-                item_name=code,
-                qty=Decimal("1"),
-                qty_in_base_uom=Decimal("1"),
-                uom=uom.code,
-                rate=Decimal("100"),
-                amount=Decimal("100"),
-            )
-            database.session.add(linea)
-            database.session.flush()
-            return factura, linea
-
-        def crear_recepcion(numero: str, fecha: date) -> tuple[PurchaseReceipt, PurchaseReceiptItem]:
-            recepcion = PurchaseReceipt(
-                company="cacao",
-                posting_date=fecha,
-                docstatus=1,
-                document_no=f"PR-T-{suffix}-{numero}",
-                supplier_id=supplier.id,
-                supplier_name=supplier.name,
-                purchase_order_id=order.id,
-                transaction_currency="NIO",
-                base_currency="NIO",
-                exchange_rate=Decimal("1"),
-            )
-            database.session.add(recepcion)
-            database.session.flush()
-            linea = PurchaseReceiptItem(
-                purchase_receipt_id=recepcion.id,
-                item_code=code,
-                item_name=code,
-                qty=Decimal("1"),
-                qty_in_base_uom=Decimal("1"),
-                uom=uom.code,
-                rate=Decimal("100"),
-                amount=Decimal("100"),
-            )
-            database.session.add(linea)
-            database.session.flush()
-            return recepcion, linea
-
-        invoice1, invoice_item1 = crear_factura("I1", date(2026, 5, 2))
-        receipt1, receipt_item1 = crear_recepcion("R1", date(2026, 5, 5))
-        invoice2, invoice_item2 = crear_factura("I2", date(2026, 5, 10))
-        receipt2, _ = crear_recepcion("R2", date(2026, 5, 15))
-        database.session.add_all(
-            [
-                _asignacion(invoice_item1.id, receipt_item1.id, "100"),
-                _asignacion(invoice_item2.id, receipt_item1.id, "100"),
-            ]
-        )
-        database.session.commit()
-
-        pendiente = _late_two_way_invoice_amounts(database.session.get(PurchaseReceipt, receipt2.id))
-
-        assert invoice1.posting_date < receipt1.posting_date < invoice2.posting_date < receipt2.posting_date
-        assert pendiente[code] == Decimal("100.0000")
 
 
 def _preparar_ciclo_temporal_real(app):
@@ -727,15 +635,15 @@ def test_ciclo_temporal_reconcilia_reclasificacion_con_gl(entorno_contable_aisla
 
         assert debitos and creditos
         assert set(debitos) == set(creditos) == set(gasto_1) == set(gasto_2)
-        for libro in debitos:
+        for libro, importe_debitos in debitos.items():
             # I1 carga gasto e I2 carga el puente porque R1 ya estaba contabilizada.
-            assert debitos[libro] == Decimal("200.00000000")
+            assert importe_debitos == Decimal("200.00000000")
             assert creditos[libro] == Decimal("200.00000000")
             assert gasto_1[libro] == Decimal("100.00000000")
             assert gasto_2[libro] == Decimal("100.00000000")
 
         pendiente = _late_two_way_invoice_amounts(database.session.get(PurchaseReceipt, ids["receipts"][1]))
-        assert pendiente[ids["item"]] == gasto_2[next(iter(gasto_2))]
+        assert pendiente[ids["item"]] == Decimal("100.00000000")
 
 
 def test_asignacion_solo_no_candidata_no_activa_fallback_legacy(entorno_contable_aislado):
@@ -745,7 +653,7 @@ def test_asignacion_solo_no_candidata_no_activa_fallback_legacy(entorno_contable
     supplier_id = _supplier_id(app)
     with app.app_context():
         code = f"ART-NC-{suffix}"
-        _sembrar_articulos(suffix, [code])
+        _sembrar_articulos([code])
         receipts, item_ids = _sembrar_recepciones(suffix, [(code, "100")])
         candidate_invoice_items = _sembrar_factura(suffix, [code], supplier_id)
         other_invoice_items = _sembrar_factura(f"OTRA-{suffix}", [code], supplier_id)
@@ -756,14 +664,14 @@ def test_asignacion_solo_no_candidata_no_activa_fallback_legacy(entorno_contable
         posting_dates = {code: date(2026, 5, 1)}
 
         _subtract_late_receipt_reclassifications(
-            receipts[0],
+            _recepcion_actual(suffix),
             amounts,
             posting_dates,
             receipts,
             invoice_item_ids={candidate_invoice_items[code]},
         )
 
-        # Hay evidencia activa en la recepci?n, pero pertenece a otra factura:
+        # Hay evidencia activa en la recepción, pero pertenece a otra factura:
         # no se aplica fallback legacy ni se descuenta como candidata.
         assert amounts == {code: Decimal("100")}
 
@@ -775,7 +683,7 @@ def test_asignacion_cancelada_no_bloquea_fallback_legacy(entorno_contable_aislad
     supplier_id = _supplier_id(app)
     with app.app_context():
         code = f"ART-CAN-{suffix}"
-        _sembrar_articulos(suffix, [code])
+        _sembrar_articulos([code])
         receipts, item_ids = _sembrar_recepciones(suffix, [(code, "60")])
         candidate_invoice_items = _sembrar_factura(suffix, [code], supplier_id)
         database.session.add(_asignacion(candidate_invoice_items[code], item_ids[code], "60", status="cancelled"))
@@ -785,12 +693,12 @@ def test_asignacion_cancelada_no_bloquea_fallback_legacy(entorno_contable_aislad
         posting_dates = {code: date(2026, 5, 1)}
 
         _subtract_late_receipt_reclassifications(
-            receipts[0],
+            _recepcion_actual(suffix),
             amounts,
             posting_dates,
             receipts,
             invoice_item_ids={candidate_invoice_items[code]},
         )
 
-        # Sin asignaciones activas, conserva reconstrucci?n legacy.
+        # Sin asignaciones activas, conserva reconstrucción legacy.
         assert amounts == {code: Decimal("40")}

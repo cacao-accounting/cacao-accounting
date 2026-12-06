@@ -10,13 +10,10 @@ from decimal import Decimal
 from uuid import uuid4
 
 from flask_login import login_user
+import pytest
 
 from cacao_accounting.approval_engine import approved_execution
-from cacao_accounting.contabilidad.cancellation_service import (
-    _stock_consumption_is_active,
-    active_cancellation_dependencies,
-)
-from cacao_accounting.contabilidad.posting_service import cancel_document, post_stock_entry
+from cacao_accounting.contabilidad.posting_service import PostingError, cancel_document, post_stock_entry
 from cacao_accounting.database import (
     Accounts,
     CompanyDefaultAccount,
@@ -113,10 +110,24 @@ def test_cancelar_origen_permite_consumo_cuyo_voucher_ya_fue_anulado(entorno_con
         consumer = _post_adjustment(app, item_code, warehouse_code, ("adjustment_negative", "2", "20"))
         actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
 
-        dependencies = active_cancellation_dependencies(source, "stock_entry", source.id)
-        assert [(dependency.kind, dependency.identifier) for dependency in dependencies] == [
-            ("consumo de inventario", consumer.id)
-        ]
+        with audit_actor(actor.id, actor.name), approved_execution(source, actor.id):
+            with pytest.raises(PostingError, match="efectos activos"):
+                cancel_document(
+                    source,
+                    reason="No anular mientras exista consumo activo",
+                    actor_user_id=actor.id,
+                    cancellation_date=source.posting_date,
+                )
+        assert database.session.get(StockEntry, source.id).docstatus == 1
+        assert (
+            not database.session.execute(database.select(StockLedgerEntry).filter_by(voucher_id=source.id, is_cancelled=True))
+            .scalars()
+            .all()
+        )
+        source_layer = (
+            database.session.execute(database.select(StockValuationLayer).filter_by(voucher_id=source.id)).scalars().one()
+        )
+        assert source_layer.qty == Decimal("5")
 
         with audit_actor(actor.id, actor.name), approved_execution(consumer, actor.id):
             cancel_document(
@@ -130,7 +141,7 @@ def test_cancelar_origen_permite_consumo_cuyo_voucher_ya_fue_anulado(entorno_con
         consumer_layers = (
             database.session.execute(database.select(StockValuationLayer).filter_by(voucher_id=consumer.id)).scalars().all()
         )
-        assert sum((layer.qty for layer in consumer_layers), Decimal("0")) == Decimal("0")
+        assert sorted(layer.qty for layer in consumer_layers) == [Decimal("-2"), Decimal("2")]
         assert database.session.get(StockEntry, consumer.id).docstatus == 2
 
         with audit_actor(actor.id, actor.name), approved_execution(source, actor.id):
@@ -147,16 +158,61 @@ def test_cancelar_origen_permite_consumo_cuyo_voucher_ya_fue_anulado(entorno_con
         source_layers = (
             database.session.execute(database.select(StockValuationLayer).filter_by(voucher_id=source.id)).scalars().all()
         )
-        assert sum((layer.qty for layer in source_layers), Decimal("0")) == Decimal("0")
+        assert sorted(layer.qty for layer in source_layers) == [Decimal("-5"), Decimal("5")]
         source_movements = (
             database.session.execute(database.select(StockLedgerEntry).filter_by(voucher_id=source.id)).scalars().all()
         )
         assert len(source_movements) == 2
-        assert sum((movement.qty_change for movement in source_movements), Decimal("0")) == Decimal("0")
+        assert sorted(movement.qty_change for movement in source_movements) == [Decimal("-5"), Decimal("5")]
 
 
-def test_consumer_sin_tipo_o_documento_resoluble_bloquea_por_seguridad(entorno_contable_aislado) -> None:
-    """No se libera evidencia de consumo si su documento de origen es desconocido o falta."""
-    with entorno_contable_aislado.app.app_context():
-        assert _stock_consumption_is_active("unknown_voucher", "missing-consumer") is True
-        assert _stock_consumption_is_active("stock_entry", "missing-consumer") is True
+def test_consumo_con_documento_origen_inexistente_bloquea_cancelacion(entorno_contable_aislado) -> None:
+    """Una salida sin comprobante resoluble conserva el bloqueo de la capa consumida."""
+    app = entorno_contable_aislado.app
+    item_code = f"ORPHAN-{uuid4().hex[:8].upper()}"
+    warehouse_code = f"ORPHW-{uuid4().hex[:8].upper()}"
+    with app.app_context():
+        _prepare_inventory_accounts(item_code, warehouse_code)
+        source = _post_adjustment(app, item_code, warehouse_code, ("adjustment_positive", "5", "50"))
+        source_layer = (
+            database.session.execute(database.select(StockValuationLayer).filter_by(voucher_id=source.id)).scalars().first()
+        )
+        assert source_layer is not None
+        database.session.add(
+            StockValuationLayer(
+                item_code=item_code,
+                warehouse=warehouse_code,
+                company="cacao",
+                qty=Decimal("-1"),
+                rate=Decimal("10"),
+                stock_value_difference=Decimal("-10"),
+                remaining_qty=Decimal("0"),
+                remaining_stock_value=Decimal("0"),
+                voucher_type="unknown_voucher",
+                voucher_id="missing-consumer",
+                posting_date=source.posting_date,
+                source_layer_id=source_layer.id,
+            )
+        )
+        database.session.commit()
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+
+        with audit_actor(actor.id, actor.name), approved_execution(source, actor.id):
+            with pytest.raises(PostingError, match="efectos activos"):
+                cancel_document(
+                    source,
+                    reason="No liberar una capa con consumo no resoluble",
+                    actor_user_id=actor.id,
+                    cancellation_date=source.posting_date,
+                )
+
+        assert database.session.get(StockEntry, source.id).docstatus == 1
+        assert (
+            not database.session.execute(database.select(StockLedgerEntry).filter_by(voucher_id=source.id, is_cancelled=True))
+            .scalars()
+            .all()
+        )
+        source_layer = (
+            database.session.execute(database.select(StockValuationLayer).filter_by(voucher_id=source.id)).scalars().one()
+        )
+        assert source_layer.qty == Decimal("5")

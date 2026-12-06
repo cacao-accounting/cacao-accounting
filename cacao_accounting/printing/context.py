@@ -14,6 +14,9 @@ from cacao_accounting.database import Bank, BankAccount, Entity, ExternalCounter
 from cacao_accounting.i18n import _get_locale
 from cacao_accounting.num2words import numero_a_letras
 
+MANAGUA_NICARAGUA = "Managua, Nicaragua"
+DOCUMENT_STATUS = "Document status"
+
 SPANISH_MONTHS = [
     "",
     "Enero",
@@ -93,6 +96,7 @@ def build_journal_entry_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a journal entry."""
+    del options
     from cacao_accounting.database import Accounts, ComprobanteContable, ComprobanteContableDetalle
 
     document = database.session.get(ComprobanteContable, document_id)
@@ -150,6 +154,7 @@ def build_sales_invoice_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a sales invoice."""
+    del options
     from cacao_accounting.database import SalesInvoice, SalesInvoiceItem
 
     return _build_invoice_context(
@@ -171,6 +176,7 @@ def build_purchase_invoice_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a purchase invoice."""
+    del options
     from cacao_accounting.database import PurchaseInvoice, PurchaseInvoiceItem
 
     return _build_invoice_context(
@@ -192,6 +198,7 @@ def build_purchase_order_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a purchase order."""
+    del options
     from cacao_accounting.database import PurchaseOrder, PurchaseOrderItem
 
     return _build_line_document_context(
@@ -212,6 +219,7 @@ def build_delivery_note_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a delivery note."""
+    del options
     from cacao_accounting.database import DeliveryNote, DeliveryNoteItem
 
     return _build_line_document_context(
@@ -232,6 +240,7 @@ def build_stock_entry_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for an inventory movement."""
+    del options
     from cacao_accounting.database import StockEntry, StockEntryItem
 
     return _build_line_document_context(
@@ -252,6 +261,7 @@ def build_quotation_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a sales quotation."""
+    del options
     from cacao_accounting.database import SalesQuotation, SalesQuotationItem
 
     return _build_line_document_context(
@@ -272,6 +282,7 @@ def build_sales_order_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a sales order."""
+    del options
     from cacao_accounting.database import SalesOrder, SalesOrderItem
 
     return _build_line_document_context(
@@ -292,6 +303,7 @@ def build_sales_request_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a sales request."""
+    del options
     from cacao_accounting.database import SalesRequest, SalesRequestItem
 
     return _build_line_document_context(
@@ -312,6 +324,7 @@ def build_purchase_request_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a purchase request."""
+    del options
     from cacao_accounting.database import PurchaseRequest, PurchaseRequestItem
 
     return _build_line_document_context(
@@ -332,6 +345,7 @@ def build_supplier_quotation_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a supplier quotation."""
+    del options
     from cacao_accounting.database import SupplierQuotation, SupplierQuotationItem
 
     return _build_line_document_context(
@@ -352,6 +366,7 @@ def build_request_for_quotation_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a request for quotation."""
+    del options
     from cacao_accounting.database import PurchaseQuotation, PurchaseQuotationItem
 
     return _build_line_document_context(
@@ -372,6 +387,7 @@ def build_purchase_receipt_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a purchase receipt."""
+    del options
     from cacao_accounting.database import PurchaseReceipt, PurchaseReceiptItem
 
     return _build_line_document_context(
@@ -392,6 +408,7 @@ def build_landed_cost_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a landed cost voucher."""
+    del options
     from cacao_accounting.database import ImportLandedCost, ImportLandedCostItem
 
     return _build_line_document_context(
@@ -494,6 +511,7 @@ def build_check_print_context(
 
 def build_check_sample_context(user: Any = None, company: Any = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build a sample check context for format preview and editing."""
+    del company, user
     context = _sample_common_context()
     amount = Decimal("1250.50")
     curr = "NIO"
@@ -530,6 +548,7 @@ def build_payment_entry_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a payment entry."""
+    del options
     from cacao_accounting.database import PaymentEntry, PaymentReference
 
     document = database.session.get(PaymentEntry, document_id)
@@ -569,6 +588,7 @@ def build_withholding_certificate_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for a fiscal withholding certificate."""
+    del options
     from cacao_accounting.database import PaymentEntry, WithholdingCertificate
     from cacao_accounting.withholding_service import withholding_certificate_lines
 
@@ -593,6 +613,7 @@ def build_withholding_certificate_print_context(
 
 def build_withholding_certificate_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a configurable sample withholding certificate context."""
+    del user, company
     context = _sample_common_context()
     context["withholding_certificate"] = {
         "number": "RET-2026-00001",
@@ -623,6 +644,7 @@ def build_exchange_revaluation_print_context(
     options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build print context for an exchange revaluation run."""
+    del options
     from cacao_accounting.database import ExchangeRevaluation, ExchangeRevaluationItem
 
     document = database.session.get(ExchangeRevaluation, document_id)
@@ -660,6 +682,7 @@ def build_exchange_revaluation_print_context(
 
 def build_journal_entry_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample journal entry context."""
+    del user, company
     context = _sample_common_context()
     context["journal_entry"] = {
         "number": "JOU-2026-00001",
@@ -693,6 +716,7 @@ def build_journal_entry_sample_context(user: Any = None, company: Any = None) ->
 
 def build_sales_invoice_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample invoice context."""
+    del company, user
     context = _sample_common_context()
     context["invoice"] = {
         "number": "FAC-2026-00001",
@@ -715,6 +739,7 @@ def build_sales_invoice_sample_context(user: Any = None, company: Any = None) ->
 
 def build_purchase_invoice_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample purchase invoice context."""
+    del company, user
     context = _sample_common_context()
     context["invoice"] = {
         "number": "PI-2026-00001",
@@ -737,6 +762,7 @@ def build_purchase_invoice_sample_context(user: Any = None, company: Any = None)
 
 def build_purchase_order_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample purchase order context."""
+    del user, company
     context = _sample_common_context()
     context["purchase_order"] = {
         "number": "PO-2026-00001",
@@ -754,6 +780,7 @@ def build_purchase_order_sample_context(user: Any = None, company: Any = None) -
 
 def build_delivery_note_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample delivery note context."""
+    del company, user
     context = _sample_common_context()
     context["receipt"] = {
         "number": "DEL-2026-00001",
@@ -771,6 +798,7 @@ def build_delivery_note_sample_context(user: Any = None, company: Any = None) ->
 
 def build_sales_order_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample sales order context."""
+    del user, company
     context = _sample_common_context()
     context["sales_order"] = {
         "number": "SO-2026-00001",
@@ -788,6 +816,7 @@ def build_sales_order_sample_context(user: Any = None, company: Any = None) -> d
 
 def build_sales_request_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample sales request context."""
+    del company, user
     context = _sample_common_context()
     context["sales_request"] = {
         "number": "SR-2026-00001",
@@ -805,6 +834,7 @@ def build_sales_request_sample_context(user: Any = None, company: Any = None) ->
 
 def build_purchase_request_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample purchase request context."""
+    del user, company
     context = _sample_common_context()
     context["purchase_request"] = {
         "number": "PR-2026-00001",
@@ -822,6 +852,7 @@ def build_purchase_request_sample_context(user: Any = None, company: Any = None)
 
 def build_supplier_quotation_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample supplier quotation context."""
+    del company, user
     context = _sample_common_context()
     context["supplier_quotation"] = {
         "number": "SQ-2026-00001",
@@ -839,6 +870,7 @@ def build_supplier_quotation_sample_context(user: Any = None, company: Any = Non
 
 def build_request_for_quotation_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample request for quotation context."""
+    del company, user
     context = _sample_common_context()
     context["request_for_quotation"] = {
         "number": "RFQ-2026-00001",
@@ -856,6 +888,7 @@ def build_request_for_quotation_sample_context(user: Any = None, company: Any = 
 
 def build_purchase_receipt_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample purchase receipt context."""
+    del user, company
     context = _sample_common_context()
     context["purchase_receipt"] = {
         "number": "REC-2026-00001",
@@ -873,6 +906,7 @@ def build_purchase_receipt_sample_context(user: Any = None, company: Any = None)
 
 def build_landed_cost_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample landed cost voucher context."""
+    del company, user
     context = _sample_common_context()
     context["landed_cost"] = {
         "number": "LC-2026-00001",
@@ -889,6 +923,7 @@ def build_landed_cost_sample_context(user: Any = None, company: Any = None) -> d
 
 def build_payment_entry_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample payment context."""
+    del company, user
     context = _sample_common_context()
     context["payment"] = {
         "number": "PAY-2026-00001",
@@ -904,6 +939,7 @@ def build_payment_entry_sample_context(user: Any = None, company: Any = None) ->
 
 def build_stock_entry_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample inventory movement context."""
+    del company, user
     context = _sample_common_context()
     context["adjustment"] = {
         "number": "STE-2026-00001",
@@ -921,6 +957,7 @@ def build_stock_entry_sample_context(user: Any = None, company: Any = None) -> d
 
 def build_exchange_revaluation_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample exchange revaluation context."""
+    del user, company
     context = _sample_common_context()
     context["revaluation"] = {
         "number": "REV-2026-00001",
@@ -945,6 +982,7 @@ def build_exchange_revaluation_sample_context(user: Any = None, company: Any = N
 
 def build_quotation_sample_context(user: Any = None, company: Any = None) -> dict[str, Any]:
     """Build a sample quotation context."""
+    del company, user
     context = _sample_common_context()
     context["quote"] = {
         "number": "QUO-2026-00001",
@@ -1052,7 +1090,7 @@ def _sample_common_context() -> dict[str, Any]:
             "name": "Example Company S.A.",
             "legal_name": "Example Company Sociedad Anonima",
             "tax_id": "J0310000000001",
-            "address": "Managua, Nicaragua",
+            "address": MANAGUA_NICARAGUA,
             "phone": "+505 2222 0000",
             "email": "info@example.com",
             "website": "www.example.com",
@@ -1077,7 +1115,7 @@ def _sample_party(party_type: str = "customer") -> dict[str, str]:
             "legal_name": "Example Supplier S.A.",
             "commercial_name": "Example Supplier",
             "tax_id": "J0310000000003",
-            "address": "Managua, Nicaragua",
+            "address": MANAGUA_NICARAGUA,
             "phone": "+505 7777 0000",
             "email": "supplier@example.com",
         }
@@ -1086,7 +1124,7 @@ def _sample_party(party_type: str = "customer") -> dict[str, str]:
         "legal_name": "Example Customer S.A.",
         "commercial_name": "Example Customer",
         "tax_id": "J0310000000002",
-        "address": "Managua, Nicaragua",
+        "address": MANAGUA_NICARAGUA,
         "phone": "+505 8888 0000",
         "email": "buyer@example.com",
     }
@@ -1178,7 +1216,7 @@ JOURNAL_ENTRY_PRINT_SCHEMA = {
     "journal_entry": {
         "number": "Journal entry number",
         "date": "Posting date",
-        "status": "Document status",
+        "status": DOCUMENT_STATUS,
         "currency": _LABEL_CURRENCY_CODE,
         "memo": "Public memo",
         _ITEMS_KEY: {
@@ -1227,7 +1265,7 @@ CHECK_PRINT_SCHEMA = {
         "bank_account_number": "Source bank account number",
         "bank_name": "Bank institution name",
         "memo": "Check memo or remarks",
-        "status": "Document status",
+        "status": DOCUMENT_STATUS,
         "references[]": {"allocated_amount": "Allocated amount", "reference_number": "Reference document number"},
     },
 }
@@ -1240,7 +1278,7 @@ EXCHANGE_REVALUATION_PRINT_SCHEMA = {
     "revaluation": {
         "number": "Revaluation number",
         "date": "Run date",
-        "status": "Document status",
+        "status": DOCUMENT_STATUS,
         "currency": _LABEL_CURRENCY_CODE,
         _ITEMS_KEY: {
             "reference_type": "Source document type",

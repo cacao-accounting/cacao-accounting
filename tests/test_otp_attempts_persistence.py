@@ -12,13 +12,12 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
+from flask import url_for
 
 from cacao_accounting import create_app
 from cacao_accounting.auth.device_verification import OTP_MAX_ATTEMPTS, generar_otp
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, OtpVerification, User, database
-
-CONTRASENA = "otp-2026"
 
 
 @pytest.fixture
@@ -32,7 +31,7 @@ def otp_http_scenario():
             "WTF_CSRF_ENABLED": False,
             "TESTING": True,
             "MODO_ESCRITORIO": False,
-            "SECRET_KEY": "otp-http-regression-secret-key",
+            "SECRET_KEY": "otp-http-regression-secret-key-2026",
             "AUTH_TOKEN_KEY_STABLE": True,
         }
     )
@@ -87,6 +86,8 @@ def _codigo_incorrecto(codigo: str) -> str:
     return "000000" if codigo != "000000" else "111111"
 
 
+# pytest fixture parameters intentionally share the fixture function's name.
+# pylint: disable=redefined-outer-name
 def test_intentos_fallidos_se_persisten_entre_peticiones(otp_http_scenario):
     """Cada POST incorrecto deja el contador incrementado en la base."""
     application, user_id, codigo = otp_http_scenario
@@ -114,7 +115,9 @@ def test_alcanzar_el_limite_consume_el_codigo(otp_http_scenario):
 
     response = client.post("/auth/verify-otp", data={"code": _codigo_incorrecto(codigo)})
     assert response.status_code == 200
-    assert _estado_otp(application, user_id).attempts == OTP_MAX_ATTEMPTS
+    estado_final = _estado_otp(application, user_id)
+    assert estado_final.attempts == OTP_MAX_ATTEMPTS
+    assert estado_final.consumed is True
 
 
 def test_post_exitoso_conserva_destino_y_cookie(otp_http_scenario):
@@ -126,9 +129,20 @@ def test_post_exitoso_conserva_destino_y_cookie(otp_http_scenario):
 
     assert response.status_code in {301, 302, 303}
     location = response.headers.get("Location", "")
-    assert location.startswith("/")
-    assert "Response" not in location
-    assert "device-id" in response.headers.get("Set-Cookie", "")
+    with application.test_request_context():
+        assert location == url_for("cacao_app.pagina_inicio")
+    device_cookie = next(
+        (cookie for cookie in response.headers.getlist("Set-Cookie") if cookie.startswith("device-id=")),
+        "",
+    )
+    assert device_cookie
+    assert "HttpOnly" in device_cookie
+    assert "SameSite=Lax" in device_cookie
     with client.session_transaction() as session:
         assert session.get("_user_id") == user_id
         assert "otp_user_id" not in session
+        assert "otp_ip" not in session
+        assert "otp_user_agent" not in session
+    estado = _estado_otp(application, user_id)
+    assert estado.attempts == 1
+    assert estado.consumed is True

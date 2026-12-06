@@ -55,6 +55,6 @@ def test_cotizacion_hereda_descuento_del_pedido(entorno_contable):
                 "discount_amount_0": "0",
             },
         ):
-            resultado = _source_line_discount(0, Decimal("100"))
+            resultado = _source_line_discount(0, Decimal("100"), "NIO")
 
     assert resultado == (Decimal("15"), Decimal("15.0000"), Decimal("85.0000"))

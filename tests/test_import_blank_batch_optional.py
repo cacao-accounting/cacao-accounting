@@ -7,42 +7,14 @@ from __future__ import annotations
 
 import csv
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from cacao_accounting.database import Batch, Party, PurchaseReceipt, PurchaseReceiptItem, User, database
-from cacao_accounting.imports.adapters.transaction_documents import PurchaseReceiptAdapter
 from cacao_accounting.imports.models import ImportBatch, ImportBatchError
 from cacao_accounting.imports.services.import_service import ImportService
-
-
-def test_lote_en_blanco_no_se_resuelve_como_numero(app, entorno_contable):
-    """El constructor no busca un lote con cadena vacía tras el strip."""
-    del entorno_contable
-    adapter = PurchaseReceiptAdapter()
-    with app.app_context():
-        assert adapter._resolve_batch_id("ART01", "   ") is None
-        assert adapter._resolve_batch_id("ART01", "") is None
-        assert adapter._resolve_batch_id("ART01", None) is None
-
-
-def test_lote_valido_se_resuelve_sin_espacios(app, entorno_contable):
-    """Un número real de lote, con espacios accidentales, resuelve al registro."""
-    del entorno_contable
-    sufijo = uuid4().hex[:6]
-    adapter = PurchaseReceiptAdapter()
-    with app.app_context():
-        lote = Batch(item_code="ART01", batch_no=f"LOTE-{sufijo}", is_active=True)
-        database.session.add(lote)
-        database.session.commit()
-        lote_id = lote.id
-
-    try:
-        with app.app_context():
-            assert adapter._resolve_batch_id("ART01", f"  LOTE-{sufijo}  ") == lote_id
-    finally:
-        with app.app_context():
-            database.session.execute(database.delete(Batch).where(Batch.id == lote_id))
-            database.session.commit()
 
 
 def _archivo_y_lote(app, tmp_path, *, sufijo: str, lote: str) -> str:
@@ -104,39 +76,57 @@ def _archivo_y_lote(app, tmp_path, *, sufijo: str, lote: str) -> str:
         return lote_importacion.id
 
 
-def test_validacion_y_ejecucion_aceptan_lote_opcional_en_blanco(entorno_contable_aislado, tmp_path) -> None:
-    """Los espacios se tratan como ausencia y permiten crear el borrador."""
+@pytest.mark.parametrize("usar_lote", [False, True], ids=["opcional-en-blanco", "lote-existente"])
+def test_validacion_y_ejecucion_resuelven_lote_opcional(entorno_contable_aislado, tmp_path, usar_lote) -> None:
+    """La importación acepta el lote opcional vacío o enlaza uno existente."""
     app = entorno_contable_aislado.app
     sufijo = uuid4().hex[:6]
-    lote_id = _archivo_y_lote(app, tmp_path, sufijo=sufijo, lote="   ")
+    numero_lote = f"LOTE-{sufijo}" if usar_lote else "   "
+    lote_id_esperado = None
+    if usar_lote:
+        with app.app_context():
+            batch_record = Batch(item_code="ART01", batch_no=numero_lote, is_active=True)
+            database.session.add(batch_record)
+            database.session.commit()
+            lote_id_esperado = batch_record.id
+
+    import_batch_id = _archivo_y_lote(app, tmp_path, sufijo=sufijo, lote=f"  {numero_lote}  ")
     with app.app_context():
-        assert ImportService().validate(lote_id) is True
-        lote = database.session.get(ImportBatch, lote_id)
+        assert ImportService().validate(import_batch_id) is True
+        import_batch_record = database.session.get(ImportBatch, import_batch_id)
         mensajes_validacion = [
             error.message
-            for error in database.session.execute(database.select(ImportBatchError).filter_by(batch_id=lote_id)).scalars()
+            for error in database.session.execute(
+                database.select(ImportBatchError).filter_by(batch_id=import_batch_id)
+            ).scalars()
         ]
-        assert lote.import_status == 3, mensajes_validacion
+        assert import_batch_record.import_status == 3, mensajes_validacion
 
-        assert ImportService().execute(lote_id) is True
+        assert ImportService().execute(import_batch_id) is True
         database.session.expire_all()
-        lote = database.session.get(ImportBatch, lote_id)
-        assert lote.import_status == 5
-        assert lote.success_rows == 1
+        import_batch_record = database.session.get(ImportBatch, import_batch_id)
+        assert import_batch_record.import_status == 5
+        assert import_batch_record.success_rows == 1
 
         recepcion = database.session.execute(
             database.select(PurchaseReceipt).where(PurchaseReceipt.remarks == f"NOTA-{sufijo}")
         ).scalar_one()
         assert recepcion.docstatus == 0
+        assert Decimal(str(recepcion.total)) == Decimal("20.0000")
         lineas = (
             database.session.execute(database.select(PurchaseReceiptItem).filter_by(purchase_receipt_id=recepcion.id))
             .scalars()
             .all()
         )
         assert len(lineas) == 1
-        assert lineas[0].batch_id is None
+        assert lineas[0].qty == Decimal("2")
+        assert lineas[0].rate == Decimal("10")
+        assert lineas[0].amount == Decimal("20")
+        assert lineas[0].batch_id == lote_id_esperado
         mensajes = [
             error.message
-            for error in database.session.execute(database.select(ImportBatchError).filter_by(batch_id=lote_id)).scalars()
+            for error in database.session.execute(
+                database.select(ImportBatchError).filter_by(batch_id=import_batch_id)
+            ).scalars()
         ]
         assert not any("lote" in mensaje.lower() for mensaje in mensajes), mensajes

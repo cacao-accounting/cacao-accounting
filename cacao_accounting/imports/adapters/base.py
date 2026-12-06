@@ -41,6 +41,7 @@ class BaseImportAdapter:
 
     def validate_document(self, document_data: List[Dict[str, Any]], context: Dict[str, Any] | None = None) -> List[str]:
         """Valida un documento completo (agrupación de filas)."""
+        del document_data
         return []
 
     def build_document(self, document_data: List[Dict[str, Any]], context: Dict[str, Any]) -> Any:

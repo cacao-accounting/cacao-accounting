@@ -46,21 +46,19 @@ CASOS = (
 )
 
 
-class _Consulta:
+def _consulta(items) -> SimpleNamespace:
     """Consulta paginada mínima para ejercitar el macro compartido."""
-
-    def __init__(self, items):
-        self.items = items
-        self.page = 1
-        self.pages = 2
-        self.has_prev = False
-        self.has_next = True
-        self.prev_num = None
-        self.next_num = 2
-        self.total = len(items)
-        self.per_per_page = 10
-        self.period_extra_params = {}
-        self.periods = []
+    return SimpleNamespace(
+        items=items,
+        page=1,
+        pages=2,
+        has_prev=False,
+        has_next=True,
+        next_num=2,
+        total=len(items),
+        period_extra_params={},
+        periods=[],
+    )
 
 
 @pytest.mark.parametrize("template_name,path,doctype", CASOS)
@@ -94,7 +92,7 @@ def test_paginacion_y_estado_usan_endpoint_y_doctype_reales(entorno_contable_ais
             grand_total=Decimal("0"),
         )
         context = {
-            "consulta": _Consulta([document]),
+            "consulta": _consulta([document]),
             "document_type": doctype,
             "new_document_type": doctype,
             "page_heading": "Listado de notas",

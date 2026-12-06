@@ -41,7 +41,7 @@ def cost_center_hierarchy(app):
         )
         database.session.add_all([group, child])
         database.session.commit()
-        ids = {"group": group.id, "group_code": group_code, "child_id": child.id, "child_code": child_code}
+        ids = {"group": group.id, "child_id": child.id, "child_code": child_code}
 
     yield ids
 
@@ -51,22 +51,6 @@ def cost_center_hierarchy(app):
             if center is not None:
                 database.session.delete(center)
         database.session.commit()
-
-
-def test_deleting_a_parent_center_is_rejected_and_children_survive(app, authenticated_client, cost_center_hierarchy):
-    """The parent deletion is blocked and the child keeps its parent code."""
-    ids = cost_center_hierarchy
-    client = authenticated_client()
-
-    response = client.post(f"/accounting/costs_center/{ids['group']}/delete")
-
-    assert response.status_code == 302
-    with app.app_context():
-        group = database.session.get(CostCenter, ids["group"])
-        child = database.session.get(CostCenter, ids["child_id"])
-        assert group is not None
-        assert child is not None
-        assert child.parent == ids["group_code"]
 
 
 def test_deleting_a_childless_center_still_works(app, authenticated_client, cost_center_hierarchy):

@@ -12,6 +12,8 @@ import pytest
 from cacao_accounting.database import CompanyParty, Party, database
 from cacao_accounting.imports.adapters.transaction_documents import PurchaseOrderAdapter
 
+_SUPPLIER_ERROR = "El tercero debe existir, estar activo, tener el rol requerido y estar habilitado para la compañía."
+
 
 def _row(supplier_id: str) -> dict[str, str]:
     """Build one validly shaped purchase order row."""
@@ -54,7 +56,7 @@ def _create_party(*, customer: bool, supplier: bool, active: bool, company_activ
 )
 def test_purchase_order_import_rejects_ineligible_supplier(entorno_contable, party_flags):
     """Prevalidation and construction reject suppliers that cannot be used."""
-    assert entorno_contable is not None
+    del entorno_contable
     customer, supplier, active, company_active = party_flags
     party = _create_party(customer=customer, supplier=supplier, active=active, company_active=company_active)
     adapter = PurchaseOrderAdapter()
@@ -62,44 +64,47 @@ def test_purchase_order_import_rejects_ineligible_supplier(entorno_contable, par
 
     errors = adapter.validate_document(rows, {"company_id": "cacao"})
 
-    assert any("proveedor" in error.lower() or "tercero" in error.lower() for error in errors)
-    with pytest.raises(ValueError, match="proveedor|tercero"):
+    assert errors == [_SUPPLIER_ERROR]
+    with pytest.raises(ValueError) as exc_info:
         adapter.build_document(rows, {"company_id": "cacao"})
+    assert str(exc_info.value) == _SUPPLIER_ERROR
 
 
 def test_purchase_order_import_accepts_active_supplier_for_company(entorno_contable):
     """An active supplier enabled for the company remains importable."""
-    assert entorno_contable is not None
+    del entorno_contable
     party = _create_party(customer=False, supplier=True, active=True, company_active=True)
     adapter = PurchaseOrderAdapter()
     row = _row(party.id)
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert not any("proveedor" in error.lower() or "tercero" in error.lower() for error in errors), errors
+    assert not errors
 
 
 def test_purchase_order_import_rejects_unknown_supplier_id(entorno_contable):
     """An arbitrary party identifier cannot pass prevalidation or construction."""
-    assert entorno_contable is not None
+    del entorno_contable
     adapter = PurchaseOrderAdapter()
     row = _row("01M00000000000000000000000")
 
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert any("proveedor" in error.lower() or "tercero" in error.lower() for error in errors)
-    with pytest.raises(ValueError):
+    assert errors == [_SUPPLIER_ERROR]
+    with pytest.raises(ValueError) as exc_info:
         adapter.build_document([row], {"company_id": "cacao"})
+    assert str(exc_info.value) == _SUPPLIER_ERROR
 
 
 def test_purchase_order_import_rejects_missing_supplier(entorno_contable):
     """Construction rejects a missing supplier even when validation was bypassed."""
-    assert entorno_contable is not None
+    del entorno_contable
     adapter = PurchaseOrderAdapter()
     row = _row("unused")
     row.pop("tercero")
 
     errors = adapter.validate_row(row) + adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert any("proveedor" in error.lower() or "tercero" in error.lower() for error in errors)
-    with pytest.raises(ValueError):
+    assert errors == ["La columna tercero es obligatoria para este tipo de registro."]
+    with pytest.raises(ValueError) as exc_info:
         adapter.build_document([row], {"company_id": "cacao"})
+    assert str(exc_info.value) == _SUPPLIER_ERROR

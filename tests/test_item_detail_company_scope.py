@@ -9,6 +9,8 @@ compañías autorizadas. Un usuario sin permiso no accede al detalle y un
 usuario con acceso acotado no ve la configuración contable de otra compañía.
 """
 
+# pylint: disable=redefined-outer-name  # pytest injects fixtures as test arguments.
+
 from __future__ import annotations
 
 from uuid import uuid4
@@ -37,7 +39,7 @@ from cacao_accounting.database import (
 
 
 @pytest.fixture
-def item_detail_scope_scenario():
+def item_detail_scope_scenario():  # pylint: disable=too-many-locals
     """Create a global item with private accounting rows in two companies."""
     app = create_app(
         {
@@ -191,6 +193,11 @@ def test_item_detail_requires_inventory_permission(item_detail_scope_scenario):
     response = client.get(f"/inventory/item/{ids['item_code']}")
 
     assert response.status_code == 403
+    body = response.get_data(as_text=True)
+    assert ids["item_code"] not in body
+    assert ids["local_account"] not in body
+    assert ids["secret_account"] not in body
+    assert ids["secret_supplier_name"] not in body
 
 
 def test_item_detail_only_exposes_authorized_company_accounts(item_detail_scope_scenario):

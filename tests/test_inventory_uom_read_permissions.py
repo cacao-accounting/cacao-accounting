@@ -13,6 +13,8 @@ from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Modules, Roles, RolesAccess, RolesUser, UOM, User, database
 
+# pylint: disable=redefined-outer-name  # pytest inyecta la fixture por argumento.
+
 
 @pytest.fixture
 def uom_permission_scenario():
@@ -84,6 +86,9 @@ def test_uom_reads_require_inventory_consultation(uom_permission_scenario, path_
     response = client.get(path)
 
     assert response.status_code == 403
+    body = response.get_data(as_text=True)
+    assert ids["uom"] not in body
+    assert "Unidad de prueba" not in body
 
 
 def test_uom_reader_can_open_global_list_and_detail(uom_permission_scenario):

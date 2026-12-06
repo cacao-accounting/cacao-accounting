@@ -14,6 +14,7 @@ from cacao_accounting.document_flow.service import create_target_document
 
 
 def test_create_target_document_payment_accepts_iso_posting_date(entorno_contable):
+    """An ISO date is persisted as the requested payment posting date."""
     with entorno_contable.app.app_context():
         customer_id = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one().id
         invoice = SalesInvoice(
@@ -58,4 +59,4 @@ def test_create_target_document_payment_accepts_iso_posting_date(entorno_contabl
 
         payment = database.session.get(PaymentEntry, result["target_id"])
         assert payment is not None
-        assert str(payment.posting_date) == "2026-05-16"
+        assert payment.posting_date == date(2026, 5, 16)

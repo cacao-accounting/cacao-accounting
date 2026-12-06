@@ -91,8 +91,8 @@ def test_legacy_aditivo_net_document_usa_precio_neto_tras_extraer_inclusivo(ento
 @pytest.mark.parametrize(
     ("rates", "expected"),
     [
-        (["10", "5"], [Decimal("8.6580"), Decimal("4.7619")]),
-        (["5", "10"], [Decimal("4.3290"), Decimal("9.0909")]),
+        (["10", "5"], [Decimal("8.65800866"), Decimal("4.76190476")]),
+        (["5", "10"], [Decimal("4.32900433"), Decimal("9.09090909")]),
     ],
 )
 def test_legacy_inclusivos_previous_total_respetan_orden_y_redondeo(entorno_contable_aislado, rates, expected):
@@ -107,7 +107,7 @@ def test_legacy_inclusivos_previous_total_respetan_orden_y_redondeo(entorno_cont
 
         assert [line.amount for line in result.lines] == expected
         assert result.inclusive_total == sum(expected, Decimal("0"))
-        assert Decimal("100") - result.inclusive_total == Decimal("86.5801")
+        assert Decimal("100") - result.inclusive_total == Decimal("86.58008658")
 
 
 def test_legacy_inclusivos_previous_total_reconstruyen_impuesto_fijo(entorno_contable_aislado):

@@ -74,12 +74,11 @@ def _crear_lote(app, ruta: Path, referencia: str, fecha: str, debito: str) -> st
         return lote.id
 
 
-@pytest.mark.parametrize(("nombre", "fecha", "debito", "mensajes"), CASOS, ids=[caso[0] for caso in CASOS])
+@pytest.mark.parametrize("caso", CASOS, ids=[caso[0] for caso in CASOS])
 @pytest.mark.parametrize("locale", ["es", "en"])
-def test_error_de_comprobante_importado_se_traduce(
-    entorno_contable_aislado, tmp_path, nombre, fecha, debito, mensajes, locale
-):
+def test_error_de_comprobante_importado_se_traduce(entorno_contable_aislado, tmp_path, caso, locale):
     """La validación real persiste el error en el idioma activo sin cambiar el rechazo."""
+    _nombre, fecha, debito, mensajes = caso
     app = entorno_contable_aislado.app
     referencia = f"AS-2305-{uuid4().hex[:8]}"
     lote_id = _crear_lote(app, tmp_path / f"{referencia}.csv", referencia, fecha, debito)
@@ -90,7 +89,9 @@ def test_error_de_comprobante_importado_se_traduce(
         assert lote.import_status == 2
         errores = [error.message for error in ImportBatchError.query.filter_by(batch_id=lote_id).all()]
         esperado = mensajes[locale].format(referencia=referencia)
-        assert any(esperado in mensaje for mensaje in errores), errores
+        assert esperado in errores, errores
+        assert lote.started_at is None
+        assert lote.success_rows == 0
         assert not (
             database.session.execute(database.select(ComprobanteContable).where(ComprobanteContable.reference == referencia))
             .scalars()

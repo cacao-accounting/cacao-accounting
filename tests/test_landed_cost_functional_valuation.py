@@ -10,6 +10,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from cacao_accounting.contabilidad.posting_service import _persist_single_allocation
@@ -17,6 +18,7 @@ from cacao_accounting.database import (
     Item,
     LandedCostAllocation,
     StockBin,
+    StockLedgerEntry,
     StockValuationLayer,
     UOM,
     Warehouse,
@@ -24,7 +26,8 @@ from cacao_accounting.database import (
 )
 
 
-def test_landed_cost_en_usd_ajusta_el_stock_en_nio(app, entorno_contable):
+@pytest.mark.usefixtures("entorno_contable")
+def test_landed_cost_en_usd_ajusta_el_stock_en_nio(app):
     """Una capitalización de 10 USD con tasa 36 aumenta el stock en 360 NIO."""
     sufijo = uuid4().hex[:6]
     with app.app_context():
@@ -81,7 +84,15 @@ def test_landed_cost_en_usd_ajusta_el_stock_en_nio(app, entorno_contable):
             select(StockValuationLayer).filter_by(item_code=item.code, warehouse=warehouse.code)
         ).scalar_one()
         registro = database.session.execute(select(LandedCostAllocation).filter_by(document_id=documento.id)).scalar_one()
+        movimiento = database.session.execute(
+            select(StockLedgerEntry).filter_by(voucher_id=documento.id, item_code=item.code, warehouse=warehouse.code)
+        ).scalar_one()
 
         assert bin_actualizado.stock_value == Decimal("1360")
+        assert bin_actualizado.valuation_rate == Decimal("136")
         assert capa.stock_value_difference == Decimal("360")
+        assert capa.rate == Decimal("136")
+        assert (movimiento.qty_change, movimiento.qty_after_transaction) == (Decimal("0"), Decimal("10"))
+        assert (movimiento.stock_value_difference, movimiento.stock_value) == (Decimal("360"), Decimal("1360"))
         assert registro.allocated_amount == Decimal("10")
+        assert registro.base_amount == Decimal("360")

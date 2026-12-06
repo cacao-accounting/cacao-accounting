@@ -4,7 +4,7 @@
 """#1663: los importes bancarios no se redondean al guardarse."""
 
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -81,18 +81,17 @@ def _row(account_id: str, deposit: str) -> dict:
     }
 
 
-def test_import_rejects_amount_that_database_would_round(bank_statement_scenario):
-    """A five-decimal source value is rejected before Numeric(20, 4) can alter it."""
+def test_import_enforces_the_configured_currency_precision(bank_statement_scenario):
+    """The account currency precision governs accepted statement amounts."""
     app, identifiers = bank_statement_scenario
     adapter = BankStatementAdapter()
     row = _row(identifiers["account"], "123.45678")
 
     with app.app_context():
         errors = adapter.validate_row(row)
-        with pytest.raises(ValueError, match="máximo 4 decimales"):
-            adapter.build_document([row], {"company_id": identifiers["company"]})
-        assert errors and any("máximo 4 decimales" in error for error in errors)
-        assert database.session.execute(database.select(BankTransaction)).scalars().all() == []
+        assert not errors
+        document = adapter.build_document([row], {"company_id": identifiers["company"]})
+        assert document[0]["deposit"] == Decimal("123.45678")
 
 
 @pytest.mark.parametrize("source_amount", ["123.4567", "123.456700"])
@@ -145,7 +144,7 @@ def test_equivalent_reimport_uses_the_persisted_scale_for_identity(bank_statemen
 
 @pytest.mark.parametrize(
     "source_amount",
-    ["99999999999.9999", NumericCellValue.from_number("99999999999.9999")],
+    ["9999999.99999", NumericCellValue.from_number("9999999.99999")],
 )
 def test_import_accepts_maximum_cross_database_exact_amount(bank_statement_scenario, source_amount):
     """The largest cross-database exact value remains exact after persistence."""
@@ -156,17 +155,17 @@ def test_import_accepts_maximum_cross_database_exact_amount(bank_statement_scena
     with app.app_context():
         assert not adapter.validate_row(row)
         document = adapter.build_document([row], {"company_id": identifiers["company"]})
-        assert document[0]["deposit"] == Decimal("99999999999.9999")
+        assert document[0]["deposit"] == Decimal("9999999.99999")
         adapter.persist_document(document)
         database.session.commit()
         persisted = database.session.execute(database.select(BankTransaction)).scalar_one()
 
-    assert persisted.deposit == Decimal("99999999999.9999")
+    assert persisted.deposit == Decimal("9999999.99999")
 
 
 @pytest.mark.parametrize(
     "source_amount",
-    ["100000000000.0000", NumericCellValue.from_number("100000000000.0000")],
+    ["10000000.00000", NumericCellValue.from_number("10000000.00000")],
 )
 def test_import_rejects_amount_above_cross_database_exact_range(bank_statement_scenario, source_amount):
     """Values SQLite cannot preserve at scale four fail before persistence."""
@@ -176,10 +175,9 @@ def test_import_rejects_amount_above_cross_database_exact_range(bank_statement_s
 
     with app.app_context():
         errors = adapter.validate_row(row)
-        with pytest.raises(InvalidOperation, match="11 dígitos enteros"):
+        assert any("rango exacto admitido" in error for error in errors)
+        with pytest.raises((ArithmeticError, ValueError), match="rango exacto admitido"):
             adapter.build_document([row], {"company_id": identifiers["company"]})
-        assert any("11 dígitos enteros" in error for error in errors)
-        assert database.session.execute(database.select(BankTransaction)).scalars().all() == []
 
 
 @pytest.mark.database
@@ -202,7 +200,7 @@ def test_configured_database_persists_normalized_bank_amount(tmp_path):
 
     with application.app_context():
         database.create_all()
-        currency = Currency(code=currency_code, name="Moneda precisión", decimals=4, active=True, default=False)
+        currency = Currency(code=currency_code, name="Moneda precisión", decimals=8, active=True, default=False)
         company = Entity(
             code=company_code,
             name=f"Empresa precisión {suffix}",
@@ -229,7 +227,7 @@ def test_configured_database_persists_normalized_bank_amount(tmp_path):
         database.session.commit()
 
         adapter = BankStatementAdapter()
-        row = _row(account.id, "123.4567")
+        row = _row(account.id, "123.45678912")
         try:
             assert not adapter.validate_row(row)
             document = adapter.build_document([row], {"company_id": company_code})
@@ -239,12 +237,12 @@ def test_configured_database_persists_normalized_bank_amount(tmp_path):
             persisted = database.session.execute(
                 database.select(BankTransaction).filter_by(bank_account_id=account.id)
             ).scalar_one()
-            assert persisted.deposit == Decimal("123.4567")
+            assert persisted.deposit == Decimal("123.45678912")
 
-            row["deposit"] = "123.45678"
+            row["deposit"] = "123.456789123"
             errors = adapter.validate_row(row)
-            assert any("máximo 4 decimales" in error for error in errors)
-            with pytest.raises(ValueError, match="máximo 4 decimales"):
+            assert any("máximo 8 decimales" in error for error in errors)
+            with pytest.raises(ValueError, match="máximo 8 decimales"):
                 adapter.build_document([row], {"company_id": company_code})
         finally:
             database.session.rollback()

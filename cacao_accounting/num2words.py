@@ -200,6 +200,7 @@ def _es_resolver(spec: _LanguageSpec, num: int, apocope: bool = False) -> str:
 
 def _en_two_digits(spec: _LanguageSpec, num: int, apocope: bool = False) -> str:
     """Convierte 0-99 a letras en inglés."""
+    del apocope
     if num == 0:
         return ""
     if num < 20:
@@ -212,6 +213,7 @@ def _en_two_digits(spec: _LanguageSpec, num: int, apocope: bool = False) -> str:
 
 def _en_three_digits(spec: _LanguageSpec, num: int, apocope: bool = False) -> str:
     """Convierte 0-999 a letras en inglés."""
+    del apocope
     if num == 0:
         return ""
     centenas, resto = divmod(num, 100)

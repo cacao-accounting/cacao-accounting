@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+
 """Company ownership remains consistent across unit and project hierarchies."""
 
 from __future__ import annotations
@@ -269,7 +272,7 @@ def test_leaf_cannot_move_company_even_with_destination_parent(
 )
 def test_database_constraint_rejects_cross_company_parent(hierarchy_company_scenario, model, parent_key):
     """Composite parent foreign keys reject bypassed cross-company writes."""
-    _app, codes, ids = hierarchy_company_scenario
+    _app, _codes, ids = hierarchy_company_scenario
     child = model(code=f"X{uuid4().hex[:7].upper()}", name="Hijo inválido", entity="cacao", parent_id=ids[parent_key])
 
     with pytest.raises(IntegrityError):

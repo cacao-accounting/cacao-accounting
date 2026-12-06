@@ -208,9 +208,9 @@ def test_token_sigue_valido_tras_recargar_factura_y_detecta_cambio_real(tmp_path
             database.session.commit()
 
             service = ValidationService()
-            invoice = database.session.get(SalesInvoice, invoice_id)
-            assert invoice is not None
-            validation = service.update_validation_from_document(invoice)
+            stored_invoice = database.session.get(SalesInvoice, invoice_id)
+            assert stored_invoice is not None
+            validation = service.update_validation_from_document(stored_invoice)
             assert validation is not None
             database.session.commit()
             public_token = validation.public_token
@@ -242,21 +242,21 @@ def test_token_sigue_valido_tras_recargar_factura_y_detecta_cambio_real(tmp_path
                 ).scalars()
                 for line in lines:
                     database.session.delete(line)
-                invoice = database.session.get(SalesInvoice, invoice_id)
-                if invoice:
-                    database.session.delete(invoice)
-            item = database.session.get(Item, item_code)
-            if item:
-                database.session.delete(item)
-            uom = database.session.get(UOM, uom_code)
-            if uom:
-                database.session.delete(uom)
-            entity = database.session.get(Entity, company_code)
-            if entity:
-                database.session.delete(entity)
-            currency = database.session.get(Currency, currency_code)
-            if currency:
-                database.session.delete(currency)
+                cleanup_invoice = database.session.get(SalesInvoice, invoice_id)
+                if cleanup_invoice:
+                    database.session.delete(cleanup_invoice)
+            cleanup_item = database.session.get(Item, item_code)
+            if cleanup_item:
+                database.session.delete(cleanup_item)
+            cleanup_uom = database.session.get(UOM, uom_code)
+            if cleanup_uom:
+                database.session.delete(cleanup_uom)
+            cleanup_entity = database.session.get(Entity, company_code)
+            if cleanup_entity:
+                database.session.delete(cleanup_entity)
+            cleanup_currency = database.session.get(Currency, currency_code)
+            if cleanup_currency:
+                database.session.delete(cleanup_currency)
             database.session.commit()
             database.session.remove()
             database.engine.dispose()

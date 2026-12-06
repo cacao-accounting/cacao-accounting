@@ -515,8 +515,8 @@
           if (!root || typeof root.querySelector !== 'function') return;
           const handleKeydown = (event) => {
             const target = event.target;
-            const isInput = target && target.classList && target.classList.contains('ca-smart-select-input');
-            const isOption = target && target.classList && target.classList.contains('ca-smart-select-option');
+            const isInput = target?.classList?.contains('ca-smart-select-input');
+            const isOption = target?.classList?.contains('ca-smart-select-option');
             if (isInput || (isOption && (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Escape'))) {
               this.onKeydown(event);
             }
@@ -528,7 +528,7 @@
             return;
           }
           const input = root.querySelector('.ca-smart-select-input');
-          if (input && input.dataset && input.addEventListener && input.dataset.smartSelectKeyboard !== 'on') {
+          if (input?.dataset && input.addEventListener && input.dataset.smartSelectKeyboard !== 'on') {
             input.dataset.smartSelectKeyboard = 'on';
             input.addEventListener('keydown', handleKeydown);
           }
@@ -546,7 +546,13 @@
 
         highlightPrevious() {
           const total = this._visibleOptionCount();
-          this.highlightedIndex = total ? (this.highlightedIndex <= 0 ? total - 1 : this.highlightedIndex - 1) : -1;
+          if (!total) {
+            this.highlightedIndex = -1;
+          } else if (this.highlightedIndex <= 0) {
+            this.highlightedIndex = total - 1;
+          } else {
+            this.highlightedIndex -= 1;
+          }
           return this.highlightedIndex;
         },
 
@@ -557,31 +563,46 @@
         },
 
         onKeydown(event) {
-          const key = event && event.key;
+          const key = event?.key;
           if (key === 'ArrowDown') {
-            if (event.preventDefault) event.preventDefault();
-            if (!this.open) this.openMenu();
-            this.highlightNext();
+            this._handleArrowDown(event);
             return;
           }
           if (key === 'ArrowUp') {
-            if (event.preventDefault) event.preventDefault();
-            if (!this.open) this.openMenu();
-            this.highlightPrevious();
+            this._handleArrowUp(event);
             return;
           }
           if (key === 'Enter' && this.open) {
-            const option = this.highlightedOption();
-            if (option) {
-              if (event.preventDefault) event.preventDefault();
-              this.selectOption(option);
-            }
+            this._handleEnter(event);
             return;
           }
           if (key === 'Escape') {
-            if (event.preventDefault) event.preventDefault();
-            this.closeMenu();
+            this._handleEscape(event);
           }
+        },
+
+        _handleArrowDown(event) {
+          event?.preventDefault?.();
+          if (!this.open) this.openMenu();
+          this.highlightNext();
+        },
+
+        _handleArrowUp(event) {
+          event?.preventDefault?.();
+          if (!this.open) this.openMenu();
+          this.highlightPrevious();
+        },
+
+        _handleEnter(event) {
+          const option = this.highlightedOption();
+          if (!option) return;
+          event?.preventDefault?.();
+          this.selectOption(option);
+        },
+
+        _handleEscape(event) {
+          event?.preventDefault?.();
+          this.closeMenu();
         },
 
         openMenu() {

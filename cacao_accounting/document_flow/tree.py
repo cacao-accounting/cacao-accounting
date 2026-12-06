@@ -10,6 +10,7 @@ de profundidad configurable.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
@@ -681,16 +682,23 @@ def _has_payment_reference_downstream(doctype: str, document_id: str) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class _PaymentReferenceNode:
+    """Datos del nodo PaymentReference que se agrega al árbol."""
+
+    pair: tuple[str, str]
+    relation_type: str
+    relation_status: str
+    related_doctype: str
+    related_id: str
+    allocated_amount: str
+
+
 def _append_payment_reference_node(
     result: list[dict[str, Any]],
     *,
     seen_pairs: set[tuple[str, str]],
-    pair: tuple[str, str],
-    relation_type: str,
-    relation_status: str,
-    related_doctype: str,
-    related_id: str,
-    allocated_amount: str,
+    node_data: _PaymentReferenceNode,
     visited: set[tuple[str, str]],
     depth: int,
     max_depth: int,
@@ -705,24 +713,24 @@ def _append_payment_reference_node(
     """
     if limit_state is None:
         limit_state = [False]
-    if pair in seen_pairs:
+    if node_data.pair in seen_pairs:
         return True
-    seen_pairs.add(pair)
+    seen_pairs.add(node_data.pair)
 
     if node_counter[0] >= max_nodes:
         limit_state[0] = True
         return False
-    if not _node_readable(related_doctype, related_id):
+    if not _node_readable(node_data.related_doctype, node_data.related_id):
         return True
 
-    node = get_document_node(related_doctype, related_id)
-    node["relation_type"] = relation_type
-    node["relation_status"] = relation_status
-    node["applied_amount"] = allocated_amount
+    node = get_document_node(node_data.related_doctype, node_data.related_id)
+    node["relation_type"] = node_data.relation_type
+    node["relation_status"] = node_data.relation_status
+    node["applied_amount"] = node_data.allocated_amount
     node_counter[0] += 1
     node["children"] = get_downstream_tree(
-        related_doctype,
-        related_id,
+        node_data.related_doctype,
+        node_data.related_id,
         visited=visited,
         depth=depth + 1,
         max_depth=max_depth,
@@ -760,13 +768,15 @@ def _append_payment_reference_nodes(
             if not _append_payment_reference_node(
                 result,
                 seen_pairs=seen_pairs,
-                pair=("payment_entry", ref.payment_id),
-                relation_type="payment",
-                relation_status=_payment_reference_relation_status(ref),
-                related_doctype="payment_entry",
-                related_id=ref.payment_id,
-                allocated_amount=str(
-                    Decimal(str(ref.payment_amount if ref.payment_amount is not None else ref.allocated_amount or 0))
+                node_data=_PaymentReferenceNode(
+                    pair=("payment_entry", ref.payment_id),
+                    relation_type="payment",
+                    relation_status=_payment_reference_relation_status(ref),
+                    related_doctype="payment_entry",
+                    related_id=ref.payment_id,
+                    allocated_amount=str(
+                        Decimal(str(ref.payment_amount if ref.payment_amount is not None else ref.allocated_amount or 0))
+                    ),
                 ),
                 visited=visited,
                 depth=depth,
@@ -787,12 +797,14 @@ def _append_payment_reference_nodes(
         if not _append_payment_reference_node(
             result,
             seen_pairs=seen_pairs,
-            pair=(ref_type, ref.reference_id),
-            relation_type="payment_reference",
-            relation_status=_payment_reference_relation_status(ref),
-            related_doctype=ref_type,
-            related_id=ref.reference_id,
-            allocated_amount=str(Decimal(str(ref.allocated_amount or 0))),
+            node_data=_PaymentReferenceNode(
+                pair=(ref_type, ref.reference_id),
+                relation_type="payment_reference",
+                relation_status=_payment_reference_relation_status(ref),
+                related_doctype=ref_type,
+                related_id=ref.reference_id,
+                allocated_amount=str(Decimal(str(ref.allocated_amount or 0))),
+            ),
             visited=visited,
             depth=depth,
             max_depth=max_depth,

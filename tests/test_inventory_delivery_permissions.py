@@ -15,6 +15,8 @@ from decimal import Decimal
 
 import pytest
 
+# pylint: disable=redefined-outer-name
+
 from cacao_accounting import create_app
 from cacao_accounting.auth import proteger_passwd
 from cacao_accounting.auth.permisos import cargar_permisos_predeterminados
@@ -33,6 +35,7 @@ from cacao_accounting.database import (
     Party,
     SalesOrder,
     SalesOrderItem,
+    StockLedgerEntry,
     UOM,
     User,
     UserCompanyAccess,
@@ -206,7 +209,9 @@ def test_pending_lines_projection_hides_commercial_fields(inventory_delivery_sce
     )
 
     assert response.status_code == 200
-    items = response.get_json()["items"]
+    payload = response.get_json()
+    assert payload["pricing_redacted"] is True
+    items = payload["items"]
     assert len(items) == 1
     line = items[0]
     assert line["item_code"] == "DEL-ITEM"
@@ -227,7 +232,9 @@ def test_inventory_user_opens_delivery_form_without_pricing(inventory_delivery_s
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert '"showPricing": false' in html
-    assert '"party_label": "Cliente Confidencial"' not in html
+    assert "Cliente Confidencial" not in html
+    assert "12.5000" not in html
+    assert "62.5000" not in html
 
 
 def test_inventory_user_posts_delivery_resolving_source_values(inventory_delivery_scenario):
@@ -306,6 +313,9 @@ def test_inventory_user_posts_manual_delivery(inventory_delivery_scenario):
         assert delivery.sales_order_id is None
         assert line.item_code == "DEL-ITEM"
         assert line.qty == Decimal("2.000000000")
+        assert line.rate == Decimal("7.0000")
+        # Precio NIO 7.00 × 2 unidades = total de línea NIO 14.00.
+        assert line.amount == Decimal("14.0000")
 
 
 def test_inventory_user_rechaza_otra_compania(inventory_delivery_scenario):
@@ -329,3 +339,7 @@ def test_inventory_user_rechaza_otra_compania(inventory_delivery_scenario):
     )
 
     assert response.status_code == 403
+    with app.app_context():
+        assert database.session.execute(database.select(DeliveryNote)).scalars().all() == []
+        assert database.session.execute(database.select(DeliveryNoteItem)).scalars().all() == []
+        assert database.session.execute(database.select(StockLedgerEntry)).scalars().all() == []

@@ -3,6 +3,9 @@
 
 """#1741: tarifas negativas no se guardan ni se exponen como precio utilizable."""
 
+# pylint: disable=redefined-outer-name,too-many-arguments,too-many-positional-arguments,unused-argument
+# Los argumentos pytest inyectan fixtures de aislamiento, referencias y escenarios parametrizados.
+
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -120,12 +123,13 @@ def _remove_item_price_reference(app, scenario, reference: str) -> None:
 
 
 def _item_price_snapshot(app, item_price_id: str) -> dict[str, object]:
-    """Obtiene todas las columnas persistidas para comprobar ausencia de mutación."""
+    """Obtiene los datos contractuales de una tarifa para comprobar ausencia de mutación."""
     with app.app_context():
         database.session.expire_all()
         item_price = database.session.get(ItemPrice, item_price_id)
         assert item_price is not None
-        return {column.key: getattr(item_price, column.key) for column in ItemPrice.__table__.columns}
+        fields = ("id", "item_code", "price_list_id", "uom", "price", "min_qty", "valid_from", "valid_upto")
+        return {field: getattr(item_price, field) for field in fields}
 
 
 _REFERENCE_CASES = (
@@ -154,9 +158,13 @@ def test_item_price_endpoint_rejects_negative_price_without_persisting(app, ento
             "price": "-2.50",
             "min_qty": "0",
         },
+        follow_redirects=True,
     )
 
-    assert response.status_code == 302
+    _assert_item_price_redirect_message(
+        response,
+        ("El campo price no puede ser negativo.", "The price field cannot be negative."),
+    )
     with app.app_context():
         assert (
             database.session.execute(database.select(ItemPrice).filter_by(price_list_id=price_list_id)).scalars().all() == []
@@ -190,53 +198,120 @@ def test_existing_negative_price_is_not_returned_for_use(app, entorno_contable):
 
 def test_lista_de_precios_omite_tarifas_legacy_negativas(app, authenticated_client, entorno_contable):
     """#1741: crear una lista no genera precios desde tarifas negativas heredadas."""
-    from cacao_accounting.database import Item, ItemPrice, database
-
+    suffix = uuid4().hex[:8]
+    negative_item_code = f"NEG-1741-{suffix}"
+    positive_item_code = f"POS-1741-{suffix}"
+    price_list_name = f"Lista 1741 {suffix}"
     with app.app_context():
-        item = Item(
-            code="NEG-1741",
-            name="Negativo",
-            item_type="service",
-            is_stock_item=False,
-            is_sale_item=True,
-            is_purchase_item=False,
-            default_uom="UND",
-            standard_rate=Decimal("-5"),
+        database.session.add_all(
+            [
+                Item(
+                    code=negative_item_code,
+                    name="Tarifa negativa heredada",
+                    item_type="service",
+                    is_stock_item=False,
+                    is_sale_item=True,
+                    is_purchase_item=False,
+                    default_uom="UND",
+                    standard_rate=Decimal("-5"),
+                ),
+                Item(
+                    code=positive_item_code,
+                    name="Tarifa positiva de control",
+                    item_type="service",
+                    is_stock_item=False,
+                    is_sale_item=True,
+                    is_purchase_item=False,
+                    default_uom="UND",
+                    standard_rate=Decimal("12.50"),
+                ),
+            ]
         )
-        database.session.add(item)
         database.session.commit()
 
     respuesta = authenticated_client("admin").post(
         "/settings/price-lists",
-        data={"name": "Lista 1741", "company": "cacao", "currency": "NIO", "is_selling": "y"},
+        data={
+            "name": price_list_name,
+            "company": "cacao",
+            "currency": "NIO",
+            "is_selling": "y",
+            "is_default": "y",
+            "is_active": "y",
+        },
+        follow_redirects=True,
     )
 
-    assert respuesta.status_code in {200, 302}
+    assert respuesta.status_code == 200
+    assert any(
+        message in respuesta.get_data(as_text=True)
+        for message in ("Lista de precios creada correctamente.", "Price list created successfully.")
+    )
     with app.app_context():
-        precios = database.session.execute(database.select(ItemPrice).filter_by(item_code="NEG-1741")).scalars().all()
-        assert precios == []
+        price_list = database.session.execute(database.select(PriceList).filter_by(name=price_list_name)).scalar_one()
+        assert price_list.is_default and price_list.is_active and price_list.is_selling
+        negative_prices = (
+            database.session.execute(
+                database.select(ItemPrice).filter_by(item_code=negative_item_code, price_list_id=price_list.id)
+            )
+            .scalars()
+            .all()
+        )
+        positive_prices = (
+            database.session.execute(
+                database.select(ItemPrice).filter_by(item_code=positive_item_code, price_list_id=price_list.id)
+            )
+            .scalars()
+            .all()
+        )
+        assert negative_prices == []
+        assert len(positive_prices) == 1
+        assert positive_prices[0].price == Decimal("12.50")
 
 
 def test_seed_omite_tarifa_estandar_legacy_negativa(app, entorno_contable):
     """El seed no debe regenerar precios de venta negativos desde artículos legacy."""
+    suffix = uuid4().hex[:8]
+    negative_item_code = f"SEED-NEG-1741-{suffix}"
+    positive_item_code = f"SEED-POS-1741-{suffix}"
     with app.app_context():
-        item = Item(
-            code="SEED-NEG-1741",
-            name="Negativo heredado",
-            item_type="service",
-            is_stock_item=False,
-            is_sale_item=True,
-            is_purchase_item=False,
-            default_uom="UND",
-            standard_rate=Decimal("-5"),
+        database.session.add_all(
+            [
+                Item(
+                    code=negative_item_code,
+                    name="Tarifa negativa heredada",
+                    item_type="service",
+                    is_stock_item=False,
+                    is_sale_item=True,
+                    is_purchase_item=False,
+                    default_uom="UND",
+                    standard_rate=Decimal("-5"),
+                ),
+                Item(
+                    code=positive_item_code,
+                    name="Tarifa positiva de control",
+                    item_type="service",
+                    is_stock_item=False,
+                    is_sale_item=True,
+                    is_purchase_item=False,
+                    default_uom="UND",
+                    standard_rate=Decimal("12.50"),
+                ),
+            ]
         )
-        database.session.add(item)
         database.session.flush()
 
         create_default_price_lists("cacao", "NIO")
 
-        prices = database.session.execute(database.select(ItemPrice).filter_by(item_code="SEED-NEG-1741")).scalars().all()
-        assert prices == []
+        negative_prices = (
+            database.session.execute(database.select(ItemPrice).filter_by(item_code=negative_item_code)).scalars().all()
+        )
+        positive_prices = (
+            database.session.execute(database.select(ItemPrice).filter_by(item_code=positive_item_code)).scalars().all()
+        )
+        assert negative_prices == []
+        assert len(positive_prices) == 1
+        assert positive_prices[0].price == Decimal("12.50")
         database.session.rollback()
 
 

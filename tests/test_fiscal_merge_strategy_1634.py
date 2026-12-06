@@ -25,9 +25,12 @@ from cacao_accounting.accounting_engine.common.context import (
 from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, TaxRule, database
-from cacao_accounting.fiscal_persistence_service import _line_payload_snapshot, _tax_rule_snapshot
+from cacao_accounting.fiscal_persistence_service import (
+    build_tax_rule_contexts_from_snapshot,
+    load_document_fiscal_lines,
+    persist_document_fiscal_snapshot,
+)
 from cacao_accounting.fiscal_preview_service import fiscal_preview
-from cacao_accounting.fiscal_resolution_service import manual_tax_rules_from_payload
 from cacao_accounting.tax_rule_service import (
     TaxRuleServiceError,
     build_tax_rule_contexts,
@@ -377,8 +380,8 @@ def test_preview_aplica_la_misma_precedencia_que_el_motor() -> None:
             )
 
         assert len(preview["tax_lines"]) == 1
-        assert preview["summary"]["document_tax_total"] == "8.00"
-        assert preview["summary"]["grand_total"] == "108.00"
+        assert preview["summary"]["document_tax_total"] == "8.00000000"
+        assert preview["summary"]["grand_total"] == "108.00000000"
     finally:
         with application.app_context():
             database.session.remove()
@@ -396,47 +399,128 @@ def test_flag_de_inventario_capitaliza_aunque_el_tratamiento_sea_separado() -> N
 
 
 def test_snapshot_y_preview_conservan_affects_inventory() -> None:
-    """El flag configurado llega al snapshot, preview y contexto sin derivarse solo del tratamiento."""
-    rule = TaxRule(
-        id="INV-SNAPSHOT",
-        name="Inventario explícito",
-        concept="IVA",
-        tax_type="tax",
-        calculation_method="percentage",
-        rate=Decimal("15"),
-        recognition_event="sales_invoice_confirmed",
-        accounting_treatment="separate_tax_account",
-        affects_inventory=True,
-    )
-    snapshot = _tax_rule_snapshot(rule)
-    manual_context = manual_tax_rules_from_payload(
-        [
-            {
-                "source_rule_id": "MANUAL-INV",
-                "manual": True,
-                "concept": "Ajuste inventario",
-                "type": "tax",
-                "rate": "0",
-                "amount": "0",
-                "accounting_treatment": "separate_tax_account",
-                "affects_inventory": True,
-            }
-        ],
-        "sales_invoice_confirmed",
-        start_order=1,
-    )[0]
-    line_snapshot = _line_payload_snapshot(
-        rule_id="MANUAL-INV",
-        line_payload={
-            "concept": "Ajuste inventario",
-            "accounting_treatment": "separate_tax_account",
-            "affects_inventory": True,
-        },
-    )
+    """El flujo fiscal observa y reconstruye el efecto del impuesto en inventario."""
+    application = _app()
+    document_id = "INV-SNAPSHOT"
+    try:
+        with application.app_context():
+            database.session.add(
+                TaxRule(
+                    id="INV-SNAPSHOT-RULE",
+                    company="cacao",
+                    name="Inventario explícito",
+                    concept="IVA",
+                    applies_to="sales",
+                    tax_type="tax",
+                    calculation_method="percentage",
+                    rate=Decimal("15"),
+                    recognition_event="sales_invoice_confirmed",
+                    accounting_treatment="separate_tax_account",
+                    affects_inventory=True,
+                    affects_document_total=True,
+                    is_active=True,
+                )
+            )
+            database.session.commit()
+            preview = fiscal_preview(
+                {
+                    "document_type": "sales_invoice",
+                    "company": "cacao",
+                    "posting_date": "2026-05-15",
+                    "currency": "NIO",
+                    "lines": [{"qty": "1", "rate": "100", "amount": "100"}],
+                }
+            )
+            assert preview["tax_lines"][0]["affects_inventory"] is True
+            assert Decimal(preview["summary"]["capitalizable_tax_total"]) == Decimal("15.00")
+            assert Decimal(preview["summary"]["separate_tax_total"]) == Decimal("0.00")
+            assert Decimal(preview["summary"]["grand_total"]) == Decimal("115.00")
 
-    assert snapshot["affects_inventory"] is True
-    assert manual_context.affects_inventory is True
-    assert line_snapshot["affects_inventory"] is True
+            persist_document_fiscal_snapshot(
+                company="cacao",
+                document_type="sales_invoice",
+                document_id=document_id,
+                currency="NIO",
+                tax_lines=preview["tax_lines"],
+                tax_summary=preview["summary"],
+                server_subtotal=Decimal("100"),
+            )
+            database.session.commit()
+            lines = load_document_fiscal_lines("sales_invoice", document_id)
+            contexts = build_tax_rule_contexts_from_snapshot(
+                document_type="sales_invoice",
+                document_id=document_id,
+                recognition_event="sales_invoice_confirmed",
+            )
+
+        assert len(lines) == 1
+        assert lines[0].amount == Decimal("15.0000")
+        assert lines[0].affects_inventory is True
+        assert len(contexts) == 1
+        assert contexts[0].affects_inventory is True
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()
+
+
+def test_snapshot_manual_conserva_affects_inventory() -> None:
+    """Una línea manual mantiene su flag al persistir y reconstruir el snapshot."""
+    application = _app()
+    document_id = "MANUAL-INV-SNAPSHOT"
+    try:
+        with application.app_context():
+            preview = fiscal_preview(
+                {
+                    "document_type": "sales_invoice",
+                    "company": "cacao",
+                    "posting_date": "2026-05-15",
+                    "currency": "NIO",
+                    "lines": [{"qty": "1", "rate": "100", "amount": "100"}],
+                    "tax_lines": [
+                        {
+                            "source_rule_id": "MANUAL-INV",
+                            "manual": True,
+                            "concept": "Ajuste inventario",
+                            "type": "tax",
+                            "calculation_method": "fixed",
+                            "amount": "15",
+                            "accounting_treatment": "separate_tax_account",
+                            "affects_inventory": True,
+                            "affects_document_total": True,
+                        }
+                    ],
+                }
+            )
+            assert preview["tax_lines"][0]["affects_inventory"] is True
+            assert Decimal(preview["summary"]["capitalizable_tax_total"]) == Decimal("15.00")
+
+            persist_document_fiscal_snapshot(
+                company="cacao",
+                document_type="sales_invoice",
+                document_id=document_id,
+                currency="NIO",
+                tax_lines=preview["tax_lines"],
+                tax_summary=preview["summary"],
+                server_subtotal=Decimal("100"),
+            )
+            database.session.commit()
+            lines = load_document_fiscal_lines("sales_invoice", document_id)
+            contexts = build_tax_rule_contexts_from_snapshot(
+                document_type="sales_invoice",
+                document_id=document_id,
+                recognition_event="sales_invoice_confirmed",
+            )
+
+        assert len(lines) == 1
+        assert lines[0].amount == Decimal("15.0000")
+        assert lines[0].affects_inventory is True
+        assert len(contexts) == 1
+        assert contexts[0].affects_inventory is True
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()
 
 
 def test_tratamiento_capitalizable_activa_inventario_sin_flag() -> None:

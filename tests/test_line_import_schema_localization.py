@@ -8,7 +8,7 @@ from __future__ import annotations
 from cacao_accounting.database import User, database
 
 
-def test_journal_schema_localizes_labels_without_changing_import_aliases(app, entorno_contable, authenticated_client):
+def test_journal_schema_localizes_labels_without_changing_import_aliases(app, authenticated_client):
     """English labels are localized while stable keys and aliases remain unchanged."""
     with app.app_context():
         admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()

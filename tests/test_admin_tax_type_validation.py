@@ -11,16 +11,15 @@ conversión de plantillas hacia el motor fiscal.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import update
 
-from cacao_accounting.accounting_engine.document_builders import (
-    CalculationContextBuilderError,
-    _template_tax_calculation_method,
-)
-from cacao_accounting.database import Modules, Tax, database
+from cacao_accounting.database import Modules, SalesInvoice, Tax, TaxTemplate, TaxTemplateItem, database
+from cacao_accounting.fiscal_persistence_service import calculate_document_total_with_taxes
 
 MENSAJES_TIPO_INVALIDO = (
     "El tipo de impuesto seleccionado no es válido.",
@@ -70,25 +69,11 @@ def test_admin_rechaza_tipo_de_impuesto_desconocido(app, authenticated_client, m
             "applies_to": "both",
             "is_active": "on",
         },
-    )
-
-    assert respuesta.status_code == 302
-    assert respuesta.headers["Location"].endswith("/settings/taxes")
-
-    con_seguimiento = cliente.post(
-        "/settings/taxes",
-        data={
-            "name": nombre,
-            "rate": "15",
-            "tax_type": "otro",
-            "applies_to": "both",
-            "is_active": "on",
-        },
         follow_redirects=True,
     )
 
-    assert con_seguimiento.status_code == 200
-    html = con_seguimiento.get_data(as_text=True)
+    assert respuesta.status_code == 200
+    html = respuesta.get_data(as_text=True)
     assert any(mensaje in html for mensaje in MENSAJES_TIPO_INVALIDO)
     with app.app_context():
         assert database.session.execute(database.select(Tax).filter_by(name=nombre)).scalar_one_or_none() is None
@@ -126,21 +111,28 @@ def test_admin_rechaza_tasa_malformada_sin_persistir(app, authenticated_client, 
 
     # La sesión queda utilizable: la siguiente alta válida se persiste.
     valido = f"Impuesto posterior {uuid4().hex[:8]}"
-    respuesta_valida = cliente.post(
-        "/settings/taxes",
-        data={
-            "name": valido,
-            "rate": "15",
-            "tax_type": "percentage",
-            "applies_to": "both",
-            "is_active": "on",
-        },
-    )
-    assert respuesta_valida.status_code == 302
-    with app.app_context():
-        impuesto = database.session.execute(database.select(Tax).filter_by(name=valido)).scalar_one()
-        database.session.delete(impuesto)
-        database.session.commit()
+    try:
+        respuesta_valida = cliente.post(
+            "/settings/taxes",
+            data={
+                "name": valido,
+                "rate": "15",
+                "tax_type": "percentage",
+                "applies_to": "both",
+                "is_active": "on",
+            },
+        )
+        assert respuesta_valida.status_code == 302
+        with app.app_context():
+            impuesto = database.session.execute(database.select(Tax).filter_by(name=valido)).scalar_one()
+            database.session.delete(impuesto)
+            database.session.commit()
+    finally:
+        with app.app_context():
+            impuesto = database.session.execute(database.select(Tax).filter_by(name=valido)).scalar_one_or_none()
+            if impuesto is not None:
+                database.session.delete(impuesto)
+                database.session.commit()
 
 
 @pytest.mark.parametrize(("tipo", "tasa"), (("percentage", "15"), ("fixed", "25")))
@@ -159,12 +151,17 @@ def test_admin_persiste_los_tipos_de_impuesto_soportados(app, authenticated_clie
         },
     )
 
-    assert respuesta.status_code == 302
-    with app.app_context():
-        impuesto = database.session.execute(database.select(Tax).filter_by(name=nombre)).scalar_one()
-        assert impuesto.tax_type == tipo
-        database.session.delete(impuesto)
-        database.session.commit()
+    try:
+        assert respuesta.status_code == 302
+        with app.app_context():
+            impuesto = database.session.execute(database.select(Tax).filter_by(name=nombre)).scalar_one()
+            assert impuesto.tax_type == tipo
+    finally:
+        with app.app_context():
+            impuesto = database.session.execute(database.select(Tax).filter_by(name=nombre)).scalar_one_or_none()
+            if impuesto is not None:
+                database.session.delete(impuesto)
+                database.session.commit()
 
 
 def test_modelo_rechaza_tipo_de_impuesto_desconocido():
@@ -177,13 +174,60 @@ def test_modelo_rechaza_tipo_de_impuesto_desconocido():
         impuesto.tax_type = "mystery"
 
 
-@pytest.mark.parametrize(("tipo", "metodo"), (("percentage", "percentage"), ("fixed", "fixed")))
-def test_conversion_de_plantilla_conserva_los_tipos_soportados(tipo, metodo):
-    """La conversión al motor fiscal no altera los tipos permitidos."""
-    assert _template_tax_calculation_method(SimpleNamespace(tax_type=tipo)) == metodo
+def _crear_plantilla_con_impuesto(*, tipo: str) -> tuple[SalesInvoice, Tax]:
+    """Persistir una plantilla mínima de venta y devolver su documento e impuesto."""
+    sufijo = uuid4().hex[:8]
+    impuesto = Tax(name=f"Impuesto {tipo} {sufijo}", rate=25, tax_type=tipo, applies_to="sales", is_active=True)
+    plantilla = TaxTemplate(
+        name=f"Plantilla {tipo} {sufijo}",
+        company="cacao",
+        template_type="selling",
+        currency="NIO",
+        is_active=True,
+    )
+    database.session.add_all([impuesto, plantilla])
+    database.session.flush()
+    documento = SalesInvoice(
+        company="cacao",
+        document_type="sales_invoice",
+        posting_date=date(2026, 12, 3),
+        transaction_currency="NIO",
+        base_currency="NIO",
+        tax_template_id=plantilla.id,
+    )
+    database.session.add(
+        TaxTemplateItem(
+            tax_template_id=plantilla.id,
+            tax_id=impuesto.id,
+            sequence=10,
+            calculation_base="net_document",
+            behavior="additive",
+            is_inclusive=False,
+        )
+    )
+    database.session.flush()
+    return documento, impuesto
 
 
-def test_conversion_de_plantilla_rechaza_tipo_desconocido():
-    """Un valor heredado inválido no se normaliza silenciosamente a porcentaje."""
-    with pytest.raises(CalculationContextBuilderError, match="El tipo de impuesto seleccionado no es válido\\."):
-        _template_tax_calculation_method(SimpleNamespace(tax_type="otro"))
+def test_plantilla_aplica_impuesto_fijo_al_total_documental(app):
+    """Un cargo fijo de 25 sobre base neta de 100 produce total de 125."""
+    with app.app_context():
+        try:
+            documento, _impuesto = _crear_plantilla_con_impuesto(tipo="fixed")
+            total = calculate_document_total_with_taxes(documento, Decimal("100.00"), [])
+            assert total == Decimal("125.0000")
+        finally:
+            database.session.rollback()
+
+
+def test_plantilla_rechaza_tipo_heredado_desconocido(app):
+    """Un tipo inválido ya persistido no se interpreta como porcentaje por defecto."""
+    with app.app_context():
+        try:
+            documento, impuesto = _crear_plantilla_con_impuesto(tipo="percentage")
+            database.session.execute(update(Tax).where(Tax.id == impuesto.id).values(tax_type="other"))
+            database.session.expire_all()
+            with pytest.raises(ValueError, match="El tipo de impuesto seleccionado no es válido\\."):
+                calculate_document_total_with_taxes(documento, Decimal("100.00"), [])
+        finally:
+            database.session.rollback()

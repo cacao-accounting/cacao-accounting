@@ -17,7 +17,12 @@ y no ejecuta el hook.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tomllib
 
 RAIZ = Path(__file__).resolve().parents[1]
 PROCFILE = RAIZ / "Procfile"
@@ -75,16 +80,68 @@ def test_aptfile_incluye_las_bibliotecas_de_sistema():
         assert requerido in paquetes, f"falta {requerido} en Aptfile"
 
 
-def test_post_compile_instala_paquete_y_traducciones():
+def test_post_compile_instala_paquete_y_compila_traducciones(tmp_path):
     """El hook completa el slug con lo que el buildpack de Python no instala.
 
     Los assets del frontend se sirven por CDN en producción, por eso el hook
     no instala ``node_modules``.
     """
-    contenido = POST_COMPILE.read_text(encoding="utf-8")
-    assert "pip install --no-cache-dir --no-input ." in contenido, "falta instalar el paquete"
-    assert "write_mo" in contenido, "faltan los catálogos de traducción compilados"
-    assert "set -euo pipefail" in contenido, "el hook debe abortar el build ante un error"
+    pip_directory = tmp_path / "bin"
+    pip_directory.mkdir()
+    pip_log = tmp_path / "pip-arguments.txt"
+    pip_stub = pip_directory / "pip"
+    pip_stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$CACAO_TEST_PIP_LOG"\n', encoding="utf-8")
+    pip_stub.chmod(0o755)
+
+    translation_root = tmp_path / "cacao_accounting" / "translations"
+    for source in (RAIZ / "cacao_accounting" / "translations").glob("*/LC_MESSAGES/messages.po"):
+        target = translation_root / source.parent.parent.name / "LC_MESSAGES" / source.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+    environment = os.environ.copy()
+    environment["PATH"] = f"{pip_directory}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{environment['PATH']}"
+    environment["CACAO_TEST_PIP_LOG"] = str(pip_log)
+    result = subprocess.run(
+        ["bash", str(POST_COMPILE)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert pip_log.read_text(encoding="utf-8").splitlines() == ["install", "--no-cache-dir", "--no-input", "."]
+    catalogs = list(translation_root.glob("*/LC_MESSAGES/messages.mo"))
+    assert catalogs
+    assert len(catalogs) == len(list(translation_root.glob("*/LC_MESSAGES/messages.po")))
+
+
+def test_post_compile_aborta_si_falla_instalacion(tmp_path):
+    """Un fallo de instalación detiene el build antes de compilar catálogos."""
+    pip_directory = tmp_path / "bin"
+    pip_directory.mkdir()
+    pip_stub = pip_directory / "pip"
+    pip_stub.write_text("#!/bin/sh\nexit 7\n", encoding="utf-8")
+    pip_stub.chmod(0o755)
+
+    environment = os.environ.copy()
+    environment["PATH"] = f"{pip_directory}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{environment['PATH']}"
+    result = subprocess.run(
+        ["bash", str(POST_COMPILE)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 7
+    assert "Compilando catálogos" not in result.stdout
+    assert not (tmp_path / "cacao_accounting" / "translations").exists()
 
 
 def test_app_json_declara_buildpacks_y_variables_requeridas():
@@ -126,8 +183,10 @@ def test_requirements_separa_base_y_cloud():
 
 def test_pyproject_declara_dependencias_desde_la_base():
     """El paquete se construye con las dependencias de escritorio."""
-    contenido = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'dependencies = {file = ["requirements-base.txt"]}' in contenido
+    proyecto = tomllib.loads((RAIZ / "pyproject.toml").read_text(encoding="utf-8"))
+
+    assert proyecto["project"]["dynamic"] == ["version", "dependencies"]
+    assert proyecto["tool"]["setuptools"]["dynamic"]["dependencies"]["file"] == ["requirements-base.txt"]
 
 
 def test_slugignore_excluye_un_segundo_gestor_de_dependencias():

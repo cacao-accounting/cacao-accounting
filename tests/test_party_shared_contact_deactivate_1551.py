@@ -24,6 +24,7 @@ from cacao_accounting.party_management import (
 
 
 def test_desactivar_contacto_compartido_conserva_el_otro_vinculo(entorno_contable):
+    """Retirar un vínculo no desactiva ni oculta un contacto compartido."""
     with entorno_contable.app.app_context():
         suffix = uuid4().hex[:6]
         first = Party(code=f"P1-{suffix}", name="Tercero uno", is_customer=True)
@@ -44,6 +45,7 @@ def test_desactivar_contacto_compartido_conserva_el_otro_vinculo(entorno_contabl
 
 
 def test_desactivar_direccion_compartida_conserva_el_otro_vinculo(entorno_contable):
+    """Retirar un vínculo no desactiva ni oculta una dirección compartida."""
     with entorno_contable.app.app_context():
         suffix = uuid4().hex[:6]
         first = Party(code=f"P1-{suffix}", name="Tercero uno", is_customer=True)

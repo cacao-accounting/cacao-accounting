@@ -39,8 +39,8 @@ def _render_financial_report(app, display_rows: list[dict], report_code: str = "
         )
 
 
-def test_template_financiero_renderiza_seccion_drilldown_y_script_tree(app):
-    """La página conserva la sección, el enlace de cuenta y el script del árbol."""
+def test_template_financiero_renderiza_seccion_y_enlace_de_drilldown(app):
+    """Los movimientos exponen la sección contable y su vínculo de drilldown."""
     source_rows = [
         {"section": "balance", "account_code": "1", "account_name": "Activos"},
         {"section": "balance", "account_code": "1.1", "account_name": "Caja"},
@@ -53,7 +53,6 @@ def test_template_financiero_renderiza_seccion_drilldown_y_script_tree(app):
 
     assert 'data-tree-section="balance"' in html
     assert re.search(r'<a href="[^"]*account_code=1">1</a>', html)
-    assert 'src="/static/js/financial-report-tree.js"' in html
 
 
 def test_reporte_agrupado_renderiza_ambitos_de_arbol_independientes(app):

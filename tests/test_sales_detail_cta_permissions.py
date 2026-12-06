@@ -182,6 +182,7 @@ def test_lector_ve_detalle_sin_acciones_de_escritura(app, entorno_contable, monk
 @pytest.mark.parametrize("tipo", ["factura", "orden"])
 def test_lector_no_ve_anulacion_de_documento_contabilizado(app, entorno_contable, monkeypatch, tipo):
     """Un lector tampoco puede iniciar la anulación de un documento aprobado."""
+    del entorno_contable
     user_id = _crear_lector(app)
     detail_path, document_id = _sembrar_documento(app, tipo, estado=1)
     observed = _observar_permisos_de_ruta(monkeypatch)

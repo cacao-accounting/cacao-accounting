@@ -13,7 +13,7 @@ import ssl
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from typing import Any
+from typing import Any, NoReturn
 from cryptography.fernet import Fernet
 from cryptography.fernet import InvalidToken
 from cryptography.hazmat.primitives import hashes
@@ -252,7 +252,38 @@ def _audit_retry_success(item: Any) -> None:
         LOGGER.warning("No se pudo registrar auditoría en reintento: %s", audit_exc)
 
 
-# complexipy: ignore - entrega/reintento preexistente; excepción documentada (AGENTS: complejidad tolerada).
+def _raise_delivery_error(queue_id: str, item: Any, attempts: int, exc: Exception) -> NoReturn:
+    """Persist the delivery failure and re-raise the domain error."""
+    try:
+        item.status = "failed"
+        item.attempts = attempts
+        item.error_message = str(exc)
+        item.sent_at = None
+        database.session.commit()
+    except Exception as persistence_exc:
+        database.session.rollback()
+        try:
+            _persist_delivery_failure(queue_id, attempts, str(exc))
+        except Exception:
+            database.session.rollback()
+            LOGGER.exception("No se pudo persistir el fallo del envío de correo.")
+        exc = persistence_exc
+    raise EmailError(_("No se pudo completar la entrega del correo: %(error)s") % {"error": exc}) from exc
+
+
+def _commit_delivery(queue_id: str, attempts: int) -> None:
+    """Commit the delivery or leave the row retryable."""
+    try:
+        database.session.commit()
+    except Exception as exc:
+        try:
+            _persist_delivery_failure(queue_id, attempts, str(exc))
+        except Exception:
+            database.session.rollback()
+            LOGGER.exception("No se pudo persistir el estado reintentable del correo.")
+        raise EmailError(_("No se pudo completar la entrega del correo: %(error)s") % {"error": exc}) from exc
+
+
 def deliver_email_queue_item(queue_id: str, *, retry: bool) -> tuple[Any, bool]:
     """Serialize initial delivery and admin retries on the same queue row."""
     from datetime import datetime, timezone
@@ -278,36 +309,14 @@ def deliver_email_queue_item(queue_id: str, *, retry: bool) -> tuple[Any, bool]:
     try:
         send_email(to_email=item.recipient, subject=item.subject, body=item.body, is_html=item.is_html)
     except Exception as exc:
-        try:
-            item.status = "failed"
-            item.attempts = attempts
-            item.error_message = str(exc)
-            item.sent_at = None
-            database.session.commit()
-        except Exception as persistence_exc:
-            database.session.rollback()
-            try:
-                _persist_delivery_failure(queue_id, attempts, str(exc))
-            except Exception:
-                database.session.rollback()
-                LOGGER.exception("No se pudo persistir el fallo del envío de correo.")
-            exc = persistence_exc
-        raise EmailError(_("No se pudo completar la entrega del correo: %(error)s") % {"error": exc}) from exc
+        _raise_delivery_error(queue_id, item, attempts, exc)
 
     item.status = "sent"
     item.error_message = None
     item.sent_at = datetime.now(timezone.utc)
     if retry:
         _audit_retry_success(item)
-    try:
-        database.session.commit()
-    except Exception as exc:
-        try:
-            _persist_delivery_failure(queue_id, attempts, str(exc))
-        except Exception:
-            database.session.rollback()
-            LOGGER.exception("No se pudo persistir el estado reintentable del correo.")
-        raise EmailError(_("No se pudo completar la entrega del correo: %(error)s") % {"error": exc}) from exc
+    _commit_delivery(queue_id, attempts)
     return item, True
 
 

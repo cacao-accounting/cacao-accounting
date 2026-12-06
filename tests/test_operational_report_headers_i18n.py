@@ -21,6 +21,4 @@ def test_encabezado_en_ingles(app):
     """Con locale en el mismo encabezado se traduce."""
     with app.test_request_context("/"):
         with force_locale("en"):
-            etiqueta = _column_label("posting_date", None)
-            assert etiqueta != "Fecha de contabilización"
-            assert etiqueta
+            assert _column_label("posting_date", None) == "Posting Date"

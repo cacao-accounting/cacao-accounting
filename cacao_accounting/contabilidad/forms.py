@@ -271,6 +271,7 @@ class FormularioCuenta(FlaskForm):
         choices=ACCOUNT_TYPE_CHOICES,
         validators=[Optional()],
     )
+    currency = SelectField(_l("Moneda"), choices=[], validators=[Optional()])
     activo = BooleanField(_l("Activo"), default=True)
 
 

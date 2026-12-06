@@ -66,6 +66,11 @@ from cacao_accounting.tax_pricing_service import TaxPricingError, calculate_taxe
 
 from cacao_accounting.i18n import _
 
+EL_TERCERO_DEBE_EXISTIR_ESTAR_ACTIVO_TENER_EL_RO = (
+    "El tercero debe existir, estar activo, tener el rol requerido y estar habilitado para la compañía."
+)
+EL_TERCERO_DEL_DOCUMENTO_ORIGEN_NO_COINCIDE_CON_ = "El tercero del documento origen no coincide con la fila importada."
+
 
 @dataclass(frozen=True)
 class TransactionImportConfig:
@@ -169,9 +174,9 @@ class TransactionDocumentAdapter(BaseImportAdapter):
         elif source.company != company_id:
             errors.append(_("El documento origen debe pertenecer a la compañía de la importación."))
         elif getattr(source, "supplier_id", None) and getattr(source, "supplier_id") != first_row.get("tercero"):
-            errors.append(_("El tercero del documento origen no coincide con la fila importada."))
+            errors.append(_(EL_TERCERO_DEL_DOCUMENTO_ORIGEN_NO_COINCIDE_CON_))
         elif getattr(source, "customer_id", None) and getattr(source, "customer_id") != first_row.get("tercero"):
-            errors.append(_("El tercero del documento origen no coincide con la fila importada."))
+            errors.append(_(EL_TERCERO_DEL_DOCUMENTO_ORIGEN_NO_COINCIDE_CON_))
 
     @staticmethod
     def _source_model(source_type: str, source_id: str) -> Any | None:
@@ -239,7 +244,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
             return _("El documento origen debe estar aprobado y pertenecer a la compañía importada.")
         source_party = getattr(source, "supplier_id", None) or getattr(source, "customer_id", None)
         if source_party and source_party != row.get("tercero"):
-            return _("El tercero del documento origen no coincide con la fila importada.")
+            return _(EL_TERCERO_DEL_DOCUMENTO_ORIGEN_NO_COINCIDE_CON_)
         if getattr(source_item, "item_code", None) != row.get("producto"):
             return _("La línea destino usa un artículo distinto al de la línea origen.")
         return None
@@ -430,9 +435,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
         self._validate_source_lines(document_data, company_id, errors)
         if self.config.party_field and first_row.get("tercero"):
             if self._eligible_party(first_row.get("tercero"), company_id) is None:
-                errors.append(
-                    _("El tercero debe existir, estar activo, tener el rol requerido y estar habilitado para la compañía.")
-                )
+                errors.append(_(EL_TERCERO_DEBE_EXISTIR_ESTAR_ACTIVO_TENER_EL_RO))
         seen_serials: set[str] = set()
         for row in document_data:
             self._validate_document_row(row, company_id, errors, posting_date)
@@ -489,9 +492,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
         first_row = document_data[0]
         company_id = str(context.get("company_id") or "")
         if self.config.party_field and self._eligible_party(first_row.get("tercero"), company_id) is None:
-            raise ValueError(
-                _("El tercero debe existir, estar activo, tener el rol requerido y estar habilitado para la compañía.")
-            )
+            raise ValueError(_(EL_TERCERO_DEBE_EXISTIR_ESTAR_ACTIVO_TENER_EL_RO))
         posting_date = parse_import_date(first_row.get("fecha"))
         source = self._source_document(first_row.get("documento_origen"))
         transaction_currency, base_currency, exchange_rate = self._currency_and_rate(
@@ -510,7 +511,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
         self._apply_party(header, first_row.get("tercero"))
         self._apply_source(header, first_row.get("documento_origen"))
 
-        items, total_qty, total = self._build_document_items(document_data, exchange_rate)
+        items, total_qty, total = self._build_document_items(document_data, exchange_rate, transaction_currency, base_currency)
         self._apply_totals(header, total_qty, total, exchange_rate)
         return {
             "header": header,
@@ -521,9 +522,15 @@ class TransactionDocumentAdapter(BaseImportAdapter):
         }
 
     def _build_document_items(
-        self, document_data: list[dict[str, Any]], exchange_rate: Decimal
+        self,
+        document_data: list[dict[str, Any]],
+        exchange_rate: Decimal,
+        transaction_currency: str,
+        base_currency: str,
     ) -> tuple[list[Any], Decimal, Decimal]:
         """Build imported lines and compute their transaction-currency totals."""
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
         items = []
         total_qty = Decimal("0")
         total = Decimal("0")
@@ -541,7 +548,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
             rate = self._finite_decimal(row.get("precio_unitario"), "precio_unitario")
             if rate < 0:
                 raise ValueError(_("El precio unitario no puede ser negativo."))
-            amount = qty * rate
+            amount = quantize_currency_amount(qty * rate, transaction_currency)
             item = self.config.item_model(
                 item_code=row.get("producto"),
                 item_name=row.get("descripcion") or "",
@@ -552,7 +559,8 @@ class TransactionDocumentAdapter(BaseImportAdapter):
                 amount=amount,
                 warehouse=row.get("bodega") or None,
             )
-            self._apply_optional_item_fields(item, amount * exchange_rate, row, exchange_rate)
+            base_amount = quantize_currency_amount(amount * exchange_rate, base_currency)
+            self._apply_optional_item_fields(item, base_amount, row, exchange_rate)
             items.append(item)
             total_qty += qty
             total += amount
@@ -600,9 +608,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
             return
         party = self._eligible_party(party_id, str(getattr(header, "company", "")))
         if party is None:
-            raise ValueError(
-                _("El tercero debe existir, estar activo, tener el rol requerido y estar habilitado para la compañía.")
-            )
+            raise ValueError(_(EL_TERCERO_DEBE_EXISTIR_ESTAR_ACTIVO_TENER_EL_RO))
         setattr(header, self.config.party_field, party_id or None)
         if self.config.party_name_field:
             setattr(header, self.config.party_name_field, party.name if party else None)
@@ -726,15 +732,21 @@ class TransactionDocumentAdapter(BaseImportAdapter):
             raise ValueError(_("La moneda transaccional '%(currency)s' está inactiva.") % {"currency": transaction_currency})
 
     def _apply_totals(self, header: Any, total_qty: Decimal, total: Decimal, exchange_rate: Decimal = Decimal("1")) -> None:
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
+        transaction_currency = str(getattr(header, "transaction_currency", None) or "")
+        base_currency = str(getattr(header, "base_currency", None) or "")
+        total = quantize_currency_amount(total, transaction_currency)
+        base_total = quantize_currency_amount(total * exchange_rate, base_currency)
         if hasattr(header, "total_qty"):
             header.total_qty = total_qty
         for field in ("total", "base_total", "net_total", "grand_total", "base_grand_total"):
             if hasattr(header, field):
-                value = total if not field.startswith("base_") else (total * exchange_rate).quantize(Decimal("0.0001"))
+                value = base_total if field.startswith("base_") else total
                 setattr(header, field, value)
         for field in ("outstanding_amount", "base_outstanding_amount"):
             if hasattr(header, field):
-                value = total if field == "outstanding_amount" else (total * exchange_rate).quantize(Decimal("0.0001"))
+                value = total if field == "outstanding_amount" else base_total
                 setattr(header, field, value)
 
     def _apply_optional_item_fields(
@@ -753,7 +765,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
     def _apply_item_rate_fields(self, item: Any, exchange_rate: Decimal = Decimal("1")) -> None:
         for field in ("base_rate", "valuation_rate"):
             if hasattr(item, field):
-                setattr(item, field, (item.rate * exchange_rate).quantize(Decimal("0.0001")))
+                setattr(item, field, item.rate * exchange_rate)
 
     def _apply_item_zero_fields(self, item: Any, fields: tuple[str, ...]) -> None:
         for field in fields:
@@ -892,6 +904,8 @@ class PurchaseOrderAdapter(TransactionDocumentAdapter):
         self, rows: list[dict[str, Any]], company_id: str, supplier_id: str, currency: str
     ) -> tuple[TaxTemplate | None, Decimal, Decimal]:
         """Calculate purchase-order taxes and validate observed row amounts."""
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
         observed: list[Decimal | None] = []
         for row in rows:
             raw = row.get("impuesto")
@@ -901,11 +915,11 @@ class PurchaseOrderAdapter(TransactionDocumentAdapter):
             amount = self._finite_decimal(raw, "impuesto")
             if amount < 0:
                 raise ValueError(_("El impuesto observado no puede ser negativo."))
-            observed.append(amount.quantize(Decimal("0.0001")))
+            observed.append(quantize_currency_amount(amount, currency))
 
         template = self._resolved_tax_template(company_id, supplier_id, currency)
         if template is None:
-            if any(value not in (None, Decimal("0.0000")) for value in observed):
+            if any(value not in (None, Decimal("0")) for value in observed):
                 raise ValueError(_("Hay impuesto observado sin una plantilla fiscal aplicable."))
             return None, Decimal("0"), Decimal("0")
 
@@ -914,16 +928,16 @@ class PurchaseOrderAdapter(TransactionDocumentAdapter):
         for row, observed_amount in zip(rows, observed):
             quantity = self._finite_decimal(row.get("cantidad"), "cantidad")
             rate = self._finite_decimal(row.get("precio_unitario"), "precio_unitario")
-            line_amount = quantity * rate
+            line_amount = quantize_currency_amount(quantity * rate, currency)
             result = calculate_taxes(
                 SimpleNamespace(company=company_id, _tax_items=[SimpleNamespace(amount=line_amount)]), template.id
             )
-            expected = sum((line.amount for line in result.lines), Decimal("0")).quantize(Decimal("0.0001"))
+            expected = quantize_currency_amount(sum((line.amount for line in result.lines), Decimal("0")), currency)
             if observed_amount is not None and observed_amount != expected:
                 raise ValueError(_("El impuesto observado no coincide con la plantilla fiscal."))
             tax_total += expected
             payable_delta += result.payable_delta
-        return template, tax_total.quantize(Decimal("0.0001")), payable_delta.quantize(Decimal("0.0001"))
+        return template, quantize_currency_amount(tax_total, currency), quantize_currency_amount(payable_delta, currency)
 
     def validate_document(self, document_data: list[dict[str, Any]], context: dict[str, Any] | None = None) -> list[str]:
         """Validate supplier tax configuration and any observed tax amounts."""
@@ -952,9 +966,13 @@ class PurchaseOrderAdapter(TransactionDocumentAdapter):
         header.tax_template_id = template.id if template else None
         header.tax_total = tax_total
         header.net_total = header.total
-        header.grand_total = (header.total or Decimal("0")) + payable_delta
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
+        header.grand_total = quantize_currency_amount(
+            (header.total or Decimal("0")) + payable_delta, header.transaction_currency
+        )
         rate = Decimal(str(header.exchange_rate or "1"))
-        header.base_grand_total = (header.grand_total * rate).quantize(Decimal("0.0001"))
+        header.base_grand_total = quantize_currency_amount(header.grand_total * rate, header.base_currency)
         header.outstanding_amount = header.grand_total
         header.base_outstanding_amount = header.base_grand_total
         return document

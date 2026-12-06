@@ -192,6 +192,14 @@ def test_lector_no_ejecuta_acciones_restringidas(escenario_presupuesto, accion):
     }[accion]
 
     assert client.post(ruta).status_code == 403
+    with application.app_context():
+        budget = database.session.get(Budget, budget_id)
+        assert budget is not None
+        assert budget.status == "draft"
+        lines = (
+            database.session.execute(database.select(BudgetLine.id).where(BudgetLine.budget_id == budget_id)).scalars().all()
+        )
+        assert lines == [line_id]
 
 
 def test_lector_no_accede_a_editar(escenario_presupuesto):
@@ -374,19 +382,20 @@ def test_importador_importa_sin_permiso_crear(escenario_presupuesto):
         csv_content = ("Cuenta,Centro de Costo,Mayo,Total\n" f"{cuenta.code},{centro.code},250.00,250.00\n").encode("utf-8")
         lote = BudgetImportService().validate_import(budget_id, "gastos.csv", csv_content, user_id=ids["importador"])
         lote_id = lote.id
-        antes = database.session.execute(
-            database.select(database.func.count()).select_from(BudgetLine).where(BudgetLine.budget_id == budget_id)
-        ).scalar_one()
 
     client = _login(application, ids["importador"])
     response = client.post(f"{PREFIJO}/{budget_id}/import", data={"import_id": lote_id})
 
     assert response.status_code == 302
     with application.app_context():
-        despues = database.session.execute(
-            database.select(database.func.count()).select_from(BudgetLine).where(BudgetLine.budget_id == budget_id)
-        ).scalar_one()
-        assert despues == antes + 1
+        lines = database.session.execute(database.select(BudgetLine).where(BudgetLine.budget_id == budget_id)).scalars().all()
+        assert len(lines) == 1
+        assert (lines[0].account_id, lines[0].cost_center_id, lines[0].period_id, lines[0].amount) == (
+            ids["cuenta"],
+            ids["centro"],
+            ids["period"],
+            Decimal("250.00"),
+        )
 
 
 def test_eliminador_borra_linea_sin_permiso_crear(escenario_presupuesto):
@@ -397,7 +406,6 @@ def test_eliminador_borra_linea_sin_permiso_crear(escenario_presupuesto):
 
     response = client.post(f"{PREFIJO}/line/{line_id}/delete")
 
-    assert response.status_code != 403
     assert response.status_code == 302
     with application.app_context():
         assert database.session.get(BudgetLine, line_id) is None

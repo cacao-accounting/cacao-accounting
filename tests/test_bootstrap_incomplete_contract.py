@@ -9,7 +9,7 @@ from click.testing import CliRunner
 
 from cacao_accounting import cli, create_app
 from cacao_accounting import __main__ as entrypoint
-from cacao_accounting.database import Currency, User, database
+from cacao_accounting.database import CacaoConfig, Currency, Modules, Roles, User, database
 from cacao_accounting.database import helpers
 from cacao_accounting.database.helpers import (
     datos_base_completos,
@@ -44,6 +44,15 @@ def _sembrar_bootstrap_parcial(tmp_path, name="parcial.sqlite"):
     return app, moneda
 
 
+def _assert_seed_parcial_sin_mutaciones(app, moneda):
+    """Confirma que un rechazo conserva exactamente los datos iniciales."""
+    with app.app_context():
+        assert set(database.session.execute(database.select(Currency.code)).scalars()) == {moneda}
+        assert database.session.execute(database.select(database.func.count()).select_from(User)).scalar() == 1
+        for model in (Modules, Roles, CacaoConfig):
+            assert database.session.execute(database.select(database.func.count()).select_from(model)).scalar() == 0
+
+
 def test_base_parcial_se_detecta_como_bootstrap_incompleto(tmp_path):
     """La existencia de User no declara completa una base con seed parcial (#1848)."""
     app, _ = _sembrar_bootstrap_parcial(tmp_path)
@@ -58,10 +67,7 @@ def test_inicia_base_de_datos_no_muta_una_base_parcial(tmp_path):
     """Una base parcial no se completa silenciosamente y falla de forma cerrada (#1848)."""
     app, moneda = _sembrar_bootstrap_parcial(tmp_path, "parcial_helper.sqlite")
     assert inicia_base_de_datos(app, user="admin", passwd="AdminPass!123", with_examples=False) is False
-    with app.app_context():
-        codigos = set(database.session.execute(database.select(Currency.code)).scalars())
-        assert codigos == {moneda}
-        assert database.session.execute(database.select(database.func.count()).select_from(User)).scalar() == 1
+    _assert_seed_parcial_sin_mutaciones(app, moneda)
 
 
 def test_db_init_rechaza_base_parcial_sin_agregar_monedas(tmp_path, monkeypatch):
@@ -72,8 +78,7 @@ def test_db_init_rechaza_base_parcial_sin_agregar_monedas(tmp_path, monkeypatch)
     assert result.exit_code != 0
     salida = result.output.lower()
     assert "parcial" in salida or "incompatible" in salida
-    with app.app_context():
-        assert set(database.session.execute(database.select(Currency.code)).scalars()) == {moneda}
+    _assert_seed_parcial_sin_mutaciones(app, moneda)
 
 
 def test_entrypoint_no_arranca_con_bootstrap_parcial(tmp_path, monkeypatch):

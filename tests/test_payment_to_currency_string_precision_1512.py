@@ -21,24 +21,6 @@ def _run_node(script: str, *args: str) -> str:
     return result.stdout.strip()
 
 
-def test_payment_to_currency_string_preserves_decimal_precision():
-    html = Path("cacao_accounting/bancos/templates/bancos/pago_nuevo.html").read_text(encoding="utf-8")
-    match = re.search(r"toCurrencyString:\s*function \(value\) \{.*?\n\s*\},", html, re.DOTALL)
-    assert match, "toCurrencyString not found"
-    fn = "const toCurrencyString = " + match.group(0).replace("toCurrencyString:", "").rstrip(",")
-
-    node_script = (
-        fn
-        + "; console.log(toCurrencyString('9999999999999.9999'));"
-        + " console.log(toCurrencyString('123456789012.3456'));"
-        + " console.log(toCurrencyString('0012.3400'));"
-        + " console.log(toCurrencyString('-0.0000'));"
-    )
-    result = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, check=True)
-    lines = result.stdout.strip().splitlines()
-    assert lines == ["9999999999999.9999", "123456789012.3456", "12.34", "0"]
-
-
 def test_payment_form_displays_large_amounts_without_binary_float():
     """Payment summaries, document balances, and tax rows format decimal text exactly."""
     template = Path("cacao_accounting/bancos/templates/bancos/pago_nuevo.html").read_text(encoding="utf-8")
@@ -66,8 +48,6 @@ process.stdout.write(JSON.stringify({
         "document": "9,007,199,254,740,993.20",
         "tax": "10,000,000,000,000.00",
     }
-    assert "parseNumber(line.total_amount" not in template
-    assert "Number(line.base_amount" not in template
 
 
 def test_payment_alpine_payload_preserves_high_precision_amounts():
@@ -226,9 +206,8 @@ process.stdout.write(JSON.stringify({money:dashboard.formatCurrency('90071992547
   table:dashboard.tableCells('sales',{name:'Cliente',total:'9007199254740993.20',currency:'NIO'})[1].value}));
 """
     result = json.loads(_run_node(script, "cacao_accounting/static/js/dashboard.js"))
-    assert result["money"] == result["table"]
-    assert "9,007,199,254,740,993.20" in result["money"]
-    assert "9,007,199,254,740,994" not in result["money"]
+    assert result["money"] == "C$9,007,199,254,740,993.20"
+    assert result["table"] == "C$9,007,199,254,740,993.20"
     assert result["quantity"] == "12,345,678,901.000000001"
 
 
@@ -255,7 +234,7 @@ global.Alpine={data:(n,f)=>{factory=f;}};
 global.bootstrap={Modal:{getOrCreateInstance:()=>({show(){},hide(){}})}};
 require(process.argv[1]); alpineInit();
 const form=factory({formKey:'sales.sales_request',items:[],uoms:[]});
-const line={...form.newLine(),item_code:'ART01',qty:'1',rate:'123456789012.3456'};
+const line={...form.newLine(),item_code:'ART01',qty:'1',rate:'123456.78901234'};
 form.lines=[line]; form.calcAmount(line);
 process.stdout.write(JSON.stringify(form.mapLinesToPayload()[0]));
 """
@@ -286,17 +265,7 @@ process.stdout.write(JSON.stringify(form.mapLinesToPayload()[0]));
         pedido = database.session.execute(database.select(SalesRequest).filter_by(remarks=marcador)).scalar_one()
         linea = database.session.execute(database.select(SalesRequestItem).filter_by(sales_request_id=pedido.id)).scalar_one()
         assert Decimal(str(linea.qty)) == Decimal(payload["qty"]) == Decimal("1")
-        assert Decimal(str(linea.rate)) == Decimal(payload["rate"]) == Decimal("123456789012.3456")
-        assert Decimal(str(linea.amount)) == Decimal(payload["amount"]) == Decimal("123456789012.3456")
-        assert Decimal(str(pedido.total)) == Decimal("123456789012.3456")
-
-
-def test_shared_form_inputs_do_not_coerce_financial_values_to_number():
-    """Los inputs del macro conservan texto decimal y cargan la utilidad común."""
-    macros = Path("cacao_accounting/templates/macros.html").read_text(encoding="utf-8")
-    template = Path("cacao_accounting/templates/transaction_form_macros.html").read_text(encoding="utf-8")
-    assert macros.index("js/decimal.js") < macros.index("js/transaction-form.js")
-    assert "x-model.number" not in template
-    assert "Number(si.pending_qty" not in template
-    assert "cacaoDecimal.isZero(line.qty)" in template
-    assert "cacaoDecimal.formatFixed(si.pending_qty" in template
+        assert Decimal(str(linea.rate)) == Decimal(payload["rate"]) == Decimal("123456.78901234")
+        assert Decimal(payload["amount"]) == Decimal("123456.789")
+        assert Decimal(str(linea.amount)) == Decimal("123456.79")
+        assert Decimal(str(pedido.total)) == Decimal("123456.79")

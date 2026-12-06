@@ -5512,6 +5512,9 @@ msgstr "Price Lists"
 msgid "Moneda"
 msgstr "Currency"
 
+msgid "No se puede cambiar la moneda de una cuenta con cuentas bancarias o movimientos contables asociados."
+msgstr "You cannot change an account's currency while bank accounts or accounting entries are associated with it."
+
 #: cacao_accounting/admin/templates/admin/price_lists.html:11
 msgid "Pred."
 msgstr "Default"
@@ -28992,3 +28995,36 @@ msgstr "The reservation for %(item_code)s in %(warehouse)s does not match reserv
 
 msgid "No se puede editar una orden de venta que mantiene una reserva de inventario."
 msgstr "A sales order holding an inventory reservation cannot be edited."
+
+msgid "La moneda de destino requiere precisión decimal configurada."
+msgstr "The destination currency requires configured decimal precision."
+
+msgid "El asiento pro-forma no balancea antes de cuantizarlo."
+msgstr "The pro forma entry does not balance before quantization."
+
+msgid "La diferencia del asiento excede el residuo explicable por redondeo."
+msgstr "The journal difference exceeds the residual explained by rounding."
+
+msgid "Configure la cuenta de redondeo antes de contabilizar este documento."
+msgstr "Configure the rounding account before posting this document."
+
+msgid "El libro contable requiere una moneda funcional configurada."
+msgstr "The accounting book requires a configured functional currency."
+
+msgid "La moneda del documento requiere precisión decimal configurada."
+msgstr "The document currency requires configured decimal precision."
+
+msgid "La moneda del documento o del libro requiere precisión decimal configurada."
+msgstr "The document or book currency requires configured decimal precision."
+
+msgid "No se pudo construir el contexto contable del documento."
+msgstr "The document accounting context could not be built."
+
+msgid "Ajuste de redondeo"
+msgstr "Rounding adjustment"
+
+msgid "La línea de redondeo requiere libro y moneda."
+msgstr "The rounding line requires a book and a currency."
+
+msgid "La moneda funcional requiere precisión decimal configurada."
+msgstr "The functional currency requires configured decimal precision."

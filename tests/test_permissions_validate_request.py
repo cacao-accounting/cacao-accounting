@@ -84,26 +84,18 @@ def validate_request_scenario():
         database.engine.dispose()
 
 
-def test_validate_request_matches_validate_field(validate_request_scenario):
-    """A role with validate=True grants both diagnostic permission names."""
+def test_validate_request_reflects_validate_field(validate_request_scenario):
+    """Both diagnostic names reflect the role's validate value."""
     app, ids = validate_request_scenario
 
     with app.app_context():
-        permissions = Permisos(modulo=ids["module_id"], usuario=ids["validator"])
+        with_validation = Permisos(modulo=ids["module_id"], usuario=ids["validator"])
+        without_validation = Permisos(modulo=ids["module_id"], usuario=ids["plain"])
 
-    assert permissions.validar is True
-    assert permissions.validar_solicitud is True
-
-
-def test_validate_request_is_false_without_validate_field(validate_request_scenario):
-    """A role without validate keeps both names denied."""
-    app, ids = validate_request_scenario
-
-    with app.app_context():
-        permissions = Permisos(modulo=ids["module_id"], usuario=ids["plain"])
-
-    assert permissions.validar is False
-    assert permissions.validar_solicitud is False
+    assert with_validation.validar is True
+    assert with_validation.validar_solicitud is True
+    assert without_validation.validar is False
+    assert without_validation.validar_solicitud is False
 
 
 def test_listar_refleja_el_campo_view(validate_request_scenario):

@@ -217,18 +217,31 @@ def test_detalle_para_administrador_muestra_acciones(caja_detalle):
         assert url in cuerpo
 
 
-def test_toggle_rechaza_usuario_solo_consulta(caja_detalle):
-    """El guard del servidor mantiene el 403 aunque la UI oculte el botón."""
+@pytest.mark.parametrize(
+    ("action", "data"),
+    [
+        ("toggle", {}),
+        ("default", {}),
+        ("edit", {"name": "Cambio no autorizado"}),
+    ],
+    ids=["alternar", "predeterminada", "editar"],
+)
+def test_acciones_de_escritura_rechazan_usuario_solo_consulta(caja_detalle, action, data):
+    """El servidor rechaza acceso directo a cada acción de escritura."""
     application, ids = caja_detalle
     client = application.test_client()
     _iniciar(client, "consulta-detalle")
 
-    response = client.post(f"/cash_management/petty-cash/{ids['fondo']}/toggle")
+    response = client.post(f"/cash_management/petty-cash/{ids['fondo']}/{action}", data=data)
 
     assert response.status_code == 403
     with application.app_context():
         fondo = database.session.get(PettyCashAccount, ids["fondo"])
-        assert fondo is not None and fondo.is_active is True
+        assert fondo is not None
+        assert fondo.is_active is True
+        assert fondo.is_default is False
+        assert fondo.name == "Fondo Detalle Permisos"
+        assert fondo.account_id == ids["nio"]
 
 
 def test_editar_caja_chica_persiste_nombre(caja_detalle):

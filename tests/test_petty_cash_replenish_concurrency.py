@@ -240,7 +240,7 @@ def _solicitar(app, ids, barrera: Barrier, dia: int) -> str:
             )
             database.session.commit()
             return "creada"
-        except Exception:
+        except ValueError:
             database.session.rollback()
             return "rechazada"
 

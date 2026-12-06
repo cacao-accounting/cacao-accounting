@@ -3,6 +3,8 @@
 
 """#1279: la UOM exacta prevalece sobre un umbral de cantidad genérico."""
 
+# pylint: disable=unused-argument  # La fixture aporta el artículo y UOM de referencia.
+
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4

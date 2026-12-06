@@ -30,6 +30,7 @@ from cacao_accounting.database import (
     RolesAccess,
     RolesUser,
     SalesOrder,
+    SalesOrderItem,
     User,
     UserCompanyAccess,
     database,
@@ -71,7 +72,7 @@ def _login(app, user_id: str):
 
 
 @pytest.fixture
-def escenario_remisiones(app, entorno_contable, reference_users):
+def escenario_remisiones(app, entorno_contable):
     """Usuarios con permisos disjuntos y una lista de precios para cacao."""
     with app.app_context():
         inventory_only = _crear_usuario(
@@ -110,6 +111,20 @@ def escenario_remisiones(app, entorno_contable, reference_users):
             exchange_rate=Decimal("1"),
         )
         database.session.add(order)
+        database.session.flush()
+        database.session.add(
+            SalesOrderItem(
+                sales_order_id=order.id,
+                item_code="ART01",
+                item_name="Articulo Comercial",
+                qty=Decimal("2"),
+                qty_in_base_uom=Decimal("2"),
+                uom="UND",
+                rate=Decimal("10"),
+                amount=Decimal("20"),
+                warehouse="BOD01",
+            )
+        )
         database.session.commit()
         return {
             "inventory_only": inventory_only,
@@ -160,25 +175,27 @@ def test_inventario_exclusivo_crea_remision_con_trazabilidad(app, escenario_remi
     with app.app_context():
         note = database.session.execute(database.select(DeliveryNote).filter_by(remarks=remarks)).scalar_one()
         assert note.company == "cacao" and note.docstatus == 0
-        assert note.total == Decimal("20.0000")
+        assert note.customer_id == escenario_remisiones["customer"]
+        assert note.total == Decimal("20")
         trace = database.session.execute(
             database.select(AuditTrail).filter_by(document_type="delivery_note", document_id=note.id, action="created")
         ).scalar_one_or_none()
         assert trace is not None
+        assert trace.company == "cacao"
+        assert trace.actor_user_id == escenario_remisiones["inventory_only"]
 
 
 @pytest.mark.parametrize("role_key", ["sales_only", "inventory_view"])
 def test_usuario_sin_inventory_crear_no_accede_al_alta(app, escenario_remisiones, role_key):
     """Ventas sin Inventario, o Inventario sin crear, reciben 403."""
     client = _login(app, escenario_remisiones[role_key])
+    remarks = f"sin permiso {uuid4().hex[:8]}"
 
     assert client.get(RUTA_ALTA).status_code == 403
-    assert (
-        client.post(
-            RUTA_ALTA, data=_form_remision(f"sin permiso {uuid4().hex[:6]}", escenario_remisiones["customer"])
-        ).status_code
-        == 403
-    )
+    response = client.post(RUTA_ALTA, data=_form_remision(remarks, escenario_remisiones["customer"]))
+    assert response.status_code == 403
+    with app.app_context():
+        assert database.session.execute(database.select(DeliveryNote).filter_by(remarks=remarks)).scalar_one_or_none() is None
 
 
 def test_inventario_de_otra_compania_no_crea_en_cacao(app, escenario_remisiones):

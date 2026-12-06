@@ -19,6 +19,7 @@ from cacao_accounting.database import Currency, Entity, Item, PurchaseOrder, Pur
 
 @pytest.fixture
 def purchase_order_scene():
+    """App aislada con moneda, compañía, unidad y artículo para la línea de compra."""
     application = create_app(
         {
             **configuracion,
@@ -68,7 +69,13 @@ def test_orden_de_compra_persiste_la_descripcion_de_la_importacion(purchase_orde
     """La descripción que envía el formulario no se descarta al crear la línea."""
     application = purchase_order_scene
     with application.app_context():
-        orden = PurchaseOrder(company="cacao", posting_date=date(2026, 5, 15), transaction_currency="NIO", docstatus=0)
+        orden = PurchaseOrder(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            transaction_currency="NIO",
+            base_currency="NIO",
+            docstatus=0,
+        )
         database.session.add(orden)
         database.session.commit()
         order_id = orden.id

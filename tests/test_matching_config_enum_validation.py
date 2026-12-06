@@ -3,6 +3,7 @@
 
 """Matching configuration writers reject unknown enum values."""
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -21,11 +22,41 @@ _CONFIG_CASES = (
     ("sales", SalesMatchingConfig, "price_tolerance_type", "typo-percentage"),
 )
 _NUMERIC_CASES = (
-    ("purchase", PurchaseMatchingConfig, "price_tolerance_value", "-1"),
-    ("purchase", PurchaseMatchingConfig, "qty_tolerance_value", "Infinity"),
-    ("purchase", PurchaseMatchingConfig, "price_tolerance_value", "1.23456"),
-    ("sales", SalesMatchingConfig, "price_tolerance_value", "NaN"),
-    ("sales", SalesMatchingConfig, "price_tolerance_value", "1000000"),
+    (
+        "purchase",
+        PurchaseMatchingConfig,
+        "price_tolerance_value",
+        "-1",
+        "El campo price_tolerance_value no puede ser negativo.",
+    ),
+    (
+        "purchase",
+        PurchaseMatchingConfig,
+        "qty_tolerance_value",
+        "Infinity",
+        "El campo qty_tolerance_value debe ser un número finito.",
+    ),
+    (
+        "purchase",
+        PurchaseMatchingConfig,
+        "price_tolerance_value",
+        "1.23456",
+        "El campo price_tolerance_value admite como máximo 4 decimales.",
+    ),
+    (
+        "sales",
+        SalesMatchingConfig,
+        "price_tolerance_value",
+        "NaN",
+        "El campo price_tolerance_value debe ser un número finito.",
+    ),
+    (
+        "sales",
+        SalesMatchingConfig,
+        "price_tolerance_value",
+        "1000000",
+        "El campo price_tolerance_value excede la precisión admitida.",
+    ),
 )
 
 
@@ -72,6 +103,15 @@ def _matching_config_post_values(model: str, company: str, field: str, value: st
     return values
 
 
+def _assert_admin_post_reports_validation(client, path: str, payload: dict[str, object], messages: tuple[str, ...]) -> None:
+    """Verify the admin route redirects with a translated validation message."""
+    response = client.post(path, data=payload)
+    assert response.status_code == 302
+    page = client.get(response.headers["Location"])
+    assert page.status_code == 200
+    assert any(message in page.get_data(as_text=True) for message in messages)
+
+
 def _assert_invalid_matching_admin_post(app, path: str, case: tuple[str, type, str, str], messages: tuple[str, ...]) -> None:
     """Check an invalid admin payload reports its error and leaves the config unchanged."""
     model, config_model, field, invalid_value = case
@@ -91,12 +131,8 @@ def _assert_invalid_matching_admin_post(app, path: str, case: tuple[str, type, s
             )
             admin_id = database.session.execute(select(User.id).filter_by(user="admin")).scalar_one()
         client = _matching_config_admin_client(app, admin_id)
-        response = client.post(path, data=_matching_config_post_values(model, company, field, invalid_value))
-        assert response.status_code == 302
-        page = client.get(response.headers["Location"])
-        assert page.status_code == 200
-        html = page.get_data(as_text=True)
-        assert any(message in html for message in messages)
+        payload = _matching_config_post_values(model, company, field, invalid_value)
+        _assert_admin_post_reports_validation(client, path, payload, messages)
         with app.app_context():
             database.session.expire_all()
             config = database.session.execute(select(config_model).filter_by(company=company)).scalar_one_or_none()
@@ -171,32 +207,37 @@ def test_independent_approval_reuses_enum_validation(app, case):
 
 
 @pytest.mark.parametrize(
-    ("field", "accepted_values"),
+    ("model", "config_model", "field", "accepted_values"),
     [
-        ("matching_type", ("2-way", "3-way")),
-        ("price_tolerance_type", ("percentage", "absolute")),
-        ("qty_tolerance_type", ("percentage", "absolute")),
+        ("purchase", PurchaseMatchingConfig, "matching_type", ("2-way", "3-way")),
+        ("sales", SalesMatchingConfig, "matching_type", ("2-way", "3-way")),
+        ("purchase", PurchaseMatchingConfig, "price_tolerance_type", ("percentage", "absolute")),
+        ("sales", SalesMatchingConfig, "price_tolerance_type", ("percentage", "absolute")),
+        ("purchase", PurchaseMatchingConfig, "qty_tolerance_type", ("percentage", "absolute")),
     ],
 )
 @pytest.mark.usefixtures("entorno_contable")
-def test_matching_config_accepts_declared_enum_values(app, field, accepted_values):
-    """Every enum option exposed by matching configuration remains accepted."""
+def test_matching_config_accepts_declared_enum_values(app, model, config_model, field, accepted_values):
+    """Every enum option exposed by purchase or sales matching remains accepted."""
     previous_desktop = app.config.get("MODO_ESCRITORIO")
     app.config["MODO_ESCRITORIO"] = True
     company = "cacao"
     try:
         with app.app_context():
-            config = database.session.execute(select(PurchaseMatchingConfig).filter_by(company=company)).scalar_one_or_none()
+            config = database.session.execute(select(config_model).filter_by(company=company)).scalar_one_or_none()
             if config is None:
-                config = PurchaseMatchingConfig(company=company)
+                config = config_model(company=company)
                 database.session.add(config)
                 database.session.flush()
             transaction = database.session.begin_nested()
             try:
                 for value in accepted_values:
-                    values = _config_values("purchase")
+                    values = _config_values(model)
                     values[field] = value
-                    update_matching_config("purchase", company, values)
+                    updated = update_matching_config(model, company, values)
+                    assert getattr(updated, field) == value
+                    database.session.expire(config, [field])
+                    assert getattr(config, field) == value
             finally:
                 transaction.rollback()
     finally:
@@ -207,7 +248,7 @@ def test_matching_config_accepts_declared_enum_values(app, field, accepted_value
 @pytest.mark.usefixtures("entorno_contable")
 def test_matching_config_rejects_invalid_numeric_tolerance_without_mutation(app, case):
     """Tolerance bounds reject negative, non-finite, and unrepresentable values."""
-    model, config_model, field, invalid_value = case
+    model, config_model, field, invalid_value, expected_error = case
     previous_desktop = app.config.get("MODO_ESCRITORIO")
     app.config["MODO_ESCRITORIO"] = True
     company = "cacao"
@@ -222,7 +263,7 @@ def test_matching_config_rejects_invalid_numeric_tolerance_without_mutation(app,
             values = _config_values(model)
             values[field] = invalid_value
 
-            with pytest.raises(ValueError):
+            with pytest.raises(ValueError, match=re.escape(expected_error)):
                 update_matching_config(model, company, values)
 
             database.session.refresh(config)
@@ -235,7 +276,7 @@ def test_matching_config_rejects_invalid_numeric_tolerance_without_mutation(app,
 @pytest.mark.usefixtures("entorno_contable")
 def test_matching_config_approval_rejects_invalid_numeric_tolerance(app, case):
     """Independent approval cannot bypass tolerance domain validation."""
-    model, config_model, field, invalid_value = case
+    model, config_model, field, invalid_value, expected_error = case
     previous_desktop = app.config.get("MODO_ESCRITORIO")
     app.config["MODO_ESCRITORIO"] = True
     values = _config_values(model)
@@ -250,10 +291,14 @@ def test_matching_config_approval_rejects_invalid_numeric_tolerance(app, case):
         with app.app_context():
             config = database.session.execute(select(config_model).filter_by(company="cacao")).scalar_one_or_none()
             if config is None:
-                database.session.add(config_model(company="cacao"))
+                config = config_model(company="cacao")
+                database.session.add(config)
                 database.session.flush()
-            with pytest.raises(ValueError):
+            before = {key: getattr(config, key) for key in _config_values(model)}
+            with pytest.raises(ValueError, match=re.escape(expected_error)):
                 _execute(request, reviewer)
+            database.session.refresh(config)
+            assert {key: getattr(config, key) for key in before} == before
     finally:
         app.config["MODO_ESCRITORIO"] = previous_desktop
 

@@ -17,20 +17,22 @@ import pytest
 from flask_login import login_user
 
 from cacao_accounting import create_app
-from cacao_accounting.api import _filter_authorized_documents
-from cacao_accounting.collaboration_service import CollaborationError, _document_for_collaboration
+from cacao_accounting.collaboration_service import CollaborationError, create_document_task
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     Currency,
+    DocumentRelation,
     Entity,
+    Item,
     Modules,
     SalesInvoice,
+    SalesInvoiceItem,
+    UOM,
     User,
     UserCompanyAccess,
     database,
 )
 from cacao_accounting.document_flow import service as flow_service
-from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
 
 
 @pytest.fixture
@@ -53,6 +55,7 @@ def document_subtype_scenario(monkeypatch):
         database.session.add_all(
             [
                 Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True),
+                UOM(code="UND", name="Unidad", is_active=True),
                 Modules(module="sales", default=False, enabled=True),
                 Entity(
                     code="alpha",
@@ -73,6 +76,17 @@ def document_subtype_scenario(monkeypatch):
                 ),
             ]
         )
+        database.session.flush()
+        item = Item(
+            code=f"ITM-{suffix}",
+            name="Artículo de prueba",
+            item_type="goods",
+            is_stock_item=False,
+            is_purchase_item=True,
+            is_sale_item=True,
+            default_uom="UND",
+        )
+        database.session.add(item)
         database.session.flush()
         # #1828: en Cloud la clasificación admin no concede compañías por sí sola.
         database.session.add(UserCompanyAccess(user_id=f"admin-{suffix}", company_code="alpha"))
@@ -95,10 +109,23 @@ def document_subtype_scenario(monkeypatch):
             grand_total=100,
         )
         database.session.add_all([invoice, credit_note])
+        database.session.flush()
+        invoice_line = SalesInvoiceItem(
+            sales_invoice_id=invoice.id,
+            item_code=item.code,
+            item_name=item.name,
+            qty=1,
+            qty_in_base_uom=1,
+            uom="UND",
+            rate=100,
+            amount=100,
+        )
+        database.session.add(invoice_line)
         database.session.commit()
         ids = {
             "admin": f"admin-{suffix}",
             "invoice": invoice.id,
+            "invoice_line": invoice_line.id,
             "credit_note": credit_note.id,
         }
 
@@ -114,34 +141,82 @@ def document_subtype_scenario(monkeypatch):
 
 @pytest.mark.parametrize("target_type", ["sales_credit_note", "sales_return"])
 def test_target_header_persists_the_requested_subtype(document_subtype_scenario, target_type):
-    """The created invoice keeps the logical alias instead of the model default."""
-    app, _ids = document_subtype_scenario
+    """A target created from an invoice keeps its requested logical subtype."""
+    app, ids = document_subtype_scenario
 
     with app.app_context():
-        target = flow_service._create_target_header(
-            DOCUMENT_TYPES[target_type],
-            target_type,
-            "alpha",
-            date(2026, 5, 10),
-            {"customer_name": "Cliente"},
-        )
-        database.session.commit()
-        persisted = database.session.get(SalesInvoice, target.id)
+        target_id = _crear_documento_derivado(ids, target_type)
+        persisted = database.session.get(SalesInvoice, target_id)
         assert persisted is not None
         assert persisted.document_type == target_type
+        relation = database.session.execute(
+            database.select(DocumentRelation).filter_by(
+                source_type="sales_invoice",
+                source_id=ids["invoice"],
+                target_type=target_type,
+                target_id=target_id,
+            )
+        ).scalar_one()
+        assert relation.status == "active"
+
+
+def _crear_documento_derivado(ids: dict[str, str], target_type: str) -> str:
+    """Creates a requested subtype through the public document-flow service."""
+    result = flow_service.create_target_document(
+        {
+            "source_document_type": "sales_invoice",
+            "source_document_id": ids["invoice"],
+            "target_document_type": target_type,
+            "company": "alpha",
+            "posting_date": "2026-05-10",
+            "customer_name": "Cliente",
+            "lines": [
+                {
+                    "source_document_type": "sales_invoice",
+                    "source_document_id": ids["invoice"],
+                    "source_row_id": ids["invoice_line"],
+                    "qty": "1",
+                }
+            ],
+        }
+    )
+    return str(result["target_id"])
 
 
 def test_related_list_filters_by_logical_subtype(document_subtype_scenario):
-    """A plain invoice is excluded when the list asks for a return."""
+    """The public related-document list excludes rows with a mismatched subtype."""
     app, ids = document_subtype_scenario
 
-    with app.test_request_context("/"):
-        login_user(database.session.get(User, ids["admin"]), remember=False, force=True)
-        invoice = database.session.get(SalesInvoice, ids["invoice"])
-        credit_note = database.session.get(SalesInvoice, ids["credit_note"])
-        assert _filter_authorized_documents([invoice], "sales_return") == []
-        assert _filter_authorized_documents([invoice], "sales_invoice") == [invoice]
-        assert _filter_authorized_documents([credit_note], "sales_credit_note") == [credit_note]
+    with app.app_context():
+        return_id = _crear_documento_derivado(ids, "sales_return")
+        database.session.add(
+            DocumentRelation(
+                company="alpha",
+                source_type="sales_invoice",
+                source_id=ids["invoice"],
+                source_item_id=ids["invoice_line"],
+                target_type="sales_return",
+                target_id=ids["invoice"],
+                target_item_id=ids["invoice_line"],
+                qty=1,
+                qty_in_base_uom=1,
+                uom="UND",
+                relation_type="return",
+                status="active",
+            )
+        )
+        database.session.commit()
+
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = ids["admin"]
+        session["_fresh"] = True
+    response = client.get(f"/document-flow/list/sales_return?related_doctype=sales_invoice&related_id={ids['invoice']}")
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert return_id in body
+    assert ids["invoice"] not in body
 
 
 def test_collaboration_rejects_a_mismatched_subtype(document_subtype_scenario):
@@ -150,7 +225,21 @@ def test_collaboration_rejects_a_mismatched_subtype(document_subtype_scenario):
 
     with app.test_request_context("/"):
         login_user(database.session.get(User, ids["admin"]), remember=False, force=True)
-        with pytest.raises(CollaborationError):
-            _document_for_collaboration("sales_return", ids["invoice"], ids["admin"])
-        document = _document_for_collaboration("sales_credit_note", ids["credit_note"], ids["admin"])
-        assert document.document_type == "sales_credit_note"
+        with pytest.raises(CollaborationError) as rejected:
+            create_document_task(
+                "sales_return",
+                ids["invoice"],
+                {"title": "Revisar devolución", "assigned_to": ids["admin"]},
+                ids["admin"],
+            )
+        assert rejected.value.status_code == 404
+
+        task = create_document_task(
+            "sales_credit_note",
+            ids["credit_note"],
+            {"title": "Revisar nota de crédito", "assigned_to": ids["admin"]},
+            ids["admin"],
+        )
+        assert task.document_type == "sales_credit_note"
+        assert task.document_id == ids["credit_note"]
+        assert task.status == "open"

@@ -8,11 +8,12 @@ from __future__ import annotations
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-from threading import Barrier
+from threading import Barrier, BrokenBarrierError
 from time import sleep
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -95,7 +96,7 @@ def test_dos_anios_solapados_no_confirman(tmp_path):
                 )
                 database.session.commit()
                 return "creado"
-            except Exception:
+            except (SQLAlchemyError, BrokenBarrierError):
                 database.session.rollback()
                 return "error"
             finally:
@@ -164,7 +165,7 @@ def test_companias_distintas_no_se_bloquean(tmp_path):
                 )
                 database.session.commit()
                 return "creado"
-            except Exception:
+            except (SQLAlchemyError, BrokenBarrierError):
                 database.session.rollback()
                 return "error"
             finally:
@@ -174,6 +175,16 @@ def test_companias_distintas_no_se_bloquean(tmp_path):
         with ThreadPoolExecutor(max_workers=2) as workers:
             results = list(workers.map(lambda args: create(*args), ((company_a, f"{suffix}-A"), (company_b, f"{suffix}-B"))))
         assert results == ["creado", "creado"]
+        with app.app_context():
+            persisted = database.session.execute(
+                database.select(FiscalYear.entity, FiscalYear.year_start_date, FiscalYear.year_end_date).where(
+                    FiscalYear.entity.in_([company_a, company_b])
+                )
+            ).all()
+            assert set(persisted) == {
+                (company_a, date(2026, 1, 1), date(2026, 12, 31)),
+                (company_b, date(2026, 1, 1), date(2026, 12, 31)),
+            }
     finally:
         with app.app_context():
             database.session.remove()
@@ -237,7 +248,7 @@ def test_ediciones_concurrentes_no_solapan(tmp_path):
                 year.year_end_date = end
                 database.session.commit()
                 return "editado"
-            except Exception:
+            except (SQLAlchemyError, BrokenBarrierError):
                 database.session.rollback()
                 return "error"
             finally:
@@ -252,6 +263,17 @@ def test_ediciones_concurrentes_no_solapan(tmp_path):
                 )
             )
         assert sorted(results) == ["editado", "rechazado"], results
+        with app.app_context():
+            persisted_ranges = database.session.execute(
+                database.select(FiscalYear.year_start_date, FiscalYear.year_end_date)
+                .filter_by(entity=company)
+                .order_by(FiscalYear.year_start_date)
+            ).all()
+            expected_ranges = [
+                [(date(2026, 1, 1), date(2026, 4, 30)), (date(2026, 5, 1), date(2026, 6, 30))],
+                [(date(2026, 1, 1), date(2026, 2, 28)), (date(2026, 3, 1), date(2026, 6, 30))],
+            ]
+            assert persisted_ranges in expected_ranges
     finally:
         with app.app_context():
             database.session.remove()

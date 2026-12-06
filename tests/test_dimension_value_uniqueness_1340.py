@@ -11,9 +11,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.dialects import mysql, postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.schema import CreateIndex
 
 from cacao_accounting import create_app
 from cacao_accounting.admin import routes as admin_routes
@@ -130,7 +128,11 @@ def test_duplicado_normalizado_en_el_mismo_ambito_es_rechazado(dimension_apps, c
         with pytest.raises(IntegrityError):
             database.session.commit()
         database.session.rollback()
-        assert database.session.execute(select(DimensionValue)).scalars().all()[0].is_active is False
+        rows = database.session.execute(select(DimensionValue)).scalars().all()
+        assert len(rows) == 1
+        assert rows[0].value == "Área   Norte"
+        assert rows[0].normalized_value == "área norte"
+        assert rows[0].is_active is False
 
 
 def test_global_y_locales_coexisten_sin_fusionar_referencias(dimension_apps):
@@ -142,6 +144,7 @@ def test_global_y_locales_coexisten_sin_fusionar_referencias(dimension_apps):
         database.session.add_all(
             [
                 _value(dimension_type_id, "Norte"),
+                _value(dimension_type_id, "Nórte"),
                 _value(dimension_type_id, "NORTE", "alpha"),
                 _value(dimension_type_id, "norte", "beta"),
                 _value(other_type_id, "Norte", "alpha"),
@@ -149,12 +152,20 @@ def test_global_y_locales_coexisten_sin_fusionar_referencias(dimension_apps):
         )
         database.session.commit()
         rows = database.session.execute(select(DimensionValue)).scalars().all()
-        assert len(rows) == 4
-        assert len({row.id for row in rows}) == 4
+        assert len(rows) == 5
+        assert len({row.id for row in rows}) == 5
+
+        assert {(row.dimension_type_id, row.company, row.normalized_value) for row in rows} == {
+            (dimension_type_id, None, "norte"),
+            (dimension_type_id, None, "nórte"),
+            (dimension_type_id, "alpha", "norte"),
+            (dimension_type_id, "beta", "norte"),
+            (other_type_id, "alpha", "norte"),
+        }
 
 
 def test_dos_sesiones_crean_una_sola_opcion_global(dimension_apps):
-    """El índice físico arbitra la carrera incluso cuando ambas ven ausente la fila."""
+    """La unicidad concurrente deja una sola opción global persistida."""
     first = dimension_apps("carrera-a")
     second = dimension_apps("carrera-b")
     dimension_type_id = _dimension_type(first)
@@ -177,26 +188,10 @@ def test_dos_sesiones_crean_una_sola_opcion_global(dimension_apps):
 
     assert sorted(outcomes) == ["creado", "duplicado"]
     with first.app_context():
-        assert len(database.session.execute(select(DimensionValue)).scalars().all()) == 1
-
-
-def test_clave_normalizada_usa_collation_binaria_por_dialecto():
-    """La unicidad no puede fusionar acentos por la collación por defecto de MySQL."""
-    column = DimensionValue.__table__.c.normalized_value
-    assert column.type.dialect_impl(postgresql.dialect()).collation == "C"
-    assert column.type.dialect_impl(mysql.dialect()).collation == "utf8mb4_bin"
-
-
-@pytest.mark.parametrize("dialect", [sqlite.dialect(), postgresql.dialect(), mysql.dialect()])
-def test_indice_de_identidad_compila_en_los_motores_soportados(dialect):
-    """La expresión coalesce evita depender del comportamiento NULL de UNIQUE."""
-    index = next(
-        index for index in DimensionValue.__table__.indexes if index.name == "uq_dimension_value_type_normalized_company"
-    )
-    statement = str(CreateIndex(index).compile(dialect=dialect))
-    assert "UNIQUE" in statement.upper()
-    assert "company IS NOT NULL" in statement
-    assert "coalesce" in statement.lower()
+        rows = database.session.execute(select(DimensionValue)).scalars().all()
+        assert [(row.dimension_type_id, row.normalized_value, row.company) for row in rows] == [
+            (dimension_type_id, "norte", None)
+        ]
 
 
 def _enable_admin_module(application) -> None:
@@ -230,7 +225,7 @@ def test_admin_rechaza_duplicado_y_admite_global_mas_local(app, authenticated_cl
     with app.app_context():
         rows = database.session.execute(select(DimensionValue).filter_by(dimension_type_id=dimension_type_id)).scalars().all()
         assert len(rows) == 2
-        assert {row.company for row in rows} == {None, "cacao"}
+        assert {(row.company, row.normalized_value) for row in rows} == {(None, "norte"), ("cacao", "norte")}
 
 
 def test_admin_convierte_colision_fisica_en_mensaje_controlado(app, authenticated_client, monkeypatch):
@@ -291,6 +286,7 @@ def test_unicidad_y_precedencia_en_el_motor_configurado():
             database.session.add_all(
                 [
                     _value(dimension_type.id, "Norte"),
+                    _value(dimension_type.id, "Nórte"),
                     _value(dimension_type.id, "NORTE", company),
                 ]
             )
@@ -311,10 +307,11 @@ def test_unicidad_y_precedencia_en_el_motor_configurado():
             assert rows[0].company == company
             assert rows[0].normalized_value == "norte"
             database.session.delete(rows[0])
-            global_row = database.session.execute(
+            global_rows = database.session.execute(
                 select(DimensionValue).filter_by(dimension_type_id=dimension_type.id, company=None)
-            ).scalar_one()
-            database.session.delete(global_row)
+            ).scalars()
+            for global_row in global_rows:
+                database.session.delete(global_row)
             database.session.flush()
             database.session.delete(dimension_type)
             database.session.delete(entity)

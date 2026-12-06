@@ -109,7 +109,7 @@ def _limpia(codigo: str, periodo_id: str | None = None) -> None:
 
 
 def test_renombrar_periodo_no_duplica_la_aplicacion(entorno_contable_aislado):
-    """Un per?odo renombrado sigue siendo el mismo para la idempotencia."""
+    """Un período renombrado sigue siendo el mismo para la idempotencia."""
     app = entorno_contable_aislado.app
     with app.app_context():
         codigo, admin = _nueva_plantilla()
@@ -132,7 +132,7 @@ def test_renombrar_periodo_no_duplica_la_aplicacion(entorno_contable_aislado):
 
 
 def test_reintento_identico_no_crea_segundo_comprobante(entorno_contable_aislado):
-    """#1776: reintento idempotente devuelve la aplicaci?n existente."""
+    """#1776: reintento idempotente devuelve la aplicación existente."""
     app = entorno_contable_aislado.app
     with app.app_context():
         codigo, admin = _nueva_plantilla()

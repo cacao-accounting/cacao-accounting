@@ -9,6 +9,8 @@ persiste. Un ``Infinity`` superaba la comparación con cero y un ``NaN``
 propagaba ``decimal.InvalidOperation`` fuera de la validación controlada.
 """
 
+# pylint: disable=redefined-outer-name  # pytest inyecta la fixture por argumento.
+
 from __future__ import annotations
 
 from decimal import Decimal

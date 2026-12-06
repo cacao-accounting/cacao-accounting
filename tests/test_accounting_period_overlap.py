@@ -331,31 +331,25 @@ def test_mismo_rango_en_otra_compania_es_valido(app, authenticated_client, perio
 
 def test_nuevo_periodo_rechaza_rango_invertido(app, authenticated_client, periodos_aislados):
     """#1941: inicio posterior al fin no se persiste."""
-    from cacao_accounting.database import AccountingPeriod, database
-
     entidad = periodos_aislados["entities"][0]
-    datos = {
-        "entidad": entidad,
-        "fiscal_year": periodos_aislados["fiscal_years"][0],
-        "nombre": "PERIODO-INVERTIDO",
-        "inicio": "2026-12-31",
-        "fin": "2026-01-01",
-        "habilitado": "y",
-    }
+    nombre = f"PERIODO-INVERTIDO-{uuid4().hex[:8]}"
+    datos = _formulario(
+        entity=entidad,
+        fiscal_year=periodos_aislados["fiscal_years"][0],
+        nombre=nombre,
+        start=date(2026, 12, 31),
+        end=date(2026, 1, 1),
+    )
     response = authenticated_client("admin").post("/accounting/accounting_period/new", data=datos)
 
     assert response.status_code == 200
+    assert "La fecha final no puede ser anterior a la fecha de inicio." in response.get_data(as_text=True)
     with app.app_context():
-        creados = (
-            database.session.execute(database.select(AccountingPeriod).filter_by(name="PERIODO-INVERTIDO")).scalars().all()
-        )
-        assert creados == []
+        assert database.session.execute(database.select(AccountingPeriod).filter_by(name=nombre)).scalar_one_or_none() is None
 
 
 def test_editar_periodo_rechaza_rango_invertido_y_conserva_fechas(app, authenticated_client, periodos_aislados):
     """La edición inválida conserva las fechas ya registradas (#1941)."""
-    from cacao_accounting.database import AccountingPeriod, database
-
     entidad = periodos_aislados["entities"][0]
     fiscal_year = periodos_aislados["fiscal_years"][0]
     nombre = "PERIODO-EDITAR-INVERTIDO"
@@ -370,17 +364,17 @@ def test_editar_periodo_rechaza_rango_invertido_y_conserva_fechas(app, authentic
     )
     response = authenticated_client("admin").post(
         f"/accounting/accounting_period/{period_id}/edit",
-        data={
-            "entidad": entidad,
-            "fiscal_year": fiscal_year,
-            "nombre": nombre,
-            "inicio": "2026-12-31",
-            "fin": "2026-01-01",
-            "habilitado": "y",
-        },
+        data=_formulario(
+            entity=entidad,
+            fiscal_year=fiscal_year,
+            nombre=nombre,
+            start=date(2026, 12, 31),
+            end=date(2026, 1, 1),
+        ),
     )
 
     assert response.status_code == 200
+    assert "La fecha final no puede ser anterior a la fecha de inicio." in response.get_data(as_text=True)
     with app.app_context():
         periodo = database.session.get(AccountingPeriod, period_id)
         assert periodo is not None

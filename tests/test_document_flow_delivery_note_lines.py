@@ -11,6 +11,7 @@ pueda facturar la entrega.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -83,16 +84,15 @@ def delivery_note_lines_scenario():
         )
         database.session.add(note)
         database.session.flush()
-        database.session.add(
-            DeliveryNoteItem(
-                delivery_note_id=note.id,
-                item_code=f"ITEM-{suffix}",
-                item_name="Artículo",
-                qty=1,
-                uom="EA",
-                qty_in_base_uom=1,
-            )
+        line = DeliveryNoteItem(
+            delivery_note_id=note.id,
+            item_code=f"ITEM-{suffix}",
+            item_name="Artículo",
+            qty=1,
+            uom="EA",
+            qty_in_base_uom=1,
         )
+        database.session.add(line)
         database.session.add_all(
             [
                 User(
@@ -142,6 +142,8 @@ def delivery_note_lines_scenario():
         database.session.commit()
         ids = {
             "note": note.id,
+            "line": line.id,
+            "item_code": f"ITEM-{suffix}",
             "sales": f"sales-{suffix}",
             "inventory": f"inventory-{suffix}",
             "denied": f"denied-{suffix}",
@@ -177,23 +179,27 @@ def _pending_lines(app, user_id: str, note_id: str):
     )
 
 
-def test_sales_reader_can_load_delivery_note_lines(delivery_note_lines_scenario):
-    """A sales reader obtains the delivery-note lines for invoicing."""
+@pytest.mark.parametrize("reader", ["sales", "inventory"], ids=["sales", "inventory"])
+def test_sales_or_inventory_reader_can_load_delivery_note_lines(delivery_note_lines_scenario, reader):
+    """Sales or Inventory readers receive the actual delivery-note line."""
     app, ids = delivery_note_lines_scenario
 
-    response = _pending_lines(app, ids["sales"], ids["note"])
+    response = _pending_lines(app, ids[reader], ids["note"])
 
     assert response.status_code == 200
-    assert response.get_json()["target_type"] == "sales_invoice"
-
-
-def test_inventory_reader_can_load_delivery_note_lines(delivery_note_lines_scenario):
-    """Inventory keeps the same read policy for delivery notes."""
-    app, ids = delivery_note_lines_scenario
-
-    response = _pending_lines(app, ids["inventory"], ids["note"])
-
-    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["target_type"] == "sales_invoice"
+    assert len(payload["items"]) == 1
+    line = payload["items"][0]
+    assert line["source_type"] == "delivery_note"
+    assert line["source_id"] == ids["note"]
+    assert line["source_item_id"] == ids["line"]
+    assert line["item_code"] == ids["item_code"]
+    assert line["uom"] == "EA"
+    assert Decimal(str(line["qty"])) == Decimal("1")
+    assert Decimal(str(line["pending_qty"])) == Decimal("1")
+    assert Decimal(str(line["pending_qty_in_base_uom"])) == Decimal("1")
+    assert line["line_status"] == "open"
 
 
 def test_delivery_note_lines_require_one_of_the_two_modules(delivery_note_lines_scenario):
@@ -203,3 +209,4 @@ def test_delivery_note_lines_require_one_of_the_two_modules(delivery_note_lines_
     response = _pending_lines(app, ids["denied"], ids["note"])
 
     assert response.status_code == 403
+    assert ids["item_code"] not in response.get_data(as_text=True)

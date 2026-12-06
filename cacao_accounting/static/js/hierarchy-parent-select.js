@@ -26,7 +26,8 @@ document.addEventListener('alpine:init', () => {
         const options = await response.json();
         if (requestId !== this.requestId) return;
         this.replaceOptions(select, options, currentValue);
-      } catch (_error) {
+      } catch {
+        // Un fallo de red se comunica reemplazando las opciones y mostrando el error.
         if (requestId === this.requestId) {
           this.replaceOptions(select, [], currentValue);
           this.error = config.errorMessage;

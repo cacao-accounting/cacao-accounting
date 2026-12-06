@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from cacao_accounting.contabilidad.default_accounts import DefaultAccountError, validate_gl_account_usage
+from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
 from cacao_accounting.database import (
     Accounts,
     AccountingPeriod,
@@ -43,6 +44,9 @@ from cacao_accounting.audit_trail_service import log_cancel, log_create, log_sub
 
 from cacao_accounting.i18n import _
 
+NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_ = "No se puede operar revalorizacion en un periodo cerrado o inexistente."
+
+
 EXCHANGE_REVALUATION_ENTITY_TYPE = "exchange_revaluation"
 EXCHANGE_REVALUATION_STATUS_POSTED = "posted"
 EXCHANGE_REVALUATION_STATUS_VOIDED = "voided"
@@ -51,6 +55,14 @@ EXCHANGE_REVALUATION_STATUS_NO_CHANGES = "completed_no_changes"
 
 class ExchangeRevaluationError(ValueError):
     """Error controlado del proceso de revalorizacion cambiaria."""
+
+
+def _quantize_currency(amount: Decimal, currency: str | None) -> Decimal:
+    """Quantize a final revaluation value to its destination currency."""
+    try:
+        return quantize_currency_amount(amount, currency)
+    except CurrencyPrecisionError as exc:
+        raise ExchangeRevaluationError(_("La moneda requiere una precisión decimal configurada.")) from exc
 
 
 @dataclass(frozen=True)
@@ -177,7 +189,7 @@ class ExchangeRevaluationService:
             if period.entity != company:
                 raise ExchangeRevaluationError(_("El periodo contable no pertenece a la compañía seleccionada."))
             if period.is_closed or not period.enabled:
-                raise ExchangeRevaluationError(_("No se puede operar revalorizacion en un periodo cerrado o inexistente."))
+                raise ExchangeRevaluationError(_(NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_))
             return period, period.end.year, period.end.month
         if year is None or month is None:
             raise ExchangeRevaluationError(_("El año y el mes son requeridos para ejecutar la revalorización."))
@@ -204,7 +216,7 @@ class ExchangeRevaluationService:
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if locked is None or locked.is_closed or not locked.enabled:
-            raise ExchangeRevaluationError(_("No se puede operar revalorizacion en un periodo cerrado o inexistente."))
+            raise ExchangeRevaluationError(_(NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_))
         return locked
 
     def _reserve_sqlite_writer(self, message: str) -> None:
@@ -350,7 +362,7 @@ class ExchangeRevaluationService:
     def _converted_amount(self, amount: Decimal, origin: str, destination: str, period_end: date) -> Decimal:
         """Convierte un monto y bloquea la corrida si falta la tasa de cierre."""
         rate = self._closing_rate(origin, destination, period_end)
-        return (amount * rate).quantize(Decimal("0.0001"))
+        return _quantize_currency(amount * rate, destination)
 
     def void(
         self,
@@ -479,7 +491,7 @@ class ExchangeRevaluationService:
             .with_for_update()
             .execution_options(populate_existing=True)
         ).scalars()
-        for prior_run in list(outstanding_runs):
+        for prior_run in outstanding_runs:
             if self._belongs_to_other_period_in_closing_month(prior_run, period):
                 continue
             self._void_outstanding_run(prior_run, user_id, reversal_floor)
@@ -608,7 +620,7 @@ class ExchangeRevaluationService:
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if period is None or period.is_closed or not period.enabled:
-            raise ExchangeRevaluationError(_("No se puede operar revalorizacion en un periodo cerrado o inexistente."))
+            raise ExchangeRevaluationError(_(NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_))
 
     def _validated_defaults(self, company: str) -> CompanyDefaultAccount:
         defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company=company)).scalars().first()
@@ -790,8 +802,8 @@ class ExchangeRevaluationService:
                 previous = self._current_ledger_balance(candidate, ledger)
                 if previous is None:
                     continue
-                revalued = (candidate.open_amount_original * rate).quantize(Decimal("0.0001"))
-                difference = (revalued - previous).quantize(Decimal("0.0001"))
+                revalued = _quantize_currency(candidate.open_amount_original * rate, ledger_currency)
+                difference = _quantize_currency(revalued - previous, ledger_currency)
                 drafts.append(
                     RevaluationLineDraft(
                         candidate=candidate,
@@ -947,7 +959,7 @@ class ExchangeRevaluationService:
         if original is None:
             return None
         revaluations = self._active_revaluation_balance(candidate, ledger)
-        return (original + revaluations).quantize(Decimal("0.0001"))
+        return _quantize_currency(original + revaluations, ledger.currency)
 
     def _source_gl_balance(self, candidate: RevaluationCandidate, ledger: Book) -> Decimal | None:
         """Valor en libros del documento en un libro, sin ajustes de revaluacion.
@@ -1004,7 +1016,7 @@ class ExchangeRevaluationService:
         balance = self._normal_balance(entries, candidate.normal_balance)
         if candidate.total_amount_original > 0 and candidate.open_amount_original < candidate.total_amount_original:
             proportion = candidate.open_amount_original / candidate.total_amount_original
-            return (balance * proportion).quantize(Decimal("0.0001"))
+            return _quantize_currency(balance * proportion, ledger.currency)
         return balance
 
     def _active_revaluation_balance(self, candidate: RevaluationCandidate, ledger: Book) -> Decimal:
@@ -1030,7 +1042,7 @@ class ExchangeRevaluationService:
             item_open = self._decimal(item.open_amount_original)
             proportion = min(candidate.open_amount_original / item_open, Decimal("1")) if item_open > 0 else Decimal("1")
             balance += item_balance * proportion
-        return balance.quantize(Decimal("0.0001"))
+        return _quantize_currency(balance, ledger.currency)
 
     def _normal_balance(self, entries: Sequence[GLEntry], normal_balance: str) -> Decimal:
         debit = sum((self._decimal(entry.debit) for entry in entries), Decimal("0"))
@@ -1075,7 +1087,7 @@ class ExchangeRevaluationService:
                 continue
             rate = self._closing_rate(source_currency, str(account.currency), entry.posting_date)
             balance += functional_amount * rate
-        return balance.quantize(Decimal("0.0001"))
+        return _quantize_currency(balance, account.currency)
 
     def _closing_rate(self, origin: str, destination: str, closing_date: date) -> Decimal:
         if origin == destination:
@@ -1170,7 +1182,7 @@ class ExchangeRevaluationService:
         except IdentifierConfigurationError as exc:
             raise ExchangeRevaluationError(str(exc)) from exc
         if not period.enabled or period.is_closed:
-            raise ExchangeRevaluationError(_("No se puede operar revalorizacion en un periodo cerrado o inexistente."))
+            raise ExchangeRevaluationError(_(NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_))
         return period.id, period.fiscal_year_id
 
     def _create_journal(

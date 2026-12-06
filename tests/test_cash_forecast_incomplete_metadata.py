@@ -46,6 +46,8 @@ def _forecast() -> str:
 def _invoice(exchange_rate: Decimal | None) -> str:
     """Crea una factura AR en USD con vencimiento en el período."""
     customer_id = str(database.session.execute(select(Party.id).filter_by(code="CLI001")).scalar_one())
+    amount = Decimal("100")
+    base_amount = amount * exchange_rate if exchange_rate is not None else None
     invoice = SalesInvoice(
         company="cacao",
         customer_id=customer_id,
@@ -53,10 +55,10 @@ def _invoice(exchange_rate: Decimal | None) -> str:
         document_no="FAC-1325",
         posting_date=date(2026, 5, 20),
         docstatus=1,
-        total=Decimal("100"),
-        grand_total=Decimal("100"),
-        base_total=Decimal("100"),
-        base_grand_total=Decimal("100"),
+        total=amount,
+        grand_total=amount,
+        base_total=base_amount,
+        base_grand_total=base_amount,
         transaction_currency="USD",
         base_currency="NIO",
         exchange_rate=exchange_rate,
@@ -119,20 +121,28 @@ def test_entrada_manual_sin_tasa_tambien_marca_incompleta(entorno_contable_aisla
         forecast_id = _forecast()
         database.session.add(Currency(code="EUR", name="Euro", decimals=2, active=True, default=False))
         database.session.flush()
-        database.session.add(
-            CashForecastEntry(
-                forecast_id=forecast_id,
-                type="Income",
-                concept="Cobro en EUR",
-                currency="EUR",
-                amount=Decimal("50"),
-                estimated_date=date(2026, 5, 21),
-            )
+        entry = CashForecastEntry(
+            forecast_id=forecast_id,
+            type="Income",
+            concept="Cobro en EUR",
+            currency="EUR",
+            amount=Decimal("50"),
+            estimated_date=date(2026, 5, 21),
         )
+        database.session.add(entry)
         database.session.commit()
 
         row = _may_row(get_cash_forecast_matrix("cacao", forecast_id, today_date=FECHA))
 
         assert row["is_incomplete"] is True
         assert row["manual_inflow"] == Decimal("0")
-        assert [entry["concept"] for entry in row["incomplete_manual_entries"]] == ["Cobro en EUR"]
+        assert row["incomplete_manual_entries"] == [
+            {
+                "id": entry.id,
+                "concept": "Cobro en EUR",
+                "type": "Income",
+                "amount": Decimal("50.0000"),
+                "currency": "EUR",
+                "estimated_date": date(2026, 5, 21),
+            }
+        ]

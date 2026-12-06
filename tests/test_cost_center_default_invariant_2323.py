@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""#2323: cada compa??a debe tener exactamente un centro de costo predeterminado."""
+"""#2323: cada compañía debe tener exactamente un centro de costo predeterminado."""
 
 from __future__ import annotations
 
@@ -56,13 +56,6 @@ def _count_defaults(app, entity_code: str) -> int:
             ).scalar()
             or 0
         )
-
-
-def _find_default(app, entity_code: str) -> CostCenter | None:
-    with app.app_context():
-        return database.session.execute(
-            database.select(CostCenter).filter_by(entity=entity_code, default=True)
-        ).scalar_one_or_none()
 
 
 def test_setup_creates_default_cost_center(app):
@@ -145,6 +138,10 @@ def test_no_permite_desmarcar_unico_default(app, authenticated_client, default_c
     assert resp.status_code == 200
     body = resp.get_data(as_text=True).lower()
     assert "predeterminado" in body
+    with app.app_context():
+        still_default = database.session.get(CostCenter, cc_id)
+        assert still_default is not None
+        assert still_default.default is True
     assert _count_defaults(app, company) == 1
 
 
@@ -162,7 +159,7 @@ def test_no_permite_eliminar_unico_default(app, authenticated_client, default_ca
     assert _count_defaults(app, company) == 1
 
 
-def test_cambio_default_es_atomico(app, authenticated_client, admin_mod):
+def test_cambio_default_es_atomico(app, authenticated_client, admin_mod, default_cacao):
     client = authenticated_client("admin")
     company = "cacao"
     code = f"ND{uuid4().hex[:6].upper()}"
@@ -175,6 +172,11 @@ def test_cambio_default_es_atomico(app, authenticated_client, admin_mod):
     assert resp.status_code in (302, 303)
     with app.app_context():
         new_cc = database.session.execute(database.select(CostCenter).filter_by(entity=company, code=code)).scalar_one()
+        assert new_cc.default is False
+        prior_default = database.session.execute(
+            database.select(CostCenter).filter_by(entity=company, default=True)
+        ).scalar_one()
+        assert prior_default.id == default_cacao
         new_id = new_cc.id
 
     resp = client.post(
@@ -372,51 +374,3 @@ def test_dos_cambios_concurrentes_dejan_un_solo_default(tmp_path, monkeypatch):
     with reader.app_context():
         database.session.remove()
         database.engine.dispose()
-
-
-def test_orden_de_locks_es_compania_y_luego_scope(app, monkeypatch):
-    """#2323: el orden no se invierte respecto de las rutas de alta/edición."""
-    from cacao_accounting.contabilidad import services as cost_center_services
-
-    code = f"O{uuid4().hex[:7].upper()}"
-    calls: list[str] = []
-    monkeypatch.setattr(
-        cost_center_services,
-        "_lock_cost_center_companies",
-        lambda _codes: calls.append("company"),
-    )
-    monkeypatch.setattr(
-        "cacao_accounting.default_scope.lock_default_scope",
-        lambda *args, **kwargs: calls.append("scope"),
-    )
-    with app.app_context():
-        database.session.add(
-            Entity(
-                code=code,
-                name=code,
-                company_name=code,
-                tax_id=f"T{code}",
-                currency="NIO",
-                status="activo",
-                enabled=True,
-            )
-        )
-        database.session.flush()
-        database.session.add(
-            CostCenter(
-                entity=code,
-                code="MAIN",
-                name="Main",
-                active=True,
-                enabled=True,
-                default=True,
-                group=False,
-                status="activo",
-            )
-        )
-        database.session.flush()
-        try:
-            cost_center_services._ensure_single_default_cost_center(code)
-            assert calls == ["company", "scope"]
-        finally:
-            database.session.rollback()

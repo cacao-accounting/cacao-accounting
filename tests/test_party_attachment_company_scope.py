@@ -11,6 +11,9 @@ no expone listado, descarga ni cargas.
 
 from __future__ import annotations
 
+# pylint: disable=redefined-outer-name
+# Pytest tests intentionally use the fixture name as an injected argument.
+
 from uuid import uuid4
 
 import pytest
@@ -85,63 +88,81 @@ def party_attachment_scenario():
             ]
         )
         database.session.flush()
-        shared = Party(code=f"SUP-SH-{suffix}", name="Proveedor Compartido", is_supplier=True, is_active=True)
-        beta_only = Party(code=f"SUP-B-{suffix}", name="Proveedor Beta", is_supplier=True, is_active=True)
-        inactive_link = Party(code=f"SUP-IL-{suffix}", name="Proveedor Vínculo Inactivo", is_supplier=True, is_active=True)
-        inactive_party = Party(code=f"SUP-IP-{suffix}", name="Proveedor Inactivo", is_supplier=True, is_active=False)
-        customer_shared = Party(code=f"CUS-SH-{suffix}", name="Cliente Compartido", is_customer=True, is_active=True)
-        database.session.add_all([shared, beta_only, inactive_link, inactive_party, customer_shared])
+        parties = {
+            "shared": Party(code=f"SUP-SH-{suffix}", name="Proveedor Compartido", is_supplier=True, is_active=True),
+            "beta_only": Party(code=f"SUP-B-{suffix}", name="Proveedor Beta", is_supplier=True, is_active=True),
+            "inactive_link": Party(
+                code=f"SUP-IL-{suffix}", name="Proveedor Vínculo Inactivo", is_supplier=True, is_active=True
+            ),
+            "inactive": Party(code=f"SUP-IP-{suffix}", name="Proveedor Inactivo", is_supplier=True, is_active=False),
+            "customer": Party(code=f"CUS-SH-{suffix}", name="Cliente Compartido", is_customer=True, is_active=True),
+        }
+        database.session.add_all(parties.values())
         database.session.flush()
         database.session.add_all(
             [
-                CompanyParty(company=company_alpha, party_id=shared.id, is_active=True),
-                CompanyParty(company=company_beta, party_id=shared.id, is_active=True),
-                CompanyParty(company=company_beta, party_id=beta_only.id, is_active=True),
-                CompanyParty(company=company_alpha, party_id=inactive_link.id, is_active=False),
-                CompanyParty(company=company_beta, party_id=inactive_link.id, is_active=True),
-                CompanyParty(company=company_alpha, party_id=inactive_party.id, is_active=True),
-                CompanyParty(company=company_alpha, party_id=customer_shared.id, is_active=True),
-                CompanyParty(company=company_beta, party_id=customer_shared.id, is_active=True),
+                CompanyParty(company=company_alpha, party_id=parties["shared"].id, is_active=True),
+                CompanyParty(company=company_beta, party_id=parties["shared"].id, is_active=True),
+                CompanyParty(company=company_beta, party_id=parties["beta_only"].id, is_active=True),
+                CompanyParty(company=company_alpha, party_id=parties["inactive_link"].id, is_active=False),
+                CompanyParty(company=company_beta, party_id=parties["inactive_link"].id, is_active=True),
+                CompanyParty(company=company_alpha, party_id=parties["inactive"].id, is_active=True),
+                CompanyParty(company=company_alpha, party_id=parties["customer"].id, is_active=True),
+                CompanyParty(company=company_beta, party_id=parties["customer"].id, is_active=True),
             ]
         )
-        shared_file = File(file_name="contrato-shared.pdf", mime_type="application/pdf")
-        beta_file = File(file_name="contrato-beta.pdf", mime_type="application/pdf")
-        inactive_file = File(file_name="contrato-inactivo.pdf", mime_type="application/pdf")
-        customer_file = File(file_name="contrato-cliente.pdf", mime_type="application/pdf")
-        database.session.add_all([shared_file, beta_file, inactive_file, customer_file])
+        files = {
+            "shared": File(file_name="contrato-shared.pdf", mime_type="application/pdf"),
+            "beta": File(file_name="contrato-beta.pdf", mime_type="application/pdf"),
+            "inactive": File(file_name="contrato-inactivo.pdf", mime_type="application/pdf"),
+            "customer": File(file_name="contrato-cliente.pdf", mime_type="application/pdf"),
+        }
+        database.session.add_all(files.values())
         database.session.flush()
         database.session.add_all(
             [
-                FileAttachment(file_id=shared_file.id, reference_type="supplier", reference_id=shared.id),
-                FileAttachment(file_id=beta_file.id, reference_type="supplier", reference_id=beta_only.id),
-                FileAttachment(file_id=inactive_file.id, reference_type="supplier", reference_id=inactive_party.id),
-                FileAttachment(file_id=customer_file.id, reference_type="customer", reference_id=customer_shared.id),
+                FileAttachment(file_id=files["shared"].id, reference_type="supplier", reference_id=parties["shared"].id),
+                FileAttachment(file_id=files["beta"].id, reference_type="supplier", reference_id=parties["beta_only"].id),
+                FileAttachment(file_id=files["inactive"].id, reference_type="supplier", reference_id=parties["inactive"].id),
+                FileAttachment(file_id=files["customer"].id, reference_type="customer", reference_id=parties["customer"].id),
             ]
         )
         database.session.add_all(
             [
-                User(id=user_id, user=user_id, name=user_id, password=b"unused", active=True, company=company_alpha)
+                User(
+                    id=user_id,
+                    user=user_id,
+                    name=user_id,
+                    password=b"unused",
+                    active=True,
+                    company=company_alpha,
+                    classification="admin" if user_id == users["admin"] else None,
+                )
                 for user_id in users.values()
             ]
         )
         database.session.flush()
-        purchases_module = database.session.execute(database.select(Modules.id).filter_by(module="purchases")).scalar_one()
-        sales_module = database.session.execute(database.select(Modules.id).filter_by(module="sales")).scalar_one()
-        reader_role = Roles(name=f"attachment-reader-{suffix}", note="Consulta de compras")
-        editor_role = Roles(name=f"attachment-editor-{suffix}", note="Edición de compras")
-        sales_role = Roles(name=f"attachment-sales-{suffix}", note="Consulta de ventas")
-        database.session.add_all([reader_role, editor_role, sales_role])
+        module_ids = {
+            name: database.session.execute(database.select(Modules.id).filter_by(module=name)).scalar_one()
+            for name in ("purchases", "sales")
+        }
+        roles = {
+            "reader": Roles(name=f"attachment-reader-{suffix}", note="Consulta de compras"),
+            "editor": Roles(name=f"attachment-editor-{suffix}", note="Edición de compras"),
+            "sales": Roles(name=f"attachment-sales-{suffix}", note="Consulta de ventas"),
+        }
+        database.session.add_all(roles.values())
         database.session.flush()
         database.session.add_all(
             [
-                RolesAccess(rol_id=reader_role.id, module_id=purchases_module, access=True, view=True),
-                RolesAccess(rol_id=editor_role.id, module_id=purchases_module, access=True, view=True, edit=True),
-                RolesAccess(rol_id=sales_role.id, module_id=sales_module, access=True, view=True),
-                RolesUser(user_id=users["alpha_reader"], role_id=reader_role.id, active=True),
-                RolesUser(user_id=users["alpha_editor"], role_id=editor_role.id, active=True),
-                RolesUser(user_id=users["beta_reader"], role_id=reader_role.id, active=True),
-                RolesUser(user_id=users["sales_reader"], role_id=sales_role.id, active=True),
-                RolesUser(user_id=users["no_grants"], role_id=reader_role.id, active=True),
+                RolesAccess(rol_id=roles["reader"].id, module_id=module_ids["purchases"], access=True, view=True),
+                RolesAccess(rol_id=roles["editor"].id, module_id=module_ids["purchases"], access=True, view=True, edit=True),
+                RolesAccess(rol_id=roles["sales"].id, module_id=module_ids["sales"], access=True, view=True),
+                RolesUser(user_id=users["alpha_reader"], role_id=roles["reader"].id, active=True),
+                RolesUser(user_id=users["alpha_editor"], role_id=roles["editor"].id, active=True),
+                RolesUser(user_id=users["beta_reader"], role_id=roles["reader"].id, active=True),
+                RolesUser(user_id=users["sales_reader"], role_id=roles["sales"].id, active=True),
+                RolesUser(user_id=users["no_grants"], role_id=roles["reader"].id, active=True),
                 UserCompanyAccess(user_id=users["alpha_reader"], company_code=company_alpha),
                 UserCompanyAccess(user_id=users["alpha_editor"], company_code=company_alpha),
                 UserCompanyAccess(user_id=users["beta_reader"], company_code=company_beta),
@@ -152,13 +173,13 @@ def party_attachment_scenario():
         ids = {
             "company_alpha": company_alpha,
             "company_beta": company_beta,
-            "shared_party": shared.id,
-            "beta_party": beta_only.id,
-            "inactive_link_party": inactive_link.id,
-            "inactive_party": inactive_party.id,
-            "customer_party": customer_shared.id,
-            "shared_file": shared_file.id,
-            "beta_file": beta_file.id,
+            "shared_party": parties["shared"].id,
+            "beta_party": parties["beta_only"].id,
+            "inactive_link_party": parties["inactive_link"].id,
+            "inactive_party": parties["inactive"].id,
+            "customer_party": parties["customer"].id,
+            "shared_file": files["shared"].id,
+            "beta_file": files["beta"].id,
             **users,
         }
 
@@ -227,8 +248,8 @@ def test_inactive_party_attachment_is_denied_even_for_admin(party_attachment_sce
     reader = _authenticated_client(app, ids["alpha_reader"])
     admin = _authenticated_client(app, ids["admin"])
 
-    assert reader.get(f"/api/attachments/supplier/{ids['inactive_party']}").status_code == 403
     assert admin.get(f"/api/attachments/supplier/{ids['inactive_party']}").status_code == 403
+    assert reader.get(f"/api/attachments/supplier/{ids['inactive_party']}").status_code == 403
 
 
 def test_customer_attachment_listing_uses_sales_scope(party_attachment_scenario):
@@ -280,3 +301,13 @@ def test_party_attachment_delete_requires_edit_permission(party_attachment_scena
     )
 
     assert response.status_code == 403
+    with app.app_context():
+        attachment = database.session.execute(
+            database.select(FileAttachment).filter_by(
+                file_id=ids["shared_file"],
+                reference_type="supplier",
+                reference_id=ids["shared_party"],
+            )
+        ).scalar_one_or_none()
+        assert attachment is not None
+        assert database.session.get(File, ids["shared_file"]) is not None

@@ -5,17 +5,32 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from cacao_accounting.database import User, database
 
 
 def test_login_fallido_muestra_alerta_de_error(app):
     """Credenciales inválidas usan alert-danger, no alert-success."""
+    user_id = f"login-fail-{uuid4().hex[:8]}"
     with app.app_context():
-        database.session.add(User(id="login-fail", user="login-fail", name="Fallo", password=b"x", active=False))
+        database.session.add(User(id=user_id, user=user_id, name="Fallo", password=b"x", active=False))
         database.session.commit()
 
-    respuesta = app.test_client().post("/login", data={"usuario": "login-fail", "acceso": "mala"}, follow_redirects=True)
-    html = respuesta.get_data(as_text=True)
+    client = app.test_client()
+    try:
+        respuesta = client.post("/login", data={"usuario": user_id, "acceso": "mala"}, follow_redirects=True)
+        html = respuesta.get_data(as_text=True)
 
-    assert "alert-danger" in html
-    assert "alert-success" not in html
+        assert respuesta.status_code == 200
+        assert 'class="alert alert-danger' in html
+        assert "Inicio de Sesion Incorrecto." in html
+        assert "alert-success" not in html
+        with client.session_transaction() as session:
+            assert "_user_id" not in session
+    finally:
+        with app.app_context():
+            usuario = database.session.get(User, user_id)
+            if usuario is not None:
+                database.session.delete(usuario)
+                database.session.commit()

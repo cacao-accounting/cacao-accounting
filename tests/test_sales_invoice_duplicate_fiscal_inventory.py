@@ -627,7 +627,6 @@ def test_duplicado_2way_con_orden_valida_se_permite(entorno_contable_aislado, re
         )
         database.session.commit()
         factura_id = factura.id
-        orden_id = orden.id
 
     respuesta = _cliente(entorno_contable_aislado).post(f"/sales/sales-invoice/{factura_id}/duplicate")
     assert respuesta.status_code == 302

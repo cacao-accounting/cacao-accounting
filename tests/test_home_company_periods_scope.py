@@ -7,6 +7,8 @@ El HTML inicial no debe contener IDs, nombres ni fechas de períodos de otra
 compañía, aunque el selector los filtre en JavaScript.
 """
 
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 from datetime import date
@@ -109,8 +111,8 @@ def home_periods_scenario():
                     entity="beta",
                     fiscal_year_id=beta_year.id,
                     name="Mayo Beta Secreto",
-                    start=date(2026, 5, 1),
-                    end=date(2026, 5, 31),
+                    start=date(2026, 6, 1),
+                    end=date(2026, 6, 30),
                     enabled=True,
                     is_closed=False,
                 ),
@@ -153,6 +155,10 @@ def home_periods_scenario():
             "alpha_period": alpha_period,
             "beta_period": beta_period,
             "beta_name": "Mayo Beta Secreto",
+            "beta_start": "2026-06-01",
+            "beta_end": "2026-06-30",
+            "alpha_start": "2026-05-01",
+            "alpha_end": "2026-05-31",
             "reader": f"reader-{suffix}",
             "admin": f"admin-{suffix}",
         }
@@ -183,8 +189,12 @@ def test_home_omits_periods_from_unauthorized_companies(home_periods_scenario):
     assert response.status_code == 200
     body = response.get_data(as_text=True)
     assert ids["alpha_period"] in body
+    assert ids["alpha_start"] in body
+    assert ids["alpha_end"] in body
     assert ids["beta_period"] not in body
     assert ids["beta_name"] not in body
+    assert ids["beta_start"] not in body
+    assert ids["beta_end"] not in body
 
 
 def test_home_admin_receives_every_enabled_company_period(home_periods_scenario):
@@ -198,3 +208,6 @@ def test_home_admin_receives_every_enabled_company_period(home_periods_scenario)
     body = response.get_data(as_text=True)
     assert ids["alpha_period"] in body
     assert ids["beta_period"] in body
+    assert ids["beta_name"] in body
+    assert ids["beta_start"] in body
+    assert ids["beta_end"] in body

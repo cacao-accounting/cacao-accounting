@@ -90,9 +90,11 @@ def test_estado_vacio_de_caja_chica_abarca_todas_las_columnas(app_caja_chica_vac
 
     assert respuesta.status_code == 200
     html = respuesta.get_data(as_text=True)
-    celda = re.search(rf'<td colspan="(\d+)"[^>]*>\s*{re.escape(MENSAJE_VACIO)}', html)
+    celda = re.search(rf"<td\b([^>]*)>\s*{re.escape(MENSAJE_VACIO)}", html)
     assert celda is not None, "El listado vacío debe mostrar su mensaje de estado vacío."
+    colspan = re.search(r'\bcolspan="(\d+)"', celda.group(1))
+    assert colspan is not None, "La celda de estado vacío debe abarcar varias columnas."
 
     tabla = html[: celda.start()].rsplit("<table", 1)[-1]
     encabezados = len(re.findall(r"<th\b", tabla))
-    assert int(celda.group(1)) == encabezados
+    assert int(colspan.group(1)) == encabezados

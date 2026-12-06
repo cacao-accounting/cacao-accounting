@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 """#1776: un fallo parcial recurrente debe ser recuperable por reintento."""
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ def _mk_template(code: str, admin: str) -> str:
 
 
 def test_partial_recurring_retry_is_idempotent(entorno_contable_aislado):
+    """El reintento reutiliza la aplicación y no duplica asiento ni GL."""
     uid = uuid4().hex[:6].upper()
     period_id = f"P1776{uid}"
     with entorno_contable_aislado.app.app_context():

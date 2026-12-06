@@ -89,7 +89,7 @@ def test_orden_duplicada_conserva_descuento_y_bodega(entorno_contable_aislado):
                 "source_item_id_0": line.id,
             },
         ):
-            percentage, amount, net = _source_line_discount(0, Decimal("100"))
+            percentage, amount, net = _source_line_discount(0, Decimal("100"), "NIO")
         assert percentage == Decimal("10")
         assert amount == Decimal("10")
         assert net == Decimal("90")

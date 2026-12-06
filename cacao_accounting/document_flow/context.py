@@ -33,6 +33,12 @@ def effective_currency(document: Any | None) -> str | None:
     return str(value) if value else None
 
 
+def ensure_company(source: Any | None, company: str | None = None) -> str | None:
+    """Resolve company context, preferring the source document when present."""
+    source_company = getattr(source, "company", None) if source is not None else None
+    return str(source_company) if source_company else company
+
+
 def company_currency(company: str | None) -> str | None:
     """Return the accounting base currency configured for a company."""
     entity = database.session.execute(database.select(Entity).filter_by(code=company)).scalars().first() if company else None

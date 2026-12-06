@@ -1083,7 +1083,6 @@ def test_adjudicacion_usada_sigue_rechazando_nueva_orden_manual(adjudicaciones, 
         database.session.commit()
         database.session.remove()
 
-    from flask import get_flashed_messages
     from flask_login import login_user
 
     form = _form_orden(ids, qty_0="1")

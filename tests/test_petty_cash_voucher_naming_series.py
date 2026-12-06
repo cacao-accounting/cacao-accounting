@@ -19,13 +19,17 @@ from cacao_accounting import create_app
 from cacao_accounting.bancos.services import create_petty_cash_voucher
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
+    AccountingPeriod,
     Accounts,
     Currency,
     Entity,
+    FiscalYear,
     Modules,
     NamingSeries,
     PettyCashAccount,
     PettyCashVoucher,
+    Sequence,
+    SeriesSequenceMap,
     database,
 )
 
@@ -149,14 +153,51 @@ def test_vale_sin_serie_usa_default(caja_series):
     """Sin selección, el servicio asigna la serie predeterminada."""
     application, ids = caja_series
     with application.app_context():
+        fiscal_year = FiscalYear(
+            entity="cacao",
+            name="2026",
+            year_start_date=date(2026, 1, 1),
+            year_end_date=date(2026, 12, 31),
+            is_closed=False,
+        )
+        database.session.add(fiscal_year)
+        database.session.flush()
+        database.session.add(
+            AccountingPeriod(
+                entity="cacao",
+                fiscal_year_id=fiscal_year.id,
+                name="Octubre 2026",
+                status="open",
+                enabled=True,
+                is_closed=False,
+                start=date(2026, 10, 1),
+                end=date(2026, 10, 31),
+            )
+        )
+        default = NamingSeries(
+            entity_type="petty_cash_voucher",
+            company="cacao",
+            name="Serie Predeterminada",
+            prefix_template="DEF-",
+            is_active=True,
+            is_default=True,
+        )
+        sequence = Sequence(name="Secuencia Predeterminada", current_value=0, increment=1, padding=5, reset_policy="never")
+        database.session.add_all([default, sequence])
+        database.session.flush()
+        database.session.add(SeriesSequenceMap(naming_series_id=default.id, sequence_id=sequence.id, priority=0))
+        database.session.commit()
+
         voucher = _crear(ids["fondo"])
-        assert voucher.id is not None
+
+        assert voucher.naming_series_id == default.id
+        assert voucher.voucher_no == "DEF-00001"
+        assert voucher.naming_series_id != ids["alt"]
 
 
 def test_gasto_rechaza_serie_ajena(caja_series):
     """#1992: el gasto tampoco acepta una serie de otra compañía."""
-    from cacao_accounting.bancos.services import create_petty_cash_expense
-    from cacao_accounting.database import Accounts
+    from cacao_accounting.bancos.services import PettyCashExpenseDetails, create_petty_cash_expense
 
     application, ids = caja_series
     with application.app_context():
@@ -179,7 +220,9 @@ def test_gasto_rechaza_serie_ajena(caja_series):
                 concept="Gasto",
                 amount=Decimal("10"),
                 cost_center_code="CC-1",
-                naming_series_id=ids["alpha"],
+                details=PettyCashExpenseDetails(
+                    naming_series_id=ids["alpha"],
+                ),
             )
         database.session.rollback()
 

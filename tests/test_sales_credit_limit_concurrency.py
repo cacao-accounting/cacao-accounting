@@ -189,7 +189,7 @@ def test_aprobaciones_diferidas_no_superan_el_limite(credit_app):
     with app.app_context():
         database.session.remove()
     suffix = uuid4().hex[:6].upper()
-    company, customer_id, order_ids = _seed(app, suffix)
+    company, _customer_id, order_ids = _seed(app, suffix)
     admin_id = f"adm-{suffix}"
     requester_id = f"req-{suffix}"
     with app.app_context():

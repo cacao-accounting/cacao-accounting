@@ -5,7 +5,11 @@
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
+
 from cacao_accounting.database import Entity, Modules, database
+
+# pylint: disable=redefined-outer-name  # pytest inyecta las fixtures por argumento.
 
 URL = "/settings/inventory-valuation"
 
@@ -21,14 +25,34 @@ def _enable_admin_module(app) -> None:
         database.session.commit()
 
 
-def _selected_company(body: str) -> str:
-    """Extrae la compañía marcada como seleccionada en el formulario."""
-    marker = '<option value="'
-    for fragment in body.split(marker)[1:]:
-        value, _, rest = fragment.partition('"')
-        if rest.startswith(" selected"):
-            return value
-    return ""
+class _SelectedCompanyOptions(HTMLParser):
+    """Collect selected option values from the rendered company selector."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.values: list[str] = []
+        self._reading_company_selector = False
+
+    def handle_starttag(self, tag, attrs) -> None:
+        if tag == "select":
+            self._reading_company_selector = dict(attrs).get("name") == "company"
+            return
+        if tag != "option" or not self._reading_company_selector:
+            return
+        attributes = dict(attrs)
+        if "selected" in attributes:
+            self.values.append(attributes.get("value") or "")
+
+    def handle_endtag(self, tag) -> None:
+        if tag == "select":
+            self._reading_company_selector = False
+
+
+def _selected_companies(body: str) -> list[str]:
+    """Return the selected companies without depending on attribute ordering."""
+    parser = _SelectedCompanyOptions()
+    parser.feed(body)
+    return parser.values
 
 
 def test_get_con_compania_inexistente_redirige_a_una_valida(app, authenticated_client):
@@ -44,7 +68,9 @@ def test_get_con_compania_inexistente_redirige_a_una_valida(app, authenticated_c
     assert URL in response.headers["Location"]
     seguimiento = client.get(response.headers["Location"])
     assert seguimiento.status_code == 200
-    assert _selected_company(seguimiento.get_data(as_text=True)) == primera
+    body = seguimiento.get_data(as_text=True)
+    assert _selected_companies(body) == [primera]
+    assert "La compañía seleccionada no existe." in body
 
 
 def test_get_con_compania_valida_la_preselecciona(app, authenticated_client):
@@ -55,15 +81,25 @@ def test_get_con_compania_valida_la_preselecciona(app, authenticated_client):
     response = client.get(f"{URL}?company=cacao")
 
     assert response.status_code == 200
-    assert _selected_company(response.get_data(as_text=True)) == "cacao"
+    assert _selected_companies(response.get_data(as_text=True)) == ["cacao"]
 
 
 def test_post_con_compania_inexistente_no_actualiza_ni_falla(app, authenticated_client):
     """El POST con compañía desconocida también se rechaza con control visible."""
     _enable_admin_module(app)
     client = authenticated_client("admin")
+    with app.app_context():
+        primera = database.session.execute(database.select(Entity.code).order_by(Entity.code)).scalars().first()
+        metodos_antes = dict(database.session.execute(database.select(Entity.code, Entity.valuation_method)).all())
 
     response = client.post(f"{URL}?company=NO_EXISTE", data={"company": "NO_EXISTE", "valuation_method": "fifo"})
 
     assert response.status_code == 302
-    assert client.get(response.headers["Location"]).status_code == 200
+    seguimiento = client.get(response.headers["Location"])
+    assert seguimiento.status_code == 200
+    body = seguimiento.get_data(as_text=True)
+    assert _selected_companies(body) == [primera]
+    assert "La compañía seleccionada no existe." in body
+    with app.app_context():
+        metodos_despues = dict(database.session.execute(database.select(Entity.code, Entity.valuation_method)).all())
+    assert metodos_despues == metodos_antes

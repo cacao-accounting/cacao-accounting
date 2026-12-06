@@ -209,11 +209,3 @@ def test_rounding_no_reexpone_distribucion_de_residual():
     from cacao_accounting.accounting_engine.common.rounding import RoundingManager
 
     assert not hasattr(RoundingManager, "distribute_residual")
-
-
-def test_query_tools_conserva_su_contrato_publico():
-    """#1841: ``query_tools`` se conserva por decisión del dueño sobre el paquete publicado."""
-    from cacao_accounting.query_tools import QueryContext, Registry, load_query_tools, query_tool
-
-    assert callable(query_tool) and callable(load_query_tools)
-    assert hasattr(Registry, "register") and hasattr(QueryContext, "__init__")

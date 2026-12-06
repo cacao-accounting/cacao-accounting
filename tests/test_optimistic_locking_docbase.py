@@ -8,12 +8,11 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from flask import request
-
-import cacao_accounting.document_flow as document_flow
+from flask import get_flashed_messages, request
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
+from cacao_accounting import document_flow
 from cacao_accounting.compras import services as compras_services
 from cacao_accounting.database import (
     CompanyParty,
@@ -63,6 +62,7 @@ def _seed(app):
 
 
 def test_docbase_version_increments_on_update(app):
+    """Una edición persistida incrementa el token de versión del documento."""
     po_id = _seed(app)
     with app.app_context():
         po = database.session.get(PurchaseOrder, po_id)
@@ -74,6 +74,7 @@ def test_docbase_version_increments_on_update(app):
 
 
 def test_docbase_stale_update_raises(app):
+    """El ORM rechaza la segunda escritura desde un snapshot obsoleto."""
     po_id = _seed(app)
     with app.app_context():
         s1 = Session(bind=database.engine)
@@ -96,46 +97,42 @@ def test_docbase_stale_update_raises(app):
         assert final.version == 2
 
 
-def test_purchase_order_edit_rejects_stale_form_version(app):
-    po_id = _seed(app)
-    with app.app_context():
-        po = database.session.get(PurchaseOrder, po_id)
-        po.remarks = "concurrent"
-        database.session.commit()
-        database.session.refresh(po)
-        assert po.version == 2
-
-        stale_po = database.session.get(PurchaseOrder, po_id)
-        # simulate a form submitted with stale version=1 while current is 2
-        with app.test_request_context("/compras/orden-compra/%s/editar" % po_id, method="POST", data={"version": "1"}):
-            from cacao_accounting.compras.services import _check_optimistic_version
-
-            result = _check_optimistic_version(stale_po)
-        assert result == "stale"
-
-        with app.test_request_context("/compras/orden-compra/%s/editar" % po_id, method="POST", data={"version": "2"}):
-            from cacao_accounting.compras.services import _check_optimistic_version
-
-            result_ok = _check_optimistic_version(stale_po)
-        assert result_ok is None
-
-
-@pytest.mark.parametrize("data", [{}, {"version": ""}, {"version": "invalid"}, {"version": "0"}])
-def test_purchase_order_edit_rejects_missing_or_invalid_version(app, data):
-    """Un formulario de edición sin versión utilizable falla cerrado."""
+@pytest.mark.parametrize(
+    "data,prior_writer_won",
+    [
+        pytest.param({}, False, id="missing"),
+        pytest.param({"version": ""}, False, id="empty"),
+        pytest.param({"version": "invalid"}, False, id="malformed"),
+        pytest.param({"version": "0"}, False, id="non-positive"),
+        pytest.param({"version": "1"}, True, id="stale"),
+    ],
+)
+def test_purchase_order_edit_rejects_missing_invalid_or_stale_version(app, data, prior_writer_won):
+    """El handler rechaza snapshots inválidos y no altera la orden persistida."""
     po_id = _seed(app)
     with app.app_context():
         po = database.session.get(PurchaseOrder, po_id)
         assert po is not None and po.version == 1
+        if prior_writer_won:
+            po.remarks = "concurrent"
+            database.session.commit()
+            database.session.refresh(po)
+        previous_remarks = po.remarks
+        previous_version = po.version
         with app.test_request_context(f"/compras/orden-compra/{po_id}/editar", method="POST", data=data):
             from cacao_accounting.compras.services import _update_purchase_order_from_request
 
             response = _update_purchase_order_from_request(po)
+            messages = get_flashed_messages(with_categories=True)
             assert response.status_code == 302
+            assert len(messages) == 1
+            category, message = messages[0]
+            assert category == "danger"
+            assert "modificado por otro usuario" in message
         database.session.expire_all()
         persisted = database.session.get(PurchaseOrder, po_id)
-        assert persisted.remarks == "original"
-        assert persisted.version == 1
+        assert persisted.remarks == previous_remarks
+        assert persisted.version == previous_version
 
 
 def _seed_edit_documents(app) -> dict[str, str | int]:
@@ -355,11 +352,11 @@ def _edit_payload(ids: dict[str, str | int], kind: str) -> dict[str, str]:
         "import_landed_cost": ids["landed_version"],
     }
     rates = {
-        "supplier_quotation": "3",
-        "purchase_invoice": "10",
-        "purchase_quotation": "5",
-        "purchase_receipt": "7",
-        "import_landed_cost": "100",
+        "supplier_quotation": "30",
+        "purchase_invoice": "100",
+        "purchase_quotation": "50",
+        "purchase_receipt": "70",
+        "import_landed_cost": "1000",
     }
     payload = {
         "version": str(versions[kind]),
@@ -384,11 +381,13 @@ def _edit_payload(ids: dict[str, str | int], kind: str) -> dict[str, str]:
         payload["allocation_method"] = "by_quantity"
         payload["charge_concept_0"] = "Flete"
         payload["charge_type_0"] = "charge"
-        payload["charge_amount_0"] = "10"
+        payload["charge_amount_0"] = "99"
     return payload
 
 
 @pytest.mark.parametrize("kind", ["supplier_quotation", "purchase_invoice"])
+# El escenario necesita estado por sesión para fijar la carrera entre guard y commit.
+# pylint: disable=protected-access, too-many-locals
 def test_edit_handlers_report_commit_race(app, monkeypatch, kind):
     """Una actualización posterior al guard de versión devuelve conflicto, no HTTP 500."""
     ids = _seed_edit_documents(app)
@@ -412,14 +411,21 @@ def test_edit_handlers_report_commit_race(app, monkeypatch, kind):
             return original_capture(documento)
 
         monkeypatch.setattr(compras_services, "_capture_purchase_state", capturar_con_competidor)
-        with app.test_request_context("/", method="POST", data=_edit_payload(ids, kind)):
-            if kind == "supplier_quotation":
-                response = compras_services._handle_supplier_quotation_update(registro, request.form, str(document_id))
-            else:
-                response = compras_services._handle_purchase_invoice_edit_post(registro)
-        winner.close()
+        try:
+            with app.test_request_context("/", method="POST", data=_edit_payload(ids, kind)):
+                if kind == "supplier_quotation":
+                    response = compras_services._handle_supplier_quotation_update(registro, request.form, str(document_id))
+                else:
+                    response = compras_services._handle_purchase_invoice_edit_post(registro)
+                messages = get_flashed_messages(with_categories=True)
+        finally:
+            winner.close()
 
         assert response.status_code == 302
+        assert len(messages) == 1
+        category, message = messages[0]
+        assert category == "danger"
+        assert "modificado por otro usuario" in message
         database.session.expire_all()
         persisted = database.session.get(model, document_id)
         assert persisted.remarks == "winner"
@@ -442,6 +448,8 @@ def test_edit_handlers_report_commit_race(app, monkeypatch, kind):
 
 
 @pytest.mark.parametrize("kind", ["purchase_quotation", "purchase_receipt", "import_landed_cost"])
+# La matriz comparte una carrera determinista y verifica cabecera, líneas y cargos.
+# pylint: disable=protected-access, too-many-locals, too-many-statements
 def test_remaining_edit_handlers_report_commit_race(app, monkeypatch, kind):
     """RFQ, recepción y landed cost también conservan la escritura ganadora."""
     ids = _seed_edit_documents(app)
@@ -478,16 +486,23 @@ def test_remaining_edit_handlers_report_commit_race(app, monkeypatch, kind):
         monkeypatch.setattr(compras_services, "revert_relations_for_target", revertir_con_competidor)
         monkeypatch.setattr(document_flow, "revert_relations_for_target", revertir_con_competidor)
         monkeypatch.setattr(compras_services, "exige_acceso_compania", lambda *_args, **_kwargs: None)
-        with app.test_request_context("/", method="POST", data=_edit_payload(ids, kind)):
-            if kind == "purchase_quotation":
-                response = compras_services._handle_purchase_quotation_edit_post(registro)
-            elif kind == "purchase_receipt":
-                response = compras_services._handle_purchase_receipt_edit_post(registro)
-            else:
-                response = compras_services._update_import_landed_cost_from_request(registro)
-        winner.close()
+        try:
+            with app.test_request_context("/", method="POST", data=_edit_payload(ids, kind)):
+                if kind == "purchase_quotation":
+                    response = compras_services._handle_purchase_quotation_edit_post(registro)
+                elif kind == "purchase_receipt":
+                    response = compras_services._handle_purchase_receipt_edit_post(registro)
+                else:
+                    response = compras_services._update_import_landed_cost_from_request(registro)
+                messages = get_flashed_messages(with_categories=True)
+        finally:
+            winner.close()
 
         assert response.status_code == 302
+        assert len(messages) == 1
+        category, message = messages[0]
+        assert category == "danger"
+        assert "modificado por otro usuario" in message
         database.session.expire_all()
         persisted = database.session.get(model, document_id)
         assert persisted.remarks == "winner"

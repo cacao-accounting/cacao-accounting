@@ -85,12 +85,14 @@ def test_conversion_alternativa_se_conserva_en_linea_relacion_y_siguiente_flujo(
         assert item_orden.qty == Decimal("2")
         assert item_orden.uom == "CAJA"
         assert item_orden.qty_in_base_uom == Decimal("24")
+        assert item_orden.amount == Decimal("10")  # 2 cajas × 5 por caja.
         relacion_orden = database.session.execute(
             database.select(DocumentRelation).filter_by(target_type="sales_order", target_id=orden["target_id"])
         ).scalar_one()
         assert relacion_orden.qty == Decimal("2")
         assert relacion_orden.uom == "CAJA"
         assert relacion_orden.qty_in_base_uom == Decimal("24")
+        assert relacion_orden.amount == Decimal("10")
 
         orden_aprobada = database.session.get(SalesOrder, orden["target_id"])
         orden_aprobada.docstatus = 1
@@ -113,11 +115,17 @@ def test_conversion_alternativa_se_conserva_en_linea_relacion_y_siguiente_flujo(
             commit=False,
         )
         item_entrega = database.session.get(DeliveryNoteItem, entrega["lines"][0]["target_item_id"])
+        assert item_entrega.qty == Decimal("2")
+        assert item_entrega.uom == "CAJA"
         assert item_entrega.qty_in_base_uom == Decimal("24")
+        assert item_entrega.amount == Decimal("10")
         relacion_entrega = database.session.execute(
             database.select(DocumentRelation).filter_by(target_type="delivery_note", target_id=entrega["target_id"])
         ).scalar_one()
+        assert relacion_entrega.qty == Decimal("2")
+        assert relacion_entrega.uom == "CAJA"
         assert relacion_entrega.qty_in_base_uom == Decimal("24")
+        assert relacion_entrega.amount == Decimal("10")
         assert database.session.execute(database.select(DeliveryNote.id).filter_by(id=entrega["target_id"])).scalar_one()
 
 
@@ -151,6 +159,9 @@ def test_conversion_ausente_rechaza_todo_el_documento_sin_escrituras(entorno_con
         )
         database.session.add(linea_invalida)
         database.session.commit()
+        pedidos_antes = database.session.query(SalesOrder).count()
+        lineas_antes = database.session.query(SalesOrderItem).count()
+        relaciones_antes = database.session.query(DocumentRelation).count()
 
         with pytest.raises(DocumentFlowError, match="No se pudo convertir"):
             create_target_document(
@@ -177,9 +188,9 @@ def test_conversion_ausente_rechaza_todo_el_documento_sin_escrituras(entorno_con
             )
         database.session.rollback()
 
-        assert database.session.execute(database.select(SalesOrder.id).limit(1)).scalar_one_or_none() is None
-        assert database.session.execute(database.select(SalesOrderItem.id).limit(1)).scalar_one_or_none() is None
-        assert database.session.execute(database.select(DocumentRelation.id).limit(1)).scalar_one_or_none() is None
+        assert database.session.query(SalesOrder).count() == pedidos_antes
+        assert database.session.query(SalesOrderItem).count() == lineas_antes
+        assert database.session.query(DocumentRelation).count() == relaciones_antes
 
 
 def test_pendiente_se_expresa_en_la_uom_de_presentacion(entorno_contable_aislado):
@@ -249,8 +260,11 @@ def test_pendiente_se_expresa_en_la_uom_de_presentacion(entorno_contable_aislado
     assert item_entrega.qty == Decimal("2")
     assert item_entrega.uom == "CAJA-PEND"
     assert item_entrega.qty_in_base_uom == Decimal("24")
+    assert item_entrega.amount == Decimal("10")  # 2 cajas × 5 por caja.
     assert relacion.qty == Decimal("2")
+    assert relacion.uom == "CAJA-PEND"
     assert relacion.qty_in_base_uom == Decimal("24")
+    assert relacion.amount == Decimal("10")
 
 
 def test_estado_pendiente_compara_cantidades_base_consumidas(entorno_contable_aislado):
@@ -291,6 +305,18 @@ def test_estado_pendiente_compara_cantidades_base_consumidas(entorno_contable_ai
         )
         database.session.add_all([linea, entrega])
         database.session.flush()
+        linea_entrega = DeliveryNoteItem(
+            delivery_note_id=entrega.id,
+            item_code="ART01",
+            item_name="Artículo 966",
+            qty=Decimal("5"),
+            uom="UND",
+            qty_in_base_uom=Decimal("5"),
+            rate=Decimal("5"),
+            amount=Decimal("25"),
+        )
+        database.session.add(linea_entrega)
+        database.session.flush()
         database.session.add(
             DocumentRelation(
                 company="cacao",
@@ -299,7 +325,7 @@ def test_estado_pendiente_compara_cantidades_base_consumidas(entorno_contable_ai
                 source_item_id=linea.id,
                 target_type="delivery_note",
                 target_id=entrega.id,
-                target_item_id=linea.id,
+                target_item_id=linea_entrega.id,
                 qty=Decimal("5"),
                 qty_in_base_uom=Decimal("5"),
                 uom="UND",
@@ -314,4 +340,3 @@ def test_estado_pendiente_compara_cantidades_base_consumidas(entorno_contable_ai
         estado = calculate_document_status("sales_order", orden)
 
     assert estado.code == "partially_delivered"
-    assert estado.label != "Completado"

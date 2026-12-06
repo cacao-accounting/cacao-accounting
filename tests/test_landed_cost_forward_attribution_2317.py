@@ -14,21 +14,13 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from cacao_accounting.contabilidad.posting_service import (
-    _fifo_valuation,
-    _moving_average_valuation,
-    _process_valuation_layer,
-)
+from cacao_accounting.contabilidad.posting_service import _fifo_valuation, _moving_average_valuation
 
 
 def _queue_with_landed() -> list:
-    """Cola con 10 unidades a 10 y una capa de costo capitalizado de 50."""
-    queue, negative, _ = _process_valuation_layer(
-        [], Decimal("0"), Decimal("10"), Decimal("10"), Decimal("100"), layer_id="base"
-    )
-    assert negative == 0
-    queue, _, _ = _process_valuation_layer(queue, Decimal("0"), Decimal("0"), Decimal("0"), Decimal("50"), layer_id="landed")
-    return queue
+    """Representa 10 unidades a NIO15: costo base 100 más Landed Cost 50."""
+    # La entrada es independiente del motor: (10 × 10 + 50) / 10 = 15.
+    return [["base", Decimal("10"), Decimal("15"), {"landed": Decimal("50")}]]
 
 
 def test_fifo_parcial_registra_el_share_capitalizado():
@@ -52,7 +44,7 @@ def test_fifo_total_atribuye_todo_el_costo_capitalizado():
 def test_promedio_movil_reparte_el_costo_por_cantidad():
     """En promedio móvil el share consumido es proporcional a la cantidad."""
     available = _queue_with_landed()
-    total = sum((entry[1] for entry in available), Decimal("0"))
+    total = Decimal("10")
 
     cost, rate, composition = _moving_average_valuation(available, total, Decimal("4"))
 
@@ -63,7 +55,7 @@ def test_promedio_movil_reparte_el_costo_por_cantidad():
 
 def test_sin_capa_capitalizada_no_se_inventa_atribucion():
     """Una salida sin landed cost no publica landed_costs."""
-    queue, _, _ = _process_valuation_layer([], Decimal("0"), Decimal("10"), Decimal("10"), Decimal("100"), layer_id="base")
+    queue = [["base", Decimal("10"), Decimal("10"), {}]]
 
     _cost, _rate, _source, composition = _fifo_valuation(queue, Decimal("4"))
 

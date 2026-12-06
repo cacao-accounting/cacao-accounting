@@ -117,4 +117,6 @@ def test_rotacion_pondera_saldo_por_dias(entorno_contable_aislado):
 
     fila = next(fila.values for fila in reporte.rows if fila.values["item_code"] == "ART-WEIGHT-1246")
     assert fila["outgoing_qty"] == Decimal("10")
-    assert fila["average_stock_qty"] == Decimal("190") / Decimal("31")
+    average_stock = Decimal("190") / Decimal("31")
+    assert fila["average_stock_qty"] == average_stock
+    assert fila["turnover_ratio"] == Decimal("10") / average_stock

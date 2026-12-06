@@ -47,25 +47,30 @@ def test_lista_de_nota_debito_conserva_paginacion_y_estado(app, authenticated_cl
             )
         database.session.commit()
 
-    try:
-        html = authenticated_client("admin").get("/sales/sales-invoice/debit-note/list").get_data(as_text=True)
-        html = html.replace("&amp;", "&")
+    client = authenticated_client("admin")
+    first_page = client.get("/sales/sales-invoice/debit-note/list")
+    html = first_page.get_data(as_text=True).replace("&amp;", "&")
 
-        assert "/sales/sales-invoice/debit-note/list?page=2" in html
-        assert "/sales/sales-invoice/return/list" not in html
-        assert any(
-            re.search(
-                rf"{re.escape(document_prefix)}-{indice}(?:(?!</tr>).)*Pendiente de Aprobación(?:(?!</tr>).)*</tr>",
-                html,
-                re.DOTALL,
-            )
-            for indice in range(11)
+    assert first_page.status_code == 200
+    assert "/sales/sales-invoice/debit-note/list?page=2" in html
+    assert "/sales/sales-invoice/return/list" not in html
+    assert any(
+        re.search(
+            rf"{re.escape(document_prefix)}-{indice}(?:(?!</tr>).)*Pendiente de Aprobación(?:(?!</tr>).)*</tr>",
+            html,
+            re.DOTALL,
         )
-    finally:
-        with app.app_context():
-            invoice_ids = database.select(SalesInvoice.id).where(SalesInvoice.document_no.like(f"{document_prefix}-%"))
-            database.session.execute(database.delete(ApprovalRequest).where(ApprovalRequest.document_id.in_(invoice_ids)))
-            database.session.execute(
-                database.delete(SalesInvoice).where(SalesInvoice.document_no.like(f"{document_prefix}-%"))
-            )
-            database.session.commit()
+        for indice in range(11)
+    )
+
+    second_page = client.get("/sales/sales-invoice/debit-note/list?page=2")
+    second_page_html = second_page.get_data(as_text=True)
+    assert second_page.status_code == 200
+    assert any(
+        re.search(
+            rf"{re.escape(document_prefix)}-{indice}(?:(?!</tr>).)*Pendiente de Aprobación(?:(?!</tr>).)*</tr>",
+            second_page_html,
+            re.DOTALL,
+        )
+        for indice in range(11)
+    )

@@ -8,7 +8,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import inspect, select
+from sqlalchemy import select
 
 from cacao_accounting.bancos.services import _resolve_payment_numbering
 from cacao_accounting.database import (
@@ -44,6 +44,20 @@ def _cliente(env):
     return client
 
 
+def _asignar_identificador(payment: PaymentEntry, entity_type: str) -> None:
+    """Ejecuta la resolución y asignación completa de numeración del pago."""
+    database.session.add(payment)
+    database.session.flush()
+    series_id, counter_id = _resolve_payment_numbering({}, payment, "transfer")
+    assert counter_id is None
+    assign_document_identifier(
+        document=payment,
+        entity_type=entity_type,
+        posting_date_raw="2026-05-15",
+        naming_series_id=series_id,
+    )
+
+
 @pytest.mark.parametrize(("payment_type", "entity_type"), PAYMENT_SERIES)
 def test_defaults_incompatibles_se_ignoran_y_config_especifica_se_usa(entorno_contable_aislado, payment_type, entity_type):
     """Una serie payment_entry legada no bloquea la numeración del tipo bancario."""
@@ -57,6 +71,10 @@ def test_defaults_incompatibles_se_ignoran_y_config_especifica_se_usa(entorno_co
             prefix_template="LEG-",
             is_active=True,
         )
+        for existing in database.session.execute(
+            select(NamingSeries).filter_by(entity_type=entity_type, company="cacao")
+        ).scalars():
+            existing.is_default = False
         correct = NamingSeries(
             name=f"Correcta {entity_type} {suffix}",
             entity_type=entity_type,
@@ -64,16 +82,32 @@ def test_defaults_incompatibles_se_ignoran_y_config_especifica_se_usa(entorno_co
             prefix_template=f"{entity_type.upper()}-",
             is_active=True,
         )
+        fallback = NamingSeries(
+            name=f"Alternativa {entity_type} {suffix}",
+            entity_type=entity_type,
+            company="cacao",
+            prefix_template=f"ALT-{entity_type.upper()}-",
+            is_active=True,
+            is_default=True,
+        )
         bank = Bank(name=f"Banco {suffix}", is_active=True)
-        database.session.add_all([legacy, correct, bank])
+        database.session.add_all([legacy, correct, fallback, bank])
         database.session.flush()
         sequence = Sequence(name=f"Secuencia {entity_type} {suffix}")
-        database.session.add(sequence)
+        fallback_sequence = Sequence(name=f"Secuencia alternativa {entity_type} {suffix}")
+        database.session.add_all([sequence, fallback_sequence])
         database.session.flush()
         database.session.add(
             SeriesSequenceMap(
                 naming_series_id=correct.id,
                 sequence_id=sequence.id,
+                priority=0,
+            )
+        )
+        database.session.add(
+            SeriesSequenceMap(
+                naming_series_id=fallback.id,
+                sequence_id=fallback_sequence.id,
                 priority=0,
             )
         )
@@ -88,18 +122,18 @@ def test_defaults_incompatibles_se_ignoran_y_config_especifica_se_usa(entorno_co
         )
         database.session.add(account)
         database.session.commit()
-        account_id = str(inspect(account).identity[0])
+        account_id = str(account.id)
         legacy_id = legacy.id
         correct_id = correct.id
 
-        payment = PaymentEntry(
-            company="cacao",
-            bank_account_id=account_id,
-            payment_type=payment_type,
-            docstatus=0,
+        payment_without_config = PaymentEntry(
+            company="cacao", bank_account_id=account_id, payment_type=payment_type, docstatus=0
         )
-        series, _counter = _resolve_payment_numbering({}, payment, "transfer")
-        assert series is None
+        _asignar_identificador(payment_without_config, entity_type)
+        fallback = database.session.get(NamingSeries, payment_without_config.naming_series_id)
+        assert fallback is not None
+        assert fallback.entity_type == entity_type
+        assert not payment_without_config.document_no.startswith("LEG-")
 
         config = BankAccountNumberingConfig(
             bank_account_id=account_id,
@@ -109,25 +143,21 @@ def test_defaults_incompatibles_se_ignoran_y_config_especifica_se_usa(entorno_co
         )
         database.session.add(config)
         database.session.commit()
-        series, _counter = _resolve_payment_numbering({}, payment, "transfer")
-        assert series is None
+        payment_with_legacy_config = PaymentEntry(
+            company="cacao", bank_account_id=account_id, payment_type=payment_type, docstatus=0
+        )
+        _asignar_identificador(payment_with_legacy_config, entity_type)
+        fallback = database.session.get(NamingSeries, payment_with_legacy_config.naming_series_id)
+        assert fallback is not None
+        assert fallback.entity_type == entity_type
+        assert not payment_with_legacy_config.document_no.startswith("LEG-")
 
         config.naming_series_id = correct_id
         database.session.commit()
-        series, _counter = _resolve_payment_numbering({}, payment, "transfer")
-        assert series == correct_id
-
-        database.session.add(payment)
-        database.session.flush()
-        assign_document_identifier(
-            document=payment,
-            entity_type=entity_type,
-            posting_date_raw="2026-05-15",
-            naming_series_id=series,
-        )
+        payment = PaymentEntry(company="cacao", bank_account_id=account_id, payment_type=payment_type, docstatus=0)
+        _asignar_identificador(payment, entity_type)
         assert payment.naming_series_id == correct_id
-        assert payment.document_no is not None
-        assert payment.document_no.startswith(f"{entity_type.upper()}-")
+        assert payment.document_no == f"{entity_type.upper()}-00001"
         database.session.commit()
 
 

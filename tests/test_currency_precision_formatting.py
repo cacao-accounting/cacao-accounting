@@ -25,7 +25,6 @@ def test_money_uses_configured_currency_decimals(app):
         database.session.commit()
 
         assert format_money_with_currency(Decimal("1.004"), code) == f"{code} 1.0040"
-        assert format_money_with_currency(Decimal("1.004"), code).endswith("1.0040")
 
 
 def test_money_without_currency_keeps_two_decimals(app):

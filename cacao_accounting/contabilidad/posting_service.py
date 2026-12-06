@@ -7,18 +7,19 @@ from __future__ import annotations
 
 import json
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from datetime import date, datetime
 
 from decimal import Decimal, InvalidOperation
 
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Sequence, cast
 
 from sqlalchemy import and_, func, or_, select
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
 from cacao_accounting.numbers import money_quantum
 
 from cacao_accounting.database import (
@@ -87,6 +88,11 @@ from cacao_accounting.tax_pricing_service import TaxCalculationResult, tax_calcu
 
 from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
+
+LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_ = "La moneda de destino requiere precisión decimal configurada."
+
+
+RETIRO_BANCARIO = "Retiro bancario"
 
 JOURNAL_TRANSACTION_TYPE = "journal_entry"
 
@@ -398,11 +404,6 @@ def _ledger_exchange_rate(
         return transaction_to_base * base_to_ledger
 
 
-def _account_code_for(account_id: str) -> str | None:
-    account = database.session.get(Accounts, account_id)
-    return getattr(account, "code", None)
-
-
 def _require_account(account_id: str | None, message: str) -> str:
     if not account_id:
         raise PostingError(message)
@@ -603,12 +604,17 @@ def _create_gl_entry(
     resolved_debit_in_ac = _resolve_currency_amount(debit_in_ac, params.debit, bool(context.transaction_currency))
     resolved_credit_in_ac = _resolve_currency_amount(credit_in_ac, params.credit, bool(context.transaction_currency))
 
+    account_id = _require_account(params.account_id, "Toda entrada GL requiere cuenta contable.")
+    account = database.session.get(Accounts, account_id)
+    if account is None or account.entity != context.company:
+        raise PostingError(_("La cuenta contable debe pertenecer a la compañía del documento."))
+
     entry = GLEntry(
         posting_date=context.posting_date,
         company=context.company,
         ledger_id=context.ledger_id,
-        account_id=_require_account(params.account_id, "Toda entrada GL requiere cuenta contable."),
-        account_code=_account_code_for(params.account_id),
+        account_id=account_id,
+        account_code=account.code,
         debit=debit,
         credit=credit,
         debit_in_account_currency=resolved_debit_in_ac,
@@ -694,13 +700,13 @@ def _ledger_amount(
 ) -> Decimal:
     """Convert a transaction or base-only pro-forma amount into book currency."""
     if transaction_amount != 0 or company_amount == 0:
-        return _to_company_currency(transaction_amount, transaction_rate)
+        return _to_company_currency(transaction_amount, transaction_rate, context.company_currency)
     base_currency = context.document_base_currency
     ledger_currency = context.company_currency
     if not base_currency or not ledger_currency or base_currency == ledger_currency:
         return company_amount
     base_rate = _lookup_exchange_rate(base_currency, ledger_currency, context.posting_date)
-    return _to_company_currency(company_amount, base_rate)
+    return _to_company_currency(company_amount, base_rate, ledger_currency)
 
 
 def _assert_entries_balance(entries: list[GLEntry]) -> None:
@@ -748,7 +754,7 @@ def _assert_single_currency_balance(currency: str, curr_entries: list[GLEntry], 
         return
     if num_currencies == 1:
         raise PostingError("Las entradas GL no balancean en moneda de transacción ({0}).".format(currency))
-    if _is_cross_currency_legitimate(curr_entries):
+    if _is_cross_currency_legitimate(currency, curr_entries):
         return
     raise PostingError("Las entradas GL no balancean en moneda de transacción ({0}).".format(currency))
 
@@ -760,12 +766,12 @@ def _is_purchase_receipt(document: Any) -> bool:
     return isinstance(document, PurchaseReceipt)
 
 
-def _is_cross_currency_legitimate(curr_entries: list[GLEntry]) -> bool:
+def _is_cross_currency_legitimate(currency: str, curr_entries: list[GLEntry]) -> bool:
     """Check if imbalance is legitimate in a cross-currency FX scenario."""
     non_fx_entries = [entry for entry in curr_entries if not _is_internal_fx_difference(entry)]
     non_fx_debit = sum((_decimal_value(e.debit_in_account_currency) for e in non_fx_entries), Decimal("0"))
     non_fx_credit = sum((_decimal_value(e.credit_in_account_currency) for e in non_fx_entries), Decimal("0"))
-    if abs(non_fx_debit - non_fx_credit) < Decimal("0.01"):
+    if abs(non_fx_debit - non_fx_credit) <= rounding_difference_bound(currency, len(non_fx_entries)):
         return True
     return non_fx_debit == Decimal("0") or non_fx_credit == Decimal("0")
 
@@ -775,19 +781,111 @@ def _is_internal_fx_difference(entry: GLEntry) -> bool:
     return bool(getattr(entry, "_is_internal_fx_difference", False))
 
 
-def _to_company_currency(amount: Decimal, exchange_rate: Decimal) -> Decimal:
-    """Convierte monto a moneda de compania usando ROUND_HALF_EVEN.
-
-    La conversion por linea es simetrica: si linea A tiene +V y linea B
-    tiene -V, ambas se redondean con la misma tasa, por lo que la suma
-    de debitos siempre iguala la suma de creditos. No se requiere
-    tolerancia adicional en la validacion de balance. La escala crece
-    hasta 8 decimales cuando el importe lo requiere, sin redondeo
-    silencioso en monedas configuradas con mayor precisión.
-    """
+def _to_company_currency(amount: Decimal, exchange_rate: Decimal, target_currency: str | None) -> Decimal:
+    """Convert and quantize a final amount using its destination currency."""
     if exchange_rate == 0:
         raise PostingError(_("El tipo de cambio no puede ser cero."))
-    return (amount * exchange_rate).quantize(money_quantum(amount))
+    try:
+        decimals = currency_decimals(target_currency)
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
+    return (amount * exchange_rate).quantize(money_quantum(decimals))
+
+
+def resolve_rounding_account_id(company: str) -> str | None:
+    """Return the configured rounding account for a company, if any."""
+    defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company=company)).scalar_one_or_none()
+    return getattr(defaults, "default_rounding_account_id", None)
+
+
+def rounding_difference_bound(currency: str | None, line_count: int) -> Decimal:
+    """Return the maximum difference explainable by per-line final quantization.
+
+    Cada línea se cuantiza a la unidad monetaria del libro destino; la suma de
+    los errores de redondeo no puede superar ``quantum * lineas / 2``.
+    """
+    try:
+        quantum = money_quantum(currency_decimals(currency))
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
+    return quantum * Decimal(max(line_count, 1)) / Decimal("2")
+
+
+def create_book_currency_rounding_entry(
+    context: LedgerContext,
+    account_id: str,
+    difference: Decimal,
+    *,
+    remarks: str | None = None,
+) -> GLEntry:
+    """Build one GL correction line expressed directly in the book currency."""
+    book_currency = context.company_currency
+    if not book_currency:
+        raise PostingError(_("El libro contable requiere una moneda funcional configurada."))
+    amount = abs(difference)
+    rounding_context = cast(
+        LedgerContext,
+        replace(
+            context,
+            transaction_currency=book_currency,
+            document_base_currency=book_currency,
+            exchange_rate=Decimal("1"),
+            document_exchange_rate=Decimal("1"),
+        ),
+    )
+    is_debit = difference < 0
+    return _create_gl_entry(
+        context=rounding_context,
+        params=GLEntryParams(
+            account_id=account_id,
+            debit=amount if is_debit else Decimal("0"),
+            credit=Decimal("0") if is_debit else amount,
+            debit_in_account_currency=amount if is_debit else None,
+            credit_in_account_currency=None if is_debit else amount,
+            exchange_rate=Decimal("1"),
+            entry_remarks=remarks or _("Ajuste de redondeo"),
+        ),
+    )
+
+
+def append_book_rounding_entries(
+    entries: list[GLEntry],
+    contexts: Sequence[LedgerContext],
+    document: Any,
+) -> list[GLEntry]:
+    """Balance legacy posting paths with the configured rounding account.
+
+    Solo corrige diferencias acotadas por la cuantización final de cada línea.
+    Una diferencia material sigue bloqueando el posting.
+    """
+    company = _company_for(document)
+    entries_by_ledger: dict[str, list[GLEntry]] = {}
+    for entry in entries:
+        entries_by_ledger.setdefault(str(entry.ledger_id), []).append(entry)
+    rounding_account_id: str | None = None
+    for context in contexts:
+        ledger_entries = entries_by_ledger.get(str(context.ledger_id), [])
+        debit = sum((_decimal_value(entry.debit) for entry in ledger_entries), Decimal("0"))
+        credit = sum((_decimal_value(entry.credit) for entry in ledger_entries), Decimal("0"))
+        difference = debit - credit
+        if difference == 0:
+            continue
+        line_count = sum(1 for entry in ledger_entries if _decimal_value(entry.debit) or _decimal_value(entry.credit))
+        if abs(difference) > rounding_difference_bound(context.company_currency, line_count):
+            raise PostingError(_("Las entradas GL generadas no balancean por libro contable."))
+        if rounding_account_id is None:
+            rounding_account_id = resolve_rounding_account_id(company)
+        if not rounding_account_id:
+            raise PostingError(_("Configure la cuenta de redondeo antes de contabilizar este documento."))
+        entries.append(
+            create_book_currency_rounding_entry(
+                context,
+                rounding_account_id,
+                difference,
+                remarks=_("Ajuste de redondeo"),
+            )
+        )
+    return entries
 
 
 def _inventory_currency(document: Any) -> str | None:
@@ -798,6 +896,17 @@ def _inventory_currency(document: Any) -> str | None:
     para que el consumidor decida como rechazar la operacion.
     """
     return getattr(document, "base_currency", None)
+
+
+def _quantize_inventory_value(document: Any, amount: Decimal) -> Decimal:
+    """Quantize a final Stock Ledger value to the company functional currency."""
+    functional_currency = _inventory_currency(document)
+    if not functional_currency:
+        raise PostingError(_("El documento de inventario requiere una moneda funcional configurada."))
+    try:
+        return amount.quantize(money_quantum(currency_decimals(functional_currency)))
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
 
 
 def _inventory_value_in_functional_currency(document: Any, amount: Decimal) -> Decimal:
@@ -814,15 +923,17 @@ def _inventory_value_in_functional_currency(document: Any, amount: Decimal) -> D
     transaction_currency = getattr(document, "transaction_currency", None)
     if not transaction_currency:
         raise PostingError(_("El documento requiere moneda transaccional explicita para valorar inventario."))
-    if not functional_currency or transaction_currency == functional_currency:
-        return amount
+    if not functional_currency:
+        raise PostingError(_("El documento de inventario requiere una moneda funcional configurada."))
+    if transaction_currency == functional_currency:
+        return _quantize_inventory_value(document, amount)
     document_rate = _decimal_value(getattr(document, "exchange_rate", None))
     rate = (
         document_rate
         if functional_currency == getattr(document, "base_currency", None) and document_rate > 0
         else _lookup_exchange_rate(transaction_currency, functional_currency, _posting_date_for(document))
     )
-    return _to_company_currency(amount, rate)
+    return _to_company_currency(amount, rate, functional_currency)
 
 
 def _inventory_ledger_context(context: LedgerContext, document: Any) -> LedgerContext:
@@ -855,7 +966,9 @@ def _persist_stock_book_valuations(document: Any, movements: Sequence[StockLedge
                     ledger_id=context.ledger_id,
                     posting_date=movement.posting_date,
                     book_currency=context.company_currency,
-                    book_amount=_to_company_currency(_decimal_value(movement.stock_value_difference), rate),
+                    book_amount=_to_company_currency(
+                        _decimal_value(movement.stock_value_difference), rate, context.company_currency
+                    ),
                     exchange_rate=rate,
                 )
             )
@@ -1269,25 +1382,31 @@ def _remaining_outstanding_from_ledger(target: Any, as_of_date: date) -> Decimal
     return abs(balance) if is_return else max(balance, Decimal("0"))
 
 
-def _prorate_payment_reference(reference: PaymentReference, factor: Decimal) -> None:
+def _prorate_payment_reference(reference: PaymentReference, factor: Decimal, base_currency: str | None) -> None:
     """Prorratea los derivados de una referencia recortada al saldo remanente.
 
     #2392: descuentos, diferencias y snapshots base/FX se calcularon para el
     importe solicitado original; al aplicar un importe menor deben representar
     ese mismo importe sin duplicar descuentos ni diferencias.
     """
-    for field in ("discount_amount", "gain_loss_amount", "difference_amount", "base_allocated_amount", "base_payment_amount"):
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    for field in ("discount_amount", "gain_loss_amount", "difference_amount"):
         current = getattr(reference, field)
         if current is not None:
-            setattr(reference, field, (_decimal_value(current) * factor).quantize(Decimal("0.0001")))
+            setattr(reference, field, quantize_currency_amount(_decimal_value(current) * factor, reference.currency))
+    for field in ("base_allocated_amount", "base_payment_amount", "fx_difference_amount"):
+        current = getattr(reference, field)
+        if current is not None:
+            setattr(reference, field, quantize_currency_amount(_decimal_value(current) * factor, base_currency))
     if reference.base_allocated_amount is not None and reference.base_payment_amount is not None:
         non_cash_base = (
-            (_decimal_value(reference.discount_amount) + _decimal_value(reference.gain_loss_amount))
-            * _decimal_value(reference.exchange_rate)
-        ).quantize(Decimal("0.0001"))
-        reference.fx_difference_amount = (
-            _decimal_value(reference.base_allocated_amount) - non_cash_base - _decimal_value(reference.base_payment_amount)
-        ).quantize(Decimal("0.0001"))
+            _decimal_value(reference.discount_amount) + _decimal_value(reference.gain_loss_amount)
+        ) * _decimal_value(reference.exchange_rate)
+        reference.fx_difference_amount = quantize_currency_amount(
+            _decimal_value(reference.base_allocated_amount) - non_cash_base - _decimal_value(reference.base_payment_amount),
+            base_currency,
+        )
 
 
 def _cap_payment_references_to_outstanding(document: PaymentEntry) -> None:
@@ -1321,16 +1440,18 @@ def _cap_payment_references_to_outstanding(document: PaymentEntry) -> None:
             continue
         requested = abs(_decimal_value(reference.allocated_amount))
         effective = min(requested, remaining)
-        reference.outstanding_amount = remaining.quantize(Decimal("0.0001"))
-        reference.outstanding_amount_after = (remaining - effective).quantize(Decimal("0.0001"))
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
+        reference.outstanding_amount = quantize_currency_amount(remaining, reference.currency)
+        reference.outstanding_amount_after = quantize_currency_amount(remaining - effective, reference.currency)
         if effective == requested:
             continue
         factor = effective / requested if requested else Decimal("0")
-        _prorate_payment_reference(reference, factor)
+        _prorate_payment_reference(reference, factor, document.base_currency)
         reference.allocated_amount = effective
         payment_amount = _decimal_value(reference.payment_amount)
         if payment_amount:
-            reference.payment_amount = (payment_amount * factor).quantize(Decimal("0.0001"))
+            reference.payment_amount = quantize_currency_amount(payment_amount * factor, reference.payment_currency)
     database.session.flush()
 
 
@@ -1460,11 +1581,13 @@ def post_sales_invoice(document: SalesInvoice, ledger_code: str | None = None) -
 
     tax_result = _tax_result_for_document(document, items)
     entries: list[GLEntry] = []
-    for context in _document_contexts(document, ledger_code=ledger_code):
+    contexts = _document_contexts(document, ledger_code=ledger_code)
+    for context in contexts:
         _add_sales_receivable_entry(entries, context, receivable_account_id, document, items, tax_result)
         _add_sales_income_entries(entries, context, company, document, items)
         _append_sales_tax_entries(entries=entries, context=context, document=document, tax_result=tax_result)
 
+    entries = append_book_rounding_entries(entries, contexts, document)
     result = _add_entries(entries)
     _update_grand_total_if_needed(document, items)
     return result
@@ -1651,7 +1774,8 @@ def _create_purchase_invoice_gl_entries(
 ) -> list[GLEntry]:
     """Crea las entradas GL para una factura de compra sin motor de calculo."""
     entries: list[GLEntry] = []
-    for context in _document_contexts(document, ledger_code=ledger_code):
+    contexts = _document_contexts(document, ledger_code=ledger_code)
+    for context in contexts:
         _add_purchase_expense_entries(entries, context, company, document, items)
         _append_purchase_tax_entries(entries=entries, context=context, document=document, tax_result=tax_result)
         entries.append(
@@ -1662,7 +1786,7 @@ def _create_purchase_invoice_gl_entries(
                 party_id=document.supplier_id,
             )
         )
-    return entries
+    return append_book_rounding_entries(entries, contexts, document)
 
 
 def _add_purchase_expense_entries(
@@ -1758,12 +1882,12 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
                 from cacao_accounting.withholding_service import create_withholding_certificate
 
                 create_withholding_certificate(document, settlement)
-            _refresh_referenced_outstanding(document)
             return engine_payload.entries
         if _payment_has_realized_fx_difference(document.id):
             raise PostingError(_("Los pagos aplicados con diferencia cambiaria requieren el motor de settlement."))
     entries: list[GLEntry] = []
-    for context in _document_contexts(document, ledger_code=ledger_code):
+    contexts = _document_contexts(document, ledger_code=ledger_code)
+    for context in contexts:
         if payment_type == "pay":
             entries.extend(_create_payment_pay_entries(context, document, company, amount))
         elif payment_type == "receive":
@@ -1777,8 +1901,8 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
         else:
             raise PostingError(_("Tipo de pago no soportado para contabilizacion."))
 
+    entries = append_book_rounding_entries(entries, contexts, document)
     posted_entries = _add_entries(entries)
-    _refresh_referenced_outstanding(document)
     return posted_entries
 
 
@@ -2070,8 +2194,8 @@ def _create_payment_transfer_entries(
     source_rate = _lookup_exchange_rate(source_currency, company_currency, context.posting_date)
     target_rate = _lookup_exchange_rate(target_currency, company_currency, context.posting_date)
     target_amount = _decimal_value(document.received_amount or amount)
-    source_company_amount = _to_company_currency(amount, source_rate)
-    target_company_amount = _to_company_currency(target_amount, target_rate)
+    source_company_amount = _to_company_currency(amount, source_rate, company_currency)
+    target_company_amount = _to_company_currency(target_amount, target_rate, company_currency)
     debit_context = _ledger_context_with_currency(context, target_currency, target_rate)
     credit_context = _ledger_context_with_currency(context, source_currency, source_rate)
     entries = [
@@ -2136,7 +2260,7 @@ def _create_bank_debit_note_entries(
         credit_account_id=bank_account_id,
         amount=amount,
         debit_remarks="Nota de debito bancaria",
-        credit_remarks="Retiro bancario",
+        credit_remarks=RETIRO_BANCARIO,
         credit_bank_account_id=document.bank_account_id,
     )
 
@@ -2161,7 +2285,11 @@ def _cross_currency_bank_debit_note_entries(
         if destination_currency != context.company_currency
         else Decimal("1")
     )
-    destination_amount = (amount * bank_rate / destination_rate).quantize(Decimal("0.00000001"))
+    try:
+        destination_quantum = money_quantum(currency_decimals(destination_currency))
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
+    destination_amount = (amount * bank_rate / destination_rate).quantize(destination_quantum)
     debit_context = _ledger_context_with_currency(context, destination_currency, destination_rate)
     return [
         _create_gl_entry(
@@ -2180,7 +2308,7 @@ def _cross_currency_bank_debit_note_entries(
                 debit=Decimal("0"),
                 credit=amount,
                 bank_account_id=document.bank_account_id,
-                entry_remarks="Retiro bancario",
+                entry_remarks=RETIRO_BANCARIO,
             ),
         ),
     ]
@@ -2694,6 +2822,7 @@ def _consume_available_layers_for_negative_stock(
     as_of_date: Any = None,
 ) -> Decimal:
     """Consume las capas disponibles para stock negativo, retorna la tasa promedio."""
+    del total_qty
     available = _valuation_queue(company, item_code, warehouse, batch_id=batch_id, as_of_date=as_of_date)
     total_available = sum((entry[1] for entry in available), Decimal("0"))
     if total_available > 0:
@@ -2792,7 +2921,7 @@ def post_bank_transaction(document: BankTransaction, ledger_code: str | None = N
                     credit_account_id=bank_account_id,
                     amount=amount,
                     debit_remarks="Gasto bancario",
-                    credit_remarks="Retiro bancario",
+                    credit_remarks=RETIRO_BANCARIO,
                     credit_bank_account_id=document.bank_account_id,
                 )
             )
@@ -2857,6 +2986,7 @@ def _upsert_stock_bin(
 
     Retorna ``(qty_after, stock_value_after)``.
     """
+    del valuation_rate
     # INV-06: Usar SELECT FOR UPDATE para evitar condición de carrera en StockBin
     # y refrescar la instancia ya cargada: sin populate_existing la actualización
     # aplica valores obsoletos del identity map (#1868).
@@ -3224,6 +3354,7 @@ def _create_stock_movement(
             line._consumed_layers = consumed_layers
     if qty_change < 0 and consumed_layers is None:
         consumed_layers = getattr(line, "_consumed_layers", None)
+    value_change = _quantize_inventory_value(document, value_change)
     _validate_batch_outflow_reduction(batch_id, batch_available, value_change)
     update_serial_state(line, outgoing=qty_change < 0, warehouse=warehouse)
     qty_after, stock_value_after = _upsert_stock_bin(
@@ -3936,8 +4067,8 @@ def _delivery_return_cost(document: DeliveryNote, line: DeliveryNoteItem, wareho
     composition = _delivery_return_cost_composition(document, line, warehouse, quantity)
     total_cost = Decimal("0")
     for entry in composition:
-        total_cost += (entry["qty"] * entry["rate"]).quantize(Decimal("0.0001"))
-    return total_cost.quantize(Decimal("0.0001"))
+        total_cost += entry["qty"] * entry["rate"]
+    return _quantize_inventory_value(document, total_cost)
 
 
 def _consume_svl_entries(
@@ -4195,7 +4326,7 @@ def _purchase_return_cost(document: Any, line: Any, warehouse: str, quantity: De
     # proportionally to the returned quantity.
     landed_per_unit = _purchase_return_landed_cost_per_unit(document, line, warehouse, source)
     cost += quantity * landed_per_unit
-    return cost.quantize(Decimal("0.0001")), primary_source
+    return _quantize_inventory_value(document, cost), primary_source
 
 
 def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: str, source: Any) -> Decimal:
@@ -4524,11 +4655,13 @@ def _create_delivery_return_movements(
     qty_change: Decimal,
 ) -> list[StockLedgerEntry]:
     composition = _delivery_return_cost_composition(document, line, warehouse, qty_change)
-    line._inventory_cost_amount = sum((entry["qty"] * entry["rate"]).quantize(Decimal("0.0001")) for entry in composition)
+    line._inventory_cost_amount = sum(
+        (_quantize_inventory_value(document, entry["qty"] * entry["rate"]) for entry in composition), Decimal("0")
+    )
     movements = []
     for entry in composition:
         entry_qty = entry["qty"]
-        entry_cost = (entry["qty"] * entry["rate"]).quantize(Decimal("0.0001"))
+        entry_cost = _quantize_inventory_value(document, entry["qty"] * entry["rate"])
         entry_rate = entry_cost / entry_qty if entry_qty else Decimal("0")
         movements.extend(
             _create_stock_movement(
@@ -4747,6 +4880,7 @@ def _add_multi_layer_restoration(
     stock_value_after: Decimal,
 ) -> None:
     """Persist one positive valuation layer for each consumed layer."""
+    del qty_after, stock_value_after
     remaining_qty = qty_change
     remaining_value = value_change
     for index, part in enumerate(composition):
@@ -4834,6 +4968,7 @@ def _create_stock_reversal(
     capacity_validated: bool = False,
 ) -> StockLedgerEntry:
     """Crea una contrapartida y valida su prefijo salvo que el lote ya esté validado."""
+    del document
     qty_change = -_decimal_value(movement.qty_change)
     value_change = -_decimal_value(movement.stock_value_difference)
     valuation_rate = _decimal_value(movement.valuation_rate)
@@ -5303,7 +5438,7 @@ def _comprobante_line_value(
         document_exchange_rate=base_context.document_exchange_rate,
         posting_date=context.posting_date,
     )
-    converted_value = _to_company_currency(original_value, effective_rate)
+    converted_value = _to_company_currency(original_value, effective_rate, book_currency)
     line_context = context.__class__(**{**context.__dict__, "exchange_rate": effective_rate})
     return line_context, converted_value
 
@@ -5534,6 +5669,12 @@ def post_comprobante_contable(document: ComprobanteContable, ledger_code: str | 
     is_fy_closing = bool(getattr(document, "is_fiscal_year_closing", False))
     contexts = _document_contexts(document, ledger_code=ledger_code)
     _validate_manual_reversal_ledgers(document, lines, contexts)
+    from cacao_accounting.contabilidad.journal_service import JournalValidationError, append_journal_rounding_lines
+
+    try:
+        lines = append_journal_rounding_lines(document, lines)
+    except JournalValidationError as exc:
+        raise PostingError(str(exc)) from exc
     for context in contexts:
         context_book = database.session.get(Book, context.ledger_id) if context.ledger_id else None
         total_value = Decimal("0")
@@ -5542,8 +5683,8 @@ def post_comprobante_contable(document: ComprobanteContable, ledger_code: str | 
             if line_book and context_book and line_book not in {context_book.id, context_book.code}:
                 continue
             entry, company_value = _post_comprobante_line(document, line, context, company, is_fy_closing)
-            total_value += company_value
             entries.append(entry)
+            total_value += company_value
         if total_value != 0:
             raise PostingError(_("El comprobante contable no está balanceado en la moneda del libro."))
 
@@ -5986,6 +6127,9 @@ def _post_document_ar_ap(document: Any, entries: Iterable[GLEntry]) -> None:
 
     if isinstance(document, PaymentEntry):
         post_payment_ar_ap(document, entries)
+        # #1512: el saldo de las facturas se refresca después de aplicar el
+        # pago al subledger; hacerlo antes descontaba dos veces la referencia.
+        _refresh_referenced_outstanding(document)
     elif isinstance(document, ComprobanteContable):
         post_journal_ar_ap(document, entries)
     else:
@@ -6008,8 +6152,13 @@ def submit_document(document: Any, ledger_code: str | None = None) -> list[GLEnt
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
     from cacao_accounting.internal_control_service import authorized_posting
 
-    # #1877: el allowance para escribir líneas internas solo existe dentro
-    # del alcance del servicio de posting, no por una transición ORM cualquiera.
+    # #1877 + #2438: el allowance para escribir líneas internas solo existe dentro
+    # del alcance del servicio de posting. La guardia resuelve el estado posteado
+    # contra el valor persistido y el listener de transición recuerda el documento
+    # en la transacción al primer flush; las líneas append-only legítimas se
+    # autorizan en _guard_new_lines contra los documentos exactos del posting
+    # (conciliación 2-way/3-way), sin recordar aquí documentos ya posteados en
+    # transacciones anteriores.
     with authorized_posting(), database.session.begin_nested():
         document.docstatus = 1
         entries = post_document_to_gl(document, ledger_code=ledger_code)
@@ -6208,6 +6357,7 @@ def _cancel_fiscal_year_closing_document(
     the normal cancellation transition is not fabricated for this special
     flow because its period invariant does not apply.
     """
+    del cancellation_date, requested_at
     normalized_reason = str(reason or "").strip()
     if not normalized_reason:
         raise PostingError(_("Debe indicar el motivo de la anulación."))

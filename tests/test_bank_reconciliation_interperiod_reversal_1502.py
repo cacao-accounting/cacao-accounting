@@ -16,11 +16,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-import pytest
-
 from cacao_accounting.bancos.reconciliation_service import (
-    BankReconciliationError,
-    _validate_gl_entry_eligibility,
     find_bank_reconciliation_candidates,
 )
 from cacao_accounting.database import (
@@ -124,17 +120,17 @@ def _escenario() -> tuple[str, str, str, str]:
         voucher_id=f"REV-B-{suffix}",
     )
     same_original = gl_entry(
-        posting_date=date(2026, 10, 6),
+        posting_date=date(2026, 10, 19),
         debit=Decimal("100"),
         credit=Decimal("0"),
-        accounting_period_id="P2026-10A",
+        accounting_period_id="P2026-10B",
         voucher_id=f"ORIG2-{suffix}",
     )
     same_period = gl_entry(
-        posting_date=date(2026, 10, 7),
+        posting_date=date(2026, 10, 20),
         debit=Decimal("0"),
         credit=Decimal("100"),
-        accounting_period_id="P2026-10A",
+        accounting_period_id="P2026-10B",
         is_reversal=True,
         reversal_of=same_original.id,
         voucher_id=f"REV-A-{suffix}",
@@ -150,11 +146,14 @@ def test_candidatos_incluyen_reversa_interperiodo_y_excluyen_la_del_mismo_period
         transaction_id, interperiod_id, same_period_id, original_id = _escenario()
 
         candidates = find_bank_reconciliation_candidates(transaction_id, days_tolerance=0, amount_tolerance=Decimal("0"))
-        _validate_gl_entry_eligibility(database.session.get(GLEntry, interperiod_id))
-        with pytest.raises(BankReconciliationError):
-            _validate_gl_entry_eligibility(database.session.get(GLEntry, same_period_id))
 
-    gl_candidates = {candidate.reference_id for candidate in candidates if candidate.reference_type == "gl_entry"}
+    gl_candidates = {candidate.reference_id: candidate for candidate in candidates if candidate.reference_type == "gl_entry"}
     assert interperiod_id in gl_candidates
     assert same_period_id not in gl_candidates
     assert original_id not in gl_candidates
+    candidate = gl_candidates[interperiod_id]
+    assert (candidate.amount, candidate.posting_date, candidate.status) == (
+        Decimal("100.0000"),
+        date(2026, 10, 20),
+        "exact",
+    )

@@ -331,28 +331,58 @@ def test_expiracion_no_reemplaza_respuesta_terminal(terminal_status):
             database.engine.dispose()
 
 
-def test_claim_confirmation_delivery_rejects_a_concurrent_response():
-    """The CAS claim fails when another request changed the confirmation."""
+def test_reenvio_no_envia_si_la_confirmacion_cambia_antes_del_reclamo(monkeypatch):
+    """El endpoint respeta la transición terminal ganadora antes de enviar."""
     application, confirmation_id, _invitation_ids, _old_tokens, _status, _sent_at = _crear_app("sent", True)
     try:
         route_module = import_module("cacao_accounting.contabilidad.balance_confirmation_bp")
-        with application.app_context():
-            confirmation = database.session.get(BalanceConfirmation, confirmation_id)
-            assert confirmation is not None
-            assert route_module._claim_confirmation_delivery(confirmation, ("sent", "viewed")) is True
-            database.session.rollback()
+        original_claim = route_module._claim_confirmation_delivery
 
-            confirmation = database.session.get(BalanceConfirmation, confirmation_id)
-            assert confirmation is not None
+        def transition_then_claim(confirmation, allowed_statuses):
             database.session.execute(
                 database.update(BalanceConfirmation)
                 .where(BalanceConfirmation.id == confirmation_id)
-                .values(status="confirmed")
+                .values(
+                    status="confirmed",
+                    response_type="confirmed",
+                    responded_at=datetime.now(timezone.utc),
+                )
             )
             database.session.commit()
-            database.session.expire_all()
+            return original_claim(confirmation, allowed_statuses)
 
-            assert route_module._claim_confirmation_delivery(confirmation, ("sent", "viewed")) is False
+        def unexpected_delivery(**_kwargs):
+            pytest.fail("No debe enviarse un correo después de una respuesta concurrente")
+
+        monkeypatch.setattr(route_module, "_claim_confirmation_delivery", transition_then_claim)
+        monkeypatch.setattr(route_module, "send_email", unexpected_delivery)
+        client = application.test_client()
+        login = client.post(
+            "/login",
+            data={"usuario": "admin", "acceso": CONTRASENA},
+            follow_redirects=True,
+        )
+        assert login.status_code == 200
+        response = client.post(f"/accounting/balance-confirmations/{confirmation_id}/resend")
+        assert response.status_code == 302
+
+        with application.app_context():
+            confirmation = database.session.get(BalanceConfirmation, confirmation_id)
+            assert confirmation is not None
+            assert confirmation.status == "confirmed"
+            assert confirmation.response_type == "confirmed"
+            assert confirmation.responded_at is not None
+            invitation = (
+                database.session.execute(
+                    database.select(BalanceConfirmationInvitation).where(
+                        BalanceConfirmationInvitation.balance_confirmation_id == confirmation_id
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert {item.failed_attempts for item in invitation} == {3}
+            assert {item.status for item in invitation} == {"viewed"}
     finally:
         with application.app_context():
             database.session.remove()

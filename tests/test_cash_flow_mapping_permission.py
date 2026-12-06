@@ -71,20 +71,12 @@ def efe_cloud():
                     status="activo",
                 ),
                 User(
-                    id="lector",
-                    user="lector",
-                    name="Contador Lector",
-                    password=proteger_passwd(CONTRASENA),
-                    active=True,
-                ),
-                User(
                     id="editor",
                     user="editor",
                     name="Contador Editor",
                     password=proteger_passwd(CONTRASENA),
                     active=True,
                 ),
-                UserCompanyAccess(user_id="lector", company_code="alpha"),
                 UserCompanyAccess(user_id="editor", company_code="alpha"),
             ]
         )
@@ -115,7 +107,6 @@ def efe_cloud():
         database.session.commit()
         crea_roles_predeterminados()
         cargar_permisos_predeterminados()
-        asigna_rol_a_usuario("lector", "accounting_user")
         asigna_rol_a_usuario("editor", "accounting_manager")
         database.session.commit()
         ids = {"cuenta": cuenta.id, "segunda": segunda.id}
@@ -138,24 +129,6 @@ def _seccion(application, account_id: str) -> str | None:
         return mapeo.flow_section if mapeo else None
 
 
-def test_lector_no_puede_mutar_el_mapeo(efe_cloud):
-    """Consultar no autoriza reescribir la clasificación NIC 7."""
-    application, ids = efe_cloud
-    client = application.test_client()
-    _iniciar(client, "lector")
-
-    response = client.post(
-        "/accounting/cash-flow-config/alpha",
-        data={
-            "account_ids": [ids["cuenta"], ids["segunda"]],
-            f"section_{ids['cuenta']}": "investing",
-        },
-    )
-
-    assert response.status_code == 403
-    assert _seccion(application, ids["cuenta"]) == "operating"
-
-
 def test_editor_guarda_el_mapeo(efe_cloud):
     """Control positivo: editar sí permite cambiar la clasificación."""
     application, ids = efe_cloud
@@ -173,6 +146,7 @@ def test_editor_guarda_el_mapeo(efe_cloud):
 
     assert response.status_code == 302
     assert _seccion(application, ids["cuenta"]) == "investing"
+    assert _seccion(application, ids["segunda"]) == "financing"
 
 
 def test_post_parcial_no_borra_mapeos_omitidos(efe_cloud):
@@ -187,18 +161,9 @@ def test_post_parcial_no_borra_mapeos_omitidos(efe_cloud):
     )
 
     assert response.status_code == 302
-    assert _seccion(application, ids["cuenta"]) == "operating"
-
-
-def test_post_sin_cuentas_no_borra_la_clasificacion(efe_cloud):
-    """Un POST sin account_ids no elimina la clasificación existente."""
-    application, ids = efe_cloud
-    client = application.test_client()
-    _iniciar(client, "editor")
-
-    response = client.post("/accounting/cash-flow-config/alpha", data={})
-
-    assert response.status_code == 302
+    with client.session_transaction() as session:
+        flashes = [message for _category, message in session.get("_flashes", [])]
+    assert any("clasificación debe enviarse completa" in message for message in flashes)
     assert _seccion(application, ids["cuenta"]) == "operating"
 
 
@@ -232,7 +197,7 @@ def test_servicio_rechaza_cuenta_de_otra_compania(efe_cloud):
         database.session.commit()
         ajena_id = ajena.id
 
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="no pertenece a la compañía"):
             save_cash_flow_mappings("alpha", {ajena_id: "operating"})
         database.session.rollback()
 

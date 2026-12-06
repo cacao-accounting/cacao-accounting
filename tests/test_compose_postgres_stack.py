@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -35,31 +36,52 @@ COMPOSE_FILE = ROOT / "docker-compose.yml"
 pytestmark = pytest.mark.deploy
 
 
-def _redact(value: str, secret: str) -> str:
-    """Elimina un secreto de la salida antes de mostrarla en un fallo."""
-    return value.replace(secret, "<redacted>") if secret else value
+def _redact(value: str, secrets_to_redact: tuple[str, ...] | str) -> str:
+    """Elimina todos los secretos de la salida antes de exponerla en un fallo."""
+    secrets = (secrets_to_redact,) if isinstance(secrets_to_redact, str) else secrets_to_redact
+    for secret in secrets:
+        if secret:
+            value = value.replace(secret, "<redacted>")
+    return value
 
 
 def _run(
     command: list[str],
     *,
     timeout: int,
-    secret: str = "",
+    secret: tuple[str, ...] | str = "",
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """Ejecuta un comando capturando salida y redactando el secreto."""
-    completed = subprocess.run(
-        command,
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else exc.stdout or ""
+        stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else exc.stderr or ""
+        output = _redact(f"{stdout}\n{stderr}", secret)
+        secret = ""
+        raise AssertionError(f"Comando superó el timeout de {timeout}s: {' '.join(command)}\n{output}") from None
+    completed.stdout = _redact(completed.stdout, secret)
+    completed.stderr = _redact(completed.stderr, secret)
+    secret = ""
     if check and completed.returncode != 0:
-        output = _redact(f"{completed.stdout}\n{completed.stderr}", secret)
+        output = f"{completed.stdout}\n{completed.stderr}"
         raise AssertionError(f"Comando falló ({completed.returncode}): {' '.join(command)}\n{output}")
     return completed
+
+
+def _available_host_port() -> int:
+    """Obtiene un puerto libre para evitar colisiones con servicios del host."""
+    with socket.socket() as candidate:
+        candidate.bind(("127.0.0.1", 0))
+        return int(candidate.getsockname()[1])
 
 
 def _compose_command() -> list[str]:
@@ -75,17 +97,17 @@ def _compose_command() -> list[str]:
     pytest.skip("No hay Docker Compose ni Podman Compose disponible.")
 
 
-def _wait_login(timeout: float = 240.0) -> int:
-    """Espera a que /login responda HTTP y devuelve el último estado."""
+def _wait_login(port: int, timeout: float = 240.0) -> str:
+    """Espera una página de inicio de sesión accesible y devuelve su HTML."""
     deadline = time.monotonic() + timeout
     last_status = 0
     last_error = ""
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen("http://127.0.0.1/login", timeout=5) as response:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/login", timeout=5) as response:
                 last_status = response.status
                 if last_status == 200:
-                    return last_status
+                    return response.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             last_status = exc.code
         except OSError as exc:
@@ -109,31 +131,47 @@ def test_compose_postgres_stack_real(tmp_path: Path) -> None:
 
     compose = _compose_command()
     project = f"cacao2346-{secrets.token_hex(4)}"
-    password = f"{secrets.token_urlsafe(18)}!@#?"
+    db_password = f"{secrets.token_urlsafe(18)}!@#?"
+    app_password = f"{secrets.token_urlsafe(18)}!@#?"
+    secret_key = secrets.token_urlsafe(32)
+    private_values = (db_password, app_password, secret_key)
+    host_port = _available_host_port()
     env_file = tmp_path / "compose.env"
+    compose_file = ROOT / f".docker-compose-test-{project}.yml"
+    compose_text = COMPOSE_FILE.read_text(encoding="utf-8")
+    host_binding = '      - "80:80"'
+    if compose_text.count(host_binding) != 1:
+        raise AssertionError("Se esperaba un único puerto HTTP publicado en docker-compose.yml")
+    with compose_file.open("x", encoding="utf-8") as test_compose:
+        test_compose.write(compose_text.replace(host_binding, f'      - "127.0.0.1:{host_port}:80"'))
     env_file.write_text(
         "\n".join(
             [
                 f"DB_USER={project.replace('-', '_')}",
-                f"DB_PASSWORD={password}",
+                f"DB_PASSWORD={db_password}",
                 f"DB_NAME=cacaodb_{project.replace('-', '_')}",
                 "CACAO_USER=admin2346",
-                f"CACAO_PSWD={secrets.token_urlsafe(18)}!@#?",
-                f"SECRET_KEY={secrets.token_urlsafe(32)}",
+                f"CACAO_PSWD={app_password}",
+                f"SECRET_KEY={secret_key}",
             ]
         )
         + "\n",
         encoding="utf-8",
     )
     env_file.chmod(0o600)
-    base = [*compose, "-p", project, "--env-file", str(env_file), "-f", str(COMPOSE_FILE)]
+    base = [*compose, "-p", project, "--env-file", str(env_file), "-f", str(compose_file)]
+    stack_started = False
 
     try:
-        config = _run([*base, "config"], timeout=120, secret=password)
+        config = _run([*base, "config"], timeout=120, secret=private_values)
         assert "postgres:16-alpine" in config.stdout
+        assert f"127.0.0.1:{host_port}:80" in config.stdout
 
-        _run([*base, "up", "-d", "--build"], timeout=1800, secret=password)
-        assert _wait_login() == 200
+        _run([*base, "up", "-d", "--build"], timeout=1800, secret=private_values)
+        stack_started = True
+        login_page = _wait_login(host_port)
+        assert 'name="usuario"' in login_page
+        assert 'name="acceso"' in login_page
 
         database_check = _run(
             [
@@ -158,18 +196,24 @@ def test_compose_postgres_stack_real(tmp_path: Path) -> None:
                 ),
             ],
             timeout=120,
-            secret=password,
+            secret=private_values,
         )
         assert "postgres=PostgreSQL 16" in database_check.stdout
-        assert "tables=" in database_check.stdout
-        assert "alembic=" in database_check.stdout
+        table_count = re.search(r"\btables=(\d+)\b", database_check.stdout)
+        assert table_count is not None and int(table_count.group(1)) > 0
+        assert re.search(r"\balembic=\S+", database_check.stdout) is not None
 
-        state = _run([*base, "ps"], timeout=60, secret=password)
+        state = _run([*base, "ps"], timeout=60, secret=private_values)
         assert "app" in state.stdout
         assert "db" in state.stdout
         assert re.search(r"healthy", state.stdout) is not None
     finally:
-        _run([*base, "down"], timeout=300, secret=password, check=False)
-        volumes = _volume_names(compose, project)
-        assert any("postgres_data" in name for name in volumes), volumes
-        assert any("redis_data" in name for name in volumes), volumes
+        try:
+            teardown = _run([*base, "down"], timeout=300, secret=private_values, check=False)
+            if stack_started:
+                assert teardown.returncode == 0, teardown.stderr
+                volumes = _volume_names(compose, project)
+                assert any("postgres_data" in name for name in volumes), volumes
+                assert any("redis_data" in name for name in volumes), volumes
+        finally:
+            compose_file.unlink(missing_ok=True)

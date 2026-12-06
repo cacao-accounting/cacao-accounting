@@ -5,10 +5,12 @@
 
 from datetime import date
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 
 from cacao_accounting.database import (
+    CompanyParty,
     DocumentRelation,
     Item,
     Party,
@@ -28,7 +30,7 @@ from cacao_accounting.imports.models import ImportBatch, ImportBatchError
 from cacao_accounting.imports.services.import_service import ImportService
 
 
-def _source_purchase_order(entorno_contable):
+def _source_purchase_order():
     """Create an approved order and one available source line."""
     supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
     item = database.session.execute(database.select(Item).filter_by(code="ART01")).scalar_one()
@@ -59,7 +61,7 @@ def _source_purchase_order(entorno_contable):
     return source, line
 
 
-def _receipt_row(source, line, entorno_contable, **overrides):
+def _receipt_row(source, line, **overrides):
     """Build one valid receipt row referencing a source document line."""
     return {
         "document_ref": "PR-1053",
@@ -77,55 +79,88 @@ def _receipt_row(source, line, entorno_contable, **overrides):
     }
 
 
+def _other_supplier() -> Party:
+    """Create a second eligible supplier to isolate source-party mismatch."""
+    suffix = uuid4().hex[:8]
+    supplier = Party(code=f"PRV-{suffix}", name=f"Proveedor {suffix}", is_supplier=True, is_active=True)
+    database.session.add(supplier)
+    database.session.flush()
+    database.session.add(CompanyParty(company="cacao", party_id=supplier.id, is_active=True))
+    database.session.flush()
+    return supplier
+
+
+def _other_stock_item() -> Item:
+    """Create another valid stock item for source-line item mismatch."""
+    suffix = uuid4().hex[:8]
+    item = Item(
+        code=f"ART-{suffix}",
+        name=f"Artículo {suffix}",
+        item_type="goods",
+        is_stock_item=True,
+        is_sale_item=True,
+        is_purchase_item=True,
+        default_uom="UND",
+    )
+    database.session.add(item)
+    database.session.flush()
+    return item
+
+
 def test_import_requires_a_source_line_identifier_when_source_is_given(entorno_contable):
     """A header FK alone cannot pass import validation for a linked receipt."""
-    source, line = _source_purchase_order(entorno_contable)
-    row = _receipt_row(source, line, entorno_contable)
+    del entorno_contable
+    source, line = _source_purchase_order()
+    row = _receipt_row(source, line)
     row.pop("linea_origen_id")
 
     adapter = PurchaseReceiptAdapter()
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert any("requiere documento_origen y linea_origen_id" in error for error in errors)
-    assert adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"}) == []
+    assert errors == ["Cada fila con origen requiere documento_origen y linea_origen_id."]
+    assert not adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"})
 
 
 def test_import_rejects_a_source_line_from_another_document(entorno_contable):
     """A line ID is valid only when it belongs to the declared source document."""
-    source, line = _source_purchase_order(entorno_contable)
-    other_source, _other_line = _source_purchase_order(entorno_contable)
-    row = _receipt_row(other_source, line, entorno_contable)
+    del entorno_contable
+    _, line = _source_purchase_order()
+    other_source, _other_line = _source_purchase_order()
+    row = _receipt_row(other_source, line)
 
     errors = PurchaseReceiptAdapter().validate_document([row], {"company_id": "cacao"})
 
-    assert any("no existe, no pertenece" in error for error in errors)
+    assert errors == ["La línea origen no existe, no pertenece al documento indicado o es ambigua."]
 
 
 def test_import_rejects_overallocation_before_document_persistence(entorno_contable):
     """Rows mapped to one source line are checked as a combined quantity."""
-    source, line = _source_purchase_order(entorno_contable)
+    del entorno_contable
+    source, line = _source_purchase_order()
     rows = [
-        _receipt_row(source, line, entorno_contable, document_ref="PR-1053-A", cantidad="3"),
-        _receipt_row(source, line, entorno_contable, document_ref="PR-1053-A", cantidad="3"),
+        _receipt_row(source, line, document_ref="PR-1053-A", cantidad="3"),
+        _receipt_row(source, line, document_ref="PR-1053-A", cantidad="3"),
     ]
 
     errors = PurchaseReceiptAdapter().validate_document(rows, {"company_id": "cacao"})
 
-    assert any("excede el pendiente" in error for error in errors)
+    assert errors == ["La cantidad importada excede el pendiente de la línea origen."]
 
 
 def test_import_rejects_overallocation_across_documents_before_any_persist(entorno_contable):
     """All document groups in the batch share one source-line quantity budget."""
-    source, line = _source_purchase_order(entorno_contable)
-    rows_a = [_receipt_row(source, line, entorno_contable, document_ref="PR-1053-A", cantidad="3")]
-    rows_b = [_receipt_row(source, line, entorno_contable, document_ref="PR-1053-B", cantidad="3")]
+    del entorno_contable
+    source, line = _source_purchase_order()
+    rows_a = [_receipt_row(source, line, document_ref="PR-1053-A", cantidad="3")]
+    rows_b = [_receipt_row(source, line, document_ref="PR-1053-B", cantidad="3")]
     adapter = PurchaseReceiptAdapter()
 
-    assert adapter.validate_document(rows_a, {"company_id": "cacao"}) == []
-    assert adapter.validate_document(rows_b, {"company_id": "cacao"}) == []
+    assert not adapter.validate_document(rows_a, {"company_id": "cacao"})
+    assert not adapter.validate_document(rows_b, {"company_id": "cacao"})
     batch = ImportBatch(company_id="cacao", record_type="purchase_receipt", import_status=3)
     database.session.add(batch)
     database.session.flush()
+    # pylint: disable=protected-access
     error_count = ImportService()._collect_business_errors(adapter, batch.id, "cacao", {"A": rows_a, "B": rows_b})
     database.session.flush()
     batch_errors = (
@@ -136,12 +171,13 @@ def test_import_rejects_overallocation_across_documents_before_any_persist(entor
 
     assert error_count == 1
     assert len(batch_errors) == 1
-    assert "en el archivo excede" in batch_errors[0].message
+    assert batch_errors[0].message == "La cantidad importada en el archivo excede el pendiente de una línea origen."
 
 
 def test_import_ignores_active_relations_to_draft_targets(entorno_contable):
     """Draft targets do not consume source quantities during preflight or posting."""
-    source, line = _source_purchase_order(entorno_contable)
+    del entorno_contable
+    source, line = _source_purchase_order()
     draft = PurchaseReceipt(
         company="cacao",
         document_no="PR-1053-DRAFT",
@@ -182,96 +218,105 @@ def test_import_ignores_active_relations_to_draft_targets(entorno_contable):
     )
     database.session.flush()
 
-    errors = PurchaseReceiptAdapter().validate_document(
-        [_receipt_row(source, line, entorno_contable, cantidad="3")], {"company_id": "cacao"}
-    )
+    errors = PurchaseReceiptAdapter().validate_document([_receipt_row(source, line, cantidad="3")], {"company_id": "cacao"})
 
-    assert not any("excede el pendiente" in error for error in errors)
+    assert not errors
 
 
 def test_import_rejects_unapproved_source_document(entorno_contable):
     """Relations cannot be imported from an unapproved source document."""
-    source, line = _source_purchase_order(entorno_contable)
+    del entorno_contable
+    source, line = _source_purchase_order()
     source.docstatus = 0
 
-    row = _receipt_row(source, line, entorno_contable)
+    row = _receipt_row(source, line)
     adapter = PurchaseReceiptAdapter()
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert any("debe estar aprobado" in error for error in errors)
-    assert adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"}) == []
+    assert errors == [
+        "El documento origen debe estar aprobado.",
+        "El documento origen debe estar aprobado y pertenecer a la compañía importada.",
+    ]
+    assert not adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"})
 
 
 def test_import_rejects_source_document_outside_import_company(entorno_contable):
     """Source lines cannot cross the company boundary of the import batch."""
-    source, line = _source_purchase_order(entorno_contable)
+    del entorno_contable
+    source, line = _source_purchase_order()
 
-    row = _receipt_row(source, line, entorno_contable)
+    row = _receipt_row(source, line)
     adapter = PurchaseReceiptAdapter()
     errors = adapter.validate_document([row], {"company_id": "other-company"})
 
-    assert any("pertenecer a la compañía importada" in error for error in errors)
-    assert adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "other-company"}) == []
+    assert "El documento origen debe estar aprobado y pertenecer a la compañía importada." in errors
+    assert not adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "other-company"})
 
 
 def test_import_rejects_source_party_mismatch(entorno_contable):
     """A source line cannot be attached to a target for another supplier."""
-    source, line = _source_purchase_order(entorno_contable)
-    other_party = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+    del entorno_contable
+    source, line = _source_purchase_order()
+    other_party = _other_supplier()
 
-    row = _receipt_row(source, line, entorno_contable, tercero=other_party.id)
+    row = _receipt_row(source, line, tercero=other_party.id)
     adapter = PurchaseReceiptAdapter()
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert any("tercero del documento origen no coincide" in error for error in errors)
-    assert adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"}) == []
+    assert "El tercero del documento origen no coincide con la fila importada." in errors
+    assert not adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"})
 
 
 def test_import_rejects_source_item_mismatch(entorno_contable):
     """Explicit line IDs cannot be used to import a different item."""
-    source, line = _source_purchase_order(entorno_contable)
+    del entorno_contable
+    source, line = _source_purchase_order()
 
-    row = _receipt_row(source, line, entorno_contable, producto="ART02")
+    other_item = _other_stock_item()
+    row = _receipt_row(source, line, producto=other_item.code)
     adapter = PurchaseReceiptAdapter()
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert any("artículo distinto al de la línea origen" in error for error in errors)
-    assert adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"}) == []
+    assert errors == ["La línea destino usa un artículo distinto al de la línea origen."]
+    assert not adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"})
 
 
 def test_invalid_import_quantity_is_a_preflight_error(entorno_contable):
-    """Non-numeric line quantities fail both per-document and file-wide checks safely."""
-    source, line = _source_purchase_order(entorno_contable)
-    row = _receipt_row(source, line, entorno_contable, cantidad="not-a-number")
+    """Row validation rejects non-numeric quantities; batch allocation ignores them safely."""
+    del entorno_contable
+    source, line = _source_purchase_order()
+    row = _receipt_row(source, line, cantidad="not-a-number")
     adapter = PurchaseReceiptAdapter()
 
     errors = adapter.validate_document([row], {"company_id": "cacao"})
     batch_errors = adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"})
 
-    assert any("número decimal válido" in error for error in errors)
-    assert batch_errors == []
+    assert "cantidad debe ser un número decimal válido." in errors
+    assert not batch_errors
 
 
 def test_pending_quantity_failures_are_reported_by_both_preflights(entorno_contable, monkeypatch):
     """A corrupted availability query becomes a validation error, not a fatal batch error."""
-    source, line = _source_purchase_order(entorno_contable)
+    del entorno_contable
+    source, line = _source_purchase_order()
 
     def invalid_pending(*_args, **_kwargs):
         raise ValueError("La evidencia activa de origen es inconsistente.")
 
     monkeypatch.setattr(transaction_documents, "pending_qty", invalid_pending)
-    row = _receipt_row(source, line, entorno_contable)
+    row = _receipt_row(source, line)
     adapter = PurchaseReceiptAdapter()
 
     document_errors = adapter.validate_document([row], {"company_id": "cacao"})
     batch_errors = adapter.validate_batch_documents({"PR-1053": [row]}, {"company_id": "cacao"})
 
-    assert "La evidencia activa de origen es inconsistente." in document_errors
+    assert document_errors == ["La evidencia activa de origen es inconsistente."]
     assert batch_errors == ["La evidencia activa de origen es inconsistente."]
 
 
 def test_purchase_order_rejects_ambiguous_source_document_types(entorno_contable):
     """Matching IDs across supported source types are rejected rather than guessed."""
+    del entorno_contable
     request = PurchaseRequest(
         id="SRC1053",
         company="cacao",
@@ -323,19 +368,23 @@ def test_purchase_order_rejects_ambiguous_source_document_types(entorno_contable
     adapter = PurchaseOrderAdapter()
     errors = adapter.validate_document([row], {"company_id": "cacao"})
 
-    assert any("no existe, no pertenece al documento indicado o es ambigua" in error for error in errors)
-    assert adapter.validate_batch_documents({"PO-1053-AMB": [row]}, {"company_id": "cacao"}) == []
+    assert errors == [
+        "El documento origen no existe o no corresponde al flujo importado.",
+        "La línea origen no existe, no pertenece al documento indicado o es ambigua.",
+    ]
+    assert not adapter.validate_batch_documents({"PO-1053-AMB": [row]}, {"company_id": "cacao"})
 
 
 def test_persist_aborts_if_the_source_line_becomes_invalid_after_preflight(entorno_contable):
     """Persistence remains fail-closed if source identity changes after validation."""
-    source, line = _source_purchase_order(entorno_contable)
-    row = _receipt_row(source, line, entorno_contable)
+    del entorno_contable
+    source, line = _source_purchase_order()
+    row = _receipt_row(source, line)
     adapter = PurchaseReceiptAdapter()
     document = adapter.build_document([row], {"company_id": "cacao"})
     document["source_lines"][0] = (source.id, "missing-source-line")
 
-    with pytest.raises(ValueError, match="no existe, no pertenece"):
+    with pytest.raises(ValueError, match="^La línea origen no existe, no pertenece al documento indicado o es ambigua\\.$"):
         adapter.persist_document(document)
 
     target_id = document["header"].id
@@ -345,7 +394,8 @@ def test_persist_aborts_if_the_source_line_becomes_invalid_after_preflight(entor
 
 def test_persisted_import_creates_relation_for_the_exact_source_line(entorno_contable):
     """The real adapter stores source/target line IDs through DocumentRelation."""
-    source, _line = _source_purchase_order(entorno_contable)
+    del entorno_contable
+    source, _ = _source_purchase_order()
     duplicate_item_line = PurchaseOrderItem(
         purchase_order_id=source.id,
         item_code="ART01",
@@ -358,10 +408,10 @@ def test_persisted_import_creates_relation_for_the_exact_source_line(entorno_con
     )
     database.session.add(duplicate_item_line)
     database.session.flush()
-    row = _receipt_row(source, duplicate_item_line, entorno_contable)
+    row = _receipt_row(source, duplicate_item_line)
     adapter = PurchaseReceiptAdapter()
     errors = adapter.validate_document([row], {"company_id": "cacao"})
-    assert errors == []
+    assert not errors
 
     document = adapter.build_document([row], {"company_id": "cacao"})
     adapter.persist_document(document)
@@ -384,6 +434,7 @@ def test_persisted_import_creates_relation_for_the_exact_source_line(entorno_con
 
 def test_purchase_order_import_preserves_request_line_origin(entorno_contable_aislado):
     """Purchase orders can retain a request line without a source FK on the header."""
+    del entorno_contable_aislado
     request = PurchaseRequest(
         company="cacao",
         document_no="REQ-1053",
@@ -417,7 +468,7 @@ def test_purchase_order_import_preserves_request_line_origin(entorno_contable_ai
     }
     adapter = PurchaseOrderAdapter()
     errors = adapter.validate_document([row], {"company_id": "cacao"})
-    assert errors == []
+    assert not errors
 
     document = adapter.build_document([row], {"company_id": "cacao"})
     adapter.persist_document(document)
@@ -439,6 +490,7 @@ def test_purchase_order_import_preserves_request_line_origin(entorno_contable_ai
 
 def test_purchase_order_without_source_keeps_relation_optional(entorno_contable_aislado):
     """Imports without an upstream document remain valid and create no relation."""
+    del entorno_contable_aislado
     supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
     row = {
         "document_ref": "PO-1053-NO-SOURCE",
@@ -452,7 +504,7 @@ def test_purchase_order_without_source_keeps_relation_optional(entorno_contable_
         "bodega": "BOD01",
     }
     adapter = PurchaseOrderAdapter()
-    assert adapter.validate_document([row], {"company_id": "cacao"}) == []
+    assert not adapter.validate_document([row], {"company_id": "cacao"})
 
     document = adapter.build_document([row], {"company_id": "cacao"})
     adapter.persist_document(document)
@@ -466,4 +518,4 @@ def test_purchase_order_without_source_keeps_relation_optional(entorno_contable_
         .scalars()
         .all()
     )
-    assert relations == []
+    assert not relations

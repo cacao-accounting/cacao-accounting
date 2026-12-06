@@ -64,7 +64,9 @@ from cacao_accounting.decorators import exige_acceso_compania
 
 from cacao_accounting.i18n import _
 from cacao_accounting.auth.permisos import Permisos
-from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal
+
+EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_ = "El número de serie ya está registrado para otro artículo."
 
 
 class InventoryServiceError(ValueError):
@@ -500,7 +502,7 @@ def validate_serial_transition(
 ) -> None:
     """Comparte la transición contextual de series entre posting y prevalidación."""
     if serial is not None and serial.item_code != item_code:
-        raise InventoryServiceError(_("El número de serie ya está registrado para otro artículo."))
+        raise InventoryServiceError(_(EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_))
     if outgoing:
         _validate_outgoing_serial(serial, warehouse)
         return
@@ -535,7 +537,7 @@ def _claim_outgoing_serial(serial_no: str, item_code: str, warehouse: str | None
         select(SerialNumber).where(SerialNumber.serial_no == serial_no).execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if serial is not None and serial.item_code != item_code:
-        raise InventoryServiceError(_("El número de serie ya está registrado para otro artículo."))
+        raise InventoryServiceError(_(EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_))
     _validate_outgoing_serial(serial, warehouse)
 
 
@@ -665,7 +667,7 @@ def update_serial_state(line: Any, *, outgoing: bool, warehouse: str | None, can
     item_code = getattr(line, "item_code", None)
     serial = database.session.execute(select(SerialNumber).filter_by(serial_no=serial_no)).scalar_one_or_none()
     if serial is not None and serial.item_code != item_code:
-        raise InventoryServiceError(_("El número de serie ya está registrado para otro artículo."))
+        raise InventoryServiceError(_(EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_))
     if not serial:
         try:
             with database.session.begin_nested():
@@ -680,7 +682,7 @@ def update_serial_state(line: Any, *, outgoing: bool, warehouse: str | None, can
         except IntegrityError as exc:
             if not _is_serial_number_unique_violation(exc):
                 raise
-            raise InventoryServiceError(_("El número de serie ya está registrado para otro artículo.")) from exc
+            raise InventoryServiceError(_(EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_)) from exc
     if cancel_entry:
         serial.serial_status = "cancelled"
         serial.warehouse = None
@@ -728,7 +730,7 @@ def _inventory_editable_companies() -> set[str] | None:
         return None
     if not permissions.editar:
         return set()
-    return set(str(company) for company in permissions.obtener_companias_autorizadas())
+    return {str(company) for company in permissions.obtener_companias_autorizadas()}
 
 
 def _uom_conversions_changed(item_code: str, rows: list[ItemUOMRow], default_uom: str) -> bool:
@@ -814,7 +816,7 @@ def _validated_standard_rate(value: Decimal | None) -> Decimal | None:
     if value is None:
         return None
     try:
-        return coerce_decimal(value, "tarifa estándar", non_negative=True, max_fractional_digits=4)
+        return coerce_decimal(value, "tarifa estándar", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
     except ValueError as exc:
         raise InventoryServiceError(str(exc)) from exc
 
@@ -1186,7 +1188,7 @@ def _item_accounts_para(alcanze_editable: bool, item_code: str) -> list[ItemAcco
         return []
     if not permissions.consultar and not permissions.editar:
         return []
-    autorizadas = set(str(company) for company in permissions.obtener_companias_autorizadas())
+    autorizadas = {str(company) for company in permissions.obtener_companias_autorizadas()}
     return [row for row in list_item_account_rows(item_code) if str(row.company) in autorizadas]
 
 

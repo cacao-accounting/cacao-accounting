@@ -13,7 +13,6 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.accounting_engine.document_builders import (
-    CalculationContextBuilderError,
     _build_import_landed_cost_context,
 )
 from cacao_accounting.accounting_engine.orchestrator.event_orchestrator import BusinessEventOrchestrator
@@ -164,13 +163,12 @@ def test_landed_cost_debita_inventario_por_el_prorrateo_y_balancea(entorno_conta
             resultados["landed_cost"],
         )
 
-    debitos = {(line.account_id, line.debit) for line in proforma.lines if line.debit > 0}
-    creditos = {(line.account_id, line.credit) for line in proforma.lines if line.credit > 0}
+    debitos = {line.account_id: line.debit for line in proforma.lines if line.debit > 0}
+    creditos = {line.account_id: line.credit for line in proforma.lines if line.credit > 0}
 
     assert proforma.is_balanced
-    assert (ids["inventario_id"], Decimal("10")) in debitos
-    assert (ids["puente_id"], Decimal("10")) in creditos
-    assert all(amount != Decimal("100") for _, amount in debitos)
+    assert debitos == {ids["inventario_id"]: Decimal("10")}
+    assert creditos == {ids["puente_id"]: Decimal("10")}
 
 
 def test_landed_cost_sin_cuenta_inventario_rechaza_posting_sin_evidencia(entorno_contable_aislado):
@@ -202,8 +200,8 @@ def test_landed_cost_sin_cuenta_inventario_rechaza_posting_sin_evidencia(entorno
             .scalars()
             .all()
         )
-        assert entradas == []
-        assert asignaciones == []
+        assert not entradas
+        assert not asignaciones
         assert landed.docstatus == 1
 
 
@@ -240,18 +238,15 @@ def test_landed_cost_sin_cuenta_puente_rechaza_aunque_haya_redondeo(entorno_cont
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
         assert defaults.bridge_account_id is None
         assert defaults.default_rounding_account_id == ids["redondeo_id"]
-        with pytest.raises(CalculationContextBuilderError, match="cuenta puente"):
-            _build_import_landed_cost_context(landed)
-
         admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
         with audit_actor(str(admin.id), "Prueba de costo importado sin puente"):
             with pytest.raises(PostingError, match="cuenta puente"):
                 post_import_landed_cost(landed)
 
         entradas, movimientos, asignaciones = _sin_evidencia_landed(ids)
-        assert entradas == []
-        assert movimientos == []
-        assert asignaciones == []
+        assert not entradas
+        assert not movimientos
+        assert not asignaciones
         assert landed.docstatus == 1
 
 
@@ -289,13 +284,16 @@ def test_landed_cost_rechaza_puente_de_otra_compania(entorno_contable_aislado):
         database.session.commit()
 
         landed = database.session.get(ImportLandedCost, ids["landed_id"])
-        with pytest.raises(CalculationContextBuilderError, match="cuenta puente"):
-            _build_import_landed_cost_context(landed)
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(str(admin.id), "Prueba de puente de otra compañía"):
+            with pytest.raises(PostingError, match="cuenta puente"):
+                post_import_landed_cost(landed)
 
         entradas, movimientos, asignaciones = _sin_evidencia_landed(ids)
-        assert entradas == []
-        assert movimientos == []
-        assert asignaciones == []
+        assert not entradas
+        assert not movimientos
+        assert not asignaciones
+        assert landed.docstatus == 1
 
 
 @pytest.mark.parametrize(("campo", "valor"), [("active", False), ("enabled", False), ("group", True)])
@@ -309,16 +307,13 @@ def test_landed_cost_rechaza_puente_no_posteable_sin_evidencia(entorno_contable_
         database.session.commit()
         landed = database.session.get(ImportLandedCost, ids["landed_id"])
 
-        with pytest.raises(CalculationContextBuilderError, match="activa, habilitada y ser una cuenta hoja"):
-            _build_import_landed_cost_context(landed)
-
         admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
         with audit_actor(str(admin.id), "Prueba de puente no posteable"):
             with pytest.raises(PostingError, match="activa, habilitada y ser una cuenta hoja"):
                 post_import_landed_cost(landed)
 
         entradas, movimientos, asignaciones = _sin_evidencia_landed(ids)
-        assert entradas == []
-        assert movimientos == []
-        assert asignaciones == []
+        assert not entradas
+        assert not movimientos
+        assert not asignaciones
         assert landed.docstatus == 1

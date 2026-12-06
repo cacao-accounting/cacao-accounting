@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import os
 import threading
+import zipfile
 from contextlib import contextmanager
 
 import openpyxl
@@ -60,8 +61,8 @@ def modulo_imports_activado(app):
             _restaura_modulo_imports(estado)
 
 
-@pytest.fixture
-def instancia_aislada(app, tmp_path, monkeypatch):
+@pytest.fixture(name="instancia_aislada")
+def _instancia_aislada_fixture(app, tmp_path, monkeypatch):
     """Dirige ``instance_path`` a un directorio vacío y exclusivo de la prueba."""
     instancia = tmp_path / "instance"
     instancia.mkdir()
@@ -79,13 +80,14 @@ def test_cada_descarga_usa_el_idioma_de_su_peticion_sin_dejar_archivos(
     app, entorno_contable, authenticated_client, monkeypatch, instancia_aislada
 ):
     """Dos locales seguidos no comparten contenido ni escriben en ``instance_path``."""
+    del entorno_contable  # Siembra los datos de compañía y permisos.
     with modulo_imports_activado(app):
         from cacao_accounting.imports import routes as modulo_rutas
 
         cliente = authenticated_client("admin")
         cuerpos = {}
         for idioma, encabezado in (("es", "nombre,"), ("en", "name,")):
-            monkeypatch.setattr(modulo_rutas, "get_locale", lambda: idioma)
+            monkeypatch.setattr(modulo_rutas, "get_locale", lambda idioma=idioma: idioma)
             respuesta = cliente.get("/imports/template/customer?format=csv")
             assert respuesta.status_code == 200, respuesta.status_code
             cuerpos[idioma] = respuesta.data.decode("utf-8-sig").strip()
@@ -101,6 +103,7 @@ def test_cada_descarga_usa_el_idioma_de_su_peticion_sin_dejar_archivos(
 @pytest.mark.skipif(DESKTOP, reason="La importación tabular no está disponible en modo escritorio.")
 def test_descarga_no_depende_de_que_exista_instance_path(app, entorno_contable, authenticated_client, tmp_path, monkeypatch):
     """Una instalación limpia responde 200 aunque falte el directorio de instancia."""
+    del entorno_contable  # Siembra los datos de compañía y permisos.
     with modulo_imports_activado(app):
         monkeypatch.setattr(app, "instance_path", str(tmp_path / "instance" / "ausente"))
         assert not (tmp_path / "instance" / "ausente").exists()
@@ -116,6 +119,7 @@ def test_descarga_no_depende_de_que_exista_instance_path(app, entorno_contable, 
 @pytest.mark.skipif(DESKTOP, reason="La importación tabular no está disponible en modo escritorio.")
 def test_plantillas_binarias_se_entregan_completas(app, entorno_contable, authenticated_client, formato, instancia_aislada):
     """El buffer en memoria debe rebobinarse: entregado desde el final sale vacío."""
+    del entorno_contable  # Siembra los datos de compañía y permisos.
     with modulo_imports_activado(app):
         respuesta = authenticated_client("admin").get(f"/imports/template/customer?format={formato}")
 
@@ -132,6 +136,10 @@ def test_plantillas_binarias_se_entregan_completas(app, entorno_contable, authen
         if formato == "xlsx":
             hoja = openpyxl.load_workbook(io.BytesIO(respuesta.data)).active
             assert str(hoja["A1"].value).startswith("nombre"), "la fila de encabezados debe existir"
+        else:
+            with zipfile.ZipFile(io.BytesIO(respuesta.data)) as archivo_ods:
+                contenido = archivo_ods.read("content.xml").decode("utf-8")
+            assert "nombre" in contenido, "el encabezado debe estar presente en la hoja ODS"
 
 
 def test_construccion_concurrente_no_comparte_buffer(monkeypatch):
@@ -146,11 +154,14 @@ def test_construccion_concurrente_no_comparte_buffer(monkeypatch):
     resultados: dict[str, str] = {}
     errores: list[str] = []
 
+    # Pylint: se captura el error de la hebra para volverlo assertion del test.
+    # pylint: disable=broad-exception-caught
     def construir(codigo: str, encabezado: str) -> None:
         """Genera la plantilla al mismo tiempo que la otra hebra."""
         try:
             idioma_hilo.codigo = codigo
             barrera.wait(timeout=30)
+            # pylint: disable=protected-access
             cuerpo, _ = modulo_rutas._plantilla_en_memoria(adapter, "csv")
             texto = cuerpo.read().decode("utf-8")
             if not texto.startswith(encabezado):

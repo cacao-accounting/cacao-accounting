@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import or_, select
 
@@ -182,4 +182,4 @@ def report_authorship(report: PaginatedReport, company: str, show_users: bool) -
             row_key = _row_key(row.values)
             values.update(evidence.get(row_key, _empty_authorship()) if row_key else _empty_authorship())
         rows.append(ReportRow(values=values))
-    return replace(report, rows=rows, columns=columns)
+    return cast(PaginatedReport, replace(report, rows=rows, columns=columns))

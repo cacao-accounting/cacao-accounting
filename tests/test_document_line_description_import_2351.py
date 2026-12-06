@@ -118,7 +118,7 @@ def _sales_form(item_code: str, customer_id: str, description: str, marker: str)
     }
 
 
-def _assert_sales_description(model, item_model, foreign_key: str, marker: str, description: str) -> None:
+def _assert_persisted_line_description(model, item_model, foreign_key: str, marker: str, description: str) -> None:
     """Comprueba que la línea persistida conserva la descripción importada."""
     document = database.session.execute(select(model).where(model.remarks == marker)).scalar_one()
     line = database.session.execute(select(item_model).where(getattr(item_model, foreign_key) == document.id)).scalar_one()
@@ -175,7 +175,7 @@ def test_cotizacion_persiste_la_descripcion_importada(entorno_contable, authenti
 
     assert response.status_code == 302
     with app.app_context():
-        _assert_sales_description(SalesQuotation, SalesQuotationItem, "sales_quotation_id", marker, description)
+        _assert_persisted_line_description(SalesQuotation, SalesQuotationItem, "sales_quotation_id", marker, description)
 
 
 def test_orden_de_venta_persiste_la_descripcion_importada(entorno_contable, authenticated_client):
@@ -195,7 +195,7 @@ def test_orden_de_venta_persiste_la_descripcion_importada(entorno_contable, auth
 
     assert response.status_code == 302
     with app.app_context():
-        _assert_sales_description(SalesOrder, SalesOrderItem, "sales_order_id", marker, description)
+        _assert_persisted_line_description(SalesOrder, SalesOrderItem, "sales_order_id", marker, description)
 
 
 def test_factura_de_venta_persiste_la_descripcion_importada(entorno_contable, authenticated_client):
@@ -215,7 +215,7 @@ def test_factura_de_venta_persiste_la_descripcion_importada(entorno_contable, au
 
     assert response.status_code == 302
     with app.app_context():
-        _assert_sales_description(SalesInvoice, SalesInvoiceItem, "sales_invoice_id", marker, description)
+        _assert_persisted_line_description(SalesInvoice, SalesInvoiceItem, "sales_invoice_id", marker, description)
 
 
 def test_orden_de_compra_persiste_la_descripcion_importada(entorno_contable, authenticated_client):
@@ -282,7 +282,7 @@ def test_nota_de_entrega_persiste_la_descripcion_importada(entorno_contable, aut
 
     assert response.status_code == 302
     with app.app_context():
-        _assert_sales_description(DeliveryNote, DeliveryNoteItem, "delivery_note_id", marker, description)
+        _assert_persisted_line_description(DeliveryNote, DeliveryNoteItem, "delivery_note_id", marker, description)
 
 
 def test_recepcion_de_compra_persiste_la_descripcion_importada(entorno_contable, authenticated_client):
@@ -315,7 +315,7 @@ def test_recepcion_de_compra_persiste_la_descripcion_importada(entorno_contable,
 
     assert response.status_code == 302
     with app.app_context():
-        _assert_sales_description(PurchaseReceipt, PurchaseReceiptItem, "purchase_receipt_id", marker, description)
+        _assert_persisted_line_description(PurchaseReceipt, PurchaseReceiptItem, "purchase_receipt_id", marker, description)
 
 
 def test_factura_de_compra_persiste_la_descripcion_importada(entorno_contable, authenticated_client):
@@ -349,4 +349,4 @@ def test_factura_de_compra_persiste_la_descripcion_importada(entorno_contable, a
 
     assert response.status_code == 302
     with app.app_context():
-        _assert_sales_description(PurchaseInvoice, PurchaseInvoiceItem, "purchase_invoice_id", marker, description)
+        _assert_persisted_line_description(PurchaseInvoice, PurchaseInvoiceItem, "purchase_invoice_id", marker, description)

@@ -5,9 +5,25 @@
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from cacao_accounting.database import NamingSeries, database
+
+
+class _LinkParser(HTMLParser):
+    """Recopila los enlaces renderizados por el listado de series."""
+
+    def __init__(self):
+        super().__init__()
+        self.hrefs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            href = dict(attrs).get("href")
+            if href:
+                self.hrefs.append(href)
 
 
 def test_siguiente_conserva_company_en_series(app, authenticated_client):
@@ -33,9 +49,12 @@ def test_siguiente_conserva_company_en_series(app, authenticated_client):
         response = authenticated_client().get("/accounting/naming-series/list?company=cacao")
 
         assert response.status_code == 200
-        html = response.get_data(as_text=True)
-        assert "page=2" in html
-        assert "company=cacao" in html
+        parser = _LinkParser()
+        parser.feed(response.get_data(as_text=True))
+        pagination_queries = [
+            parse_qs(urlparse(href).query) for href in parser.hrefs if urlparse(href).path == "/accounting/naming-series/list"
+        ]
+        assert any(query.get("page") == ["2"] and query.get("company") == ["cacao"] for query in pagination_queries)
     finally:
         with app.app_context():
             for series_id in series_ids:

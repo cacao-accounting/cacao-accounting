@@ -8,10 +8,10 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from threading import Event
-from time import sleep
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
 
 from test_purchase_receipt_return_cancel_postgresql import _drop, _isolated_url, _seed
 
@@ -64,6 +64,10 @@ def test_posting_de_pago_espera_el_lock_de_conciliacion():
                 posting_date=date(2026, 5, 12),
                 paid_amount=10,
                 received_amount=10,
+                currency="NIO",
+                transaction_currency="NIO",
+                base_currency="NIO",
+                exchange_rate=1,
                 docstatus=1,
             )
             database.session.add(payment)
@@ -74,6 +78,7 @@ def test_posting_de_pago_espera_el_lock_de_conciliacion():
             database.session.remove()
 
         finished = Event()
+        lock_attempted = Event()
         result: dict[str, object] = {}
 
         def post() -> None:
@@ -85,20 +90,33 @@ def test_posting_de_pago_espera_el_lock_de_conciliacion():
                     database.session.commit()
                 except Exception as exc:
                     database.session.rollback()
-                    result["error"] = type(exc).__name__
+                    result["error"] = f"{type(exc).__name__}: {exc}"
                 finally:
                     finished.set()
                     database.session.remove()
 
         with app.app_context():
             lock_default_scopes("bank_auto_reconcile", [("cacao", None), ("cacao", account_id)])
-            with ThreadPoolExecutor(max_workers=1) as workers:
-                future = workers.submit(post)
-                sleep(0.5)
-                assert not finished.is_set(), "el pago no esperó el lock de conciliación"
-                database.session.commit()
-            future.result(timeout=20)
-            assert finished.is_set()
+            engine = database.engine
+
+            def signal_lock_attempt(_connection, _cursor, statement, _parameters, _context, _executemany):
+                if "default_scope_lock" in statement.lower():
+                    lock_attempted.set()
+
+            event.listen(engine, "before_cursor_execute", signal_lock_attempt)
+            try:
+                with ThreadPoolExecutor(max_workers=1) as workers:
+                    future = workers.submit(post)
+                    try:
+                        assert lock_attempted.wait(timeout=10), "el posteo no intentó adquirir el lock"
+                        assert not finished.is_set(), "el pago no esperó el lock de conciliación"
+                    finally:
+                        database.session.commit()
+                    future.result(timeout=20)
+                assert finished.is_set()
+                assert not result, f"el posteo de pago falló: {result}"
+            finally:
+                event.remove(engine, "before_cursor_execute", signal_lock_attempt)
             database.session.remove()
     finally:
         _drop(url, name)

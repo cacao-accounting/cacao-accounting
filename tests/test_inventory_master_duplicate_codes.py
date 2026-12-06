@@ -9,6 +9,8 @@ from uuid import uuid4
 
 import pytest
 
+# pylint: disable=redefined-outer-name
+
 from cacao_accounting.database import Accounts, UOM, Warehouse, WarehouseCompanyAccount, database
 
 
@@ -95,27 +97,42 @@ def duplicate_inventory_codes(app):
         database.session.commit()
 
 
-def test_uom_rejects_missing_required_fields(app, authenticated_client):
-    """An invalid UOM POST does not persist empty code or name values."""
-    response = authenticated_client().post("/inventory/uom/new", data={"code": "", "name": ""})
+@pytest.mark.parametrize("missing_field", ["code", "name"])
+def test_uom_rejects_each_missing_required_field(app, authenticated_client, missing_field):
+    """Each required UOM field is validated independently before persistence."""
+    code = f"REQ{uuid4().hex[:8].upper()}"
+    data = {"code": code, "name": "Unidad válida"}
+    data[missing_field] = ""
+
+    response = authenticated_client().post("/inventory/uom/new", data=data)
 
     assert response.status_code == 200
-    assert 'class="alert alert-danger' in response.get_data(as_text=True)
+    assert "Este campo es obligatorio." in response.get_data(as_text=True)
     with app.app_context():
-        assert database.session.execute(database.select(UOM).filter_by(code="")).scalar_one_or_none() is None
+        assert database.session.execute(database.select(UOM).filter_by(code=data["code"])).scalar_one_or_none() is None
 
 
-def test_warehouse_rejects_missing_required_fields(app, authenticated_client):
-    """An invalid warehouse POST does not persist empty code or name values."""
+@pytest.mark.parametrize("missing_field", ["code", "name"])
+def test_warehouse_rejects_each_missing_required_field(app, authenticated_client, inventory_account, missing_field):
+    """Each required warehouse field is validated independently before persistence."""
+    code = f"REQ{uuid4().hex[:8].upper()}"
+    data = {
+        "code": code,
+        "name": "Bodega válida",
+        "warehouse_company": ["cacao"],
+        "warehouse_inventory_account_id": [inventory_account],
+    }
+    data[missing_field] = ""
+
     response = authenticated_client().post(
         "/inventory/warehouse/new",
-        data={"code": "", "name": "", "warehouse_company": "cacao"},
+        data=data,
     )
 
     assert response.status_code == 200
-    assert 'class="alert alert-danger' in response.get_data(as_text=True)
+    assert "Este campo es obligatorio." in response.get_data(as_text=True)
     with app.app_context():
-        assert database.session.execute(database.select(Warehouse).filter_by(code="")).scalar_one_or_none() is None
+        assert database.session.execute(database.select(Warehouse).filter_by(code=data["code"])).scalar_one_or_none() is None
 
 
 def test_uom_valid_post_persists_row(app, authenticated_client, inventory_master_cleanup):

@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 from cacao_accounting.accounting_engine.common.context import CalculationContext, JournalEntryProforma
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
 from cacao_accounting.contabilidad.posting import (
     GLEntryParams,
     PostingError,
@@ -18,7 +19,12 @@ from cacao_accounting.contabilidad.posting import (
     _document_contexts,
     _lookup_exchange_rate,
 )
-from cacao_accounting.contabilidad.posting_service import LedgerContext
+from cacao_accounting.contabilidad.posting_service import (
+    LedgerContext,
+    create_book_currency_rounding_entry,
+    resolve_rounding_account_id,
+    rounding_difference_bound,
+)
 from cacao_accounting.database import (
     BankAccount,
     GLEntry,
@@ -28,6 +34,7 @@ from cacao_accounting.database import (
     SalesInvoice,
     database,
 )
+from cacao_accounting.numbers import money_quantum
 
 
 from cacao_accounting.i18n import _
@@ -49,18 +56,58 @@ def post_proforma_to_gl(
     for ledger_context in _document_contexts(document, ledger_code=ledger_code):  # type: ignore[misc]
         ledger_proforma = _proforma_for_ledger(document, context, proforma, ledger_context)
         persistence_context = _persistence_context(context, ledger_context)
+        ledger_entries: list[GLEntry] = []
         for line in ledger_proforma.lines:
-            entry = _gl_entry_from_line(document, context, persistence_context, proforma, line)
+            entry = _gl_entry_from_line(document, context, persistence_context, ledger_proforma, line)
             if entry.debit == 0 and entry.credit == 0:
                 continue
-            entries.append(entry)
+            ledger_entries.append(entry)
+        ledger_entries.extend(_rounding_entries_if_needed(ledger_entries, ledger_proforma, context, persistence_context))
+        entries.extend(ledger_entries)
     return _add_entries(entries)  # type: ignore[misc]
+
+
+def _rounding_entries_if_needed(
+    entries: list[GLEntry],
+    proforma: JournalEntryProforma,
+    context: CalculationContext,
+    ledger_context: LedgerContext,
+) -> list[GLEntry]:
+    """Balance only residuals introduced by final destination-currency rounding."""
+    debit = sum((Decimal(entry.debit or 0) for entry in entries), Decimal("0"))
+    credit = sum((Decimal(entry.credit or 0) for entry in entries), Decimal("0"))
+    difference = debit - credit
+    if difference == 0:
+        return []
+
+    source_difference = sum((line.debit - line.credit for line in proforma.lines), Decimal("0"))
+    if source_difference != 0:
+        raise PostingError(_("El asiento pro-forma no balancea antes de cuantizarlo."))  # type: ignore[misc]
+
+    quantized_line_count = sum(1 for line in proforma.lines if line.debit or line.credit)
+    if abs(difference) > rounding_difference_bound(ledger_context.company_currency, quantized_line_count):
+        raise PostingError(_("La diferencia del asiento excede el residuo explicable por redondeo."))  # type: ignore[misc]
+
+    rounding_account_id = context.references.custom_references.get("default_rounding_account_id")
+    if not rounding_account_id:
+        rounding_account_id = resolve_rounding_account_id(context.company_id)
+    if not rounding_account_id:
+        raise PostingError(_("Configure la cuenta de redondeo antes de contabilizar este documento."))  # type: ignore[misc]
+
+    return [
+        create_book_currency_rounding_entry(
+            ledger_context,
+            str(rounding_account_id),
+            difference,
+            remarks=_("Ajuste de redondeo"),
+        )
+    ]
 
 
 def _persistence_context(context: CalculationContext, ledger_context: LedgerContext) -> LedgerContext:
     """Pick the persistence context for a foreign-currency ledger."""
     if ledger_context.company_currency != context.company_currency:
-        return replace(ledger_context, document_base_currency=ledger_context.company_currency)
+        return cast(LedgerContext, replace(ledger_context, document_base_currency=ledger_context.company_currency))
     return ledger_context
 
 
@@ -77,14 +124,28 @@ def _gl_entry_from_line(
         raise PostingError(_("Falta una cuenta contable requerida para contabilizar el asiento."))  # type: ignore[misc]
     debit = Decimal(line.debit or Decimal("0"))
     credit = Decimal(line.credit or Decimal("0"))
+    source_currency = str(line.transaction_currency or context.currency)
+    book_currency = str(persistence_context.company_currency or "")
+    try:
+        source_decimals = currency_decimals(source_currency)
+        book_decimals = currency_decimals(book_currency)
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_("La moneda del documento o del libro requiere precisión decimal configurada.")) from exc
+    transaction_amount = Decimal(line.amount_transaction_currency).quantize(money_quantum(source_decimals))
+    book_amount = Decimal(line.amount_company_currency or 0)
+    if not book_amount:
+        book_amount = debit or credit
+    book_quantum = money_quantum(book_decimals)
+    debit = book_amount.quantize(book_quantum) if debit else Decimal("0")
+    credit = book_amount.quantize(book_quantum) if credit else Decimal("0")
     return _create_gl_entry(  # type: ignore[misc]
         context=persistence_context,
         params=GLEntryParams(
             account_id=account_id,
             debit=debit,
             credit=credit,
-            debit_in_account_currency=line.amount_transaction_currency if debit > 0 else None,
-            credit_in_account_currency=line.amount_transaction_currency if credit > 0 else None,
+            debit_in_account_currency=transaction_amount if debit > 0 else None,
+            credit_in_account_currency=transaction_amount if credit > 0 else None,
             exchange_rate=Decimal(line.exchange_rate_used or Decimal("1")),
             party_type=context.party_type if line.party_id else None,
             party_id=line.party_id,
@@ -123,6 +184,34 @@ def _proforma_for_ledger(
     from cacao_accounting.accounting_engine.orchestrator.event_orchestrator import BusinessEventOrchestrator
 
     ledger_calculation_context = _calculation_context_for_ledger(document, context, ledger_context)
+    if (
+        isinstance(document, (PurchaseInvoice, SalesInvoice))
+        and not context.references.custom_references.get("account_lines")
+        and context.items
+        and any(item.item_type == "inventory" and item.item_category for item in context.items)
+    ):
+        from cacao_accounting.accounting_engine.document_builders import build_calculation_context
+
+        built_context = build_calculation_context(document)
+        if built_context is None:
+            raise PostingError(_("No se pudo construir el contexto contable del documento."))  # type: ignore[misc]
+        ledger_calculation_context = built_context
+        ledger_calculation_context = cast(
+            CalculationContext,
+            replace(
+                ledger_calculation_context,
+                company_currency=ledger_currency,
+                exchange_rate=ledger_context.exchange_rate or Decimal("1"),
+                fiscal_exchange_rate=ledger_context.exchange_rate or Decimal("1"),
+                references=replace(
+                    ledger_calculation_context.references,
+                    custom_references={
+                        **ledger_calculation_context.references.custom_references,
+                        "default_rounding_account_id": context.references.custom_references.get("default_rounding_account_id"),
+                    },
+                ),
+            ),
+        )
     results = BusinessEventOrchestrator().handle_event(ledger_calculation_context)
     calculation_errors = [message for result in results.values() for message in getattr(result, "errors", [])]
     if calculation_errors:

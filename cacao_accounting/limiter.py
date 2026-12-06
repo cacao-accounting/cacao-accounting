@@ -25,6 +25,7 @@ class DummyLimiter:
 
     def limit(self, limit_value: str, *args: Any, **kwargs: Any) -> Callable[[Any], Any]:
         """Decorador dummy."""
+        del limit_value
 
         def decorator(f: Any) -> Any:
             return f
@@ -33,6 +34,7 @@ class DummyLimiter:
 
     def shared_limit(self, limit_value: str, *args: Any, **kwargs: Any) -> Callable[[Any], Any]:
         """Decorador dummy para límite compartido."""
+        del limit_value
 
         def decorator(f: Any) -> Any:
             return f

@@ -25,6 +25,8 @@ from cacao_accounting.database import (
 
 
 def test_comparativo_solicitud_muestra_moneda_funcional_y_equivalente(app, entorno_contable, authenticated_client):
+    """El comparativo muestra la moneda original, la funcional, la tasa y el equivalente NIO."""
+    del entorno_contable
     suffix = uuid4().hex[:6]
     with app.app_context():
         if database.session.execute(database.select(Item).filter_by(code="ART01")).scalar_one_or_none() is None:
@@ -232,5 +234,5 @@ def test_comparativo_solicitud_expone_la_tasa_consultada_sin_tasa_de_documento(
     assert "USD 5.00" in body
     assert "NIO 182.50" in body or "NIO 182.5000" in body
     assert "36.5000" in body
-    assert re.search(rf"TC\s+36\.5000\s*,\s*{rate_date.isoformat()}", body)
+    assert re.search(rf"TC\s+36\.5000+\s*,\s*{rate_date.isoformat()}", body)
     assert "tasa consultada" in body

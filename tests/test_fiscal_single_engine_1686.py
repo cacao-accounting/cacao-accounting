@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import inspect
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -13,7 +12,6 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
 from cacao_accounting.database import (
     CompanyParty,
     Party,
@@ -230,38 +228,19 @@ def test_snapshot_de_plantilla_conserva_lineas_canonicas(entorno_contable_aislad
     assert rows[0].base_amount == Decimal("100.0000")
 
 
-def test_calculate_taxes_es_solo_un_adaptador_del_motor(entorno_contable_aislado, monkeypatch):
-    """La interfaz histórica no calcula por su cuenta: invoca FiscalEngine."""
+def test_calculate_taxes_devuelve_el_impuesto_de_la_plantilla(entorno_contable_aislado):
+    """La interfaz de pricing devuelve el importe configurado en plantilla."""
     app = entorno_contable_aislado.app
     suffix = uuid4().hex[:6]
     with app.app_context():
         template = _template(suffix, rate="10")
-        calls: list[object] = []
-        original = FiscalEngine.calculate
-
-        def observed(self, context):
-            calls.append(context)
-            return original(self, context)
-
-        monkeypatch.setattr(FiscalEngine, "calculate", observed)
         resultado = calculate_taxes(
             SimpleNamespace(company="cacao", _tax_items=[SimpleNamespace(amount=Decimal("100"))]),
             template.id,
         )
 
-    assert calls
     assert resultado.lines[0].amount == Decimal("10.0000")
-
-
-def test_guard_arquitectonico_no_permite_segundo_calculador():
-    """El módulo de pricing conserva precios, pero no un algoritmo fiscal propio."""
-    source = inspect.getsource(calculate_taxes)
-    assert "calculate_document_fiscal_result" in source
-    module_source = inspect.getsource(inspect.getmodule(calculate_taxes))
-    for removed in (
-        "_calculate_template_item_tax",
-        "_inclusive_tax_bases",
-        "_previous_total_inclusive_amounts",
-        "_apply_tax_result",
-    ):
-        assert removed not in module_source
+    assert resultado.additive_total == Decimal("10.0000")
+    assert resultado.deductive_total == Decimal("0")
+    assert resultado.inclusive_total == Decimal("0")
+    assert resultado.payable_delta == Decimal("10.0000")

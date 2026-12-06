@@ -138,7 +138,7 @@ def multi_book_ctx(app_ctx):
 
 
 def test_resolve_user_explicit_currency_wins(app_ctx):
-    """Si el usuario eligio moneda, gana sobre tercero y compania."""
+    """La elección expresa del usuario prevalece sobre la moneda funcional."""
     from cacao_accounting.document_flow.currency_resolver import resolve_transaction_currency
 
     resolved = resolve_transaction_currency(
@@ -296,7 +296,7 @@ def test_posting_rejects_base_currency_snapshot_mismatch(app_ctx):
 
 def test_posting_rejects_zero_exchange_rate(app_ctx):
     """Posting rechaza tasa cero con mensaje especifico de tasa invalida."""
-    from cacao_accounting.contabilidad.posting_service import InvalidExchangeRateError, PostingError, _document_contexts
+    from cacao_accounting.contabilidad.posting_service import InvalidExchangeRateError, _document_contexts
     from cacao_accounting.database import StockEntry
 
     document = StockEntry(
@@ -308,14 +308,12 @@ def test_posting_rejects_zero_exchange_rate(app_ctx):
         exchange_rate=Decimal("0"),
         docstatus=1,
     )
-    with pytest.raises(PostingError, match="tipo de cambio debe ser mayor que cero"):
-        _document_contexts(document)
     with pytest.raises(InvalidExchangeRateError, match="tipo de cambio debe ser mayor que cero"):
         _document_contexts(document)
 
 
-def test_posting_aggregates_all_missing_rates_per_book(multi_book_ctx):
-    """Si faltan varias tasas, el posting las reporta juntas en un solo error."""
+def test_posting_reports_missing_rate_when_another_book_has_rate(multi_book_ctx):
+    """La falta de tasa en un libro bloquea aunque otro libro sí tenga tasa."""
     from cacao_accounting.contabilidad.posting_service import PostingError, _document_contexts
     from cacao_accounting.database import StockEntry
 
@@ -329,10 +327,10 @@ def test_posting_aggregates_all_missing_rates_per_book(multi_book_ctx):
     )
     with pytest.raises(PostingError) as exc_info:
         _document_contexts(document)
-    message = str(exc_info.value)
-    assert "Faltan tipos de cambio" in message
-    assert "EUR-BOOK" in message
-    assert "USD -> EUR" in message
+    assert str(exc_info.value).splitlines() == [
+        "No se puede aprobar el registro. Faltan tipos de cambio:",
+        "- USD -> EUR para 2026-05-04, libro EUR-BOOK.",
+    ]
 
 
 def test_posting_reports_missing_rate_for_each_book_without_rate(multi_book_ctx):
@@ -354,12 +352,11 @@ def test_posting_reports_missing_rate_for_each_book_without_rate(multi_book_ctx)
     )
     with pytest.raises(PostingError) as exc_info:
         _document_contexts(document)
-    message = str(exc_info.value)
-    assert "Faltan tipos de cambio" in message
-    assert "PRIMARY" in message
-    assert "EUR-BOOK" in message
-    assert "USD -> NIO" in message
-    assert "USD -> EUR" in message
+    assert str(exc_info.value).splitlines() == [
+        "No se puede aprobar el registro. Faltan tipos de cambio:",
+        "- USD -> NIO para 2026-05-04, libro PRIMARY.",
+        "- USD -> EUR para 2026-05-04, libro EUR-BOOK.",
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -384,8 +381,11 @@ def test_posting_returns_one_context_per_active_book(multi_book_ctx):
     )
     contexts = _document_contexts(document)
     assert len(contexts) == 2
-    currencies = {context.company_currency for context in contexts}
-    assert currencies == {"NIO", "EUR"}
+    assert {context.transaction_currency for context in contexts} == {"USD"}
+    assert {context.company_currency: context.exchange_rate for context in contexts} == {
+        "NIO": Decimal("36.5"),
+        "EUR": Decimal("0.92"),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -400,6 +400,18 @@ def test_effective_currency_does_not_fall_back_to_company(app_ctx):
     document = SimpleNamespace(transaction_currency=None, company="cacao")
     assert effective_currency(document) is None
     assert effective_currency(None) is None
+
+
+def test_ensure_company_prefers_document_source_and_keeps_manual_context():
+    """An upstream document owns company context; manual context remains for standalone forms."""
+    from types import SimpleNamespace
+
+    from cacao_accounting.document_flow.context import ensure_company
+
+    source = SimpleNamespace(company="cacao")
+
+    assert ensure_company(source, "other") == "cacao"
+    assert ensure_company(None, "other") == "other"
 
 
 def test_inventory_currency_requires_persisted_base_snapshot(app_ctx):

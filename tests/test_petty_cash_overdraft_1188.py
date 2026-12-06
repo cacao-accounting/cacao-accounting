@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.bancos.services import create_petty_cash_expense
+from cacao_accounting.bancos.services import PettyCashExpenseDetails, create_petty_cash_expense
 from cacao_accounting.database import (
     Accounts,
     CostCenter,
@@ -49,14 +49,17 @@ def _crear(company: str, fondo_id: str, amount: str, *, reason: str | None, acto
         concept="Gasto con sobregiro",
         amount=Decimal(amount),
         cost_center_code="CC-1188",
-        posted_date=FECHA,
-        actor_id=actor_id,
-        overdraft_reason=reason,
+        details=PettyCashExpenseDetails(
+            posted_date=FECHA,
+            actor_id=actor_id,
+            overdraft_reason=reason,
+        ),
     )
 
 
 @pytest.fixture
 def entorno_sobregiro(entorno_contable_aislado):
+    """Prepara el centro de costo y el administrador aprobador del escenario."""
     app = entorno_contable_aislado.app
     with app.app_context():
         database.session.add(CostCenter(entity="cacao", code="CC-1188", name="Centro sobregiro", active=True, enabled=True))
@@ -73,6 +76,26 @@ def test_sobregiro_dentro_del_limite_persiste_motivo_y_autorizador(entorno_sobre
         gasto = _crear("cacao", fondo_id, "40", reason="Faltante de caja autorizado", actor_id=admin_id)
         assert gasto.overdraft_reason == "Faltante de caja autorizado"
         assert gasto.overdraft_authorized_by == admin_id
+
+
+def test_sobregiro_en_el_limite_exacto_se_autoriza(entorno_sobregiro):
+    """Un faltante igual al límite se acepta: el límite es inclusivo."""
+    app, admin_id = entorno_sobregiro
+    with app.app_context():
+        fondo_id = _fondo("50")
+        gasto = _crear("cacao", fondo_id, "50", reason="Faltante en el límite", actor_id=admin_id)
+        assert gasto.overdraft_authorized_by == admin_id
+        assert gasto.overdraft_reason == "Faltante en el límite"
+
+
+def test_sobregiro_sin_limite_configurado_se_rechaza(entorno_sobregiro):
+    """Un fondo sin límite de sobregiro no admite faltantes."""
+    app, admin_id = entorno_sobregiro
+    with app.app_context():
+        fondo_id = _fondo("0")
+        with pytest.raises(ValueError, match="límite de sobregiro"):
+            _crear("cacao", fondo_id, "10", reason="Faltante", actor_id=admin_id)
+        assert database.session.execute(database.select(PettyCashExpense)).scalars().all() == []
 
 
 def test_sobregiro_sobre_el_limite_se_rechaza_sin_evidencia(entorno_sobregiro):

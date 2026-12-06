@@ -24,6 +24,7 @@ from cacao_accounting.auth import proteger_passwd
 from cacao_accounting.auth.permisos import Permisos
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 from cacao_accounting.bancos.services import (
+    PettyCashExpenseDetails,
     cancel_petty_cash_expense,
     create_petty_cash_expense,
     create_default_petty_cash,
@@ -369,10 +370,12 @@ def _post_prepared_petty_cash_expense(application, scenario: dict[str, object], 
             concept="Compra de útiles de oficina",
             amount=Decimal("75.00"),
             cost_center_code=str(scenario["cost_center_code"]),
-            posted_date=scenario["posting_date"],
-            voucher_id=str(scenario["voucher_id"]),
-            beneficiary="María Pérez",
-            actor_id=actor_id,
+            details=PettyCashExpenseDetails(
+                posted_date=scenario["posting_date"],
+                voucher_id=str(scenario["voucher_id"]),
+                beneficiary="María Pérez",
+                actor_id=actor_id,
+            ),
         )
         return str(expense.id)
 
@@ -792,9 +795,11 @@ def test_concurrent_voucher_liquidation_posts_one_expense(replenishment_app):
                     concept="Compra de útiles de oficina",
                     amount=Decimal("75.00"),
                     cost_center_code=str(scenario["cost_center_code"]),
-                    voucher_id=str(scenario["voucher_id"]),
-                    actor_id=ids["editor_user"],
-                    posted_date=date.fromisoformat(str(scenario["posting_date"])),
+                    details=PettyCashExpenseDetails(
+                        voucher_id=str(scenario["voucher_id"]),
+                        actor_id=ids["editor_user"],
+                        posted_date=date.fromisoformat(str(scenario["posting_date"])),
+                    ),
                 )
                 return f"posted:{expense.id}"
             except (ValueError, IntegrityError) as exc:

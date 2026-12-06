@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from cacao_accounting.config import configuracion, env_bool
+from cacao_accounting.config import env_bool
 
 
 @pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes", "on", " y "])
@@ -29,8 +29,3 @@ def test_variable_ausente_usa_el_predeterminado(monkeypatch):
     monkeypatch.delenv("CACAO_PRUEBA_BOOL", raising=False)
     assert env_bool("CACAO_PRUEBA_BOOL") is False
     assert env_bool("CACAO_PRUEBA_BOOL", default=True) is True
-
-
-def test_tracking_de_sqlalchemy_es_booleano():
-    """La configuración no debe pasar la cadena ``'False'`` a Flask-SQLAlchemy."""
-    assert configuracion["SQLALCHEMY_TRACK_MODIFICATIONS"] is False

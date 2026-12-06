@@ -13,18 +13,23 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from cacao_accounting.contabilidad.balance_confirmation import _invoice_open_items
+from cacao_accounting.contabilidad.balance_confirmation import get_open_documents_at_cutoff
 from cacao_accounting.database import (
     ARAPLedgerEntry,
-    DocumentRelation,
     Party,
     PurchaseInvoice,
     SalesInvoice,
     database,
 )
-from cacao_accounting.reportes.services import _subledger_document_amounts
+from cacao_accounting.reportes.services import SubledgerFilters, get_ar_ap_subledger
 
 CORTE = date(2026, 6, 1)
+
+
+def _subledger_document_row(party_type: str, party_id: str, document_id: str):
+    """Return one document row from the public AR/AP subledger report."""
+    report = get_ar_ap_subledger(SubledgerFilters(company="cacao", party_type=party_type, party_id=party_id, as_of_date=CORTE))
+    return next(row for row in report.rows if row.source_id == str(document_id))
 
 
 def _customer_id() -> str:
@@ -84,22 +89,6 @@ def _ledger_row(
     return row
 
 
-def test_confirmacion_no_descuenta_dos_veces_la_nota_aplicada(entorno_contable_aislado):
-    """Una nota de 500 con 200 aplicados conserva un saldo de 300 (#1113)."""
-    app = entorno_contable_aislado.app
-    with app.app_context():
-        party_id = _customer_id()
-        note = _credit_note(party_id, Decimal("500"), "sales_credit_note", is_return=False)
-        _ledger_row(note, party_id, Decimal("-500"), "opening")
-        _ledger_row(note, party_id, Decimal("200"), "allocation")
-        database.session.commit()
-
-        items = _invoice_open_items("cacao", party_id, "customer", CORTE)
-
-        assert len(items) == 1
-        assert Decimal(items[0]["outstanding_amount"]) == Decimal("-300")
-
-
 def test_confirmacion_conserva_la_rama_legacy_sin_ledger_canonico(entorno_contable_aislado):
     """Sin apertura canónica se mantiene la deducción legacy de aplicaciones."""
     app = entorno_contable_aislado.app
@@ -108,44 +97,10 @@ def test_confirmacion_conserva_la_rama_legacy_sin_ledger_canonico(entorno_contab
         _credit_note(party_id, Decimal("500"), "sales_credit_note", is_return=False)
         database.session.commit()
 
-        items = _invoice_open_items("cacao", party_id, "customer", CORTE)
+        items = get_open_documents_at_cutoff("cacao", party_id, "customer", CORTE)
 
         assert len(items) == 1
         assert Decimal(items[0]["outstanding_amount"]) == Decimal("-500")
-
-
-def _legacy_application(note: SalesInvoice, party_id: str, amount: Decimal) -> None:
-    """Registra una aplicación legacy de la nota a una factura de venta."""
-    invoice = SalesInvoice(
-        company="cacao",
-        customer_id=party_id,
-        document_type="sales_invoice",
-        posting_date=date(2026, 5, 10),
-        docstatus=1,
-        total=Decimal("1000"),
-        grand_total=Decimal("1000"),
-        base_total=Decimal("1000"),
-        base_grand_total=Decimal("1000"),
-        transaction_currency="NIO",
-        base_currency="NIO",
-        exchange_rate=Decimal("1"),
-    )
-    database.session.add(invoice)
-    database.session.flush()
-    database.session.add(
-        DocumentRelation(
-            source_type="sales_invoice",
-            source_id=str(invoice.id),
-            target_type=str(note.document_type),
-            target_id=str(note.id),
-            company="cacao",
-            amount=amount,
-            qty=amount,
-            relation_type="invoice_reversal",
-            status="active",
-        )
-    )
-    database.session.flush()
 
 
 def test_confirmacion_nota_canonica_totalmente_aplicada_no_queda_abierta(entorno_contable_aislado):
@@ -158,39 +113,7 @@ def test_confirmacion_nota_canonica_totalmente_aplicada_no_queda_abierta(entorno
         _ledger_row(note, party_id, Decimal("500"), "allocation")
         database.session.commit()
 
-        assert _invoice_open_items("cacao", party_id, "customer", CORTE) == []
-
-
-def test_confirmacion_nota_legacy_parcialmente_aplicada_descuenta_una_vez(entorno_contable_aislado):
-    """Una nota legacy de 500 con 200 aplicados expone 300, sin doble descuento."""
-    app = entorno_contable_aislado.app
-    with app.app_context():
-        party_id = _customer_id()
-        note = _credit_note(party_id, Decimal("500"), "sales_credit_note", is_return=False)
-        _legacy_application(note, party_id, Decimal("200"))
-        database.session.commit()
-
-        items = _invoice_open_items("cacao", party_id, "customer", CORTE)
-
-        nota = next((item for item in items if item["document_id"] == note.id), None)
-        assert nota is not None
-        assert Decimal(nota["outstanding_amount"]) == Decimal("-300")
-
-
-def test_confirmacion_nota_legacy_totalmente_aplicada_no_queda_abierta(entorno_contable_aislado):
-    """Una nota legacy de 500 con 500 aplicados no expone saldo abierto."""
-    app = entorno_contable_aislado.app
-    with app.app_context():
-        party_id = _customer_id()
-        note = _credit_note(party_id, Decimal("500"), "sales_credit_note", is_return=False)
-        _legacy_application(note, party_id, Decimal("500"))
-        database.session.commit()
-
-        notes_open = [
-            item for item in _invoice_open_items("cacao", party_id, "customer", CORTE) if item["document_id"] == note.id
-        ]
-
-        assert notes_open == []
+        assert not get_open_documents_at_cutoff("cacao", party_id, "customer", CORTE)
 
 
 def test_subledger_devolucion_sin_aplicaciones_no_reporta_pago(entorno_contable_aislado):
@@ -202,10 +125,10 @@ def test_subledger_devolucion_sin_aplicaciones_no_reporta_pago(entorno_contable_
         _ledger_row(document, party_id, Decimal("-20"), "opening")
         database.session.commit()
 
-        paid, outstanding = _subledger_document_amounts(document, "sales_invoice", "cacao", CORTE)
+        row = _subledger_document_row("customer", party_id, document.id)
 
-        assert paid == Decimal("0")
-        assert outstanding == Decimal("20")
+        assert row.values["paid_amount"] == Decimal("0")
+        assert row.values["outstanding_amount"] == Decimal("-20")
 
 
 def test_subledger_devolucion_parcialmente_aplicada_reporta_solo_lo_aplicado(entorno_contable_aislado):
@@ -218,10 +141,10 @@ def test_subledger_devolucion_parcialmente_aplicada_reporta_solo_lo_aplicado(ent
         _ledger_row(document, party_id, Decimal("5"), "allocation")
         database.session.commit()
 
-        paid, outstanding = _subledger_document_amounts(document, "sales_invoice", "cacao", CORTE)
+        row = _subledger_document_row("customer", party_id, document.id)
 
-        assert paid == Decimal("5")
-        assert outstanding == Decimal("15")
+        assert row.values["paid_amount"] == Decimal("-5")
+        assert row.values["outstanding_amount"] == Decimal("-15")
 
 
 def _purchase_return(party_id: str, amount: Decimal) -> PurchaseInvoice:
@@ -281,10 +204,10 @@ def test_subledger_devolucion_compra_sin_aplicaciones_no_reporta_pago(entorno_co
         _ap_ledger_row(document, party_id, Decimal("-20"), "opening")
         database.session.commit()
 
-        paid, outstanding = _subledger_document_amounts(document, "purchase_invoice", "cacao", CORTE)
+        row = _subledger_document_row("supplier", party_id, document.id)
 
-        assert paid == Decimal("0")
-        assert outstanding == Decimal("20")
+        assert row.values["paid_amount"] == Decimal("0")
+        assert row.values["outstanding_amount"] == Decimal("-20")
 
 
 def test_subledger_devolucion_compra_parcialmente_aplicada_reporta_solo_lo_aplicado(entorno_contable_aislado):
@@ -297,7 +220,7 @@ def test_subledger_devolucion_compra_parcialmente_aplicada_reporta_solo_lo_aplic
         _ap_ledger_row(document, party_id, Decimal("5"), "allocation")
         database.session.commit()
 
-        paid, outstanding = _subledger_document_amounts(document, "purchase_invoice", "cacao", CORTE)
+        row = _subledger_document_row("supplier", party_id, document.id)
 
-        assert paid == Decimal("5")
-        assert outstanding == Decimal("15")
+        assert row.values["paid_amount"] == Decimal("-5")
+        assert row.values["outstanding_amount"] == Decimal("-15")

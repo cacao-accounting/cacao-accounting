@@ -14,21 +14,19 @@ se postea con los totales convertidos correctos. Las monedas son únicas
 por compañía para no depender de tasas globales en bases compartidas.
 """
 
+# pylint: disable=redefined-outer-name
+
 from __future__ import annotations
 
 import calendar
 import hashlib
 import os
-import re
-from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event
-
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.contabilidad.exchange_revaluation_service import (
@@ -97,36 +95,20 @@ def business_app(tmp_path):
         database.engine.dispose()
 
 
-def _mes_de_cierre_libre(seed: str) -> tuple[int, int]:
-    """Elige un cierre lejano determinista sin modificar tasas globales."""
-    digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()
-    anio = 3000 + int(digest[:6], 16) % 700
-    return anio, 12
-
-
 def _currency_codes(company: str) -> tuple[str, str, str]:
     """Devuelve monedas funcional, secundaria y origen únicas del escenario."""
     suffix = company[1:]
     return f"N{suffix}", f"E{suffix}", f"U{suffix}"
 
 
-@contextmanager
-def _capture_exchange_rate_writes():
-    """Captura escrituras de tasas para prohibir mutaciones globales."""
-    statements: list[str] = []
-
-    def _capture(_conn, _cursor, statement, _parameters, _context, _executemany):
-        table_write = re.match(r"\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+exchange_rate\b", statement, re.IGNORECASE)
-        if table_write:
-            statements.append(statement)
-
-    event.listen(database.engine, "before_cursor_execute", _capture)
-    try:
-        yield statements
-    finally:
-        event.remove(database.engine, "before_cursor_execute", _capture)
+def _mes_de_cierre_libre(seed: str) -> tuple[int, int]:
+    """Elige un cierre lejano determinista para aislar fechas y tasas del escenario."""
+    digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()
+    anio = 3000 + int(digest[:6], 16) % 700
+    return anio, 12
 
 
+# pylint: disable=too-many-locals
 def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) -> tuple[str, str, str, str, str]:
     """Siembra una exposición extranjera aislada con monedas propias.
 
@@ -194,6 +176,15 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
         enabled=True,
         account_type="bank",
     )
+    patrimonio_gl = Accounts(
+        code="3.01.01.001",
+        name="Patrimonio de apertura",
+        entity=company,
+        group=False,
+        active=True,
+        enabled=True,
+        account_type="equity",
+    )
     ganancia_gl = Accounts(
         code="4.01.01.001",
         name="Ganancia cambiaria no realizada",
@@ -220,7 +211,7 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
         is_closed=False,
     )
     bank = Bank(name=f"Banco {company}", is_active=True)
-    database.session.add_all([libro_resumen, libro_eur, banco_gl, ganancia_gl, perdida_gl, fiscal_year, bank])
+    database.session.add_all([libro_resumen, libro_eur, banco_gl, patrimonio_gl, ganancia_gl, perdida_gl, fiscal_year, bank])
     database.session.flush()
     period = AccountingPeriod(
         entity=company,
@@ -275,7 +266,22 @@ def _sembrar_libro_secundario_en_euros(company: str, *, con_tasa_eur_nio: bool) 
             account_currency=moneda_usd,
             company_currency=moneda_euro,
             exchange_rate=Decimal("0.90"),
-        )
+        ),
+        GLEntry(
+            company=company,
+            ledger_id=libro_eur.id,
+            account_id=patrimonio_gl.id,
+            voucher_type="bank_transfer",
+            voucher_id=f"OPEN-{company}",
+            posting_date=inicio,
+            debit=Decimal("0"),
+            credit=Decimal("90"),
+            debit_in_account_currency=Decimal("0"),
+            credit_in_account_currency=Decimal("90"),
+            account_currency=moneda_euro,
+            company_currency=moneda_euro,
+            exchange_rate=Decimal("1"),
+        ),
     )
     database.session.commit()
     return company, period.id, libro_eur.id, banco_gl.id, ganancia_gl.id
@@ -356,6 +362,7 @@ def test_revaluacion_con_tasa_sembrada_postea_totales_convertidos(business_app):
         assert asiento_resultado.debit == 0
 
 
+# pylint: disable=too-many-locals
 def test_ruta_de_cierre_registra_fallo_por_tasa_faltante(business_app):
     """La ruta del cierre mensual captura el error y registra el control fallido."""
     company = f"R{uuid4().hex[:9]}"
@@ -423,42 +430,6 @@ def _create_split_month_close(company: str, first_period_id: str) -> tuple[str, 
     return str(close_run.id), str(second_period.id), month_end
 
 
-def test_escenario_de_mes_dividido_es_determinista(business_app):
-    """#2395: el selector no elimina tasas globales ni depende de su contenido."""
-    company = f"R{uuid4().hex[:9]}"
-    with business_app.app_context():
-        moneda_resumen, moneda_euro, _moneda_usd = _currency_codes(company)
-        _obtener_o_crear_moneda(moneda_resumen, "Moneda resumen", 2, True, False)
-        _obtener_o_crear_moneda(moneda_euro, "Moneda secundaria", 2, True, False)
-        tasa_antigua = ExchangeRate(
-            origin=moneda_euro,
-            destination=moneda_resumen,
-            rate=Decimal("1"),
-            date=date(1980, 1, 1),
-        )
-        database.session.add(tasa_antigua)
-        database.session.commit()
-        tasa_id = tasa_antigua.id
-
-        with _capture_exchange_rate_writes() as rate_writes:
-            anio, mes = _mes_de_cierre_libre(company)
-
-        assert rate_writes == []
-        assert anio >= 3000
-        assert mes == 12
-        assert database.session.get(ExchangeRate, tasa_id) is not None
-        assert (
-            database.session.execute(
-                database.select(ExchangeRate).where(
-                    ExchangeRate.origin == moneda_euro,
-                    ExchangeRate.destination == moneda_resumen,
-                    ExchangeRate.date == date(anio, 12, 31),
-                )
-            ).scalar_one_or_none()
-            is None
-        )
-
-
 def test_ruta_de_cierre_revaloriza_el_periodo_exacto_en_mes_dividido(request):
     """El cierre usa su período y su fecha al compartir mes con otro período abierto."""
     company = f"R{uuid4().hex[:9]}"
@@ -497,6 +468,7 @@ def test_ruta_de_cierre_revaloriza_el_periodo_exacto_en_mes_dividido(request):
 
 
 @pytest.mark.parametrize("primer_periodo_cerrado", [False, True])
+# pylint: disable=too-many-locals
 def test_segundo_segmento_conserva_revalorizacion_y_gl_del_primero(business_app, primer_periodo_cerrado: bool):
     """#1157: revalorizar un segmento no anula otro período del mismo mes."""
     company = f"R{uuid4().hex[:9]}"

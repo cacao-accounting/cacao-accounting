@@ -35,6 +35,8 @@ from cacao_accounting.version import APPNAME
 
 from cacao_accounting.i18n import _
 
+FECHA_DE_CREACION = "Fecha de creación"
+
 reportes = Blueprint("reportes", __name__, template_folder="templates")
 
 REPORT_TABLE_HTML = "reportes/report_table.html"
@@ -76,6 +78,7 @@ def _write_report_pdf(
     total_rows: list[list[object]] | None = None,
 ) -> bytes:
     """Renderiza la matriz de un reporte como PDF mediante Jinja2 + WeasyPrint."""
+    del report_code
     from flask_weasyprint import HTML
 
     try:
@@ -128,8 +131,8 @@ _COLUMN_LABELS = {
     "qty": "Cantidad",
     "gross_margin_percentage": "Margen bruto (%)",
     "created_by": "Creado por",
-    "created": "Fecha de creación",
-    "created_at": "Fecha de creación",
+    "created": FECHA_DE_CREACION,
+    "created_at": FECHA_DE_CREACION,
     "approved_by": "Aprobado por",
     "approved_at": "Fecha de aprobación",
     "modified_by": "Modificado por",
@@ -295,6 +298,7 @@ def _column_label(column: str, ledger_currency: str | None) -> str:
 
 
 def _format_cell(column: str, value: object, ledger_currency: str | None) -> str:
+    del ledger_currency
     if value is None or value == "":
         return _EMPTY_CELL_VALUE
     if isinstance(value, dict):
@@ -773,6 +777,7 @@ def _flatten_section(
     non_account_rows: list[dict[str, object]],
 ) -> list[dict[str, object]]:
     """Flattenea una seccion individual."""
+    del section
     result: list[dict[str, object]] = []
     if not nodes:
         return list(non_account_rows)

@@ -39,6 +39,8 @@ from cacao_accounting.printing.validators import validate_css_safety, validate_t
 
 from cacao_accounting.i18n import _
 
+DOCUMENT_IS_NOT_AVAILABLE_FOR_THIS_COMPANY = "Document is not available for this company."
+
 
 class _PrintPDFURLFetcher:
     """Fetch inline data and app-owned static files, never network resources."""
@@ -541,12 +543,12 @@ class PrintService:
             select(Entity.code).where(Entity.code == company_code, Entity.enabled.is_(True))
         ).scalar_one_or_none()
         if company_exists is None:
-            raise PrintPermissionError(_("Document is not available for this company."))
+            raise PrintPermissionError(_(DOCUMENT_IS_NOT_AVAILABLE_FOR_THIS_COMPANY))
 
         classification = str(getattr(user, "classification", "") or "").lower()
         if classification in {"customer", "supplier"}:
             if str(getattr(user, "company", "") or "") != str(company_code):
-                raise PrintPermissionError(_("Document is not available for this company."))
+                raise PrintPermissionError(_(DOCUMENT_IS_NOT_AVAILABLE_FOR_THIS_COMPANY))
             return
 
         definition = get_printable_document(document_type)
@@ -646,12 +648,11 @@ class PrintService:
             raise PrintPermissionError(_("Solo se puede imprimir cheque en pagos con forma de pago cheque."))
         document_company = getattr(document, "company", None) or getattr(document, "entity", None)
         if str(document_company or "") != str(company_code):
-            raise PrintPermissionError(_("Document is not available for this company."))
+            raise PrintPermissionError(_(DOCUMENT_IS_NOT_AVAILABLE_FOR_THIS_COMPANY))
 
         classification = str(getattr(user, "classification", "") or "").lower()
         if classification in {"customer", "supplier"}:
             self._authorize_portal_document(document, document_type, user, company_code, classification)
-            return
 
     def _authorize_portal_document(
         self,
@@ -662,12 +663,13 @@ class PrintService:
         classification: str,
     ) -> None:
         """Autorization for portal users (customer/supplier)."""
+        del document_type
         # #1562: el portal navega únicamente la compañía propia del
         # usuario; que el tercero esté compartido con otra compañía no
         # concede la impresión de esa otra compañía.
         user_company = str(getattr(user, "company", "") or "")
         if not user_company or user_company != str(company_code):
-            raise PrintPermissionError(_("Document is not available for this company."))
+            raise PrintPermissionError(_(DOCUMENT_IS_NOT_AVAILABLE_FOR_THIS_COMPANY))
         party_id = getattr(user, "party_id", None)
         party_column = {"customer": "customer_id", "supplier": "supplier_id"}.get(classification, "customer_id")
         if not party_id or getattr(document, party_column, None) != party_id:

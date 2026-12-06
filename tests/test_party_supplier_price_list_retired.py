@@ -8,9 +8,12 @@ consume la lista configurada del cliente. Por eso el proveedor no debe
 persistir ni exponer una lista de compra inerte.
 """
 
+# pylint: disable=redefined-outer-name  # pytest inyecta esta fixture por argumento.
+
 from __future__ import annotations
 
 import pytest
+from flask import render_template
 from sqlalchemy.pool import StaticPool
 
 from cacao_accounting import create_app
@@ -113,8 +116,25 @@ def test_customer_still_persists_sales_price_list(party_scene):
         assert settings.default_price_list_label == "Venta 1298"
 
 
-def test_supplier_form_drops_price_list_field():
-    """The supplier form no longer declares an inert price list field."""
-    from cacao_accounting.compras.forms import FormularioProveedor
+def test_price_list_selector_is_rendered_only_for_customers(party_scene):
+    """Show the price-list selector only where the sales flow consumes it."""
+    application, _ids = party_scene
+    with application.app_context():
+        supplier_form = render_template(
+            "party_company_settings_form.html",
+            company_settings_rows=[],
+            company_scope_module="purchases",
+            company_scope_action="editar",
+            party_role="supplier",
+        )
+        customer_form = render_template(
+            "party_company_settings_form.html",
+            company_settings_rows=[],
+            company_scope_module="sales",
+            company_scope_action="editar",
+            party_role="customer",
+        )
 
-    assert "default_price_list_id" not in FormularioProveedor()._fields
+    field = 'name="default_price_list_id"'
+    assert field not in supplier_form
+    assert field in customer_form

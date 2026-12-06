@@ -46,6 +46,8 @@ from typing import Any
 
 from cacao_accounting.i18n import _, _l
 
+EL_ESTADO_ACTUAL_DEL_LOTE_NO_PERMITE_ESTA_ACCION = "El estado actual del lote no permite esta acción."
+
 _MAGIC_EXCEPTION: type[BaseException] = ImportError
 
 
@@ -388,7 +390,7 @@ def upload(batch_id):
         flash(_("Tipo de registro no soportado: %(record_type)s") % {"record_type": batch.record_type}, "danger")
         return redirect(url_for(_ENDPOINT_IMPORTS_DETAIL, batch_id=batch_id))
     if batch.import_status in _PROCESSED_IMPORT_STATUSES or batch.success_rows or batch.processed_rows:
-        flash(_("El estado actual del lote no permite esta acción."), "warning")
+        flash(_(EL_ESTADO_ACTUAL_DEL_LOTE_NO_PERMITE_ESTA_ACCION), "warning")
         return redirect(url_for(_ENDPOINT_IMPORTS_DETAIL, batch_id=batch_id))
     file = request.files.get("file")
     if not file or not file.filename:
@@ -415,7 +417,7 @@ def upload(batch_id):
             os.remove(file_path)
         except OSError:
             pass
-        flash(_("El estado actual del lote no permite esta acción."), "warning")
+        flash(_(EL_ESTADO_ACTUAL_DEL_LOTE_NO_PERMITE_ESTA_ACCION), "warning")
         return redirect(url_for(_ENDPOINT_IMPORTS_DETAIL, batch_id=batch_id))
 
     flash(_("Archivo cargado correctamente"), "success")
@@ -431,7 +433,7 @@ def validate(batch_id):
     _batch_or_404(batch_id, "editar")
     service = ImportService()
     if not service.validate(batch_id):
-        flash(_("El estado actual del lote no permite esta acción."), "warning")
+        flash(_(EL_ESTADO_ACTUAL_DEL_LOTE_NO_PERMITE_ESTA_ACCION), "warning")
     return redirect(url_for(_ENDPOINT_IMPORTS_DETAIL, batch_id=batch_id))
 
 
@@ -446,7 +448,7 @@ def execute(batch_id):
     if service.execute(batch_id):
         flash(_("Importación iniciada"), "info")
     else:
-        flash(_("El estado actual del lote no permite esta acción."), "warning")
+        flash(_(EL_ESTADO_ACTUAL_DEL_LOTE_NO_PERMITE_ESTA_ACCION), "warning")
     return redirect(url_for(_ENDPOINT_IMPORTS_DETAIL, batch_id=batch_id))
 
 
@@ -461,7 +463,7 @@ def cancel(batch_id):
     if service.cancel(batch_id):
         flash(_("Cancelación solicitada"), "warning")
     else:
-        flash(_("El estado actual del lote no permite esta acción."), "warning")
+        flash(_(EL_ESTADO_ACTUAL_DEL_LOTE_NO_PERMITE_ESTA_ACCION), "warning")
     return redirect(url_for(_ENDPOINT_IMPORTS_DETAIL, batch_id=batch_id))
 
 

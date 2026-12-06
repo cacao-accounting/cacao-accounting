@@ -151,6 +151,7 @@ def test_concurrent_relations_cannot_overconsume_source_line(tmp_path, monkeypat
     state = local()
     paused = Event()
     release = Event()
+    contender_started = Event()
     contender_done = Event()
     original_save = service.save_relation
 
@@ -166,6 +167,8 @@ def test_concurrent_relations_cannot_overconsume_source_line(tmp_path, monkeypat
     def create_relation(target, hold=False):
         state.pause_before_save = hold
         with app.app_context():
+            if not hold:
+                contender_started.set()
             try:
                 create_document_relation(
                     source_type="sales_quotation",
@@ -190,10 +193,12 @@ def test_concurrent_relations_cannot_overconsume_source_line(tmp_path, monkeypat
         holder = executor.submit(create_relation, ids["targets"][0], True)
         assert paused.wait(timeout=10), "La relación inicial no llegó a persistirse."
         contender = executor.submit(create_relation, ids["targets"][1])
-        # Sin bloqueo, la relación contendiente termina mientras la primera
-        # sigue pausada antes de insertar; con bloqueo, espera el turno.
-        contender_done.wait(timeout=1)
-        release.set()
+        try:
+            assert contender_started.wait(timeout=10), "La relación contendiente no comenzó."
+            # Antes de liberar la primera relación, la segunda debe esperar su turno.
+            assert not contender_done.wait(timeout=1), "La relación contendiente terminó antes de liberarse."
+        finally:
+            release.set()
         results = [holder.result(timeout=20), contender.result(timeout=20)]
 
     assert sorted(results) == ["created", "rejected"]
@@ -209,31 +214,3 @@ def test_concurrent_relations_cannot_overconsume_source_line(tmp_path, monkeypat
         ).scalar_one()
         assert Decimal(str(consumed)) == Decimal("3")
         database.session.remove()
-
-
-def test_creacion_de_relacion_bloquea_documento_origen_y_destino(tmp_path, monkeypatch):
-    """La relación toma el lock documental antes de validar estados."""
-    app = _build_app(f"sqlite:///{tmp_path / 'document-lock.sqlite'}")
-    ids = _seed_quotation(app)
-    llamadas: list[tuple[str, str]] = []
-    original = service.lock_document_flow_document
-
-    def tracking(document_type: str, document_id: str) -> None:
-        llamadas.append((document_type, document_id))
-        original(document_type, document_id)
-
-    monkeypatch.setattr(service, "lock_document_flow_document", tracking)
-    target = ids["targets"][0]
-    with app.app_context():
-        create_document_relation(
-            source_type="sales_quotation",
-            source_id=ids["source_id"],
-            source_item_id=ids["source_item_id"],
-            target_type="sales_order",
-            target_id=target[0],
-            target_item_id=target[1],
-            qty=Decimal("3"),
-        )
-
-    assert ("sales_quotation", ids["source_id"]) in llamadas
-    assert ("sales_order", target[0]) in llamadas

@@ -23,6 +23,7 @@ from cacao_accounting.accounting_engine.common.context import (
 from cacao_accounting.database import (
     Accounts,
     BankAccount,
+    Book,
     CompanyDefaultAccount,
     CompanyParty,
     Entity,
@@ -50,6 +51,7 @@ from cacao_accounting.database import (
     Tax,
     database,
 )
+from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
 from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line
 from cacao_accounting.tax_pricing_service import TaxCalculationResult
@@ -57,6 +59,8 @@ from cacao_accounting.tax_rule_service import resolve_item_category_ids
 
 from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
+
+FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_ = "Falta la cuenta de inventario para una línea de recepción de compra."
 
 
 class CalculationContextBuilderError(ValueError):
@@ -136,7 +140,7 @@ def _receipt_inventory_line(
     """Build the inventory line for a receipt item."""
     inventory_account_id = _require_account_id(
         inventory_account_id_for_document_line(document, item, company),
-        _("Falta la cuenta de inventario para una línea de recepción de compra."),
+        _(FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_),
     )
     description = getattr(item, "item_name", None) or item.item_code
     return AccountLineSpec(
@@ -287,6 +291,7 @@ def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapsh
         currency=_document_currency(document, company),
         company_currency=_company_currency(document, company),
         exchange_rate=_document_exchange_rate(document),
+        rounding_policy={"precision": _currency_decimals_for_context(_document_currency(document, company))},
         items=item_contexts,
         tax_rules=tax_rules,
         references=_build_references(
@@ -545,6 +550,7 @@ def _build_purchase_invoice_context(document: PurchaseInvoice, *, include_snapsh
         currency=_document_currency(document, company),
         company_currency=_company_currency(document, company),
         exchange_rate=_document_exchange_rate(document),
+        rounding_policy={"precision": _currency_decimals_for_context(_document_currency(document, company))},
         items=item_contexts,
         tax_rules=tax_rules,
         references=_build_references(
@@ -637,6 +643,7 @@ def _build_sales_invoice_context(document: SalesInvoice, *, include_snapshot: bo
         currency=_document_currency(document, company),
         company_currency=_company_currency(document, company),
         exchange_rate=_document_exchange_rate(document),
+        rounding_policy={"precision": _currency_decimals_for_context(_document_currency(document, company))},
         items=item_contexts,
         tax_rules=tax_rules,
         references=_build_references(
@@ -736,11 +743,9 @@ def _build_landed_cost_item_contexts(
         try:
             inventory_account_id = inventory_account_id_for_document_line(document, item, company)
         except SQLAlchemyError as exc:
-            raise CalculationContextBuilderError(
-                _("Falta la cuenta de inventario para una línea de recepción de compra.")
-            ) from exc
+            raise CalculationContextBuilderError(_(FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_)) from exc
         if not inventory_account_id:
-            raise CalculationContextBuilderError(_("Falta la cuenta de inventario para una línea de recepción de compra."))
+            raise CalculationContextBuilderError(_(FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_))
         inventory_accounts[str(item.id)] = str(inventory_account_id)
 
     return item_contexts, inventory_accounts
@@ -829,6 +834,7 @@ def _build_import_landed_cost_context(document: ImportLandedCost, *, include_sna
         currency=_document_currency(document, company),
         company_currency=_company_currency(document, company),
         exchange_rate=_document_exchange_rate(document),
+        rounding_policy={"precision": _currency_decimals_for_context(_document_currency(document, company))},
         items=item_contexts,
         tax_rules=tax_rules,
         accounting_policy={"allocation_method": allocation_method},
@@ -1448,7 +1454,7 @@ def _eligible_discount_amount(
         due_for_discount = invoice.posting_date + timedelta(days=int(payment_terms.discount_days))
         if payment_date <= due_for_discount:
             total_discount += _decimal_value(reference.allocated_amount) * discount_rate
-    return total_discount.quantize(Decimal("0.0001"))
+    return total_discount
 
 
 def _payment_reference_document(reference: PaymentReference) -> PurchaseInvoice | SalesInvoice | None:
@@ -1762,7 +1768,13 @@ def _document_carrying_value_in_ledger(
     has_gl = document_net != 0 or payments_net != 0
     if not has_gl:
         return None
-    return (_net(document_net + payments_net)).quantize(Decimal("0.0001"))
+    ledger = database.session.get(Book, ledger_id)
+    if ledger is None or not ledger.currency:
+        raise CalculationContextBuilderError(_("El libro contable requiere una moneda configurada."))
+    try:
+        return quantize_currency_amount(_net(document_net + payments_net), ledger.currency)
+    except CurrencyPrecisionError as exc:
+        raise CalculationContextBuilderError(_("La moneda del libro requiere precisión decimal configurada.")) from exc
 
 
 def _related_note_document_net(
@@ -1994,6 +2006,16 @@ def _company_currency(document: Any, company: str) -> str:
 def _document_exchange_rate(document: Any) -> Decimal:
     """Resolve the document exchange rate."""
     return _decimal_value(getattr(document, "exchange_rate", None) or Decimal("1"))
+
+
+def _currency_decimals_for_context(currency: str) -> int:
+    """Return configured document precision for fiscal and settlement rounding."""
+    from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
+
+    try:
+        return currency_decimals(currency)
+    except CurrencyPrecisionError as exc:
+        raise CalculationContextBuilderError(_("La moneda del documento requiere precisión decimal configurada.")) from exc
 
 
 def _line_amount(line: Any) -> Decimal:

@@ -17,6 +17,7 @@ from logging import getLogger
 
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.cache import invalidate_cache
+from cacao_accounting.currency_precision import quantize_currency_amount
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
@@ -123,7 +124,7 @@ from cacao_accounting.document_flow import (
     validate_submit_prerequisites,
 )
 
-from cacao_accounting.document_flow.context import company_currency, effective_currency
+from cacao_accounting.document_flow.context import company_currency, effective_currency, ensure_company
 
 from cacao_accounting.document_flow.repository import has_active_source_relations
 
@@ -2214,7 +2215,9 @@ def compras_orden_compra_duplicar(order_id: str):
     duplicada.total = total
     duplicada.net_total = total
     duplicada.grand_total = total
-    duplicada.base_total = (total * Decimal(str(duplicada.exchange_rate or 1))).quantize(Decimal("0.0001"))
+    duplicada.base_total = quantize_currency_amount(
+        total * Decimal(str(duplicada.exchange_rate or 1)), duplicada.base_currency
+    )
     _copy_active_document_relations(origen.id, duplicada.id, "purchase_order", duplicada.company, item_ids)
     log_create(duplicada)
     database.session.commit()
@@ -2646,6 +2649,15 @@ def _resolve_receipt_selected_company(recepcion_origen, orden_origen, formulario
     )
 
 
+def _initial_receipt_source_type(is_return: bool, purchase_order_id: str | None) -> str:
+    """Return the default source document type for the receipt form."""
+    if is_return:
+        return "purchase_receipt"
+    if purchase_order_id:
+        return "purchase_order"
+    return ""
+
+
 def _receipt_available_source_types(is_return: bool) -> list[dict[str, str]]:
     """Return the source document types offered by the receipt form."""
     if is_return:
@@ -2767,6 +2779,7 @@ def _receipt_transaction_config(
     initial_header: dict[str, str],
 ) -> dict[str, object]:
     """Build the Alpine transaction config for the receipt form."""
+    del company_id
     if is_return:
         initial_source_type = "purchase_receipt"
     elif from_order_id:
@@ -2978,7 +2991,7 @@ def compras_recepcion_editar(receipt_id: str):
         "showPricingForManual": not hide_source_prices,
         "hidePricingForSourceTypes": [] if can_view_purchase_prices else ["purchase_order", "purchase_receipt"],
         "sourcePricingFromApi": True,
-        "initialSourceType": "purchase_receipt" if is_return else "purchase_order" if registro.purchase_order_id else "",
+        "initialSourceType": _initial_receipt_source_type(is_return, registro.purchase_order_id),
         "availableSourceTypes": _receipt_available_source_types(is_return),
         "initialHeader": {
             "company": registro.company or "",
@@ -3239,8 +3252,6 @@ def compras_factura_compra_nuevo():
     formulario = FormularioFacturaCompra()
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
 
-    selected_company = _purchase_invoice_selected_company(formulario.company.choices)
-    formulario.naming_series.choices = _series_choices("purchase_invoice", selected_company)
     source_ids = _purchase_invoice_source_ids()
     from_order_id = source_ids["from_order_id"]
     from_receipt_id = source_ids["from_receipt_id"]
@@ -3250,15 +3261,16 @@ def compras_factura_compra_nuevo():
     )
     formulario.is_return.data = False
     orden_origen, recepcion_origen, factura_origen = _purchase_invoice_sources(source_ids)
+    source = orden_origen or recepcion_origen or factura_origen
+    selected_company = ensure_company(
+        source,
+        _purchase_invoice_selected_company(formulario.company.choices),
+    )
+    formulario.naming_series.choices = _series_choices("purchase_invoice", selected_company)
     document_title = DOCUMENT_TYPE_LABELS.get(document_type, FACTURA_DE_COMPRA)
     items_disponibles, uoms_disponibles = _purchase_invoice_catalogs()
     titulo = _("Nueva") + " " + _(document_title) + " - " + APPNAME
-    company_id = (
-        (orden_origen.company if orden_origen else None)
-        or (recepcion_origen.company if recepcion_origen else None)
-        or (factura_origen.company if factura_origen else None)
-        or selected_company
-    )
+    company_id = selected_company
     transaction_config = _purchase_invoice_transaction_config(
         items=items_disponibles,
         uoms=uoms_disponibles,
@@ -3275,10 +3287,9 @@ def compras_factura_compra_nuevo():
         elif from_receipt_id:
             initial_source_type = "purchase_receipt"
         transaction_config["initialSourceType"] = initial_source_type
-        source = orden_origen or recepcion_origen or factura_origen
         source_currency = effective_currency(source)
         transaction_config["initialHeader"] = {
-            "company": getattr(source, "company", None) or "",
+            "company": ensure_company(source, selected_company) or "",
             "currency": source_currency or "",
             "transaction_currency": source_currency or "",
             "posting_date": str(date.today()),
@@ -3320,6 +3331,14 @@ def compras_factura_compra(invoice_id):
     items = database.session.execute(
         database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice_id, is_superseded=False)
     ).all()
+    order_source = database.session.get(PurchaseOrder, registro.purchase_order_id) if registro.purchase_order_id else None
+    receipt_source = (
+        database.session.get(PurchaseReceipt, registro.purchase_receipt_id) if registro.purchase_receipt_id else None
+    )
+    if order_source and order_source.company != registro.company:
+        order_source = None
+    if receipt_source and receipt_source.company != registro.company:
+        receipt_source = None
     titulo = (registro.document_no or invoice_id) + " - " + APPNAME
     document_type_label = DOCUMENT_TYPE_LABELS.get(registro.document_type, FACTURA_DE_COMPRA)
     audit_timeline = format_document_timeline(registro.document_type or "purchase_invoice", registro.id)
@@ -3330,6 +3349,8 @@ def compras_factura_compra(invoice_id):
         titulo=titulo,
         document_type_label=document_type_label,
         audit_timeline=audit_timeline,
+        order_source=order_source,
+        receipt_source=receipt_source,
     )
 
 
@@ -3565,10 +3586,12 @@ def compras_factura_compra_duplicar(invoice_id: str):
         total += item.amount or Decimal("0")
     duplicada.total = total
     exchange_rate = Decimal(str(duplicada.exchange_rate or 1))
-    base_total = (total * exchange_rate).quantize(Decimal("0.0001"))
+    total = quantize_currency_amount(total, duplicada.transaction_currency)
+    base_total = quantize_currency_amount(total * exchange_rate, duplicada.base_currency)
     duplicada.base_total = base_total
     grand_total = calculate_document_total_with_taxes(duplicada, total, items_duplicados)
-    base_grand_total = (grand_total * exchange_rate).quantize(Decimal("0.0001"))
+    grand_total = quantize_currency_amount(grand_total, duplicada.transaction_currency)
+    base_grand_total = quantize_currency_amount(grand_total * exchange_rate, duplicada.base_currency)
     duplicada.grand_total = grand_total
     duplicada.base_grand_total = base_grand_total
     duplicada.outstanding_amount = grand_total
@@ -3723,9 +3746,10 @@ def compras_factura_compra_cancel(invoice_id: str):
         target_type = registro.document_type or "purchase_invoice"
         revert_relations_for_target(target_type, invoice_id)
         refresh_source_caches_for_target(target_type, invoice_id)
-        if registro.reversal_of:
-            from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
+        from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
 
+        refresh_outstanding_amount_cache(registro)
+        if registro.reversal_of:
             source = database.session.get(PurchaseInvoice, registro.reversal_of)
             if source:
                 refresh_outstanding_amount_cache(source)

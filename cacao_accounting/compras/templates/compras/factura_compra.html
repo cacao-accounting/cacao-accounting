@@ -63,8 +63,8 @@
       (_('Total'), format_money_with_currency(registro.grand_total, currency_code)),
       (_('Saldo Pendiente'), format_money_with_currency(registro.outstanding_amount, currency_code)),
       (_('Moneda'), currency_code),
-      (_('Orden de Compra'), registro.purchase_order_id),
-      (_('Recepción'), registro.purchase_receipt_id)
+      (_('Orden de Compra'), macros.document_reference(order_source, url_for('compras.compras_orden_compra', order_id=order_source.id) if order_source else '')),
+      (_('Recepción'), macros.document_reference(receipt_source, url_for('compras.compras_recepcion', receipt_id=receipt_source.id) if receipt_source else ''))
     ],
     'bi-receipt'
 ) }}

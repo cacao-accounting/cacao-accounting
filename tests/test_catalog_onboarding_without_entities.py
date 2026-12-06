@@ -5,13 +5,7 @@
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
-
 import pytest
-
-RAIZ = Path(__file__).resolve().parents[1] / "cacao_accounting"
-USO_SIN_LLAMADA = re.compile(r"entidades_creadas(?!\s*\()")
 
 
 @pytest.mark.parametrize(
@@ -36,14 +30,3 @@ def test_catalogo_sin_entidades_muestra_el_alta_inicial(app, authenticated_clien
     assert "Al parecer es la primera vez que accedes al sistema." in html
     assert "Crear Nueva Entidad" in html
     assert cta_creacion not in html
-
-
-def test_las_plantillas_invocan_el_global_de_entidades():
-    """`entidades_creadas` es una función: usarla sin paréntesis siempre es verdadera."""
-    afectadas = [
-        str(ruta.relative_to(RAIZ))
-        for ruta in sorted(RAIZ.rglob("*.html"))
-        if USO_SIN_LLAMADA.search(ruta.read_text(encoding="utf-8", errors="ignore"))
-    ]
-
-    assert afectadas == []

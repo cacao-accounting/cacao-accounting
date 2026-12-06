@@ -11,35 +11,54 @@ registro de search-select; el doctype autorizado para contabilidad es
 from __future__ import annotations
 
 import os
+import re
 from datetime import date
+from html.parser import HTMLParser
 from uuid import uuid4
 
 import pytest
 
 from cacao_accounting.database import Entity, FiscalYear, User, UserCompanyAccess, database
 
-DOCTYPES_VALIDOS = ('doctype: "fiscal_year_id"', '"doctype": "fiscal_year_id"')
 DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+class _SmartSelectConfigs(HTMLParser):
+    """Collect the public name/doctype pairs configured in rendered selectors."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.configs: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "div":
+            return
+        data = dict(attrs).get("x-data", "")
+        if data is None or "smartSelect" not in data:
+            return
+        name = re.search(r'\bname:\s*"([^"]+)"', data)
+        doctype = re.search(r'\bdoctype:\s*"([^"]+)"', data)
+        if name and doctype:
+            self.configs.append((name.group(1), doctype.group(1)))
+
+
 def _assert_doctype_valido(cuerpo: str) -> None:
-    """El HTML usa fiscal_year_id y nunca el doctype inexistente."""
-    assert any(fragmento in cuerpo for fragmento in DOCTYPES_VALIDOS)
-    assert 'doctype: "fiscal_year"' not in cuerpo
-    assert '"doctype": "fiscal_year"' not in cuerpo
+    """The fiscal-year field uses the registered search-select API doctype."""
+    parser = _SmartSelectConfigs()
+    parser.feed(cuerpo)
+    fiscal_year_configs = [doctype for name, doctype in parser.configs if name == "fiscal_year_id"]
+    assert fiscal_year_configs == ["fiscal_year_id"]
 
 
 @pytest.mark.skipif(DESKTOP, reason="El formulario de presupuesto no aplica en modo escritorio.")
 def test_alta_de_presupuesto_usa_el_doctype_registrado(app, authenticated_client, entorno_contable):
-    """El formulario de alta apunta al doctype que el API registra y no filtra Jinja."""
+    """The create form configures its fiscal-year selector for the registered API."""
     del entorno_contable
     response = authenticated_client("admin").get("/accounting/presupuestos/new")
 
     assert response.status_code == 200
     cuerpo = response.get_data(as_text=True)
     _assert_doctype_valido(cuerpo)
-    assert 'placeholder="ej. PPTO-2026-BASE"' in cuerpo
-    assert "{{ _(" not in cuerpo
 
 
 @pytest.mark.skipif(DESKTOP, reason="El reporte de presupuesto no aplica en modo escritorio.")
@@ -50,20 +69,6 @@ def test_reporte_real_vs_presupuesto_usa_el_doctype_registrado(app, authenticate
 
     assert response.status_code == 200
     _assert_doctype_valido(response.get_data(as_text=True))
-
-
-def test_search_select_atiende_fiscal_year_id(app, authenticated_client, entorno_contable):
-    """El endpoint registrado responde para cacao, no 404."""
-    del entorno_contable
-    response = authenticated_client("admin").get(
-        "/api/search-select",
-        query_string={"doctype": "fiscal_year_id", "company": "cacao", "q": "2026"},
-    )
-
-    assert response.status_code == 200
-    payload = response.get_json()
-    assert payload is not None
-    assert "Tipo de seleccion no registrado" not in str(payload)
 
 
 def test_search_select_fiscal_year_aisla_compania(app, authenticated_client, entorno_contable):
@@ -108,12 +113,17 @@ def test_search_select_fiscal_year_aisla_compania(app, authenticated_client, ent
             query_string={"doctype": "fiscal_year_id", "company": codigo, "q": "20"},
         )
 
-        cacao_text = " ".join(str(opcion) for opcion in cacao.get_json()["results"])
-        beta_text = " ".join(str(opcion) for opcion in beta.get_json()["results"])
-        assert "2026" in cacao_text
-        assert "2099" not in cacao_text
-        assert "2099" in beta_text
-        assert "2026" not in beta_text
+        assert cacao.status_code == 200
+        assert beta.status_code == 200
+        cacao_payload = cacao.get_json()
+        beta_payload = beta.get_json()
+        assert cacao_payload["doctype"] == beta_payload["doctype"] == "fiscal_year_id"
+        cacao_years = {option["label"] for option in cacao_payload["results"]}
+        beta_years = {option["label"] for option in beta_payload["results"]}
+        assert "2026" in cacao_years
+        assert "2099" not in cacao_years
+        assert "2099" in beta_years
+        assert "2026" not in beta_years
     finally:
         with app.app_context():
             anio = database.session.get(FiscalYear, f"FY-{sufijo}")

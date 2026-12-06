@@ -22,7 +22,7 @@ FINANCIAL_REPORT_ROUTES = (
 @pytest.mark.parametrize("route", FINANCIAL_REPORT_ROUTES)
 @pytest.mark.parametrize("export_format", ["bogus", "docx", "CSV", "xls"])
 def test_reporte_rechaza_formato_de_exportacion_desconocido(authenticated_client, route, export_format):
-    """Cualquier valor fuera de {csv,xlsx,pdf} responde 400 y no HTML."""
+    """Cualquier valor fuera de {csv,xlsx,pdf} responde HTTP 400."""
     client = authenticated_client("admin")
 
     response = client.get(f"{route}?apply_filters=1&company=cacao&export={export_format}")
@@ -39,6 +39,8 @@ def test_reporte_exporta_csv_con_su_mimetype(authenticated_client, route):
 
     assert response.status_code == 200
     assert response.mimetype == "text/csv"
+    assert response.headers["Content-Disposition"].startswith("attachment;")
+    assert response.data
 
 
 @pytest.mark.parametrize("route", FINANCIAL_REPORT_ROUTES)
@@ -50,10 +52,19 @@ def test_reporte_exporta_xlsx_con_su_mimetype(authenticated_client, route):
 
     assert response.status_code == 200
     assert response.mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    assert response.headers["Content-Disposition"].startswith("attachment;")
+    assert response.data.startswith(b"PK\x03\x04")
 
 
-@pytest.mark.parametrize("route", FINANCIAL_REPORT_ROUTES)
-def test_reporte_sin_export_devuelve_la_vista_html(authenticated_client, route):
+@pytest.mark.parametrize(
+    ("route", "title"),
+    [
+        ("/reports/trial-balance", "Balanza de Comprobación"),
+        ("/reports/account-summary", "Resumen de Movimiento por Cuenta"),
+        ("/reports/income-statement", "Estado de Resultado"),
+    ],
+)
+def test_reporte_sin_export_devuelve_la_vista_html(authenticated_client, route, title):
     """La vista normal conserva HTML cuando no se pide exportación."""
     client = authenticated_client("admin")
 
@@ -61,3 +72,4 @@ def test_reporte_sin_export_devuelve_la_vista_html(authenticated_client, route):
 
     assert response.status_code == 200
     assert response.mimetype == "text/html"
+    assert title in response.get_data(as_text=True)

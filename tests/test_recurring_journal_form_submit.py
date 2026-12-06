@@ -14,7 +14,7 @@ import json
 from uuid import uuid4
 
 
-def test_formulario_tiene_submit_normal(app, authenticated_client, entorno_contable):
+def test_formulario_tiene_submit_normal(authenticated_client, entorno_contable):
     """El formulario renderiza el botón Guardar plantilla como submit."""
     del entorno_contable
     response = authenticated_client("admin").get("/accounting/journal/recurring/new")
@@ -25,7 +25,7 @@ def test_formulario_tiene_submit_normal(app, authenticated_client, entorno_conta
     assert "Guardar plantilla" in cuerpo
 
 
-def test_error_del_servicio_conserva_encabezado_y_lineas(app, authenticated_client, entorno_contable):
+def test_error_del_servicio_conserva_encabezado_y_lineas(authenticated_client, entorno_contable):
     """Un desbalance conserva en initialJournal el código y la línea enviada."""
     del entorno_contable
     sufijo = uuid4().hex[:6]

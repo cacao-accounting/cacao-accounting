@@ -16,7 +16,9 @@ from cacao_accounting.accounting_engine.common.context import (
     LandedCostResult,
     SettlementResult,
 )
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
 from cacao_accounting.i18n import _
+from cacao_accounting.numbers import money_quantum
 
 
 class AccountingMapper:
@@ -469,22 +471,24 @@ class AccountingMapper:
         open_payment_amount = Decimal(str(context.references.custom_references.get("open_payment_amount", "0")))
         if advance_account and open_payment_amount > 0 and diff != 0:
             advance_rate = self._settlement_exchange_rate(context)
-            lines.append(
-                self._build_line(
-                    context,
-                    str(advance_account),
-                    abs(diff),
-                    side="credit" if diff > 0 else "debit",
-                    description=f"Open Payment Balance - {context.document_type}",
-                    exchange_rate=advance_rate,
-                    transaction_amount=self._company_to_transaction(abs(diff), advance_rate),
-                    amount_is_company_currency=True,
-                    party_id=context.party_id if context.references.custom_references.get("has_any_reference") else None,
+            residual_bound = self._rounding_difference_bound(context, lines) or Decimal("0")
+            if abs(diff) <= open_payment_amount * advance_rate + residual_bound:
+                lines.append(
+                    self._build_line(
+                        context,
+                        str(advance_account),
+                        abs(diff),
+                        side="credit" if diff > 0 else "debit",
+                        description=f"Open Payment Balance - {context.document_type}",
+                        exchange_rate=advance_rate,
+                        transaction_amount=self._company_to_transaction(abs(diff), advance_rate),
+                        amount_is_company_currency=True,
+                        party_id=context.party_id if context.references.custom_references.get("has_any_reference") else None,
+                    )
                 )
-            )
-            return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
+                return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
         rounding_account = context.references.get("default_rounding_account_id")
-        if rounding_account:
+        if rounding_account and self._rounding_residual_is_explainable(context, lines, diff):
             rounding_rate = self._document_exchange_rate(context)
             lines.append(
                 self._build_line(
@@ -500,6 +504,30 @@ class AccountingMapper:
             )
             return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
         return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
+
+    @staticmethod
+    def _rounding_difference_bound(
+        context: CalculationContext,
+        lines: list[JournalEntryLineProforma],
+    ) -> Decimal | None:
+        """Return the maximum imbalance explainable by per-line final quantization."""
+        try:
+            quantum = money_quantum(currency_decimals(context.company_currency))
+        except CurrencyPrecisionError:
+            return None
+        line_count = sum(1 for line in lines if line.debit or line.credit)
+        return quantum * Decimal(max(line_count, 1)) / Decimal("2")
+
+    @classmethod
+    def _rounding_residual_is_explainable(
+        cls,
+        context: CalculationContext,
+        lines: list[JournalEntryLineProforma],
+        difference: Decimal,
+    ) -> bool:
+        """Return whether the imbalance fits final per-line quantization error."""
+        bound = cls._rounding_difference_bound(context, lines)
+        return bound is not None and abs(difference) <= bound
 
     @staticmethod
     def _company_to_transaction(amount: Decimal, exchange_rate: Decimal) -> Decimal:

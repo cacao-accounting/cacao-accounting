@@ -12,7 +12,6 @@ from sqlalchemy import select
 from cacao_accounting.database import (
     DimensionType,
     DimensionValue,
-    Entity,
     Modules,
     Roles,
     RolesAccess,
@@ -29,28 +28,27 @@ def _seed_options(app):
     """Siembra opciones globales, locales, inactivas y de otro tipo."""
     suffix = uuid4().hex[:8]
     with app.app_context():
-        if not database.session.execute(select(Entity).filter_by(code="beta")).scalar_one_or_none():
-            database.session.add(Entity(code="beta", name="Beta", company_name="Beta SA", tax_id=f"TAX-{suffix}"))
         dimension_type = DimensionType(name=f"Dimensión {suffix}", is_active=True)
         other_type = DimensionType(name=f"Otra dimensión {suffix}", is_active=True)
         database.session.add_all([dimension_type, other_type])
         database.session.flush()
-        rows = [
-            DimensionValue(dimension_type_id=dimension_type.id, value="Norte", company=None),
-            DimensionValue(dimension_type_id=dimension_type.id, value="NORTE", company="cacao"),
-            DimensionValue(dimension_type_id=dimension_type.id, value="Norte", company="alpha"),
-            DimensionValue(dimension_type_id=dimension_type.id, value="Sur", company=None),
-            DimensionValue(dimension_type_id=dimension_type.id, value="Este", company="cacao", is_active=False),
-            DimensionValue(dimension_type_id=dimension_type.id, value="Sur", company="cacao", is_active=False),
-            DimensionValue(dimension_type_id=dimension_type.id, value="Oeste", company=None, is_active=False),
-            DimensionValue(dimension_type_id=other_type.id, value="Norte", company="cacao"),
-        ]
-        database.session.add_all(rows)
+        values = {
+            "global_norte": DimensionValue(dimension_type_id=dimension_type.id, value="Norte"),
+            "local_norte": DimensionValue(dimension_type_id=dimension_type.id, value="NORTE", company="cacao"),
+            "other_company_norte": DimensionValue(dimension_type_id=dimension_type.id, value="Norte", company="alpha"),
+            "global_sur": DimensionValue(dimension_type_id=dimension_type.id, value="Sur"),
+            "local_inactive_este": DimensionValue(
+                dimension_type_id=dimension_type.id, value="Este", company="cacao", is_active=False
+            ),
+            "local_inactive_sur": DimensionValue(
+                dimension_type_id=dimension_type.id, value="Sur", company="cacao", is_active=False
+            ),
+            "global_inactive_oeste": DimensionValue(dimension_type_id=dimension_type.id, value="Oeste", is_active=False),
+            "other_type_norte": DimensionValue(dimension_type_id=other_type.id, value="Norte", company="cacao"),
+        }
+        database.session.add_all(values.values())
         database.session.commit()
-        ids = {row.value: str(row.id) for row in rows if row.company == "cacao" or row.company is None}
-        ids["global_norte"] = str(rows[0].id)
-        ids["local_norte"] = str(rows[1].id)
-        ids["global_sur"] = str(rows[3].id)
+        ids = {name: str(values[name].id) for name in ("global_norte", "local_norte", "global_sur")}
         ids["type"] = str(dimension_type.id)
         return ids
 

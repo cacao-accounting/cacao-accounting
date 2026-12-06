@@ -10,12 +10,16 @@ ser una factura estándar y no una nota del mismo modelo.
 
 from datetime import date
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
 from cacao_accounting.database import (
+    ARAPLedgerEntry,
     DocumentRelation,
+    Entity,
+    GLEntry,
     Party,
     PaymentEntry,
     PaymentReference,
@@ -23,10 +27,7 @@ from cacao_accounting.database import (
     SalesInvoice,
     database,
 )
-from cacao_accounting.document_flow.payment import (
-    _load_advance_invoice,
-    _validate_advance_allocation,
-)
+from cacao_accounting.document_flow.payment import apply_advance_to_invoice
 from cacao_accounting.document_flow.service import DocumentFlowError
 
 FECHA = date(2026, 5, 15)
@@ -45,7 +46,7 @@ def _sales_invoice(customer_id: str, document_type: str = "sales_invoice") -> Sa
         company="cacao",
         customer_id=customer_id,
         document_type=document_type,
-        document_no=f"FAC-1495-{document_type}",
+        document_no=f"FAC-1495-{document_type}-{uuid4().hex[:6]}",
         posting_date=FECHA,
         docstatus=1,
         total=Decimal("100"),
@@ -67,7 +68,7 @@ def _purchase_invoice(supplier_id: str) -> PurchaseInvoice:
         company="cacao",
         supplier_id=supplier_id,
         document_type="purchase_invoice",
-        document_no="FAC-1495-COMPRA",
+        document_no=f"FAC-1495-COMPRA-{uuid4().hex[:6]}",
         posting_date=FECHA,
         docstatus=1,
         total=Decimal("100"),
@@ -83,10 +84,10 @@ def _purchase_invoice(supplier_id: str) -> PurchaseInvoice:
     return invoice
 
 
-def _payment(payment_type: str, party_type: str, party_id: str) -> PaymentEntry:
+def _payment(payment_type: str, party_type: str, party_id: str, *, company: str = "cacao") -> PaymentEntry:
     """Crea un anticipo aprobado por 100."""
     payment = PaymentEntry(
-        company="cacao",
+        company=company,
         payment_type=payment_type,
         party_type=party_type,
         party_id=party_id,
@@ -106,6 +107,24 @@ def _payment(payment_type: str, party_type: str, party_id: str) -> PaymentEntry:
     return payment
 
 
+def _allocation_evidence_counts(payment_id: str, invoice_id: str) -> tuple[int, int, int, int]:
+    """Count allocation, relation, subledger, and GL evidence for an operation."""
+    references = database.session.execute(select(PaymentReference.id).filter_by(payment_id=payment_id)).scalars().all()
+    relations = (
+        database.session.execute(select(DocumentRelation.id).filter_by(target_type="payment_entry", target_id=payment_id))
+        .scalars()
+        .all()
+    )
+    document_ids = [payment_id, invoice_id]
+    subledger_entries = (
+        database.session.execute(select(ARAPLedgerEntry.id).where(ARAPLedgerEntry.document_id.in_(document_ids)))
+        .scalars()
+        .all()
+    )
+    gl_entries = database.session.execute(select(GLEntry.id).where(GLEntry.voucher_id.in_(document_ids))).scalars().all()
+    return len(references), len(relations), len(subledger_entries), len(gl_entries)
+
+
 def test_pago_a_proveedor_no_se_aplica_a_factura_de_venta(entorno_contable_aislado):
     """La dirección 'pay' se rechaza contra una cuenta por cobrar."""
     app = entorno_contable_aislado.app
@@ -115,7 +134,8 @@ def test_pago_a_proveedor_no_se_aplica_a_factura_de_venta(entorno_contable_aisla
         payment = _payment("pay", "supplier", supplier_id)
 
         with pytest.raises(DocumentFlowError, match="tipo de pago"):
-            _validate_advance_allocation(payment, invoice, customer_id, Decimal("25"), FECHA)
+            apply_advance_to_invoice(payment.id, invoice.id, Decimal("25"), FECHA)
+        assert _allocation_evidence_counts(payment.id, invoice.id) == (0, 0, 0, 0)
 
 
 def test_cobro_de_cliente_no_se_aplica_a_factura_de_compra(entorno_contable_aislado):
@@ -127,7 +147,8 @@ def test_cobro_de_cliente_no_se_aplica_a_factura_de_compra(entorno_contable_aisl
         payment = _payment("receive", "customer", customer_id)
 
         with pytest.raises(DocumentFlowError, match="tipo de pago"):
-            _validate_advance_allocation(payment, invoice, supplier_id, Decimal("25"), FECHA)
+            apply_advance_to_invoice(payment.id, invoice.id, Decimal("25"), FECHA)
+        assert _allocation_evidence_counts(payment.id, invoice.id) == (0, 0, 0, 0)
 
 
 def test_tipo_de_tercero_debe_coincidir_con_la_factura(entorno_contable_aislado):
@@ -139,7 +160,50 @@ def test_tipo_de_tercero_debe_coincidir_con_la_factura(entorno_contable_aislado)
         payment = _payment("receive", "supplier", supplier_id)
 
         with pytest.raises(DocumentFlowError, match="tipo de tercero"):
-            _validate_advance_allocation(payment, invoice, customer_id, Decimal("25"), FECHA)
+            apply_advance_to_invoice(payment.id, invoice.id, Decimal("25"), FECHA)
+        assert _allocation_evidence_counts(payment.id, invoice.id) == (0, 0, 0, 0)
+
+
+def test_anticipo_y_factura_deben_pertenecer_a_la_misma_compania(entorno_contable_aislado):
+    """Un anticipo de otra compañía no puede aplicarse a la factura."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        customer_id, _supplier_id = _parties()
+        if database.session.get(Entity, "alpha") is None:
+            database.session.add(
+                Entity(
+                    code="alpha",
+                    name="Alpha",
+                    company_name="Alpha Company",
+                    tax_id="ADV-1495-ALPHA",
+                    currency="NIO",
+                    enabled=True,
+                    status="default",
+                )
+            )
+            database.session.flush()
+        invoice = _sales_invoice(customer_id)
+        payment = _payment("receive", "customer", customer_id, company="alpha")
+
+        with pytest.raises(DocumentFlowError, match="companias distintas"):
+            apply_advance_to_invoice(payment.id, invoice.id, Decimal("25"), FECHA)
+        assert _allocation_evidence_counts(payment.id, invoice.id) == (0, 0, 0, 0)
+
+
+def test_anticipo_debe_pertenecer_al_mismo_cliente_de_la_factura(entorno_contable_aislado):
+    """Dos clientes de la misma clase no pueden compartir una aplicación."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        customer_id, _supplier_id = _parties()
+        otro_cliente = Party(code=f"CLI-1495-{uuid4().hex[:6]}", name="Otro cliente", is_customer=True)
+        database.session.add(otro_cliente)
+        database.session.flush()
+        invoice = _sales_invoice(customer_id)
+        payment = _payment("receive", "customer", otro_cliente.id)
+
+        with pytest.raises(DocumentFlowError, match="pertenece a otro tercero"):
+            apply_advance_to_invoice(payment.id, invoice.id, Decimal("25"), FECHA)
+        assert _allocation_evidence_counts(payment.id, invoice.id) == (0, 0, 0, 0)
 
 
 @pytest.mark.parametrize(
@@ -159,9 +223,19 @@ def test_direcciones_validas_conservan_el_flujo(entorno_contable_aislado, paymen
             party_id = supplier_id
         payment = _payment(payment_type, party_type, party_id)
 
-        outstanding, after, rate = _validate_advance_allocation(payment, invoice, party_id, Decimal("25"), FECHA)
+        reference = apply_advance_to_invoice(payment.id, invoice.id, Decimal("25"), FECHA)
 
-        assert (outstanding, after, rate) == (Decimal("100"), Decimal("75"), Decimal("1"))
+        expected_reference_type = "sales_invoice" if invoice_kind == "sales" else "purchase_invoice"
+        assert reference.reference_type == expected_reference_type
+        assert reference.party_id == party_id
+        assert reference.outstanding_amount == Decimal("100")
+        assert reference.outstanding_amount_after == Decimal("75")
+        assert reference.allocated_amount == Decimal("25")
+        assert reference.payment_amount == Decimal("25")
+        relation = database.session.execute(
+            select(DocumentRelation).filter_by(target_item_id=reference.id, target_type="payment_entry", target_id=payment.id)
+        ).scalar_one()
+        assert relation.status == "active"
 
 
 def test_carga_de_anticipo_rechaza_notas_del_modelo(entorno_contable_aislado):
@@ -170,9 +244,11 @@ def test_carga_de_anticipo_rechaza_notas_del_modelo(entorno_contable_aislado):
     with app.app_context():
         customer_id, _supplier_id = _parties()
         note = _sales_invoice(customer_id, document_type="sales_credit_note")
+        payment = _payment("receive", "customer", customer_id)
 
         with pytest.raises(DocumentFlowError, match="subtipo"):
-            _load_advance_invoice(note.id)
+            apply_advance_to_invoice(payment.id, note.id, Decimal("25"), FECHA)
+        assert _allocation_evidence_counts(payment.id, note.id) == (0, 0, 0, 0)
 
 
 def test_anticipo_ignora_referencia_huérfana_al_medir_remanente(entorno_contable_aislado):
@@ -180,13 +256,15 @@ def test_anticipo_ignora_referencia_huérfana_al_medir_remanente(entorno_contabl
     app = entorno_contable_aislado.app
     with app.app_context():
         customer_id, _supplier_id = _parties()
+        orphan_invoice = _sales_invoice(customer_id)
         invoice = _sales_invoice(customer_id)
         payment = _payment("receive", "customer", customer_id)
         database.session.add(
             PaymentReference(
                 payment_id=payment.id,
                 reference_type="sales_invoice",
-                reference_id=invoice.id,
+                reference_id=orphan_invoice.id,
+                reference_document_no=orphan_invoice.document_no,
                 allocated_amount=Decimal("80"),
                 payment_amount=Decimal("80"),
                 party_type="customer",
@@ -197,9 +275,14 @@ def test_anticipo_ignora_referencia_huérfana_al_medir_remanente(entorno_contabl
         )
         database.session.flush()
 
-        outstanding, after, rate = _validate_advance_allocation(payment, invoice, customer_id, Decimal("25"), FECHA)
+        allocation = apply_advance_to_invoice(payment.id, invoice.id, Decimal("25"), FECHA)
 
-        assert (outstanding, after, rate) == (Decimal("100"), Decimal("75"), Decimal("1"))
+        assert allocation.outstanding_amount == Decimal("100")
+        assert allocation.outstanding_amount_after == Decimal("75")
+        assert allocation.payment_amount == Decimal("25")
+        evidence = _allocation_evidence_counts(payment.id, invoice.id)
+        assert evidence[0:2] == (2, 1)
+        assert evidence[2] > 0
 
 
 def test_anticipo_descuenta_referencia_con_relacion_activa(entorno_contable_aislado):
@@ -238,5 +321,8 @@ def test_anticipo_descuenta_referencia_con_relacion_activa(entorno_contable_aisl
         )
         database.session.flush()
 
+        before = _allocation_evidence_counts(payment.id, invoice.id)
         with pytest.raises(DocumentFlowError, match="remanente del anticipo"):
-            _validate_advance_allocation(payment, invoice, customer_id, Decimal("25"), FECHA)
+            apply_advance_to_invoice(payment.id, invoice.id, Decimal("25"), FECHA)
+        assert before == (1, 1, 0, 0)
+        assert _allocation_evidence_counts(payment.id, invoice.id) == before

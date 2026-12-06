@@ -8,6 +8,8 @@ conversión se persistía igual, y luego los flujos de compra/venta no podían
 normalizar la cantidad a la UOM base.
 """
 
+# pylint: disable=redefined-outer-name  # pytest inyecta la fixture por parámetro.
+
 from __future__ import annotations
 
 from datetime import date
@@ -17,7 +19,7 @@ import pytest
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Currency, Entity, Modules, UOM, database
+from cacao_accounting.database import Currency, Entity, Item, ItemUOMConversion, Modules, UOM, database
 from cacao_accounting.inventario.service import (
     InventoryServiceError,
     ItemParams,
@@ -84,6 +86,7 @@ def test_creacion_rechaza_uom_compra_sin_conversion(item_uom_scenario):
     with item_uom_scenario.app_context():
         with pytest.raises(InventoryServiceError, match="requiere una conversión"):
             create_item_with_uoms(_params(purchase_uom="BOX", uom_rows=[]))
+        assert database.session.execute(database.select(Item.id)).first() is None
 
 
 def test_creacion_rechaza_uom_venta_sin_conversion(item_uom_scenario):
@@ -91,6 +94,7 @@ def test_creacion_rechaza_uom_venta_sin_conversion(item_uom_scenario):
     with item_uom_scenario.app_context():
         with pytest.raises(InventoryServiceError, match="requiere una conversión"):
             create_item_with_uoms(_params(sale_uom="BOX", uom_rows=[]))
+        assert database.session.execute(database.select(Item.id)).first() is None
 
 
 def test_creacion_acepta_uom_compra_con_conversion(item_uom_scenario):
@@ -99,33 +103,52 @@ def test_creacion_acepta_uom_compra_con_conversion(item_uom_scenario):
         item = create_item_with_uoms(
             _params(purchase_uom="BOX", sale_uom="BOX", uom_rows=[ItemUOMRow(uom_code="BOX", conversion_factor=Decimal("12"))])
         )
-        assert item.purchase_uom == "BOX"
-        assert item.sale_uom == "BOX"
+        item_code = item.code
+        database.session.commit()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        conversion = database.session.execute(
+            database.select(ItemUOMConversion).filter_by(item_code=item_code, from_uom="BOX")
+        ).scalar_one()
+        assert persisted_item.purchase_uom == "BOX"
+        assert persisted_item.sale_uom == "BOX"
+        assert conversion.conversion_factor == Decimal("12")
 
 
 def test_creacion_acepta_uom_compra_igual_a_base(item_uom_scenario):
     """Control positivo: usar la UOM base no requiere conversión."""
     with item_uom_scenario.app_context():
         item = create_item_with_uoms(_params(purchase_uom="EA", sale_uom="EA"))
-        assert item.code
+        item_code = item.code
+        database.session.commit()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert persisted_item.purchase_uom == "EA"
+        assert persisted_item.sale_uom == "EA"
+        assert database.session.execute(database.select(ItemUOMConversion).filter_by(item_code=item_code)).first() is None
 
 
 def test_creacion_completa_uom_operativas_ausentes_con_base(item_uom_scenario):
     """Crear sin UOM operativas deja la unidad base en compra y venta."""
     with item_uom_scenario.app_context():
         item = create_item_with_uoms(_params(purchase_uom=None, sale_uom=None))
-        assert item.default_uom == "EA"
-        assert item.purchase_uom == "EA"
-        assert item.sale_uom == "EA"
+        item_code = item.code
+        database.session.commit()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert persisted_item.default_uom == "EA"
+        assert persisted_item.purchase_uom == "EA"
+        assert persisted_item.sale_uom == "EA"
 
 
 def test_edicion_completa_uom_operativas_ausentes_con_base(item_uom_scenario):
     """Editar sin UOM operativas también conserva la unidad base."""
     with item_uom_scenario.app_context():
         item = create_item_with_uoms(_params())
-        update_item_with_uoms(item.code, _params(purchase_uom=None, sale_uom=None))
-        assert item.purchase_uom == "EA"
-        assert item.sale_uom == "EA"
+        item_code = item.code
+        database.session.commit()
+        update_item_with_uoms(item_code, _params(purchase_uom=None, sale_uom=None))
+        database.session.commit()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert persisted_item.purchase_uom == "EA"
+        assert persisted_item.sale_uom == "EA"
 
 
 def test_creacion_rechaza_uom_base_vacia(item_uom_scenario):
@@ -133,6 +156,26 @@ def test_creacion_rechaza_uom_base_vacia(item_uom_scenario):
     with item_uom_scenario.app_context():
         with pytest.raises(InventoryServiceError, match="predeterminada es obligatoria"):
             create_item_with_uoms(_params(default_uom=""))
+        assert database.session.execute(database.select(Item.id)).first() is None
+
+
+@pytest.mark.parametrize("field_name", ["purchase_uom", "sale_uom"])
+def test_edicion_rechaza_uom_operativa_sin_conversion(item_uom_scenario, field_name):
+    """An existing item cannot acquire a commercial UOM without its conversion."""
+    with item_uom_scenario.app_context():
+        item = create_item_with_uoms(_params())
+        item_code = item.code
+        database.session.commit()
+
+        with pytest.raises(InventoryServiceError, match="requiere una conversión"):
+            update_item_with_uoms(item_code, _params(**{field_name: "BOX"}))
+
+        database.session.rollback()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert persisted_item.default_uom == "EA"
+        assert persisted_item.purchase_uom == "EA"
+        assert persisted_item.sale_uom == "EA"
+        assert database.session.execute(database.select(ItemUOMConversion).filter_by(item_code=item_code)).first() is None
 
 
 def test_edicion_no_cambia_conversiones_con_documento_historico(item_uom_scenario):
@@ -176,3 +219,20 @@ def test_edicion_no_cambia_conversiones_con_documento_historico(item_uom_scenari
                     uom_rows=[ItemUOMRow(uom_code="BOX", conversion_factor=Decimal("13"))],
                 ),
             )
+
+        database.session.rollback()
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item.code)).scalar_one()
+        conversion = database.session.execute(
+            database.select(ItemUOMConversion).filter_by(item_code=item.code, from_uom="BOX")
+        ).scalar_one()
+        persisted_line = database.session.execute(
+            database.select(SalesRequestItem).filter_by(sales_request_id=request.id)
+        ).scalar_one()
+        assert persisted_item.purchase_uom == "BOX"
+        assert persisted_item.sale_uom == "BOX"
+        assert conversion.conversion_factor == Decimal("12")
+        assert persisted_line.qty == Decimal("1")
+        assert persisted_line.qty_in_base_uom == Decimal("12")
+        assert persisted_line.uom == "BOX"
+        assert persisted_line.rate == Decimal("10")
+        assert persisted_line.amount == Decimal("10")

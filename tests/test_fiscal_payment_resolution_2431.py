@@ -238,6 +238,8 @@ def test_preview_cobro_no_hereda_plantilla_de_factura_del_cliente(entorno_contab
 
         preview = fiscal_preview(_preview_payload(payment_type="receive", party_type="customer", party_id=customer.id))
         assert {line["source_rule_id"] for line in preview["tax_lines"]} == {collection_rule.id}
+        assert Decimal(preview["summary"]["document_tax_total"]) == Decimal("4.00")
+        assert Decimal(preview["summary"]["grand_total"]) == Decimal("104.00")
 
         payment = _payment(payment_type="receive", party_type="customer", party_id=customer.id)
         context = build_calculation_context(payment, include_snapshot=False)
@@ -276,6 +278,8 @@ def test_preview_usa_moneda_de_compania_cuando_omite_moneda(entorno_contable_ais
             database.session.commit()
     assert preview["errors"] == []
     assert {line["source_rule_id"] for line in preview["tax_lines"]} == {rule_id}
+    assert Decimal(preview["tax_lines"][0]["amount"]) == Decimal("7.00")
+    assert Decimal(preview["summary"]["grand_total"]) == Decimal("107.00")
 
 
 @pytest.mark.parametrize(
@@ -296,6 +300,13 @@ def test_override_de_retencion_invalido_se_ignora(entorno_contable_aislado, over
     suffix = uuid4().hex[:6]
     with app.app_context():
         supplier = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
+        generic = _rule(
+            suffix=f"generic-{suffix}",
+            applies_to="purchase",
+            event="payment_confirmed",
+            tax_type="withholding",
+            rate="3",
+        )
         if overrides.get("company") == "otra":
             database.session.add(
                 Entity(
@@ -333,6 +344,11 @@ def test_override_de_retencion_invalido_se_ignora(entorno_contable_aislado, over
             country="NI",
         )
         assert resolved is None
+
+        payment = _payment(payment_type="pay", party_type="supplier", party_id=supplier.id)
+        context = build_calculation_context(payment, include_snapshot=False)
+        assert context is not None
+        assert {rule.rule_id for rule in context.tax_rules if rule.tax_type == "withholding"} == {generic.id}
 
 
 def _advance_accounts() -> None:
@@ -453,7 +469,7 @@ def test_pago_preview_snapshot_y_gl_concuerdan_con_retencion(entorno_contable_ai
     suffix = uuid4().hex[:6]
     with app.app_context():
         _advance_accounts()
-        withholding_account = _account("5201", "Retenciones de pago", "expense", "expense")
+        withholding_account = _account("2202", "Retenciones por pagar", "liability", "liability")
         supplier_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
         rule = _rule(
             suffix=f"wht-e2e-{suffix}",

@@ -269,6 +269,7 @@ def build_template_tax_rules(
     naturaleza, la cuenta y los flags de la plantilla. La descomposición de
     impuestos inclusivos y las bases acumuladas las resuelve FiscalEngine.
     """
+    del items
     template = database.session.get(TaxTemplate, template_id)
     currency = _document_currency(document, company)
     _validate_template(template, company=company, applies_to=applies_to, currency=currency)

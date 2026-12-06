@@ -134,11 +134,72 @@ def test_concilia_ambas_piernas_de_transferencia_en_una_solicitud(entorno_contab
             .all()
         )
 
-        assert {row.bank_account_id: row.allocated_amount for row in rows} == {
-            source.id: IMPORTE,
-            target.id: IMPORTE,
+        assert len(rows) == 2
+        items_by_account = {row.bank_account_id: row for row in rows}
+        assert {
+            account_id: (
+                item.source_id,
+                item.target_id,
+                item.allocated_amount,
+                item.currency,
+                item.direction,
+            )
+            for account_id, item in items_by_account.items()
+        } == {
+            source.id: (source_transactions[0].id, payment.id, IMPORTE, "NIO", "withdrawal"),
+            target.id: (target_transaction.id, payment.id, IMPORTE, "NIO", "deposit"),
         }
         assert len({row.reconciliation_id for row in rows}) == 1
+        assert database.session.get(BankTransaction, source_transactions[0].id).is_reconciled is True
+        assert database.session.get(BankTransaction, target_transaction.id).is_reconciled is True
+        assert database.session.get(BankTransaction, source_transactions[0].id).payment_entry_id == payment.id
+        assert database.session.get(BankTransaction, target_transaction.id).payment_entry_id == payment.id
+
+
+def test_saldo_de_una_pierna_no_reduce_el_saldo_de_la_otra(entorno_contable_aislado):
+    """Una conciliación previa del retiro no consume el saldo de depósito del mismo pago."""
+    app = entorno_contable_aislado.app
+    actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
+    with app.test_request_context("/"):
+        user = database.session.get(User, actor_id)
+        assert user is not None
+        login_user(user)
+        source, target, payment, source_transactions, target_transaction = _transferencia_con_movimientos()
+
+        source_reconciliation = reconcile_bank_items(
+            BankReconciliationRequest(
+                company="cacao",
+                reconciliation_date=FECHA,
+                matches=[
+                    BankReconciliationMatch(source_transactions[0].id, "payment_entry", payment.id, IMPORTE),
+                ],
+            )
+        )
+        target_reconciliation = reconcile_bank_items(
+            BankReconciliationRequest(
+                company="cacao",
+                reconciliation_date=FECHA,
+                matches=[
+                    BankReconciliationMatch(target_transaction.id, "payment_entry", payment.id, IMPORTE),
+                ],
+            )
+        )
+
+        items = (
+            database.session.execute(
+                database.select(ReconciliationItem)
+                .where(ReconciliationItem.target_id == payment.id)
+                .order_by(ReconciliationItem.bank_account_id)
+            )
+            .scalars()
+            .all()
+        )
+        assert len(items) == 2
+        assert {item.bank_account_id: (item.allocated_amount, item.currency, item.direction) for item in items} == {
+            source.id: (IMPORTE, "NIO", "withdrawal"),
+            target.id: (IMPORTE, "NIO", "deposit"),
+        }
+        assert {item.reconciliation_id for item in items} == {source_reconciliation.id, target_reconciliation.id}
         assert database.session.get(BankTransaction, source_transactions[0].id).is_reconciled is True
         assert database.session.get(BankTransaction, target_transaction.id).is_reconciled is True
 
@@ -152,8 +213,9 @@ def test_mantiene_limite_de_saldo_al_acumular_dos_movimientos_de_la_misma_pierna
         assert user is not None
         login_user(user)
         _source, _target, payment, source_transactions, _target_transaction = _transferencia_con_movimientos(2)
+        reconciliation_ids_before = set(database.session.execute(database.select(Reconciliation.id)).scalars())
 
-        with pytest.raises(BankReconciliationError, match="saldo pendiente"):
+        with pytest.raises(BankReconciliationError, match="monto excede el saldo pendiente del documento destino"):
             reconcile_bank_items(
                 BankReconciliationRequest(
                     company="cacao",
@@ -166,5 +228,16 @@ def test_mantiene_limite_de_saldo_al_acumular_dos_movimientos_de_la_misma_pierna
             )
         database.session.rollback()
 
-        assert database.session.execute(database.select(Reconciliation)).scalars().all() == []
-        assert database.session.execute(database.select(ReconciliationItem)).scalars().all() == []
+        assert set(database.session.execute(database.select(Reconciliation.id)).scalars()) == reconciliation_ids_before
+        transaction_ids = [transaction.id for transaction in source_transactions]
+        assert (
+            database.session.execute(
+                database.select(ReconciliationItem).where(ReconciliationItem.source_id.in_(transaction_ids))
+            )
+            .scalars()
+            .all()
+            == []
+        )
+        assert all(
+            not database.session.get(BankTransaction, transaction_id).is_reconciled for transaction_id in transaction_ids
+        )

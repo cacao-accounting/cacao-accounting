@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+# pylint: disable=redefined-outer-name
 
 """#1007/#1010: los valores fiscales no finitos se rechazan como validación.
 
@@ -14,6 +15,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 import cacao_accounting.fiscal_resolution_service as fiscal_resolution_module
 from cacao_accounting import create_app
@@ -24,15 +26,13 @@ from cacao_accounting.accounting_engine.common.context import (
 )
 from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import database
+from cacao_accounting.database import DocumentTaxSummary, TaxRule, database
 from cacao_accounting.fiscal_persistence_service import (
-    _decimal_or_none,
-    _to_decimal,
     calculate_document_total_with_taxes,
+    persist_document_fiscal_snapshot,
 )
-from cacao_accounting.fiscal_preview_service import _decimal_value as preview_decimal, fiscal_preview
-from cacao_accounting.tax_rule_service import TaxRuleServiceError
-from cacao_accounting.tax_rule_service import _decimal_value as rule_decimal
+from cacao_accounting.fiscal_preview_service import fiscal_preview
+from cacao_accounting.tax_rule_service import TaxRuleServiceError, create_tax_rule
 
 NON_FINITE = ["NaN", "sNaN", "Infinity", "-Infinity"]
 
@@ -58,19 +58,31 @@ def fiscal_app():
         database.engine.dispose()
 
 
+@pytest.mark.parametrize("source", ["summary", "server_subtotal"])
 @pytest.mark.parametrize("value", NON_FINITE)
-def test_persistence_decimal_helpers_reject_non_finite(fiscal_app, value):
-    """Canonical persistence helpers cannot store non-finite amounts."""
+def test_snapshot_rechaza_subtotales_no_finitos_sin_persistir(fiscal_app, source, value):
+    """Snapshot fiscal rechaza subtotales no finitos sin crear evidencia parcial."""
     with fiscal_app.app_context():
-        with pytest.raises(ValueError):
-            _decimal_or_none(value)
-        with pytest.raises(ValueError):
-            _to_decimal(value)
+        with pytest.raises(ValueError, match="finitos"):
+            document_id = f"invalid-{source}-{value}"
+            persist_document_fiscal_snapshot(
+                company="alpha",
+                document_type="sales_invoice",
+                document_id=document_id,
+                currency="NIO",
+                tax_lines=[],
+                tax_summary={"subtotal": value if source == "summary" else "100"},
+                server_subtotal=Decimal(value) if source == "server_subtotal" else None,
+            )
+
+        summary = database.session.execute(select(DocumentTaxSummary).filter_by(document_id=document_id)).scalar_one_or_none()
+        assert summary is None
 
 
+@pytest.mark.parametrize("field", ["base_amount", "rate", "amount"])
 @pytest.mark.parametrize("value", NON_FINITE)
-def test_manual_tax_line_rejects_non_finite_amounts(fiscal_app, value):
-    """A manipulated manual line fails before changing the document total."""
+def test_manual_tax_line_rejects_non_finite_values(fiscal_app, field, value):
+    """A manual tax payload rejects non-finite values before calculating a total."""
     document = SimpleNamespace(company="alpha", tax_template_id=None, document_type="sales_invoice")
     payload = [
         {
@@ -79,13 +91,14 @@ def test_manual_tax_line_rejects_non_finite_amounts(fiscal_app, value):
             "concept": "iva",
             "type": "tax",
             "base_amount": "100",
-            "rate": value,
-            "amount": value,
+            "rate": "10",
+            "amount": "10",
             "affects_document_total": True,
         }
     ]
+    payload[0][field] = value
     with fiscal_app.app_context():
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="finitos"):
             calculate_document_total_with_taxes(document, Decimal("100"), [], tax_lines_payload=payload)
 
 
@@ -123,8 +136,8 @@ def test_preview_and_persistence_reject_negative_manual_tax_values(fiscal_app, f
             calculate_document_total_with_taxes(document, Decimal("100"), [], tax_lines_payload=[line])
 
 
-def test_preview_deduplicates_included_and_excluded_concepts(monkeypatch):
-    """The full preview applies each included concept once."""
+def test_preview_deduplicates_repeated_included_concepts(monkeypatch):
+    """The preview counts a repeated included concept once in the tax base."""
     monkeypatch.setattr(fiscal_resolution_module, "resolve_document_tax_rules", lambda *_args, **_kwargs: [])
     result = fiscal_preview(
         {
@@ -151,26 +164,60 @@ def test_preview_deduplicates_included_and_excluded_concepts(monkeypatch):
 
     assert result["errors"] == []
     assert [line["base_amount"] for line in result["tax_lines"]] == ["100"]
-    assert [line["amount"] for line in result["tax_lines"]] == ["10.00"]
+    assert [line["amount"] for line in result["tax_lines"]] == ["10.00000000"]
+    assert Decimal(result["summary"]["grand_total"]) == Decimal("110.00")
 
 
-@pytest.mark.parametrize("value", NON_FINITE)
-def test_preview_rejects_non_finite_amounts(fiscal_app, value):
-    """The fiscal preview boundary rejects non-finite payload values."""
+@pytest.mark.parametrize("field", ["base_amount", "rate", "amount"])
+def test_preview_rechaza_valores_manuales_no_finitos(fiscal_app, field):
+    """The fiscal preview boundary rejects each non-finite manual tax field."""
+    value = "NaN"
     with fiscal_app.app_context():
-        with pytest.raises(ValueError):
-            preview_decimal(value, default="0")
+        line = {
+            "manual": True,
+            "source_rule_id": "MANUAL-IVA",
+            "concept": "IVA",
+            "type": "tax",
+            "calculation_method": "percentage",
+            "base_amount": "100",
+            "rate": "10",
+            "amount": "10",
+        }
+        line[field] = value
+        with pytest.raises(ValueError, match="finitos"):
+            fiscal_preview(
+                {
+                    "document_type": "sales_invoice",
+                    "company": "alpha",
+                    "posting_date": "2026-05-10",
+                    "currency": "NIO",
+                    "lines": [{"qty": 1, "rate": 100}],
+                    "tax_lines": [line],
+                }
+            )
 
 
-@pytest.mark.parametrize("value", NON_FINITE)
-def test_tax_rule_service_rejects_non_finite_rate(fiscal_app, value):
-    """A tax rule cannot be created with a non-finite rate or amount."""
+@pytest.mark.parametrize(("field", "value"), [("rate", "NaN"), ("amount", "Infinity")])
+def test_tax_rule_service_rejects_non_finite_values_without_persisting(fiscal_app, field, value):
+    """Rule creation rejects non-finite rate/amount and leaves no rule behind."""
     with fiscal_app.app_context():
-        with pytest.raises(TaxRuleServiceError):
-            rule_decimal(value, default="0")
+        values = {
+            "name": "Regla no finita",
+            "concept": "IVA",
+            "applies_to": "sales",
+            "calculation_method": "percentage",
+            "rate": "10",
+            "amount": "0",
+        }
+        values[field] = value
+        with pytest.raises(TaxRuleServiceError, match="finito"):
+            create_tax_rule(values)
+
+        persisted = database.session.execute(select(TaxRule).filter_by(name="Regla no finita")).scalar_one_or_none()
+        assert persisted is None
 
 
-@pytest.mark.parametrize("rate", [Decimal("NaN"), Decimal("Infinity"), Decimal("-Infinity")])
+@pytest.mark.parametrize("rate", [Decimal("NaN"), Decimal("sNaN"), Decimal("Infinity"), Decimal("-Infinity")])
 def test_fiscal_engine_reports_non_finite_rule_without_polluting_totals(rate):
     """A poisoned rule becomes a calculation error, not a non-finite total."""
     context = CalculationContext(
@@ -210,7 +257,9 @@ def test_fiscal_engine_reports_non_finite_rule_without_polluting_totals(rate):
     result = FiscalEngine().calculate(context)
 
     assert result.tax_lines == []
-    assert result.errors
+    assert len(result.errors) == 1
+    assert result.net_goods_total == Decimal("100")
+    assert result.document_tax_total == Decimal("0")
     for total in (
         result.net_goods_total,
         result.document_tax_total,

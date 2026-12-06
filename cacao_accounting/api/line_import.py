@@ -48,6 +48,9 @@ from cacao_accounting.imports.utils.validation import item_import_uom, validate_
 
 from cacao_accounting.i18n import _
 
+EL_ARCHIVO_XLSX_ESTA_DANADO_O_NO_ES_VALIDO = "El archivo XLSX está dañado o no es válido."
+
+
 line_import_bp = Blueprint("line_import", __name__)
 
 DOCTYPES_MODULES = {
@@ -224,7 +227,7 @@ def _xlsx_archive_is_safe(path: str) -> tuple[bool, str | None]:
             # #1400: un ZIP válido que no sea OOXML hace que openpyxl lance
             # KeyError al buscar [Content_Types].xml; se rechaza como formato.
             if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
-                return False, _("El archivo XLSX está dañado o no es válido.")
+                return False, _(EL_ARCHIVO_XLSX_ESTA_DANADO_O_NO_ES_VALIDO)
             # #2389: las partes obligatorias deben ser XML parseable; truncarlas
             # hacía que openpyxl lanzara ParseError y la ruta respondiera 500.
             # Solo se valida la forma de dos partes ya acotadas por tamaño,
@@ -234,9 +237,9 @@ def _xlsx_archive_is_safe(path: str) -> tuple[bool, str | None]:
                 try:
                     ElementTree.fromstring(archive.read(required_part))  # nosec B314
                 except ElementTree.ParseError:
-                    return False, _("El archivo XLSX está dañado o no es válido.")
+                    return False, _(EL_ARCHIVO_XLSX_ESTA_DANADO_O_NO_ES_VALIDO)
     except (OSError, zipfile.BadZipFile):
-        return False, _("El archivo XLSX está dañado o no es válido.")
+        return False, _(EL_ARCHIVO_XLSX_ESTA_DANADO_O_NO_ES_VALIDO)
     return True, None
 
 
@@ -444,9 +447,7 @@ def parse_xlsx_lines() -> ResponseReturnValue:
         # partes obligatorias y ParseError cuando el XML está malformado; la
         # ruta responde 400 accionable en lugar de 500.
         return (
-            jsonify(
-                {"valid": False, "errors": [{"field": "file", "message": _("El archivo XLSX está dañado o no es válido.")}]}
-            ),
+            jsonify({"valid": False, "errors": [{"field": "file", "message": _(EL_ARCHIVO_XLSX_ESTA_DANADO_O_NO_ES_VALIDO)}]}),
             400,
         )
     except (OSError, ValueError) as exc:
@@ -531,7 +532,9 @@ def _validate_complete_journal_import(
 ) -> None:
     """Validate imported lines together with the lines already in the voucher."""
     from cacao_accounting.contabilidad.journal_service import (
+        _apply_journal_rounding,
         _normalize_journal_payload,
+        _resolve_journal_books,
         _validate_ar_ap_lines,
         _validate_balanced_lines,
         _validate_line_books,
@@ -561,7 +564,9 @@ def _validate_complete_journal_import(
                 "lines": normalized_rows,
             }
         )
-        _validate_balanced_lines(data)
+        books = _resolve_journal_books(data)
+        data = _apply_journal_rounding(data, books)
+        _validate_balanced_lines(data, books=books)
         _validate_line_books(company_id, data.books, data.lines)
         _validate_ar_ap_lines(company_id, data.lines)
     except (ValueError, InvalidOperation) as exc:
