@@ -1234,7 +1234,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_notes_payment_status_1570.py` | 12 | audited; KEEP 12: factura, nota de débito, nota de crédito y devolución con saldo 10 informan “pending_collection”; con saldo 0 informan “paid”; los tres subtipos con saldo 4 informan “partially_paid”; un tipo sin saldo devuelve `None`; baseline/final 12 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1570 |
 | `tests/test_sales_order_closed_cancel_reservation.py` | 6 | audited; REFACTOR 1: copyright y acentos. KEEP 6: liberar una orden cerrada es idempotente; la cancelación autorizada deja `released` y reserva 5; una aprobación tardía no consume reservas ajenas; cierre/cancelación serializan y dejan 5; una DN no restaura la reserva si el cierre gana; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.27 por R0915/C0411); commit local pendiente de push; Refs: #1820 |
 | `tests/test_sales_order_duplicate_discount_warehouse_1798.py` | 1 | audited; REFACTOR 1: actualiza la llamada a `_source_line_discount` con la moneda requerida (evita TypeError). KEEP 1: la orden duplicada conserva descuento 10/10, neto 90 y bodega BOD01, y el helper devuelve 10/10/90; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #1798 |
-| `tests/test_sales_order_exposure_line_relations.py` | 12 | pending |
+| `tests/test_sales_order_exposure_line_relations.py` | 12 | audited; REFACTOR 1: docstrings, `del entorno_contable` y acentos, Pylint 10/10. KEEP 12: la exposición 300 baja a 200 por relación total, 260 por relación parcial 40, 200 por cabecera o entrega; la validación previa descuenta la factura actual por línea, multiorden deja 250, cabecera/entrega no duplican, la nota de débito suma 300 y documentos no positivos no descuentan; baseline/final 12 passed con xdist; seis linters OK; commit local pendiente de push; Refs: #2122, #2300 |
 | `tests/test_sales_order_exposure_real_flow_2300.py` | 1 | pending |
 | `tests/test_sales_order_return_closure.py` | 1 | pending |
 | `tests/test_sales_order_service_status_1592.py` | 7 | pending |
@@ -9462,6 +9462,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: la firma desactualizada impedía ejecutar la verificación; el fix restaura la cobertura del contrato. No se ejecutó mutación nueva porque el producto no cambió.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1798.
+
+### Revisión individual: `tests/test_sales_order_exposure_line_relations.py`
+
+- Módulo: O2C / exposición de órdenes por línea y validación de crédito (#2122, #2300).
+- Línea base y final: 12 passed en 20.84 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se agregaron docstrings, `del entorno_contable` y se corrigieron acentos; Pylint 10/10. KEEP 12: exposición 300→200 por relación total; 260 con relación 40; 200 por cabecera o entrega; la validación previa descuenta la factura actual por línea; multiorden queda en 250 y bloquea con límite 375; cabecera/entrega no duplican; la nota de débito actual suma 300; crédito, devolución y débito no positivo no descuentan.
+- Recálculo/contrato: 300 - 100 = 200; 300 - 40 = 260; 600 - 350 = 250. Las relaciones de línea, cabecera y entrega no deben duplicar el mismo importe. Las pruebas usan el servicio y documentos reales.
+- Capacidad de detección: descontar dos veces la misma factura liberaría crédito indebido. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app compartida con limpieza; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2122.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
