@@ -20,6 +20,7 @@ from sqlalchemy import inspect, select
 
 from cacao_accounting.compras import purchase_sourcing_service
 from cacao_accounting.compras.purchase_request_comparison_service import (
+    create_purchase_orders_from_comparison,
     create_purchase_request_comparison,
     finalize_purchase_request_comparison,
     save_purchase_request_comparison_draft,
@@ -39,6 +40,7 @@ from cacao_accounting.database import (
     PurchaseQuotationItem,
     PurchaseRequest,
     PurchaseRequestComparison,
+    PurchaseOrder,
     PurchaseRequestComparisonLine,
     PurchaseRequestComparisonOffer,
     PurchaseRequestItem,
@@ -76,11 +78,13 @@ def _seed_request_and_offer(entorno) -> dict[str, str]:
             qty_in_base_uom=Decimal("1"),
             uom="UND",
         )
+        proveedor_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
         cotizacion = SupplierQuotation(
             company="cacao",
             posting_date=FECHA,
             docstatus=1,
             document_no=f"SC-2438-{sufijo}",
+            supplier_id=proveedor_id,
             supplier_name=f"Proveedor {sufijo}",
             transaction_currency="NIO",
             base_currency="NIO",
@@ -155,6 +159,15 @@ def test_comparison_lifecycle_with_controls_enforced(entorno_contable_aislado):
         assert comparativo.status == "finalized"
         assert comparativo.authorized_at is not None
         assert linea.authorized_by == user_id
+
+        orders = create_purchase_orders_from_comparison(comparativo, user_id)
+        database.session.commit()
+        assert len(orders) == 1
+        assert (
+            database.session.execute(select(PurchaseOrder).filter_by(id=orders[0].id)).scalar_one().id == orders[0].id
+        )
+        assert comparativo.status == "used"
+        assert comparativo.used_at is not None
 
 
 def test_direct_comparison_insert_stays_blocked_with_controls(entorno_contable_aislado):
