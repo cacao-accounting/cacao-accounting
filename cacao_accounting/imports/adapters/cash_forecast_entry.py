@@ -95,13 +95,14 @@ class CashForecastEntryAdapter(BaseImportAdapter):
             entry_type = self._normalize_entry_type(row.get("type"))
             if entry_type is None:
                 raise ValueError(_("El tipo debe ser Income o Expense."))
+            currency = _text(row.get("currency"), "NIO")
             entries.append(
                 {
                     "forecast_id": _text(row.get("forecast_id")),
                     "type": entry_type,
                     "concept": _text(row.get("concept")),
-                    "currency": _text(row.get("currency"), "NIO"),
-                    "amount": _finite_amount(row.get("amount"), _text(row.get("currency"))),
+                    "currency": currency,
+                    "amount": _finite_amount(row.get("amount"), currency),
                     "estimated_date": estimated_date,
                     "notes": _text(row.get("notes")),
                     "created_by": context.get("created_by"),
