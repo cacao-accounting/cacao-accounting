@@ -4,6 +4,7 @@
 """Controlador de rutas para el Pronóstico de Flujo de Caja."""
 
 from datetime import date
+from decimal import Decimal
 from urllib.parse import unquote, urlsplit
 from flask import abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -314,6 +315,20 @@ def cash_forecast_delete(forecast_id):
     return redirect(url_for("bancos.cash_forecast_list", company=company))
 
 
+def _parse_cash_forecast_entry_form() -> tuple[str, str, str, Decimal, date, str] | None:
+    """Lee y valida los campos del formulario de movimiento proyectado."""
+    type_ = _normalize_cash_forecast_entry_type(request.form.get("type"))
+    concept = request.form.get("concept", "").strip()
+    currency = request.form.get("currency")
+    amount = quantize_cash_forecast_amount(request.form.get("amount", "0"), currency)
+    estimated_date = date.fromisoformat(request.form.get("estimated_date", ""))
+    notes = request.form.get("notes", "").strip()
+    if not concept or not currency or not estimated_date:
+        flash(_("Todos los campos obligatorios deben tener valores válidos."), "danger")
+        return None
+    return type_, concept, currency, amount, estimated_date, notes
+
+
 @bancos.route("/cash-forecast/<forecast_id>/entry/add", methods=["POST"])
 @modulo_activo("cash")
 @login_required
@@ -331,16 +346,9 @@ def cash_forecast_entry_add(forecast_id):
         return redirect(url_for(CASH_FORECAST_DETAIL_ENDPOINT, forecast_id=forecast.id))
 
     try:
-        type_ = _normalize_cash_forecast_entry_type(request.form.get("type"))
-        concept = request.form.get("concept", "").strip()
-        currency = request.form.get("currency")
-        amount = quantize_cash_forecast_amount(request.form.get("amount", "0"), currency)
-        estimated_date = date.fromisoformat(request.form.get("estimated_date", ""))
-        notes = request.form.get("notes", "").strip()
-
-        if not concept or not currency or not estimated_date:
-            flash(_("Todos los campos obligatorios deben tener valores válidos."), "danger")
-        else:
+        parsed = _parse_cash_forecast_entry_form()
+        if parsed is not None:
+            type_, concept, currency, amount, estimated_date, notes = parsed
             validate_forecast_entry_date(forecast, estimated_date)
             entry = CashForecastEntry(
                 forecast_id=forecast.id,
@@ -550,16 +558,9 @@ def cash_forecast_entry_edit(forecast_id, entry_id):
         abort(404)
 
     try:
-        type_ = _normalize_cash_forecast_entry_type(request.form.get("type"))
-        concept = request.form.get("concept", "").strip()
-        currency = request.form.get("currency")
-        amount = quantize_cash_forecast_amount(request.form.get("amount", "0"), currency)
-        estimated_date = date.fromisoformat(request.form.get("estimated_date", ""))
-        notes = request.form.get("notes", "").strip()
-
-        if not concept or not currency or not estimated_date:
-            flash(_("Todos los campos obligatorios deben tener valores válidos."), "danger")
-        else:
+        parsed = _parse_cash_forecast_entry_form()
+        if parsed is not None:
+            type_, concept, currency, amount, estimated_date, notes = parsed
             validate_forecast_entry_date(forecast, estimated_date)
             entry.type = type_
             entry.concept = concept

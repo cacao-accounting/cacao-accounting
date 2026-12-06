@@ -481,98 +481,104 @@ def _outstanding_result(balance: Decimal, *, is_return: bool, signed: bool) -> D
     return outstanding
 
 
+def _note_relation_amount_subquery(
+    *,
+    document_type: str,
+    document_id: str,
+    company: str | None,
+    as_of_date: date,
+    invoice_model: Any,
+    relation_types: tuple[str, ...],
+    target_types: tuple[str, ...],
+):
+    """Construye la subconsulta de importes de notas aplicadas a un documento."""
+    return (
+        select(
+            DocumentRelation.source_id.label("source_id"),
+            DocumentRelation.target_id.label("target_id"),
+            case(
+                (
+                    func.sum(case((DocumentRelation.source_item_id != "", 1), else_=0)) > 0,
+                    func.sum(case((DocumentRelation.source_item_id != "", DocumentRelation.amount), else_=0)),
+                ),
+                (
+                    func.sum(case((DocumentRelation.relation_type == "invoice_reversal", 1), else_=0)) > 0,
+                    func.max(
+                        case((DocumentRelation.relation_type == "invoice_reversal", DocumentRelation.amount), else_=None)
+                    ),
+                ),
+                else_=func.sum(DocumentRelation.amount),
+            ).label("amount"),
+        )
+        .join(
+            invoice_model,
+            (DocumentRelation.target_id == invoice_model.id) & DocumentRelation.target_type.in_(relation_types),
+        )
+        .where(
+            DocumentRelation.source_type == document_type,
+            DocumentRelation.source_id == document_id,
+            _relation_active_at_cutoff(as_of_date),
+            DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+            _document_active_at_cutoff(invoice_model, as_of_date),
+            invoice_model.company == company,
+            invoice_model.document_type.in_(target_types),
+            invoice_model.posting_date <= as_of_date,
+        )
+        .group_by(DocumentRelation.source_id, DocumentRelation.target_id)
+        .subquery()
+    )
+
+
+def _sum_applied_note_amounts(
+    *,
+    document_type: str,
+    document_id: str,
+    company: str | None,
+    as_of_date: date,
+    target_types: tuple[str, ...],
+) -> Decimal:
+    """Suma las notas aplicadas en ventas y compras para los tipos indicados."""
+    total = Decimal("0")
+    invoice_models = (
+        (SalesInvoice, ("sales_invoice", "sales_credit_note", "sales_debit_note", "sales_return")),
+        (PurchaseInvoice, ("purchase_invoice", "purchase_credit_note", "purchase_debit_note")),
+    )
+    for invoice_model, relation_types in invoice_models:
+        subquery = _note_relation_amount_subquery(
+            document_type=document_type,
+            document_id=document_id,
+            company=company,
+            as_of_date=as_of_date,
+            invoice_model=invoice_model,
+            relation_types=relation_types,
+            target_types=target_types,
+        )
+        total += decimal_or_zero(database.session.execute(select(func.sum(subquery.c.amount))).scalar())
+    return total
+
+
 def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
     """Suma el monto de notas de credito/debito aplicadas y posteadas al documento."""
     raw_document_type = getattr(document, "document_type", None) or getattr(document, "__tablename__", "")
     document_type = normalize_doctype(str(raw_document_type or ""))
     document_id = getattr(document, "id", "")
     company = getattr(document, "company", None)
-
-    def _sum_notes(target_types: tuple[str, ...]) -> Decimal:
-        query = (
-            select(
-                DocumentRelation.source_id.label("source_id"),
-                DocumentRelation.target_id.label("target_id"),
-                case(
-                    (
-                        func.sum(case((DocumentRelation.source_item_id != "", 1), else_=0)) > 0,
-                        func.sum(case((DocumentRelation.source_item_id != "", DocumentRelation.amount), else_=0)),
-                    ),
-                    (
-                        func.sum(case((DocumentRelation.relation_type == "invoice_reversal", 1), else_=0)) > 0,
-                        func.max(
-                            case((DocumentRelation.relation_type == "invoice_reversal", DocumentRelation.amount), else_=None)
-                        ),
-                    ),
-                    else_=func.sum(DocumentRelation.amount),
-                ).label("amount"),
-            )
-            .join(
-                SalesInvoice,
-                (DocumentRelation.target_id == SalesInvoice.id)
-                & DocumentRelation.target_type.in_(("sales_invoice", "sales_credit_note", "sales_debit_note", "sales_return")),
-            )
-            .where(
-                DocumentRelation.source_type == document_type,
-                DocumentRelation.source_id == document_id,
-                _relation_active_at_cutoff(as_of_date),
-                DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
-                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-                _document_active_at_cutoff(SalesInvoice, as_of_date),
-                SalesInvoice.company == company,
-                SalesInvoice.document_type.in_(target_types),
-                SalesInvoice.posting_date <= as_of_date,
-            )
-            .group_by(DocumentRelation.source_id, DocumentRelation.target_id)
-            .subquery()
-        )
-        res = database.session.execute(select(func.sum(query.c.amount))).scalar() or Decimal("0")
-
-        query_purchase = (
-            select(
-                DocumentRelation.source_id.label("source_id"),
-                DocumentRelation.target_id.label("target_id"),
-                case(
-                    (
-                        func.sum(case((DocumentRelation.source_item_id != "", 1), else_=0)) > 0,
-                        func.sum(case((DocumentRelation.source_item_id != "", DocumentRelation.amount), else_=0)),
-                    ),
-                    (
-                        func.sum(case((DocumentRelation.relation_type == "invoice_reversal", 1), else_=0)) > 0,
-                        func.max(
-                            case((DocumentRelation.relation_type == "invoice_reversal", DocumentRelation.amount), else_=None)
-                        ),
-                    ),
-                    else_=func.sum(DocumentRelation.amount),
-                ).label("amount"),
-            )
-            .join(
-                PurchaseInvoice,
-                (DocumentRelation.target_id == PurchaseInvoice.id)
-                & DocumentRelation.target_type.in_(("purchase_invoice", "purchase_credit_note", "purchase_debit_note")),
-            )
-            .where(
-                DocumentRelation.source_type == document_type,
-                DocumentRelation.source_id == document_id,
-                _relation_active_at_cutoff(as_of_date),
-                DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
-                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-                _document_active_at_cutoff(PurchaseInvoice, as_of_date),
-                PurchaseInvoice.company == company,
-                PurchaseInvoice.document_type.in_(target_types),
-                PurchaseInvoice.posting_date <= as_of_date,
-            )
-            .group_by(DocumentRelation.source_id, DocumentRelation.target_id)
-            .subquery()
-        )
-        res_p = database.session.execute(select(func.sum(query_purchase.c.amount))).scalar() or Decimal("0")
-
-        return decimal_or_zero(res) + decimal_or_zero(res_p)
-
-    res_credit = _sum_notes(("sales_credit_note", "sales_return", "purchase_credit_note"))
-    res_debit = _sum_notes(("sales_debit_note", "purchase_debit_note"))
-
-    return res_credit - res_debit
+    credit = _sum_applied_note_amounts(
+        document_type=document_type,
+        document_id=document_id,
+        company=company,
+        as_of_date=as_of_date,
+        target_types=("sales_credit_note", "sales_return", "purchase_credit_note"),
+    )
+    debit = _sum_applied_note_amounts(
+        document_type=document_type,
+        document_id=document_id,
+        company=company,
+        as_of_date=as_of_date,
+        target_types=("sales_debit_note", "purchase_debit_note"),
+    )
+    return credit - debit
 
 
 def _compute_applied_credit_amount(document: Any, as_of_date: date) -> Decimal:
