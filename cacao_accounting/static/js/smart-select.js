@@ -93,6 +93,8 @@
         search: config.initialLabel || '',
         selectedValue: normalizeValue(config.initialValue) || '',
         selectedLabel: config.initialLabel || '',
+        syncModel: config.syncModel || null,
+        syncLabelModel: config.syncLabelModel || null,
         options: [],
         open: false,
         loading: false,
@@ -130,7 +132,33 @@
 
           if (typeof this.$watch === 'function') {
             this.$watch('selectedValue', this.handleSelectedValueChange.bind(this));
+            if (this.syncModel) {
+              this.$watch(this.syncModel, this.applyExternalSelection.bind(this));
+            }
+            if (this.syncLabelModel) {
+              this.$watch(this.syncLabelModel, this.applyExternalLabel.bind(this));
+            }
           }
+        },
+
+        applyExternalSelection(value) {
+          const normalized = normalizeValue(value) || '';
+          if (normalized === this.selectedValue) return;
+          this.selectedValue = normalized;
+          if (!normalized) {
+            this.selectedLabel = '';
+            this.search = '';
+          } else if (!this.search) {
+            this.search = normalized;
+          }
+          this.syncFilledState();
+        },
+
+        applyExternalLabel(value) {
+          const label = normalizeValue(value) || '';
+          if (!label || label === this.selectedLabel) return;
+          this.selectedLabel = label;
+          this.search = label;
         },
 
         destroy() {

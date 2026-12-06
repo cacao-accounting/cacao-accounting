@@ -298,7 +298,7 @@ class SettlementEngine:
         settlement_rate: Decimal,
     ) -> tuple[Decimal, Decimal]:
         """Calcula efectivo solicitado y brecha comparando valores en moneda compañía."""
-        settlement_in_payment_currency = (settlement_amount * document_rate / settlement_rate).quantize(Decimal("0.000000001"))
+        settlement_in_payment_currency = settlement_amount * document_rate / settlement_rate
         requested_cash_amount = (
             actual_cash_amount
             if actual_cash_amount is not None
@@ -361,9 +361,7 @@ class SettlementEngine:
         unrealized_rate = settlement_rate
         if foreign_settlement:
             effective_settlement_rate = settlement_rate or Decimal("0")
-            settlement_for_difference = (
-                settlement_amount * (document_rate or Decimal("1")) / effective_settlement_rate
-            ).quantize(Decimal("0.000000001"))
+            settlement_for_difference = settlement_amount * (document_rate or Decimal("1")) / effective_settlement_rate
             unrealized_rate = document_rate
         exchange_difference, carried_balance_company = self._calculate_exchange_difference(
             open_balance=open_balance,

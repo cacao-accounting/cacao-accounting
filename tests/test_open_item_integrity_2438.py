@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from cacao_accounting.database import ARAPOpenItem, Accounts, Party, PurchaseInvoiceReceiptAllocation, database
 
@@ -72,6 +72,59 @@ def test_open_item_original_amount_rejects_core_connection_rewrite(entorno_conta
         persisted = database.session.get(ARAPOpenItem, item.id)
         assert persisted is not None
         assert persisted.original_amount == Decimal("100.00")
+
+
+def test_open_item_original_amount_rejects_core_session_rewrite(entorno_contable_aislado):
+    """Una sentencia Core ejecutada en la sesión tampoco reescribe el original."""
+    app = entorno_contable_aislado.app
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    with app.app_context():
+        item = _open_item()
+        with pytest.raises(ValueError, match="inmutable"):
+            database.session.execute(
+                update(ARAPOpenItem).where(ARAPOpenItem.id == item.id).values(original_amount=Decimal("90.00"))
+            )
+            database.session.commit()
+        database.session.rollback()
+
+        persisted = database.session.get(ARAPOpenItem, item.id)
+        assert persisted is not None
+        assert persisted.original_amount == Decimal("100.00")
+
+
+def test_open_item_identity_columns_are_immutable(entorno_contable_aislado):
+    """La identidad documental de una partida abierta no puede reescribirse."""
+    app = entorno_contable_aislado.app
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    with app.app_context():
+        item = _open_item()
+        item.currency = "USD"
+        with pytest.raises(ValueError, match="identidad"):
+            database.session.commit()
+        database.session.rollback()
+
+        persisted = database.session.get(ARAPOpenItem, item.id)
+        assert persisted is not None
+        assert persisted.currency == "NIO"
+
+
+def test_open_item_cannot_be_deleted(entorno_contable_aislado):
+    """Una partida abierta no se elimina ni por ORM ni por Core."""
+    app = entorno_contable_aislado.app
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    with app.app_context():
+        item = _open_item()
+        database.session.delete(item)
+        with pytest.raises(ValueError, match="eliminan"):
+            database.session.commit()
+        database.session.rollback()
+
+        persisted = database.session.get(ARAPOpenItem, item.id)
+        assert persisted is not None
+        with pytest.raises(ValueError, match="eliminan"):
+            with database.engine.begin() as connection:
+                connection.execute(delete(ARAPOpenItem).where(ARAPOpenItem.id == item.id))
+        assert database.session.get(ARAPOpenItem, item.id) is not None
 
 
 def test_allocation_insert_requires_audited_flow_scope(entorno_contable_aislado):

@@ -1671,6 +1671,119 @@ describe('transaction-form', function () {
     assert.deepStrictEqual(component.sourceItems, []);
   });
 
+  it('blocks source hydration when the captured header conflicts', async function () {
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        items: [{ item_code: 'ART01', qty: '1', uom: 'UND', rate: '5' }],
+        header: { party: 'supplier-2', party_label: 'Proveedor B', transaction_currency: 'USD' },
+        conflicts: [{ field: 'party', current: 'supplier-1', source: 'supplier-2' }],
+      }),
+    });
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      initialHeader: { company: 'company-a', party_type: 'supplier', party: 'supplier-1', party_label: 'Proveedor A' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.sourceDocuments = [{ source_id: 'PO-001', selected: true }];
+
+    await component.fetchSourceItems();
+
+    assert.match(component.sourceLoadError, /party/);
+    assert.match(component.sourceLoadError, /supplier-1/);
+    assert.match(component.sourceLoadError, /supplier-2/);
+    assert.strictEqual(component.header.party, 'supplier-1');
+    assert.ok(!component.header.transaction_currency);
+    assert.deepStrictEqual(component.sourceItems, []);
+    component.applySource();
+    assert.strictEqual(component.lines.length, 1);
+  });
+
+  it('clears stale source conflicts when the selection is emptied', async function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.sourceDocuments = [];
+    component.sourceConflicts = [{ field: 'party', current: 'a', source: 'b' }];
+    component.sourceLoadError = 'conflicto previo';
+
+    await component.fetchSourceItems();
+    assert.deepStrictEqual(component.sourceConflicts, []);
+    assert.strictEqual(component.sourceLoadError, '');
+
+    component.sourceConflicts = [{ field: 'party', current: 'a', source: 'b' }];
+    component.sourceLoadError = 'conflicto previo';
+    component.invalidateSourceSelection();
+    assert.deepStrictEqual(component.sourceConflicts, []);
+    assert.strictEqual(component.sourceLoadError, '');
+  });
+
+  it('applies an unconflicted source header and preserves target profile', async function () {
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        items: [{ item_code: 'ART01', qty: '1', uom: 'UND', rate: '5' }],
+        header: { party: 'supplier-1', party_label: 'Proveedor A', transaction_currency: 'USD', party_type: 'supplier', payment_type: 'pay' },
+        conflicts: [],
+      }),
+    });
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      initialHeader: { company: 'company-a', party_type: 'supplier', party: 'supplier-1', party_label: 'Proveedor A' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.sourceDocuments = [{ source_id: 'PO-001', selected: true }];
+
+    await component.fetchSourceItems();
+
+    assert.strictEqual(component.sourceLoadError, '');
+    assert.strictEqual(component.header.transaction_currency, 'USD');
+    assert.deepStrictEqual(component.sourceItems.map((item) => item.item_code), ['ART01']);
+  });
+
+  it('copies warehouse, description and analytic dimensions from source lines', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    const line = component.createLineFromSourceItem({
+      item_code: 'ART01',
+      item_name: 'Artículo',
+      description: 'Descripción origen',
+      qty: '2',
+      uom: 'UND',
+      rate: '5',
+      warehouse: 'BOD01',
+      cost_center_code: 'CC1',
+      unit_code: 'U1',
+      project_code: 'P1',
+      source_type: 'purchase_order',
+      source_id: 'po-1',
+      source_item_id: 'po-item-1',
+    });
+    assert.strictEqual(line.description, 'Descripción origen');
+    assert.strictEqual(line.warehouse, 'BOD01');
+    assert.strictEqual(line.cost_center, 'CC1');
+    assert.strictEqual(line.unit, 'U1');
+    assert.strictEqual(line.project, 'P1');
+  });
+
   it('ignores URL source errors from an obsolete party context', async function () {
     const pendingRequest = deferred();
     globalThis.fetch = () => pendingRequest.promise;

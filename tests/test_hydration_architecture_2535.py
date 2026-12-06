@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from cacao_accounting.database import (
     GLEntry,
     Party,
+    SalesInvoice,
     SalesOrder,
     SalesOrderItem,
     database,
@@ -270,6 +271,100 @@ def test_pending_lines_api_returns_header_and_remaining_quantity(entorno_contabl
     assert Decimal(data["items"][0]["qty"]) == Decimal("1")
     assert data["header"]["customer_name"] == "Nombre editado"
     assert data["conflicts"] == []
+
+
+def test_pending_lines_api_reports_party_conflict(entorno_contable_aislado):
+    """El navegador recibe el conflicto de tercero con los valores en disputa."""
+    order = _sales_order(number="SO-HYD-API-CONFLICT")
+    other = Party(code="CLI-CONFLICT", name="Cliente en conflicto", is_customer=True)
+    database.session.add(other)
+    database.session.commit()
+    line_id = database.session.execute(select(SalesOrderItem.id).filter_by(sales_order_id=order.id)).scalar_one()
+    client = entorno_contable_aislado.app.test_client()
+    client.post("/login", data={"usuario": "admin", "acceso": "AdminPass!123"}, follow_redirects=True)
+    target_context = {
+        "header": {"company": "cacao", "party": other.id},
+        "lines": [
+            {
+                "source_type": "sales_order",
+                "source_id": order.id,
+                "source_item_id": line_id,
+                "qty": "1",
+            }
+        ],
+    }
+
+    response = client.get(
+        "/api/document-flow/pending-lines",
+        query_string={
+            "source_type": "sales_order",
+            "target_type": "sales_invoice",
+            "source_id": order.id,
+            "company": "cacao",
+            "target_context": json.dumps(target_context),
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    conflict = next(item for item in data["conflicts"] if item["field"] == "party")
+    assert conflict["current"] == other.id
+    assert conflict["source"] == _party("CLI001").id
+
+
+def test_payment_target_profile_must_match_source(entorno_contable_aislado):
+    """Un cobro de venta no puede cargarse sobre un pago a proveedor."""
+    from cacao_accounting.document_flow.hydration import _validate_payment_profiles, get_hydration_spec
+
+    spec = get_hydration_spec("sales_invoice", "payment_entry")
+    with pytest.raises(DocumentFlowError):
+        _validate_payment_profiles([spec], "payment_entry", ("supplier", "pay"))
+
+
+def test_canceled_source_is_rejected_even_for_draft_preview(entorno_contable_aislado):
+    """Un documento anulado nunca hidrata un formulario, ni como borrador."""
+    order = _sales_order(number="SO-HYD-CANCELED")
+    order.docstatus = 2
+    database.session.commit()
+
+    with pytest.raises(DocumentFlowError):
+        prepare_derived_document("sales_order", order.id, "sales_invoice", allow_draft=True)
+
+
+def test_pending_lines_api_rejects_opposite_payment_profile(entorno_contable_aislado):
+    """El endpoint rechaza cargar un cobro de venta sobre un pago a proveedor."""
+    customer = _party("CLI001")
+    invoice = SalesInvoice(
+        company="cacao",
+        document_type="sales_invoice",
+        document_no="SI-HYD-PROFILE",
+        customer_id=customer.id,
+        customer_name=customer.name,
+        posting_date=date(2026, 5, 15),
+        docstatus=1,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+        grand_total=Decimal("100.00"),
+        outstanding_amount=Decimal("100.00"),
+    )
+    database.session.add(invoice)
+    database.session.commit()
+    client = entorno_contable_aislado.app.test_client()
+    client.post("/login", data={"usuario": "admin", "acceso": "AdminPass!123"}, follow_redirects=True)
+
+    response = client.get(
+        "/api/document-flow/pending-lines",
+        query_string={
+            "source_type": "sales_invoice",
+            "target_type": "payment_entry",
+            "source_id": invoice.id,
+            "company": "cacao",
+            "target_context": json.dumps({"header": {"company": "cacao", "party_type": "supplier", "payment_type": "pay"}}),
+        },
+    )
+
+    assert response.status_code == 409
 
 
 def test_create_target_rejects_payload_party_manipulation(entorno_contable_aislado):

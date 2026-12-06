@@ -29118,3 +29118,21 @@ msgstr "The inventory functional currency requires configured decimal precision.
 
 msgid "La cabecera capturada entra en conflicto con el origen seleccionado."
 msgstr "The captured header conflicts with the selected source."
+
+msgid "El documento origen está anulado y no puede derivar un destino."
+msgstr "The source document is cancelled and cannot derive a target document."
+
+msgid "La moneda %(currency)s no tiene una precisión decimal configurada válida."
+msgstr "Currency %(currency)s has no valid configured decimal precision."
+
+msgid "La cuenta de redondeo debe pertenecer a la compañía del documento."
+msgstr "The rounding account must belong to the document company."
+
+msgid "Las partidas abiertas no se eliminan; registre un movimiento compensatorio."
+msgstr "Open items cannot be deleted; record an offsetting movement."
+
+msgid "La identidad y el saldo original de una partida abierta son inmutables."
+msgstr "The identity and original amount of an open item are immutable."
+
+msgid "Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."
+msgstr "Sourcing links must be modified through the audited service."

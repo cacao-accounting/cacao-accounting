@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import inspect, select
+from sqlalchemy import inspect, select, update
 
 from cacao_accounting.compras import purchase_sourcing_service
 from cacao_accounting.compras.purchase_request_comparison_service import (
@@ -143,6 +143,102 @@ def test_sourcing_scope_rejects_writes_to_another_comparison(entorno_contable_ai
             with sourcing_link_transition(first):
                 second.used_at = FECHA
                 database.session.flush()
+        database.session.rollback()
+
+
+def test_sourcing_scope_rejects_new_row_for_another_root(entorno_contable_aislado):
+    """Una fila nueva debe pertenecer al documento raíz del scope."""
+    from cacao_accounting.internal_control_service import sourcing_link_transition
+
+    entorno = entorno_contable_aislado
+    ids = _seed_request_and_offer(entorno)
+    entorno.app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    user_id = _admin_id(entorno)
+    with entorno.app.app_context():
+        solicitud = database.session.get(PurchaseRequest, ids["request_id"])
+        first = create_purchase_request_comparison(solicitud, [ids["quotation_id"]], user_id)
+        second = create_purchase_request_comparison(solicitud, [ids["quotation_id"]], user_id)
+        database.session.commit()
+
+        with pytest.raises(ValueError, match="abastecimiento"):
+            with sourcing_link_transition(first):
+                database.session.add(
+                    PurchaseRequestComparisonOffer(
+                        comparison_id=second.id,
+                        supplier_quotation_id=ids["quotation_id"],
+                    )
+                )
+                database.session.flush()
+        database.session.rollback()
+
+
+def test_sourcing_scope_rejects_core_write_to_another_root(entorno_contable_aislado):
+    """Core no puede modificar filas fuera de las raíces autorizadas."""
+    from cacao_accounting.internal_control_service import sourcing_link_transition
+
+    entorno = entorno_contable_aislado
+    ids = _seed_request_and_offer(entorno)
+    entorno.app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    user_id = _admin_id(entorno)
+    with entorno.app.app_context():
+        solicitud = database.session.get(PurchaseRequest, ids["request_id"])
+        first = create_purchase_request_comparison(solicitud, [ids["quotation_id"]], user_id)
+        second = create_purchase_request_comparison(solicitud, [ids["quotation_id"]], user_id)
+        database.session.commit()
+
+        with pytest.raises(ValueError, match="abastecimiento"):
+            with sourcing_link_transition(first):
+                with database.engine.begin() as connection:
+                    connection.execute(
+                        update(PurchaseRequestComparisonOffer)
+                        .where(PurchaseRequestComparisonOffer.comparison_id == second.id)
+                        .values(supplier_quotation_id=ids["quotation_id"])
+                    )
+        database.session.rollback()
+
+
+def test_sourcing_scope_rejects_immutable_field_change(entorno_contable_aislado):
+    """El scope no autoriza cambiar la relación raíz de una fila existente."""
+    from cacao_accounting.internal_control_service import sourcing_link_transition
+
+    entorno = entorno_contable_aislado
+    ids = _seed_request_and_offer(entorno)
+    entorno.app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    user_id = _admin_id(entorno)
+    with entorno.app.app_context():
+        solicitud = database.session.get(PurchaseRequest, ids["request_id"])
+        comparison = create_purchase_request_comparison(solicitud, [ids["quotation_id"]], user_id)
+        database.session.commit()
+
+        with pytest.raises(ValueError, match="abastecimiento"):
+            with sourcing_link_transition(comparison):
+                comparison.purchase_request_id = ids["request_id"]
+                comparison.company = "otra"
+                database.session.flush()
+        database.session.rollback()
+
+
+def test_sourcing_scope_rejects_core_immutable_field_change(entorno_contable_aislado):
+    """Core tampoco puede reescribir la compañía de una fila autorizada."""
+    from cacao_accounting.internal_control_service import sourcing_link_transition
+
+    entorno = entorno_contable_aislado
+    ids = _seed_request_and_offer(entorno)
+    entorno.app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    user_id = _admin_id(entorno)
+    with entorno.app.app_context():
+        solicitud = database.session.get(PurchaseRequest, ids["request_id"])
+        comparison = create_purchase_request_comparison(solicitud, [ids["quotation_id"]], user_id)
+        database.session.commit()
+
+        with pytest.raises(ValueError, match="abastecimiento"):
+            with sourcing_link_transition(comparison):
+                with database.engine.begin() as connection:
+                    connection.execute(
+                        update(PurchaseRequestComparison)
+                        .where(PurchaseRequestComparison.id == comparison.id)
+                        .values(company="otra")
+                    )
         database.session.rollback()
 
 

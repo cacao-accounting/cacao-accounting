@@ -1131,6 +1131,25 @@ def _target_source_context(
     )
 
 
+def _validate_target_supplier(target_type: str, company: str, payload: dict[str, Any]) -> None:
+    """Rechaza un proveedor sin rol, inactivo o ajeno antes de persistir el destino."""
+    from cacao_accounting.database import CompanyParty, Party
+
+    supplier_id = payload.get("supplier_id")
+    if not supplier_id or target_type in O2C_CUSTOMER_TARGETS:
+        return
+    supplier = database.session.get(Party, supplier_id)
+    if supplier is None:
+        raise DocumentFlowError(_("El tercero no existe."), 400)
+    if not supplier.is_active or not supplier.is_supplier:
+        raise DocumentFlowError(_("El tercero seleccionado no está habilitado como proveedor."), 400)
+    membership = database.session.execute(
+        database.select(CompanyParty.id).filter_by(party_id=supplier_id, company=company, is_active=True)
+    ).first()
+    if membership is None:
+        raise DocumentFlowError(_("El tercero no está habilitado para la compañía seleccionada."), 400)
+
+
 def _create_target_header(
     target_spec: Any,
     target_type: str,
@@ -1142,6 +1161,7 @@ def _create_target_header(
 ) -> Any:
     """Crea y persiste el header del documento destino."""
     _validate_target_customer(target_type, company, payload)
+    _validate_target_supplier(target_type, company, payload)
     context = source_context or {}
     forbidden = set(getattr(hydration_spec, "forbidden_header", ()))
     if forbidden.intersection(payload):

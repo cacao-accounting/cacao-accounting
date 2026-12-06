@@ -244,7 +244,10 @@ def resolve_source_document(
     document = get_document(source_key, str(source_id))
     if document is None or not document_matches_type(source_key, document):
         raise _document_flow_error(_("Documento origen no encontrado."), 404)
-    if not allow_draft and getattr(document, "docstatus", 0) != 1:
+    docstatus = getattr(document, "docstatus", 0)
+    if docstatus == 2:
+        raise _document_flow_error(_("El documento origen está anulado y no puede derivar un destino."), 409)
+    if not allow_draft and docstatus != 1:
         raise _document_flow_error(_("El documento origen debe estar aprobado antes de derivar un destino."), 409)
     source_company = getattr(document, "company", None)
     if company and source_company and str(source_company) != str(company):
@@ -283,7 +286,7 @@ def _target_header_rules(target_type: str, purpose: str) -> tuple[HeaderRule, ..
             [
                 HeaderRule("supplier_id", "supplier_id", required=purpose not in {"quotation", "order"}),
                 HeaderRule("supplier_name", "supplier_name"),
-                HeaderRule("party", "supplier_id"),
+                HeaderRule("party", "supplier_id", required=purpose not in {"quotation", "order"}),
                 HeaderRule("party_label", "supplier_name"),
             ]
         )
@@ -292,7 +295,7 @@ def _target_header_rules(target_type: str, purpose: str) -> tuple[HeaderRule, ..
             [
                 HeaderRule("customer_id", "customer_id", required=purpose not in {"quotation", "order"}),
                 HeaderRule("customer_name", "customer_name"),
-                HeaderRule("party", "customer_id"),
+                HeaderRule("party", "customer_id", required=purpose not in {"quotation", "order"}),
                 HeaderRule("party_label", "customer_name"),
             ]
         )
@@ -303,10 +306,10 @@ def _target_header_rules(target_type: str, purpose: str) -> tuple[HeaderRule, ..
     if target_type == "payment_entry":
         rules.extend(
             [
-                HeaderRule("party_id", "supplier_id"),
+                HeaderRule("party_id", "supplier_id", required=True),
                 HeaderRule("party_name", "supplier_name"),
-                HeaderRule("party_type", recalculate=True),
-                HeaderRule("payment_type", recalculate=True),
+                HeaderRule("party_type", recalculate=True, required=True),
+                HeaderRule("payment_type", recalculate=True, required=True),
             ]
         )
     return tuple(rules)
@@ -458,11 +461,13 @@ def _target_currency_and_rate(
         return transaction_currency, None, None
     if transaction_currency == base_currency:
         return transaction_currency, base_currency, Decimal("1")
-    from cacao_accounting.contabilidad.posting_service import _lookup_exchange_rate
+    from cacao_accounting.contabilidad.posting_service import MissingExchangeRateError, _lookup_exchange_rate
 
     try:
         rate = _lookup_exchange_rate(transaction_currency, base_currency, posting_date)
-    except Exception:
+    except MissingExchangeRateError:
+        # La ausencia de tasa es una cortesía informativa en la propuesta; el
+        # posting sigue bloqueando si falta. Otros fallos no se ocultan.
         return transaction_currency, base_currency, None
     return transaction_currency, base_currency, rate
 
@@ -576,13 +581,28 @@ def _validate_payload_header(header: dict[str, Any], payload: dict[str, Any] | N
             )
 
 
-def _validate_payment_profiles(specs: Sequence[HydrationSpec], target_type: str) -> None:
+def _validate_payment_profiles(
+    specs: Sequence[HydrationSpec],
+    target_type: str,
+    target_profile: tuple[str, str] | None = None,
+) -> None:
     """Rechaza orígenes que impliquen direcciones de pago incompatibles."""
     if target_type != "payment_entry" or not specs:
         return
     profiles = {_payment_profile(spec.source_types[0]) for spec in specs}
+    if target_profile is not None:
+        profiles.add(target_profile)
     if len(profiles) > 1:
-        raise _document_flow_error("No se pueden mezclar orígenes de pago y cobro en el mismo documento.", 409)
+        raise _document_flow_error(_("No se pueden mezclar orígenes de pago y cobro en el mismo documento."), 409)
+
+
+def _target_payment_profile(target_context: dict[str, Any]) -> tuple[str, str] | None:
+    """Extrae el perfil ya elegido en el destino, si existe."""
+    party_type = str(target_context.get("party_type") or "").strip().lower()
+    payment_type = str(target_context.get("payment_type") or "").strip().lower()
+    if party_type in {"supplier", "customer"} and payment_type in {"pay", "receive"}:
+        return party_type, payment_type
+    return None
 
 
 def prepare_source_context(
@@ -726,21 +746,27 @@ def _append_documents(
     *,
     purpose: str | None,
     company: str,
+    target_profile: tuple[str, str] | None = None,
 ) -> tuple[list[Any], HydrationSpec | None]:
-    """Resuelve documentos y especificacion para incorporar lineas."""
+    """Resuelve documentos y especificacion para incorporar lineas.
+
+    Los borradores se admiten para previsualizar el formulario destino. La
+    persistencia y el posting vuelven a validar el estado con los servicios
+    del flujo, por lo que un documento anulado nunca se hidrata.
+    """
     target_key = normalize_doctype(target_type)
     documents: list[Any] = []
     specs: list[HydrationSpec] = []
     for source in sources:
         source_key = normalize_doctype(str(source.get("source_type") or ""))
         source_id = str(source.get("source_id") or "")
-        documents.append(resolve_source_document(source_key, source_id, company=company or None))
+        documents.append(resolve_source_document(source_key, source_id, company=company or None, allow_draft=True))
         specs.append(get_hydration_spec(source_key, target_key, purpose=purpose))
     if not documents:
         return [], None
     if not specs[0].allow_multiple_sources and len(documents) > 1:
         raise _document_flow_error(_("Este flujo solo admite un documento origen."), 409)
-    _validate_payment_profiles(specs, target_key)
+    _validate_payment_profiles(specs, target_key, target_profile)
     return documents, specs[0]
 
 
@@ -798,6 +824,19 @@ def _append_candidate_lines(
     return projected
 
 
+def _target_posting_date(target_context: dict[str, Any]) -> date:
+    """Respeta la fecha ya elegida en el destino para resolver la tasa."""
+    raw = target_context.get("posting_date")
+    if isinstance(raw, date):
+        return raw
+    if raw:
+        try:
+            return date.fromisoformat(str(raw))
+        except ValueError:
+            pass
+    return date.today()
+
+
 def prepare_append_source_lines(
     target_type: str,
     target_context: dict[str, Any],
@@ -816,10 +855,17 @@ def prepare_append_source_lines(
     """
     target_key = normalize_doctype(target_type)
     resolved_company = str(company or target_context.get("company") or "")
-    documents, spec = _append_documents(target_type, sources, purpose=purpose, company=resolved_company)
+    target_profile = _target_payment_profile(target_context)
+    documents, spec = _append_documents(
+        target_type,
+        sources,
+        purpose=purpose,
+        company=resolved_company,
+        target_profile=target_profile,
+    )
     if spec is None:
         return {"header": {}, "lines": [], "conflicts": [], "sources": []}
-    header = _build_header(documents, spec, company=resolved_company, posting_date=date.today())
+    header = _build_header(documents, spec, company=resolved_company, posting_date=_target_posting_date(target_context))
     header_updates, conflicts = _merge_append_header(target_context, header, spec)
     existing_qty = _existing_line_quantities(target_context)
     projected = _append_candidate_lines(

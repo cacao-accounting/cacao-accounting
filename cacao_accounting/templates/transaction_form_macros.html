@@ -55,6 +55,8 @@
     locked: {{ locked_expr }},
     initialValue: {{ initial_value_expr if initial_value_expr else initial_value | tojson }},
     initialLabel: {{ initial_label_expr if initial_label_expr else initial_label | tojson }},
+    syncModel: {{ x_model | tojson if x_model else "null" }},
+    syncLabelModel: {{ initial_label_expr | tojson if initial_label_expr else "null" }},
     onSelect: {{ on_select if on_select else "null" }},
     onClear: {{ on_clear if on_clear else "null" }},
     messages: {
@@ -595,7 +597,19 @@
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Cerrar') }}"></button>
       </div>
       <div class="modal-body">
-        <div class="alert alert-danger" role="alert" x-show="sourceLoadError" x-text="sourceLoadError" x-cloak></div>
+        <div class="alert alert-danger" role="alert" x-show="sourceLoadError" x-cloak>
+          <div x-text="sourceLoadError"></div>
+          <ul class="mb-0 mt-2" x-show="sourceConflicts.length">
+            <template x-for="(conflict, index) in sourceConflicts" :key="`${conflict.field}-${index}`">
+              <li>
+                <strong x-text="conflict.field"></strong>:
+                <span x-text="conflict.current"></span>
+                <span aria-hidden="true">→</span>
+                <span x-text="conflict.source"></span>
+              </li>
+            </template>
+          </ul>
+        </div>
         {# --- Step 1: Search and Select Documents --- #}
         <div x-show="autofillStep === 1">
           <div class="row g-2 mb-3">

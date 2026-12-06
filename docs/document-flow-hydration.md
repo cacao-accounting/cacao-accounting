@@ -42,9 +42,11 @@ con identificador y etiqueta visible, moneda transaccional, moneda funcional,
 tasa resuelta para la fecha del destino y logisticas/dimensiones aplicables.
 Las líneas se proyectan con cantidades pendientes y referencias de origen.
 
-`allow_draft=True` se usa solo en formularios que históricamente permiten
-derivar una orden desde una solicitud o cotización en borrador. No se usa para
-persistir evidencia ni para postear.
+`allow_draft=True` se usa en los formularios que previsualizan un destino desde
+una orden, recepción o documento en borrador. Los documentos anulados
+(`docstatus == 2`) se rechazan siempre. La persistencia y el posting vuelven a
+validar el estado con los servicios canónicos; la hidratación nunca postea ni
+crea evidencia financiera.
 
 ### `prepare_append_source_lines`
 

@@ -113,6 +113,10 @@ class InvalidExchangeRateError(PostingError):
     """Tasa de cambio invalida (cero o negativa)."""
 
 
+class MissingExchangeRateError(PostingError):
+    """No existe una tasa de cambio aplicable para la fecha indicada."""
+
+
 def _invalid_exchange_rate_error() -> InvalidExchangeRateError:
     """Error para tasa de cambio no positiva."""
     return InvalidExchangeRateError(_("El tipo de cambio debe ser mayor que cero."))
@@ -1045,7 +1049,7 @@ def _lookup_exchange_rate_details(origin: str, destination: str, posting_date: A
             raise _invalid_exchange_rate_error()
         return Decimal("1") / value, inverse.date
 
-    raise PostingError(
+    raise MissingExchangeRateError(
         _("No existe tipo de cambio registrado para %(origin)s -> %(destination)s en la fecha %(posting_date)s.")
         % {"origin": origin, "destination": destination, "posting_date": posting_date}
     )
@@ -2289,7 +2293,7 @@ def _cross_currency_bank_debit_note_entries(
         destination_quantum = money_quantum(currency_decimals(destination_currency))
     except CurrencyPrecisionError as exc:
         raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
-    destination_amount = (amount * bank_rate / destination_rate).quantize(destination_quantum)
+    destination_amount = quantize_money(amount * bank_rate / destination_rate, currency_decimals(destination_currency))
     debit_context = _ledger_context_with_currency(context, destination_currency, destination_rate)
     entries = [
         _create_gl_entry(
@@ -2348,6 +2352,9 @@ def _append_destination_quantization_rounding(
     rounding_account_id = resolve_rounding_account_id(_company_for(document))
     if not rounding_account_id:
         raise PostingError(_("Configure la cuenta de redondeo antes de contabilizar este documento."))
+    rounding_account = database.session.get(Accounts, rounding_account_id)
+    if rounding_account is None or str(rounding_account.entity) != str(_company_for(document)):
+        raise PostingError(_("La cuenta de redondeo debe pertenecer a la compañía del documento."))
     entries.append(
         create_book_currency_rounding_entry(
             context,
