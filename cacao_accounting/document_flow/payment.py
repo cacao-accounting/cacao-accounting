@@ -1827,7 +1827,10 @@ def apply_advance_to_invoice(
         from cacao_accounting.contabilidad.posting_service import _validate_arap_gl_transition
 
         _validate_arap_gl_transition(payment, as_of_date=allocation_date)
-    refresh_outstanding_amount_cache(invoice)
+        # Un pago en borrador aún no es evidencia contable: refrescar aquí el
+        # saldo de la factura incluiría la referencia pendiente y luego la
+        # aplicación publicada la descontaría otra vez del open item.
+        refresh_outstanding_amount_cache(invoice)
     _maybe_settle_advance_against_invoice(
         payment,
         invoice,

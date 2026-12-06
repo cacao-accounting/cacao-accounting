@@ -1874,7 +1874,6 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
                 from cacao_accounting.withholding_service import create_withholding_certificate
 
                 create_withholding_certificate(document, settlement)
-            _refresh_referenced_outstanding(document)
             return engine_payload.entries
         if _payment_has_realized_fx_difference(document.id):
             raise PostingError(_("Los pagos aplicados con diferencia cambiaria requieren el motor de settlement."))
@@ -1894,7 +1893,6 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
             raise PostingError(_("Tipo de pago no soportado para contabilizacion."))
 
     posted_entries = _add_entries(entries)
-    _refresh_referenced_outstanding(document)
     return posted_entries
 
 
@@ -6111,6 +6109,9 @@ def _post_document_ar_ap(document: Any, entries: Iterable[GLEntry]) -> None:
 
     if isinstance(document, PaymentEntry):
         post_payment_ar_ap(document, entries)
+        # #1512: el saldo de las facturas se refresca después de aplicar el
+        # pago al subledger; hacerlo antes descontaba dos veces la referencia.
+        _refresh_referenced_outstanding(document)
     elif isinstance(document, ComprobanteContable):
         post_journal_ar_ap(document, entries)
     else:
