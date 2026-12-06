@@ -146,9 +146,18 @@ class BankStatementAdapter(BaseImportAdapter):
         except (TypeError, ValueError):
             errors.append(_("Fecha bancaria inválida: %(date)s") % {"date": raw_date})
 
+        amount_errors, _invalid_amount = self._validate_row_amounts(bank_account, row_data)
+        errors.extend(amount_errors)
+        return errors
+
+    def _validate_row_amounts(self, bank_account: BankAccount | None, row_data: Dict[str, Any]) -> tuple[List[str], bool]:
+        """Valida importes de depósito/retiro y reporta si alguno es inválido."""
+        if bank_account is None:
+            return [], False
+        errors: list[str] = []
         amounts: dict[str, Decimal | None] = {}
         invalid_amount = False
-        for field in ("deposit", "withdrawal") if bank_account is not None else ():
+        for field in ("deposit", "withdrawal"):
             try:
                 amounts[field] = self._optional_amount(row_data.get(field), bank_account.currency)
             except (InvalidOperation, TypeError, ValueError) as exc:
@@ -162,12 +171,11 @@ class BankStatementAdapter(BaseImportAdapter):
                 amt = amounts[field]
                 if amt is not None and amt < 0:
                     errors.append(_("El monto bancario en columna '%(field)s' no puede ser negativo.") % {"field": field})
-        if bank_account is not None:
-            if amounts["deposit"] is None and amounts["withdrawal"] is None and not invalid_amount:
-                errors.append(_("La fila bancaria debe contener un depósito o un retiro mayor que cero."))
-            if amounts["deposit"] is not None and amounts["withdrawal"] is not None:
-                errors.append(_("Una fila bancaria no puede contener depósito y retiro simultáneamente."))
-        return errors
+        if amounts["deposit"] is None and amounts["withdrawal"] is None and not invalid_amount:
+            errors.append(_("La fila bancaria debe contener un depósito o un retiro mayor que cero."))
+        if amounts["deposit"] is not None and amounts["withdrawal"] is not None:
+            errors.append(_("Una fila bancaria no puede contener depósito y retiro simultáneamente."))
+        return errors, invalid_amount
 
     def validate_document(self, document_data: List[Dict[str, Any]], context: Dict[str, Any] | None = None) -> List[str]:
         """Valida compañía de la cuenta y período de cada transacción."""

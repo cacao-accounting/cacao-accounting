@@ -363,6 +363,11 @@ def _document_payment_references(document: Any, as_of_date: date | None = None) 
     return references
 
 
+def _with_current_read(query: Any, enabled: bool) -> Any:
+    """Aplica ``FOR UPDATE`` cuando la lectura debe ver el último commit."""
+    return query.with_for_update() if enabled else query
+
+
 def compute_outstanding_amount(
     document: Any,
     as_of_date: date | None = None,
@@ -388,41 +393,42 @@ def compute_outstanding_amount(
     document_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
     is_return = bool(getattr(document, "is_return", False)) or "credit_note" in document_type or "return" in document_type
     current_read = for_update and database.engine.dialect.name == "mysql"
-    ledger_query = select(func.sum(ARAPLedgerEntry.document_amount)).where(
-        ARAPLedgerEntry.document_type == document_type,
-        ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
-        ARAPLedgerEntry.posting_date <= as_of_date,
+    ledger_query = _with_current_read(
+        select(func.sum(ARAPLedgerEntry.document_amount)).where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
+            ARAPLedgerEntry.posting_date <= as_of_date,
+        ),
+        current_read,
     )
-    if current_read:
-        ledger_query = ledger_query.with_for_update()
     grand_total = decimal_or_zero(getattr(document, "grand_total", None))
     ledger_rows = database.session.execute(ledger_query).scalar_one_or_none()
     if ledger_rows is not None:
-        opening_query = (
+        opening_query = _with_current_read(
             select(ARAPLedgerEntry.id)
             .where(
                 ARAPLedgerEntry.document_type == document_type,
                 ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
                 ARAPLedgerEntry.event_type == "opening",
             )
-            .limit(1)
+            .limit(1),
+            current_read,
         )
-        if current_read:
-            opening_query = opening_query.with_for_update()
         opening_exists = database.session.execute(opening_query).scalar_one_or_none()
         balance = decimal_or_zero(ledger_rows) if opening_exists else grand_total + decimal_or_zero(ledger_rows)
         # Pagos/anticipos legacy pueden haberse aplicado después del posting
         # del documento y todavía no tener un evento documental. Se agregan
         # solo las referencias cuyo pago no aparece ya en el ledger, evitando
         # doble descuento de aplicaciones que sí fueron posteadas.
-        represented_query = select(ARAPLedgerEntry.reference_id).where(
-            ARAPLedgerEntry.document_type == document_type,
-            ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
-            ARAPLedgerEntry.event_type == "allocation",
-            ARAPLedgerEntry.posting_date <= as_of_date,
+        represented_query = _with_current_read(
+            select(ARAPLedgerEntry.reference_id).where(
+                ARAPLedgerEntry.document_type == document_type,
+                ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
+                ARAPLedgerEntry.event_type == "allocation",
+                ARAPLedgerEntry.posting_date <= as_of_date,
+            ),
+            current_read,
         )
-        if current_read:
-            represented_query = represented_query.with_for_update()
         represented_payment_ids = set(database.session.execute(represented_query).scalars())
         pending_references = [
             reference
