@@ -162,10 +162,11 @@ class BankStatementAdapter(BaseImportAdapter):
                 amt = amounts[field]
                 if amt is not None and amt < 0:
                     errors.append(_("El monto bancario en columna '%(field)s' no puede ser negativo.") % {"field": field})
-        if amounts["deposit"] is None and amounts["withdrawal"] is None and not invalid_amount:
-            errors.append(_("La fila bancaria debe contener un depósito o un retiro mayor que cero."))
-        if amounts["deposit"] is not None and amounts["withdrawal"] is not None:
-            errors.append(_("Una fila bancaria no puede contener depósito y retiro simultáneamente."))
+        if bank_account is not None:
+            if amounts["deposit"] is None and amounts["withdrawal"] is None and not invalid_amount:
+                errors.append(_("La fila bancaria debe contener un depósito o un retiro mayor que cero."))
+            if amounts["deposit"] is not None and amounts["withdrawal"] is not None:
+                errors.append(_("Una fila bancaria no puede contener depósito y retiro simultáneamente."))
         return errors
 
     def validate_document(self, document_data: List[Dict[str, Any]], context: Dict[str, Any] | None = None) -> List[str]:
