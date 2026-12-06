@@ -1222,7 +1222,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_form_decimal_validation.py` | 15 | audited; REFACTOR 1: `del entorno_contable`. KEEP 15: `abc`, `NaN`, `Infinity` y `-Infinity` en qty/rate lanzan validación, un valor finito conserva 12.75, y el POST real de pedido devuelve el mensaje sin persistir; baseline/final 15 passed con xdist; seis linters OK (Pylint 9.17 por R0913/R0917 del caso parametrizado); commit local pendiente de push; Refs: #1544 |
 | `tests/test_sales_invoice_customer_name_1805.py` | 1 | audited; KEEP 1: al crear la factura se guarda el nombre del cliente y al cambiar de tercero se actualiza el snapshot, conservando `customer_id`, nombre y total 10; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1805 |
 | `tests/test_sales_invoice_delivery_ownership_1812.py` | 5 | audited; KEEP 5: la DN automática no se cancela con factura activa y conserva stock 4; cancelar la factura cancela solo su DN, revierte la propiedad y restaura stock 5; una factura desde DN no cancela la entrega origen; no se genera segunda DN si las líneas ya vienen de una; cancelar la DN revierte la relación con la orden y `delivered_qty` a 0; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1812, #1040 |
-| `tests/test_sales_invoice_detail_type_label.py` | 4 | pending |
+| `tests/test_sales_invoice_detail_type_label.py` | 4 | audited; REFACTOR 1: `del entorno_contable`. KEEP 4: factura, nota de crédito, nota de débito y devolución muestran su título localizado real, no siempre «Factura»; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #2115 |
 | `tests/test_sales_invoice_document_type_validation.py` | 6 | pending |
 | `tests/test_sales_invoice_duplicate_discounts.py` | 1 | pending |
 | `tests/test_sales_invoice_duplicate_fiscal_inventory.py` | 17 | pending |
@@ -9342,6 +9342,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: cancelar la DN hija con factura activa descuadraría inventario; duplicar la DN restaría stock dos veces. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_invoice_detail_type_label.py`
+
+- Módulo: O2C / detalle de venta, etiqueta del tipo documental (#2115).
+- Línea base y final: 4 passed en 13.12 s con xdist tras el refactor.
+- Clasificación: REFACTOR 1. Se declaró `del entorno_contable`; Pylint 10/10. KEEP 4: factura, nota de crédito, nota de débito y devolución muestran “Factura de Venta”, “Nota de Crédito de Venta”, “Nota de Débito de Venta” y “Devolución de Venta” respectivamente.
+- Recálculo/contrato: el título debe derivarse de `document_type`, no de un literal fijo. La prueba usa la ruta real.
+- Capacidad de detección: mostrar siempre «Factura» confundiría notas y devoluciones. No se ejecutó mutación nueva porque la lógica no cambió.
+- Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Commit de pruebas: local, pendiente de push, Refs: #2115.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
