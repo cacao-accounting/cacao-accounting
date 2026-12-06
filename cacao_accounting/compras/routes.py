@@ -2649,6 +2649,15 @@ def _resolve_receipt_selected_company(recepcion_origen, orden_origen, formulario
     )
 
 
+def _initial_receipt_source_type(is_return: bool, purchase_order_id: str | None) -> str:
+    """Return the default source document type for the receipt form."""
+    if is_return:
+        return "purchase_receipt"
+    if purchase_order_id:
+        return "purchase_order"
+    return ""
+
+
 def _receipt_available_source_types(is_return: bool) -> list[dict[str, str]]:
     """Return the source document types offered by the receipt form."""
     if is_return:
@@ -2982,7 +2991,7 @@ def compras_recepcion_editar(receipt_id: str):
         "showPricingForManual": not hide_source_prices,
         "hidePricingForSourceTypes": [] if can_view_purchase_prices else ["purchase_order", "purchase_receipt"],
         "sourcePricingFromApi": True,
-        "initialSourceType": "purchase_receipt" if is_return else "purchase_order" if registro.purchase_order_id else "",
+        "initialSourceType": _initial_receipt_source_type(is_return, registro.purchase_order_id),
         "availableSourceTypes": _receipt_available_source_types(is_return),
         "initialHeader": {
             "company": registro.company or "",

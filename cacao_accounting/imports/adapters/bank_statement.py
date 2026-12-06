@@ -226,8 +226,7 @@ class BankStatementAdapter(BaseImportAdapter):
                 posting_date = parse_import_date(posting_date, field=FECHA_BANCARIA)
             except ValueError as exc:
                 raise ValueError(_("Fecha bancaria inválida: %(date)s") % {"date": posting_date}) from exc
-            _bank_account, deposit, withdrawal = self._bank_statement_amounts(row)
-            del _bank_account
+            deposit, withdrawal = self._bank_statement_amounts(row)[1:]
             reference_number = _text(row.get("reference_number") or row.get("reference"))
             if not reference_number and not fingerprint:
                 raise ValueError(
