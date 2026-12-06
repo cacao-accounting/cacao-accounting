@@ -235,13 +235,12 @@ def get_source_items(source_type: str, source_id: str, target_type: str | None =
     target_key = normalize_doctype(target_type) if target_type else None
     if target_key and not is_allowed_flow(source_key, target_key):
         raise DocumentFlowError(
-            _("Relación no permitida: %(source_key)s -> %(target_key)s")
-            % {"source_key": source_key, "target_key": target_key},
+            _(RELACION_NO_PERMITIDA_SOURCE_KEY_S_TARGET_KEY_S) % {"source_key": source_key, "target_key": target_key},
             400,
         )
     source = get_document(source_key, source_id)
     if not source:
-        raise DocumentFlowError(_("Documento origen no encontrado."), 404)
+        raise DocumentFlowError(_(DOCUMENTO_ORIGEN_NO_ENCONTRADO), 404)
     if getattr(source, "docstatus", 0) != 1:
         return []
     if getattr(source, "status", None) == "closed":
@@ -781,8 +780,7 @@ def _validate_relation_documents(source_key, source_id, source_item_id, target_k
     """
     if not is_allowed_flow(source_key, target_key):
         raise DocumentFlowError(
-            _("Relación no permitida: %(source_key)s -> %(target_key)s")
-            % {"source_key": source_key, "target_key": target_key},
+            _(RELACION_NO_PERMITIDA_SOURCE_KEY_S_TARGET_KEY_S) % {"source_key": source_key, "target_key": target_key},
             400,
         )
     source_item = get_document_item(source_key, source_item_id) if source_item_id else None
@@ -807,7 +805,7 @@ def _validate_relation_status(source_key: str, source_id: str, target_key: str, 
     source_doc = get_document_fresh(source_key, source_id)
     target_doc = get_document_fresh(target_key, target_id)
     if source_doc is None:
-        raise DocumentFlowError(_("Documento origen no encontrado."), 404)
+        raise DocumentFlowError(_(DOCUMENTO_ORIGEN_NO_ENCONTRADO), 404)
     if target_doc is None:
         raise DocumentFlowError(_("Documento destino no encontrado."), 404)
     if getattr(source_doc, "docstatus", None) != 1:
@@ -977,13 +975,12 @@ def close_line_balance(
         raise DocumentFlowError(_("Debe indicar el motivo del cierre de saldo."), 409)
     if not is_allowed_flow(source_key, target_key):
         raise DocumentFlowError(
-            _("Relación no permitida: %(source_key)s -> %(target_key)s")
-            % {"source_key": source_key, "target_key": target_key},
+            _(RELACION_NO_PERMITIDA_SOURCE_KEY_S_TARGET_KEY_S) % {"source_key": source_key, "target_key": target_key},
             400,
         )
     source_document = get_document(source_key, source_id)
     if source_document is None:
-        raise DocumentFlowError(_("Documento origen no encontrado."), 404)
+        raise DocumentFlowError(_(DOCUMENTO_ORIGEN_NO_ENCONTRADO), 404)
     if getattr(source_document, "docstatus", None) != 1:
         raise DocumentFlowError(_("El documento origen debe estar aprobado para cerrar saldos."), 409)
     source_item = get_document_item(source_key, source_item_id)
@@ -1317,6 +1314,9 @@ from cacao_accounting.document_flow.payment import (  # noqa: E402
     payment_reconciliation_candidates,
     refresh_outstanding_amount_cache,
 )
+
+DOCUMENTO_ORIGEN_NO_ENCONTRADO = "Documento origen no encontrado."
+RELACION_NO_PERMITIDA_SOURCE_KEY_S_TARGET_KEY_S = "Relación no permitida: %(source_key)s -> %(target_key)s"
 
 __all__ = [
     "DocumentFlowError",

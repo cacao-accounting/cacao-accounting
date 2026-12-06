@@ -16,6 +16,10 @@ from cacao_accounting.imports.utils.dates import parse_import_date
 from cacao_accounting.i18n import _
 from cacao_accounting.numbers import coerce_decimal
 
+CUENTA_BANCARIA_NO_ENCONTRADA_ACCOUNT_S = "Cuenta bancaria no encontrada: %(account)s"
+LA_CUENTA_BANCARIA_ACCOUNT_S_ESTA_INACTIVA = "La cuenta bancaria %(account)s está inactiva."
+SEPARADOR_DE_MILES_AMBIGUO = "Separador de miles ambiguo"
+
 FECHA_BANCARIA = "fecha bancaria"
 
 # SQLite NUMERIC affinity stores values through IEEE-754; cap at 15 significant
@@ -115,19 +119,19 @@ class BankStatementAdapter(BaseImportAdapter):
             thousands_sep = "." if decimal_sep == "," else ","
             integer_part, decimal_part = normalized.rsplit(decimal_sep, 1)
             if not decimal_part.isdigit() or not BankStatementAdapter._valid_grouped_integer(integer_part, thousands_sep):
-                raise InvalidOperation(_("Separador de miles ambiguo"))
+                raise InvalidOperation(_(SEPARADOR_DE_MILES_AMBIGUO))
             normalized = integer_part.replace(thousands_sep, "") + "." + decimal_part
         elif "," in normalized:
             decimal_part = normalized.rsplit(",", 1)[1]
             if len(decimal_part) > 2:
-                raise InvalidOperation(_("Separador de miles ambiguo"))
+                raise InvalidOperation(_(SEPARADOR_DE_MILES_AMBIGUO))
             normalized = normalized.replace(",", ".")
         elif normalized.count(".") > 1:
-            raise InvalidOperation(_("Separador de miles ambiguo"))
+            raise InvalidOperation(_(SEPARADOR_DE_MILES_AMBIGUO))
         elif "." in normalized:
             decimal_part = normalized.rsplit(".", 1)[1]
             if len(decimal_part) == 3:
-                raise InvalidOperation(_("Separador de miles ambiguo"))
+                raise InvalidOperation(_(SEPARADOR_DE_MILES_AMBIGUO))
         amount = coerce_decimal(normalized, _("monto"), max_fractional_digits=8)
         return BankStatementAdapter._normalize_amount(amount, currency)
 
@@ -136,10 +140,10 @@ class BankStatementAdapter(BaseImportAdapter):
         errors = super().validate_row(row_data)
         bank_account = database.session.get(BankAccount, _text(row_data.get("bank_account_id")))
         if bank_account is None:
-            errors.append(_("Cuenta bancaria no encontrada: %(account)s") % {"account": row_data.get("bank_account_id")})
+            errors.append(_(CUENTA_BANCARIA_NO_ENCONTRADA_ACCOUNT_S) % {"account": row_data.get("bank_account_id")})
         elif not bank_account.is_active:
             errors.append(
-                _("La cuenta bancaria %(account)s está inactiva.") % {"account": bank_account.account_no or bank_account.id}
+                _(LA_CUENTA_BANCARIA_ACCOUNT_S_ESTA_INACTIVA) % {"account": bank_account.account_no or bank_account.id}
             )
         raw_date = row_data.get("posting_date")
         try:
@@ -198,8 +202,7 @@ class BankStatementAdapter(BaseImportAdapter):
                 )
             elif bank_account and not bank_account.is_active:
                 errors.append(
-                    _("La cuenta bancaria %(account)s está inactiva.")
-                    % {"account": bank_account.account_no or bank_account.id}
+                    _(LA_CUENTA_BANCARIA_ACCOUNT_S_ESTA_INACTIVA) % {"account": bank_account.account_no or bank_account.id}
                 )
             try:
                 posting_date = parse_import_date(row.get("posting_date"), field=FECHA_BANCARIA)
@@ -259,7 +262,7 @@ class BankStatementAdapter(BaseImportAdapter):
         account_id = _text(row.get("bank_account_id"))
         bank_account = database.session.get(BankAccount, account_id)
         if bank_account is None:
-            raise ValueError(_("Cuenta bancaria no encontrada: %(account)s") % {"account": account_id})
+            raise ValueError(_(CUENTA_BANCARIA_NO_ENCONTRADA_ACCOUNT_S) % {"account": account_id})
         amounts = {field: self._optional_amount(row.get(field), bank_account.currency) for field in ("deposit", "withdrawal")}
         for field, amount in amounts.items():
             if amount is not None and amount < 0:
@@ -312,10 +315,10 @@ class BankStatementAdapter(BaseImportAdapter):
         """Valida que la cuenta bancaria exista y pertenezca a la compañía."""
         bank_account = database.session.get(BankAccount, tx_data["bank_account_id"])
         if bank_account is None:
-            raise ValueError(_("Cuenta bancaria no encontrada: %(account)s") % {"account": tx_data["bank_account_id"]})
+            raise ValueError(_(CUENTA_BANCARIA_NO_ENCONTRADA_ACCOUNT_S) % {"account": tx_data["bank_account_id"]})
         if not bank_account.is_active:
             raise ValueError(
-                _("La cuenta bancaria %(account)s está inactiva.") % {"account": bank_account.account_no or bank_account.id}
+                _(LA_CUENTA_BANCARIA_ACCOUNT_S_ESTA_INACTIVA) % {"account": bank_account.account_no or bank_account.id}
             )
         company_id = tx_data.get("company_id")
         if company_id and bank_account.company != company_id:

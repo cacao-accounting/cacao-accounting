@@ -104,6 +104,12 @@ from cacao_accounting.ledger_queries import primary_ledger_id
 
 from cacao_accounting.audit_trail_service import log_create
 
+LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_ = "La cuenta bancaria seleccionada no tiene moneda configurada."
+LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA = "La estructura del pago no es válida."
+YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO = "Ya existe una caja chica con ese nombre en la compañía."
+YA_EXISTE_UNA_CONCILIACION_PARA_ESA_CAJA_Y_FECHA = "Ya existe una conciliación para esa caja y fecha."
+
+
 bancos = Blueprint("bancos", __name__, template_folder="templates")
 
 BANCOS_TRANSACCION_LISTA_HTML = "bancos/transaccion_lista.html"
@@ -615,7 +621,7 @@ def create_petty_cash_account(
         database.select(PettyCashAccount).filter_by(company=company, name=name.strip())
     ).scalar_one_or_none()
     if existing:
-        raise ValueError(_("Ya existe una caja chica con ese nombre en la compañía."))
+        raise ValueError(_(YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO))
 
     if is_default:
         _clear_default_petty_cash(company)
@@ -673,7 +679,7 @@ def _validate_petty_cash_name(petty_cash: PettyCashAccount, name: str | None) ->
     if not normalized_name:
         raise ValueError(_("El nombre de la caja chica es obligatorio."))
     if _petty_cash_name_exists(petty_cash.company, normalized_name, petty_cash.id):
-        raise ValueError(_("Ya existe una caja chica con ese nombre en la compañía."))
+        raise ValueError(_(YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO))
     return normalized_name
 
 
@@ -767,7 +773,7 @@ def update_petty_cash_account(
     except IntegrityError as exc:
         database.session.rollback()
         if _is_petty_cash_name_conflict(exc):
-            raise ValueError(_("Ya existe una caja chica con ese nombre en la compañía.")) from exc
+            raise ValueError(_(YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO)) from exc
         raise
     return petty_cash
 
@@ -1632,7 +1638,7 @@ def create_petty_cash_reconciliation(
     lock_default_scope("petty_cash_reconciliation", company, petty_cash_id, str(reconciliation_date))
     duplicate = _existing_petty_cash_reconciliation(company, petty_cash_id, reconciliation_date)
     if duplicate:
-        raise ValueError(_("Ya existe una conciliación para esa caja y fecha."))
+        raise ValueError(_(YA_EXISTE_UNA_CONCILIACION_PARA_ESA_CAJA_Y_FECHA))
     derived = _petty_cash_reconciliation_derived_values(fund, reconciliation_date)
     open_vouchers = derived["open_vouchers"]
     expected_cash = derived["expected_cash"]
@@ -1668,7 +1674,7 @@ def create_petty_cash_reconciliation(
         database.session.commit()
     except IntegrityError as exc:
         database.session.rollback()
-        raise ValueError(_("Ya existe una conciliación para esa caja y fecha.")) from exc
+        raise ValueError(_(YA_EXISTE_UNA_CONCILIACION_PARA_ESA_CAJA_Y_FECHA)) from exc
     return reconciliation
 
 
@@ -1699,7 +1705,7 @@ def update_petty_cash_reconciliation(
         )
     ).scalar_one_or_none()
     if duplicate:
-        raise ValueError(_("Ya existe una conciliación para esa caja y fecha."))
+        raise ValueError(_(YA_EXISTE_UNA_CONCILIACION_PARA_ESA_CAJA_Y_FECHA))
     derived = _petty_cash_reconciliation_derived_values(fund, reconciliation_date)
     open_vouchers = derived["open_vouchers"]
     expected_cash = derived["expected_cash"]
@@ -2137,7 +2143,7 @@ def _petty_cash_replenishment_bank_amount(
     if not base_currency:
         raise ValueError(_("La compañía no tiene una moneda funcional configurada."))
     if not bank_currency:
-        raise ValueError(_("La cuenta bancaria seleccionada no tiene moneda configurada."))
+        raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
     try:
         bank_rate = (
             _lookup_exchange_rate(bank_currency, base_currency, posting_date)
@@ -2176,7 +2182,7 @@ def replenish_petty_cash(
         raise ValueError(_("La cuenta bancaria seleccionada no es valida para la compañía."))
     fund_currency = fund.currency or _company_currency(replenishment.company or "")
     if not bank.currency:
-        raise ValueError(_("La cuenta bancaria seleccionada no tiene moneda configurada."))
+        raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
     bank_account = database.session.get(Accounts, bank.gl_account_id) if bank.gl_account_id else None
     if not bank_account:
         raise ValueError(_("La cuenta bancaria no tiene cuenta contable asociada."))
@@ -3585,7 +3591,7 @@ def _payment_payload_from_request() -> PaymentPayload:
 def _validate_payment_payload_structure(payload: Any) -> PaymentPayload:
     """Validate JSON container and string field types before payment processing."""
     if not isinstance(payload, dict):
-        raise ValueError(_("La estructura del pago no es válida."))
+        raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
 
     string_fields = (
         "payment_type",
@@ -3610,20 +3616,20 @@ def _validate_payment_payload_structure(payload: Any) -> PaymentPayload:
         "remarks",
     )
     if any(payload.get(field) is not None and not isinstance(payload[field], str) for field in string_fields):
-        raise ValueError(_("La estructura del pago no es válida."))
+        raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
     advance_mode = payload.get("advance_mode")
     if advance_mode is not None and not isinstance(advance_mode, bool):
-        raise ValueError(_("La estructura del pago no es válida."))
+        raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
 
     lines = payload.get("lines")
     if lines is not None and (not isinstance(lines, list) or any(not isinstance(line, dict) for line in lines)):
-        raise ValueError(_("La estructura del pago no es válida."))
+        raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
     line_string_fields = ("reference_id", "flow_source_type", "notes")
     for line in lines or []:
         if "reference_type" in line and not isinstance(line["reference_type"], str):
-            raise ValueError(_("La estructura del pago no es válida."))
+            raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
         if any(line.get(field) is not None and not isinstance(line[field], str) for field in line_string_fields):
-            raise ValueError(_("La estructura del pago no es válida."))
+            raise ValueError(_(LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA))
     return cast(PaymentPayload, payload)
 
 
@@ -3822,7 +3828,7 @@ def _get_payment_currency(bank_account_id: str | None) -> str:
     bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
     payment_currency = bank_account.currency if bank_account else None
     if not payment_currency:
-        raise ValueError(_("La cuenta bancaria seleccionada no tiene moneda configurada."))
+        raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
     return payment_currency
 
 

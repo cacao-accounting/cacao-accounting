@@ -66,6 +66,11 @@ from cacao_accounting.tax_pricing_service import TaxPricingError, calculate_taxe
 
 from cacao_accounting.i18n import _
 
+EL_TERCERO_DEBE_EXISTIR_ESTAR_ACTIVO_TENER_EL_RO = (
+    "El tercero debe existir, estar activo, tener el rol requerido y estar habilitado para la compañía."
+)
+EL_TERCERO_DEL_DOCUMENTO_ORIGEN_NO_COINCIDE_CON_ = "El tercero del documento origen no coincide con la fila importada."
+
 
 @dataclass(frozen=True)
 class TransactionImportConfig:
@@ -169,9 +174,9 @@ class TransactionDocumentAdapter(BaseImportAdapter):
         elif source.company != company_id:
             errors.append(_("El documento origen debe pertenecer a la compañía de la importación."))
         elif getattr(source, "supplier_id", None) and getattr(source, "supplier_id") != first_row.get("tercero"):
-            errors.append(_("El tercero del documento origen no coincide con la fila importada."))
+            errors.append(_(EL_TERCERO_DEL_DOCUMENTO_ORIGEN_NO_COINCIDE_CON_))
         elif getattr(source, "customer_id", None) and getattr(source, "customer_id") != first_row.get("tercero"):
-            errors.append(_("El tercero del documento origen no coincide con la fila importada."))
+            errors.append(_(EL_TERCERO_DEL_DOCUMENTO_ORIGEN_NO_COINCIDE_CON_))
 
     @staticmethod
     def _source_model(source_type: str, source_id: str) -> Any | None:
@@ -239,7 +244,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
             return _("El documento origen debe estar aprobado y pertenecer a la compañía importada.")
         source_party = getattr(source, "supplier_id", None) or getattr(source, "customer_id", None)
         if source_party and source_party != row.get("tercero"):
-            return _("El tercero del documento origen no coincide con la fila importada.")
+            return _(EL_TERCERO_DEL_DOCUMENTO_ORIGEN_NO_COINCIDE_CON_)
         if getattr(source_item, "item_code", None) != row.get("producto"):
             return _("La línea destino usa un artículo distinto al de la línea origen.")
         return None
@@ -430,9 +435,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
         self._validate_source_lines(document_data, company_id, errors)
         if self.config.party_field and first_row.get("tercero"):
             if self._eligible_party(first_row.get("tercero"), company_id) is None:
-                errors.append(
-                    _("El tercero debe existir, estar activo, tener el rol requerido y estar habilitado para la compañía.")
-                )
+                errors.append(_(EL_TERCERO_DEBE_EXISTIR_ESTAR_ACTIVO_TENER_EL_RO))
         seen_serials: set[str] = set()
         for row in document_data:
             self._validate_document_row(row, company_id, errors, posting_date)
@@ -489,9 +492,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
         first_row = document_data[0]
         company_id = str(context.get("company_id") or "")
         if self.config.party_field and self._eligible_party(first_row.get("tercero"), company_id) is None:
-            raise ValueError(
-                _("El tercero debe existir, estar activo, tener el rol requerido y estar habilitado para la compañía.")
-            )
+            raise ValueError(_(EL_TERCERO_DEBE_EXISTIR_ESTAR_ACTIVO_TENER_EL_RO))
         posting_date = parse_import_date(first_row.get("fecha"))
         source = self._source_document(first_row.get("documento_origen"))
         transaction_currency, base_currency, exchange_rate = self._currency_and_rate(
@@ -607,9 +608,7 @@ class TransactionDocumentAdapter(BaseImportAdapter):
             return
         party = self._eligible_party(party_id, str(getattr(header, "company", "")))
         if party is None:
-            raise ValueError(
-                _("El tercero debe existir, estar activo, tener el rol requerido y estar habilitado para la compañía.")
-            )
+            raise ValueError(_(EL_TERCERO_DEBE_EXISTIR_ESTAR_ACTIVO_TENER_EL_RO))
         setattr(header, self.config.party_field, party_id or None)
         if self.config.party_name_field:
             setattr(header, self.config.party_name_field, party.name if party else None)

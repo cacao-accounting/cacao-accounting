@@ -66,6 +66,8 @@ from cacao_accounting.i18n import _
 from cacao_accounting.auth.permisos import Permisos
 from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal
 
+EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_ = "El número de serie ya está registrado para otro artículo."
+
 
 class InventoryServiceError(ValueError):
     """Error controlado de servicios de inventario."""
@@ -500,7 +502,7 @@ def validate_serial_transition(
 ) -> None:
     """Comparte la transición contextual de series entre posting y prevalidación."""
     if serial is not None and serial.item_code != item_code:
-        raise InventoryServiceError(_("El número de serie ya está registrado para otro artículo."))
+        raise InventoryServiceError(_(EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_))
     if outgoing:
         _validate_outgoing_serial(serial, warehouse)
         return
@@ -535,7 +537,7 @@ def _claim_outgoing_serial(serial_no: str, item_code: str, warehouse: str | None
         select(SerialNumber).where(SerialNumber.serial_no == serial_no).execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if serial is not None and serial.item_code != item_code:
-        raise InventoryServiceError(_("El número de serie ya está registrado para otro artículo."))
+        raise InventoryServiceError(_(EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_))
     _validate_outgoing_serial(serial, warehouse)
 
 
@@ -665,7 +667,7 @@ def update_serial_state(line: Any, *, outgoing: bool, warehouse: str | None, can
     item_code = getattr(line, "item_code", None)
     serial = database.session.execute(select(SerialNumber).filter_by(serial_no=serial_no)).scalar_one_or_none()
     if serial is not None and serial.item_code != item_code:
-        raise InventoryServiceError(_("El número de serie ya está registrado para otro artículo."))
+        raise InventoryServiceError(_(EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_))
     if not serial:
         try:
             with database.session.begin_nested():
@@ -680,7 +682,7 @@ def update_serial_state(line: Any, *, outgoing: bool, warehouse: str | None, can
         except IntegrityError as exc:
             if not _is_serial_number_unique_violation(exc):
                 raise
-            raise InventoryServiceError(_("El número de serie ya está registrado para otro artículo.")) from exc
+            raise InventoryServiceError(_(EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_)) from exc
     if cancel_entry:
         serial.serial_status = "cancelled"
         serial.warehouse = None

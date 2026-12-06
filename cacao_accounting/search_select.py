@@ -53,6 +53,8 @@ from cacao_accounting.database import (
 from cacao_accounting.dimension_service import dimension_values_statement
 from cacao_accounting.i18n import LazyText, _, _l
 
+FILTROS_NO_PERMITIDOS = "Filtros no permitidos: "
+
 _DEDUP_QUERY_LIMIT_MULTIPLIER = 5
 _DEDUP_QUERY_LIMIT_MIN = 25
 _STATIC_SEARCH_SELECT_OPTIONS: dict[str, tuple[tuple[str, LazyText], ...]] = {
@@ -228,7 +230,7 @@ def _voucher_type_catalog(query: str, filters: dict[str, list[str]], limit: int 
     allowed_filters = {"company", "ledger"}
     rejected = sorted(set(filters) - allowed_filters)
     if rejected:
-        raise SearchSelectError(_("Filtros no permitidos: ") + ", ".join(rejected))
+        raise SearchSelectError(_(FILTROS_NO_PERMITIDOS) + ", ".join(rejected))
 
     from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
 
@@ -280,7 +282,7 @@ def _dimension_value_catalog(
     allowed_filters = {"company", "dimension_type_id"}
     rejected = sorted(set(filters) - allowed_filters)
     if rejected:
-        raise SearchSelectError(_("Filtros no permitidos: ") + ", ".join(rejected))
+        raise SearchSelectError(_(FILTROS_NO_PERMITIDOS) + ", ".join(rejected))
     normalized_filters = _normalize_company_filter_values(dict(filters))
     companies = [value.strip() for value in normalized_filters.get("company", []) if value.strip()]
     dimension_types = [value.strip() for value in normalized_filters.get("dimension_type_id", []) if value.strip()]
@@ -864,7 +866,7 @@ def search_select(
 
     rejected_filters = sorted(set(normalized_filters) - set(spec.allowed_filters))
     if rejected_filters:
-        raise SearchSelectError(_("Filtros no permitidos: ") + ", ".join(rejected_filters))
+        raise SearchSelectError(_(FILTROS_NO_PERMITIDOS) + ", ".join(rejected_filters))
 
     max_results = _normalize_limit(limit, spec.limit)
     normalized_query = query.strip()

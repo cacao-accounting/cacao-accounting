@@ -25,6 +25,8 @@ from cacao_accounting.i18n import _
 from cacao_accounting.modulos import validar_modulo_activo
 from cacao_accounting.runtime_mode import is_desktop_mode
 
+NO_SE_ENCUENTRA_AUTORIZADO_PARA_EJECUTAR_ESTA_AC = "No se encuentra autorizado para ejecutar esta acción."
+
 
 def modulo_activo(modulo):  # pragma: no cover
     """Verifica si el recurso solicitado pertenece a un modulo activo."""
@@ -78,13 +80,13 @@ def verifica_permiso(modulo: str, accion: str):
         @wraps(func)
         def wrapper(*args, **kwargs):
             if not current_user.is_authenticated:
-                flash(_("No se encuentra autorizado para ejecutar esta acción."))
+                flash(_(NO_SE_ENCUENTRA_AUTORIZADO_PARA_EJECUTAR_ESTA_AC))
                 return abort(403)
             module_id = obtener_id_modulo_por_nombre(modulo)
             permisos = Permisos(modulo=module_id, usuario=current_user.id)
             if getattr(permisos, accion, False):
                 return func(*args, **kwargs)
-            flash(_("No se encuentra autorizado para ejecutar esta acción."))
+            flash(_(NO_SE_ENCUENTRA_AUTORIZADO_PARA_EJECUTAR_ESTA_AC))
             return abort(403)
 
         return wrapper
@@ -99,7 +101,7 @@ def verifica_permiso_cualquiera(modulos: tuple[str, ...], accion: str):
         @wraps(func)
         def wrapper(*args, **kwargs):
             if not current_user.is_authenticated:
-                flash(_("No se encuentra autorizado para ejecutar esta acción."))
+                flash(_(NO_SE_ENCUENTRA_AUTORIZADO_PARA_EJECUTAR_ESTA_AC))
                 return abort(403)
             for modulo in modulos:
                 module_id = obtener_id_modulo_por_nombre(modulo)
@@ -108,7 +110,7 @@ def verifica_permiso_cualquiera(modulos: tuple[str, ...], accion: str):
                 permisos = Permisos(modulo=module_id, usuario=current_user.id)
                 if getattr(permisos, accion, False):
                     return func(*args, **kwargs)
-            flash(_("No se encuentra autorizado para ejecutar esta acción."))
+            flash(_(NO_SE_ENCUENTRA_AUTORIZADO_PARA_EJECUTAR_ESTA_AC))
             return abort(403)
 
         return wrapper

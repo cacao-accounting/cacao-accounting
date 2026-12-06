@@ -44,6 +44,8 @@ from cacao_accounting.imports.utils.validation import is_period_open
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.i18n import _
 
+EL_ARCHIVO_NO_CONTIENE_FILAS_DE_DATOS = "El archivo no contiene filas de datos."
+
 
 # Las columnas de importación son ``DateTime`` sin zona. Guardar siempre UTC
 # ingenuo evita mezclar naive/aware y mantiene comparable el corte de
@@ -485,7 +487,7 @@ class ImportService:
             ImportBatchError(
                 batch_id=batch_id,
                 error_type="NO_DATA_ROWS",
-                message=_("El archivo no contiene filas de datos."),
+                message=_(EL_ARCHIVO_NO_CONTIENE_FILAS_DE_DATOS),
             )
         )
         batch.import_status = 7
@@ -575,7 +577,7 @@ class ImportService:
             self._handle_execution_error(batch_id, exc)
             return True
         if not table.rows:
-            self._handle_execution_error(batch_id, ValueError(_("El archivo no contiene filas de datos.")))
+            self._handle_execution_error(batch_id, ValueError(_(EL_ARCHIVO_NO_CONTIENE_FILAS_DE_DATOS)))
             return True
 
         if len(table.rows) > IMPORT_SYNC_MAX_ROWS:
@@ -730,7 +732,7 @@ class ImportService:
                 # esta segunda lectura del worker. Nunca se anuncia éxito para
                 # cero datos (#1200).
                 if not table.rows:
-                    self._handle_execution_error(batch_id, ValueError(_("El archivo no contiene filas de datos.")))
+                    self._handle_execution_error(batch_id, ValueError(_(EL_ARCHIVO_NO_CONTIENE_FILAS_DE_DATOS)))
                     return
                 structural_errors = self._collect_structural_errors(batch_id, table, adapter)
                 if structural_errors:
