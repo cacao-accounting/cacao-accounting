@@ -71,7 +71,7 @@ def _documento(app, modelo) -> str:
         ),
     ],
 )
-def test_el_fallo_de_cancelacion_no_anuncia_exito(app, entorno_contable, monkeypatch, modelo, url, handler, mensaje_exito):
+def test_el_fallo_de_cancelacion_no_anuncia_exito(app, entorno_contable, monkeypatch, *, modelo, url, handler, mensaje_exito):
     """Ante SQLAlchemyError solo se muestra el fallo y el documento sigue aprobado."""
     del entorno_contable
     _, admin_id = _cliente_y_admin(app)
