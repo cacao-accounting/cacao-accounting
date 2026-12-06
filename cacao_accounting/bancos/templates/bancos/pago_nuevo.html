@@ -727,7 +727,7 @@
             doctype: "company",
             name: "company",
             initialValue: "{{ initial_payment.company if initial_payment else "" }}",
-            initialLabel: {{ (initial_payment.company_label if initial_payment else "") | tojson }},
+            initialLabel: "{{ (initial_payment.company_label if initial_payment else '')|e }}",
             preload: true,
             preloadOnFocus: true,
             locked: {{ "true" if initial_payment and initial_payment.flow_locked else "false" }},
@@ -890,7 +890,7 @@
                   filterSources: ["#party_type_val"],
                   requiredFilters: ["party_type"],
                   initialValue: "{{ initial_payment.party_id if initial_payment else "" }}",
-                  initialLabel: {{ (initial_payment.party_name if initial_payment else "") | tojson }},
+                  initialLabel: "{{ (initial_payment.party_name if initial_payment else '')|e }}",
                   preloadOnFocus: true,
                   onSelect: function(opt) { header.party_id = opt.value; header.party_name = opt.display_name; },
                   onClear: function() { header.party_id = ""; header.party_name = ""; }
