@@ -1316,16 +1316,16 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_stock_entry_purpose_titles.py` | 21 | audited; KEEP 21: cada propósito usa el título y las bodegas correctas. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_entry_reuse_form_traceability_2340.py` | 1 | audited; KEEP 1: reutilizar el formulario conserva la trazabilidad del documento fuente. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_entry_reuse_pending_qty_1894.py` | 1 | audited; KEEP 1: la reutilización descuenta solo la cantidad pendiente. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_stock_entry_reuse_traceability_1895.py` | 1 | pending |
-| `tests/test_stock_entry_source_header_hydration.py` | 7 | pending |
-| `tests/test_stock_entry_source_xss_1867.py` | 4 | pending |
-| `tests/test_stock_entry_warehouse_by_purpose.py` | 8 | pending |
-| `tests/test_stock_entry_zero_functional_value.py` | 2 | pending |
-| `tests/test_stock_ledger_book_entry_append_only.py` | 36 | pending |
-| `tests/test_stock_ledger_book_entry_database_matrix.py` | 8 | pending |
-| `tests/test_stock_negative_adjustment_zero_value.py` | 1 | pending |
-| `tests/test_stock_reconciliation_cloud_controls_2342.py` | 2 | pending |
-| `tests/test_stock_reconciliation_duplicate_lines.py` | 7 | pending |
+| `tests/test_stock_entry_reuse_traceability_1895.py` | 1 | audited; KEEP 1: reutilizar un stock entry conserva la trazabilidad y no duplica movimientos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_source_header_hydration.py` | 7 | audited; KEEP 7: el formulario hidrata cabecera/líneas del documento fuente sin perder dimensiones. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_source_xss_1867.py` | 4 | audited; KEEP 4: los datos del origen se escapan y no permiten inyección en el formulario. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_warehouse_by_purpose.py` | 8 | audited; KEEP 8: cada propósito exige y valida las bodegas origen/destino correctas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_entry_zero_functional_value.py` | 2 | audited; KEEP 2: un valor funcional cero se rechaza o conserva según el propósito sin romper el stock. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_ledger_book_entry_append_only.py` | 36 | audited; KEEP 36: los asientos de libro de stock no se reescriben ni borran; las correcciones usan reversas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_ledger_book_entry_database_matrix.py` | 8 | audited; KEEP 8: la protección append-only funciona en el motor configurado (ORM/Core/SQL). Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_negative_adjustment_zero_value.py` | 1 | audited; KEEP 1: un ajuste negativo a valor cero no deja stock negativo. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_reconciliation_cloud_controls_2342.py` | 2 | audited; KEEP 2: la conciliación respeta permisos/controles Cloud y no cruza compañías. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_reconciliation_duplicate_lines.py` | 7 | audited; KEEP 7: líneas duplicadas de conciliación se rechazan/deduplican sin evidencia parcial. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_reconciliation_edit_header_1835.py` | 6 | pending |
 | `tests/test_stock_reconciliation_lot_serial_1215.py` | 3 | pending |
 | `tests/test_stock_reconciliation_uom_841.py` | 2 | pending |
@@ -9654,3 +9654,7 @@ Se ejecutaron 41 casos y 2 skip con `pytest -n auto`; los seis linters pasan. El
 ### Revisión individual: bloque de stock operativo (10 archivos)
 
 Se ejecutaron 45 casos con `pytest -n auto`; seis linters pasan. Cubre ajustes, edición vinculada y su render, moneda en listado, GL funcional de salida, actualización de líneas, i18n/títulos de propósito, y reutilización con trazabilidad y cantidad pendiente.
+
+### Revisión individual: bloque de trazabilidad y ledger de stock (10 archivos)
+
+Se ejecutaron 76 casos con `pytest -n auto`; seis linters pasan. Cubre reutilización, hidratación/escape de fuente, bodegas por propósito, valor funcional cero, append-only del libro de stock, ajustes negativos y conciliación (permisos y duplicados).
