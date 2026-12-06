@@ -170,7 +170,8 @@ def _flush_award(award: PurchaseQuotationAward) -> None:
 
 def open_negotiation_round(rfq_id: str, user_id: str | None) -> PurchaseNegotiationRound:
     """Open a round under the audited sourcing-link scope (#2438)."""
-    with sourcing_link_transition(rfq_id):
+    rfq = database.session.get(PurchaseQuotation, rfq_id)
+    with sourcing_link_transition(rfq or rfq_id):
         return _open_negotiation_round_impl(rfq_id, user_id)
 
 
