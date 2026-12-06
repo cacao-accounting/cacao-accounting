@@ -21,13 +21,13 @@ from cacao_accounting.reportes import cash_flow as _cash_flow
 reportes = _routes.reportes
 
 _MODULES = (_services, _helpers, _routes, _cash_flow)
-__all__ = tuple(
-    dict.fromkeys(
+__all__ = (
+    *dict.fromkeys(
         (
             "reportes",
             *(name for module in _MODULES for name in getattr(module, "__all__", dir(module)) if not name.startswith("_")),
         )
-    )
+    ),
 )
 
 

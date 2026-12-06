@@ -33,7 +33,7 @@
         exchange_rate: 1,
         remarks: '',
         reference_no: '',
-        ...(config.draft || {}),
+        ...config.draft,
       },
       payload: '',
 

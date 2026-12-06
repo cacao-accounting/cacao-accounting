@@ -890,7 +890,7 @@ def _monthly_ledger_integrity(company: str, period_start: date, period_end: date
     currency_passed, currency_message = _monthly_transaction_currency_integrity(entries)
     if not currency_passed:
         return False, currency_message
-    ledgers = {ledger for ledger, _ in balances}
+    ledgers = {key[0] for key in balances}
     return True, _(
         "GL cuadrado en {ledger_count} libro(s) y {currency_count} combinación(es) de moneda. {currency_message}"
     ).format(ledger_count=len(ledgers), currency_count=len(balances), currency_message=currency_message)

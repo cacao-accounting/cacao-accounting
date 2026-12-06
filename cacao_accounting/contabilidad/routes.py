@@ -140,6 +140,9 @@ from cacao_accounting.version import APPNAME
 
 from cacao_accounting.i18n import _, _l
 
+CONFLICTO_AL_GUARDAR = (
+    "No se pudo guardar porque los datos entran en conflicto " "con otro registro. Revise el código y las referencias."
+)
 CONTABILIDAD_EDITAR_ENTIDAD = "Contabilidad | Editar Entidad"
 EDITAR_UNIDAD_DE_NEGOCIO = "Editar Unidad de Negocio"
 YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON = "Ya existe una tasa de cambio para ese par de monedas y fecha."
@@ -1216,10 +1219,7 @@ def nueva_unidad():
         database.session.add(DATA)
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(DATA)):
             flash(
-                _(
-                    "No se pudo guardar porque los datos entran en conflicto "
-                    "con otro registro. Revise el código y las referencias."
-                ),
+                _(CONFLICTO_AL_GUARDAR),
                 "danger",
             )
             return render_template(_TPL_UNIDAD_CREAR, titulo=TITULO, form=formulario)
@@ -1288,10 +1288,7 @@ def editar_unidad(id_unidad):
         registro.parent_id = parent_id
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(registro)):
             flash(
-                _(
-                    "No se pudo guardar porque los datos entran en conflicto "
-                    "con otro registro. Revise el código y las referencias."
-                ),
+                _(CONFLICTO_AL_GUARDAR),
                 "danger",
             )
             return render_template(
@@ -2356,10 +2353,7 @@ def nuevo_proyecto():
         database.session.add(DATA)
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(DATA)):
             flash(
-                _(
-                    "No se pudo guardar porque los datos entran en conflicto "
-                    "con otro registro. Revise el código y las referencias."
-                ),
+                _(CONFLICTO_AL_GUARDAR),
                 "danger",
             )
             return render_template(
@@ -2433,10 +2427,7 @@ def editar_proyecto(project_id):
         _update_project_from_form(proyecto, formulario, budget_amount, budget_currency)
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(proyecto)):
             flash(
-                _(
-                    "No se pudo guardar porque los datos entran en conflicto "
-                    "con otro registro. Revise el código y las referencias."
-                ),
+                _(CONFLICTO_AL_GUARDAR),
                 "danger",
             )
             return _render_project_edit_form(formulario, TITULO, proyecto, entity_initial_label)

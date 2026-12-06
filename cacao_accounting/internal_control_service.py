@@ -440,10 +440,15 @@ def _snapshot(target: Any, *, previous: bool = False) -> dict[str, Any]:
     return result
 
 
+def _is_plain_bool(value: Any) -> bool:
+    """Indica si el valor es un booleano real y no una expresión SQL."""
+    return type(value) is bool
+
+
 def _audit_values_equal(left: Any, right: Any) -> bool:
     """Compare snapshot values without evaluating SQL expressions as booleans."""
     comparison = left == right
-    if isinstance(comparison, bool):
+    if _is_plain_bool(comparison):
         return comparison
     return json.dumps(left, default=_json_default, sort_keys=True, ensure_ascii=False) == json.dumps(
         right, default=_json_default, sort_keys=True, ensure_ascii=False
