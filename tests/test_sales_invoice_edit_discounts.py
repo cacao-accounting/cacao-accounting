@@ -60,6 +60,7 @@ def test_edicion_incluye_descuento_porcentual_y_monto(app, entorno_contable, aut
 
 def test_guardar_sin_cambios_preserva_el_descuento(app, entorno_contable, authenticated_client):
     """El POST de edición conserva porcentaje, monto y neto originales."""
+    del entorno_contable
     suffix = uuid4().hex[:8]
     with app.app_context():
         cliente = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
