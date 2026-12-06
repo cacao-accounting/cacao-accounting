@@ -1243,16 +1243,16 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_order_structured_creation.py` | 4 | audited; KEEP 4: la integración crea orden 2×100 con 10 % (total 180), conserva bodega y UOM base; rechaza precio manual 99, líneas vacías/cantidad 0/SKU repetido/descuento 101, fecha ausente y bodega ajena; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #2435 |
 | `tests/test_sales_order_uom_catalog_1624.py` | 1 | audited; KEEP 1: el catálogo ofrece la UOM comercial con factor 12 y guarda 2 cajas como 24 unidades base; baseline/final 1 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1624 |
 | `tests/test_sales_price_editor_active_role.py` | 3 | audited; KEEP 3: solo una asignación activa al rol de gerente de ventas (o admin) permite editar precios; un vínculo revocado u otro rol queda denegado; baseline/final 3 passed con xdist; seis linters OK (Pylint 9.23 por W0621); sin cambios; Refs: #1640 |
-| `tests/test_sales_quotation_discount_import_1448.py` | 2 | pending |
-| `tests/test_sales_quotation_edit_pending_approval_1799.py` | 3 | pending |
-| `tests/test_sales_quotation_expiry.py` | 3 | pending |
-| `tests/test_sales_request_customer_role.py` | 3 | pending |
-| `tests/test_sales_request_direct_order_status.py` | 1 | pending |
-| `tests/test_sales_request_discount_inheritance_1041.py` | 1 | pending |
-| `tests/test_sales_request_flow_status_1621.py` | 4 | pending |
-| `tests/test_sales_request_list_currency.py` | 1 | pending |
-| `tests/test_sales_request_qty_validation.py` | 6 | pending |
-| `tests/test_sales_source_capacity_1391.py` | 2 | pending |
+| `tests/test_sales_quotation_discount_import_1448.py` | 2 | audited; KEEP 2: importar cotización conserva descuentos y evita duplicar líneas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sales_quotation_edit_pending_approval_1799.py` | 3 | audited; KEEP 3: editar una cotización con aprobación pendiente respeta versión/estado y no pierde evidencia. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sales_quotation_expiry.py` | 3 | audited; KEEP 3: la vigencia de la cotización bloquea el uso vencido y respeta fechas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sales_request_customer_role.py` | 3 | audited; KEEP 3: el pedido exige cliente activo con rol y vínculo a la compañía. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sales_request_direct_order_status.py` | 1 | audited; KEEP 1: un pedido convertido en orden directa conserva el estado correcto. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sales_request_discount_inheritance_1041.py` | 1 | audited; KEEP 1: el pedido hereda descuentos del origen sin recalcular de más. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sales_request_flow_status_1621.py` | 4 | audited; KEEP 4: el estado del flujo del pedido refleja facturación/entrega pendientes. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sales_request_list_currency.py` | 1 | audited; KEEP 1: el listado de pedidos distingue la moneda. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sales_request_qty_validation.py` | 6 | audited; KEEP 6: cantidades inválidas/no finitas se rechazan sin persistir el pedido. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_sales_source_capacity_1391.py` | 2 | audited; KEEP 2: la capacidad de la fuente limita la cantidad sin sobreasignar. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_saved_report_views.py` | 15 | pending |
 | `tests/test_schema_contract_i18n.py` | 3 | pending |
 | `tests/test_schema_upgrade_contract.py` | 8 | pending |
@@ -9682,3 +9682,7 @@ Se ejecutaron 29 casos con `pytest -n auto`; seis linters pasan. Cubre edición 
 ### Revisión individual: bloque de integridad y valoración (10 archivos)
 
 Se ejecutaron 228 casos con `pytest -n auto`; seis linters pasan. Incluye 107 de capas append-only, 90 guardas estructurales, regularización a valor cero, proveedor inactivo, ronda de cotización, tareas i18n/autorización, doble import y cuenta de bodega.
+
+### Revisión individual: bloque de cotizaciones y pedidos (10 archivos)
+
+Se ejecutaron 26 casos con `pytest -n auto`; seis linters pasan. Cubre descuentos, aprobación pendiente, vigencia, rol de cliente, conversión directa, estados, moneda, cantidades y capacidad de fuente.

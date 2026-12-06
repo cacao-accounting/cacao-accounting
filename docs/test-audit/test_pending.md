@@ -13,16 +13,6 @@
 | `tests/test_purchase_service_invoice_flow_2438.py` | pending |
 | `tests/test_r2r_journal_http_reports_2438.py` | pending |
 | `tests/test_sales_currency_rounding_2534.py` | pending |
-| `tests/test_sales_quotation_discount_import_1448.py` | pending |
-| `tests/test_sales_quotation_edit_pending_approval_1799.py` | pending |
-| `tests/test_sales_quotation_expiry.py` | pending |
-| `tests/test_sales_request_customer_role.py` | pending |
-| `tests/test_sales_request_direct_order_status.py` | pending |
-| `tests/test_sales_request_discount_inheritance_1041.py` | pending |
-| `tests/test_sales_request_flow_status_1621.py` | pending |
-| `tests/test_sales_request_list_currency.py` | pending |
-| `tests/test_sales_request_qty_validation.py` | pending |
-| `tests/test_sales_source_capacity_1391.py` | pending |
 | `tests/test_saved_report_views.py` | pending |
 | `tests/test_schema_contract_i18n.py` | pending |
 | `tests/test_schema_upgrade_contract.py` | pending |
