@@ -950,13 +950,13 @@ def _company_code_for_permission(company: str | None) -> str | None:
 
 def _catalogo_permitido(doctype: str, company: str | None) -> bool:
     """Exige el permiso de consulta del módulo dueño de los datos del catálogo."""
-    dueño = _SEARCH_SELECT_MODULE.get(doctype)
-    if dueño is None:
+    dueno = _SEARCH_SELECT_MODULE.get(doctype)
+    if dueno is None:
         return True
     company_code = _company_code_for_permission(company)
-    if isinstance(dueño, str):
-        return _puede_consultar_modulo_compania(dueño, company_code)
-    return any(_puede_consultar_modulo_compania(modulo, company_code) for modulo in dueño)
+    if isinstance(dueno, str):
+        return _puede_consultar_modulo_compania(dueno, company_code)
+    return any(_puede_consultar_modulo_compania(modulo, company_code) for modulo in dueno)
 
 
 @api.route("/api/search-select")
