@@ -1230,7 +1230,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_invoice_item_category_tax_flow.py` | 3 | audited; REFACTOR 1: `del entorno_contable`. KEEP 3: la regla restringida calcula IVA 10 sobre el subtotal categorizado 100, lo persiste y restaura la categoría; los subtotales excluyen líneas sin categoría (120 de 200); una segunda categoría fuera de la permitida no se grava (base 60, impuesto 6); baseline/final 3 passed con xdist; seis linters OK (Pylint 9.80); commit local pendiente de push; Refs: #1353 |
 | `tests/test_sales_line_indexes.py` | 3 | audited; KEEP 3: índices con huecos devuelven solo los presentes y deduplican alias `01`, un formulario sin la familia no produce índices y un sufijo de 5000 dígitos se ignora sin romper; baseline/final 3 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1039 |
 | `tests/test_sales_lists_zero_total.py` | 6 | audited; REFACTOR 1: docstring del caso. KEEP 6: los seis listados de venta renderizan “NIO 0.00” con total cero; baseline/final 6 passed con xdist; seis linters OK (Pylint 9.00 por firma parametrizada); commit local pendiente de push; Refs: #1555 |
-| `tests/test_sales_note_sibling_delivery_flows_2360.py` | 4 | pending |
+| `tests/test_sales_note_sibling_delivery_flows_2360.py` | 4 | audited; KEEP 4: una nota contra la factura A que usa la entrega hermana B se rechaza en alta, edición y envío sin mutar líneas, relaciones, saldo AR 100 ni GL; la entrega A vinculada sí se acepta con USD/tasa 36.5, importe 25 y al enviar baja el saldo AR a 75; baseline/final 4 passed con xdist; seis linters OK (Pylint 9.70 por W0621); sin cambios; Refs: #2360 |
 | `tests/test_sales_notes_payment_status_1570.py` | 12 | pending |
 | `tests/test_sales_order_closed_cancel_reservation.py` | 5 | pending |
 | `tests/test_sales_order_duplicate_discount_warehouse_1798.py` | 1 | pending |
@@ -9422,6 +9422,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Capacidad de detección: una condición falsa sobre el importe ocultaría el total cero. No se ejecutó mutación nueva porque la lógica no cambió.
 - Calidad/paralelismo: render puro; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.00 pasan. Sin cambios al producto ni a workflows.
 - Commit de pruebas: local, pendiente de push, Refs: #1555.
+
+### Revisión individual: `tests/test_sales_note_sibling_delivery_flows_2360.py`
+
+- Módulo: O2C / nota de crédito contra factura, entregas hermanas (#2360).
+- Línea base y final: 4 passed en 24.53 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 4. La nota contra A con entrega B se rechaza en alta, edición y envío sin cambiar facturas, relaciones, saldo AR 100, ARAP ni GL; la entrega A vinculada se acepta, conserva USD/NIO y tasa 36.5, importe 25, y al enviar el saldo de A baja a 75.
+- Recálculo/contrato: 100 - 25 = 75; solo la entrega del flujo de A es fuente válida. Las pruebas usan relaciones, posting y ruta reales.
+- Capacidad de detección: aceptar la entrega B aplicaría la nota a un documento ajeno y descuadraría el saldo. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: entorno aislado; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.70 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
 
