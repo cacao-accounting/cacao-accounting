@@ -1,0 +1,1764 @@
+# Resolución transversal de #2438, #2534 y #2535
+
+## 1. Objetivo general
+
+Completar la implementación robusta y transversal de los siguientes issues de Cacao Accounting:
+
+- #2438 — Integridad transaccional, controles de inmutabilidad y estados derivados.
+- #2534 — Precisión monetaria, cuantización y redondeo Multi-Ledger.
+- #2535 — Hidratación de transacciones derivadas e incorporación de líneas desde documentos existentes.
+
+El objetivo no es resolver únicamente los síntomas originales, sino corregir sus causas, verificar los caminos funcionales equivalentes y eliminar inconsistencias entre distintas formas de ejecutar una misma operación.
+
+Estos tres issues son bloqueantes para iniciar la verificación integral del producto.
+
+No introducir funcionalidades ajenas al alcance.
+
+## 2. Rol y reglas de trabajo
+
+Actúa como agente implementador conforme a AGENTS.md.
+
+Antes de intervenir:
+
+- Lee íntegramente AGENTS.md y SESSIONS.md.
+- Revisa docs/precision_contract.es.md y la documentación pertinente.
+- Revisa los tres issues y todos sus comentarios relevantes.
+- Identifica los commits que ya implementaron correcciones parciales.
+- Contrasta los hallazgos históricos con el HEAD actual.
+- Revisa feedback.md y review.md, cuando existan.
+- Inspecciona el working tree y el trabajo paralelo existente.
+- No reviertas ni sobrescribas modificaciones de otros agentes.
+
+No presupongas que un hallazgo sigue vigente simplemente porque aparece en un comentario.
+
+No repitas implementaciones ya incorporadas.
+
+La solución debe adaptarse a la arquitectura existente de Cacao Accounting, manteniendo su naturaleza de monolito modular y su compatibilidad con Desktop.
+
+## 3. Coordinación con las dos auditorías paralelas
+
+Actualmente existen dos auditorías independientes que seguirán aportando análisis y evidencia sobre estos tres issues.
+
+Ambas auditorías son fuentes adicionales de contexto para la implementación. No son dependencias que deban finalizar antes de comenzar o continuar el trabajo.
+
+Implementa de manera autónoma.
+
+Consulta periódicamente los comentarios nuevos de los tres issues, particularmente:
+
+- Antes de iniciar cada bloque de implementación.
+- Después de completar una corrección relevante.
+- Antes de consolidar las pruebas de regresión.
+- Antes de entregar cada issue a fix-proposed.
+
+Mantén una matriz consolidada de hallazgos con:
+
+- Issue.
+- Referencia al comentario original.
+- SHA evaluado.
+- Hallazgo.
+- Clasificación.
+- Evidencia.
+- Estado actual.
+- Commit corrector.
+- Prueba de regresión.
+- Limitaciones.
+
+Clasifica los hallazgos como:
+
+- CONFIRMED: defecto vigente y demostrado.
+- STATIC-CONFIRMED: incumplimiento verificable mediante código, pendiente de reproducción cuando corresponda.
+- RESOLVED: corrección existente, verificada contra el HEAD actual.
+- DUPLICATE: cubierto por otro hallazgo.
+- NOT-APPLICABLE: comportamiento intencional o flujo no soportado.
+- POLICY-REQUIRED: requiere una decisión de negocio.
+- BLOCKED-ENVIRONMENT: limitación de infraestructura.
+- HYPOTHETICAL: riesgo futuro sin caller o flujo productivo actual.
+
+Prioriza evidencia nueva, concreta y reproducible.
+
+No conviertas cada observación hipotética en un nuevo requisito ni inicies refactorizaciones especulativas.
+
+No permanezcas esperando nuevos comentarios. Realiza un corte final de evidencia antes de entregar cada issue y registra el SHA y los hallazgos considerados.
+
+Si surge posteriormente nueva evidencia válida, será procesada mediante el pipeline habitual del proyecto.
+
+No ejecutes ni convoques QA1 o QA2 como subagentes. Las auditorías paralelas no sustituyen las etapas independientes de aceptación.
+
+---
+
+# BLOQUE A — ISSUE #2438
+
+## 4. Contrato de integridad transaccional
+
+Preservar estrictamente la política append-only de Cacao Accounting.
+
+Diferenciar explícitamente:
+
+### Evidencia financiera inmutable
+
+- GL Entries.
+- Stock Ledger Entries.
+- AR/AP Ledger Entries.
+- Evidencia financiera de documentos posteados.
+- Cantidades, precios y valores históricos contabilizados.
+- Relaciones documentales históricas.
+- Evidencia de conciliaciones.
+- Registros de auditoría y aprobación.
+
+No permitir modificación arbitraria, eliminación ni reactivación de evidencia cancelada.
+
+### Estados legítimamente mutables
+
+- Outstanding amount.
+- Unallocated amount.
+- Estados documentales.
+- Cantidades recibidas.
+- Cantidades entregadas.
+- Cantidades facturadas.
+- Otros caches derivados expresamente reconocidos por el contrato vigente.
+
+Los estados derivados pueden actualizarse cuando representan correctamente la evidencia subyacente.
+
+### Nueva evidencia append-only
+
+La creación de evidencia nueva que referencia documentos previamente posteados puede ser legítima, incluyendo:
+
+- Conciliaciones de compra.
+- Aplicaciones posteriores de pagos.
+- Aplicaciones de anticipos.
+- Relaciones documentales.
+- Contrapartidas de cancelación y reversión.
+- Adjudicaciones y vínculos operativos soportados por el producto.
+
+El hecho de referenciar un documento posteado no convierte automáticamente una nueva fila en una modificación de su evidencia original.
+
+## 5. Auditar los mecanismos de protección
+
+Revisar especialmente:
+
+- internal_control_service.py
+- internal_control_sql.py
+- document_flow/service.py
+- document_flow/payment.py
+- document_flow/state.py, si corresponde.
+- contabilidad/posting_service.py
+- Servicios de cancelación y reversión.
+- Servicios de sourcing y comparativos.
+- Servicios de conciliación bancaria y AR/AP.
+
+Localizar los nombres actuales de los componentes antes de intervenir.
+
+Revisar:
+
+- DERIVED_FLOW_CACHE_FIELDS.
+- MUTABLE_STATE.
+- _guard_line.
+- _guard_line_parents.
+- _guard_new_lines.
+- _allow_new_line_under_posted_parent.
+- _is_reconciliation_for_current_invoice_posting.
+- authorized_posting.
+- Scopes de autorización para evidencia derivada.
+- Guards ORM, Core, bulk y SQL directo.
+
+Verificar las correcciones ya introducidas para 2-way, 3-way, pagos, anticipos y sourcing.
+
+No ampliar indiscriminadamente las listas de excepciones.
+
+Una autorización debe estar limitada al documento, operación, compañía y transición correspondientes.
+
+Mantener un comportamiento fail-closed ante escrituras financieras no autorizadas.
+
+Cuando no existan callers productivos Core/bulk/raw SQL para actualizar caches derivados, no flexibilizar preventivamente esas protecciones. Verificar que continúen rechazando operaciones no autorizadas y documentar esta limitación del camino soportado. Si el contrato vigente exige otra solución, justificarla antes de modificarlo.
+
+## 6. Verificación funcional de #2438
+
+Construir una matriz de operaciones legítimas actualmente soportadas, incluyendo:
+
+### S2P
+
+- Solicitudes y cotizaciones.
+- Comparativos y adjudicaciones.
+- Rondas de negociación.
+- Creación de órdenes desde documentos precedentes.
+- Recepciones parciales y completas.
+- Facturación directa desde OC.
+- Facturación desde recepción.
+- Conciliación automática 2-way.
+- Conciliación automática 3-way.
+- Facturas de servicios.
+- Landed Cost.
+- Devoluciones.
+- Notas de crédito y débito.
+- Pagos.
+- Anticipos y sus aplicaciones.
+
+### O2C
+
+- Solicitudes y cotizaciones.
+- Órdenes de venta.
+- Reservas.
+- Entregas parciales y completas.
+- Facturación directa.
+- Entrega automática.
+- Cobros parciales y totales.
+- Devoluciones.
+- Notas de crédito y débito.
+- Aplicaciones de anticipos.
+- Cancelación de documentos derivados.
+
+### CTM
+
+- Pagos abiertos.
+- Aplicación posterior de pagos previamente posteados.
+- Conciliación de pagos.
+- Conciliación bancaria.
+- Transferencias.
+- Caja chica.
+- Reposición.
+- Cancelaciones.
+
+### I2F
+
+- Entradas y salidas.
+- Transferencias.
+- Conversiones UOM.
+- Valoración.
+- Devoluciones.
+- Cancelaciones de movimientos permitidos.
+- Controles negativos de movimientos consumidos.
+
+### R2R
+
+- Comprobantes.
+- Aprobación.
+- Comprobantes derivados de otras operaciones.
+- Reversiones.
+- Cierre contable.
+- Revaluación cambiaria.
+
+No inventar nuevas operaciones para completar artificialmente la matriz.
+
+Cada operación debe poder ejecutarse con controles internos activos, sin deshabilitar guards ni modificar directamente cifras posteadas.
+
+Cubrir especialmente operaciones donde el documento padre se posteó en una transacción anterior.
+
+Verificar escenarios de autoflush provocados por consultas ORM posteriores a modificaciones legítimas.
+
+## 7. Criterios de aceptación de #2438
+
+- Los bloqueos originales no se reproducen.
+- Las operaciones equivalentes actualmente soportadas funcionan correctamente.
+- Las actualizaciones de caches reflejan evidencia real y no duplican cantidades.
+- Las operaciones legítimas append-only funcionan bajo autorización acotada.
+- Las escrituras financieras arbitrarias permanecen bloqueadas.
+- Las cancelaciones y reversiones preservan la evidencia histórica.
+- Los controles negativos demuestran rollback completo.
+- GL, AR/AP, Stock Ledger y Document Flow permanecen consistentes.
+- No quedan hallazgos confirmados vigentes dentro del alcance.
+
+---
+
+# BLOQUE B — ISSUE #2534
+
+## 8. Contrato de precisión monetaria
+
+Implementar consistentemente la política aprobada en SESSIONS.md.
+
+Separar:
+
+### Precisión de cálculo
+
+Conservar alta precisión en:
+
+- Tipos de cambio.
+- Costos unitarios.
+- Precios unitarios.
+- Factores de conversión.
+- Cantidades.
+- Prorrateos.
+- Cálculos fiscales.
+- Valoraciones intermedias.
+- Cálculos de Settlement.
+
+### Precisión monetaria final
+
+Los importes monetarios finales deben respetar Currency.decimals de la moneda correspondiente.
+
+No utilizar una precisión global de cuatro u ocho decimales como sustituto de la precisión monetaria configurada.
+
+Para NIO y USD, configurados con dos decimales, contabilizar importes monetarios finales con dos decimales efectivos.
+
+Preservar la capacidad de almacenamiento requerida para monedas con mayor precisión.
+
+No confundir la moneda del documento, la moneda de una cuenta y la moneda del libro contable.
+
+## 9. Política de redondeo
+
+Utilizar la cuenta existente:
+
+CompanyDefaultAccount.default_rounding_account_id
+
+Calcular el residual después de cuantizar las líneas correspondientes.
+
+Cuando exista un residual legítimo y explicable por las operaciones de cuantización, generar el ajuste correspondiente en la cuenta configurada.
+
+No generar líneas cuando el residual sea cero.
+
+No modificar arbitrariamente:
+
+- Cuentas de control AR/AP.
+- Importes comerciales.
+- Bases fiscales.
+- Cantidades.
+- Precios.
+- Costos históricos.
+- Valoraciones de inventario.
+
+No utilizar la cuenta de redondeo para ocultar:
+
+- Asientos incompletos.
+- Errores de cálculo.
+- Diferencias cambiarias reales.
+- Aplicaciones incorrectas.
+- Desbalances materiales.
+
+La cota de un residual legítimo debe derivarse de las operaciones de cuantización efectivamente realizadas.
+
+En conversiones con varias etapas, considerar tanto la cuantización en la moneda intermedia como su efecto convertido a la moneda final del libro.
+
+No usar una tolerancia fija arbitraria para compensar cálculos incorrectos.
+
+## 10. Consolidación de mecanismos compartidos
+
+Revisar:
+
+- numbers.py
+- currency_precision.py
+- accounting_engine/common/rounding.py
+- accounting_engine/gl_posting_builder.py
+- accounting_engine/orchestrator/mapper.py
+- accounting_engine/document_builders.py
+- contabilidad/posting_service.py
+- contabilidad/journal_service.py
+- contabilidad/arap_ledger_service.py
+- contabilidad/exchange_revaluation_service.py
+- document_flow/payment.py
+- bancos/services.py
+- Servicios fiscales, Landed Cost y Settlement.
+- Validadores de importación.
+
+Identificar los helpers canónicos existentes y reutilizarlos.
+
+Evitar implementaciones independientes de la misma política.
+
+Verificar especialmente que no existan dos correctores que compensen el mismo residual.
+
+Una línea correctora generada por el mapper y otra por el constructor GL solo pueden coexistir cuando corresponden a residuos distintos, demostrables y no duplicados.
+
+Preservar la identidad de los ajustes durante cancelaciones y reversiones.
+
+## 11. Auditoría transversal de tolerancias monetarias
+
+Realizar un barrido semántico de:
+
+- Decimal("0.01").
+- Decimal("0.0001").
+- Decimal("0.00000001").
+- Tolerancias hardcoded.
+- Cuantizaciones de escala fija.
+- Fallbacks de precisión.
+- Conversiones monetarias manuales.
+- Comparaciones de importes monetarios.
+- Persistencia directa desde motores de cálculo.
+
+No realizar sustituciones mecánicas.
+
+Una escala fija puede ser correcta para cantidades, tasas o cálculos intermedios.
+
+Clasificar cada ocurrencia según su semántica.
+
+Distinguir:
+
+- Precisión monetaria.
+- Tolerancia comercial autorizada.
+- Política de matching.
+- Umbral de advertencia.
+- Precisión de valoración.
+- Precisión de cantidades.
+- Residuo de conversión.
+
+Las tolerancias comerciales expresamente configuradas no deben eliminarse por confundirlas con tolerancias aritméticas.
+
+Priorizar los hallazgos vigentes de las auditorías:
+
+- Notas de débito bancarias cross-currency.
+- Cotas de redondeo con cuantizaciones sucesivas.
+- Asignaciones de pagos.
+- Aplicaciones de anticipos.
+- Importación de conciliaciones.
+- Validación de líneas de facturas.
+- Conciliación de inventario.
+- Importación de presupuestos.
+- Validación de diarios.
+- Plantillas recurrentes.
+- Revaluación cambiaria.
+- Reposición de caja chica.
+- Cierre contable.
+- Reconciliación GL/subledgers.
+
+Validar nuevamente cuáles ya están corregidos.
+
+## 12. Criterios de aceptación de #2534
+
+Agregar regresiones con monedas de:
+
+- 0 decimales.
+- 2 decimales.
+- 3 decimales.
+- 8 decimales.
+
+Cubrir:
+
+- Residuos positivos.
+- Residuos negativos.
+- Residuo cero.
+- Documentos multilínea.
+- Tasas de cambio no exactas.
+- Conversiones sucesivas.
+- Múltiples libros activos.
+- Cuenta de redondeo ausente.
+- Cuenta de redondeo inválida.
+- Cuenta perteneciente a otra compañía.
+- Desbalance no atribuible a redondeo.
+- Prevención de sobreasignaciones.
+- Cancelación y reversión.
+- Importación frente a captura manual.
+
+El GL debe balancear exactamente por libro.
+
+Los saldos de AR/AP e inventario deben reconciliarse con el GL conforme al contrato contable vigente.
+
+Reproducir nuevamente la factura original de NIO 11,620.01, doce líneas y tasa NIO→USD 0.027304276, utilizando los datos completos disponibles de la reproducción.
+
+No afirmar que el caso original está cubierto si se reemplazó por un escenario artificial que no reproduce su defecto.
+
+---
+
+# BLOQUE C — ISSUE #2535
+
+## 13. Objetivo arquitectónico
+
+Centralizar la hidratación de documentos derivados y la incorporación de líneas provenientes de otros documentos.
+
+Utilizar ERPNext como implementación funcional de referencia.
+
+Investigar directamente:
+
+- https://github.com/frappe/frappe/blob/develop/frappe/model/mapper.py
+- https://github.com/frappe/erpnext/blob/develop/erpnext/public/js/utils.js
+- https://github.com/frappe/erpnext/blob/develop/erpnext/selling/doctype/sales_order/mapper.py
+- https://github.com/frappe/erpnext/blob/develop/erpnext/accounts/doctype/sales_invoice/sales_invoice.js
+
+Prestar especial atención a:
+
+- get_mapped_doc.
+- map_docs.
+- map_current_doc.
+- field_map.
+- field_no_map.
+- condition.
+- postprocess.
+- Selección de líneas.
+- Mapeo sobre documentos existentes.
+- Cálculo de cantidades pendientes.
+- Cantidades previamente incorporadas al destino.
+
+Usar estas referencias para comprender el patrón arquitectónico y la experiencia funcional.
+
+No copiar código de ERPNext. Mantener una implementación propia, compatible con Apache 2.0 y con la arquitectura de Cacao Accounting.
+
+## 14. Dos operaciones funcionalmente diferentes
+
+Cacao Accounting debe soportar correctamente dos caminos.
+
+### A. Crear un documento desde otro documento
+
+Ejemplos:
+
+- Orden de compra → Recepción.
+- Orden de compra → Factura.
+- Factura → Pago.
+- Orden de venta → Entrega.
+- Entrega → Factura.
+- Factura → Cobro.
+- Recepción → Devolución.
+- Factura → Landed Cost.
+
+El origen proporciona el contexto inicial del documento destino.
+
+El destino debe abrirse correctamente hidratado con su cabecera, datos aplicables y líneas elegibles.
+
+No debe requerir que el usuario vuelva a seleccionar información que ya está determinada por el origen.
+
+El documento debe permanecer editable en los campos que el flujo permite modificar.
+
+La apertura del formulario no debe crear evidencia financiera ni contabilizar automáticamente la transacción.
+
+### B. Incorporar líneas desde documentos existentes
+
+El usuario abre un formulario de captura, inicia una transacción o edita un borrador existente y selecciona la opción de cargar elementos desde otros documentos.
+
+Debe poder:
+
+- Buscar documentos compatibles.
+- Seleccionar uno o varios documentos fuente cuando el flujo lo permita.
+- Seleccionar líneas específicas.
+- Incorporar cantidades pendientes.
+- Reducir cantidades dentro de los límites autorizados.
+- Preservar las líneas previamente capturadas.
+- Incorporar nuevas líneas sin duplicaciones.
+- Mantener trazabilidad por línea.
+- Continuar editando y finalmente guardar o postear.
+
+La incorporación de líneas no debe reconstruir ni reemplazar indiscriminadamente el documento destino.
+
+Debe preservar las decisiones y valores ya capturados por el usuario, salvo los campos que por contrato deban resolverse de una manera específica.
+
+No permitir importar líneas hacia un documento financiero ya posteado mediante una edición arbitraria. Las aplicaciones posteriores legítimas deben utilizar sus servicios de negocio correspondientes.
+
+## 15. Servicio centralizado de hidratación
+
+Se autoriza reorganizar la lógica de hidratación dentro del módulo existente document_flow.
+
+Antes de crear componentes nuevos, estudiar:
+
+- document_flow/registry.py
+- document_flow/context.py
+- document_flow/service.py
+- document_flow/payment.py
+- document_flow/validation.py
+- document_flow/tracing.py
+- transaction-form.js
+- APIs de Document Flow.
+- Servicios y rutas actuales de cada módulo.
+
+Propuesta orientativa:
+
+document_flow/hydration.py
+
+El nombre y la distribución final de responsabilidades pueden ajustarse a las convenciones actuales del proyecto.
+
+El servicio debe concentrar:
+
+1. Resolución de documentos fuente.
+2. Validación de existencia, compañía, permisos y estado.
+3. Resolución del tipo y propósito documental.
+4. Validación de relaciones origen/destino.
+5. Mapeo de cabecera.
+6. Mapeo de líneas.
+7. Resolución de campos heredables.
+8. Validación de compatibilidad entre fuentes.
+9. Cálculo de cantidades y saldos pendientes.
+10. Identificación de datos faltantes.
+11. Generación de referencias documentales por línea.
+12. Preparación de la información para el formulario destino.
+
+Diseñar dos operaciones conceptuales:
+
+- prepare_derived_document
+- prepare_append_source_lines
+
+Ambas deben utilizar el mismo núcleo de resolución y mapeo.
+
+No crear dos motores independientes.
+
+No trasladar al servicio de hidratación responsabilidades propias de posting, impuestos, valoración, aprobación, persistencia o autorización financiera.
+
+El servicio prepara y valida una propuesta documental. Los servicios de negocio existentes conservan su autoridad sobre la creación definitiva de documentos y su contabilización.
+
+## 16. Contratos de mapeo por flujo documental
+
+Evaluar la ampliación de FlowSpec o la incorporación de una estructura complementaria de mapeo vinculada al registry existente.
+
+Cada flujo debe poder definir explícitamente:
+
+- Tipos documentales origen y destino.
+- Propósito de la transformación.
+- Campos heredados.
+- Campos obligatorios.
+- Campos que deben conservarse en el destino.
+- Campos que deben recalcularse.
+- Campos que nunca deben copiarse.
+- Campos editables.
+- Condiciones de elegibilidad de las líneas.
+- Transformaciones específicas.
+- Reglas de compatibilidad.
+- Comportamiento ante múltiples documentos fuente.
+
+No asumir que todos los campos con el mismo nombre tienen la misma semántica.
+
+Diferenciar acciones distintas que comparten modelos físicos o incluso el mismo par de tipos documentales, por ejemplo reuso, devolución, nota de crédito y facturación.
+
+Utilizar mapeos explícitos y pequeños adaptadores cuando el flujo lo requiera.
+
+Evitar un mega-servicio con condicionales indiscriminados por tipo documental.
+
+No utilizar reflexión genérica para copiar automáticamente todas las columnas del modelo SQLAlchemy.
+
+## 17. Hidratación de cabecera
+
+Inventariar los campos realmente existentes en los modelos y formularios.
+
+Según el flujo, considerar:
+
+- Compañía.
+- Cliente o proveedor.
+- Tipo de tercero.
+- Identificador del tercero.
+- Nombre visible del tercero.
+- Moneda transaccional.
+- Moneda funcional.
+- Tipo de cambio.
+- Centro de costo.
+- Unidad de negocio.
+- Proyecto.
+- Bodega.
+- Bodega origen.
+- Bodega destino.
+- Lista de precios.
+- Condiciones comerciales.
+- Direcciones.
+- Información logística.
+- Referencias externas.
+- Información de entrega.
+- Datos de contacto.
+- Observaciones aplicables.
+
+No todos los campos deben heredarse en todos los flujos.
+
+La fecha contable, fecha de vencimiento, tasa de cambio y otros datos dependientes de la fecha deben resolverse según las reglas vigentes del destino.
+
+No copiar automáticamente la fecha de contabilización del origen.
+
+No reutilizar indiscriminadamente la tasa histórica del origen cuando el nuevo documento requiera una tasa correspondiente a su propia fecha.
+
+No inferir monedas ausentes desde la moneda funcional de la compañía en contradicción con #758.
+
+Los valores por defecto del usuario o de la compañía no deben sobrescribir información obligatoria determinada por el origen.
+
+En el modo de incorporación de líneas:
+
+- Conservar cabeceras existentes compatibles.
+- Completar campos vacíos cuando el contrato lo permita.
+- Rechazar conflictos de campos obligatorios.
+- Evitar sobrescribir silenciosamente valores capturados por el usuario.
+- Informar conflictos que requieren resolución explícita.
+
+## 18. Hidratación de líneas
+
+Considerar, según corresponda:
+
+- Código de artículo.
+- Nombre.
+- Descripción.
+- Unidad de medida.
+- Unidad de medida base.
+- Factor de conversión.
+- Cantidad original.
+- Cantidad pendiente.
+- Cantidad previamente procesada.
+- Cantidad cerrada.
+- Cantidad cancelada.
+- Precio unitario.
+- Descuentos.
+- Moneda.
+- Importe.
+- Bodegas.
+- Dimensiones analíticas.
+- Lotes.
+- Seriales.
+- Fecha de vencimiento.
+- Fechas de entrega.
+- Referencias fiscales aplicables.
+- Identificador del documento fuente.
+- Identificador de la línea fuente.
+
+Preservar la precisión correspondiente de cantidades y precios unitarios.
+
+Recalcular importes, impuestos, descuentos y totales mediante los motores existentes cuando corresponda.
+
+No copiar como valores definitivos totales o snapshots fiscales que deban calcularse nuevamente.
+
+No perder atributos porque el camino de creación directa y el camino de incorporación de líneas utilizan serializadores diferentes.
+
+Reutilizar un contrato canónico de proyección y mapeo de líneas.
+
+Mantener las restricciones de visibilidad de precios para los roles que no están autorizados a consultarlos.
+
+## 19. Cantidades pendientes y selección de múltiples fuentes
+
+Utilizar Document Flow como autoridad para determinar cantidades pendientes.
+
+La cantidad elegible debe considerar, según el flujo:
+
+- Cantidad original.
+- Cantidades procesadas por documentos vigentes.
+- Cantidades cerradas.
+- Cancelaciones.
+- Devoluciones.
+- Relaciones activas.
+- Conversiones UOM.
+- Cantidades ya incorporadas en el borrador actual.
+- Reglas especiales de cotizaciones paralelas.
+- Reglas específicas de matching.
+- Naturaleza del flujo: facturación, entrega, devolución, reuso u otro.
+
+No descontar dos veces cantidades ya representadas mediante relaciones activas del propio destino.
+
+No asumir que todos los flujos consumen cantidades de la misma forma.
+
+No utilizar exclusivamente caches documentales como autoridad de cantidades disponibles.
+
+Preservar el comportamiento legítimo de relaciones N:N.
+
+Una factura puede incorporar líneas de varios documentos fuente compatibles cuando las reglas vigentes lo permitan.
+
+La selección repetida de una misma línea no debe duplicar cantidades.
+
+Si el usuario incorpora una cantidad parcial y posteriormente vuelve a consultar la fuente, la interfaz debe representar correctamente el remanente elegible.
+
+La información de un borrador no sustituye la validación de disponibilidad al persistir o postear.
+
+Revalidar cantidades pendientes y relaciones dentro de la transacción definitiva utilizando los mecanismos de concurrencia existentes.
+
+## 20. Hidratación de pagos y cobros
+
+El pago o cobro derivado de una factura debe resolver correctamente:
+
+- Compañía.
+- Tipo de tercero.
+- Identificador.
+- Nombre visible.
+- Moneda de cada documento fuente.
+- Moneda del pago.
+- Saldo abierto efectivo.
+- Referencias.
+- Importe elegible.
+- Tasas de conversión aplicables.
+- Cuenta bancaria o de efectivo según configuración.
+- Dimensiones aplicables.
+
+Reutilizar los servicios existentes de document_flow/payment.py y Settlement.
+
+No introducir un segundo motor de asignaciones.
+
+No sumar saldos nominales expresados en monedas distintas.
+
+Investigar el contrato actual de pagos multimoneda y preservar las capacidades válidas ya implementadas.
+
+Cuando una operación permita referencias de monedas distintas, convertirlas a una moneda de pago explícitamente resuelta utilizando tasas válidas y la política de precisión de #2534.
+
+Si falta una tasa, no inferir paridad 1:1.
+
+Cuando el contrato existente no permita determinada combinación, rechazarla con un mensaje claro.
+
+Si la selección de múltiples referencias heterogéneas requiere una nueva decisión de negocio que no está definida, documentarla y elevar únicamente esa decisión. Continuar con los demás trabajos independientes.
+
+## 21. Integración con rutas y APIs existentes
+
+Revisar las entradas actuales:
+
+- Parámetros from_*.
+- Acciones de creación de documentos derivados.
+- Formularios nuevos.
+- Edición de borradores.
+- /api/document-flow/source-documents.
+- /api/document-flow/pending-lines.
+- /api/document-flow/create-target.
+- Otras APIs equivalentes utilizadas por formularios específicos.
+
+Reutilizar el servicio central de hidratación desde estos caminos.
+
+Evitar romper contratos públicos existentes sin necesidad.
+
+Cuando sea posible, adaptar los endpoints actuales antes de crear nuevas APIs.
+
+Distinguir:
+
+- Preparación de un documento no persistido.
+- Incorporación de líneas a un borrador.
+- Creación persistente.
+- Aprobación.
+- Posting.
+
+No convertir una operación de consulta o preparación en una operación con efectos financieros.
+
+No cambiar silenciosamente la semántica de create-target, que actualmente crea documentos persistentes.
+
+Evaluar sus callers y adaptar su implementación para reutilizar el mapeo canónico y los servicios de negocio correspondientes.
+
+No ampliar create-target a tipos documentales que actualmente requieren un servicio especializado, salvo que exista un contrato de negocio que lo autorice.
+
+## 22. Resolución de fuentes ambiguas
+
+Revisar las rutas que interpretan varios parámetros from_*.
+
+No permitir que una ruta obtenga la cabecera desde un documento y las líneas desde otro por diferencias de prioridad entre el backend y el frontend.
+
+Una acción de fuente única debe resolver un origen inequívoco.
+
+Cuando el flujo permita múltiples fuentes, representarlas explícitamente como una colección de orígenes seleccionados y compatibles.
+
+No confundir una combinación accidental de parámetros from_* con una operación válida de consolidación documental.
+
+Validar identidad, compañía, permisos, tipo, propósito y compatibilidad.
+
+No confiar en IDs, cantidades, precios, monedas, etiquetas o relaciones enviados por el navegador.
+
+## 23. Corrección de hallazgos conocidos
+
+Verificar y resolver los hallazgos vigentes de #2535 y el trabajo transferido desde #2532:
+
+- Hidratación del nombre visible del tercero en pagos.
+- Hidratación de moneda.
+- Carga de líneas desde documentos precedentes.
+- Devoluciones de recepción que no precargan las líneas origen.
+- Landed Cost desde factura con cabecera incompleta.
+- Logística de órdenes y facturas derivadas.
+- Dimensiones omitidas en gastos derivados de vales de caja chica.
+- Diferencias entre rutas GET y POST.
+- Ambigüedad de parámetros from_*.
+- Diferencias entre creación mediante UI y create-target.
+- Múltiples referencias de pagos con monedas diferentes.
+- Pérdida de atributos de línea.
+- Otros hallazgos confirmados por las auditorías.
+
+No corregir solamente los ejemplos enumerados.
+
+Construir una matriz completa a partir de DOCUMENT_TYPES, ALLOWED_FLOWS, DocumentAction, rutas Flask, templates y servicios de negocio.
+
+Distinguir relaciones permitidas de acciones efectivamente soportadas. No implementar nuevas acciones únicamente porque exista un par en ALLOWED_FLOWS.
+
+## 24. Frontend y experiencia de usuario
+
+Preservar la congruencia visual de Cacao Accounting.
+
+Utilizar los componentes existentes de Alpine.js, Smart Select y transaction-form.js.
+
+No introducir un framework frontend nuevo.
+
+Mantener dos acciones comprensibles:
+
+- Crear desde el documento origen.
+- Cargar elementos desde documentos existentes.
+
+El usuario debe poder distinguir:
+
+- Información heredada.
+- Información editable.
+- Información obligatoria.
+- Líneas pendientes.
+- Líneas seleccionadas.
+- Conflictos de compatibilidad.
+
+Los Smart Select deben hidratar tanto el identificador como su etiqueta visible.
+
+No requerir seleccionar manualmente un tercero ya determinado.
+
+Evitar solicitudes de documentos fuente mientras falte el contexto obligatorio.
+
+Preservar la protección existente contra respuestas asíncronas obsoletas cuando cambia la compañía, tercero, fuente o contexto del formulario.
+
+No duplicar líneas ante reintentos.
+
+No perder datos capturados cuando una validación falla.
+
+Reutilizar una respuesta estructurada del backend para inicializar correctamente formularios y líneas.
+
+No convertir el JavaScript en la autoridad de reglas contables o disponibilidad.
+
+Todas las cadenas visibles deben marcarse para traducción y traducirse al inglés.
+
+## 25. Seguridad e integridad documental
+
+Verificar en todos los caminos:
+
+- Permisos de consulta del origen.
+- Permisos de creación o edición del destino.
+- Aislamiento multiempresa.
+- Identidad del tercero.
+- Estado válido del documento fuente.
+- Compatibilidad del flujo.
+- Visibilidad de precios.
+- Elegibilidad de líneas.
+- Límites de cantidades y saldos.
+- Compatibilidad monetaria.
+- Ausencia de relaciones manipuladas.
+- Ausencia de referencias cruzadas incorrectas.
+
+No revelar información de documentos a los que el usuario no tiene acceso.
+
+No permitir que el servicio de hidratación debilite los controles resueltos en #2438.
+
+La consulta y preparación documental no deben modificar documentos origen ni generar GL, Stock Ledger o AR/AP Ledger.
+
+La persistencia debe utilizar las políticas vigentes de versionado de borradores y relaciones documentales.
+
+## 26. Matriz de aceptación de #2535
+
+Para cada flujo soportado, verificar cuando corresponda:
+
+1. Creación desde un documento origen.
+2. Apertura del formulario con cabecera hidratada.
+3. Etiquetas visibles correctas.
+4. Carga de líneas elegibles.
+5. Incorporación desde uno o varios documentos.
+6. Incorporación parcial de cantidades.
+7. Conservación de líneas previamente capturadas.
+8. Prevención de duplicaciones.
+9. Conservación de campos editados por el usuario.
+10. Rechazo de fuentes incompatibles.
+11. Rechazo de documentos ajenos a la compañía.
+12. Rechazo por permisos.
+13. Repoblación correcta después de errores.
+14. Persistencia del borrador.
+15. Reapertura del borrador.
+16. Edición y actualización.
+17. Posting.
+18. Trazabilidad por documento y línea.
+19. Consistencia monetaria.
+20. Actualización de cantidades pendientes.
+21. Cancelación y recuperación de disponibilidad cuando corresponda.
+
+Verificar que una misma transformación produzca resultados funcionalmente equivalentes cuando se ejecuta mediante:
+
+- Crear desde.
+- Cargar elementos desde.
+- API de creación, cuando el flujo la soporte.
+
+La equivalencia no exige copiar campos que deliberadamente deben conservarse en un documento previamente abierto.
+
+---
+
+# BLOQUE D — VALIDACIÓN CONJUNTA
+
+## 27. Orden recomendado de implementación
+
+Trabajar mediante lotes pequeños y commits auditables.
+
+### Fase 1 — Consolidación de evidencia
+
+- Reconciliar los hallazgos de las dos auditorías.
+- Verificar correcciones ya existentes.
+- Identificar dependencias entre los tres issues.
+- Establecer la matriz de trabajo pendiente.
+
+### Fase 2 — Contratos compartidos
+
+- Resolver las brechas restantes de #2438 y #2534 que afecten los flujos de documentos derivados.
+- Consolidar los mecanismos existentes de precisión y autorización.
+- Evitar reintroducir problemas previamente corregidos.
+
+### Fase 3 — Servicio de hidratación
+
+- Definir el contrato de mapeo.
+- Implementar el servicio central.
+- Integrar un flujo S2P representativo.
+- Integrar un flujo O2C representativo.
+- Validar Crear desde y Cargar elementos desde.
+- Extender progresivamente al resto de caminos soportados.
+
+No realizar una sustitución masiva sin regresiones intermedias.
+
+### Fase 4 — Integración transversal
+
+- Completar las rutas restantes.
+- Corregir diferencias entre UI, API y persistencia.
+- Ejecutar escenarios integrados de los tres issues.
+- Resolver hallazgos nuevos confirmados.
+
+El orden puede ajustarse según dependencias técnicas y evidencia nueva.
+
+No es necesario esperar la finalización absoluta de un issue para avanzar en trabajo independiente de otro.
+
+## 28. Estrategia de pruebas
+
+Utilizar la aplicación Flask real.
+
+Para escenarios integrados:
+
+- Bases sintéticas independientes.
+- Esquema limpio mediante create_all().
+- Autenticación real.
+- Permisos reales.
+- Controles internos activos.
+- Rutas HTTP normales.
+- Servicios públicos autorizados.
+- Persistencia real.
+- Posting real.
+- Cálculos Decimal independientes.
+
+No deshabilitar guards para conseguir pruebas verdes.
+
+No sembrar directamente evidencia financiera posteada como sustituto de un recorrido funcional.
+
+Las pruebas unitarias aisladas pueden utilizar fixtures apropiados, pero no deben presentarse como evidencia de un ciclo integrado completo.
+
+Ejecutar pruebas en:
+
+- SQLite Desktop.
+- PostgreSQL Cloud.
+- SQLite Cloud diagnóstico, cuando sea útil.
+- MySQL Tier 2 conforme a la política del proyecto.
+
+Si PostgreSQL no está disponible, intentar utilizar la infraestructura de pruebas existente o contenedores autorizados.
+
+Si realmente no es posible, documentar la limitación según AGENTS.md.
+
+No presentar SQLite Cloud diagnóstico como sustituto de PostgreSQL.
+
+No exigir el asistente de importación masiva en Desktop. La incorporación interactiva de líneas desde documentos existentes sí debe funcionar en Desktop.
+
+## 29. Escenarios integrados críticos
+
+Como mínimo, verificar ciclos completos representativos.
+
+### S2P
+
+Solicitud → Orden → Recepción parcial → Factura multilínea → Pago parcial → Devolución → Nota de crédito.
+
+Verificar:
+
+- Hidratación.
+- Cantidades pendientes.
+- Conciliación.
+- Monedas.
+- Redondeo.
+- GL.
+- AP.
+- Inventario.
+- Controles de inmutabilidad.
+- Cancelaciones.
+
+### O2C
+
+Orden → Entregas parciales → Factura desde varias fuentes compatibles → Cobro parcial → Nota de crédito.
+
+Verificar:
+
+- Hidratación.
+- Reservas.
+- Cantidades entregadas y facturadas.
+- COGS.
+- AR.
+- Redondeo por libro.
+- Cancelaciones.
+- Trazabilidad.
+
+### CTM
+
+Factura → Pago derivado → Aplicación posterior → Conciliación → Cancelación.
+
+Verificar:
+
+- Contexto del tercero.
+- Moneda.
+- Tasas.
+- Saldos.
+- Evidencia append-only.
+- GL por libro.
+- Restauración de saldos.
+
+### I2F
+
+Recepción → Transferencia → Movimiento derivado → Devolución o cancelación permitida.
+
+Verificar:
+
+- UOM.
+- Bodegas.
+- Lotes y seriales cuando correspondan.
+- Valoración.
+- GL.
+- Stock Ledger.
+
+### R2R
+
+Comprobantes multimoneda, plantillas recurrentes, reversiones, revaluación y cierre de período.
+
+Verificar:
+
+- Precisión monetaria.
+- Balance exacto.
+- Restricciones temporales.
+- Consistencia financiera.
+
+## 30. Calidad de las pruebas
+
+Crear pruebas que verifiquen contratos y comportamiento observable.
+
+Evitar:
+
+- Assertions exclusivamente estructurales.
+- Pruebas que duplican literalmente la implementación.
+- Dependencia excesiva de métodos privados.
+- Mocks que omiten el mecanismo responsable del defecto.
+- Assertions triviales.
+- Tests que pasan aunque el defecto reaparezca.
+
+Cuando corresponda, demostrar que la regresión falla antes del fix.
+
+Utilizar mutation testing selectivo para controles críticos cuando aporte evidencia útil.
+
+No modificar pruebas únicamente para adaptarlas a resultados contablemente incorrectos.
+
+Cumplir los porcentajes de cobertura exigidos por AGENTS.md.
+
+## 31. Controles de calidad
+
+Ejecutar los controles establecidos por AGENTS.md y los workflows vigentes:
+
+- Black.
+- Ruff.
+- Flake8.
+- mypy.
+- Pylint.
+- pydocstyle.
+- Complexipy.
+- Pruebas pytest relevantes.
+- Pruebas JavaScript relevantes.
+- Controles de seguridad aplicables.
+- git diff --check.
+
+Ejecutar la suite completa sobre una revisión integrada estable antes de la entrega conjunta.
+
+No modificar workflows para conseguir resultados verdes.
+
+No introducir skips injustificados.
+
+No reducir cobertura para ocultar regresiones.
+
+## 32. Coordinación del repositorio
+
+Respetar el trabajo paralelo.
+
+Antes de modificar un archivo, comprobar sus cambios actuales.
+
+Utilizar commits pequeños, semánticos y con sign-off.
+
+Referenciar los issues mediante:
+
+Refs: 2438
+
+Refs: 2534
+
+Refs: 2535
+
+Cuando un cambio sea compartido por varios issues, incluir las referencias correspondientes y explicar la dependencia.
+
+No utilizar operaciones destructivas sobre el working tree.
+
+No ejecutar reset --hard, clean, stash indiscriminado o force push.
+
+No sobrescribir cambios de otros agentes.
+
+No introducir migraciones ni cambios de esquema innecesarios.
+
+No agregar dependencias nuevas salvo necesidad demostrada y autorización correspondiente.
+
+No realizar push ni merge sin autorización expresa.
+
+## 33. Documentación
+
+Utilizar los tres issues como bitácoras principales.
+
+Mantener actualizada la evidencia consolidada dentro de docs/test-audit/ o la ubicación vigente que establezca el proyecto.
+
+Documentar:
+
+- Causa raíz.
+- Hallazgos vigentes.
+- Hallazgos descartados.
+- Decisiones de diseño.
+- Cambios realizados.
+- Commits.
+- Regresiones.
+- Resultados de pruebas.
+- Limitaciones.
+- Hallazgos nuevos procedentes de las auditorías.
+- Matriz de flujos cubiertos.
+
+Documentar el contrato del servicio de hidratación.
+
+Documentar la diferencia entre:
+
+- Crear desde un documento.
+- Cargar elementos desde documentos existentes.
+- Crear mediante API.
+- Persistir.
+- Postear.
+
+No abrir un nuevo issue por cada manifestación de los problemas transversales ya cubiertos por estos tres trackers.
+
+## 34. Definición de trabajo completado
+
+El objetivo se considera completado para el rol implementador cuando:
+
+- Los hallazgos confirmados de los tres issues han sido atendidos.
+- Los síntomas originales no se reproducen.
+- Las causas raíz han sido corregidas.
+- Los flujos equivalentes soportados han sido revisados.
+- Los contratos de hidratación, precisión e integridad son coherentes.
+- Existen regresiones positivas y negativas significativas.
+- Las pruebas y controles requeridos son satisfactorios.
+- Se ha considerado la evidencia nueva disponible al corte final.
+- Las limitaciones están explícitamente documentadas.
+- Los commits autorizados han sido creados.
+- La entrega ha sido comentada en cada issue.
+
+No utilizar el CI verde como única evidencia de resolución.
+
+No esperar que las auditorías paralelas dejen de producir comentarios para completar una entrega.
+
+Entregar cada issue individualmente cuando cumpla sus criterios de aceptación, siguiendo el pipeline de AGENTS.md.
+
+El implementador debe avanzar de needs-work a fix-proposed cuando se satisfagan los requisitos de entrega.
+
+No avanzar a fix-confirmed o fixed.
+
+No cerrar los issues.
+
+No iniciar la certificación ni modificar los estados de sus escenarios.
+
+El objetivo final es proporcionar tres soluciones completas, robustas, auditables y listas para revisión independiente, sin comprometer la arquitectura ni la integridad contable de Cacao Accounting.
+
+Refs: #2438 #2534 #2535 #2532
+
+Completar la arquitectura de hidratación documental acordada en #2535
+
+1. Contexto y desviación identificada
+
+La revisión del PR #2536, sobre el commit 29aa15e8, demuestra que se corrigieron varios defectos funcionales asociados al issue #2535, pero no se implementó completamente la solución arquitectónica acordada.
+
+La hidratación documental continúa distribuida entre rutas, servicios específicos de módulos y plantillas.
+
+Las modificaciones realizadas son aprovechables y deben preservarse. Sin embargo, constituyen una solución parcial.
+
+El objetivo de esta intervención es completar la centralización de la hidratación documental antes de continuar con la verificación del producto.
+
+El contrato aprobado está documentado en:
+
+https://github.com/cacao-accounting/cacao-accounting/issues/2535#issuecomment-7461573376
+
+Lee íntegramente dicho comentario. No sustituyas el plan acordado por una interpretación reducida de los síntomas originales.
+
+2. Restricciones obligatorias
+
+Cumplir AGENTS.md y SESSIONS.md.
+
+Preservar las correcciones funcionales ya implementadas.
+
+Respetar el trabajo paralelo de #2438 y #2534.
+
+Consultar la evidencia nueva publicada por las auditorías.
+
+No introducir cambios de negocio no autorizados.
+
+No ampliar el alcance funcional del producto.
+
+No introducir migraciones ni dependencias innecesarias.
+
+Mantener compatibilidad con SQLite Desktop y PostgreSQL Cloud.
+
+Cacao Accounting se distribuye bajo Apache License 2.0. ERPNext constituye exclusivamente una referencia funcional y arquitectónica.
+
+Está estrictamente prohibido copiar, replicar, traducir, portar o adaptar código fuente de ERPNext. Comprender su comportamiento y desarrollar una implementación independiente utilizando los componentes propios de Cacao Accounting.
+
+Está prohibido mencionar ERPNext en código fuente, comentarios, docstrings, identificadores, pruebas y mensajes de commit. Las referencias de investigación deben permanecer en el issue correspondiente, respetando cualquier obligación legal de atribución.
+
+3. Servicio centralizado obligatorio
+
+Implementar un servicio dedicado de hidratación documental dentro del módulo existente:
+
+cacao_accounting/document_flow/hydration.py
+
+Este archivo debe contener la implementación real del mecanismo compartido, no ser únicamente una fachada que delegue toda la lógica de hidratación nuevamente a las rutas.
+
+Se propone organizar sus operaciones públicas alrededor de:
+
+prepare_derived_document(...)
+
+prepare_append_source_lines(...)
+
+Los nombres de las funciones pueden ajustarse a las convenciones del proyecto, pero las dos operaciones deben existir como contratos funcionales diferenciados sobre un núcleo compartido.
+
+El servicio debe centralizar:
+
+Resolución de documentos fuente.
+
+Validación de fuentes y destinos.
+
+Resolución del contexto documental.
+
+Mapeo de cabeceras.
+
+Mapeo de líneas.
+
+Validación de compatibilidad entre documentos.
+
+Determinación de cantidades y saldos elegibles.
+
+Preservación de referencias documentales.
+
+Resolución de campos heredables y editables.
+
+Preparación de la propuesta documental.
+
+Reutilizar los mecanismos existentes de Document Flow, Currency Resolver, permisos, relaciones y servicios de negocio.
+
+No crear un motor paralelo de relaciones documentales.
+
+No trasladar al servicio responsabilidades de posting, valoración, cálculo fiscal, Settlement, aprobación o persistencia financiera.
+
+4. Implementar las dos modalidades acordadas
+
+A. Crear desde un documento
+
+Cuando el usuario ejecuta una acción desde un documento origen, el servicio debe preparar el nuevo documento destino con:
+
+Cabecera correctamente hidratada.
+
+Compañía.
+
+Tercero, identificador y etiqueta visible.
+
+Moneda.
+
+Contexto monetario aplicable.
+
+Información logística.
+
+Dimensiones analíticas.
+
+Líneas elegibles.
+
+Cantidades pendientes.
+
+Referencias documentales.
+
+Los campos específicos dependen del flujo.
+
+La preparación no debe persistir ni contabilizar el documento automáticamente.
+
+B. Cargar elementos desde documentos existentes
+
+Cuando el usuario trabaja sobre un formulario nuevo o un borrador existente, debe poder incorporar líneas procedentes de uno o varios documentos compatibles.
+
+El servicio debe:
+
+Recibir el contexto actual del destino.
+
+Validar las fuentes seleccionadas.
+
+Preservar cabecera y líneas previamente capturadas.
+
+Completar campos vacíos cuando corresponda.
+
+Rechazar conflictos de campos obligatorios.
+
+Incorporar líneas seleccionadas.
+
+Considerar cantidades ya incorporadas al destino.
+
+Evitar duplicaciones.
+
+Permitir cantidades parciales.
+
+Determinar correctamente los remanentes elegibles.
+
+No reconstruir el documento ni sobrescribir silenciosamente las decisiones del usuario.
+
+Ambas modalidades deben utilizar las mismas reglas de resolución y mapeo.
+
+No se acepta mantener dos implementaciones independientes de la misma transformación documental.
+
+5. Contratos declarativos de mapeo
+
+Revisar:
+
+document_flow/registry.py
+
+DocumentType
+
+DocumentAction
+
+FlowSpec
+
+ALLOWED_FLOWS
+
+Actualmente FlowSpec describe principalmente la relación entre tipos documentales. Extender este mecanismo o implementar un registro complementario de reglas de hidratación.
+
+Cada transformación soportada debe poder declarar:
+
+Origen.
+
+Destino.
+
+Propósito de la transformación.
+
+Campos heredables de cabecera.
+
+Campos heredables de línea.
+
+Campos obligatorios.
+
+Campos que deben preservarse en el destino.
+
+Campos que deben recalcularse.
+
+Campos que nunca deben copiarse.
+
+Condiciones de elegibilidad.
+
+Reglas de compatibilidad.
+
+Transformaciones particulares.
+
+Diferenciar los propósitos documentales aunque compartan el mismo modelo físico.
+
+Utilizar adaptadores específicos cuando corresponda.
+
+No implementar un mecanismo de copia indiscriminada de atributos mediante reflexión sobre modelos SQLAlchemy.
+
+No construir una función monolítica con decenas de condicionales por tipo documental.
+
+6. Consolidar la implementación existente
+
+Revisar especialmente las modificaciones introducidas en el PR #2536:
+
+bancos/routes.py
+
+bancos/services.py
+
+compras/routes.py
+
+compras/services.py
+
+ventas/routes.py
+
+ventas/services.py
+
+document_flow/service.py
+
+Analizar los mecanismos actuales:
+
+_target_source_documents()
+
+_target_source_context()
+
+_single_source_value()
+
+_line_payload()
+
+_process_target_line()
+
+_landed_cost_initial_header()
+
+_logistics_values()
+
+_sales_logistics_values()
+
+_payment_initial_amount()
+
+_payment_party_name()
+
+Otros mecanismos equivalentes de hidratación.
+
+Determinar cuáles responsabilidades deben trasladarse al servicio compartido, cuáles deben reutilizarse y cuáles pertenecen legítimamente a servicios específicos de negocio.
+
+Las rutas deben actuar como consumidores del servicio, no continuar construyendo independientemente las cabeceras y líneas derivadas.
+
+Eliminar la duplicación de responsabilidades después de migrar cada flujo.
+
+No conservar implementaciones legacy paralelas sin justificación.
+
+No crear simplemente hydration.py y considerar que el requisito arquitectónico está satisfecho.
+
+7. Corregir problemas adicionales identificados en la revisión
+
+7.1. Tasas de cambio de documentos fuente
+
+La implementación actual de _target_source_context() utiliza _single_source_value() para determinar una tasa común entre documentos fuente.
+
+Esto puede impedir consolidar documentos compatibles que comparten moneda transaccional pero fueron registrados en fechas diferentes y tienen tasas históricas distintas.
+
+Reproducir este escenario.
+
+La tasa del documento destino debe resolverse conforme a su propia fecha y al contrato monetario vigente.
+
+Las tasas históricas de documentos fuente deben preservarse cuando sean necesarias para valoración, matching, liquidación o cálculo de diferencias cambiarias.
+
+No exigir igualdad de tasas históricas como condición general de compatibilidad documental.
+
+No sobrescribir tasas históricas ni asumir paridad 1:1.
+
+7.2. Precedencia del payload
+
+Actualmente existen expresiones como:
+
+payload.get("supplier_id") or supplier_id
+
+payload.get("customer_id") or customer_id
+
+payload.get("base_currency") or source_base_currency
+
+payload.get("exchange_rate") or source_exchange_rate
+
+Verificar si permiten que información enviada por el cliente prevalezca indebidamente sobre el contexto obligatorio del origen.
+
+El backend debe distinguir:
+
+Campos obligatoriamente heredados.
+
+Campos editables.
+
+Campos completados mediante valores por defecto.
+
+Campos recalculados.
+
+Campos incompatibles que deben rechazarse.
+
+No confiar en valores enviados por el navegador.
+
+Validar los campos resueltos efectivamente, no únicamente los valores originales del payload.
+
+Agregar pruebas negativas de manipulación del contexto.
+
+8. Integrar todas las entradas existentes
+
+Utilizar el servicio común desde:
+
+Acciones Crear desde.
+
+Parámetros from_*.
+
+Formularios nuevos.
+
+Edición de borradores.
+
+Incorporación interactiva de líneas.
+
+/api/document-flow/source-documents.
+
+/api/document-flow/pending-lines.
+
+/api/document-flow/create-target.
+
+Otras entradas equivalentes soportadas.
+
+Preservar la semántica de las APIs existentes.
+
+create-target debe continuar representando una creación persistente cuando así lo establece su contrato.
+
+No confundir la preparación de una propuesta con la persistencia de un documento.
+
+No habilitar mediante el servicio genérico operaciones que requieran servicios especializados.
+
+9. Integración frontend
+
+Reutilizar:
+
+Alpine.js.
+
+Smart Select.
+
+transaction-form.js.
+
+Componentes y macros existentes.
+
+El frontend debe consumir una respuesta estructurada del servicio centralizado.
+
+Debe existir coherencia entre la hidratación inicial del formulario y la incorporación posterior de elementos.
+
+Conservar:
+
+Campos editados por el usuario.
+
+Líneas manuales.
+
+Etiquetas visibles de selectores.
+
+Identificadores documentales.
+
+Trazabilidad.
+
+Protección contra respuestas asíncronas obsoletas.
+
+Manejo de errores y repoblación del formulario.
+
+Restricciones de visibilidad por rol.
+
+No trasladar al JavaScript reglas financieras o de disponibilidad que corresponden al backend.
+
+10. Estrategia de implementación incremental
+
+No efectuar una refactorización masiva sin validaciones intermedias.
+
+Trabajar en el siguiente orden:
+
+Inventariar las implementaciones actuales de hidratación.
+
+Definir el contrato del nuevo servicio.
+
+Implementar el registro de mapeos y núcleo compartido.
+
+Migrar un flujo representativo S2P.
+
+Migrar un flujo representativo O2C.
+
+Verificar ambas modalidades de hidratación.
+
+Integrar create-target.
+
+Migrar pagos y cobros utilizando sus servicios especializados.
+
+Migrar las restantes acciones soportadas.
+
+Eliminar duplicaciones.
+
+Completar pruebas y documentación.
+
+Crear commits pequeños y auditables.
+
+No descartar el trabajo ya realizado en el PR #2536.
+
+11. Pruebas obligatorias
+
+Para cada transformación soportada, construir una matriz que verifique, cuando corresponda:
+
+Creación desde el origen.
+
+Incorporación desde un formulario abierto.
+
+Incorporación desde un borrador persistido.
+
+Selección de múltiples fuentes compatibles.
+
+Selección de líneas específicas.
+
+Cantidades parciales.
+
+Remanentes pendientes.
+
+Prevención de duplicaciones.
+
+Conservación de líneas manuales.
+
+Conservación de campos editados.
+
+Hidratación de cabecera.
+
+Hidratación de etiquetas visibles.
+
+Hidratación de logística y dimensiones.
+
+Compatibilidad monetaria.
+
+Fuentes con tasas históricas diferentes.
+
+Fuentes incompatibles.
+
+Manipulación del payload.
+
+Permisos e aislamiento multiempresa.
+
+Repoblación después de errores.
+
+Persistencia.
+
+Reapertura del borrador.
+
+Posting.
+
+Trazabilidad.
+
+Cancelación.
+
+Agregar pruebas de equivalencia funcional entre los caminos Crear desde, Cargar elementos desde y API, considerando sus diferencias legítimas.
+
+La equivalencia debe demostrarse mediante resultados observables, no mediante assertions estructurales sobre nombres de funciones o existencia de archivos.
+
+Las pruebas deben demostrar que ambos caminos aplican efectivamente el mismo contrato de mapeo.
+
+Utilizar aplicación real y controles activos para los escenarios integrados.
+
+Verificar que las operaciones de preparación no produzcan escrituras, GL, AR/AP Ledger ni Stock Ledger.
+
+12. Criterios de aceptación arquitectónica
+
+El issue #2535 no se considera completo hasta demostrar que:
+
+Existe un servicio dedicado y funcional de hidratación.
+
+Las reglas compartidas están centralizadas.
+
+Existe un contrato explícito de mapeo por transformación.
+
+Crear desde y Cargar elementos desde utilizan el mismo núcleo.
+
+Las rutas y APIs consumen el servicio compartido.
+
+No existen duplicaciones injustificadas de reglas de hidratación.
+
+La incorporación de líneas preserva el estado legítimo del destino.
+
+La disponibilidad se revalida al persistir y postear.
+
+Las reglas de #2438 y #2534 permanecen satisfechas.
+
+Los defectos funcionales corregidos anteriormente no reaparecen.
+
+Existe una matriz de cobertura de las acciones documentales soportadas.
+
+QA debe revisar la arquitectura efectiva y sus callers, no solamente los resultados de las regresiones originales.
+
+Un CI completamente verde no sustituye estos criterios.
+
+13. Entrega
+
+Antes de finalizar:
+
+Revisar nuevamente los comentarios de las auditorías paralelas.
+
+Contrastar los hallazgos nuevos con el HEAD vigente.
+
+Ejecutar las pruebas relevantes.
+
+Ejecutar todos los controles de calidad requeridos por AGENTS.md.
+
+Documentar la arquitectura definitiva del servicio.
+
+Documentar la matriz origen/destino y las modalidades soportadas.
+
+Identificar las rutas migradas.
+
+Identificar las implementaciones duplicadas eliminadas.
+
+Registrar las limitaciones reales.
+
+Crear los commits correspondientes.
+
+Comentar la entrega en #2535.
+
+Avanzar a fix-proposed únicamente cuando se cumpla el plan completo.
+
+No iniciar la certificación.
+
+No cerrar el issue.
+
+No hacer push ni merge sin autorización expresa.
+
+El objetivo no es agregar otro archivo al repositorio: es establecer una única autoridad de hidratación documental para Cacao Accounting.
+
+Refs: #2535 #2532 #2438 #2534
