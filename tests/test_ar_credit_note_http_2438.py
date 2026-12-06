@@ -432,3 +432,43 @@ def test_nota_credito_ap_parcial_cancelacion_y_saldos_http(request, environment_
     aging_after, subledger_after = _report_rows(app, seed["supplier_id"], date.today(), "supplier")
     assert aging_after == {invoice_id: Decimal("100.0000")}
     assert subledger_after == {invoice_id: Decimal("100.0000")}
+
+
+def test_nota_credito_no_puede_exceder_el_saldo_de_la_factura(entorno_contable_sqlite_persistente):
+    """An over-credit note is rejected atomically without leaving GL evidence."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    seed = _prepare(app, uuid4().hex[:8].upper())
+    client = _client(app, seed)
+    invoice_id = _create_invoice(client, seed, f"AR-OVER-INV-{uuid4().hex[:8]}")
+    with app.app_context():
+        source_line = database.session.execute(select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice_id)).scalar_one()
+        source_line_id = str(source_line.id)
+    marker = f"AR-OVER-NOTE-{uuid4().hex[:8]}"
+    response = client.post(
+        f"/sales/sales-invoice/new?document_type=sales_credit_note&from_invoice={invoice_id}",
+        data={
+            "company": "cacao",
+            "currency": "NIO",
+            "posting_date": "2026-05-20",
+            "customer_id": seed["customer_id"],
+            "remarks": marker,
+            "document_type": "sales_credit_note",
+            "from_invoice": invoice_id,
+            "item_code_0": seed["item_code"],
+            "item_name_0": seed["item_name"],
+            "qty_0": "2.1",
+            "rate_0": "50",
+            "uom_0": "UND",
+            "source_type_0": "sales_invoice",
+            "source_id_0": invoice_id,
+            "source_item_id_0": source_line_id,
+        },
+    )
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        flashes = session.get("_flashes", [])
+    assert any("excede el pendiente disponible" in message for _category, message in flashes)
+    with app.app_context():
+        assert database.session.execute(select(SalesInvoice).filter_by(remarks=marker)).scalar_one_or_none() is None

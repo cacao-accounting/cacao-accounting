@@ -12,6 +12,13 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import inspect
 
+from cacao_accounting.compras.purchase_reconciliation_service import (
+    MatchingConfig,
+    MatchingResult,
+    MatchingType,
+    ToleranceType,
+    _evaluate_matching_result,
+)
 from cacao_accounting.database import (
     Accounts,
     CompanyDefaultAccount,
@@ -28,6 +35,66 @@ from cacao_accounting.database import (
     WarehouseCompanyAccount,
     database,
 )
+
+
+def _strict_two_way_config(**overrides) -> MatchingConfig:
+    """Build a strict 2-way configuration, optionally relaxing one tolerance."""
+    values = {
+        "matching_type": MatchingType.TWO_WAY.value,
+        "price_tolerance_type": ToleranceType.PERCENTAGE.value,
+        "price_tolerance_value": Decimal("0"),
+        "qty_tolerance_type": ToleranceType.PERCENTAGE.value,
+        "qty_tolerance_value": Decimal("0"),
+        "require_purchase_order": True,
+        "bridge_account_required": False,
+        "auto_reconcile": True,
+        "allow_price_difference": False,
+    }
+    values.update(overrides)
+    return MatchingConfig(**values)
+
+
+def test_two_way_mismatch_is_not_reconciled_and_tolerance_is_bounded():
+    """Overbilling, over-receiving, or a subdeclared amount must fail strict matching."""
+    config = _strict_two_way_config()
+    over_qty = _evaluate_matching_result(
+        total_invoiced_qty=Decimal("6"),
+        total_reference_qty=Decimal("5"),
+        total_price_difference=Decimal("10"),
+        total_amount_difference=Decimal("10"),
+        total_reference_amount=Decimal("50"),
+        config=config,
+    )
+    over_price = _evaluate_matching_result(
+        total_invoiced_qty=Decimal("5"),
+        total_reference_qty=Decimal("5"),
+        total_price_difference=Decimal("2"),
+        total_amount_difference=Decimal("2"),
+        total_reference_amount=Decimal("50"),
+        config=config,
+    )
+    under_billed_same_qty = _evaluate_matching_result(
+        total_invoiced_qty=Decimal("5"),
+        total_reference_qty=Decimal("5"),
+        total_price_difference=Decimal("-2"),
+        total_amount_difference=Decimal("-2"),
+        total_reference_amount=Decimal("50"),
+        config=config,
+    )
+
+    assert over_qty is MatchingResult.MATCH_FAILED
+    assert over_price is MatchingResult.MATCH_FAILED
+    assert under_billed_same_qty is MatchingResult.MATCH_FAILED
+
+    tolerant = _evaluate_matching_result(
+        total_invoiced_qty=Decimal("5"),
+        total_reference_qty=Decimal("5"),
+        total_price_difference=Decimal("2"),
+        total_amount_difference=Decimal("2"),
+        total_reference_amount=Decimal("50"),
+        config=_strict_two_way_config(price_tolerance_value=Decimal("5")),
+    )
+    assert tolerant is MatchingResult.MATCH_OK
 
 
 @pytest.mark.parametrize(
