@@ -1287,7 +1287,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_statement_service_contract.py` | 3 | pending |
 | `tests/test_stock_adjustment_contract.py` | 6 | pending |
 | `tests/test_stock_batch_value_adjustment_1878.py` | 4 | audited; KEEP 4 (3 passed, 1 skipped PostgreSQL): un ajuste de solo valor no deja el lote negativo; una salida posterior se rechaza y conserva valor 2; ajuste y salida concurrentes comparten lock y solo uno confirma; dos ajustes SQLite de 8 contra 10 dejan uno aceptado y uno rechazado; baseline/final 3 passed + 1 skipped con xdist; seis linters OK (Pylint 9.32); sin cambios; Refs: #1878, #2373 |
-| `tests/test_stock_bin_insert_race.py` | 4 | pending |
+| `tests/test_stock_bin_insert_race.py` | 4 | audited; KEEP 4 (3 passed, 1 skipped PostgreSQL): el helper reutiliza un bin existente o crea uno nuevo; dos sesiones PostgreSQL compiten por el primer bin, una bloquea y ambas acumulan 2+3=5 y 20+45=65; el posting rechaza bodega de otra compañía; baseline/final 3 passed + 1 skipped con xdist; seis linters OK; sin cambios; Refs: #332, #2358 |
 | `tests/test_stock_bin_upsert_refresh.py` | 1 | pending |
 | `tests/test_stock_cancellation_historical_cutoff.py` | 1 | pending |
 | `tests/test_stock_entry_approval_cancel_flow_1872.py` | 1 | pending |
@@ -9551,6 +9551,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: 10 - 8 = 2; la suma de `stock_value_difference` del lote no puede ser negativa. Las pruebas usan posteo real y locks.
 - Capacidad de detección: permitir dos ajustes concurrentes dejaría el lote en -6. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: SQLite por caso y PostgreSQL aislado bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.32 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_stock_bin_insert_race.py`
+
+- Módulo: I2F / inserción concurrente de `StockBin` y bodega en posting (#332, #2358).
+- Línea base y final: 3 passed, 1 skipped en 19.24 s con xdist; el skip es PostgreSQL sin `CHECK_DATABASE`.
+- Clasificación: KEEP 4. El helper reutiliza un bin existente o crea uno nuevo; dos sesiones PostgreSQL compiten por el primer bin, una espera el lock y ambas acumulan 5 unidades y 65 de valor; el posting rechaza una bodega de otra compañía.
+- Recálculo/contrato: 2 + 3 = 5; 20 + 45 = 65; una sola fila por ítem/bodega. Las pruebas usan posteo y PostgreSQL real.
+- Capacidad de detección: un `INSERT` sin manejo de carrera perdería el delta del perdedor. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: SQLite por caso y PostgreSQL aislado bajo `CHECK_DATABASE`; Black, Ruff, Flake8, mypy, pydocstyle y Pylint pasan. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
