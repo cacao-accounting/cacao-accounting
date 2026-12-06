@@ -1022,87 +1022,95 @@ def _msg_item_no_comprable(item_code: str) -> str:
     return _("El item %(item_code)s no está habilitado para compra.") % {"item_code": item_code}
 
 
-# complexipy: ignore - parser de formulario preexistente; excepción documentada (AGENTS: complejidad tolerada).
+def _save_purchase_order_line(
+    order: Any,
+    i: int,
+    item_code: str,
+    award_items: list[Any],
+    award_source: Any,
+    exchange_rate: Decimal,
+) -> tuple[Decimal, Decimal]:
+    """Valida y persiste una línea de orden de compra."""
+    qty = _form_decimal(f"qty_{i}", "1")
+    if qty <= 0:
+        raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
+    item_obj = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+    if not item_obj:
+        raise DocumentFlowError(_msg_item_inexistente(item_code), 400)
+    if not item_obj.is_active or not item_obj.is_purchase_item:
+        raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
+    rate = _form_decimal(f"rate_{i}", "0")
+    uom = request.form.get(f"uom_{i}") or None
+    if award_items:
+        source_item_id = request.form.get(f"source_item_id_{i}") or ""
+        award_line = _award_line_for_request(item_code, source_item_id, award_items, award_source)
+        if award_line is None or not _award_conditions_match(award_line, uom or "", rate):
+            raise DocumentFlowError(_("La línea debe conservar la UOM y el precio adjudicados."), 400)
+        quotation_line = database.session.get(SupplierQuotationItem, award_line.supplier_quotation_item_id)
+        qty_in_base_uom = _award_line_base_quantity(award_line, quotation_line, qty)
+        rate = _award_decimal(award_line.rate)
+        uom = quotation_line.uom
+    else:
+        qty_in_base_uom = _relation_qty_in_base_uom(item_obj, qty, uom)
+    raw_amount = (qty * rate) if award_items else _line_amount(i)
+    amount = quantize_currency_amount(raw_amount, order.transaction_currency)
+    linea = PurchaseOrderItem(
+        purchase_order_id=order.id,
+        item_code=item_code,
+        item_name=request.form.get(f"item_name_{i}", ""),
+        description=request.form.get(f"description_{i}"),
+        qty=qty,
+        uom=uom,
+        rate=rate,
+        amount=amount,
+    )
+    linea.qty_in_base_uom = qty_in_base_uom
+    linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, order.base_currency)
+    database.session.add(linea)
+    database.session.flush()
+    _create_line_relation(
+        i,
+        "purchase_order",
+        order.id,
+        linea.id,
+        qty,
+        uom,
+        rate,
+        amount,
+        qty_in_base_uom if award_items else None,
+    )
+    _create_purchase_request_relation_from_supplier_quotation(
+        request.form.get(f"source_id_{i}"),
+        request.form.get(f"source_item_id_{i}"),
+        order.id,
+        linea.id,
+        qty,
+        uom,
+        rate,
+        amount,
+    )
+    return qty, amount
+
+
 def _save_purchase_order_items(order_id: str, award_source: Any = None) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una orden de compra desde el formulario."""
     order = database.session.get(PurchaseOrder, order_id)
-    exchange_rate = _purchase_exchange_rate(
-        order.company if order else None,
-        order.posting_date if order else None,
-        order.transaction_currency if order else None,
+    if order is None:
+        raise DocumentFlowError(_("La orden de compra no existe."), 404)
+    exchange_rate = _purchase_exchange_rate(order.company, order.posting_date, order.transaction_currency)
+    award_items = (
+        _award_items(database.session.get(PurchaseQuotationAward, order.purchase_award_id)) if order.purchase_award_id else []
     )
     total_qty = Decimal("0")
     total = Decimal("0")
     line_count = 0
-    award_items = (
-        _award_items(database.session.get(PurchaseQuotationAward, order.purchase_award_id))
-        if order and order.purchase_award_id
-        else []
-    )
     for i, item_code in form_line_items(request.form, "item_code"):
-        if item_code.strip():
-            qty = _form_decimal(f"qty_{i}", "1")
-            if qty <= 0:
-                raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
-            item_obj = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
-            if not item_obj:
-                raise DocumentFlowError(_msg_item_inexistente(item_code), 400)
-            if not item_obj.is_active or not item_obj.is_purchase_item:
-                raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
-            rate = _form_decimal(f"rate_{i}", "0")
-            uom = request.form.get(f"uom_{i}") or None
-            qty_in_base_uom: Decimal
-            if award_items:
-                source_item_id = request.form.get(f"source_item_id_{i}") or ""
-                award_line = _award_line_for_request(item_code, source_item_id, award_items, award_source)
-                if award_line is None or not _award_conditions_match(award_line, uom or "", rate):
-                    raise DocumentFlowError(_("La línea debe conservar la UOM y el precio adjudicados."), 400)
-                quotation_line = database.session.get(SupplierQuotationItem, award_line.supplier_quotation_item_id)
-                qty_in_base_uom = _award_line_base_quantity(award_line, quotation_line, qty)
-                rate = _award_decimal(award_line.rate)
-                uom = quotation_line.uom
-            else:
-                qty_in_base_uom = _relation_qty_in_base_uom(item_obj, qty, uom)
-            raw_amount = (qty * rate) if award_items else _line_amount(i)
-            amount = quantize_currency_amount(raw_amount, order.transaction_currency)
-            linea = PurchaseOrderItem(
-                purchase_order_id=order_id,
-                item_code=item_code,
-                item_name=request.form.get(f"item_name_{i}", ""),
-                description=request.form.get(f"description_{i}"),
-                qty=qty,
-                uom=uom,
-                rate=rate,
-                amount=amount,
-            )
-            linea.qty_in_base_uom = qty_in_base_uom
-            linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, order.base_currency)
-            database.session.add(linea)
-            database.session.flush()
-            _create_line_relation(
-                i,
-                "purchase_order",
-                order_id,
-                linea.id,
-                qty,
-                uom,
-                rate,
-                amount,
-                qty_in_base_uom if award_items else None,
-            )
-            _create_purchase_request_relation_from_supplier_quotation(
-                request.form.get(f"source_id_{i}"),
-                request.form.get(f"source_item_id_{i}"),
-                order_id,
-                linea.id,
-                qty,
-                uom,
-                rate,
-                amount,
-            )
-            total_qty += qty
-            total += amount
-            line_count += 1
+        if not item_code.strip():
+            continue
+        qty, amount = _save_purchase_order_line(order, i, item_code, award_items, award_source, exchange_rate)
+        total_qty += qty
+        total += amount
+        line_count += 1
     if line_count == 0:
         raise DocumentFlowError(DOCUMENT_REQUIRES_LINE_MSG, 400)
     return total_qty, total
