@@ -1714,6 +1714,7 @@ def _apply_journal_open_item(
     source_consumed: Decimal,
 ) -> ARAPLedgerEntry:
     """Registra la aplicación de una línea de diario a un open item."""
+    del line
     if source_cache.direction == target.direction:
         raise ValueError(_("La referencia AP/AR debe tener sentido contrario al movimiento del diario."))
     _consume_open_item_cache(target, amount)

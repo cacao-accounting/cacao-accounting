@@ -2808,6 +2808,7 @@ def _consume_available_layers_for_negative_stock(
     as_of_date: Any = None,
 ) -> Decimal:
     """Consume las capas disponibles para stock negativo, retorna la tasa promedio."""
+    del total_qty
     available = _valuation_queue(company, item_code, warehouse, batch_id=batch_id, as_of_date=as_of_date)
     total_available = sum((entry[1] for entry in available), Decimal("0"))
     if total_available > 0:
@@ -2971,6 +2972,7 @@ def _upsert_stock_bin(
 
     Retorna ``(qty_after, stock_value_after)``.
     """
+    del valuation_rate
     # INV-06: Usar SELECT FOR UPDATE para evitar condición de carrera en StockBin
     # y refrescar la instancia ya cargada: sin populate_existing la actualización
     # aplica valores obsoletos del identity map (#1868).
@@ -4864,6 +4866,7 @@ def _add_multi_layer_restoration(
     stock_value_after: Decimal,
 ) -> None:
     """Persist one positive valuation layer for each consumed layer."""
+    del qty_after, stock_value_after
     remaining_qty = qty_change
     remaining_value = value_change
     for index, part in enumerate(composition):
@@ -4951,6 +4954,7 @@ def _create_stock_reversal(
     capacity_validated: bool = False,
 ) -> StockLedgerEntry:
     """Crea una contrapartida y valida su prefijo salvo que el lote ya esté validado."""
+    del document
     qty_change = -_decimal_value(movement.qty_change)
     value_change = -_decimal_value(movement.stock_value_difference)
     valuation_rate = _decimal_value(movement.valuation_rate)
@@ -6334,6 +6338,7 @@ def _cancel_fiscal_year_closing_document(
     the normal cancellation transition is not fabricated for this special
     flow because its period invariant does not apply.
     """
+    del cancellation_date, requested_at
     normalized_reason = str(reason or "").strip()
     if not normalized_reason:
         raise PostingError(_("Debe indicar el motivo de la anulación."))

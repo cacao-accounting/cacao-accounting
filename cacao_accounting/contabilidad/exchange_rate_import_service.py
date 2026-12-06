@@ -161,6 +161,7 @@ class ExchangeRateImportService:
         self, row_idx: int, row: Dict[str, Any], active_currencies: set, errors: List[str]
     ) -> tuple[str | None, str | None, Any, Any]:
         """Valida una fila y devuelve (origin, dest, date, rate) o None en cada posición si hay error."""
+        del row_idx
         origin = str(row.get("Moneda Base", "")).strip().upper()
         dest = str(row.get("Moneda Destino", "")).strip().upper()
         raw_date = str(row.get("Fecha", "")).strip()

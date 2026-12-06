@@ -276,6 +276,7 @@ class LandedCostEngine:
         total_current_value: Optional[Decimal] = None,
     ) -> Decimal:
         """Calculate an item's proportional landed-cost share."""
+        del all_items
         match method:
             case "by_value":
                 return self._ratio(item.net_amount, total_value)

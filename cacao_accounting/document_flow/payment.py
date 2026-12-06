@@ -633,6 +633,7 @@ def _compute_cash_consumed_from_reference(
     payment_amount=None,
 ):
     """Calcula el efectivo consumido por una referencia de pago."""
+    del reference_id
     if not payment_reference_affects_arap(
         str(flow_source_type) if flow_source_type else None,
         str(reference_type) if reference_type else None,

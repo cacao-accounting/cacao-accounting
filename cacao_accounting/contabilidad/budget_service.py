@@ -208,6 +208,7 @@ class BudgetService:
 
     def delete_budget_line(self, line_id: str, user_id: str):
         """Elimina una línea de presupuesto."""
+        del user_id
         line = database.session.get(BudgetLine, line_id)
         if not line:
             return
@@ -544,6 +545,7 @@ class BudgetService:
 
         Retorna un diccionario con exceeded, budget, committed, available, requested y excess.
         """
+        del document_id, document_type
         from cacao_accounting.database import AccountingPeriod, Budget
 
         if hasattr(date_val, "date"):

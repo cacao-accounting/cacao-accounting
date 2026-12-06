@@ -1303,6 +1303,7 @@ def _normalize_party_type(value: str | None) -> str | None:
 
 def _party_id_for_line(company: str, party_value: str | None) -> str | None:
     """Resuelve un tercero por su id o código dentro de la compañía."""
+    del company
     if not party_value:
         return None
     party = database.session.get(Party, party_value)

@@ -746,6 +746,7 @@ def _posted_in_current_transaction(session: Session, target: Any) -> bool:
 
 def _guard_approval_request(target: Any, table: str, changed: set[str], deleted: bool) -> None:
     """Protect immutable approval evidence fields from ORM changes."""
+    del target
     if table == "approval_request" and (deleted or changed.intersection(PROTECTED_REQUEST_FIELDS)):
         raise ValueError(_("La evidencia de auditoría es inmutable."))
 
