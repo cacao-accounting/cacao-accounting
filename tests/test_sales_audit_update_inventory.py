@@ -17,6 +17,7 @@ FECHA = date(2026, 5, 15)
 
 def test_edicion_registra_cambio_de_update_inventory(app, entorno_contable, authenticated_client):
     """Activar el inventario deja evidencia antes/después en la bitácora."""
+    del entorno_contable
     suffix = uuid4().hex[:8]
     with app.app_context():
         cliente = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
