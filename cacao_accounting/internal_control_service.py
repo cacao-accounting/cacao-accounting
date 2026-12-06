@@ -1625,10 +1625,7 @@ def _guard_core_insert_row(connection: Any, table: Any, row: dict[str, Any], par
     """Reject a single Core INSERT row linked to posted financial evidence."""
     if _sourcing_link_is_authorized(table.name):
         return
-    if (
-        table.name == "payment_reference"
-        and str(row.get("payment_id") or "") in _PAYMENT_RECONCILIATION_TRANSITION.get()
-    ):
+    if table.name == "payment_reference" and str(row.get("payment_id") or "") in _PAYMENT_RECONCILIATION_TRANSITION.get():
         return
     for foreign_key in table.foreign_keys:
         parent_table = foreign_key.column.table

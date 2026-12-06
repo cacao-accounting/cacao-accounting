@@ -136,9 +136,9 @@ def test_comparison_lifecycle_with_controls_enforced(entorno_contable_aislado):
         comparativo = create_purchase_request_comparison(solicitud, [ids["quotation_id"]], user_id)
         database.session.commit()
         assert (
-            database.session.execute(
-                select(PurchaseRequestComparisonOffer).filter_by(comparison_id=comparativo.id)
-            ).scalar_one().supplier_quotation_id
+            database.session.execute(select(PurchaseRequestComparisonOffer).filter_by(comparison_id=comparativo.id))
+            .scalar_one()
+            .supplier_quotation_id
             == ids["quotation_id"]
         )
 
@@ -163,9 +163,7 @@ def test_comparison_lifecycle_with_controls_enforced(entorno_contable_aislado):
         orders = create_purchase_orders_from_comparison(comparativo, user_id)
         database.session.commit()
         assert len(orders) == 1
-        assert (
-            database.session.execute(select(PurchaseOrder).filter_by(id=orders[0].id)).scalar_one().id == orders[0].id
-        )
+        assert database.session.execute(select(PurchaseOrder).filter_by(id=orders[0].id)).scalar_one().id == orders[0].id
         assert comparativo.status == "used"
         assert comparativo.used_at is not None
 
@@ -277,11 +275,9 @@ def test_negotiation_round_and_award_with_controls_enforced(entorno_contable_ais
             == "closed"
         )
         assert (
-            database.session.execute(
-                select(PurchaseQuotationAwardItem).filter_by(award_id=award.id)
-            ).scalar_one().supplier_quotation_id
+            database.session.execute(select(PurchaseQuotationAwardItem).filter_by(award_id=award.id))
+            .scalar_one()
+            .supplier_quotation_id
             == offer_id
         )
-        assert (
-            database.session.execute(select(PurchaseQuotationAward).filter_by(id=award.id)).scalar_one() is not None
-        )
+        assert database.session.execute(select(PurchaseQuotationAward).filter_by(id=award.id)).scalar_one() is not None
