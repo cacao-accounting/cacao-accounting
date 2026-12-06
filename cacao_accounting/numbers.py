@@ -20,7 +20,11 @@ def money_quantum(currency_decimals: int) -> Decimal:
     The quantum is determined by ``Currency.decimals``. It never depends on
     the source amount's textual precision or on a global minimum scale.
     """
-    if isinstance(currency_decimals, bool) or not 0 <= currency_decimals <= MAX_CURRENCY_DECIMALS:
+    if (
+        isinstance(currency_decimals, bool)
+        or not isinstance(currency_decimals, int)
+        or not 0 <= currency_decimals <= MAX_CURRENCY_DECIMALS
+    ):
         raise ValueError(f"currency_decimals must be between 0 and {MAX_CURRENCY_DECIMALS}")
     return Decimal(1).scaleb(-currency_decimals)
 

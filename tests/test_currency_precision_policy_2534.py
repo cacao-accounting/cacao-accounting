@@ -32,6 +32,9 @@ def test_quantum_uses_configured_currency_decimals(decimals: int, expected: str)
         ("12.345678", 8, "12.34567800"),
         ("0.0049", 2, "0.00"),
         ("-0.0051", 2, "-0.01"),
+        ("1.005", 2, "1.00"),
+        ("1.015", 2, "1.02"),
+        ("0.125", 2, "0.12"),
     ],
 )
 def test_final_amount_quantizes_in_destination_currency(amount: str, decimals: int, expected: str) -> None:
@@ -42,6 +45,13 @@ def test_final_amount_quantizes_in_destination_currency(amount: str, decimals: i
 @pytest.mark.parametrize("decimals", [-1, 9])
 def test_quantum_rejects_unsupported_currency_precision(decimals: int) -> None:
     """Invalid currency precision fails explicitly instead of silently clamping."""
+    with pytest.raises(ValueError, match="currency_decimals"):
+        money_quantum(decimals)
+
+
+@pytest.mark.parametrize("decimals", [True, False, 2.5, "2", None])
+def test_quantum_rejects_non_integer_precision(decimals: object) -> None:
+    """Booleans and non-integer scales never reach Decimal.scaleb silently."""
     with pytest.raises(ValueError, match="currency_decimals"):
         money_quantum(decimals)
 
