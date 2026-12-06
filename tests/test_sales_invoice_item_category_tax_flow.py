@@ -197,6 +197,7 @@ def test_category_subtotals_group_only_categorized_lines(app, entorno_contable):
 
 def test_restricted_rule_ignores_other_categories_in_a_multi_line_invoice(app, entorno_contable):
     """A second categorized line outside the allowed category is not taxed."""
+    del entorno_contable
     suffix = uuid4().hex[:6]
     with app.app_context():
         allowed_category = _category("Alimentos")
