@@ -1138,6 +1138,17 @@ def _create_target_header(
                 _("El campo %(field)s no puede diferir del contexto obligatorio del documento origen.") % {"field": field},
                 400,
             )
+    supplied_currency = payload.get("currency")
+    inherited_currency = context.get("transaction_currency")
+    if (
+        supplied_currency not in (None, "")
+        and inherited_currency not in (None, "")
+        and str(supplied_currency) != str(inherited_currency)
+    ):
+        raise DocumentFlowError(
+            _("El campo %(field)s no puede diferir del contexto obligatorio del documento origen.") % {"field": "currency"},
+            400,
+        )
     header_values = {
         "company": company,
         "posting_date": posting_date,

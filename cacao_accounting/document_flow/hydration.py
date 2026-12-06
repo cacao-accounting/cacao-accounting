@@ -628,6 +628,14 @@ def prepare_derived_document(
         ("company", "transaction_currency", "supplier_id", "customer_id", "party_id"),
     )
     if payload:
+        supplied_currency = payload.get("currency")
+        inherited_currency = header.get("transaction_currency")
+        if supplied_currency and inherited_currency and str(supplied_currency) != str(inherited_currency):
+            raise _document_flow_error(
+                _("El campo %(field)s no puede diferir del contexto obligatorio del documento origen.")
+                % {"field": "currency"},
+                400,
+            )
         for field in (
             "warehouse",
             "tax_template_id",
