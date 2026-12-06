@@ -1475,6 +1475,7 @@ def _build_purchase_order_transaction_config(items_disponibles, uoms_disponibles
             "party": getattr(source_origen, "supplier_id", None) or "",
             "party_label": getattr(source_origen, "supplier_name", None) or "",
             "posting_date": str(date.today()),
+            **_logistics_values(source_origen),
         }
     return transaction_config
 

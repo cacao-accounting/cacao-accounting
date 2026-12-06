@@ -2409,6 +2409,7 @@ def ventas_factura_venta_nuevo():
             "party_label": getattr(source_origen, "customer_name", None) or "",
             "posting_date": str(date.today()),
             "warehouse": getattr(source_origen, "warehouse", None) or "",
+            **_sales_logistics_values(source_origen),
         }
     if request.method == "POST":
         return _create_sales_invoice_from_form()

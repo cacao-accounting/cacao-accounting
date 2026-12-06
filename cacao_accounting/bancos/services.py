@@ -19,7 +19,11 @@ from flask import Blueprint, flash, redirect, request, url_for
 from flask_login import current_user
 
 from cacao_accounting.exceptions import flash_error
-from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals as configured_currency_decimals
+from cacao_accounting.currency_precision import (
+    CurrencyPrecisionError,
+    currency_decimals as configured_currency_decimals,
+    quantize_currency_amount,
+)
 from cacao_accounting.numbers import coerce_decimal, money_quantum
 from cacao_accounting.default_scope import lock_default_scope
 
@@ -48,6 +52,7 @@ from cacao_accounting.database import (
     ExternalCounter,
     GLEntry,
     NamingSeries,
+    Party,
     PaymentEntry,
     PaymentReference,
     PettyCashAccount,
@@ -132,6 +137,20 @@ LABEL_FACTURA_COMPRA = "Factura de Compra"
 LABEL_FACTURA_VENTA = "Factura de Venta"
 
 PAYMENT_TYPES = ("pay", "receive", "internal_transfer", "debit_note", "credit_note")
+
+# #2535: contrato unico entre las acciones del flujo documental y los
+# parametros que el formulario de pago realmente lee.
+PAYMENT_SOURCE_PARAMS = (
+    "from_purchase_invoice",
+    "from_sales_invoice",
+    "from_purchase_order",
+    "from_sales_order",
+    "from_purchase_credit_note",
+    "from_purchase_debit_note",
+    "from_sales_credit_note",
+    "from_sales_debit_note",
+    "from_sales_return",
+)
 
 
 def currency_decimals(currency_code: str | None) -> int:
@@ -3033,6 +3052,7 @@ def _payment_source_rows(
     purchase_debit_note_ids: list[str],
     sales_credit_note_ids: list[str],
     sales_debit_note_ids: list[str],
+    sales_return_ids: list[str] | None = None,
 ) -> list[dict]:
     """Construye las filas origen para el formulario de pago."""
     rows: list[dict[str, Any]] = []
@@ -3045,6 +3065,7 @@ def _payment_source_rows(
         purchase_debit_note_ids,
         sales_credit_note_ids,
         sales_debit_note_ids,
+        sales_return_ids or [],
     ):
         _append_payment_source_row(rows, **_payment_source_descriptor(reference_type, reference_id))
     return rows
@@ -3059,6 +3080,7 @@ def _payment_source_pairs(
     purchase_debit_note_ids: list[str],
     sales_credit_note_ids: list[str],
     sales_debit_note_ids: list[str],
+    sales_return_ids: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """Aplana los orígenes de pago preservando el orden de entrada."""
     pairs: list[tuple[str, str]] = []
@@ -3070,6 +3092,7 @@ def _payment_source_pairs(
     pairs.extend(("purchase_debit_note", invoice_id) for invoice_id in purchase_debit_note_ids)
     pairs.extend(("sales_credit_note", invoice_id) for invoice_id in sales_credit_note_ids)
     pairs.extend(("sales_debit_note", invoice_id) for invoice_id in sales_debit_note_ids)
+    pairs.extend(("sales_return", return_id) for return_id in sales_return_ids or [])
     return pairs
 
 
@@ -3174,7 +3197,65 @@ def _payment_profile_from_source_type(flow_source_type: str) -> tuple[str, str]:
         case "sales_credit_note" | "sales_return":
             return "customer", "pay"
         case _:
-            return "customer", "receive"
+            raise ValueError(_("Tipo de referencia de pago no soportado."))
+
+
+def _payment_party_name(document: Any, party_id: str | None) -> str | None:
+    """Resuelve el nombre visible del tercero sin confiar solo en el ID."""
+    explicit_name = getattr(document, "supplier_name", None) or getattr(document, "customer_name", None)
+    if explicit_name:
+        return str(explicit_name)
+    if not party_id:
+        return None
+    party = database.session.get(Party, party_id)
+    return str(party.name) if party is not None else None
+
+
+def _payment_initial_amount(
+    source_rows: list[dict[str, object]],
+    payment_currency: str,
+) -> tuple[Decimal | None, list[str]]:
+    """Expresa el total inicial en la moneda del pago usando tasas válidas.
+
+    No suma saldos nominales de monedas distintas ni asume paridad 1:1. Si una
+    referencia no se puede convertir, devuelve ``None`` para que el formulario
+    exija un importe explícito y reporta el conflicto de forma accionable.
+    """
+    total = Decimal("0")
+    warnings: list[str] = []
+    from cacao_accounting.document_flow.context import effective_currency
+
+    for row in source_rows:
+        document = row["document"]
+        flow_source_type = str(row.get("flow_source_type") or row["reference_type"])
+        outstanding = _reference_outstanding(document, flow_source_type)
+        document_currency = effective_currency(document) or payment_currency
+        if not document_currency or document_currency == payment_currency:
+            total += outstanding
+            continue
+        try:
+            rate = _lookup_exchange_rate(
+                document_currency, payment_currency, _payment_reference_date(document) or date.today()
+            )
+        except Exception:
+            warnings.append(
+                _(
+                    "No se pudo convertir el saldo de %(document)s de %(origin)s a %(destination)s: "
+                    "registre una tasa de cambio válida o capture el importe manualmente."
+                )
+                % {
+                    "document": getattr(document, "document_no", None) or document.id,
+                    "origin": document_currency,
+                    "destination": payment_currency,
+                }
+            )
+            continue
+        total += quantize_currency_amount(outstanding * rate, payment_currency)
+    if warnings:
+        return None, warnings
+    if not payment_currency:
+        return total, warnings
+    return quantize_currency_amount(total, payment_currency), warnings
 
 
 def _reference_party_info(document: Any) -> tuple[str, str | None]:
@@ -3970,6 +4051,7 @@ def _payment_source_rows_from_request() -> list[dict[str, object]]:
         source_values.getlist("from_purchase_debit_note"),
         source_values.getlist("from_sales_credit_note"),
         source_values.getlist("from_sales_debit_note"),
+        source_values.getlist("from_sales_return"),
     )
 
 

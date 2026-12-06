@@ -1,0 +1,379 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 William José Moreno Reyes
+
+"""Regresiones transversales de hidratación documental (#2535)."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from sqlalchemy import select
+
+from cacao_accounting.database import (
+    Party,
+    PurchaseInvoice,
+    PurchaseOrder,
+    PurchaseReceipt,
+    SalesInvoice,
+    SalesOrder,
+    SalesOrderItem,
+    SalesRequest,
+    SalesRequestItem,
+    database,
+)
+from cacao_accounting.document_flow.service import DocumentFlowError, create_target_document
+
+CONTRASENA = "AdminPass!123"
+
+
+def _party(code: str) -> Party:
+    """Recupera un tercero vigente en la sesión de la prueba."""
+    return database.session.execute(select(Party).filter_by(code=code)).scalar_one()
+
+
+def _login(client) -> None:
+    """Autentica al administrador del escenario aislado."""
+    response = client.post("/login", data={"usuario": "admin", "acceso": CONTRASENA}, follow_redirects=True)
+    assert response.status_code == 200
+
+
+def _payment_initial(html: str) -> dict:
+    """Extrae el estado inicial de Alpine del formulario de pago."""
+    marker = "paymentEntryForm({ initial: "
+    start = html.index(marker) + len(marker)
+    payload, _end = json.JSONDecoder().raw_decode(html[start:])
+    return payload
+
+
+def _posted_invoice(escenario, *, number: str, currency: str, total: Decimal, party) -> PurchaseInvoice:
+    """Crea una factura de compra aprobada con tercero visible."""
+    invoice = PurchaseInvoice(
+        company="cacao",
+        document_type="purchase_invoice",
+        document_no=number,
+        supplier_id=party.id,
+        supplier_name=party.name,
+        posting_date=date(2026, 5, 15),
+        docstatus=1,
+        transaction_currency=currency,
+        base_currency="NIO",
+        exchange_rate=Decimal("1") if currency == "NIO" else Decimal("36.5"),
+        grand_total=total,
+        outstanding_amount=total,
+    )
+    database.session.add(invoice)
+    database.session.commit()
+    return invoice
+
+
+def test_payment_from_invoice_hydrates_party_name_and_currency(entorno_contable_aislado):
+    """El pago derivado muestra el tercero por ID y nombre, no solo el identificador."""
+    invoice = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-1",
+        currency="NIO",
+        total=Decimal("100.00"),
+        party=_party("PRV001"),
+    )
+    client = entorno_contable_aislado.app.test_client()
+    _login(client)
+
+    response = client.get(f"/cash_management/payment/new?from_purchase_invoice={invoice.id}")
+
+    assert response.status_code == 200
+    initial = _payment_initial(response.get_data(as_text=True))
+    assert initial["party_id"] == _party("PRV001").id
+    assert initial["party_name"] == _party("PRV001").name
+    assert initial["currency"] == "NIO"
+    assert initial["paid_amount"] == "100.00"
+    assert initial["lines"][0]["currency"] == "NIO"
+
+
+def test_payment_from_mixed_currencies_converts_to_the_payment_currency(entorno_contable_aislado):
+    """El total inicial no suma saldos nominales de monedas distintas."""
+    first = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-NIO",
+        currency="NIO",
+        total=Decimal("100.00"),
+        party=_party("PRV001"),
+    )
+    second = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-USD",
+        currency="USD",
+        total=Decimal("10.00"),
+        party=_party("PRV001"),
+    )
+    client = entorno_contable_aislado.app.test_client()
+    _login(client)
+
+    response = client.get(f"/cash_management/payment/new?from_purchase_invoice={first.id}&from_purchase_invoice={second.id}")
+
+    assert response.status_code == 200
+    initial = _payment_initial(response.get_data(as_text=True))
+    assert initial["currency"] == "NIO"
+    assert initial["paid_amount"] == "465.00"
+    assert initial["conversion_warnings"] == []
+
+
+def test_payment_from_sales_return_reads_the_registry_source(entorno_contable_aislado):
+    """La acción de reembolso desde devolución no abre un formulario vacío."""
+    sales_return = SalesInvoice(
+        company="cacao",
+        document_type="sales_return",
+        document_no="SR-HYD-1",
+        customer_id=_party("CLI001").id,
+        customer_name=_party("CLI001").name,
+        posting_date=date(2026, 5, 15),
+        docstatus=1,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+        grand_total=Decimal("40.00"),
+        outstanding_amount=Decimal("40.00"),
+        is_return=True,
+    )
+    database.session.add(sales_return)
+    database.session.commit()
+    client = entorno_contable_aislado.app.test_client()
+    _login(client)
+
+    response = client.get(f"/cash_management/payment/new?from_sales_return={sales_return.id}")
+
+    assert response.status_code == 200
+    initial = _payment_initial(response.get_data(as_text=True))
+    assert initial["company"] == "cacao"
+    assert initial["party_id"] == _party("CLI001").id
+    assert initial["party_name"] == _party("CLI001").name
+    assert initial["payment_type"] == "pay"
+    assert initial["lines"][0]["flow_source_type"] == "sales_return"
+
+
+def test_purchase_receipt_return_loads_source_lines(entorno_contable_aislado):
+    """La devolución de recepción conecta el grid con las líneas de la recepción."""
+    order = PurchaseOrder(
+        company="cacao",
+        document_no="PO-HYD-1",
+        supplier_id=_party("PRV001").id,
+        supplier_name=_party("PRV001").name,
+        posting_date=date(2026, 5, 10),
+        docstatus=1,
+        transaction_currency="NIO",
+        base_currency="NIO",
+    )
+    database.session.add(order)
+    database.session.flush()
+    receipt = PurchaseReceipt(
+        company="cacao",
+        document_no="PR-HYD-1",
+        purchase_order_id=order.id,
+        supplier_id=_party("PRV001").id,
+        supplier_name=_party("PRV001").name,
+        posting_date=date(2026, 5, 15),
+        docstatus=1,
+        transaction_currency="NIO",
+        base_currency="NIO",
+    )
+    database.session.add(receipt)
+    database.session.commit()
+    client = entorno_contable_aislado.app.test_client()
+    _login(client)
+
+    response = client.get(f"/buying/purchase-receipt/new?from_receipt={receipt.id}")
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "source_type=purchase_receipt" in html
+    assert "target_type=purchase_receipt" in html
+    assert f"source_id={receipt.id}" in html
+    assert f'name="from_receipt" value="{receipt.id}"' in html
+
+
+def test_landed_cost_from_invoice_hydrates_header(entorno_contable_aislado):
+    """El costo de importación refleja compañía, tercero y moneda de la factura."""
+    invoice = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-LC",
+        currency="NIO",
+        total=Decimal("200.00"),
+        party=_party("PRV001"),
+    )
+    client = entorno_contable_aislado.app.test_client()
+    _login(client)
+
+    response = client.get(f"/buying/import-landed-cost/new?from_invoice={invoice.id}")
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert '"transaction_currency": "NIO"' in html
+    assert _party("PRV001").id in html
+    assert "company=cacao" in html
+
+
+def test_create_target_derives_context_and_copies_line_attributes(entorno_contable_aislado):
+    """La API genérica hereda moneda/tercero y conserva bodega de la línea origen."""
+    request = SalesRequest(
+        company="cacao",
+        document_no="SR-API-1",
+        customer_id=_party("CLI001").id,
+        customer_name=_party("CLI001").name,
+        posting_date=date(2026, 5, 10),
+        docstatus=1,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+    )
+    database.session.add(request)
+    database.session.flush()
+    line = SalesRequestItem(
+        sales_request_id=request.id,
+        item_code="ART01",
+        item_name="Artículo de prueba",
+        description="Línea con bodega",
+        qty=Decimal("2"),
+        qty_in_base_uom=Decimal("2"),
+        uom="UND",
+        rate=Decimal("5"),
+        amount=Decimal("10"),
+        warehouse="BOD01",
+    )
+    database.session.add(line)
+    database.session.commit()
+
+    order = create_target_document(
+        {
+            "target_document_type": "sales_order",
+            "company": "cacao",
+            "posting_date": "2026-05-15",
+            "lines": [
+                {
+                    "source_document_type": "sales_request",
+                    "source_document_id": request.id,
+                    "source_row_id": line.id,
+                    "qty": "2",
+                }
+            ],
+        },
+        commit=False,
+    )
+
+    target = database.session.get(SalesOrder, order["target_id"])
+    assert target.transaction_currency == "NIO"
+    assert target.base_currency == "NIO"
+    assert target.customer_id == _party("CLI001").id
+    target_line = database.session.get(SalesOrderItem, order["lines"][0]["target_item_id"])
+    assert target_line.warehouse == "BOD01"
+    assert target_line.description == "Línea con bodega"
+    assert target_line.amount == Decimal("10.00")
+
+
+def test_create_target_rejects_mixed_currencies(entorno_contable_aislado):
+    """No se puede construir un destino con orígenes de monedas incompatibles."""
+    requests = []
+    for index, currency in enumerate(("NIO", "USD"), start=1):
+        source = SalesRequest(
+            company="cacao",
+            document_no=f"SR-API-MIX-{index}",
+            customer_id=_party("CLI001").id,
+            customer_name=_party("CLI001").name,
+            posting_date=date(2026, 5, 10),
+            docstatus=1,
+            transaction_currency=currency,
+            base_currency="NIO",
+            exchange_rate=Decimal("1") if currency == "NIO" else Decimal("36.5"),
+        )
+        database.session.add(source)
+        database.session.flush()
+        line = SalesRequestItem(
+            sales_request_id=source.id,
+            item_code="ART01",
+            item_name="Artículo de prueba",
+            qty=Decimal("1"),
+            qty_in_base_uom=Decimal("1"),
+            uom="UND",
+            rate=Decimal("5"),
+            amount=Decimal("5"),
+        )
+        database.session.add(line)
+        database.session.commit()
+        requests.append((source, line))
+
+    with pytest.raises(DocumentFlowError):
+        create_target_document(
+            {
+                "target_document_type": "sales_order",
+                "company": "cacao",
+                "posting_date": "2026-05-15",
+                "lines": [
+                    {
+                        "source_document_type": "sales_request",
+                        "source_document_id": source.id,
+                        "source_row_id": line.id,
+                        "qty": "1",
+                    }
+                    for source, line in requests
+                ],
+            },
+            commit=False,
+        )
+
+
+def test_expense_prefill_from_voucher_copies_dimensions():
+    """El gasto iniciado desde un vale conserva unidad de negocio y proyecto."""
+    from cacao_accounting.bancos.routes import _prefill_expense_form_from_voucher
+
+    formulario = SimpleNamespace(
+        company=SimpleNamespace(data=None),
+        petty_cash_id=SimpleNamespace(data=None),
+        voucher_id=SimpleNamespace(data=None),
+        beneficiary=SimpleNamespace(data=None),
+        concept=SimpleNamespace(data=None),
+        amount=SimpleNamespace(data=None),
+        cost_center_code=SimpleNamespace(data=None),
+        unit_code=SimpleNamespace(data=None),
+        project_code=SimpleNamespace(data=None),
+    )
+    voucher = SimpleNamespace(
+        id="voucher-1",
+        company="cacao",
+        petty_cash_id="fund-1",
+        delivered_to="Beneficiario",
+        concept="Gasto",
+        amount=Decimal("15.00"),
+        cost_center_code="CC-1",
+        unit_code="UN-1",
+        project_code="PR-1",
+    )
+
+    _prefill_expense_form_from_voucher(formulario, voucher)
+
+    assert formulario.unit_code.data == "UN-1"
+    assert formulario.project_code.data == "PR-1"
+
+
+def test_every_payment_action_source_param_is_read_by_the_payment_form():
+    """Contrato registry -> lector: no quedan botones de pago sin hidratación."""
+    from cacao_accounting.bancos.services import PAYMENT_SOURCE_PARAMS
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
+
+    declared = {
+        action.source_param
+        for spec in DOCUMENT_TYPES.values()
+        for action in getattr(spec, "create_actions", ())
+        if action.enabled and action.endpoint == "bancos.bancos_pago_nuevo"
+    }
+    assert declared <= set(PAYMENT_SOURCE_PARAMS)
+
+
+def test_unknown_payment_source_type_is_rejected():
+    """Un origen no clasificado no se interpreta como cobro a cliente."""
+    from cacao_accounting.bancos.services import _payment_profile_from_source_type
+
+    with pytest.raises(ValueError):
+        _payment_profile_from_source_type("unknown_source")

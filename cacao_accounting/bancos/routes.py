@@ -114,6 +114,8 @@ from cacao_accounting.bancos.services import (
     _build_numbering_config_response,
     _form_decimal,
     _payment_profile_from_source_type,
+    _payment_party_name,
+    _payment_initial_amount,
     _payment_reference_date,
     _reference_outstanding,
     _create_payment_from_request,
@@ -1718,6 +1720,8 @@ def _prefill_expense_form_from_voucher(formulario, voucher) -> None:
     formulario.concept.data = voucher.concept
     formulario.amount.data = str(voucher.amount)
     formulario.cost_center_code.data = voucher.cost_center_code
+    formulario.unit_code.data = voucher.unit_code
+    formulario.project_code.data = voucher.project_code
 
 
 def _submit_petty_cash_expense_form(formulario, funds, title):
@@ -2112,13 +2116,14 @@ def bancos_pago_nuevo():
         first = first_row["document"]
         first_flow_source_type = first_row.get("flow_source_type", first_row["reference_type"])
         party_type, payment_type = _payment_profile_from_source_type(first_flow_source_type)
-        initial_amount = Decimal("0")
+        payment_currency = effective_currency(first) or ""
+        initial_amount, conversion_warnings = _payment_initial_amount(source_rows, payment_currency)
+        party_id = getattr(first, "supplier_id", None) or getattr(first, "customer_id", None)
         lines: list[dict] = []
         for row in source_rows:
             document = row["document"]
             flow_source_type = row.get("flow_source_type", row["reference_type"])
             outstanding = _reference_outstanding(document, flow_source_type)
-            initial_amount += outstanding
             reference_date_value = _payment_reference_date(document)
             lines.append(
                 {
@@ -2138,17 +2143,23 @@ def bancos_pago_nuevo():
                 }
             )
 
+        companies = obtener_lista_entidades_por_id_razonsocial()
         initial_payment = {
             "company": first.company,
+            "company_label": dict(companies).get(first.company, ""),
             "flow_locked": True,
-            "party_id": getattr(first, "supplier_id", None) or getattr(first, "customer_id", None),
+            "party_id": party_id,
+            "party_name": _payment_party_name(first, party_id) or "",
             "party_type": party_type,
             "payment_type": payment_type,
-            "currency": effective_currency(first) or "",
-            "paid_amount": str(initial_amount),
+            "currency": payment_currency,
+            "paid_amount": "" if initial_amount is None else str(initial_amount),
+            "conversion_warnings": conversion_warnings,
             "lines": lines,
             "advance_mode": any(row["reference_type"] in ("purchase_order", "sales_order") for row in source_rows),
         }
+    else:
+        companies = obtener_lista_entidades_por_id_razonsocial()
 
     transaction_config = {}
 
@@ -2157,7 +2168,7 @@ def bancos_pago_nuevo():
         titulo=_("Nuevo Pago") + " - " + APPNAME,
         initial_payment=initial_payment,
         transaction_config=transaction_config,
-        companies=obtener_lista_entidades_por_id_razonsocial(),
+        companies=companies,
     )
 
 

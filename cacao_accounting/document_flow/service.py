@@ -27,6 +27,7 @@ from cacao_accounting.database import (
     DocumentRelation,
     database,
 )
+from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.document_flow.registry import (
     ALLOWED_FLOWS,
     DOCUMENT_TYPES,
@@ -199,12 +200,15 @@ def _line_payload(source_type: str, source_id: str, item: Any, target_type: str 
     state = (
         get_line_flow_state(source_type, source_id, item.id, target_type) if target_type and not parallel_quotations else None
     )
+    source_qty_value = decimal_or_zero(source_qty)
+    conversion_factor = (source_qty_base / source_qty_value) if source_qty_value else Decimal("1")
     return {
         "source_type": normalize_doctype(source_type),
         "source_id": source_id,
         "source_item_id": item.id,
         "item_code": getattr(item, "item_code", ""),
         "item_name": getattr(item, "item_name", "") or "",
+        "description": getattr(item, "description", None) or "",
         "source_qty": _to_json_number(source_qty),
         "source_qty_in_base_uom": _to_json_number(source_qty_base),
         "consumed_qty": _to_json_number(consumed_qty),
@@ -220,8 +224,17 @@ def _line_payload(source_type: str, source_id: str, item: Any, target_type: str 
         "line_status": state.line_status if state else "open",
         "qty": _to_json_number(pending),
         "uom": getattr(item, "uom", "") or "",
+        "conversion_factor": _to_json_number(conversion_factor),
         "rate": _to_json_number(rate),
         "amount": _to_json_number(amount),
+        # #2535: los flujos de inventario y recepción necesitan la bodega y
+        # las dimensiones que ya definió el documento origen.
+        "warehouse": getattr(item, "warehouse", None),
+        "source_warehouse": getattr(item, "source_warehouse", None) or getattr(item, "from_warehouse", None),
+        "target_warehouse": getattr(item, "target_warehouse", None) or getattr(item, "to_warehouse", None),
+        "cost_center_code": getattr(item, "cost_center_code", None),
+        "unit_code": getattr(item, "unit_code", None),
+        "project_code": getattr(item, "project_code", None),
         # #1895: preserve traceability identity when reusing stock entry lines.
         "batch_id": getattr(item, "batch_id", None),
         "serial_no": getattr(item, "serial_no", None),
@@ -285,11 +298,22 @@ LOGISTICS_LINE_FIELDS = (
     "source_document_no",
     "item_code",
     "item_name",
+    "description",
     "uom",
+    "conversion_factor",
     "qty",
     "pending_qty",
     "pending_qty_in_base_uom",
     "line_status",
+    "warehouse",
+    "source_warehouse",
+    "target_warehouse",
+    "cost_center_code",
+    "unit_code",
+    "project_code",
+    "batch_id",
+    "serial_no",
+    "expiry_date",
 )
 
 
@@ -1170,15 +1194,111 @@ def _validate_target_customer(target_type: str, company: str, payload: dict[str,
         raise DocumentFlowError(str(exc), 400) from exc
 
 
+def _target_source_documents(lines: list[dict[str, Any]]) -> list[Any]:
+    """Carga y valida los documentos origen de un alta genérica."""
+    documents: list[Any] = []
+    for selected in lines:
+        source_type = normalize_doctype(str(selected.get("source_document_type") or selected.get("source_type") or ""))
+        source_id = str(selected.get("source_document_id") or selected.get("source_id") or "")
+        if not source_type or not source_id:
+            raise DocumentFlowError(_("Cada línea debe indicar su documento y fila de origen."), 400)
+        document = get_document(source_type, source_id)
+        if document is None:
+            raise DocumentFlowError(_("Documento origen no encontrado."), 404)
+        if getattr(document, "docstatus", 0) != 1:
+            raise DocumentFlowError(_("El documento origen debe estar aprobado antes de derivar un destino."), 409)
+        documents.append(document)
+    return documents
+
+
+def _single_source_value(values: list[Any], message: str) -> Any:
+    """Devuelve un valor común o rechaza una combinación incompatible."""
+    present = {value for value in values if value not in (None, "")}
+    if len(present) > 1:
+        raise DocumentFlowError(message, 409)
+    return next(iter(present), None)
+
+
+def _target_source_context(
+    lines: list[dict[str, Any]],
+    company: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Deriva el contexto común que comparten las líneas de origen."""
+    from cacao_accounting.document_flow.context import effective_currency
+
+    documents = _target_source_documents(lines)
+    source_company = _single_source_value(
+        [getattr(document, "company", None) for document in documents],
+        _("No se pueden mezclar documentos de compañías distintas."),
+    )
+    if source_company and source_company != company:
+        raise DocumentFlowError(_("La compañía destino debe coincidir con el documento origen."), 400)
+
+    source_currency = _single_source_value(
+        [effective_currency(document) for document in documents],
+        _("No se pueden mezclar monedas transaccionales en un mismo destino."),
+    )
+    requested_currency = payload.get("transaction_currency") or payload.get("currency")
+    if requested_currency and source_currency and str(requested_currency) != str(source_currency):
+        raise DocumentFlowError(_("La moneda destino debe coincidir con la moneda del documento origen."), 400)
+
+    source_base_currency = _single_source_value(
+        [getattr(document, "base_currency", None) for document in documents],
+        _("No se pueden mezclar monedas base en un mismo destino."),
+    )
+    source_exchange_rate = _single_source_value(
+        [getattr(document, "exchange_rate", None) for document in documents],
+        _("No se pueden mezclar tasas de cambio en un mismo destino."),
+    )
+    supplier_id = _single_source_value(
+        [getattr(document, "supplier_id", None) for document in documents],
+        _("No se pueden mezclar proveedores en un mismo destino."),
+    )
+    supplier_name = _single_source_value(
+        [getattr(document, "supplier_name", None) for document in documents],
+        _("No se pueden mezclar proveedores en un mismo destino."),
+    )
+    customer_id = _single_source_value(
+        [getattr(document, "customer_id", None) for document in documents],
+        _("No se pueden mezclar clientes en un mismo destino."),
+    )
+    customer_name = _single_source_value(
+        [getattr(document, "customer_name", None) for document in documents],
+        _("No se pueden mezclar clientes en un mismo destino."),
+    )
+    from_warehouse = _single_source_value(
+        [getattr(document, "from_warehouse", None) for document in documents],
+        _("No se pueden mezclar bodegas de origen en un mismo destino."),
+    )
+    to_warehouse = _single_source_value(
+        [getattr(document, "to_warehouse", None) for document in documents],
+        _("No se pueden mezclar bodegas de destino en un mismo destino."),
+    )
+    return {
+        "transaction_currency": requested_currency or source_currency,
+        "base_currency": payload.get("base_currency") or source_base_currency,
+        "exchange_rate": payload.get("exchange_rate") or source_exchange_rate,
+        "supplier_id": payload.get("supplier_id") or supplier_id,
+        "supplier_name": payload.get("supplier_name") or supplier_name,
+        "customer_id": payload.get("customer_id") or customer_id,
+        "customer_name": payload.get("customer_name") or customer_name,
+        "from_warehouse": payload.get("from_warehouse") or from_warehouse,
+        "to_warehouse": payload.get("to_warehouse") or to_warehouse,
+    }
+
+
 def _create_target_header(
     target_spec: Any,
     target_type: str,
     company: str,
     posting_date: Any,
     payload: dict[str, Any],
+    source_context: dict[str, Any] | None = None,
 ) -> Any:
     """Crea y persiste el header del documento destino."""
     _validate_target_customer(target_type, company, payload)
+    context = source_context or {}
     header_values = {
         "company": company,
         "posting_date": posting_date,
@@ -1187,10 +1307,15 @@ def _create_target_header(
         # el registro debe conservar el subtipo lógico solicitado.
         "document_type": target_type,
         "purpose": payload.get("purpose") or "receipt",
-        "supplier_id": payload.get("supplier_id"),
-        "supplier_name": payload.get("supplier_name"),
-        "customer_id": payload.get("customer_id"),
-        "customer_name": payload.get("customer_name"),
+        "supplier_id": payload.get("supplier_id") or context.get("supplier_id"),
+        "supplier_name": payload.get("supplier_name") or context.get("supplier_name"),
+        "customer_id": payload.get("customer_id") or context.get("customer_id"),
+        "customer_name": payload.get("customer_name") or context.get("customer_name"),
+        "transaction_currency": context.get("transaction_currency"),
+        "base_currency": context.get("base_currency"),
+        "exchange_rate": context.get("exchange_rate"),
+        "from_warehouse": context.get("from_warehouse"),
+        "to_warehouse": context.get("to_warehouse"),
         "remarks": payload.get("remarks"),
     }
     target = target_spec.header_model(
@@ -1229,8 +1354,13 @@ def _process_target_line(
     if not source_item:
         raise DocumentFlowError(_(_MSG_LINEA_ORIGEN), 404)
     qty = decimal_or_zero(selected.get("qty"))
+    if qty <= 0:
+        raise DocumentFlowError(_("La cantidad de la línea debe ser mayor que cero."), 400)
     rate = decimal_or_zero(getattr(source_item, "rate", 0))
     amount = qty * rate
+    target_currency = getattr(target, "transaction_currency", None)
+    if target_currency:
+        amount = quantize_currency_amount(amount, str(target_currency))
     item_values = {
         target_spec.parent_field: target.id,
         "item_code": getattr(source_item, "item_code", ""),
@@ -1242,6 +1372,22 @@ def _process_target_line(
         "rate": rate,
         "amount": amount,
     }
+    # #2535: conserva los atributos de línea que el destino realmente admite,
+    # sin reflexión indiscriminada sobre todas las columnas del modelo.
+    for field in (
+        "warehouse",
+        "batch_id",
+        "serial_no",
+        "expiry_date",
+        "cost_center_code",
+        "unit_code",
+        "project_code",
+    ):
+        if not hasattr(target_spec.item_model, field):
+            continue
+        value = getattr(source_item, field, None)
+        if value is not None:
+            item_values[field] = value
     item = target_spec.item_model(
         **{field: value for field, value in item_values.items() if hasattr(target_spec.item_model, field)}
     )
@@ -1288,7 +1434,8 @@ def create_target_document(payload: dict[str, Any], *, commit: bool = True) -> d
         return _create_payment_target(payload, commit=commit)
 
     target_spec = get_document_type(target_type)
-    target = _create_target_header(target_spec, target_type, company, posting_date, payload)
+    source_context = _target_source_context(lines, company, payload)
+    target = _create_target_header(target_spec, target_type, company, posting_date, payload, source_context)
 
     created_lines = []
     for index, selected in enumerate(lines):

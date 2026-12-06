@@ -29028,3 +29028,48 @@ msgstr "The rounding line requires a book and a currency."
 
 msgid "La moneda funcional requiere precisión decimal configurada."
 msgstr "The functional currency requires configured decimal precision."
+
+msgid "No se pudo convertir el saldo de %(document)s de %(origin)s a %(destination)s: registre una tasa de cambio válida o capture el importe manualmente."
+msgstr "Could not convert the balance of %(document)s from %(origin)s to %(destination)s: register a valid exchange rate or enter the amount manually."
+
+msgid "Capture el importe del pago manualmente; no se sumaron saldos de monedas distintas."
+msgstr "Enter the payment amount manually; balances in different currencies were not added."
+
+msgid "Cada línea debe indicar su documento y fila de origen."
+msgstr "Each line must identify its source document and source row."
+
+msgid "El documento origen debe estar aprobado antes de derivar un destino."
+msgstr "The source document must be approved before deriving a target."
+
+msgid "No se pueden mezclar documentos de compañías distintas."
+msgstr "Documents from different companies cannot be mixed."
+
+msgid "La compañía destino debe coincidir con el documento origen."
+msgstr "The target company must match the source document."
+
+msgid "No se pueden mezclar monedas transaccionales en un mismo destino."
+msgstr "Transactional currencies cannot be mixed in the same target."
+
+msgid "La moneda destino debe coincidir con la moneda del documento origen."
+msgstr "The target currency must match the source document currency."
+
+msgid "No se pueden mezclar monedas base en un mismo destino."
+msgstr "Base currencies cannot be mixed in the same target."
+
+msgid "No se pueden mezclar tasas de cambio en un mismo destino."
+msgstr "Exchange rates cannot be mixed in the same target."
+
+msgid "No se pueden mezclar proveedores en un mismo destino."
+msgstr "Suppliers cannot be mixed in the same target."
+
+msgid "No se pueden mezclar clientes en un mismo destino."
+msgstr "Customers cannot be mixed in the same target."
+
+msgid "No se pueden mezclar bodegas de origen en un mismo destino."
+msgstr "Source warehouses cannot be mixed in the same target."
+
+msgid "No se pueden mezclar bodegas de destino en un mismo destino."
+msgstr "Target warehouses cannot be mixed in the same target."
+
+msgid "La cantidad de la línea debe ser mayor que cero."
+msgstr "The line quantity must be greater than zero."
