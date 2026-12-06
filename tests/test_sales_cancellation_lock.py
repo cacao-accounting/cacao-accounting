@@ -211,6 +211,7 @@ def test_cancelacion_bloquea_el_documento_antes_de_revisar_relaciones(
 
 def test_aprobacion_de_cancelacion_bloquea_antes_de_validar(app, entorno_contable, monkeypatch):
     """La vía de aprobación adquiere el lock antes de revisar hijas."""
+    del entorno_contable
     from types import SimpleNamespace
 
     from cacao_accounting.approval_engine import ApprovalEngine
