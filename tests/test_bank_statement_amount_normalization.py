@@ -16,16 +16,54 @@ from decimal import Decimal, InvalidOperation
 
 import pytest
 
+from cacao_accounting.database import Bank, BankAccount, Currency, Entity, database
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.imports.readers.xlsx_reader import XLSXReader
+
+ACCOUNT_ID = "bank-account"
+
+
+def _ensure_bank_account() -> None:
+    """Crea la cuenta y moneda de cuatro decimales que usa el adaptador."""
+    if database.session.get(BankAccount, ACCOUNT_ID) is not None:
+        return
+    if database.session.get(Currency, "B4") is None:
+        database.session.add(Currency(code="B4", name="Moneda bancaria", decimals=4, active=True, default=False))
+    if database.session.execute(database.select(Entity).filter_by(code="alpha")).scalar_one_or_none() is None:
+        database.session.add(
+            Entity(
+                code="alpha",
+                name="Alpha",
+                company_name="Alpha SA",
+                tax_id="J-BANK",
+                currency="B4",
+                enabled=True,
+                status="activo",
+            )
+        )
+    bank = Bank(name="Banco importación")
+    database.session.add(bank)
+    database.session.flush()
+    database.session.add(
+        BankAccount(
+            id=ACCOUNT_ID,
+            company="alpha",
+            bank_id=bank.id,
+            account_name="Cuenta de importación",
+            currency="B4",
+            is_active=True,
+        )
+    )
+    database.session.flush()
 
 
 def _build_imported_deposit(value):
     """Obtiene el depósito normalizado a través del contrato público del adaptador."""
+    _ensure_bank_account()
     document = BankStatementAdapter().build_document(
         [
             {
-                "bank_account_id": "bank-account",
+                "bank_account_id": ACCOUNT_ID,
                 "posting_date": date(2026, 5, 15),
                 "reference_number": "BANK-REF",
                 "description": "Importe de prueba",

@@ -92,12 +92,13 @@ def importacion_bancaria_negativa():
         database.engine.dispose()
 
 
-def test_validate_row_rejects_negative_deposit_and_withdrawal(app):
+def test_validate_row_rejects_negative_deposit_and_withdrawal(importacion_bancaria_negativa):
+    app, _company_code, account_id = importacion_bancaria_negativa
     with app.app_context():
         adapter = BankStatementAdapter()
         errs = adapter.validate_row(
             {
-                "bank_account_id": "ba1",
+                "bank_account_id": account_id,
                 "posting_date": "2026-11-01",
                 "deposit": "-100.00",
                 "withdrawal": "50.00",
@@ -106,7 +107,7 @@ def test_validate_row_rejects_negative_deposit_and_withdrawal(app):
         assert any("deposit" in str(error).lower() and "negativo" in str(error).lower() for error in errs)
         errs = adapter.validate_row(
             {
-                "bank_account_id": "ba1",
+                "bank_account_id": account_id,
                 "posting_date": "2026-11-01",
                 "deposit": "100.00",
                 "withdrawal": "-50.00",
@@ -161,10 +162,11 @@ def test_import_rechaza_lote_con_un_monto_negativo_sin_persistencia(importacion_
 
 
 @pytest.mark.parametrize("field", ["deposit", "withdrawal"])
-def test_build_document_translates_negative_amount_error(app, field: str):
+def test_build_document_translates_negative_amount_error(importacion_bancaria_negativa, field: str):
     """El error de negocio del adaptador identifica en inglés el lado negativo."""
+    app, _company_code, account_id = importacion_bancaria_negativa
     row = {
-        "bank_account_id": "ba1",
+        "bank_account_id": account_id,
         "posting_date": "2026-11-01",
         "deposit": "100.00",
         "withdrawal": "50.00",

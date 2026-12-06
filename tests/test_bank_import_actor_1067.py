@@ -26,8 +26,24 @@ from cacao_accounting.imports.readers.base import TabularBook
 from cacao_accounting.imports.services import import_service as import_service_module
 
 
-def test_documento_bancario_conserva_actor_en_cada_fila() -> None:
+def test_documento_bancario_conserva_actor_en_cada_fila(app) -> None:
     """El adaptador asocia cada movimiento con el actor y lote de origen."""
+    with app.app_context():
+        if database.session.get(BankAccount, "cuenta-1067") is None:
+            bank = Bank(name="Banco actor 1067", is_active=True)
+            database.session.add(bank)
+            database.session.flush()
+            database.session.add(
+                BankAccount(
+                    id="cuenta-1067",
+                    bank_id=bank.id,
+                    company="cacao",
+                    account_name="Cuenta actor 1067",
+                    currency="NIO",
+                    is_active=True,
+                )
+            )
+            database.session.commit()
     actor_id = "solicitante-1067"
     rows = [
         {
