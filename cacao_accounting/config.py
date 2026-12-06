@@ -17,6 +17,8 @@ from cacao_accounting.database_url import database_url_from_parts
 from cacao_accounting.logs import log
 from cacao_accounting.runtime_mode import detect_desktop_mode
 
+POSTGRESQL_PSYCOPG = "postgresql+psycopg://"
+
 # ---------------------------------------------------------------------------------------
 # Librerias de terceros
 # ---------------------------------------------------------------------------------------
@@ -117,11 +119,11 @@ def normaliza_direccion_base_datos(uri: str) -> tuple[str, EngineOptions]:
     opciones_motor: EngineOptions = {}
 
     if direccion.startswith("postgres://"):
-        direccion = direccion.replace("postgres://", "postgresql+psycopg://", 1)
+        direccion = direccion.replace("postgres://", POSTGRESQL_PSYCOPG, 1)
     elif direccion.startswith(POSTGRESQL_URI_PREFIX):
-        direccion = direccion.replace(POSTGRESQL_URI_PREFIX, "postgresql+psycopg://", 1)
+        direccion = direccion.replace(POSTGRESQL_URI_PREFIX, POSTGRESQL_PSYCOPG, 1)
 
-    if direccion.startswith("postgresql+psycopg://"):
+    if direccion.startswith(POSTGRESQL_PSYCOPG):
         uri_parseada = urlsplit(direccion)
         query = dict(parse_qsl(uri_parseada.query, keep_blank_values=True))
         sslmode = query.pop("sslmode", "").lower()
@@ -152,7 +154,7 @@ def valida_direccion_base_datos(uri: str) -> bool:
             return True
         case _ if direccion.startswith(POSTGRESQL_URI_PREFIX):
             return True
-        case _ if direccion.startswith("postgresql+psycopg://"):
+        case _ if direccion.startswith(POSTGRESQL_PSYCOPG):
             return True
         case _ if direccion.startswith("sqlite"):
             return True

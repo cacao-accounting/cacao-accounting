@@ -39,6 +39,10 @@ from cacao_accounting.dimension_identity import normalize_dimension_value
 from cacao_accounting.email_identity import normalize_user_email
 from cacao_accounting.i18n import _, _l
 
+PROJECT_ID = "project.id"
+SEQUENCE_ID = "sequence.id"
+UNIT_ID = "unit.id"
+
 _UNIT_CODE_FK = "unit.code"
 _PROJECT_CODE_FK = "project.code"
 _PURCHASE_RECEIPT_ITEM_ID_FK = "purchase_receipt_item.id"
@@ -550,7 +554,7 @@ class Unit(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.UniqueConstraint("entity", "id", name="uq_unit_entity_id"),
         database.ForeignKeyConstraint(
             ["entity", "parent_id"],
-            ["unit.entity", "unit.id"],
+            ["unit.entity", UNIT_ID],
             name="fk_unit_parent_same_entity",
             ondelete=FK_RESTRICT,
             onupdate=FK_RESTRICT,
@@ -563,7 +567,7 @@ class Unit(database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     enabled = database.Column(database.Boolean(), nullable=True)
     parent_id = database.Column(
-        database.String(26), database.ForeignKey("unit.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+        database.String(26), database.ForeignKey(UNIT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     level = database.Column(database.Integer(), default=0)
     path = database.Column(database.String(500), nullable=True)
@@ -808,7 +812,7 @@ class Project(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.UniqueConstraint("entity", "id", name="uq_project_entity_id"),
         database.ForeignKeyConstraint(
             ["entity", "parent_id"],
-            ["project.entity", "project.id"],
+            ["project.entity", PROJECT_ID],
             name="fk_project_parent_same_entity",
             ondelete=FK_RESTRICT,
             onupdate=FK_RESTRICT,
@@ -827,7 +831,7 @@ class Project(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     parent_id = database.Column(
-        database.String(26), database.ForeignKey("project.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+        database.String(26), database.ForeignKey(PROJECT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     level = database.Column(database.Integer(), default=0)
     path = database.Column(database.String(500), nullable=True)
@@ -956,7 +960,7 @@ class SequencePeriodCounter(database.Model, BaseTabla):  # type: ignore[name-def
     __table_args__ = (database.UniqueConstraint("sequence_id", "period_key", name="uq_sequence_period_counter"),)
     sequence_id = database.Column(
         database.String(26),
-        database.ForeignKey("sequence.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(SEQUENCE_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
         index=True,
     )
@@ -977,7 +981,7 @@ class SeriesSequenceMap(database.Model, BaseTabla):  # type: ignore[name-defined
     )
     sequence_id = database.Column(
         database.String(26),
-        database.ForeignKey("sequence.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(SEQUENCE_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
         index=True,
     )
@@ -1020,7 +1024,7 @@ class GeneratedIdentifierLog(database.Model, BaseTabla):  # type: ignore[name-de
     entity_id = database.Column(database.String(26), nullable=False, index=True)
     full_identifier = database.Column(database.String(200), nullable=False)
     sequence_id = database.Column(
-        database.String(26), database.ForeignKey("sequence.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+        database.String(26), database.ForeignKey(SEQUENCE_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     # Periodo de numeracion consumido: YYYY, YYYY-MM o global.
     sequence_period = database.Column(database.String(20), nullable=True, index=True)
@@ -5927,13 +5931,13 @@ class BudgetLine(database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     business_unit_id = database.Column(
         database.String(26),
-        database.ForeignKey("unit.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(UNIT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
         index=True,
     )
     project_id = database.Column(
         database.String(26),
-        database.ForeignKey("project.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(PROJECT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
         index=True,
     )

@@ -16,6 +16,8 @@ from cacao_accounting.imports.utils.dates import parse_import_date
 from cacao_accounting.i18n import _
 from cacao_accounting.numbers import coerce_decimal
 
+FECHA_BANCARIA = "fecha bancaria"
+
 # SQLite NUMERIC affinity stores values through IEEE-754; cap at 15 significant
 # digits so supported 8-place currency amounts survive on both Tier 1 databases.
 MAX_BANK_AMOUNT = Decimal("9999999.99999999")
@@ -141,7 +143,7 @@ class BankStatementAdapter(BaseImportAdapter):
             )
         raw_date = row_data.get("posting_date")
         try:
-            if not parse_import_date(raw_date, field="fecha bancaria"):
+            if not parse_import_date(raw_date, field=FECHA_BANCARIA):
                 raise ValueError
         except (TypeError, ValueError):
             errors.append(_("Fecha bancaria inválida: %(date)s") % {"date": raw_date})
@@ -200,7 +202,7 @@ class BankStatementAdapter(BaseImportAdapter):
                     % {"account": bank_account.account_no or bank_account.id}
                 )
             try:
-                posting_date = parse_import_date(row.get("posting_date"), field="fecha bancaria")
+                posting_date = parse_import_date(row.get("posting_date"), field=FECHA_BANCARIA)
             except (TypeError, ValueError):
                 continue
             if not is_period_open(company_id, posting_date):
@@ -221,7 +223,7 @@ class BankStatementAdapter(BaseImportAdapter):
         for position, row in enumerate(document_data, start=1):
             posting_date = row.get("posting_date")
             try:
-                posting_date = parse_import_date(posting_date, field="fecha bancaria")
+                posting_date = parse_import_date(posting_date, field=FECHA_BANCARIA)
             except ValueError as exc:
                 raise ValueError(_("Fecha bancaria inválida: %(date)s") % {"date": posting_date}) from exc
             bank_account, deposit, withdrawal = self._bank_statement_amounts(row)

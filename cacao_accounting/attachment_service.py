@@ -37,8 +37,11 @@ from cacao_accounting.i18n import _
 from cacao_accounting.logs import log
 from cacao_accounting.runtime_mode import is_desktop_mode
 
+WEBP = ".webp"
+JPEG = ".jpeg"
+
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
-ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", JPEG, ".png", WEBP}
 
 # Límites de seguridad para archivos con estructura ZIP interna (DOCX/XLSX/ODS).
 MAX_ZIP_ENTRIES = 500
@@ -49,9 +52,9 @@ MAX_ZIP_RATIO = 100
 _EXTENSION_KIND = {
     ".pdf": "pdf",
     ".jpg": "jpeg",
-    ".jpeg": "jpeg",
+    JPEG: "jpeg",
     ".png": "png",
-    ".webp": "webp",
+    WEBP: "webp",
     ".csv": "csv",
     ".xlsx": "xlsx",
     ".xls": "xls",
@@ -1285,9 +1288,9 @@ def _has_valid_image_signature(header: bytes, extension: str) -> bool:
     """Check the file signature instead of trusting multipart metadata alone."""
     if extension == ".png":
         return header.startswith(b"\x89PNG\r\n\x1a\n")
-    if extension in {".jpg", ".jpeg"}:
+    if extension in {".jpg", JPEG}:
         return header.startswith(b"\xff\xd8\xff")
-    if extension == ".webp":
+    if extension == WEBP:
         return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
     return False
 
