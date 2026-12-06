@@ -55,16 +55,6 @@
 | `tests/test_smart_select_markup.py` | pending |
 | `tests/test_spreadsheet_export_sanitization.py` | pending |
 | `tests/test_statement_service_contract.py` | pending |
-| `tests/test_stock_valuation_layer_append_only.py` | pending |
-| `tests/test_stock_valuation_layer_database_matrix.py` | pending |
-| `tests/test_stock_zero_value_regularization.py` | pending |
-| `tests/test_structural_integrity_guards.py` | pending |
-| `tests/test_supplier_create_inactive.py` | pending |
-| `tests/test_supplier_quotation_round_1079.py` | pending |
-| `tests/test_task_labels_i18n.py` | pending |
-| `tests/test_task_status_authorization.py` | pending |
-| `tests/test_transaction_form_import_double_insert_1389.py` | pending |
-| `tests/test_warehouse_account_validation.py` | pending |
 | `tests/test_warehouse_inventory_account_validation.py` | pending |
 | `tests/test_warehouse_required_inventory_account_1739.py` | pending |
 | `tests/test_withholding_certificate_cancelled_reissue.py` | pending |

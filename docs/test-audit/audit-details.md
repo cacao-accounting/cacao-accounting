@@ -1336,14 +1336,14 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_stock_reversal_multilayer_1858.py` | 2 | audited; KEEP 2: la reversa consume capas de valoración en orden correcto. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_valuation_future_layers_1214.py` | 3 | audited; KEEP 3: capas futuras no revalorizan el corte histórico. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_valuation_historical_2425.py` | 2 | audited; KEEP 2: la valoración histórica conserva el costo del período consultado. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_stock_valuation_layer_append_only.py` | 107 | pending |
-| `tests/test_stock_valuation_layer_database_matrix.py` | 8 | pending |
-| `tests/test_stock_zero_value_regularization.py` | 10 | pending |
-| `tests/test_structural_integrity_guards.py` | 90 | pending |
-| `tests/test_supplier_create_inactive.py` | 2 | pending |
-| `tests/test_supplier_quotation_round_1079.py` | 1 | pending |
-| `tests/test_task_labels_i18n.py` | 1 | pending |
-| `tests/test_task_status_authorization.py` | 4 | pending |
+| `tests/test_stock_valuation_layer_append_only.py` | 107 | audited; KEEP 107: las capas de valoración son append-only; no se reescriben ni borran y las correcciones usan reversas. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_valuation_layer_database_matrix.py` | 8 | audited; KEEP 8: la protección append-only de capas funciona en el motor configurado (ORM/Core/SQL). Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_zero_value_regularization.py` | 10 | audited; KEEP 10: la regularización de valor cero no deja capas/stock negativos ni duplica movimientos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_structural_integrity_guards.py` | 90 | audited; KEEP 90: las guardas de integridad estructural rechazan borrados/reescrituras de evidencia en los flujos cubiertos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_supplier_create_inactive.py` | 2 | audited; KEEP 2: un proveedor inactivo no puede usarse como origen de compras. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_supplier_quotation_round_1079.py` | 1 | audited; KEEP 1: la ronda de cotizaciones conserva proveedor, importe y estado. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_task_labels_i18n.py` | 1 | audited; KEEP 1: las etiquetas de tareas se traducen al locale activo. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_task_status_authorization.py` | 4 | audited; KEEP 4: cambiar el estado de una tarea exige permisos y respeta la compañía. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_tax_pricing_inclusive_mixed.py` | 8 | audited; REFACTOR 1: expectativas a 8 decimales (8.65800866/4.76190476 y 4.32900433/9.09090909). KEEP 8: impuestos inclusivos/aditivos respetan base, orden y redondeo; baseline/final 8 passed con xdist; seis linters OK; Refs: #1026, #2534 |
 | `tests/test_tax_rule_item_categories.py` | 8 | audited; KEEP 8: las reglas fiscales respetan categorías permitidas/exceptuadas sin gravar el resto. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_tax_template_applicability.py` | 15 | audited; KEEP 15: la aplicabilidad de plantillas fiscales respeta compañía, tipo, fecha y estado. Baseline/final con xdist y seis linters OK; sin cambios.
@@ -1356,7 +1356,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_tooling_config_contract.py` | 2 | audited; KEEP 2: la configuración de herramientas cubre black/ruff/flake8/mypy y límites del proyecto. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_transaction_form_import_1448_1449_1450.py` | 4 | audited; KEEP 4: la importación al formulario conserva líneas, bodegas y evita duplicados. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_transaction_form_import_description_1451.py` | 1 | audited; KEEP 1: la descripción importada se conserva en la línea del formulario. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_transaction_form_import_double_insert_1389.py` | 1 | pending |
+| `tests/test_transaction_form_import_double_insert_1389.py` | 1 | audited; KEEP 1: importar dos veces al formulario no duplica líneas. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_transaction_form_import_warehouse_1452.py` | 4 | audited; KEEP 4: la importación respeta/valida la bodega de la línea sin perderla. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_transaction_form_item_tracking.py` | 3 | audited; KEEP 3: el formulario conserva lote/serial y seguimiento del artículo. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_transaction_form_macros_consumers.py` | 2 | audited; KEEP 2: las macros del formulario son consumidas por las plantillas esperadas. Baseline/final con xdist y seis linters OK; sin cambios.
@@ -1377,7 +1377,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_valuation_method_concurrency.py` | 1 | audited; KEEP 1: el cambio concurrente de método se serializa. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_valuation_method_translation.py` | 2 | audited; KEEP 2: los métodos de valoración se traducen correctamente. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_ventas_orden_nuevo_from_order.py` | 1 | audited; KEEP 1: el alta de orden desde pedido conserva líneas y evita duplicados. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_warehouse_account_validation.py` | 4 | pending |
+| `tests/test_warehouse_account_validation.py` | 4 | audited; KEEP 4: la cuenta de inventario de la bodega se valida y pertenece a la compañía. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_warehouse_inventory_account_validation.py` | 5 | pending |
 | `tests/test_warehouse_required_inventory_account_1739.py` | 3 | pending |
 | `tests/test_withholding_certificate_cancelled_reissue.py` | 4 | pending |
@@ -9678,3 +9678,7 @@ Se ejecutaron 48 casos y 1 skip con `pytest -n auto`; seis linters pasan. Cubre 
 ### Revisión individual: bloque de conciliación y reversas de stock (10 archivos)
 
 Se ejecutaron 29 casos con `pytest -n auto`; seis linters pasan. Cubre edición de conciliación, lote/serial, UOM, costo cero, integración bin/SLE, cancelación, capacidad, multicapa y valoración histórica/futura.
+
+### Revisión individual: bloque de integridad y valoración (10 archivos)
+
+Se ejecutaron 228 casos con `pytest -n auto`; seis linters pasan. Incluye 107 de capas append-only, 90 guardas estructurales, regularización a valor cero, proveedor inactivo, ronda de cotización, tareas i18n/autorización, doble import y cuenta de bodega.
