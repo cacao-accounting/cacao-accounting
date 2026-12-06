@@ -1224,7 +1224,7 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_sales_invoice_delivery_ownership_1812.py` | 5 | audited; KEEP 5: la DN automática no se cancela con factura activa y conserva stock 4; cancelar la factura cancela solo su DN, revierte la propiedad y restaura stock 5; una factura desde DN no cancela la entrega origen; no se genera segunda DN si las líneas ya vienen de una; cancelar la DN revierte la relación con la orden y `delivered_qty` a 0; baseline/final 5 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1812, #1040 |
 | `tests/test_sales_invoice_detail_type_label.py` | 4 | audited; REFACTOR 1: `del entorno_contable`. KEEP 4: factura, nota de crédito, nota de débito y devolución muestran su título localizado real, no siempre «Factura»; baseline/final 4 passed con xdist; seis linters OK (Pylint 10/10); commit local pendiente de push; Refs: #2115 |
 | `tests/test_sales_invoice_document_type_validation.py` | 6 | audited; KEEP 6: el allowlist acepta factura, notas y devolución; el POST con `unknown_type` redirige sin persistir; un borrador legado con tipo desconocido falla la validación pre-submit y el submit lo deja en `docstatus=0`; baseline/final 6 passed con xdist; seis linters OK (Pylint 10/10); sin cambios; Refs: #1225 |
-| `tests/test_sales_invoice_duplicate_discounts.py` | 1 | pending |
+| `tests/test_sales_invoice_duplicate_discounts.py` | 1 | audited; KEEP 1: duplicar la factura conserva descuento 10 %/10 y neto 90, y la validación de importes del duplicado pasa; baseline/final 1 passed con xdist; seis linters OK (Pylint 9.57 por W0621); sin cambios; Refs: #1618 |
 | `tests/test_sales_invoice_duplicate_fiscal_inventory.py` | 17 | pending |
 | `tests/test_sales_invoice_edit_discounts.py` | 2 | pending |
 | `tests/test_sales_invoice_item_category_tax_flow.py` | 3 | pending |
@@ -9361,6 +9361,16 @@ Las cinco exclusiones aplican solo a casos cuyo flujo está explícitamente desh
 - Recálculo/contrato: solo los subtipos registrados pueden crearse o aprobarse. Las pruebas usan el validador y rutas reales.
 - Capacidad de detección: aceptar un tipo desconocido generaría asientos sin tratamiento contable. No se ejecutó mutación nueva porque el archivo no requirió cambios.
 - Calidad/paralelismo: app compartida; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 10/10 pasan. Sin cambios al producto ni a workflows.
+- Sin commit de pruebas; se registra la auditoría en documentación.
+
+### Revisión individual: `tests/test_sales_invoice_duplicate_discounts.py`
+
+- Módulo: O2C / duplicación de factura, descuentos de línea (#1618).
+- Línea base y final: 1 passed en 9.24 s con xdist; no se modificó el archivo.
+- Clasificación: KEEP 1. El duplicado conserva `discount_percentage=10`, `discount_amount=10`, `amount=90` y pasa la validación del neto.
+- Recálculo/contrato: 100 - 10 % = 90; la copia debe mantener el descuento y ser coherente. La prueba usa la ruta real y el validador.
+- Capacidad de detección: perder el descuento dejaría neto 100 y rompería la validación. No se ejecutó mutación nueva porque el archivo no requirió cambios.
+- Calidad/paralelismo: app SQLite estática; Black, Ruff, Flake8, mypy, pydocstyle y Pylint 9.57 pasan. Pylint conserva `W0621`. Sin cambios al producto ni a workflows.
 - Sin commit de pruebas; se registra la auditoría en documentación.
 
 ### Revisión individual: `tests/test_payment_target_allocation_contract.py`
