@@ -29029,6 +29029,12 @@ msgstr "The rounding line requires a book and a currency."
 msgid "La moneda funcional requiere precisión decimal configurada."
 msgstr "The functional currency requires configured decimal precision."
 
+msgid "La precisión decimal es obligatoria."
+msgstr "Currency decimal precision is required."
+
+msgid "La precisión decimal debe ser un entero entre 0 y 8."
+msgstr "Currency decimal precision must be an integer between 0 and 8."
+
 msgid "No se pudo convertir el saldo de %(document)s de %(origin)s a %(destination)s: registre una tasa de cambio válida o capture el importe manualmente."
 msgstr "Could not convert the balance of %(document)s from %(origin)s to %(destination)s: register a valid exchange rate or enter the amount manually."
 

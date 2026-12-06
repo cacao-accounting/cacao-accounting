@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from cacao_accounting.database import Book, Currency, Entity, database
 from cacao_accounting.default_scope import lock_default_scope
+from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS
 
 
 from cacao_accounting.i18n import _
@@ -28,6 +29,14 @@ class CurrencyGuardError(ValueError):
 @dataclass(frozen=True)
 class CurrencyGuard:
     """Centraliza reglas de activacion y uso de monedas."""
+
+    @staticmethod
+    def _validated_decimals(decimals: int | None, *, default: int | None = None) -> int:
+        """Require a configured integer precision within the supported range."""
+        value = default if decimals is None else decimals
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_CURRENCY_DECIMALS:
+            raise CurrencyGuardError(_("La precisión decimal debe ser un entero entre 0 y 8."))
+        return value
 
     def get_currency(self, code: str | None) -> Currency:
         """Devuelve una moneda existente o falla con mensaje de negocio."""
@@ -70,6 +79,7 @@ class CurrencyGuard:
 
     def apply_currency_create(self, currency: Currency, *, active: bool, default: bool) -> None:
         """Aplica reglas de alta y garantiza una única moneda predeterminada."""
+        currency.decimals = self._validated_decimals(currency.decimals, default=2)
         if default and not active:
             raise CurrencyGuardError(_("La moneda predeterminada del sistema debe permanecer activa."))
         if default:
@@ -82,6 +92,7 @@ class CurrencyGuard:
         """Aplica cambios de una moneda preservando reglas de negocio."""
         if default and not active:
             raise CurrencyGuardError(_("La moneda predeterminada del sistema debe permanecer activa."))
+        currency.decimals = self._validated_decimals(currency.decimals)
         if not active:
             self.assert_can_deactivate(currency)
         if default:

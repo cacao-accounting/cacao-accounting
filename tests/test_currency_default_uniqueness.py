@@ -19,6 +19,7 @@ from uuid import uuid4
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import StaticPool
 
 from cacao_accounting import create_app
@@ -224,6 +225,87 @@ def test_el_editor_tambien_normaliza(application):
     assert respuesta.status_code == 302
     with application.app_context():
         assert _defaults() == {"ZZZ"}
+
+
+def test_precision_se_crea_actualiza_y_se_muestra_desde_la_ui(application):
+    """La UI persiste y muestra la precision configurada en alta y edicion."""
+    client = _cliente(application)
+    created = client.post(
+        "/accounting/currency/new",
+        data={"code": "ZZZ", "name": "Moneda Z", "decimals": "3", "active": "y"},
+    )
+
+    assert created.status_code == 302
+    with application.app_context():
+        currency = database.session.execute(database.select(Currency).filter_by(code="ZZZ")).scalar_one()
+        assert currency.decimals == 3
+
+    read = client.get("/accounting/currency/ZZZ")
+    assert read.status_code == 200
+    assert "<p>3</p>" in read.get_data(as_text=True)
+
+    updated = client.post(
+        "/accounting/currency/ZZZ/edit",
+        data={"code": "ZZZ", "name": "Moneda Z", "decimals": "8", "active": "y"},
+    )
+
+    assert updated.status_code == 302
+    with application.app_context():
+        currency = database.session.execute(database.select(Currency).filter_by(code="ZZZ")).scalar_one()
+        assert currency.decimals == 8
+    assert "<p>8</p>" in client.get("/accounting/currency/ZZZ").get_data(as_text=True)
+
+
+def test_precision_vacia_no_se_guarda_en_alta_ni_edicion(application):
+    """Una precision vacia se muestra como error y no altera el catalogo."""
+    client = _cliente(application)
+    created = client.post(
+        "/accounting/currency/new",
+        data={"code": "ZZZ", "name": "Moneda Z", "decimals": "", "active": "y"},
+    )
+
+    assert created.status_code == 200
+    assert "La precisión decimal es obligatoria." in created.get_data(as_text=True)
+    with application.app_context():
+        assert database.session.execute(database.select(Currency).filter_by(code="ZZZ")).scalar_one_or_none() is None
+        database.session.add(Currency(code="ZZZ", name="Moneda Z", decimals=3, active=True, default=False))
+        database.session.commit()
+
+    updated = client.post(
+        "/accounting/currency/ZZZ/edit",
+        data={"code": "ZZZ", "name": "Moneda Z", "decimals": "", "active": "y"},
+    )
+
+    assert updated.status_code == 200
+    assert "La precisión decimal es obligatoria." in updated.get_data(as_text=True)
+    with application.app_context():
+        currency = database.session.execute(database.select(Currency).filter_by(code="ZZZ")).scalar_one()
+        assert currency.decimals == 3
+
+
+def test_currency_database_default_and_domain_guard_validate_precision(application):
+    """La base aplica dos decimales por defecto y el dominio rechaza escalas invalidas."""
+    from cacao_accounting.contabilidad.currency_guard import CurrencyGuard, CurrencyGuardError
+
+    with application.app_context():
+        database.session.execute(
+            Currency.__table__.insert().values(code="ZZZ", name="Moneda Z", active=True, default=False)
+        )
+        database.session.commit()
+        currency = database.session.execute(database.select(Currency).filter_by(code="ZZZ")).scalar_one()
+        assert currency.decimals == 2
+
+        with pytest.raises(IntegrityError):
+            database.session.execute(
+                Currency.__table__.insert().values(
+                    code="NONULL", name="Moneda sin precisión", decimals=None, active=True, default=False
+                )
+            )
+        database.session.rollback()
+
+        invalid = Currency(code="BAD", name="Moneda inválida", decimals=9, active=True, default=False)
+        with pytest.raises(CurrencyGuardError, match="entero entre 0 y 8"):
+            CurrencyGuard().apply_currency_create(invalid, active=True, default=False)
 
 
 def test_no_desactiva_la_moneda_predeterminada(application):
