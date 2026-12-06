@@ -23,6 +23,13 @@ from cacao_accounting.internal_control_sql import raw_sql_mutates_protected_tabl
 from cacao_accounting.i18n import _
 from cacao_accounting.runtime_mode import is_cloud_mode, is_desktop_mode
 
+LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE = "La evidencia de auditoría es inmutable."
+LAS_LINEAS_FINANCIERAS_DEBEN_REGISTRARSE_MEDIANT = "Las líneas financieras deben registrarse mediante el servicio auditado."
+LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_ = "Los cambios sensibles deben realizarse mediante el servicio auditado."
+LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U = (
+    "Los datos financieros posteados son inmutables; use una reversión o ajuste."
+)
+
 _ACTOR: ContextVar[tuple[str | None, str] | None] = ContextVar("icfr_actor", default=None)
 _USER_COMPANY_ACCESS_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_user_company_access_transition", default=frozenset()
@@ -596,9 +603,9 @@ def _guard_lifecycle(target: Any) -> None:
     if not _posted(target):
         return
     if isinstance(target, DocBase) and target.docstatus == 0:
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
     if target.__table__.name == "comprobante_contable" and target.status == "draft":
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _guard_evidence_flush(session: Session) -> None:
@@ -629,7 +636,7 @@ def _guard_evidence_flush(session: Session) -> None:
         changed = {attr.key for attr in inspect(target).attrs if attr.history.has_changes()}
         deleted = target in session.deleted
         if table in EVIDENCE_TABLES and (deleted or changed):
-            raise ValueError(_("La evidencia de auditoría es inmutable."))
+            raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
         _guard_flow_evidence(target, table, changed, deleted)
         _guard_authorized_transition(target, table, changed)
 
@@ -647,7 +654,7 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
         table = target.__table__.name
         changed = {attr.key for attr in inspect(target).attrs if attr.history.has_changes()}
         if table in EVIDENCE_TABLES and (target in session.deleted or changed):
-            raise ValueError(_("La evidencia de auditoría es inmutable."))
+            raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
         _guard_sensitive_delete(target, target in session.deleted)
         _guard_flow_evidence(target, table, changed, target in session.deleted)
         _guard_approval_request(target, table, changed, target in session.deleted)
@@ -658,7 +665,7 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
             and (target in session.deleted or changed.difference(MUTABLE_STATE))
             and not (target not in session.deleted and _is_authorized_sales_delivery_link(target, changed))
         ):
-            raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+            raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
 
 
@@ -674,7 +681,7 @@ def _guard_desktop_financial_flush(session: Session) -> None:
             and (deleted or changed.difference(MUTABLE_STATE))
             and not (not deleted and _is_authorized_sales_delivery_link(target, changed))
         ):
-            raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+            raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
 
 
@@ -748,7 +755,7 @@ def _guard_approval_request(target: Any, table: str, changed: set[str], deleted:
     """Protect immutable approval evidence fields from ORM changes."""
     del target
     if table == "approval_request" and (deleted or changed.intersection(PROTECTED_REQUEST_FIELDS)):
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
 
 
 def _guard_sensitive_delete(target: Any, deleted: bool) -> None:
@@ -757,7 +764,7 @@ def _guard_sensitive_delete(target: Any, deleted: bool) -> None:
         return
     if isinstance(target, UserCompanyAccess) and id(target) in _USER_COMPANY_ACCESS_TRANSITION.get():
         return
-    raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+    raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _guard_authorized_transition(target: Any, table: str, changed: set[str]) -> None:
@@ -957,7 +964,7 @@ def _guard_new_lines(session: Session) -> None:
                 continue
             if _allow_new_line_under_posted_parent(session, target, parent):
                 continue
-            raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+            raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _is_posted_advance_reference(target: Any, parent: Any) -> bool:
@@ -1014,7 +1021,7 @@ def _guard_line_parents(session: Session, target: Any) -> None:
             continue
         if _posted_in_current_transaction(session, parent):
             continue
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _has_bank_reconciliation_evidence(session: Session, target: Any) -> bool:
@@ -1183,14 +1190,14 @@ def _guard_raw_sql(connection: Any, cursor: Any, statement: str, parameters: Any
     if context.compiled is not None and isinstance(context.compiled.statement, (Insert, Update, Delete)):
         return
     if raw_sql_mutates_protected_table(statement, STRUCTURAL_EVIDENCE_TABLES, connection.dialect.name):
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     financial_runtime_tables = set(_document_parent_tables()).union(_financial_child_tables())
     if raw_sql_mutates_protected_table(statement, financial_runtime_tables, connection.dialect.name):
         raise ValueError(_("Los cambios financieros deben realizarse mediante el servicio autorizado."))
     if not _enabled():
         return
     if raw_sql_mutates_protected_table(statement, _raw_sql_protected_tables(), connection.dialect.name):
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _guard_bulk(connection: Any, clause: Any, multiparams: Any, params: Any, execution_options: Any) -> None:
@@ -1215,7 +1222,7 @@ def _guard_bulk_insert_statement(
     if table_name == "audit_trail" and _AUDIT_TRAIL_INSERT_ACTIVE.get():
         return
     if table_name in STRUCTURAL_EVIDENCE_TABLES:
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     if _enabled() or _is_financial_runtime_table(table_name):
         _guard_bulk_insert(connection, clause, multiparams, params, table_name)
 
@@ -1229,13 +1236,13 @@ def _guard_bulk_update_statement(connection: Any, clause: Any, multiparams: Any,
         _guard_stock_valuation_statement(clause, multiparams, params)
         return
     if table_name in POLYMORPHIC_EVIDENCE_TABLES:
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     if table_name in LEDGER_TABLES:
         _guard_ledger_statement(clause, multiparams, params)
     if table_name in FLOW_EVIDENCE_TABLES:
         _guard_flow_evidence_statement(clause, multiparams, params)
     if table_name in EVIDENCE_TABLES:
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     if _enabled() or _is_financial_runtime_table(table_name):
         _guard_bulk_update(connection, clause, multiparams, params, table_name)
 
@@ -1305,12 +1312,12 @@ def _guard_bulk_insert(connection: Any, clause: Insert, multiparams: Any, params
         _document_parent_tables(),
     )
     if table_name in protected_tables or _is_sensitive_table(table_name):
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     if table_name in _financial_child_tables():
         _guard_core_financial_insert(connection, clause, multiparams, params)
         return
     if table_name in _raw_sql_protected_tables():
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _config_insert_is_authorized(clause: Any, multiparams: Any, params: Any) -> bool:
@@ -1337,7 +1344,7 @@ def _guard_bulk_update(
     if table_name == "bank_transaction":
         _guard_bank_transaction_statement(connection, clause, multiparams, params)
     if table_name in POLYMORPHIC_EVIDENCE_TABLES:
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     if table_name in _financial_child_tables() or table_name in _document_parent_tables():
         _guard_core_financial_write(connection, clause, multiparams, params)
     if table_name in LEDGER_TABLES:
@@ -1345,13 +1352,13 @@ def _guard_bulk_update(
     if table_name in FLOW_EVIDENCE_TABLES:
         _guard_flow_evidence_statement(clause, multiparams, params)
     if table_name in EVIDENCE_TABLES:
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     if table_name == "approval_request":
         _guard_approval_request_statement(clause, multiparams, params)
     if table_name == "cacao_config":
         _guard_cacao_config_statement(clause, multiparams, params)
     if _is_sensitive_table(table_name):
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _guard_bank_transaction_statement(connection: Any, clause: Any, multiparams: Any, params: Any) -> None:
@@ -1407,7 +1414,7 @@ def _guard_cacao_config_statement(clause: Any, multiparams: Any, params: Any) ->
     unit-of-work queda exento por _is_orm_unit_of_work).
     """
     del clause, multiparams, params
-    raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+    raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
 def _statement_changed_values(clause: Any, multiparams: Any, params: Any, table: Any) -> dict[str, Any]:
@@ -1475,7 +1482,7 @@ def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, 
             if changed and changed.keys() <= MUTABLE_STATE and not restores_draft:
                 continue
         if connection.execute(query, row).first() is not None:
-            raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+            raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _normalized_values(values: Any, parameters: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1538,7 +1545,7 @@ def _guard_core_financial_insert(connection: Any, clause: Any, multiparams: Any,
     parents = _document_parent_tables()
     rows = _core_insert_rows(clause, multiparams, params)
     if not rows:
-        raise ValueError(_("Las líneas financieras deben registrarse mediante el servicio auditado."))
+        raise ValueError(_(LAS_LINEAS_FINANCIERAS_DEBEN_REGISTRARSE_MEDIANT))
     for row in rows:
         _guard_core_insert_row(connection, clause.table, row, parents)
 
@@ -1552,13 +1559,13 @@ def _guard_core_insert_row(connection: Any, table: Any, row: dict[str, Any], par
         parent_id = row.get(foreign_key.parent.key)
         if parent_id is None:
             if not foreign_key.parent.nullable:
-                raise ValueError(_("Las líneas financieras deben registrarse mediante el servicio auditado."))
+                raise ValueError(_(LAS_LINEAS_FINANCIERAS_DEBEN_REGISTRARSE_MEDIANT))
             continue
         if not isinstance(parent_id, str):
-            raise ValueError(_("Las líneas financieras deben registrarse mediante el servicio auditado."))
+            raise ValueError(_(LAS_LINEAS_FINANCIERAS_DEBEN_REGISTRARSE_MEDIANT))
         if not _parent_is_posted(connection, parent_table, parent_id):
             continue
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def stock_valuation_layer_balance_is_authorized(layer: Any) -> bool:
@@ -1663,10 +1670,10 @@ PROTECTED_REQUEST_FIELDS = frozenset(
 def _guard_approval_request_statement(clause: Any, multiparams: Any, params: Any) -> None:
     """Reject Core rewrites of approval provenance while allowing lifecycle moves."""
     if isinstance(clause, Delete):
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     changed = _statement_changed_values(clause, multiparams, params, clause.table)
     if changed and changed.keys() & PROTECTED_REQUEST_FIELDS:
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     if changed:
         raise ValueError(_("Las transiciones de aprobación deben realizarse mediante el servicio autorizado."))
 
@@ -1739,7 +1746,7 @@ def _guard_financial_bulk(state: Any) -> None:
         return
     query = select(table).where(*statement._where_criteria, criterion).limit(1)
     if state.session.connection().execute(query, state.parameters or {}).first() is not None:
-        raise ValueError(_("Los datos financieros posteados son inmutables; use una reversión o ajuste."))
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
 
 
 def _guard_sensitive_bulk(state: Any) -> None:
@@ -1753,9 +1760,9 @@ def _guard_sensitive_bulk(state: Any) -> None:
         if mapper.class_.__name__ in SENSITIVE_MODELS
     }
     if table is not None and table.name == "approval_request":
-        raise ValueError(_("La evidencia de auditoría es inmutable."))
+        raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
     if table is not None and table.name in sensitive_tables:
-        raise ValueError(_("Los cambios sensibles deben realizarse mediante el servicio auditado."))
+        raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
     _guard_financial_bulk(state)
 
 

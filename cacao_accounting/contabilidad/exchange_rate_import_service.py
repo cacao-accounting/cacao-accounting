@@ -17,6 +17,8 @@ from cacao_accounting.imports.readers.ods_reader import ods_rows_from_table
 
 from cacao_accounting.i18n import _
 
+TIPO_DE_CAMBIO_EXCEDE_EL_RANGO_PERMITIDO = "Tipo de Cambio excede el rango permitido."
+
 
 class ExchangeRateImportError(Exception):
     """Errores de importación de tasas de cambio."""
@@ -59,7 +61,7 @@ def _rate_range_error(rate: Decimal) -> str | None:
     if rate < _MIN_EXCHANGE_RATE:
         return _("Tipo de Cambio debe ser al menos 0.000000001.")
     if rate > _MAX_EXCHANGE_RATE:
-        return _("Tipo de Cambio excede el rango permitido.")
+        return _(TIPO_DE_CAMBIO_EXCEDE_EL_RANGO_PERMITIDO)
     return None
 
 
@@ -72,11 +74,11 @@ def _sqlite_rate_storage_error(rate: Decimal, dialect_name: str | None) -> str |
         expected_rate = rate.quantize(Decimal("0.000000001"))
         sqlite_rate = Decimal(f"{float(rate):.9f}")
     except (InvalidOperation, OverflowError):
-        return _("Tipo de Cambio excede el rango permitido.")
+        return _(TIPO_DE_CAMBIO_EXCEDE_EL_RANGO_PERMITIDO)
     if not sqlite_rate.is_finite() or sqlite_rate <= 0:
         return _("Tipo de Cambio debe ser al menos 0.000000001.")
     if sqlite_rate > _MAX_EXCHANGE_RATE:
-        return _("Tipo de Cambio excede el rango permitido.")
+        return _(TIPO_DE_CAMBIO_EXCEDE_EL_RANGO_PERMITIDO)
     if sqlite_rate != expected_rate:
         return _("Tipo de Cambio no conserva la precisión de nueve decimales al almacenarse.")
     return None

@@ -42,6 +42,10 @@ from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por
 
 from cacao_accounting.i18n import _
 
+ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR = "Esta solicitud de confirmación de saldo ha expirado."
+LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE = "La invitación no se encuentra disponible."
+
+
 balance_confirmations_bp = Blueprint("balance_confirmations", __name__)
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")
@@ -436,7 +440,7 @@ def enviar_confirmacion(confirmation_id: str):
     exige_acceso_compania("accounting", confirmation.company, "autorizar")
 
     if _mark_expired(confirmation):
-        flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+        flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
 
     if confirmation.status not in ("draft", "sent"):
@@ -444,7 +448,7 @@ def enviar_confirmacion(confirmation_id: str):
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
     if not _claim_confirmation_delivery(confirmation, ("draft", "sent")):
         if _mark_expired(confirmation):
-            flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+            flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         else:
             flash(_("La confirmación de saldo no se encuentra en un estado válido para envío."), "danger")
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
@@ -526,7 +530,7 @@ def reenviar_confirmacion(confirmation_id: str):
     exige_acceso_compania("accounting", confirmation.company, "autorizar")
 
     if _mark_expired(confirmation):
-        flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+        flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
 
     if confirmation.status not in ("sent", "viewed"):
@@ -534,7 +538,7 @@ def reenviar_confirmacion(confirmation_id: str):
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
     if not _claim_confirmation_delivery(confirmation, ("sent", "viewed")):
         if _mark_expired(confirmation):
-            flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+            flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         else:
             flash(_("Solo se pueden reenviar solicitudes ya enviadas o visualizadas."), "danger")
         return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
@@ -701,7 +705,7 @@ def public_confirm_balance(token: str):
         return render_template(
             TEMPLATE_CONFIRM_BALANCE_STATUS,
             title=_("No disponible"),
-            message=_("La invitación no se encuentra disponible."),
+            message=_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE),
         )
 
     # Verificar si el usuario actual en sesión ya superó el paso de verificación
@@ -802,7 +806,7 @@ def public_confirm_balance_verify(token: str):
         return render_template(TEMPLATE_NOT_FOUND), 404
 
     if invitation.status in ("cancelled", "responded", "expired"):
-        flash(_("La invitación no se encuentra disponible."), "danger")
+        flash(_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     confirmation = database.session.execute(
@@ -818,12 +822,12 @@ def public_confirm_balance_verify(token: str):
         or invitation.status not in ("pending", "viewed")
         or not _invitation_unexpired(invitation)
     ):
-        flash(_("La invitación no se encuentra disponible."), "danger")
+        flash(_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     # Verificar fecha de expiración también en la verificación POST
     if _mark_expired(confirmation):
-        flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+        flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     identity = _validate_public_identity_form()
@@ -840,7 +844,7 @@ def public_confirm_balance_verify(token: str):
             or invitation.status not in ("pending", "viewed")
             or not _invitation_unexpired(invitation)
         ):
-            msg = _("La invitación no se encuentra disponible.")
+            msg = _(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE)
         else:
             msg = _("Se ha excedido el número de intentos permitidos para este enlace. Por favor contacte al administrador.")
         flash(msg, "danger")
@@ -899,7 +903,7 @@ def public_confirm_balance_verify(token: str):
     )
     if getattr(result, "rowcount", 0) != 1:
         database.session.rollback()
-        flash(_("La invitación no se encuentra disponible."), "danger")
+        flash(_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     # Log audit event
@@ -963,12 +967,12 @@ def public_confirm_balance_respond(token: str):
         or invitation.status not in ("pending", "viewed")
         or not _invitation_unexpired(invitation)
     ):
-        flash(_("La invitación no se encuentra disponible."), "danger")
+        flash(_(LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     # Verificar fecha de expiración también en la respuesta POST
     if _mark_expired(confirmation):
-        flash(_("Esta solicitud de confirmación de saldo ha expirado."), "danger")
+        flash(_(ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR), "danger")
         return redirect(url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=token))
 
     # Verificar la integridad del snapshot antes de aceptar una respuesta

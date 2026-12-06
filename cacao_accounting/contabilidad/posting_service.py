@@ -89,6 +89,9 @@ from cacao_accounting.tax_pricing_service import TaxCalculationResult, tax_calcu
 from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
 
+LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_ = "La moneda de destino requiere precisión decimal configurada."
+
+
 RETIRO_BANCARIO = "Retiro bancario"
 
 JOURNAL_TRANSACTION_TYPE = "journal_entry"
@@ -785,7 +788,7 @@ def _to_company_currency(amount: Decimal, exchange_rate: Decimal, target_currenc
     try:
         decimals = currency_decimals(target_currency)
     except CurrencyPrecisionError as exc:
-        raise PostingError(_("La moneda de destino requiere precisión decimal configurada.")) from exc
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
     return (amount * exchange_rate).quantize(money_quantum(decimals))
 
 
@@ -804,7 +807,7 @@ def rounding_difference_bound(currency: str | None, line_count: int) -> Decimal:
     try:
         quantum = money_quantum(currency_decimals(currency))
     except CurrencyPrecisionError as exc:
-        raise PostingError(_("La moneda de destino requiere precisión decimal configurada.")) from exc
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
     return quantum * Decimal(max(line_count, 1)) / Decimal("2")
 
 
@@ -903,7 +906,7 @@ def _quantize_inventory_value(document: Any, amount: Decimal) -> Decimal:
     try:
         return amount.quantize(money_quantum(currency_decimals(functional_currency)))
     except CurrencyPrecisionError as exc:
-        raise PostingError(_("La moneda de destino requiere precisión decimal configurada.")) from exc
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
 
 
 def _inventory_value_in_functional_currency(document: Any, amount: Decimal) -> Decimal:

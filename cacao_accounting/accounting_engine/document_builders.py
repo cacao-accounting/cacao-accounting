@@ -60,6 +60,8 @@ from cacao_accounting.tax_rule_service import resolve_item_category_ids
 from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
 
+FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_ = "Falta la cuenta de inventario para una línea de recepción de compra."
+
 
 class CalculationContextBuilderError(ValueError):
     """Controlled error raised while building a calculation context."""
@@ -138,7 +140,7 @@ def _receipt_inventory_line(
     """Build the inventory line for a receipt item."""
     inventory_account_id = _require_account_id(
         inventory_account_id_for_document_line(document, item, company),
-        _("Falta la cuenta de inventario para una línea de recepción de compra."),
+        _(FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_),
     )
     description = getattr(item, "item_name", None) or item.item_code
     return AccountLineSpec(
@@ -741,11 +743,9 @@ def _build_landed_cost_item_contexts(
         try:
             inventory_account_id = inventory_account_id_for_document_line(document, item, company)
         except SQLAlchemyError as exc:
-            raise CalculationContextBuilderError(
-                _("Falta la cuenta de inventario para una línea de recepción de compra.")
-            ) from exc
+            raise CalculationContextBuilderError(_(FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_)) from exc
         if not inventory_account_id:
-            raise CalculationContextBuilderError(_("Falta la cuenta de inventario para una línea de recepción de compra."))
+            raise CalculationContextBuilderError(_(FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_))
         inventory_accounts[str(item.id)] = str(inventory_account_id)
 
     return item_contexts, inventory_accounts

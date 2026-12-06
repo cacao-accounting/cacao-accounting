@@ -74,6 +74,12 @@ from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 from cacao_accounting.i18n import _
 from cacao_accounting.numbers import coerce_boolean
 
+EL_COMPROBANTE_CONTABLE_NO_ESTA_BALANCEADO_POR_L = "El comprobante contable no esta balanceado por libro."
+EL_COMPROBANTE_YA_TIENE_UNA_REVERSION_REGISTRADA = "El comprobante ya tiene una reversión registrada."
+LA_COMPANIA_NO_TIENE_LIBRO_CONTABLE_ACTIVO = "La compañía no tiene libro contable activo."
+LA_REVERSION_DEBE_CONSERVAR_LA_IDENTIDAD_DE_CADA = "La reversión debe conservar la identidad de cada línea de origen."
+
+
 JOURNAL_ENTITY_TYPE = "journal_entry"
 JOURNAL_TRANSACTION_TYPE = "journal_entry"
 JOURNAL_STATUS_DRAFT = "draft"
@@ -161,7 +167,7 @@ def create_journal_draft(
     data = _normalize_journal_payload(payload)
     if source_economic_line_ids is not None:
         if len(source_economic_line_ids) != len(data.lines) or any(not line_id for line_id in source_economic_line_ids):
-            raise JournalValidationError(_("La reversión debe conservar la identidad de cada línea de origen."))
+            raise JournalValidationError(_(LA_REVERSION_DEBE_CONSERVAR_LA_IDENTIDAD_DE_CADA))
         data = replace(
             data,
             lines=[
@@ -578,7 +584,7 @@ def _create_journal_reversal_draft(
         raise JournalValidationError(_("Solo se puede revertir un comprobante contabilizado."))
     transitions = _journal_reversal_transitions(source.id)
     if _journal_reversal_transition_exists(source.id, transitions):
-        raise JournalValidationError(_("El comprobante ya tiene una reversión registrada."))
+        raise JournalValidationError(_(EL_COMPROBANTE_YA_TIENE_UNA_REVERSION_REGISTRADA))
     active_reversal = database.session.execute(
         select(ComprobanteContable.id).where(
             ComprobanteContable.reversal_of == source.id,
@@ -586,7 +592,7 @@ def _create_journal_reversal_draft(
         )
     ).scalar_one_or_none()
     if active_reversal is not None:
-        raise JournalValidationError(_("El comprobante ya tiene una reversión registrada."))
+        raise JournalValidationError(_(EL_COMPROBANTE_YA_TIENE_UNA_REVERSION_REGISTRADA))
     transition_type = _next_journal_reversal_transition_type(transitions)
     normalized_reason = (reason or "").strip()
     if not normalized_reason:
@@ -648,7 +654,7 @@ def _create_journal_reversal_draft(
     except DBAPIError as exc:
         database.session.rollback()
         if _journal_reversal_transition_exists(source.id):
-            raise JournalValidationError(_("El comprobante ya tiene una reversión registrada.")) from exc
+            raise JournalValidationError(_(EL_COMPROBANTE_YA_TIENE_UNA_REVERSION_REGISTRADA)) from exc
         raise
     except Exception:
         database.session.rollback()
@@ -1092,7 +1098,7 @@ def _resolve_journal_books(data: JournalDraftInput) -> list[Book]:
         selected = set(data.books)
         books = [book for book in books if book.id in selected or book.code in selected]
     if not books:
-        raise JournalValidationError(_("La compañía no tiene libro contable activo."))
+        raise JournalValidationError(_(LA_COMPANIA_NO_TIENE_LIBRO_CONTABLE_ACTIVO))
     return books
 
 
@@ -1144,13 +1150,13 @@ def _validate_rounding_residual(
 ) -> None:
     """Reject real imbalances and require the configured rounding account."""
     if preserve_existing:
-        raise JournalValidationError(_("El comprobante contable no esta balanceado por libro."))
+        raise JournalValidationError(_(EL_COMPROBANTE_CONTABLE_NO_ESTA_BALANCEADO_POR_L))
     try:
         bound = rounding_difference_bound(book.currency, line_count)
     except PostingError as exc:
         raise JournalValidationError(str(exc)) from exc
     if abs(total) > bound:
-        raise JournalValidationError(_("El comprobante contable no esta balanceado por libro."))
+        raise JournalValidationError(_(EL_COMPROBANTE_CONTABLE_NO_ESTA_BALANCEADO_POR_L))
     if rounding_account is None:
         raise JournalValidationError(_("Configure la cuenta de redondeo antes de contabilizar este documento."))
 
@@ -1258,7 +1264,7 @@ def _validate_balanced_lines(
 
     resolved_books = list(books) if books is not None else _resolve_journal_books(data)
     if not resolved_books:
-        raise JournalValidationError(_("La compañía no tiene libro contable activo."))
+        raise JournalValidationError(_(LA_COMPANIA_NO_TIENE_LIBRO_CONTABLE_ACTIVO))
     for book in resolved_books:
         total = Decimal("0")
         for line in data.lines:
@@ -1267,7 +1273,7 @@ def _validate_balanced_lines(
             effective_rate = _journal_line_rate_for_book(line, data, book)
             total += _to_company_currency(line.debit - line.credit, effective_rate, str(book.currency or ""))
         if total != 0:
-            raise JournalValidationError(_("El comprobante contable no esta balanceado por libro."))
+            raise JournalValidationError(_(EL_COMPROBANTE_CONTABLE_NO_ESTA_BALANCEADO_POR_L))
 
 
 def _journal_line_rate_for_book(line: JournalLineInput, data: JournalDraftInput, book: Book) -> Decimal:
@@ -1487,7 +1493,7 @@ def _authorized_journal_books(
         ).scalars()
     )
     if not active_books:
-        raise JournalValidationError(_("La compañía no tiene libro contable activo."))
+        raise JournalValidationError(_(LA_COMPANIA_NO_TIENE_LIBRO_CONTABLE_ACTIVO))
     if not requested_books:
         return [book.code for book in active_books]
 
@@ -1645,7 +1651,7 @@ def _validate_reversal_line_currencies(journal: ComprobanteContable, data: Journ
     """Impide sustituir la moneda histórica de una línea al editar la reversión."""
     source = get_journal(str(journal.reversal_of))
     if source is None:
-        raise JournalValidationError(_("La reversión debe conservar la identidad de cada línea de origen."))
+        raise JournalValidationError(_(LA_REVERSION_DEBE_CONSERVAR_LA_IDENTIDAD_DE_CADA))
     source_lines = list_journal_lines(source.id)
     currencies_by_line_id = {
         str(line.economic_line_id or line.id): str(line.currency_id or source.transaction_currency or "")
@@ -1653,7 +1659,7 @@ def _validate_reversal_line_currencies(journal: ComprobanteContable, data: Journ
         if line.economic_line_id or line.id
     }
     if len(currencies_by_line_id) != len(data.lines):
-        raise JournalValidationError(_("La reversión debe conservar la identidad de cada línea de origen."))
+        raise JournalValidationError(_(LA_REVERSION_DEBE_CONSERVAR_LA_IDENTIDAD_DE_CADA))
     for line in data.lines:
         source_currency = currencies_by_line_id.get(str(line.economic_line_id or ""))
         if not source_currency or line.currency != source_currency:

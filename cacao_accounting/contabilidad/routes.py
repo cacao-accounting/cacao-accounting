@@ -140,6 +140,10 @@ from cacao_accounting.version import APPNAME
 
 from cacao_accounting.i18n import _, _l
 
+CONTABILIDAD_EDITAR_ENTIDAD = "Contabilidad | Editar Entidad"
+EDITAR_UNIDAD_DE_NEGOCIO = "Editar Unidad de Negocio"
+YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON = "Ya existe una tasa de cambio para ese par de monedas y fecha."
+
 PENDING_APPROVAL = "Pending Approval"
 CONTABILIDAD_NAMING_SERIES_NUEVA_HTML = "contabilidad/naming_series_nueva.html"
 CONTABILIDAD_ENTIDAD_EDITAR_HTML = "contabilidad/entidad_editar.html"
@@ -870,7 +874,7 @@ def editar_entidad(id_entidad):
                 CONTABILIDAD_ENTIDAD_EDITAR_HTML,
                 entidad=ENTIDAD,
                 form=formulario,
-                titulo=_("Contabilidad | Editar Entidad") + f" {ENTIDAD.code} - " + APPNAME,
+                titulo=_(CONTABILIDAD_EDITAR_ENTIDAD) + f" {ENTIDAD.code} - " + APPNAME,
             )
         habilitado = bool(request.form.get("habilitado"))
         if ENTIDAD.enabled and not habilitado:
@@ -898,7 +902,7 @@ def editar_entidad(id_entidad):
                 CONTABILIDAD_ENTIDAD_EDITAR_HTML,
                 entidad=ENTIDAD,
                 form=formulario,
-                titulo=_("Contabilidad | Editar Entidad") + f" {ENTIDAD.code} - " + APPNAME,
+                titulo=_(CONTABILIDAD_EDITAR_ENTIDAD) + f" {ENTIDAD.code} - " + APPNAME,
             )
         invalidate_cache("companies")
         invalidate_cache("smart-select-master-data")
@@ -922,7 +926,7 @@ def editar_entidad(id_entidad):
             CONTABILIDAD_ENTIDAD_EDITAR_HTML,
             entidad=ENTIDAD,
             form=formulario,
-            titulo=_("Contabilidad | Editar Entidad") + f" {ENTIDAD.code} - " + APPNAME,
+            titulo=_(CONTABILIDAD_EDITAR_ENTIDAD) + f" {ENTIDAD.code} - " + APPNAME,
         )
 
 
@@ -1272,7 +1276,7 @@ def editar_unidad(id_unidad):
             flash_error(error)
             return render_template(
                 _TPL_UNIDAD_CREAR,
-                titulo=_("Editar Unidad de Negocio") + " - " + APPNAME,
+                titulo=_(EDITAR_UNIDAD_DE_NEGOCIO) + " - " + APPNAME,
                 form=formulario,
                 edit=True,
                 entity_initial_label=entity_initial_label,
@@ -1292,7 +1296,7 @@ def editar_unidad(id_unidad):
             )
             return render_template(
                 _TPL_UNIDAD_CREAR,
-                titulo=_("Editar Unidad de Negocio") + " - " + APPNAME,
+                titulo=_(EDITAR_UNIDAD_DE_NEGOCIO) + " - " + APPNAME,
                 form=formulario,
                 edit=True,
                 entity_initial_label=entity_initial_label,
@@ -1303,7 +1307,7 @@ def editar_unidad(id_unidad):
 
     return render_template(
         _TPL_UNIDAD_CREAR,
-        titulo=_("Editar Unidad de Negocio") + " - " + APPNAME,
+        titulo=_(EDITAR_UNIDAD_DE_NEGOCIO) + " - " + APPNAME,
         form=formulario,
         edit=True,
         entity_initial_label=entity_initial_label,
@@ -3003,7 +3007,7 @@ def nueva_tasa_cambio():
             )
         assert rate is not None
         if _exchange_rate_conflicts(formulario.origin.data, formulario.destination.data, formulario.date.data):
-            flash(_("Ya existe una tasa de cambio para ese par de monedas y fecha."), "danger")
+            flash(_(YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON), "danger")
         else:
             DATA = ExchangeRate(
                 origin=formulario.origin.data,
@@ -3129,7 +3133,7 @@ def _handle_exchange_rate_integrity_error(
     """Distinguish a concurrent duplicate rate from another persistence failure."""
     database.session.rollback()
     if _exchange_rate_conflicts(origin, destination, rate_date, exclude_id):
-        flash(_("Ya existe una tasa de cambio para ese par de monedas y fecha."), "danger")
+        flash(_(YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON), "danger")
     else:
         flash_error(error)
 
@@ -3182,7 +3186,7 @@ def editar_tasa_cambio(rate_id):
                 formulario.date.data,
                 registro_id,
             ):
-                flash(_("Ya existe una tasa de cambio para ese par de monedas y fecha."), "danger")
+                flash(_(YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON), "danger")
             else:
                 registro.origin = formulario.origin.data
                 registro.destination = formulario.destination.data

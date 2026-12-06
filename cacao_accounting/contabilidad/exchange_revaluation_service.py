@@ -44,6 +44,9 @@ from cacao_accounting.audit_trail_service import log_cancel, log_create, log_sub
 
 from cacao_accounting.i18n import _
 
+NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_ = "No se puede operar revalorizacion en un periodo cerrado o inexistente."
+
+
 EXCHANGE_REVALUATION_ENTITY_TYPE = "exchange_revaluation"
 EXCHANGE_REVALUATION_STATUS_POSTED = "posted"
 EXCHANGE_REVALUATION_STATUS_VOIDED = "voided"
@@ -186,7 +189,7 @@ class ExchangeRevaluationService:
             if period.entity != company:
                 raise ExchangeRevaluationError(_("El periodo contable no pertenece a la compañía seleccionada."))
             if period.is_closed or not period.enabled:
-                raise ExchangeRevaluationError(_("No se puede operar revalorizacion en un periodo cerrado o inexistente."))
+                raise ExchangeRevaluationError(_(NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_))
             return period, period.end.year, period.end.month
         if year is None or month is None:
             raise ExchangeRevaluationError(_("El año y el mes son requeridos para ejecutar la revalorización."))
@@ -213,7 +216,7 @@ class ExchangeRevaluationService:
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if locked is None or locked.is_closed or not locked.enabled:
-            raise ExchangeRevaluationError(_("No se puede operar revalorizacion en un periodo cerrado o inexistente."))
+            raise ExchangeRevaluationError(_(NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_))
         return locked
 
     def _reserve_sqlite_writer(self, message: str) -> None:
@@ -617,7 +620,7 @@ class ExchangeRevaluationService:
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if period is None or period.is_closed or not period.enabled:
-            raise ExchangeRevaluationError(_("No se puede operar revalorizacion en un periodo cerrado o inexistente."))
+            raise ExchangeRevaluationError(_(NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_))
 
     def _validated_defaults(self, company: str) -> CompanyDefaultAccount:
         defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company=company)).scalars().first()
@@ -1179,7 +1182,7 @@ class ExchangeRevaluationService:
         except IdentifierConfigurationError as exc:
             raise ExchangeRevaluationError(str(exc)) from exc
         if not period.enabled or period.is_closed:
-            raise ExchangeRevaluationError(_("No se puede operar revalorizacion en un periodo cerrado o inexistente."))
+            raise ExchangeRevaluationError(_(NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_))
         return period.id, period.fiscal_year_id
 
     def _create_journal(
