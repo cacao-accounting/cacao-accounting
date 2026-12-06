@@ -1326,16 +1326,16 @@ La tabla contiene la clasificación tabular detallada de 29 archivos; las demás
 | `tests/test_stock_negative_adjustment_zero_value.py` | 1 | audited; KEEP 1: un ajuste negativo a valor cero no deja stock negativo. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_reconciliation_cloud_controls_2342.py` | 2 | audited; KEEP 2: la conciliación respeta permisos/controles Cloud y no cruza compañías. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_reconciliation_duplicate_lines.py` | 7 | audited; KEEP 7: líneas duplicadas de conciliación se rechazan/deduplican sin evidencia parcial. Baseline/final con xdist y seis linters OK; sin cambios.
-| `tests/test_stock_reconciliation_edit_header_1835.py` | 6 | pending |
-| `tests/test_stock_reconciliation_lot_serial_1215.py` | 3 | pending |
-| `tests/test_stock_reconciliation_uom_841.py` | 2 | pending |
-| `tests/test_stock_reconciliation_zero_cost_2290.py` | 3 | pending |
-| `tests/test_stock_reversal_bin_sle_integration.py` | 4 | pending |
-| `tests/test_stock_reversal_cancel_flow_1857.py` | 2 | pending |
-| `tests/test_stock_reversal_capacity.py` | 2 | pending |
-| `tests/test_stock_reversal_multilayer_1858.py` | 2 | pending |
-| `tests/test_stock_valuation_future_layers_1214.py` | 3 | pending |
-| `tests/test_stock_valuation_historical_2425.py` | 2 | pending |
+| `tests/test_stock_reconciliation_edit_header_1835.py` | 6 | audited; KEEP 6: la edición de cabecera de conciliación valida versión, compañía y evidencia sin mutación parcial. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_reconciliation_lot_serial_1215.py` | 3 | audited; KEEP 3: la conciliación conserva lote/serial y no mezcla líneas de distinto tracking. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_reconciliation_uom_841.py` | 2 | audited; KEEP 2: la conciliación respeta la UOM y el factor de conversión. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_reconciliation_zero_cost_2290.py` | 3 | audited; KEEP 3: líneas a costo cero se concilian sin división por cero ni valores negativos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_reversal_bin_sle_integration.py` | 4 | audited; KEEP 4: la reversa integra StockBin y StockLedgerEntry sin duplicar movimientos. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_reversal_cancel_flow_1857.py` | 2 | audited; KEEP 2: el flujo de cancelación/reversa conserva evidencia append-only y restaura existencias. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_reversal_capacity.py` | 2 | audited; KEEP 2: la reversa respeta la capacidad/disponibilidad del stock. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_reversal_multilayer_1858.py` | 2 | audited; KEEP 2: la reversa consume capas de valoración en orden correcto. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_valuation_future_layers_1214.py` | 3 | audited; KEEP 3: capas futuras no revalorizan el corte histórico. Baseline/final con xdist y seis linters OK; sin cambios.
+| `tests/test_stock_valuation_historical_2425.py` | 2 | audited; KEEP 2: la valoración histórica conserva el costo del período consultado. Baseline/final con xdist y seis linters OK; sin cambios.
 | `tests/test_stock_valuation_layer_append_only.py` | 107 | pending |
 | `tests/test_stock_valuation_layer_database_matrix.py` | 8 | pending |
 | `tests/test_stock_zero_value_regularization.py` | 10 | pending |
@@ -9674,3 +9674,7 @@ Se ejecutaron 48 casos y 1 skip con `pytest -n auto`; seis linters pasan. Cubre 
 ### Revisión individual: bloque fiscal de precios (3 archivos)
 
 `test_sales_price_editor_active_role.py`, `test_tax_pricing_inclusive_mixed.py` y `test_tax_template_posting_integration.py` se ejecutaron y ajustaron al contrato de 8 decimales; 13 casos pasan y los seis linters están OK.
+
+### Revisión individual: bloque de conciliación y reversas de stock (10 archivos)
+
+Se ejecutaron 29 casos con `pytest -n auto`; seis linters pasan. Cubre edición de conciliación, lote/serial, UOM, costo cero, integración bin/SLE, cancelación, capacidad, multicapa y valoración histórica/futura.

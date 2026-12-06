@@ -55,16 +55,6 @@
 | `tests/test_smart_select_markup.py` | pending |
 | `tests/test_spreadsheet_export_sanitization.py` | pending |
 | `tests/test_statement_service_contract.py` | pending |
-| `tests/test_stock_reconciliation_edit_header_1835.py` | pending |
-| `tests/test_stock_reconciliation_lot_serial_1215.py` | pending |
-| `tests/test_stock_reconciliation_uom_841.py` | pending |
-| `tests/test_stock_reconciliation_zero_cost_2290.py` | pending |
-| `tests/test_stock_reversal_bin_sle_integration.py` | pending |
-| `tests/test_stock_reversal_cancel_flow_1857.py` | pending |
-| `tests/test_stock_reversal_capacity.py` | pending |
-| `tests/test_stock_reversal_multilayer_1858.py` | pending |
-| `tests/test_stock_valuation_future_layers_1214.py` | pending |
-| `tests/test_stock_valuation_historical_2425.py` | pending |
 | `tests/test_stock_valuation_layer_append_only.py` | pending |
 | `tests/test_stock_valuation_layer_database_matrix.py` | pending |
 | `tests/test_stock_zero_value_regularization.py` | pending |
