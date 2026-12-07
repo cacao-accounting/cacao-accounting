@@ -1534,6 +1534,7 @@ def _purchase_order_transaction_config(
         ],
         "initialHeader": {
             "company": registro.company or "",
+            "transaction_currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.supplier_id or "",

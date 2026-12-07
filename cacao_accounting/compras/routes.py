@@ -574,6 +574,7 @@ def compras_solicitud_compra_editar(request_id: str):
         "availableSourceTypes": [],
         "initialHeader": {
             "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
         },
@@ -877,6 +878,7 @@ def compras_cotizacion_proveedor_editar(quotation_id: str):
         initial_source_type="purchase_quotation",
         initial_header={
             "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.supplier_id or "",
@@ -2359,6 +2361,7 @@ def compras_solicitud_cotizacion_editar(quotation_id: str):
         "availableSourceTypes": [{"value": "purchase_request", "label": _(LABEL_SOLICITUD_COMPRA)}],
         "initialHeader": {
             "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.supplier_id or "",
@@ -3952,6 +3955,7 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
     transaction_config = {
         "initialHeader": {
             "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
         },
         "initialLines": [

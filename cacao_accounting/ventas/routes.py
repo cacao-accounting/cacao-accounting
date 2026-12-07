@@ -688,6 +688,7 @@ def ventas_pedido_venta_editar(request_id: str):
         "availableSourceTypes": [],
         "initialHeader": {
             "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.customer_id or "",
@@ -1393,6 +1394,7 @@ def ventas_orden_venta_editar(order_id: str):
         ],
         "initialHeader": {
             "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.customer_id or "",
@@ -1689,6 +1691,7 @@ def ventas_cotizacion_editar(quotation_id: str):
         "availableSourceTypes": [{"value": "sales_request", "label": str(_LABEL_PEDIDO_VENTA)}],
         "initialHeader": {
             "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.customer_id or "",
@@ -2105,6 +2108,7 @@ def ventas_entrega_editar(note_id: str):
         "availableSourceTypes": [{"value": "sales_order", "label": str(_LABEL_ORDEN_VENTA)}],
         "initialHeader": {
             "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.customer_id or "",
@@ -2545,6 +2549,7 @@ def _build_sales_invoice_edit_config(
         ],
         "initialHeader": {
             "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.customer_id or "",

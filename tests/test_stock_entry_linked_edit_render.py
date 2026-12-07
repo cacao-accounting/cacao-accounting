@@ -179,6 +179,7 @@ def test_edit_render_hydrates_line_origin(entorno_contable_aislado, relation_sta
     ids = _seed_linked_entry(app, relation_status)
     config = _edit_config(_admin_client(app), ids["entry"])
 
+    assert config["initialHeader"]["currency"] == "NIO"
     assert config["initialLines"]
     line = config["initialLines"][0]
     assert line["source_type"] == ids["source_type"]
