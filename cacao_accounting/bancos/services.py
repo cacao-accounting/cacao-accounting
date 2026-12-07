@@ -301,13 +301,11 @@ def _append_payment_external_reference(
 ) -> PaymentExternalReference:
     """Add an immutable, attributed version to the caller's transaction."""
     author_id = str(actor_id or "").strip()
-    if not author_id:
-        raise ValueError(_("Debe identificarse a la persona que registra la referencia externa."))
     reference = PaymentExternalReference(
         payment_id=payment.id,
         version=version,
         external_reference=external_reference,
-        created_by=author_id,
+        created_by=author_id or None,
     )
     database.session.add(reference)
     database.session.flush()
@@ -3917,10 +3915,12 @@ def _finalize_and_commit_payment(
     amount: Decimal,
 ) -> Any:
     """Validate references, persist fiscal snapshot, log, and commit."""
-    set_initial_payment_external_reference(
-        payment,
-        payload.get("external_reference"),
-        str(current_user.id) if current_user.is_authenticated else None,
+    from cacao_accounting.bancos.external_reference_service import record_initial_payment_external_reference
+
+    record_initial_payment_external_reference(
+        payment=payment,
+        external_reference=payload.get("external_reference") or "",
+        actor_id=str(current_user.id) if current_user.is_authenticated else None,
     )
     ref_totals = _save_payment_references(
         payment,

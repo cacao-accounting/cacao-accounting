@@ -34,6 +34,7 @@ from cacao_accounting.bancos.services import (
     list_payment_external_reference_versions,
     set_initial_payment_external_reference,
 )
+from cacao_accounting.bancos.external_reference_service import record_initial_payment_external_reference
 
 
 def _create_payment(company: str, *, approved: bool) -> PaymentEntry:
@@ -103,6 +104,24 @@ def test_service_preserves_initial_value_and_appends_approved_correction(app: Fl
             database.session.flush()
         database.session.rollback()
         assert len(list_payment_external_reference_versions(payment.id)) == 2
+
+
+def test_shared_initial_reference_contract_allows_system_authorship(app: Flask, entorno_contable) -> None:
+    """The shared entry point accepts an optional actor and stores no duplicate source."""
+    del entorno_contable
+    with app.app_context():
+        payment = _create_payment("cacao", approved=False)
+        reference = record_initial_payment_external_reference(
+            payment=payment,
+            external_reference="SYSTEM-2574",
+            actor_id=None,
+        )
+        database.session.commit()
+
+        assert reference is not None
+        assert reference.external_reference == "SYSTEM-2574"
+        assert reference.created_by is None
+        assert reference.version == 1
 
 
 def _login_as(client: FlaskClient, app: Flask, user_id: str) -> None:
