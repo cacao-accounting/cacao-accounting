@@ -176,13 +176,45 @@ def _make_entidades() -> tuple:
 def _make_cuentas() -> tuple:
     """Crea instancias frescas de Cuentas contables de prueba."""
     return (
-        Accounts(active=True, enabled=True, entity="CACAO", code="6", name="Cuenta Prueba Nivel 0", group=True, parent=None),
-        Accounts(active=True, enabled=True, entity="CACAO", code="6.1", name="Cuenta Prueba Nivel 1", group=True, parent="6"),
         Accounts(
-            active=True, enabled=True, entity="CACAO", code="6.1.1", name="Cuenta Prueba Nivel 2", group=True, parent="6.1"
+            active=True,
+            enabled=True,
+            entity="CACAO",
+            code="6",
+            name="Cuenta Prueba Nivel 0",
+            group=True,
+            parent=None,
+            currency="NIO",
         ),
         Accounts(
-            active=True, enabled=True, entity="CACAO", code="6.1.1.1", name="Cuenta Prueba Nivel 3", group=True, parent="6.1.1"
+            active=True,
+            enabled=True,
+            entity="CACAO",
+            code="6.1",
+            name="Cuenta Prueba Nivel 1",
+            group=True,
+            parent="6",
+            currency="NIO",
+        ),
+        Accounts(
+            active=True,
+            enabled=True,
+            entity="CACAO",
+            code="6.1.1",
+            name="Cuenta Prueba Nivel 2",
+            group=True,
+            parent="6.1",
+            currency="NIO",
+        ),
+        Accounts(
+            active=True,
+            enabled=True,
+            entity="CACAO",
+            code="6.1.1.1",
+            name="Cuenta Prueba Nivel 3",
+            group=True,
+            parent="6.1.1",
+            currency="NIO",
         ),
         Accounts(
             active=True,
@@ -192,6 +224,7 @@ def _make_cuentas() -> tuple:
             name="Cuenta Prueba Nivel 4",
             group=True,
             parent="6.1.1.1",
+            currency="NIO",
         ),
         Accounts(
             active=True,
@@ -201,6 +234,7 @@ def _make_cuentas() -> tuple:
             name="Cuenta Prueba Nivel 5",
             group=True,
             parent="6.1.1.1.1",
+            currency="NIO",
         ),
         Accounts(
             active=True,
@@ -210,6 +244,7 @@ def _make_cuentas() -> tuple:
             name="Cuenta Prueba Nivel 6",
             group=True,
             parent="6.1.1.1.1.1",
+            currency="NIO",
         ),
         Accounts(
             active=True,
@@ -219,6 +254,7 @@ def _make_cuentas() -> tuple:
             name="Cuenta Prueba Nivel 7",
             group=True,
             parent="6.1.1.1.1.1.1",
+            currency="NIO",
         ),
         Accounts(
             active=True,
@@ -228,6 +264,7 @@ def _make_cuentas() -> tuple:
             name="Cuenta Prueba Nivel 8",
             group=True,
             parent="6.1.1.1.1.1.1.1",
+            currency="NIO",
         ),
         Accounts(
             active=True,
@@ -237,6 +274,7 @@ def _make_cuentas() -> tuple:
             name="Cuenta Prueba Nivel 9",
             group=False,
             parent="6.1.1.1.1.1.1.1.1",
+            currency="NIO",
         ),
     )
 

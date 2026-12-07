@@ -135,12 +135,15 @@ def cargar_catalogo_de_cuentas():
     """Catalogo de cuentas de demostración."""
     from cacao_accounting.contabilidad.ctas import base, cargar_catalogos
     from cacao_accounting.contabilidad.default_accounts import apply_catalog_default_mapping
+    from cacao_accounting.database import Entity
     from cacao_accounting.runtime_mode import force_single_entity
 
     log.debug("Cargando catalogos de cuentas.")
     companies = ("CACAO",) if force_single_entity() else ("CACAO", "DULCE", "CAFE")
     for company in companies:
-        cargar_catalogos(base, company)
+        entity = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
+        moneda = entity.currency if entity else None
+        cargar_catalogos(base, company, moneda=moneda)
         apply_catalog_default_mapping(company, base.file)
 
     for c in _make_cuentas():

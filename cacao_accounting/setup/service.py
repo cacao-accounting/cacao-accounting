@@ -162,7 +162,7 @@ def create_company(
     ensure_global_naming_series()
 
     if catalogo_tipo == "preexistente":
-        cargar_catalogos(catalogo, entity)
+        cargar_catalogos(catalogo, entity, moneda=entity.currency)
         try:
             apply_catalog_default_mapping(entity.code, catalogo.file)
         except DefaultAccountError as exc:
