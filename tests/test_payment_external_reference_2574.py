@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -35,6 +37,7 @@ from cacao_accounting.bancos.services import (
     set_initial_payment_external_reference,
 )
 from cacao_accounting.bancos.external_reference_service import record_initial_payment_external_reference
+from cacao_accounting.database import Accounts, Bank, BankAccount, NamingSeries, Party, Sequence, SeriesSequenceMap
 
 
 def _create_payment(company: str, *, approved: bool) -> PaymentEntry:
@@ -274,3 +277,224 @@ def test_http_reference_write_requires_edit_permission_and_company_access(
     assert response.status_code == 403
     with app.app_context():
         assert list_payment_external_reference_versions(payment_id) == []
+
+
+def test_http_bank_and_cash_creation_preserve_initial_external_reference(
+    app: Flask, entorno_contable, authenticated_client
+) -> None:
+    """Bank and cash payments store the initial reference through the real HTTP flow."""
+    del entorno_contable
+    client = authenticated_client("admin")
+
+    with app.app_context():
+        supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+        supplier_id = supplier.id
+        bank_gl = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+        cash_gl = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1101")).scalar_one()
+        suffix = uuid4().hex[:8].upper()
+
+        bank = Bank(name=f"Referencia Banco {suffix}", is_active=True)
+        database.session.add(bank)
+        database.session.flush()
+
+        bank_series = NamingSeries(
+            name=f"Pago banco referencia {suffix}",
+            entity_type="bank_payment",
+            company="cacao",
+            prefix_template=f"PAG-{suffix}-",
+            is_active=True,
+        )
+        cash_series = NamingSeries(
+            name=f"Pago caja referencia {suffix}",
+            entity_type="bank_payment",
+            company="cacao",
+            prefix_template=f"CAJ-{suffix}-",
+            is_active=True,
+        )
+        database.session.add_all([bank_series, cash_series])
+        database.session.flush()
+        bank_sequence = Sequence(name=f"Secuencia banco referencia {suffix}")
+        cash_sequence = Sequence(name=f"Secuencia caja referencia {suffix}")
+        database.session.add_all([bank_sequence, cash_sequence])
+        database.session.flush()
+        database.session.add_all(
+            [
+                SeriesSequenceMap(naming_series_id=bank_series.id, sequence_id=bank_sequence.id, priority=0),
+                SeriesSequenceMap(naming_series_id=cash_series.id, sequence_id=cash_sequence.id, priority=0),
+            ]
+        )
+
+        bank_account = BankAccount(
+            bank_id=bank.id,
+            company="cacao",
+            account_kind="bank",
+            account_name=f"Cuenta banco referencia {suffix}",
+            account_no=f"BNK-REF-{suffix}",
+            currency="NIO",
+            gl_account_id=bank_gl.id,
+            default_naming_series_id=bank_series.id,
+            is_active=True,
+        )
+        cash_account = BankAccount(
+            bank_id=None,
+            company="cacao",
+            account_kind="cash",
+            account_name=f"Caja referencia {suffix}",
+            account_no=f"CAJ-REF-{suffix}",
+            currency="NIO",
+            gl_account_id=cash_gl.id,
+            default_naming_series_id=cash_series.id,
+            is_active=True,
+        )
+        database.session.add_all([bank_account, cash_account])
+        database.session.commit()
+        bank_account_id = bank_account.id
+        cash_account_id = cash_account.id
+
+    bank_payload = {
+        "payment_type": "pay",
+        "company": "cacao",
+        "bank_account_id": bank_account_id,
+        "mode_of_payment": "transfer",
+        "currency": "NIO",
+        "posting_date": "2026-05-20",
+        "paid_amount": "500",
+        "party_type": "supplier",
+        "party_id": supplier_id,
+        "external_reference": "TRANSFER-BANK-2574",
+        "lines": [],
+    }
+    bank_create = client.post(
+        "/cash_management/payment/new",
+        data={"payment_payload": json.dumps(bank_payload)},
+    )
+    assert bank_create.status_code == 302
+    bank_payment_id = bank_create.headers["Location"].rstrip("/").rsplit("/", 1)[-1]
+
+    bank_submit = client.post(f"/cash_management/payment/{bank_payment_id}/submit")
+    assert bank_submit.status_code == 302
+
+    cash_payload = {
+        "payment_type": "pay",
+        "company": "cacao",
+        "bank_account_id": cash_account_id,
+        "mode_of_payment": "cash",
+        "currency": "NIO",
+        "posting_date": "2026-05-20",
+        "paid_amount": "120",
+        "party_type": "supplier",
+        "party_id": supplier_id,
+        "external_reference": "RECIBO-CASH-2574",
+        "lines": [],
+    }
+    cash_create = client.post(
+        "/cash_management/payment/new",
+        data={"payment_payload": json.dumps(cash_payload)},
+    )
+    assert cash_create.status_code == 302
+    cash_payment_id = cash_create.headers["Location"].rstrip("/").rsplit("/", 1)[-1]
+
+    cash_submit = client.post(f"/cash_management/payment/{cash_payment_id}/submit")
+    assert cash_submit.status_code == 302
+
+    bank_detail = client.get(f"/cash_management/payment/{bank_payment_id}")
+    cash_detail = client.get(f"/cash_management/payment/{cash_payment_id}")
+    assert bank_detail.status_code == 200
+    assert cash_detail.status_code == 200
+    assert "TRANSFER-BANK-2574" in bank_detail.get_data(as_text=True)
+    assert "RECIBO-CASH-2574" in cash_detail.get_data(as_text=True)
+
+    with app.app_context():
+        bank_versions = list_payment_external_reference_versions(bank_payment_id)
+        cash_versions = list_payment_external_reference_versions(cash_payment_id)
+        assert [(row.version, row.external_reference) for row in bank_versions] == [(1, "TRANSFER-BANK-2574")]
+        assert [(row.version, row.external_reference) for row in cash_versions] == [(1, "RECIBO-CASH-2574")]
+
+
+@pytest.mark.database
+@pytest.mark.parametrize("environment_fixture", ["entorno_contable_postgresql"])
+def test_postgresql_external_reference_http_lifecycle(request: pytest.FixtureRequest, environment_fixture: str) -> None:
+    """PostgreSQL variant for initial and approved external references."""
+    env = request.getfixturevalue(environment_fixture)
+    app = env.app
+
+    with app.app_context():
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        admin_id = str(admin.id)
+        supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+        supplier_id = supplier.id
+        bank_gl = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+        suffix = uuid4().hex[:8].upper()
+
+        bank = Bank(name=f"PG Banco Ref {suffix}", is_active=True)
+        database.session.add(bank)
+        database.session.flush()
+        series = NamingSeries(
+            name=f"PG Pago Ref {suffix}",
+            entity_type="bank_payment",
+            company="cacao",
+            prefix_template=f"PG-{suffix}-",
+            is_active=True,
+        )
+        database.session.add(series)
+        database.session.flush()
+        sequence = Sequence(name=f"PG Secuencia Ref {suffix}")
+        database.session.add(sequence)
+        database.session.flush()
+        database.session.add(SeriesSequenceMap(naming_series_id=series.id, sequence_id=sequence.id, priority=0))
+        account = BankAccount(
+            bank_id=bank.id,
+            company="cacao",
+            account_kind="bank",
+            account_name=f"PG Cuenta Ref {suffix}",
+            account_no=f"PG-REF-{suffix}",
+            currency="NIO",
+            gl_account_id=bank_gl.id,
+            default_naming_series_id=series.id,
+            is_active=True,
+        )
+        database.session.add(account)
+        database.session.commit()
+        account_id = account.id
+
+    client = app.test_client()
+    _login_as(client, app, admin_id)
+    payload = {
+        "payment_type": "pay",
+        "company": "cacao",
+        "bank_account_id": account_id,
+        "mode_of_payment": "transfer",
+        "currency": "NIO",
+        "posting_date": "2026-05-20",
+        "paid_amount": "50",
+        "party_type": "supplier",
+        "party_id": supplier_id,
+        "external_reference": f"PG-TRANSFER-{suffix}",
+        "lines": [],
+    }
+    create_response = client.post(
+        "/cash_management/payment/new",
+        data={"payment_payload": json.dumps(payload)},
+    )
+    assert create_response.status_code == 302
+    payment_id = create_response.headers["Location"].rstrip("/").rsplit("/", 1)[-1]
+
+    submit_response = client.post(f"/cash_management/payment/{payment_id}/submit")
+    assert submit_response.status_code == 302
+
+    detail = client.get(f"/cash_management/payment/{payment_id}")
+    assert detail.status_code == 200
+    assert f"PG-TRANSFER-{suffix}" in detail.get_data(as_text=True)
+
+    correction = client.post(
+        f"/cash_management/payment/{payment_id}/external-reference",
+        data={"external_reference": f"PG-TRANSFER-{suffix}-CORREGIDO"},
+    )
+    assert correction.status_code == 302
+
+    with app.app_context():
+        versions = list_payment_external_reference_versions(payment_id)
+        assert [(row.version, row.external_reference) for row in versions] == [
+            (1, f"PG-TRANSFER-{suffix}"),
+            (2, f"PG-TRANSFER-{suffix}-CORREGIDO"),
+        ]

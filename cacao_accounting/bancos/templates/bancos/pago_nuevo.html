@@ -261,6 +261,23 @@
 
       applyBankAccount: function (option) {
         this.header.bank_account_id = option.value || '';
+        const previousCurrency = this.header.currency;
+        const selectedCurrency = option.currency || '';
+        if (selectedCurrency && previousCurrency !== selectedCurrency) {
+          this.header.currency = selectedCurrency;
+          this.paymentRatesNeedReview = this.lines.some(
+            (line) => line.currency && line.currency !== selectedCurrency
+          );
+          this.lines.forEach((line) => {
+            if (line.currency === selectedCurrency) {
+              line.payment_exchange_rate = '1';
+              line.payment_amount = line.allocated_amount || '0';
+            } else if (line.currency) {
+              line.payment_exchange_rate = '0';
+              line.payment_amount = '0';
+            }
+          });
+        }
         this.header.naming_series_id = option.payment_naming_series_id || '';
         this.header.naming_series_label = option.payment_naming_series_label || '';
         this.header.bank_default_external_counter_id = option.payment_external_counter_id
@@ -802,7 +819,7 @@
             locked: {{ "true" if initial_payment and initial_payment.flow_locked else "false" }},
             onSelect: function(opt) { if (!header.company_locked) { header.company = opt.value; header.company_label = opt.display_name; } }
           })'>
-          <input type="hidden" id="company_val" x-model="selectedValue" x-effect="header.company = selectedValue">
+          <input type="hidden" id="company_val" name="company" x-model="selectedValue" x-effect="header.company = selectedValue">
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar compañía...') }}" required :readonly="header.company_locked">
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
@@ -826,7 +843,7 @@
             preloadOnFocus: true,
             onSelect: function(opt) { header.mode_of_payment = opt.value; }
           })'>
-          <input type="hidden" id="mode_of_payment_val" x-model="selectedValue" x-effect="header.mode_of_payment = selectedValue">
+          <input type="hidden" id="mode_of_payment_val" name="mode_of_payment" x-model="selectedValue" x-effect="header.mode_of_payment = selectedValue">
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Forma de pago...') }}" required>
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
@@ -848,7 +865,7 @@
             onSelect: function(opt) { header.currency = opt.value; },
             onClear: function() { header.currency = ""; }
           })'>
-          <input type="hidden" id="currency_val" x-model="selectedValue" x-effect="header.currency = selectedValue">
+          <input type="hidden" id="currency_val" name="currency" x-model="selectedValue" x-effect="header.currency = selectedValue">
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar moneda...') }}" required>
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
@@ -877,7 +894,7 @@
             onSelect: function(opt) { $dispatch("bank-account-selected", opt) },
             onClear: function() { $dispatch("bank-account-cleared") }
           })'>
-          <input type="hidden" id="bank_account_val" x-model="selectedValue">
+          <input type="hidden" id="bank_account_val" name="bank_account_id" x-model="selectedValue">
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta bancaria...') }}" :required="header.mode_of_payment !== 'cash'">
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
@@ -903,7 +920,7 @@
             onSelect: function(opt) { $dispatch("bank-account-selected", opt) },
             onClear: function() { $dispatch("bank-account-cleared") }
           })'>
-          <input type="hidden" id="cash_bank_account_val" x-model="selectedValue">
+          <input type="hidden" id="cash_bank_account_val" name="cash_bank_account_id" x-model="selectedValue">
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar caja...') }}" :required="header.mode_of_payment === 'cash'">
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
@@ -930,7 +947,7 @@
             syncModel: "header.naming_series_id",
             syncLabelModel: "header.naming_series_label"
           })'>
-          <input type="hidden" id="naming_series_val" x-model="selectedValue" x-effect="header.naming_series_id = selectedValue">
+          <input type="hidden" id="naming_series_val" name="naming_series_id" x-model="selectedValue" x-effect="header.naming_series_id = selectedValue">
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Secuencia...') }}" required>
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
@@ -974,7 +991,7 @@
                 header.external_number = "";
               }
             })'>
-            <input type="hidden" x-model="selectedValue">
+            <input type="hidden" name="external_counter_id" x-model="selectedValue">
             <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar chequera...') }}">
             <div class="ca-smart-select-menu" x-show="open" x-cloak>
               <template x-for="opt in options" :key="opt.value">
@@ -985,7 +1002,7 @@
       </div>
       <div class="col-md-3" x-show="isIssuedCheck()" x-cloak>
           <label class="form-label text-muted small mb-1">{{ _('Número de cheque a emitir') }}</label>
-          <input class="form-control bg-light" type="text" x-model="header.external_number" readonly placeholder="{{ _('Definido por el contador externo') }}">
+          <input class="form-control bg-light" type="text" x-model="header.external_number" readonly placeholder="{{ _('Definido por la chequera') }}">
       </div>
     </div>
   </section>
@@ -1008,7 +1025,7 @@
                     header.party_name = "";
                   }
                 })'>
-                <input type="hidden" id="party_type_val" x-model="selectedValue" x-effect="header.party_type = selectedValue || header.party_type">
+                <input type="hidden" id="party_type_val" name="party_type" x-model="selectedValue" x-effect="header.party_type = selectedValue || header.party_type">
                 <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Tipo de tercero...') }}" required>
                 <div class="ca-smart-select-menu" x-show="open" x-cloak>
                   <template x-for="opt in options" :key="opt.value">
@@ -1034,7 +1051,7 @@
                   onSelect: function(opt) { header.party_id = opt.value; header.party_name = opt.fiscal_name || opt.name || ""; },
                   onClear: function() { header.party_id = ""; header.party_name = ""; }
                 })'>
-                <input type="hidden" x-model="selectedValue">
+                <input type="hidden" name="party_id" x-model="selectedValue">
                 <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar tercero...') }}">
                 <div class="ca-smart-select-menu" x-show="open" x-cloak>
                   <template x-for="opt in options" :key="opt.value">
@@ -1252,7 +1269,7 @@
                 filters: { company: { selector: "#company_val" } },
                 filterSources: ["#company_val"]
               })'>
-              <input type="hidden" x-model="selectedValue" x-effect="header.cost_center_code = selectedValue">
+              <input type="hidden" name="cost_center_code" x-model="selectedValue" x-effect="header.cost_center_code = selectedValue">
               <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Centro de costo...') }}">
               <div class="ca-smart-select-menu" x-show="open" x-cloak>
                 <template x-for="opt in options" :key="opt.value">
@@ -1269,7 +1286,7 @@
                 filters: { company: { selector: "#company_val" } },
                 filterSources: ["#company_val"]
               })'>
-              <input type="hidden" x-model="selectedValue" x-effect="header.unit_code = selectedValue">
+              <input type="hidden" name="unit_code" x-model="selectedValue" x-effect="header.unit_code = selectedValue">
               <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Unidad...') }}">
               <div class="ca-smart-select-menu" x-show="open" x-cloak>
                 <template x-for="opt in options" :key="opt.value">
@@ -1286,7 +1303,7 @@
                 filters: { company: { selector: "#company_val" } },
                 filterSources: ["#company_val"]
               })'>
-              <input type="hidden" x-model="selectedValue" x-effect="header.project_code = selectedValue">
+              <input type="hidden" name="project_code" x-model="selectedValue" x-effect="header.project_code = selectedValue">
               <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Proyecto...') }}">
               <div class="ca-smart-select-menu" x-show="open" x-cloak>
                 <template x-for="opt in options" :key="opt.value">
@@ -1460,7 +1477,7 @@
                                   preloadOnFocus: true,
                                   onSelect: function(opt) { taxCharges.modalLine.account_id = opt.value; }
                                 })'>
-                                <input type="hidden" x-model="selectedValue" x-effect="taxCharges.modalLine.account_id = selectedValue">
+                                <input type="hidden" name="tax_account_id" x-model="selectedValue" x-effect="taxCharges.modalLine.account_id = selectedValue">
                                 <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta...') }}">
                                 <div class="ca-smart-select-menu" x-show="open" x-cloak>
                                   <template x-for="opt in options" :key="opt.value">

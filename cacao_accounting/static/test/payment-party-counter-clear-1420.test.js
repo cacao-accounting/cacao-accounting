@@ -76,6 +76,7 @@ describe('payment party and counter clear (#1420)', function () {
     const create = loadPaymentEntryForm();
     const component = create({ initial: { payment_type: 'pay', party_type: 'supplier', company: 'cacao' } });
     component.header.company = 'cacao';
+    component.header.currency = 'NIO';
     component.header.bank_account_id = 'BANK-1';
     component.header.party_id = '';
     component.header.party_name = '';

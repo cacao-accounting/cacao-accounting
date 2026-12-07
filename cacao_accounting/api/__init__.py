@@ -878,11 +878,11 @@ _SEARCH_SELECT_MODULE: dict[str, Any] = {
     "budget": "accounting",
     "tax_template": "accounting",
     "tax_rule": "accounting",
-    "naming_series": ("accounting", "inventory"),
+    "naming_series": ("accounting", "inventory", "cash"),
     "voucher_type": "accounting",
     "document_no": "accounting",
-    "external_counter": "accounting",
-    "cost_center": "accounting",
+    "external_counter": ("accounting", "cash"),
+    "cost_center": ("accounting", "cash"),
     "cost_center_id": "accounting",
     "dimension_value": "accounting",
     "unit": "accounting",
@@ -898,7 +898,7 @@ _SEARCH_SELECT_MODULE: dict[str, Any] = {
     "supplier": "purchases",
     # Catálogos compartidos de terceros/precios: cualquiera de los módulos
     # comerciales que los usan concede la consulta.
-    "party": ("sales", "purchases", "inventory"),
+    "party": ("sales", "purchases", "inventory", "cash"),
     "party_group": ("sales", "purchases"),
     "customer_group": ("sales", "purchases"),
     "supplier_group": ("sales", "purchases"),
