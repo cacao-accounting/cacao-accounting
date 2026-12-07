@@ -143,14 +143,17 @@
         company_locked: Boolean(config.initial.flow_locked),
         company_label: config.initial.company_label || '',
         naming_series_id: '',
+        naming_series_label: '',
         party_type: config.initial.party_type || 'customer',
         party_id: config.initial.party_id || '',
         party_name: config.initial.party_name || '',
         bank_account_id: '',
+        cash_account_id: '',
         currency: config.initial.currency || '',
         paid_amount: config.initial.paid_amount === undefined ? 0 : config.initial.paid_amount,
         reference_no: '',
         reference_date: '',
+        external_reference: '',
         cost_center_code: '',
         unit_code: '',
         project_code: '',
@@ -172,6 +175,7 @@
       },
       taxPreviewRequestId: 0,
       taxPreviewSignature: '',
+      paymentRatesNeedReview: false,
       taxCharges: {
         loading: false,
         error: '',
@@ -198,14 +202,42 @@
         document.addEventListener('bank-account-selected', (event) => {
           this.applyBankAccount(event.detail || {});
         });
+        document.addEventListener('bank-account-cleared', () => this.clearBankAccount());
         this.$watch('header.mode_of_payment', (val) => {
-          if (val === 'check') {
-            this.header.external_counter_id = this.header.bank_default_external_counter_id || this.header.external_counter_id;
-            this.header.external_number = this.header.bank_default_external_number || this.header.external_number;
-          } else {
-            this.header.external_counter_id = '';
-            this.header.external_number = '';
+          this.clearPaymentAccounts();
+          if (val !== 'check' || this.header.payment_type !== 'pay') this.clearCheckbook();
+          this.fetchTaxPreview();
+        });
+        this.$watch('header.payment_type', () => {
+          if (this.header.mode_of_payment === 'check' && this.header.payment_type !== 'pay') this.clearCheckbook();
+        });
+        this.$watch('header.currency', (val, previous) => {
+          if (previous && previous !== val) {
+            this.clearPaymentAccounts();
+            this.clearCheckbook();
+            this.paymentRatesNeedReview = this.lines.some(
+              (line) => line.currency && line.currency !== val
+            );
+            this.lines.forEach((line) => {
+              line.payment_exchange_rate = line.currency === val ? '1' : '0';
+              line.payment_amount = '0';
+            });
+            this.calculateTotal();
           }
+          this.fetchTaxPreview();
+        });
+        this.$watch('header.posting_date', () => {
+          if (this.lines.some((line) => line.currency && line.currency !== this.header.currency)) {
+            this.paymentRatesNeedReview = true;
+            this.lines.forEach((line) => {
+              if (line.currency !== this.header.currency) {
+                line.payment_exchange_rate = '0';
+                line.payment_amount = '0';
+              }
+            });
+            this.calculateTotal();
+          }
+          this.fetchTaxPreview();
         });
         this.$watch('header.party_id', (val) => {
           this.resetReferenceSelection(val, this.header.company);
@@ -218,31 +250,40 @@
         this.fetchTaxPreview();
       },
 
-      isCheckPayment: function () {
-        return this.header.mode_of_payment === 'check';
-      },
-
       applyBankAccount: function (option) {
-        const previousCurrency = this.header.currency;
         this.header.bank_account_id = option.value || '';
-        this.header.currency = option.currency || (option.extra && option.extra.currency) || '';
+        this.header.naming_series_id = option.payment_naming_series_id || '';
+        this.header.naming_series_label = option.payment_naming_series_label || '';
         this.header.bank_default_external_counter_id = option.default_external_counter_id
           || (option.extra && option.extra.default_external_counter_id)
           || '';
         this.header.bank_default_external_number = option.default_external_number
           || (option.extra && option.extra.default_external_number)
           || '';
-        if (this.isCheckPayment()) {
-          this.header.external_counter_id = this.header.bank_default_external_counter_id || this.header.external_counter_id || '';
-          this.header.external_number = this.header.bank_default_external_number || this.header.external_number || '';
-        }
-        if (previousCurrency !== this.header.currency) {
-          this.lines.forEach((line) => {
-            line.payment_exchange_rate = line.currency === this.header.currency ? '1' : '0';
-            line.payment_amount = '0';
-          });
-          this.calculateTotal();
-        }
+        this.header.cash_account_id = '';
+      },
+
+      clearBankAccount: function () {
+        this.header.bank_account_id = '';
+        this.header.bank_default_external_counter_id = '';
+        this.header.bank_default_external_number = '';
+        this.clearCheckbook();
+      },
+
+      clearPaymentAccounts: function () {
+        this.header.bank_account_id = '';
+        this.header.cash_account_id = '';
+        this.header.bank_default_external_counter_id = '';
+        this.header.bank_default_external_number = '';
+      },
+
+      clearCheckbook: function () {
+        this.header.external_counter_id = '';
+        this.header.external_number = '';
+      },
+
+      isIssuedCheck: function () {
+        return this.header.mode_of_payment === 'check' && this.header.payment_type === 'pay';
       },
 
       formatDecimal: function (value, decimals = 2) {
@@ -397,6 +438,10 @@
         if (this.references.activeIndex !== null && this.references.modalLine) {
           const line = this.normalizeReferenceAllocation(this.references.modalLine);
           this.lines[this.references.activeIndex] = { ...line };
+          this.paymentRatesNeedReview = this.lines.some(
+            (item) => item.currency && item.currency !== this.header.currency
+              && this.decimalCompare(item.payment_exchange_rate || 0, 0) <= 0
+          );
           this.calculateTotal();
         }
         const modalEl = document.getElementById('referenceLineDetailModal');
@@ -437,6 +482,8 @@
           company,
           party_id,
           party_type,
+          currency: this.header.currency,
+          posting_date: this.header.posting_date,
           advance_mode: isAdvanceFlow ? '1' : '0'
         });
         sourceTypes.forEach((source_type) => params.append('source_type', source_type));
@@ -642,9 +689,18 @@
       },
 
       prepareSubmit: function (event) {
-        if (!this.header.company || !this.header.bank_account_id || this.decimalCompare(this.header.paid_amount || 0, 0) < 0) {
+        const accountSelected = this.header.mode_of_payment === 'cash'
+          ? Boolean(this.header.cash_account_id)
+          : Boolean(this.header.bank_account_id);
+        if (!this.header.company || !this.header.posting_date || !this.header.currency || !accountSelected
+          || this.decimalCompare(this.header.paid_amount || 0, 0) < 0) {
           event.preventDefault();
           alert("{{ _('Por favor complete los campos obligatorios.') }}");
+          return;
+        }
+        if (this.paymentRatesNeedReview) {
+          event.preventDefault();
+          alert("{{ _('Revise las tasas de cambio de las referencias antes de guardar.') }}");
           return;
         }
         // #1513: nunca serializar líneas fiscales calculadas para otro importe
@@ -668,6 +724,10 @@
 
         this.payload = JSON.stringify({
           ...this.header,
+          paid_from_account_id: this.header.mode_of_payment === 'cash' && this.header.payment_type === 'pay'
+            ? this.header.cash_account_id : '',
+          paid_to_account_id: this.header.mode_of_payment === 'cash' && this.header.payment_type === 'receive'
+            ? this.header.cash_account_id : '',
           paid_amount: this.toCurrencyString(this.header.paid_amount),
           exchange_rate: this.toCurrencyString(this.header.exchange_rate),
           lines: this.lines.map((line) => ({
@@ -711,15 +771,11 @@
     <div class="ca-payment-section-title">{{ _('Tipo de Pago') }}</div>
     <div class="row g-3">
       <div class="col-md-3">
-          <label class="form-label text-muted small mb-1">{{ _('Tipo de pago') }} <span class="text-danger">*</span></label>
-          <select id="payment_type" class="form-select bg-light" x-model="header.payment_type">
-              <option value="receive">{{ _('Recibir/Recibido') }}</option>
-              <option value="pay">{{ _('Pagar/Pagado') }}</option>
-          </select>
-      </div>
-      <div class="col-md-3">
-        <label class="form-label text-muted small mb-1">{{ _('Fecha de Contabilización') }} <span class="text-danger">*</span></label>
-        <input class="form-control bg-light" type="date" x-model="header.posting_date" required>
+        <label class="form-label text-muted small mb-1">{{ _('Tipo de pago') }} <span class="text-danger">*</span></label>
+        <select id="payment_type" class="form-select bg-light" x-model="header.payment_type">
+          <option value="receive">{{ _('Recibir/Recibido') }}</option>
+          <option value="pay">{{ _('Pagar/Pagado') }}</option>
+        </select>
       </div>
       <div class="col-md-3">
         <label class="form-label text-muted small mb-1">{{ _('Compañía') }} <span class="text-danger">*</span></label>
@@ -743,20 +799,22 @@
         </div>
       </div>
       <div class="col-md-3">
-        <label class="form-label text-muted small mb-1">{{ _('Cuenta Bancaria') }} <span class="text-danger">*</span></label>
+        <label class="form-label text-muted small mb-1">{{ _('Fecha de contabilización') }} <span class="text-danger">*</span></label>
+        <input id="posting_date" class="form-control bg-light" type="date" x-model="header.posting_date" required>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label text-muted small mb-1">{{ _('Forma de pago') }} <span class="text-danger">*</span></label>
         <div class="ca-smart-select" x-data='smartSelect({
-            doctype: "bank_account",
-            name: "bank_account_id",
-            filters: { company: { selector: "#company_val" }, is_active: function() { return "True" } },
-            filterSources: ["#company_val"],
-            requiredFilters: ["company"],
+            doctype: "mode_of_payment",
+            name: "mode_of_payment",
+            initialValue: "{{ initial_payment.mode_of_payment if initial_payment else 'transfer' }}",
+            initialLabel: "{{ _('Efectivo') if initial_payment and initial_payment.mode_of_payment == 'cash' else _('Cheque') if initial_payment and initial_payment.mode_of_payment == 'check' else _('Transferencia') }}",
             preload: true,
-            loadOnFilterChange: true,
             preloadOnFocus: true,
-            onSelect: function(opt) { $dispatch("bank-account-selected", opt) }
+            onSelect: function(opt) { header.mode_of_payment = opt.value; }
           })'>
-          <input type="hidden" x-model="selectedValue">
-          <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta...') }}" required>
+          <input type="hidden" id="mode_of_payment_val" x-model="selectedValue" x-effect="header.mode_of_payment = selectedValue">
+          <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Forma de pago...') }}" required>
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
               <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
@@ -765,18 +823,74 @@
         </div>
       </div>
       <div class="col-md-3">
-        <label class="form-label text-muted small mb-1">{{ _('Forma de pago') }} <span class="text-danger">*</span></label>
+        <label class="form-label text-muted small mb-1">{{ _('Moneda') }} <span class="text-danger">*</span></label>
         <div class="ca-smart-select" x-data='smartSelect({
-            doctype: "mode_of_payment",
-            name: "mode_of_payment",
-            initialValue: "transfer",
-            initialLabel: "{{ _('Transferencia') }}",
+            doctype: "currency",
+            name: "currency",
+            initialValue: "{{ initial_payment.currency if initial_payment else '' }}",
+            initialLabel: "{{ initial_payment.currency if initial_payment else '' }}",
             preload: true,
             preloadOnFocus: true,
-            onSelect: function(opt) { header.mode_of_payment = opt.value; }
+            autoSelectDefault: true,
+            onSelect: function(opt) { header.currency = opt.value; },
+            onClear: function() { header.currency = ""; }
           })'>
-          <input type="hidden" x-model="selectedValue" x-effect="header.mode_of_payment = selectedValue">
-          <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Forma de pago...') }}" required>
+          <input type="hidden" id="currency_val" x-model="selectedValue" x-effect="header.currency = selectedValue">
+          <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar moneda...') }}" required>
+          <div class="ca-smart-select-menu" x-show="open" x-cloak>
+            <template x-for="opt in options" :key="opt.value">
+              <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
+            </template>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label text-muted small mb-1" x-text="header.mode_of_payment === 'cash' ? '{{ _('Cuenta de efectivo') }}' : '{{ _('Cuenta bancaria') }}'"></label>
+        <div class="ca-smart-select" x-show="header.mode_of_payment !== 'cash'" x-cloak x-data='smartSelect({
+            doctype: "bank_account",
+            name: "bank_account_id",
+            filters: {
+              company: { selector: "#company_val" },
+              currency: { selector: "#currency_val" },
+              payment_type: { selector: "#payment_type" },
+              is_active: function() { return "True" }
+            },
+            filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type"],
+            requiredFilters: ["company", "currency"],
+            preload: true,
+            loadOnFilterChange: true,
+            preloadOnFocus: true,
+            onSelect: function(opt) { $dispatch("bank-account-selected", opt) },
+            onClear: function() { $dispatch("bank-account-cleared") }
+          })'>
+          <input type="hidden" id="bank_account_val" x-model="selectedValue">
+          <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta bancaria...') }}" :required="header.mode_of_payment !== 'cash'">
+          <div class="ca-smart-select-menu" x-show="open" x-cloak>
+            <template x-for="opt in options" :key="opt.value">
+              <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
+            </template>
+          </div>
+        </div>
+        <div class="ca-smart-select" x-show="header.mode_of_payment === 'cash'" x-cloak x-data='smartSelect({
+            doctype: "account",
+            name: "cash_account_id",
+            filters: {
+              company: { selector: "#company_val" },
+              currency: { selector: "#currency_val" },
+              account_type: function() { return "cash" },
+              is_active: function() { return "True" },
+              is_group: function() { return "False" }
+            },
+            filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type"],
+            requiredFilters: ["company", "currency"],
+            preload: true,
+            loadOnFilterChange: true,
+            preloadOnFocus: true,
+            onSelect: function(opt) { header.cash_account_id = opt.value; },
+            onClear: function() { header.cash_account_id = ""; }
+          })'>
+          <input type="hidden" x-model="selectedValue">
+          <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta de efectivo...') }}" :required="header.mode_of_payment === 'cash'">
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
               <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
@@ -793,14 +907,16 @@
               company: { selector: "#company_val" },
               entity_type: function() { return header.payment_type === 'pay' ? 'bank_payment' : 'bank_receipt' }
             },
-            filterSources: ["#company_val", "#payment_type"],
+            filterSources: ["#company_val", "#payment_type", "#bank_account_val"],
             requiredFilters: ["company"],
             preload: true,
             loadOnFilterChange: true,
             preloadOnFocus: true,
-            autoSelectDefault: true
+            autoSelectDefault: true,
+            syncModel: "header.naming_series_id",
+            syncLabelModel: "header.naming_series_label"
           })'>
-          <input type="hidden" x-model="selectedValue" x-effect="header.naming_series_id = selectedValue">
+          <input type="hidden" id="naming_series_val" x-model="selectedValue" x-effect="header.naming_series_id = selectedValue">
           <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Secuencia...') }}" required>
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
@@ -809,12 +925,8 @@
           </div>
         </div>
       </div>
-      <div class="col-md-3">
-        <label class="form-label text-muted small mb-1">{{ _('Moneda') }}</label>
-        <input class="form-control bg-light" x-model="header.currency" readonly>
-      </div>
-      <div class="col-md-3" x-show="isCheckPayment()" x-cloak>
-          <label class="form-label text-muted small mb-1">{{ _('Contador externo') }}</label>
+      <div class="col-md-3" x-show="isIssuedCheck()" x-cloak>
+          <label class="form-label text-muted small mb-1">{{ _('Chequera') }}</label>
           <div class="ca-smart-select" x-data='smartSelect({
               doctype: "external_counter",
               name: "external_counter_id",
@@ -822,10 +934,15 @@
                 company: { selector: "#company_val" },
                 counter_type: function() { return "checkbook" },
                 is_active: function() { return "True" },
-                naming_series_id: function() { return header.naming_series_id }
+                naming_series_id: { selector: "#naming_series_val" },
+                bank_account_id: { selector: "#bank_account_val" },
+                mode_of_payment: function() { return header.mode_of_payment },
+                payment_method: function() { return header.mode_of_payment },
+                payment_type: function() { return header.payment_type },
+                party_type: function() { return header.party_type }
               },
-              filterSources: ["#company_val"],
-              requiredFilters: ["company"],
+              filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type", "#bank_account_val", "#naming_series_val", "#party_type_val"],
+              requiredFilters: ["company", "naming_series_id", "bank_account_id"],
               preload: true,
               loadOnFilterChange: true,
               preloadOnFocus: true,
@@ -847,7 +964,7 @@
             </div>
           </div>
       </div>
-      <div class="col-md-3" x-show="isCheckPayment()" x-cloak>
+      <div class="col-md-3" x-show="isIssuedCheck()" x-cloak>
           <label class="form-label text-muted small mb-1">{{ _('Número de cheque a emitir') }}</label>
           <input class="form-control bg-light" type="text" x-model="header.external_number" readonly placeholder="{{ _('Definido por el contador externo') }}">
       </div>
@@ -886,13 +1003,16 @@
               <div class="ca-smart-select" x-data='smartSelect({
                   doctype: "party",
                   name: "party_id",
-                  filters: { party_type: { selector: "#party_type_val" } },
-                  filterSources: ["#party_type_val"],
-                  requiredFilters: ["party_type"],
+                  filters: {
+                    company: { selector: "#company_val" },
+                    party_type: { selector: "#party_type_val" }
+                  },
+                  filterSources: ["#company_val", "#party_type_val"],
+                  requiredFilters: ["company", "party_type"],
                   initialValue: "{{ initial_payment.party_id if initial_payment else "" }}",
                   initialLabel: "{{ (initial_payment.party_name if initial_payment else '')|e }}",
                   preloadOnFocus: true,
-                  onSelect: function(opt) { header.party_id = opt.value; header.party_name = opt.display_name; },
+                  onSelect: function(opt) { header.party_id = opt.value; header.party_name = opt.fiscal_name || opt.name || ""; },
                   onClear: function() { header.party_id = ""; header.party_name = ""; }
                 })'>
                 <input type="hidden" x-model="selectedValue">
@@ -905,8 +1025,8 @@
               </div>
           </div>
           <div class="col-md-12">
-              <label class="form-label text-muted small mb-1">{{ _('Nombre de Parte') }}</label>
-              <input class="form-control bg-light" type="text" x-model="header.party_name">
+              <label class="form-label text-muted small mb-1">{{ _('Razón social') }}</label>
+              <input class="form-control bg-light" type="text" x-model="header.party_name" readonly>
           </div>
       </div>
   </section>
@@ -1084,6 +1204,10 @@
   <section class="ca-payment-section">
       <div class="ca-payment-section-title">{{ _('ID de transacción') }}</div>
       <div class="row g-3">
+          <div class="col-md-6">
+              <label class="form-label text-muted small mb-1">{{ _('Referencia externa') }}</label>
+              <input class="form-control bg-light" type="text" x-model="header.external_reference" maxlength="250" autocomplete="off">
+          </div>
           <div class="col-md-6">
               <label class="form-label text-muted small mb-1">{{ _('No. de referencia bancaria') }}</label>
               <input class="form-control bg-light" type="text" x-model="header.reference_no">

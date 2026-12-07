@@ -45,6 +45,7 @@ from cacao_accounting.database import (
     BankAccountNumberingConfig,
     BankTransaction,
     Book,
+    CompanyParty,
     ComprobanteContable,
     CostCenter,
     Currency,
@@ -55,6 +56,7 @@ from cacao_accounting.database import (
     NamingSeries,
     Party,
     PaymentEntry,
+    PaymentExternalReference,
     PaymentReference,
     PettyCashAccount,
     PettyCashExpense,
@@ -196,11 +198,121 @@ class PaymentPayload(TypedDict, total=False):
     reference_date: str | None
     party_name: str | None
     reference_no: str | None
+    external_reference: str | None
+    currency: str | None
+    cash_account_id: str | None
     remarks: str | None
     lines: list[dict[str, object]] | None
     advance_mode: bool | None
     tax_lines: object | None
     tax_summary: object | None
+
+
+def latest_payment_external_reference(payment_id: str) -> PaymentExternalReference | None:
+    """Return the current immutable external-reference version for a payment."""
+    return database.session.execute(
+        database.select(PaymentExternalReference)
+        .filter_by(payment_id=payment_id)
+        .order_by(PaymentExternalReference.version.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def list_payment_external_reference_versions(payment_id: str) -> list[PaymentExternalReference]:
+    """List a payment's external-reference versions in chronological order."""
+    return list(
+        database.session.execute(
+            database.select(PaymentExternalReference)
+            .filter_by(payment_id=payment_id)
+            .order_by(PaymentExternalReference.version)
+        ).scalars()
+    )
+
+
+def set_initial_payment_external_reference(
+    payment: PaymentEntry,
+    external_reference: str | None,
+    actor_id: str | None,
+) -> PaymentExternalReference | None:
+    """Set a draft payment's initial external reference without rewriting history.
+
+    An absent optional value is intentionally a no-op, allowing callers such as
+    the payment-entry API to share this function without branching.
+    """
+    value = _normalized_payment_external_reference(external_reference)
+    if not value:
+        return None
+
+    locked_payment = _lock_payment_for_external_reference(payment)
+    if locked_payment.docstatus != 0:
+        raise ValueError(_("La referencia inicial solo puede agregarse a un pago en borrador."))
+    latest = latest_payment_external_reference(locked_payment.id)
+    if latest:
+        return latest
+    return _append_payment_external_reference(locked_payment, value, actor_id, version=1)
+
+
+def add_approved_payment_external_reference(
+    payment: PaymentEntry,
+    external_reference: str | None,
+    actor_id: str | None,
+) -> PaymentExternalReference | None:
+    """Append a new external-reference version to an approved payment."""
+    value = _normalized_payment_external_reference(external_reference)
+    if not value:
+        return None
+
+    locked_payment = _lock_payment_for_external_reference(payment)
+    if locked_payment.docstatus != 1:
+        raise ValueError(_("Solo se puede agregar una referencia a un pago aprobado."))
+    latest = latest_payment_external_reference(locked_payment.id)
+    if latest and latest.external_reference == value:
+        return latest
+    next_version = latest.version + 1 if latest else 1
+    return _append_payment_external_reference(locked_payment, value, actor_id, version=next_version)
+
+
+def _normalized_payment_external_reference(external_reference: str | None) -> str:
+    """Normalize and validate an optional reference before persistence."""
+    value = str(external_reference or "").strip()
+    if len(value) > 250:
+        raise ValueError(_("La referencia externa no puede exceder 250 caracteres."))
+    return value
+
+
+def _lock_payment_for_external_reference(payment: PaymentEntry) -> PaymentEntry:
+    """Reload and lock the payment before assigning a version number."""
+    locked_payment = database.session.execute(
+        database.select(PaymentEntry)
+        .where(PaymentEntry.id == payment.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if locked_payment is None:
+        raise ValueError(_("No se encontró el pago indicado."))
+    return locked_payment
+
+
+def _append_payment_external_reference(
+    payment: PaymentEntry,
+    external_reference: str,
+    actor_id: str | None,
+    *,
+    version: int,
+) -> PaymentExternalReference:
+    """Add an immutable, attributed version to the caller's transaction."""
+    author_id = str(actor_id or "").strip()
+    if not author_id:
+        raise ValueError(_("Debe identificarse a la persona que registra la referencia externa."))
+    reference = PaymentExternalReference(
+        payment_id=payment.id,
+        version=version,
+        external_reference=external_reference,
+        created_by=author_id,
+    )
+    database.session.add(reference)
+    database.session.flush()
+    return reference
 
 
 def _series_choices(entity_type: str, company: str | None) -> list[tuple[str, str]]:
@@ -3206,14 +3318,11 @@ def _payment_profile_from_source_type(flow_source_type: str) -> tuple[str, str]:
 
 
 def _payment_party_name(document: Any, party_id: str | None) -> str | None:
-    """Resuelve el nombre visible del tercero sin confiar solo en el ID."""
-    explicit_name = getattr(document, "supplier_name", None) or getattr(document, "customer_name", None)
-    if explicit_name:
-        return str(explicit_name)
+    """Resolve the current canonical legal name from the party master."""
     if not party_id:
         return None
     party = database.session.get(Party, party_id)
-    return str(party.name) if party is not None else None
+    return str(party.fiscal_name or party.name) if party is not None else None
 
 
 def _payment_initial_amount(
@@ -3342,6 +3451,10 @@ def _validate_payment_header(
     amount: Decimal,
     party_type: str | None,
     party_id: str | None,
+    mode_of_payment: str,
+    currency: str | None,
+    paid_from_account_id: str | None,
+    paid_to_account_id: str | None,
     target_bank_account_id: str | None = None,
     allow_zero_amount: bool = False,
 ) -> None:
@@ -3349,26 +3462,45 @@ def _validate_payment_header(
     _validate_payment_header_required_fields(
         company=company,
         bank_account_id=bank_account_id,
+        mode_of_payment=mode_of_payment,
         posting_date_raw=posting_date_raw,
         amount=amount,
         allow_zero_amount=allow_zero_amount,
     )
     validated_company = cast(str, company)
-    validated_bank_account_id = cast(str, bank_account_id)
-    _validate_payment_bank_account(company=validated_company, bank_account_id=validated_bank_account_id)
+    _validate_payment_currency(currency)
+    if mode_of_payment == "cash":
+        _validate_payment_cash_account(
+            company=validated_company,
+            payment_type=payment_type,
+            currency=cast(str, currency),
+            account_id=paid_from_account_id if payment_type == "pay" else paid_to_account_id,
+        )
+    else:
+        _validate_payment_bank_account(
+            company=validated_company,
+            bank_account_id=cast(str, bank_account_id),
+            currency=cast(str, currency),
+        )
     _validate_payment_target_bank_account(
         company=validated_company,
-        bank_account_id=validated_bank_account_id,
+        bank_account_id=bank_account_id or "",
         payment_type=payment_type,
         target_bank_account_id=target_bank_account_id,
     )
-    _validate_payment_party(payment_type=payment_type, party_type=party_type, party_id=party_id)
+    _validate_payment_party(
+        payment_type=payment_type,
+        party_type=party_type,
+        party_id=party_id,
+        company=validated_company,
+    )
 
 
 def _validate_payment_header_required_fields(
     *,
     company: str | None,
     bank_account_id: str | None,
+    mode_of_payment: str,
     posting_date_raw: str | None,
     amount: Decimal,
     allow_zero_amount: bool = False,
@@ -3376,7 +3508,11 @@ def _validate_payment_header_required_fields(
     """Validate the required payment header fields that are independent."""
     if not company:
         raise ValueError(_("La compañía es obligatoria."))
-    if not bank_account_id:
+    if mode_of_payment not in {"cash", "check", "transfer"}:
+        raise ValueError(_("La forma de pago no es válida."))
+    if mode_of_payment == "cash" and bank_account_id:
+        raise ValueError(_("Los pagos en efectivo no deben usar una cuenta bancaria."))
+    if mode_of_payment != "cash" and not bank_account_id:
         raise ValueError(_("La cuenta bancaria es obligatoria."))
     if not posting_date_raw:
         raise ValueError(_("La fecha del pago es obligatoria."))
@@ -3384,8 +3520,17 @@ def _validate_payment_header_required_fields(
         raise ValueError(_("El monto del pago debe ser mayor que cero."))
 
 
-def _validate_payment_bank_account(*, company: str, bank_account_id: str) -> None:
-    """Validate that the payment source bank account is active and belongs to the company."""
+def _validate_payment_currency(currency: str | None) -> None:
+    """Require an explicitly selected active payment currency."""
+    if not currency:
+        raise ValueError(_("La moneda del pago es obligatoria."))
+    currency_record = database.session.execute(database.select(Currency).filter_by(code=currency)).scalar_one_or_none()
+    if not currency_record or not currency_record.active:
+        raise ValueError(_("La moneda seleccionada no existe o está inactiva."))
+
+
+def _validate_payment_bank_account(*, company: str, bank_account_id: str, currency: str) -> None:
+    """Validate the selected bank account and its GL account against the payment context."""
     bank_account = database.session.get(BankAccount, bank_account_id)
     if not bank_account:
         raise ValueError(_("La cuenta bancaria seleccionada no existe."))
@@ -3393,6 +3538,36 @@ def _validate_payment_bank_account(*, company: str, bank_account_id: str) -> Non
         raise ValueError(_("La cuenta bancaria no pertenece a la misma compañía del pago."))
     if not bank_account.is_active:
         raise ValueError(_("La cuenta bancaria seleccionada está inactiva."))
+    if bank_account.currency != currency:
+        raise ValueError(_("La moneda de la cuenta bancaria debe coincidir con la moneda del pago."))
+    account = database.session.get(Accounts, bank_account.gl_account_id) if bank_account.gl_account_id else None
+    if (
+        account is None
+        or account.entity != company
+        or account.account_type != "bank"
+        or not account.active
+        or not account.enabled
+        or account.group
+        or account.currency != currency
+    ):
+        raise ValueError(_("La cuenta bancaria debe tener una cuenta GL de banco activa y en la moneda del pago."))
+
+
+def _validate_payment_cash_account(*, company: str, payment_type: str, currency: str, account_id: str | None) -> None:
+    """Validate the cash GL selected for the outgoing or incoming payment leg."""
+    if payment_type not in {"pay", "receive"}:
+        raise ValueError(_("La forma de pago en efectivo solo aplica a pagos y cobros."))
+    account = database.session.get(Accounts, account_id) if account_id else None
+    if (
+        account is None
+        or account.entity != company
+        or account.account_type != "cash"
+        or not account.active
+        or not account.enabled
+        or account.group
+        or account.currency != currency
+    ):
+        raise ValueError(_("Seleccione una cuenta GL de efectivo activa, habilitada y en la moneda del pago."))
 
 
 def _validate_payment_target_bank_account(
@@ -3416,12 +3591,25 @@ def _validate_payment_target_bank_account(
             raise ValueError(_("La cuenta bancaria destino no tiene moneda configurada."))
 
 
-def _validate_payment_party(*, payment_type: str, party_type: str | None, party_id: str | None) -> None:
-    """Validate the relationship between payment type and party."""
+def _validate_payment_party(
+    *, payment_type: str, party_type: str | None, party_id: str | None, company: str | None = None
+) -> None:
+    """Validate party role, activity, and company authorization for a payment."""
     if payment_type in ("pay", "receive") and (not party_type or not party_id):
         raise ValueError(_("El tercero es obligatorio para pagos y cobros."))
     if party_id and party_type not in ("supplier", "customer"):
         raise ValueError(_("El tipo de tercero del pago no es válido."))
+    if not party_id:
+        return
+    party = database.session.get(Party, party_id)
+    role_is_valid = bool(party and party_type and (party.is_supplier if party_type == "supplier" else party.is_customer))
+    if not party or not party.is_active or not role_is_valid:
+        raise ValueError(_("El tercero seleccionado no está activo o no tiene el rol indicado."))
+    company_party = database.session.execute(
+        database.select(CompanyParty).filter_by(company=company, party_id=party_id, is_active=True)
+    ).scalar_one_or_none()
+    if company_party is None:
+        raise ValueError(_("El tercero no está habilitado para la compañía del pago."))
 
 
 def _save_payment_references(
@@ -3573,29 +3761,100 @@ def _resolve_payment_numbering(
     mode_of_payment: str,
 ) -> tuple[str | None, str | None]:
     """Resolve naming_series_id and external_counter_id for a payment."""
-    config = _resolve_bank_account_numbering_config(payment.bank_account_id, payment.payment_type or "pay")
-    # El formulario serializa campos no seleccionados como cadena vacía. Se
-    # normalizan a None para que la configuración por cuenta/tipo aplique antes
-    # que los defaults generales (#2181).
-    naming_series_id = (str(payload.get("naming_series_id") or "").strip()) or None
-    if naming_series_id is None:
-        payment_type = payment.payment_type or "pay"
-        if config and config.naming_series_id:
-            naming_series_id = _compatible_default_payment_series(config.naming_series_id, payment_type)
-        if naming_series_id is None:
-            legacy_series_id, _legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
-            naming_series_id = _compatible_default_payment_series(legacy_series_id, payment_type)
-
-    external_counter_id: str | None = None
-    if mode_of_payment == "check":
-        external_counter_id = (str(payload.get("external_counter_id") or "").strip()) or None
-        if external_counter_id is None and config and config.use_external_counter:
-            external_counter_id = config.external_counter_id
-        if external_counter_id is None:
-            _legacy_series_id, legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
-            external_counter_id = legacy_counter_id
-
+    payment_type = payment.payment_type or "pay"
+    config = _resolve_bank_account_numbering_config(payment.bank_account_id, payment_type)
+    naming_series_id = _resolve_payment_naming_series(payload, payment, config)
+    external_counter_id = _resolve_payment_checkbook(payload, payment, mode_of_payment, naming_series_id, config)
     return naming_series_id, external_counter_id
+
+
+def _resolve_payment_naming_series(
+    payload: PaymentPayload,
+    payment: PaymentEntry,
+    config: BankAccountNumberingConfig | None,
+) -> str | None:
+    """Resolve the effective naming series without consuming numbering."""
+    payment_type = payment.payment_type or "pay"
+    naming_series_id = (str(payload.get("naming_series_id") or "").strip()) or None
+    if naming_series_id is not None:
+        return naming_series_id
+    if config and config.naming_series_id:
+        naming_series_id = _compatible_default_payment_series(config.naming_series_id, payment_type)
+    if naming_series_id is None:
+        legacy_series_id, _legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
+        naming_series_id = _compatible_default_payment_series(legacy_series_id, payment_type)
+    return naming_series_id
+
+
+def _resolve_payment_checkbook(
+    payload: PaymentPayload,
+    payment: PaymentEntry,
+    mode_of_payment: str,
+    naming_series_id: str | None,
+    config: BankAccountNumberingConfig | None,
+) -> str | None:
+    """Resolve and validate a checkbook only for cheque payments."""
+    if mode_of_payment != "check" or payment.payment_type != "pay":
+        return None
+    external_counter_id = (str(payload.get("external_counter_id") or "").strip()) or None
+    if external_counter_id is None and config and config.use_external_counter:
+        external_counter_id = config.external_counter_id
+    if external_counter_id is None:
+        _legacy_series_id, legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
+        external_counter_id = legacy_counter_id
+    if external_counter_id:
+        _validate_payment_checkbook(
+            counter_id=external_counter_id,
+            company=str(payment.company or ""),
+            bank_account_id=payment.bank_account_id,
+            naming_series_id=naming_series_id,
+            party_type=payment.party_type,
+            config=config,
+        )
+    return external_counter_id
+
+
+def _validate_payment_checkbook(
+    *,
+    counter_id: str,
+    company: str,
+    bank_account_id: str | None,
+    naming_series_id: str | None,
+    party_type: str | None,
+    config: BankAccountNumberingConfig | None,
+) -> None:
+    """Require a compatible active checkbook for an issued check."""
+    counter = database.session.get(ExternalCounter, counter_id)
+    if not counter or not counter.is_active or counter.counter_type != "checkbook" or counter.company != company:
+        raise ValueError(_("La chequera seleccionada no está activa o no corresponde a la compañía."))
+    if config and config.use_external_counter and config.external_counter_id == counter_id:
+        return
+    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+    if bank_account and bank_account.default_external_counter_id == counter_id:
+        return
+    if not naming_series_id:
+        raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
+    mappings = database.session.execute(
+        database.select(SeriesExternalCounterMap).filter_by(
+            naming_series_id=naming_series_id,
+            external_counter_id=counter_id,
+        )
+    ).scalars()
+    context = {
+        "payment_method": "check",
+        "mode_of_payment": "check",
+        "payment_type": "pay",
+        "party_type": party_type or "",
+        "bank_account_id": bank_account_id or "",
+    }
+    for mapping in mappings:
+        try:
+            conditions = json.loads(mapping.condition_json) if mapping.condition_json else {}
+        except ValueError:
+            continue
+        if isinstance(conditions, dict) and all(context.get(key) == value for key, value in conditions.items()):
+            return
+    raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
 
 
 def _finalize_and_commit_payment(
@@ -3604,6 +3863,11 @@ def _finalize_and_commit_payment(
     amount: Decimal,
 ) -> Any:
     """Validate references, persist fiscal snapshot, log, and commit."""
+    set_initial_payment_external_reference(
+        payment,
+        payload.get("external_reference"),
+        str(current_user.id) if current_user.is_authenticated else None,
+    )
     ref_totals = _save_payment_references(
         payment,
         payload.get("lines") or [],
@@ -3683,6 +3947,9 @@ def _payment_payload_from_request() -> PaymentPayload:
         "naming_series_id": request.form.get("naming_series"),
         "external_counter_id": request.form.get("external_counter_id"),
         "reference_no": request.form.get("reference_no") or request.form.get("external_number"),
+        "external_reference": request.form.get("external_reference"),
+        "currency": request.form.get("currency"),
+        "cash_account_id": request.form.get("cash_account_id"),
         "target_bank_account_id": request.form.get("target_bank_account_id"),
         "mode_of_payment": request.form.get("mode_of_payment"),
         "cost_center_code": request.form.get("cost_center_code"),
@@ -3716,6 +3983,9 @@ def _validate_payment_payload_structure(payload: Any) -> PaymentPayload:
         "reference_date",
         "party_name",
         "reference_no",
+        "external_reference",
+        "currency",
+        "cash_account_id",
         "remarks",
     )
     if any(payload.get(field) is not None and not isinstance(payload[field], str) for field in string_fields):
@@ -3802,6 +4072,13 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     bank_account_id = cast(str | None, payload.get("bank_account_id"))
     amount = Decimal(str(payload.get("paid_amount") or "0"))
     target_bank_account_id = cast(str | None, payload.get("target_bank_account_id"))
+    mode_of_payment = str(payload.get("mode_of_payment") or "transfer").strip().lower()
+    if mode_of_payment == "transferencia":
+        mode_of_payment = "transfer"
+    currency = cast(str | None, payload.get("currency"))
+    cash_account_id = cast(str | None, payload.get("cash_account_id"))
+    if mode_of_payment == "cash":
+        cash_account_id = _cash_account_id_from_payload(payload, payment_type, cash_account_id)
 
     _validate_payment_header(
         payment_type=payment_type,
@@ -3811,6 +4088,10 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         amount=amount,
         party_type=payload.get("party_type"),
         party_id=payload.get("party_id"),
+        mode_of_payment=mode_of_payment,
+        currency=currency,
+        paid_from_account_id=cash_account_id if payment_type == "pay" else None,
+        paid_to_account_id=cash_account_id if payment_type == "receive" else None,
         target_bank_account_id=target_bank_account_id,
         allow_zero_amount=_allows_fully_withheld_payment(payload, amount),
     )
@@ -3819,7 +4100,12 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     exige_acceso_compania("cash", str(company), "crear", allow_unauthenticated=True)
 
     paid_from_account_id, paid_to_account_id = _resolve_gl_accounts(
-        payload, payment_type, bank_account_id, target_bank_account_id
+        payload,
+        payment_type,
+        bank_account_id,
+        target_bank_account_id,
+        mode_of_payment=mode_of_payment,
+        cash_account_id=cash_account_id,
     )
     _validate_payment_gl_accounts(
         company=str(company),
@@ -3830,9 +4116,8 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         paid_to_account_id=paid_to_account_id,
     )
     reference_date = _parse_reference_date(payload.get("reference_date"))
-    payment_currency = _get_payment_currency(bank_account_id)
+    payment_currency = _get_payment_currency(currency, bank_account_id)
     target_bank = database.session.get(BankAccount, target_bank_account_id) if target_bank_account_id else None
-    mode_of_payment = str(payload.get("mode_of_payment") or "").strip().lower()
 
     exchange_rate = _resolve_payment_exchange_rate(payload, payment_currency, company)
     base_currency = _payment_base_currency(company)
@@ -3858,24 +4143,77 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     return payment, amount, mode_of_payment
 
 
+def _cash_account_id_from_payload(
+    payload: PaymentPayload,
+    payment_type: str,
+    selected_account_id: str | None,
+) -> str | None:
+    """Resolve the direction-specific cash account and reject mismatched GL legs."""
+    paid_from_account_id = cast(str | None, payload.get("paid_from_account_id"))
+    paid_to_account_id = cast(str | None, payload.get("paid_to_account_id"))
+    expected_account_id = paid_from_account_id if payment_type == "pay" else paid_to_account_id
+    unexpected_account_id = paid_to_account_id if payment_type == "pay" else paid_from_account_id
+    if unexpected_account_id:
+        raise ValueError(_("La cuenta de efectivo no coincide con la dirección del pago."))
+    if selected_account_id and expected_account_id and selected_account_id != expected_account_id:
+        raise ValueError(_("La cuenta de efectivo seleccionada no coincide con la cuenta del pago."))
+    return selected_account_id or expected_account_id
+
+
 def _resolve_gl_accounts(
     payload: PaymentPayload,
     payment_type: str,
     bank_account_id: str | None,
     target_bank_account_id: str | None,
+    *,
+    mode_of_payment: str,
+    cash_account_id: str | None,
 ) -> tuple[str | None, str | None]:
-    """Resolve GL account IDs from bank accounts for internal transfers."""
+    """Resolve payment GL legs from the selected cash or bank source."""
+    if payment_type in {"pay", "receive"}:
+        return _resolve_operational_payment_gl_accounts(
+            payment_type,
+            bank_account_id,
+            mode_of_payment,
+            cash_account_id,
+        )
+    return _resolve_internal_transfer_gl_accounts(
+        payload,
+        bank_account_id,
+        target_bank_account_id,
+    )
+
+
+def _resolve_operational_payment_gl_accounts(
+    payment_type: str,
+    bank_account_id: str | None,
+    mode_of_payment: str,
+    cash_account_id: str | None,
+) -> tuple[str | None, str | None]:
+    """Resolve the treasury leg for pay and receive payments."""
+    account_id = cash_account_id if mode_of_payment == "cash" else None
+    if mode_of_payment != "cash":
+        bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+        account_id = bank_account.gl_account_id if bank_account else None
+    if payment_type == "pay":
+        return account_id, None
+    return None, account_id
+
+
+def _resolve_internal_transfer_gl_accounts(
+    payload: PaymentPayload,
+    bank_account_id: str | None,
+    target_bank_account_id: str | None,
+) -> tuple[str | None, str | None]:
+    """Resolve GL legs from the source and target bank accounts."""
     paid_from_account_id = payload.get("paid_from_account_id")
     paid_to_account_id = payload.get("paid_to_account_id")
-
-    if payment_type == "internal_transfer":
-        source_bank = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
-        target_bank = database.session.get(BankAccount, target_bank_account_id) if target_bank_account_id else None
-        if source_bank and not paid_from_account_id:
-            paid_from_account_id = source_bank.gl_account_id
-        if target_bank and not paid_to_account_id:
-            paid_to_account_id = target_bank.gl_account_id
-
+    source_bank = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+    target_bank = database.session.get(BankAccount, target_bank_account_id) if target_bank_account_id else None
+    if source_bank and not paid_from_account_id:
+        paid_from_account_id = source_bank.gl_account_id
+    if target_bank and not paid_to_account_id:
+        paid_to_account_id = target_bank.gl_account_id
     return paid_from_account_id, paid_to_account_id
 
 
@@ -3926,13 +4264,15 @@ def _parse_payment_date(payload: PaymentPayload) -> date:
     return date.today()
 
 
-def _get_payment_currency(bank_account_id: str | None) -> str:
-    """Get payment currency from bank account."""
+def _get_payment_currency(currency: str | None, bank_account_id: str | None) -> str:
+    """Return the selected active currency without replacing it from the account."""
+    if not currency:
+        raise ValueError(_("La moneda del pago es obligatoria."))
+    _validate_payment_currency(currency)
     bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
-    payment_currency = bank_account.currency if bank_account else None
-    if not payment_currency:
-        raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
-    return payment_currency
+    if bank_account and bank_account.currency != currency:
+        raise ValueError(_("La moneda seleccionada no coincide con la moneda de la cuenta bancaria."))
+    return currency
 
 
 def _payment_base_currency(company: str | None) -> str | None:
@@ -3959,6 +4299,8 @@ def _create_payment_entry(
     base_currency: str | None = None,
 ) -> PaymentEntry:
     """Create a PaymentEntry object from payload data."""
+    party = database.session.get(Party, payload.get("party_id")) if payload.get("party_id") else None
+    party_name = str((party.fiscal_name or party.name) if party else "") or None
     return PaymentEntry(
         payment_type=payment_type,
         company=company,
@@ -3973,7 +4315,7 @@ def _create_payment_entry(
         unallocated_amount=amount,
         party_type=cast(str | None, payload.get("party_type")),
         party_id=cast(str | None, payload.get("party_id")),
-        party_name=cast(str | None, payload.get("party_name")),
+        party_name=party_name,
         paid_from_account_id=paid_from_account_id,
         paid_to_account_id=paid_to_account_id,
         cost_center_code=cast(str | None, payload.get("cost_center_code")),
@@ -4004,11 +4346,12 @@ def _update_payment_amounts(payment: PaymentEntry, payment_type: str, amount: De
         payment.base_received_amount = base_amount
 
 
-def _payment_identifier_context(payment: PaymentEntry, mode_of_payment: str) -> dict[str, str]:
+def _payment_identifier_context(payment: PaymentEntry, mode_of_payment: str) -> dict[str, Any]:
     """Build the external context for payment numbering."""
     context = {
         "payment_type": payment.payment_type,
         "mode_of_payment": mode_of_payment,
+        "disable_external_counter": not (mode_of_payment == "check" and payment.payment_type == "pay"),
     }
     if mode_of_payment == "check":
         context["bank_account_id"] = str(payment.bank_account_id or "")

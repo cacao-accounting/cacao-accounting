@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable, Sequence
@@ -17,6 +19,7 @@ from cacao_accounting.database import (
     Accounts,
     Bank,
     BankAccount,
+    BankAccountNumberingConfig,
     Batch,
     Book,
     Budget,
@@ -37,6 +40,7 @@ from cacao_accounting.database import (
     PettyCashAccount,
     PriceList,
     Project,
+    SeriesExternalCounterMap,
     TaxRule,
     TaxTemplate,
     Unit,
@@ -356,6 +360,7 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         allowed_filters={
             "company": "entity",
             "account_type": "account_type",
+            "currency": "currency",
             "is_active": "active",
             "is_group": "group",
         },
@@ -623,7 +628,12 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         search_fields=("account_name", "account_no", "iban"),
         value_field="id",
         label_builder=_bank_account_label,
-        allowed_filters={"company": "company", "is_active": "is_active"},
+        allowed_filters={
+            "company": "company",
+            "currency": "currency",
+            "is_active": "is_active",
+            "payment_type": "is_active",
+        },
         default_filters={"is_active": True},
     ),
     "bank": SearchSelectSpec(
@@ -712,6 +722,11 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
             "counter_type": "counter_type",
             "is_active": "is_active",
             "naming_series_id": "naming_series_id",
+            "bank_account_id": "naming_series_id",
+            "mode_of_payment": "counter_type",
+            "payment_method": "counter_type",
+            "payment_type": "counter_type",
+            "party_type": "counter_type",
         },
         default_filters={"is_active": True},
     ),
@@ -882,6 +897,10 @@ def search_select(
     else:
         rows = database.session.execute(statement.limit(max_results + 1)).scalars().all()
         serialized_results = _serialize_results(spec, rows)
+    if spec.model is BankAccount:
+        _attach_payment_numbering_defaults(serialized_results, normalized_filters)
+    if spec.model is ExternalCounter:
+        _mark_configured_payment_checkbook(serialized_results, normalized_filters)
     visible_rows = serialized_results[:max_results]
     return {
         "doctype": doctype,
@@ -961,6 +980,80 @@ def _serialize_results(spec: SearchSelectSpec, rows: Sequence[Any]) -> list[dict
     return values
 
 
+def _attach_payment_numbering_defaults(
+    results: list[dict[str, Any]],
+    filters: dict[str, list[str]],
+) -> None:
+    """Expose the matching account/type series to the payment form."""
+    payment_type = next(iter(filters.get("payment_type", [])), "")
+    if payment_type not in {"pay", "receive"}:
+        return
+    account_ids = [str(option["value"]) for option in results if option.get("value")]
+    if not account_ids:
+        return
+    configs = database.session.execute(
+        select(BankAccountNumberingConfig).where(
+            BankAccountNumberingConfig.bank_account_id.in_(account_ids),
+            BankAccountNumberingConfig.payment_type == payment_type,
+        )
+    ).scalars()
+    config_by_account = {str(config.bank_account_id): config for config in configs}
+    accounts = database.session.execute(select(BankAccount).where(BankAccount.id.in_(account_ids))).scalars()
+    account_by_id = {str(account.id): account for account in accounts}
+    counter_ids: set[str] = set()
+    expected_entity_type = "bank_payment" if payment_type == "pay" else "bank_receipt"
+    for option in results:
+        account_id = str(option.get("value") or "")
+        account = account_by_id.get(account_id)
+        config = config_by_account.get(account_id)
+        series_id = (config.naming_series_id if config else None) or (
+            account.default_naming_series_id if account else None
+        )
+        series = database.session.get(NamingSeries, series_id) if series_id else None
+        if series and series.entity_type == expected_entity_type:
+            option["payment_naming_series_id"] = series.id
+            option["payment_naming_series_label"] = _naming_series_label(series)
+        counter_id = (config.external_counter_id if config and config.use_external_counter else None) or (
+            account.default_external_counter_id if account else None
+        )
+        if counter_id:
+            option["payment_external_counter_id"] = counter_id
+            counter_ids.add(str(counter_id))
+    counters = database.session.execute(select(ExternalCounter).where(ExternalCounter.id.in_(counter_ids))).scalars()
+    counter_by_id = {str(counter.id): counter for counter in counters}
+    for option in results:
+        counter = counter_by_id.get(str(option.get("payment_external_counter_id") or ""))
+        if counter and counter.is_active and counter.counter_type == "checkbook":
+            option["payment_external_counter_label"] = _external_counter_label(counter)
+            option["payment_external_number"] = counter.next_suggested_formatted
+
+
+def _mark_configured_payment_checkbook(
+    results: list[dict[str, Any]],
+    filters: dict[str, list[str]],
+) -> None:
+    """Mark the account's checkbook as the selectable default without consuming it."""
+    payment_type = next(iter(filters.get("payment_type", [])), "")
+    bank_account_id = next(iter(filters.get("bank_account_id", [])), "")
+    if payment_type != "pay" or not bank_account_id:
+        return
+    config = database.session.execute(
+        select(BankAccountNumberingConfig).where(
+            BankAccountNumberingConfig.bank_account_id == bank_account_id,
+            BankAccountNumberingConfig.payment_type == payment_type,
+        )
+    ).scalar_one_or_none()
+    account = database.session.get(BankAccount, bank_account_id)
+    default_counter_id = (
+        config.external_counter_id if config and config.use_external_counter else None
+    ) or (account.default_external_counter_id if account else None)
+    if not default_counter_id:
+        return
+    for option in results:
+        if str(option.get("value") or "") == str(default_counter_id):
+            option["is_default"] = True
+
+
 def _normalize_limit(limit: int | None, default_limit: int) -> int:
     if limit is None:
         return default_limit
@@ -1034,6 +1127,7 @@ def _apply_single_request_filter(
     spec: SearchSelectSpec,
     filter_name: str,
     clean_values: list[str],
+    filters: dict[str, list[str]],
 ) -> Select[tuple[Any]]:
     if spec.model is Item and filter_name == "company":
         return statement
@@ -1043,6 +1137,18 @@ def _apply_single_request_filter(
         return statement
     if spec.model is Party and filter_name in ("role", "party_type"):
         return _apply_role_filter(statement, clean_values)
+    if spec.model is BankAccount and filter_name == "payment_type":
+        return statement
+    if spec.model is ExternalCounter and filter_name == "naming_series_id":
+        return _filter_counters_for_payment_series(statement, filters)
+    if spec.model is ExternalCounter and filter_name in {
+        "bank_account_id",
+        "mode_of_payment",
+        "payment_method",
+        "payment_type",
+        "party_type",
+    }:
+        return statement
     if filter_name not in spec.allowed_filters:
         return statement
 
@@ -1063,8 +1169,45 @@ def _apply_request_filters(
     for filter_name, values in filters.items():
         clean_values = [value for value in values if value != ""]
         if clean_values:
-            statement = _apply_single_request_filter(statement, spec, filter_name, clean_values)
+            statement = _apply_single_request_filter(statement, spec, filter_name, clean_values, filters)
     return statement
+
+
+def _filter_counters_for_payment_series(
+    statement: Select[tuple[Any]],
+    filters: dict[str, list[str]],
+) -> Select[tuple[Any]]:
+    """Include legacy direct counters and active series mappings matching context."""
+    series_ids = filters.get("naming_series_id", [])
+    if not series_ids:
+        return statement
+    context = {
+        key: values[0]
+        for key, values in filters.items()
+        if key in {"bank_account_id", "mode_of_payment", "payment_method", "payment_type", "party_type"} and values
+    }
+    counter_ids = set(
+        database.session.execute(
+            select(ExternalCounter.id).where(ExternalCounter.naming_series_id.in_(series_ids))
+        ).scalars()
+    )
+    mappings = database.session.execute(
+        select(SeriesExternalCounterMap).where(SeriesExternalCounterMap.naming_series_id.in_(series_ids))
+    ).scalars()
+    for mapping in mappings:
+        if not mapping.external_counter_id:
+            continue
+        try:
+            conditions = json.loads(mapping.condition_json) if mapping.condition_json else {}
+        except ValueError:
+            continue
+        if not isinstance(conditions, dict):
+            continue
+        if all(context.get(key) == value for key, value in conditions.items()):
+            counter_ids.add(mapping.external_counter_id)
+    if not counter_ids:
+        return statement.where(false())
+    return statement.where(ExternalCounter.id.in_(sorted(counter_ids)))
 
 
 def _apply_role_filter(statement: Select[tuple[Any]], values: Sequence[str | bool]) -> Select[tuple[Any]]:
@@ -1167,6 +1310,8 @@ def _serialize_result(spec: SearchSelectSpec, row: Any) -> dict[str, Any]:
         "code",
         "name",
         "company_name",
+        "fiscal_name",
+        "comercial_name",
         "group_type",
         "account_type",
         "item_type",

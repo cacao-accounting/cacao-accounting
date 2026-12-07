@@ -325,29 +325,56 @@ def get_banks_data(
     """Obtiene saldos bancarios, conciliaciones y pagos pendientes."""
     accounts = database.session.query(BankAccount).filter_by(company=company, is_active=True).all()
     base_balances, bank_balances, base_currency = _bank_balances(company, accounts, currency)
+    cash_accounts = (
+        database.session.query(Accounts)
+        .filter_by(entity=company, account_type="cash", group=False, active=True, enabled=True)
+        .order_by(Accounts.code.asc())
+        .all()
+    )
+    cash_balances, cash_base_balances = _cash_account_balances(company, cash_accounts)
+    combined_base_balances: dict[str | None, Decimal] = dict(base_balances)
+    combined_base_balances.update(cash_base_balances)
     account_ids = [account.id for account in accounts]
     unreconciled = _bank_transactions_query(account_ids, start_date, end_date).filter_by(is_reconciled=False).count()
     pending_payments = _document_query(PaymentEntry, company, start_date, end_date).filter_by(docstatus=0).count()
-    total_balance = sum(base_balances.values())
+    cash_gl_ids = [account.id for account in cash_accounts]
+    total_balance = sum(
+        (
+            balance
+            for account_id, balance in combined_base_balances.items()
+            if account_id in _gl_account_ids_for_dashboard(accounts, cash_gl_ids)
+        ),
+        Decimal("0"),
+    )
+    account_rows = [
+        {
+            "name": account.account_name,
+            "account_no": account.account_no,
+            "balance": _bank_account_balance(account, bank_balances),
+            "currency": account.currency or currency,
+        }
+        for account in accounts
+    ]
+    account_rows.extend(
+        {
+            "name": account.name,
+            "account_no": account.code,
+            "balance": _cash_account_balance(account, cash_balances),
+            "currency": account.currency or base_currency,
+        }
+        for account in cash_accounts
+    )
 
     return {
         "kpis": {
             "balance": _money_kpi(_("Saldo bancario"), total_balance, base_currency),
-            "accounts": _count_kpi(_("Cuentas activas"), len(accounts)),
+            "accounts": _count_kpi(_("Cuentas activas"), len(account_rows)),
             "unreconciled": _count_kpi(_("Sin conciliar"), unreconciled),
             "pending_payments": _count_kpi(_("Pagos pendientes"), pending_payments),
         },
         "charts": {},
         "tables": {
-            "account_balances": [
-                {
-                    "name": account.account_name,
-                    "account_no": account.account_no,
-                    "balance": _bank_account_balance(account, bank_balances),
-                    "currency": account.currency or currency,
-                }
-                for account in accounts
-            ],
+            "account_balances": account_rows,
             "recent_movements": _recent_bank_movements(account_ids, start_date, end_date, currency),
         },
         "actions": [
@@ -596,18 +623,17 @@ def _bank_balances(
     cuando la pareja (cuenta GL, moneda) pertenece a una única cuenta bancaria;
     si es compartida, el importe queda sin atribuir y solo suma en el total.
     """
-    gl_account_ids = [account.gl_account_id for account in accounts if account.gl_account_id]
-    if not gl_account_ids:
-        return {}, {}, default_currency
-    bank_account_ids = [account.id for account in accounts if account.gl_account_id]
-    pair_usage = _bank_account_pair_usage(company, default_currency)
-
     ledger_id = primary_ledger_id(company)
     base_currency = default_currency
     if ledger_id:
         book = database.session.get(Book, ledger_id)
         if book is not None and book.currency:
             base_currency = book.currency
+    gl_account_ids = [account.gl_account_id for account in accounts if account.gl_account_id]
+    if not gl_account_ids:
+        return {}, {}, base_currency
+    bank_account_ids = [account.id for account in accounts if account.gl_account_id]
+    pair_usage = _bank_account_pair_usage(company, default_currency)
 
     base_query = (
         database.session.query(GLEntry.account_id, func.sum(GLEntry.debit - GLEntry.credit))
@@ -706,6 +732,51 @@ def _resolve_bank_balance(
 
 def _bank_account_balance(account: BankAccount, balances: dict[str, Decimal]) -> Decimal:
     """Devuelve el saldo atribuido a la cuenta, nunca el de otra pierna."""
+    return balances.get(account.id, Decimal("0"))
+
+
+def _gl_account_ids_for_dashboard(
+    bank_accounts: list[BankAccount],
+    cash_account_ids: list[str],
+) -> set[str]:
+    """Devuelve las cuentas GL incluidas en el saldo operativo del dashboard."""
+    bank_gl_ids = [account.gl_account_id for account in bank_accounts if account.gl_account_id]
+    return set(bank_gl_ids).union(cash_account_ids)
+
+
+def _cash_account_balances(
+    company: str,
+    accounts: list[Accounts],
+) -> tuple[dict[str, Decimal], dict[str, Decimal]]:
+    """Calcula saldos en moneda de cuenta y moneda base por cuenta de efectivo."""
+    account_ids = [account.id for account in accounts]
+    if not account_ids:
+        return {}, {}
+    ledger_id = primary_ledger_id(company)
+    account_amount = func.sum(
+        func.coalesce(GLEntry.debit_in_account_currency, GLEntry.debit)
+        - func.coalesce(GLEntry.credit_in_account_currency, GLEntry.credit)
+    )
+    query = (
+        database.session.query(GLEntry.account_id, account_amount)
+        .filter(GLEntry.account_id.in_(account_ids), GLEntry.company == company)
+        .group_by(GLEntry.account_id)
+    )
+    query = _scope_bank_balance_query(query, ledger_id)
+    account_balances = {row[0]: Decimal(str(row[1] or 0)) for row in query.all()}
+
+    base_query = (
+        database.session.query(GLEntry.account_id, func.sum(GLEntry.debit - GLEntry.credit))
+        .filter(GLEntry.account_id.in_(account_ids), GLEntry.company == company)
+        .group_by(GLEntry.account_id)
+    )
+    base_query = _scope_bank_balance_query(base_query, ledger_id)
+    base_balances = {row[0]: Decimal(str(row[1] or 0)) for row in base_query.all()}
+    return account_balances, base_balances
+
+
+def _cash_account_balance(account: Accounts, balances: dict[str, Decimal]) -> Decimal:
+    """Devuelve el saldo contable de una cuenta de efectivo."""
     return balances.get(account.id, Decimal("0"))
 
 

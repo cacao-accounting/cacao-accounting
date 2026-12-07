@@ -33,6 +33,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 from sqlalchemy.dialects.mysql import DATETIME as MySQLDateTime
 from sqlalchemy.orm import validates
+from sqlalchemy.orm.state import InstanceState
 from ulid import ULID
 
 from cacao_accounting.dimension_identity import normalize_dimension_value
@@ -3625,6 +3626,40 @@ class PaymentEntry(database.Model, DocBase):  # type: ignore[name-defined]
     mode_of_payment = database.Column(database.String(50), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
     is_advance = database.Column(database.Boolean(), default=False, nullable=False)
+
+
+class PaymentExternalReference(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Versioned external identifiers associated with a payment."""
+
+    __tablename__ = "payment_external_references"
+    __table_args__ = (
+        database.UniqueConstraint("payment_id", "version", name="uq_payment_external_reference_version"),
+        CheckConstraint("version > 0", name="ck_payment_external_reference_version_positive"),
+    )
+    payment_id = database.Column(
+        database.String(26),
+        database.ForeignKey(PAYMENT_ENTRY_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    version = database.Column(database.Integer(), nullable=False)
+    external_reference = database.Column(database.String(250), nullable=False)
+
+
+def _reject_payment_external_reference_mutation(mapper: object, connection: object, target: PaymentExternalReference) -> None:
+    """Prevent edits to an external-reference version after it is recorded."""
+    state: InstanceState[PaymentExternalReference] = inspect(target)
+    if any(attribute.history.has_changes() for attribute in state.attrs):
+        raise ValueError(_("Las referencias externas de pagos son inmutables; agregue otra versión."))
+
+
+def _reject_payment_external_reference_delete(mapper: object, connection: object, target: PaymentExternalReference) -> None:
+    """Prevent physical deletion of external-reference history."""
+    raise ValueError(_("Las versiones de referencias externas no se pueden eliminar."))
+
+
+event.listens_for(PaymentExternalReference, "before_update")(_reject_payment_external_reference_mutation)
+event.listens_for(PaymentExternalReference, "before_delete")(_reject_payment_external_reference_delete)
 
 
 class PaymentReference(database.Model, BaseTabla):  # type: ignore[name-defined]

@@ -29142,3 +29142,51 @@ msgstr "Sourcing links must be modified through the audited service."
 
 msgid "La cuenta de redondeo configurada no es una cuenta contable utilizable."
 msgstr "The configured rounding account is not a usable accounting account."
+
+msgid "Identificador del pago en el banco o recibo externo"
+msgstr "Payment identifier from the bank or external receipt"
+
+msgid "Corregir referencia externa"
+msgstr "Correct external reference"
+
+msgid "Agregar referencia externa"
+msgstr "Add external reference"
+
+msgid "Historial de referencias externas"
+msgstr "External reference history"
+
+msgid "Autor"
+msgstr "Author"
+
+msgid "Fecha y hora"
+msgstr "Date and time"
+
+msgid "Guardar referencia"
+msgstr "Save reference"
+
+msgid "La referencia inicial solo puede agregarse a un pago en borrador."
+msgstr "The initial reference can only be added to a draft payment."
+
+msgid "Solo se puede agregar una referencia a un pago aprobado."
+msgstr "A reference can only be added to an approved payment."
+
+msgid "La referencia externa no puede exceder 250 caracteres."
+msgstr "The external reference cannot exceed 250 characters."
+
+msgid "No se encontró el pago indicado."
+msgstr "The specified payment could not be found."
+
+msgid "Debe identificarse a la persona que registra la referencia externa."
+msgstr "The person recording the external reference must be identified."
+
+msgid "La referencia externa es obligatoria."
+msgstr "The external reference is required."
+
+msgid "Referencia externa guardada."
+msgstr "External reference saved."
+
+msgid "Las referencias externas de pagos son inmutables; agregue otra versión."
+msgstr "Payment external references are immutable; add another version."
+
+msgid "Las versiones de referencias externas no se pueden eliminar."
+msgstr "External reference versions cannot be deleted."

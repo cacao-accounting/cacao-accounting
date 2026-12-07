@@ -21,6 +21,7 @@ from cacao_accounting.database import (
     GLEntry,
     Party,
     PaymentEntry,
+    PaymentExternalReference,
     database,
 )
 
@@ -102,9 +103,14 @@ def test_cuenta_gl_bancaria_configura_moneda_y_se_vincula_por_http(app, authenti
     currency = "NIO"
     account_code = f"9{suffix[:7]}"
     with app.app_context():
+        existing_currency = database.session.execute(database.select(Currency).filter_by(code=currency)).scalar_one_or_none()
+        if existing_currency is None:
+            database.session.add(Currency(code=currency, name="Córdoba", decimals=2, active=True, default=True))
+            database.session.commit()
         bank_id = _banco()
         supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
         supplier_id = str(supplier.id)
+        canonical_supplier_name = supplier.fiscal_name or supplier.name
 
     client = authenticated_client("admin")
     response = client.post(
@@ -144,11 +150,15 @@ def test_cuenta_gl_bancaria_configura_moneda_y_se_vincula_por_http(app, authenti
                     "payment_type": "pay",
                     "company": "cacao",
                     "bank_account_id": bank_account_id,
+                    "mode_of_payment": "transfer",
+                    "currency": currency,
                     "posting_date": "2026-05-20",
                     "paid_amount": "25",
                     "party_type": "supplier",
                     "party_id": supplier_id,
+                    "party_name": "Nombre manipulado",
                     "advance_mode": True,
+                    "external_reference": "REF-2573",
                     "lines": [],
                 }
             )
@@ -162,8 +172,13 @@ def test_cuenta_gl_bancaria_configura_moneda_y_se_vincula_por_http(app, authenti
         ).scalar_one()
         assert payment.docstatus == 0
         assert payment.currency == currency
+        assert payment.party_name == canonical_supplier_name
         assert payment.is_advance is True
         assert payment.unallocated_amount == Decimal("25")
+        reference = database.session.execute(
+            database.select(PaymentExternalReference).filter_by(payment_id=payment.id, version=1)
+        ).scalar_one()
+        assert reference.external_reference == "REF-2573"
 
 
 def test_edicion_de_cuenta_sin_uso_configura_moneda_activa(app, authenticated_client):

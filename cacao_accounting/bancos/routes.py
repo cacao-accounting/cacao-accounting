@@ -118,6 +118,9 @@ from cacao_accounting.bancos.services import (
     _payment_reference_date,
     _reference_outstanding,
     _create_payment_from_request,
+    add_approved_payment_external_reference,
+    latest_payment_external_reference,
+    list_payment_external_reference_versions,
     _payment_source_rows_from_request,
     create_petty_cash_account,
     create_petty_cash_expense,
@@ -2144,7 +2147,7 @@ def _initial_payment_from_sources(source_rows: list[dict[str, object]]) -> dict[
         "company": first.company,
         "flow_locked": True,
         "party_id": party_id,
-        "party_name": source_context.get("party_name") or _payment_party_name(first, party_id) or "",
+        "party_name": _payment_party_name(first, party_id) or "",
         "party_type": source_context.get("party_type"),
         "payment_type": source_context.get("payment_type"),
         "currency": payment_currency,
@@ -2222,6 +2225,16 @@ def bancos_pago(payment_id):
         database.select(WithholdingCertificate).filter_by(payment_id=registro.id)
     ).scalar_one_or_none()
 
+    external_reference_versions = list_payment_external_reference_versions(payment_id)
+    author_ids = {version.created_by for version in external_reference_versions if version.created_by}
+    external_reference_authors = {}
+    if author_ids:
+        external_reference_authors = {
+            user.id: user for user in database.session.execute(database.select(User).where(User.id.in_(author_ids))).scalars()
+        }
+    cash_permissions = Permisos(modulo=obtener_id_modulo_por_nombre("cash"), usuario=str(current_user.id))
+    can_edit_external_reference = cash_permissions.editar and cash_permissions.tiene_acceso_compania(registro.company)
+
     titulo = (registro.document_no or payment_id) + " - " + APPNAME
     return render_template(
         "bancos/pago.html",
@@ -2233,8 +2246,42 @@ def bancos_pago(payment_id):
         banco_destino=banco_destino,
         creador=creador,
         withholding_certificate=withholding_certificate,
+        external_reference=latest_payment_external_reference(payment_id),
+        external_reference_versions=external_reference_versions,
+        external_reference_authors=external_reference_authors,
+        can_edit_external_reference=can_edit_external_reference,
         audit_timeline=format_document_timeline("payment_entry", registro.id),
     )
+
+
+@bancos.route("/payment/<payment_id>/external-reference", methods=["POST"])
+@modulo_activo("cash")
+@login_required
+@verifica_permiso("cash", "editar")
+def bancos_pago_external_reference(payment_id: str) -> ResponseReturnValue:
+    """Append a reference version without changing the approved payment."""
+    registro = database.session.get(PaymentEntry, payment_id)
+    if registro is None:
+        abort(404)
+    exige_acceso_compania("cash", registro.company, "editar")
+    if registro.docstatus != 1:
+        abort(400)
+    external_reference = request.form.get("external_reference", "")
+    if not external_reference.strip():
+        flash(_("La referencia externa es obligatoria."), "danger")
+        return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
+    try:
+        add_approved_payment_external_reference(registro, external_reference, str(current_user.id))
+        database.session.commit()
+    except ValueError as exc:
+        database.session.rollback()
+        flash(_(str(exc)), "danger")
+        return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
+    except SQLAlchemyError:
+        database.session.rollback()
+        raise
+    flash(_("Referencia externa guardada."), "success")
+    return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
 
 
 @bancos.route("/payment/<payment_id>/submit", methods=["POST"])

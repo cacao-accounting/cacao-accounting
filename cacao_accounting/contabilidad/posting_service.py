@@ -1871,6 +1871,7 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
 
     company = _company_for(document)
     _validate_payment_bank_account_ownership(company, document)
+    _validate_payment_treasury_account(company, document)
     _lock_payment_reconciliation_scope(document, company)
     amount = _decimal_value(document.paid_amount or document.received_amount)
     payment_type = getattr(document, "payment_type", "").lower()
@@ -1934,6 +1935,48 @@ def _validate_payment_bank_account_ownership(company: str, document: PaymentEntr
         bank_account = database.session.get(BankAccount, bank_account_id)
         if not bank_account or bank_account.company != company:
             raise PostingError(_("La cuenta bancaria debe pertenecer a la compañía del pago."))
+
+
+def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> None:
+    """Revalidate the selected cash or bank GL account before payment posting."""
+    payment_type = str(document.payment_type or "").lower()
+    if payment_type not in {"pay", "receive"}:
+        return
+    currency = str(document.currency or "")
+    mode_of_payment = str(document.mode_of_payment or "").strip().lower()
+    if mode_of_payment == "cash":
+        if document.bank_account_id or document.target_bank_account_id:
+            raise PostingError(_("Un pago en efectivo no puede tener dimensiones de cuenta bancaria."))
+        account_id = document.paid_from_account_id if payment_type == "pay" else document.paid_to_account_id
+        account = database.session.get(Accounts, account_id) if account_id else None
+        if (
+            account is None
+            or account.entity != company
+            or account.account_type != "cash"
+            or not account.active
+            or not account.enabled
+            or account.group
+            or account.currency != currency
+        ):
+            raise PostingError(_("La cuenta GL de efectivo del pago ya no es válida para la compañía y moneda."))
+        return
+
+    bank_account = database.session.get(BankAccount, document.bank_account_id) if document.bank_account_id else None
+    bank_gl = database.session.get(Accounts, bank_account.gl_account_id) if bank_account and bank_account.gl_account_id else None
+    if (
+        bank_account is None
+        or not bank_account.is_active
+        or bank_account.company != company
+        or bank_account.currency != currency
+        or bank_gl is None
+        or bank_gl.entity != company
+        or bank_gl.account_type != "bank"
+        or not bank_gl.active
+        or not bank_gl.enabled
+        or bank_gl.group
+        or bank_gl.currency != currency
+    ):
+        raise PostingError(_("La cuenta bancaria del pago ya no es válida para la compañía y moneda."))
 
 
 def _create_payment_pay_entries(

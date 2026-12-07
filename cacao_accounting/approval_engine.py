@@ -820,6 +820,10 @@ class ApprovalEngine:
                 amount=amount,
                 party_type=getattr(document, "party_type", None),
                 party_id=getattr(document, "party_id", None),
+                mode_of_payment=getattr(document, "mode_of_payment", None) or "transfer",
+                currency=getattr(document, "currency", None),
+                paid_from_account_id=getattr(document, "paid_from_account_id", None),
+                paid_to_account_id=getattr(document, "paid_to_account_id", None),
                 target_bank_account_id=getattr(document, "target_bank_account_id", None),
             )
             return
