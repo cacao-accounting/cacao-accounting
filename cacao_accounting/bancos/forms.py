@@ -28,10 +28,16 @@ class FormularioBanco(FlaskForm):
 
 
 class FormularioCuentaBancaria(FlaskForm):
-    """Formulario para crear o editar una cuenta bancaria."""
+    """Formulario para crear o editar una cuenta bancaria/caja."""
 
-    bank_id = SelectField(_l("Banco"), choices=[], validators=[DataRequired()])
+    bank_id = SelectField(_l("Banco"), choices=[], validators=[Optional()])
     company = SelectField(_LABEL_COMPANY, choices=[], validators=[DataRequired()])
+    account_kind = SelectField(
+        _l("Tipo"),
+        choices=[("bank", _l("Cuenta bancaria")), ("cash", _l("Caja (efectivo)"))],
+        validators=[DataRequired()],
+        default="bank",
+    )
     account_name = StringField(
         _l("Nombre de Cuenta"),
         validators=[
@@ -48,7 +54,7 @@ class FormularioCuentaBancaria(FlaskForm):
         validators=[Optional(), Length(max=50, message=_l("El IBAN no puede superar los 50 caracteres."))],
     )
     currency = SelectField(_l("Moneda"), choices=[])
-    gl_account_id = SelectField(_l("Cuenta contable bancaria"), choices=[], validators=[Optional()])
+    gl_account_id = SelectField(_l("Cuenta contable"), choices=[], validators=[Optional()])
     default_naming_series_id = SelectField(_l("Serie interna para pagos"), choices=[], validators=[Optional()])
     default_external_counter_id = SelectField(_l("Chequera"), choices=[], validators=[Optional()])
 

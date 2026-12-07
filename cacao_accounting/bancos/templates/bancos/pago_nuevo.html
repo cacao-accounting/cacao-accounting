@@ -148,7 +148,6 @@
         party_id: config.initial.party_id || '',
         party_name: config.initial.party_name || '',
         bank_account_id: '',
-        cash_account_id: '',
         currency: config.initial.currency || '',
         paid_amount: config.initial.paid_amount === undefined ? 0 : config.initial.paid_amount,
         reference_no: '',
@@ -159,6 +158,7 @@
         project_code: '',
         remarks: config.initial.remarks || '',
         external_counter_id: config.initial.external_counter_id || '',
+        external_counter_label: '',
         external_number: '',
         bank_default_external_counter_id: '',
         bank_default_external_number: '',
@@ -207,9 +207,18 @@
           this.clearPaymentAccounts();
           if (val !== 'check' || this.header.payment_type !== 'pay') this.clearCheckbook();
           this.fetchTaxPreview();
+          if (this.isIssuedCheck() && !this.header.external_counter_id && this.header.bank_default_external_counter_id) {
+            this.header.external_counter_id = this.header.bank_default_external_counter_id;
+            this.header.external_number = this.header.bank_default_external_number || '';
+          }
         });
         this.$watch('header.payment_type', () => {
-          if (this.header.mode_of_payment === 'check' && this.header.payment_type !== 'pay') this.clearCheckbook();
+          if (this.header.mode_of_payment === 'check' && this.header.payment_type !== 'pay') {
+            this.clearCheckbook();
+          } else if (this.isIssuedCheck() && !this.header.external_counter_id && this.header.bank_default_external_counter_id) {
+            this.header.external_counter_id = this.header.bank_default_external_counter_id;
+            this.header.external_number = this.header.bank_default_external_number || '';
+          }
         });
         this.$watch('header.currency', (val, previous) => {
           if (previous && previous !== val) {
@@ -254,13 +263,20 @@
         this.header.bank_account_id = option.value || '';
         this.header.naming_series_id = option.payment_naming_series_id || '';
         this.header.naming_series_label = option.payment_naming_series_label || '';
-        this.header.bank_default_external_counter_id = option.default_external_counter_id
+        this.header.bank_default_external_counter_id = option.payment_external_counter_id
+          || option.default_external_counter_id
           || (option.extra && option.extra.default_external_counter_id)
           || '';
-        this.header.bank_default_external_number = option.default_external_number
+        this.header.bank_default_external_number = option.payment_external_number
+          || option.default_external_number
           || (option.extra && option.extra.default_external_number)
           || '';
-        this.header.cash_account_id = '';
+        this.clearCheckbook();
+        if (this.isIssuedCheck() && this.header.bank_default_external_counter_id) {
+          this.header.external_counter_id = this.header.bank_default_external_counter_id;
+          this.header.external_counter_label = option.payment_external_counter_label || '';
+          this.header.external_number = this.header.bank_default_external_number || '';
+        }
       },
 
       clearBankAccount: function () {
@@ -272,13 +288,13 @@
 
       clearPaymentAccounts: function () {
         this.header.bank_account_id = '';
-        this.header.cash_account_id = '';
         this.header.bank_default_external_counter_id = '';
         this.header.bank_default_external_number = '';
       },
 
       clearCheckbook: function () {
         this.header.external_counter_id = '';
+        this.header.external_counter_label = '';
         this.header.external_number = '';
       },
 
@@ -689,9 +705,7 @@
       },
 
       prepareSubmit: function (event) {
-        const accountSelected = this.header.mode_of_payment === 'cash'
-          ? Boolean(this.header.cash_account_id)
-          : Boolean(this.header.bank_account_id);
+        const accountSelected = Boolean(this.header.bank_account_id);
         if (!this.header.company || !this.header.posting_date || !this.header.currency || !accountSelected
           || this.decimalCompare(this.header.paid_amount || 0, 0) < 0) {
           event.preventDefault();
@@ -724,10 +738,9 @@
 
         this.payload = JSON.stringify({
           ...this.header,
-          paid_from_account_id: this.header.mode_of_payment === 'cash' && this.header.payment_type === 'pay'
-            ? this.header.cash_account_id : '',
-          paid_to_account_id: this.header.mode_of_payment === 'cash' && this.header.payment_type === 'receive'
-            ? this.header.cash_account_id : '',
+          bank_account_id: this.header.bank_account_id || '',
+          paid_from_account_id: '',
+          paid_to_account_id: '',
           paid_amount: this.toCurrencyString(this.header.paid_amount),
           exchange_rate: this.toCurrencyString(this.header.exchange_rate),
           lines: this.lines.map((line) => ({
@@ -845,7 +858,7 @@
         </div>
       </div>
       <div class="col-md-3">
-        <label class="form-label text-muted small mb-1" x-text="header.mode_of_payment === 'cash' ? '{{ _('Cuenta de efectivo') }}' : '{{ _('Cuenta bancaria') }}'"></label>
+        <label class="form-label text-muted small mb-1" x-text="header.mode_of_payment === 'cash' ? '{{ _('Caja') }}' : '{{ _('Cuenta bancaria') }}'"></label>
         <div class="ca-smart-select" x-show="header.mode_of_payment !== 'cash'" x-cloak x-data='smartSelect({
             doctype: "bank_account",
             name: "bank_account_id",
@@ -853,10 +866,11 @@
               company: { selector: "#company_val" },
               currency: { selector: "#currency_val" },
               payment_type: { selector: "#payment_type" },
+              account_kind: function() { return "bank" },
               is_active: function() { return "True" }
             },
             filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type"],
-            requiredFilters: ["company"],
+            requiredFilters: ["company", "currency"],
             preload: true,
             loadOnFilterChange: true,
             preloadOnFocus: true,
@@ -872,25 +886,25 @@
           </div>
         </div>
         <div class="ca-smart-select" x-show="header.mode_of_payment === 'cash'" x-cloak x-data='smartSelect({
-            doctype: "account",
-            name: "cash_account_id",
+            doctype: "bank_account",
+            name: "cash_bank_account_id",
             filters: {
               company: { selector: "#company_val" },
               currency: { selector: "#currency_val" },
-              account_type: function() { return "cash" },
-              is_active: function() { return "True" },
-              is_group: function() { return "False" }
+              payment_type: { selector: "#payment_type" },
+              account_kind: function() { return "cash" },
+              is_active: function() { return "True" }
             },
             filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type"],
-            requiredFilters: ["company"],
+            requiredFilters: ["company", "currency"],
             preload: true,
             loadOnFilterChange: true,
             preloadOnFocus: true,
-            onSelect: function(opt) { header.cash_account_id = opt.value; },
-            onClear: function() { header.cash_account_id = ""; }
+            onSelect: function(opt) { $dispatch("bank-account-selected", opt) },
+            onClear: function() { $dispatch("bank-account-cleared") }
           })'>
-          <input type="hidden" x-model="selectedValue">
-          <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta de efectivo...') }}" :required="header.mode_of_payment === 'cash'">
+          <input type="hidden" id="cash_bank_account_val" x-model="selectedValue">
+          <input class="form-control bg-light" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar caja...') }}" :required="header.mode_of_payment === 'cash'">
           <div class="ca-smart-select-menu" x-show="open" x-cloak>
             <template x-for="opt in options" :key="opt.value">
               <button class="ca-smart-select-option" type="button" @click="selectOption(opt)" @blur="closeSoon" x-text="opt.display_name"></button>
@@ -946,12 +960,17 @@
               preload: true,
               loadOnFilterChange: true,
               preloadOnFocus: true,
+              autoSelectDefault: true,
+              syncModel: "header.external_counter_id",
+              syncLabelModel: "header.external_counter_label",
               onSelect: function(opt) {
                 header.external_counter_id = opt.value;
+                header.external_counter_label = opt.display_name || "";
                 header.external_number = opt.next_suggested_formatted || "";
               },
               onClear: function() {
                 header.external_counter_id = "";
+                header.external_counter_label = "";
                 header.external_number = "";
               }
             })'>

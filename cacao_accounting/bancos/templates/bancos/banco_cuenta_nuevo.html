@@ -22,10 +22,10 @@
       <button class="btn btn-primary btn-sm" form="form-main" type="submit"><i class="bi bi-floppy me-1"></i>{{ _('Guardar') }}</button>
     </div>
   </div>
-  <form method="post" id="form-main" class="row g-3 p-3">
+  <form method="post" id="form-main" class="row g-3 p-3" x-data="{ accountKind: '{{ form.account_kind.data or 'bank' }}' }">
     {{ form.csrf_token }}
     <div class="col-md-6">
-      <label class="form-label" for="bank_id">{{ _('Banco') }} <span class="text-danger">*</span></label>
+      <label class="form-label" for="bank_id">{{ _('Banco') }} <span class="text-danger" x-show="accountKind === 'bank'">*</span></label>
       <div class="ca-smart-select" x-data='smartSelect({
         doctype: "bank",
         name: "bank_id",
@@ -42,7 +42,7 @@
         }
       })'>
         <input type="hidden" name="bank_id" x-model="selectedValue">
-        <input class="form-control form-control-sm ca-smart-select-input" id="bank_id" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" :placeholder="messages.placeholder" required>
+        <input class="form-control form-control-sm ca-smart-select-input" id="bank_id" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" :placeholder="messages.placeholder" :required="accountKind === 'bank'">
         <div class="ca-smart-select-menu" x-show="open" x-cloak>
           <template x-for="option in options" :key="option.value">
             <button class="ca-smart-select-option" type="button" @click="selectOption(option)" @blur="closeSoon"><span x-text="option.display_name"></span></button>
@@ -79,6 +79,14 @@
           <div class="ca-smart-select-state text-danger" x-show="error" x-text="error"></div>
         </div>
       </div>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label" for="account_kind">{{ _('Tipo') }}</label>
+      <select class="form-select form-select-sm" name="account_kind" id="account_kind" x-model="accountKind" required>
+        <option value="bank">{{ _('Cuenta bancaria') }}</option>
+        <option value="cash">{{ _('Caja (efectivo)') }}</option>
+      </select>
+      {% for error in form.account_kind.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
     </div>
     <div class="col-md-6">
       <label class="form-label" for="account_name">{{ _('Nombre de cuenta') }} <span class="text-danger">*</span></label>
@@ -124,15 +132,15 @@
       {% for error in form.iban.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
     </div>
     <div class="col-12">
-      <label class="form-label" for="gl_account_id">{{ _('Cuenta contable bancaria') }}</label>
+      <label class="form-label" for="gl_account_id">{{ _('Cuenta contable') }}</label>
       <div class="ca-smart-select" x-data='smartSelect({
         doctype: "account",
         name: "gl_account_id",
         minChars: 1,
-        filters: { company: { selector: "#company" }, account_type: "bank", is_active: true },
-        filterSources: ["#company"],
+        filters: { company: { selector: "#company" }, account_type: { selector: "#account_kind" }, is_active: true },
+        filterSources: ["#company", "#account_kind"],
         messages: {
-          placeholder: {{ _('Buscar cuenta contable de tipo banco')|tojson }},
+          placeholder: {{ _('Buscar cuenta contable')|tojson }},
           loading: {{ _('Cargando...')|tojson }},
           noResults: {{ _('Sin resultados')|tojson }},
           minChars: {{ _('Escriba para buscar')|tojson }},
@@ -151,6 +159,7 @@
           <div class="ca-smart-select-state text-danger" x-show="error" x-text="error"></div>
         </div>
       </div>
+      <div class="form-text">{{ _('Seleccione una cuenta contable de tipo banco o caja, activa y de la compañía seleccionada.') }}</div>
     </div>
     <div class="col-md-6">
       <label class="form-label" for="default_naming_series_id">{{ _('Serie interna para pagos') }}</label>

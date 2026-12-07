@@ -68,6 +68,10 @@
         <p>{{ registro.iban or '-' }}</p>
       </div>
       <div class="ca-kv-item">
+        <label>{{ _('Tipo') }}</label>
+        <p>{{ _('Caja (efectivo)') if registro.account_kind == 'cash' else _('Cuenta bancaria') }}</p>
+      </div>
+      <div class="ca-kv-item">
         <label>{{ _('Compañía') }}</label>
         <p>{{ registro.company or '-' }}</p>
       </div>

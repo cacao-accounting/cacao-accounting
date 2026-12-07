@@ -80,7 +80,9 @@ def _bank_account(currency: str = "NIO") -> str:
     bank = Bank(name="Banco Revalidación", is_active=True)
     database.session.add(bank)
     database.session.flush()
-    gl_account_id = database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="1102")).scalar_one()
+    gl_account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+    gl_account.currency = currency
+    gl_account_id = gl_account.id
     account = BankAccount(
         bank_id=bank.id,
         company="cacao",

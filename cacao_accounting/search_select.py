@@ -633,6 +633,7 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
             "currency": "currency",
             "is_active": "is_active",
             "payment_type": "is_active",
+            "account_kind": "account_kind",
         },
         default_filters={"is_active": True},
     ),
@@ -980,6 +981,40 @@ def _serialize_results(spec: SearchSelectSpec, rows: Sequence[Any]) -> list[dict
     return values
 
 
+def _payment_numbering_defaults_for_option(
+    option: dict[str, Any],
+    account: BankAccount | None,
+    config: BankAccountNumberingConfig | None,
+    expected_entity_type: str,
+    counter_ids: set[str],
+) -> None:
+    """Adjunta la serie y el contador del mapeo de una cuenta a su opción."""
+    if config is not None:
+        series_id = config.naming_series_id
+        counter_id = config.external_counter_id if config.use_external_counter else None
+    else:
+        series_id = account.default_naming_series_id if account else None
+        counter_id = account.default_external_counter_id if account else None
+    series = database.session.get(NamingSeries, series_id) if series_id else None
+    if series and series.entity_type == expected_entity_type:
+        option["payment_naming_series_id"] = series.id
+        option["payment_naming_series_label"] = _naming_series_label(series)
+    if counter_id:
+        option["payment_external_counter_id"] = counter_id
+        counter_ids.add(str(counter_id))
+
+
+def _attach_payment_counter_labels(results: list[dict[str, Any]], counter_ids: set[str]) -> None:
+    """Completa etiqueta y próximo número de las chequeras mapeadas."""
+    counters = database.session.execute(select(ExternalCounter).where(ExternalCounter.id.in_(counter_ids))).scalars()
+    counter_by_id = {str(counter.id): counter for counter in counters}
+    for option in results:
+        counter = counter_by_id.get(str(option.get("payment_external_counter_id") or ""))
+        if counter and counter.is_active and counter.counter_type == "checkbook":
+            option["payment_external_counter_label"] = _external_counter_label(counter)
+            option["payment_external_number"] = counter.next_suggested_formatted
+
+
 def _attach_payment_numbering_defaults(
     results: list[dict[str, Any]],
     filters: dict[str, list[str]],
@@ -1000,32 +1035,18 @@ def _attach_payment_numbering_defaults(
     config_by_account = {str(config.bank_account_id): config for config in configs}
     accounts = database.session.execute(select(BankAccount).where(BankAccount.id.in_(account_ids))).scalars()
     account_by_id = {str(account.id): account for account in accounts}
-    counter_ids: set[str] = set()
     expected_entity_type = "bank_payment" if payment_type == "pay" else "bank_receipt"
+    counter_ids: set[str] = set()
     for option in results:
         account_id = str(option.get("value") or "")
-        account = account_by_id.get(account_id)
-        config = config_by_account.get(account_id)
-        series_id = (config.naming_series_id if config else None) or (
-            account.default_naming_series_id if account else None
+        _payment_numbering_defaults_for_option(
+            option,
+            account_by_id.get(account_id),
+            config_by_account.get(account_id),
+            expected_entity_type,
+            counter_ids,
         )
-        series = database.session.get(NamingSeries, series_id) if series_id else None
-        if series and series.entity_type == expected_entity_type:
-            option["payment_naming_series_id"] = series.id
-            option["payment_naming_series_label"] = _naming_series_label(series)
-        counter_id = (config.external_counter_id if config and config.use_external_counter else None) or (
-            account.default_external_counter_id if account else None
-        )
-        if counter_id:
-            option["payment_external_counter_id"] = counter_id
-            counter_ids.add(str(counter_id))
-    counters = database.session.execute(select(ExternalCounter).where(ExternalCounter.id.in_(counter_ids))).scalars()
-    counter_by_id = {str(counter.id): counter for counter in counters}
-    for option in results:
-        counter = counter_by_id.get(str(option.get("payment_external_counter_id") or ""))
-        if counter and counter.is_active and counter.counter_type == "checkbook":
-            option["payment_external_counter_label"] = _external_counter_label(counter)
-            option["payment_external_number"] = counter.next_suggested_formatted
+    _attach_payment_counter_labels(results, counter_ids)
 
 
 def _mark_configured_payment_checkbook(
@@ -1044,9 +1065,9 @@ def _mark_configured_payment_checkbook(
         )
     ).scalar_one_or_none()
     account = database.session.get(BankAccount, bank_account_id)
-    default_counter_id = (
-        config.external_counter_id if config and config.use_external_counter else None
-    ) or (account.default_external_counter_id if account else None)
+    default_counter_id = (config.external_counter_id if config and config.use_external_counter else None) or (
+        account.default_external_counter_id if account else None
+    )
     if not default_counter_id:
         return
     for option in results:
@@ -1187,9 +1208,7 @@ def _filter_counters_for_payment_series(
         if key in {"bank_account_id", "mode_of_payment", "payment_method", "payment_type", "party_type"} and values
     }
     counter_ids = set(
-        database.session.execute(
-            select(ExternalCounter.id).where(ExternalCounter.naming_series_id.in_(series_ids))
-        ).scalars()
+        database.session.execute(select(ExternalCounter.id).where(ExternalCounter.naming_series_id.in_(series_ids))).scalars()
     )
     mappings = database.session.execute(
         select(SeriesExternalCounterMap).where(SeriesExternalCounterMap.naming_series_id.in_(series_ids))
@@ -1317,6 +1336,7 @@ def _serialize_result(spec: SearchSelectSpec, row: Any) -> dict[str, Any]:
         "item_type",
         "account_name",
         "account_no",
+        "account_kind",
         "currency",
         "entity_type",
         "is_default",

@@ -108,4 +108,7 @@ def test_payment_party_and_external_counter_clear_callbacks_sync_form_state():
     template_path = Path(__file__).parents[1] / "cacao_accounting/bancos/templates/bancos/pago_nuevo.html"
     template = template_path.read_text(encoding="utf-8")
     assert 'onClear: function() { header.party_id = ""; header.party_name = ""; }' in template
-    assert 'header.external_counter_id = "";\n                header.external_number = "";' in template
+    assert 'header.external_counter_id = "";' in template
+    assert 'header.external_number = "";' in template
+    assert 'syncModel: "header.external_counter_id"' in template
+    assert 'syncLabelModel: "header.external_counter_label"' in template

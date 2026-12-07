@@ -29190,3 +29190,75 @@ msgstr "Payment external references are immutable; add another version."
 
 msgid "Las versiones de referencias externas no se pueden eliminar."
 msgstr "External reference versions cannot be deleted."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "El tipo de cuenta no es válido."
+msgstr "The account type is invalid."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "El tipo de cuenta seleccionada no corresponde al modo de pago."
+msgstr "The selected account type does not match the payment method."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta destino debe ser una cuenta bancaria."
+msgstr "The target account must be a bank account."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta es obligatoria."
+msgstr "The account is required."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta seleccionada debe tener una cuenta GL activa y en la moneda del pago."
+msgstr "The selected account must have an active GL account in the payment currency."
+
+#: cacao_accounting/contabilidad/posting_service.py:1
+msgid "La cuenta seleccionada del pago ya no es válida para la compañía y moneda."
+msgstr "The selected payment account is no longer valid for the company and currency."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta seleccionada está inactiva."
+msgstr "The selected account is inactive."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta seleccionada no existe."
+msgstr "The selected account does not exist."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta seleccionada no pertenece a la misma compañía del pago."
+msgstr "The selected account does not belong to the same payment company."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La moneda de la cuenta seleccionada debe coincidir con la moneda del pago."
+msgstr "The selected account currency must match the payment currency."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La moneda del pago es obligatoria."
+msgstr "The payment currency is required."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La moneda seleccionada no coincide con la moneda de la cuenta."
+msgstr "The selected currency does not match the account currency."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "Seleccione un banco activo o deje el campo vacío para una caja."
+msgstr "Select an active bank or leave the field empty for a cash box."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "Seleccione una cuenta contable de tipo caja, activa y habilitada, para la compañía indicada."
+msgstr "Select an active and enabled cash-type ledger account for the indicated company."
+
+#: cacao_accounting/bancos/templates/bancos/pago_nuevo.html:1
+msgid "Buscar caja..."
+msgstr "Search cash box..."
+
+#: cacao_accounting/bancos/templates/bancos/banco_cuenta_nuevo.html:1
+msgid "Buscar cuenta contable"
+msgstr "Search ledger account"
+
+#: cacao_accounting/bancos/forms.py:1
+msgid "Caja (efectivo)"
+msgstr "Cash box (cash)"
+
+#: cacao_accounting/bancos/templates/bancos/banco_cuenta_nuevo.html:1
+msgid "Seleccione una cuenta contable de tipo banco o caja, activa y de la compañía seleccionada."
+msgstr "Select an active bank or cash-type ledger account for the selected company."

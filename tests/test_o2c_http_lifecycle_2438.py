@@ -212,6 +212,7 @@ def _create_collection(client, bank_account_id: str, customer_id: str, invoice_i
                     "bank_account_id": bank_account_id,
                     "posting_date": "2026-05-18",
                     "paid_amount": str(amount),
+                    "currency": "NIO",
                     "party_type": "customer",
                     "party_id": customer_id,
                     "lines": [

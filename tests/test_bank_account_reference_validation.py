@@ -321,15 +321,16 @@ def test_al_desactivarse_el_banco_tras_validar_el_formulario_no_se_crea_la_cuent
 
 @pytest.mark.parametrize("currency", ["USD", ""])
 def test_rechaza_moneda_distinta_o_ausente_de_la_cuenta_gl(currency):
-    """El POST rechaza la moneda bancaria si no coincide con la cuenta GL."""
+    """El POST exige moneda y que coincida con la cuenta GL."""
     application, ids = _crear_app()
     try:
         client = _cliente(application)
         datos = _formulario(ids, currency=currency, gl_account_id=ids["gl_active"])
         response = client.post("/cash_management/bank-account/new", data=datos)
 
+        expected = "La moneda es obligatoria." if not currency else "debe coincidir con la moneda de su cuenta contable GL"
         assert response.status_code == 200
-        assert "debe coincidir con la moneda de su cuenta contable GL" in response.get_data(as_text=True)
+        assert expected in response.get_data(as_text=True)
         with application.app_context():
             assert database.session.execute(database.select(BankAccount)).scalars().all() == []
     finally:

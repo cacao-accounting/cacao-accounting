@@ -3278,7 +3278,7 @@ class BankAccount(database.Model, BaseTabla):  # type: ignore[name-defined]
     bank_id = database.Column(
         database.String(26),
         database.ForeignKey("bank.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     company = database.Column(
@@ -3296,6 +3296,8 @@ class BankAccount(database.Model, BaseTabla):  # type: ignore[name-defined]
     gl_account_id = database.Column(
         database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
+    # bank: cuenta bancaria (cheque/transferencia). cash: caja (efectivo).
+    account_kind = database.Column(database.String(20), nullable=False, default="bank", server_default="bank")
     default_naming_series_id = database.Column(
         database.String(26), database.ForeignKey(NAMING_SERIES_ID, ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True
     )

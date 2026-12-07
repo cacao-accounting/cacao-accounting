@@ -33,7 +33,7 @@ def _banco() -> str:
     return banco.id
 
 
-def _post_bank_account(client, bank_id: str, currency: str, gl_account_id: str | None = None):
+def _post_bank_account(client, bank_id: str, currency: str, gl_account_id: str | None = None, account_kind: str = "bank"):
     """Submit a complete bank-account form through the authenticated route."""
     suffix = uuid4().hex[:8]
     return client.post(
@@ -41,11 +41,14 @@ def _post_bank_account(client, bank_id: str, currency: str, gl_account_id: str |
         data={
             "bank_id": bank_id,
             "company": "cacao",
+            "account_kind": account_kind,
             "account_name": f"Cuenta {suffix}",
             "account_no": f"BCV-{suffix}",
             "iban": "",
             "currency": currency,
             "gl_account_id": gl_account_id or "",
+            "default_naming_series_id": "",
+            "default_external_counter_id": "",
         },
     )
 

@@ -725,7 +725,7 @@ def bancos_conciliacion_bancaria_aplicar() -> ResponseReturnValue:
 def bancos_reglas_matching():
     """Administra reglas de matching bancario."""
     company_scope = _cash_accessible_companies()
-    accounts_query = database.select(BankAccount).filter_by(is_active=True)
+    accounts_query = database.select(BankAccount).filter_by(is_active=True, account_kind="bank")
     rules_query = database.select(BankMatchingRule)
     if company_scope is not None:
         accounts_query = accounts_query.where(BankAccount.company.in_(company_scope))
@@ -1003,7 +1003,12 @@ def bancos_cuenta_bancaria_nuevo():
     formulario.gl_account_id.choices = [("", "")] + [
         (str(account.id), f"{account.code} - {account.name}")
         for account in database.session.execute(
-            database.select(Accounts).filter_by(account_type="bank", active=True, enabled=True, group=False)
+            database.select(Accounts).filter(
+                Accounts.account_type.in_(("bank", "cash")),
+                Accounts.active.is_(True),
+                Accounts.enabled.is_(True),
+                Accounts.group.is_(False),
+            )
         ).scalars()
     ]
     formulario.default_naming_series_id.choices = [("", "")] + [
@@ -1021,6 +1026,7 @@ def bancos_cuenta_bancaria_nuevo():
     if formulario.validate_on_submit():
         gl_account_id = request.form.get("gl_account_id") or None
         company = request.form.get("company")
+        account_kind = request.form.get("account_kind") or "bank"
         default_naming_series_id = request.form.get("default_naming_series_id") or None
         default_external_counter_id = request.form.get("default_external_counter_id") or None
         exige_acceso_compania("cash", company, "crear")
@@ -1030,6 +1036,7 @@ def bancos_cuenta_bancaria_nuevo():
                 bank_id=request.form.get("bank_id"),
                 currency=request.form.get("currency") or None,
                 gl_account_id=gl_account_id,
+                account_kind=account_kind,
             )
             default_naming_series_id, default_external_counter_id = _validate_bank_account_numbering_defaults(
                 company=company,
@@ -1040,8 +1047,9 @@ def bancos_cuenta_bancaria_nuevo():
             flash(_(str(exc)), "danger")
             return render_template(BANCOS_BANCO_CUENTA_NUEVO_HTML, form=formulario, titulo=titulo)
         cuenta = BankAccount(
-            bank_id=request.form.get("bank_id"),
+            bank_id=request.form.get("bank_id") or None,
             company=company,
+            account_kind=account_kind,
             account_name=request.form.get("account_name"),
             account_no=request.form.get("account_no"),
             iban=request.form.get("iban"),
@@ -1923,7 +1931,11 @@ def caja_chica_reposicion_lista():
         cuentas = (
             database.session.execute(
                 database.select(BankAccount)
-                .where(BankAccount.company.in_(company_codes), BankAccount.is_active.is_(True))
+                .where(
+                    BankAccount.company.in_(company_codes),
+                    BankAccount.is_active.is_(True),
+                    BankAccount.account_kind == "bank",
+                )
                 .order_by(BankAccount.account_name)
             )
             .scalars()

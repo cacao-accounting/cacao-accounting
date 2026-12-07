@@ -137,6 +137,7 @@ def test_ruta_bancaria_rechaza_direccion_invalida_sin_efectos_parciales(entorno_
                     "bank_account_id": bank_account_id,
                     "posting_date": "2026-05-15",
                     "paid_amount": "25",
+                    "currency": "NIO",
                     "party_type": "customer",
                     "party_id": customer_id,
                     "lines": [

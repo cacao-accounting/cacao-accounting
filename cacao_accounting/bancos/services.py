@@ -200,7 +200,6 @@ class PaymentPayload(TypedDict, total=False):
     reference_no: str | None
     external_reference: str | None
     currency: str | None
-    cash_account_id: str | None
     remarks: str | None
     lines: list[dict[str, object]] | None
     advance_mode: bool | None
@@ -396,47 +395,85 @@ def _validate_bank_account_numbering_defaults(
     return naming_series_id, external_counter_id
 
 
+def _validate_bank_account_bank_reference(*, bank_id: str | None, account_kind: str) -> None:
+    """Valida el banco de una cuenta bancaria; la caja puede no tener banco."""
+    if account_kind not in {"bank", "cash"}:
+        raise IdentifierConfigurationError(_("El tipo de cuenta no es válido."))
+    if not bank_id:
+        if account_kind == "bank":
+            raise IdentifierConfigurationError(_("Seleccione un banco activo."))
+        return
+    bank = database.session.get(Bank, bank_id)
+    if not bank or not bank.is_active:
+        if account_kind == "cash":
+            raise IdentifierConfigurationError(_("Seleccione un banco activo o deje el campo vacío para una caja."))
+        raise IdentifierConfigurationError(_("Seleccione un banco activo."))
+
+
+def _validate_bank_account_currency_reference(currency: str | None) -> None:
+    """Exige una moneda activa para la cuenta bancaria/caja."""
+    if not currency:
+        raise IdentifierConfigurationError(_("La moneda es obligatoria."))
+    moneda = database.session.execute(database.select(Currency).filter_by(code=currency)).scalar_one_or_none()
+    if not moneda or not moneda.active:
+        raise IdentifierConfigurationError(_("La moneda seleccionada no está activa."))
+
+
+def _validate_bank_account_gl_reference(
+    *, company: str | None, currency: str | None, gl_account_id: str | None, account_kind: str
+) -> None:
+    """Valida la cuenta contable asociada y su tipo banco/caja."""
+    if not gl_account_id:
+        return
+    account = database.session.execute(
+        database.select(Accounts)
+        .where(Accounts.id == gl_account_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    expected_type = "cash" if account_kind == "cash" else "bank"
+    if (
+        not account
+        or account.entity != company
+        or account.account_type != expected_type
+        or not account.active
+        or not account.enabled
+        or account.group
+    ):
+        if account_kind == "cash":
+            raise IdentifierConfigurationError(
+                _("Seleccione una cuenta contable de tipo caja, activa y habilitada, para la compañía indicada.")
+            )
+        raise IdentifierConfigurationError(
+            _("Seleccione una cuenta contable de tipo banco, activa y habilitada, para la compañía indicada.")
+        )
+    if not account.currency or account.currency != currency:
+        raise IdentifierConfigurationError(
+            _("La moneda de la cuenta bancaria debe coincidir con la moneda de su cuenta contable GL.")
+        )
+
+
 def _validate_bank_account_references(
     *,
     company: str | None,
     bank_id: str | None,
     currency: str | None,
     gl_account_id: str | None,
+    account_kind: str = "bank",
 ) -> None:
-    """Verifica que las referencias de una cuenta bancaria estén vigentes.
+    """Verifica que las referencias de una cuenta bancaria/caja estén vigentes.
 
     Las choices del formulario solo ofrecen registros activos; esta guardia
     cubre además la desactivación concurrente entre el GET y el POST.
     """
-    bank = database.session.get(Bank, bank_id) if bank_id else None
-    if not bank or not bank.is_active:
-        raise IdentifierConfigurationError(_("Seleccione un banco activo."))
-    if currency:
-        moneda = database.session.execute(database.select(Currency).filter_by(code=currency)).scalar_one_or_none()
-        if not moneda or not moneda.active:
-            raise IdentifierConfigurationError(_("La moneda seleccionada no está activa."))
-    if gl_account_id:
-        account = database.session.execute(
-            database.select(Accounts)
-            .where(Accounts.id == gl_account_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).scalar_one_or_none()
-        if (
-            not account
-            or account.entity != company
-            or account.account_type != "bank"
-            or not account.active
-            or not account.enabled
-            or account.group
-        ):
-            raise IdentifierConfigurationError(
-                _("Seleccione una cuenta contable de tipo banco, activa y habilitada, para la compañía indicada.")
-            )
-        if account.currency != currency:
-            raise IdentifierConfigurationError(
-                _("La moneda de la cuenta bancaria debe coincidir con la moneda de su cuenta contable GL.")
-            )
+    _validate_bank_account_bank_reference(bank_id=bank_id, account_kind=account_kind)
+    _validate_bank_account_currency_reference(currency)
+    _validate_bank_account_gl_reference(
+        company=company,
+        currency=currency,
+        gl_account_id=gl_account_id,
+        account_kind=account_kind,
+    )
 
 
 def _ensure_bank_account_counter_mapping(bank_account: BankAccount) -> None:
@@ -3469,19 +3506,13 @@ def _validate_payment_header(
     )
     validated_company = cast(str, company)
     _validate_payment_currency(currency)
-    if mode_of_payment == "cash":
-        _validate_payment_cash_account(
-            company=validated_company,
-            payment_type=payment_type,
-            currency=cast(str, currency),
-            account_id=paid_from_account_id if payment_type == "pay" else paid_to_account_id,
-        )
-    else:
-        _validate_payment_bank_account(
-            company=validated_company,
-            bank_account_id=cast(str, bank_account_id),
-            currency=cast(str, currency),
-        )
+    expected_kind = "cash" if mode_of_payment == "cash" else "bank"
+    _validate_payment_bank_account(
+        company=validated_company,
+        bank_account_id=cast(str, bank_account_id),
+        currency=cast(str, currency),
+        account_kind=expected_kind,
+    )
     _validate_payment_target_bank_account(
         company=validated_company,
         bank_account_id=bank_account_id or "",
@@ -3510,10 +3541,8 @@ def _validate_payment_header_required_fields(
         raise ValueError(_("La compañía es obligatoria."))
     if mode_of_payment not in {"cash", "check", "transfer"}:
         raise ValueError(_("La forma de pago no es válida."))
-    if mode_of_payment == "cash" and bank_account_id:
-        raise ValueError(_("Los pagos en efectivo no deben usar una cuenta bancaria."))
-    if mode_of_payment != "cash" and not bank_account_id:
-        raise ValueError(_("La cuenta bancaria es obligatoria."))
+    if not bank_account_id:
+        raise ValueError(_("La cuenta es obligatoria."))
     if not posting_date_raw:
         raise ValueError(_("La fecha del pago es obligatoria."))
     if amount < 0 or (amount == 0 and not allow_zero_amount):
@@ -3529,45 +3558,33 @@ def _validate_payment_currency(currency: str | None) -> None:
         raise ValueError(_("La moneda seleccionada no existe o está inactiva."))
 
 
-def _validate_payment_bank_account(*, company: str, bank_account_id: str, currency: str) -> None:
-    """Validate the selected bank account and its GL account against the payment context."""
+def _validate_payment_bank_account(*, company: str, bank_account_id: str, currency: str, account_kind: str = "bank") -> None:
+    """Validate the selected bank/cash account and its GL account against the payment context."""
     bank_account = database.session.get(BankAccount, bank_account_id)
     if not bank_account:
-        raise ValueError(_("La cuenta bancaria seleccionada no existe."))
+        raise ValueError(_("La cuenta seleccionada no existe."))
     if bank_account.company != company:
-        raise ValueError(_("La cuenta bancaria no pertenece a la misma compañía del pago."))
+        raise ValueError(_("La cuenta seleccionada no pertenece a la misma compañía del pago."))
     if not bank_account.is_active:
-        raise ValueError(_("La cuenta bancaria seleccionada está inactiva."))
-    if bank_account.currency != currency:
-        raise ValueError(_("La moneda de la cuenta bancaria debe coincidir con la moneda del pago."))
+        raise ValueError(_("La cuenta seleccionada está inactiva."))
+    kind = (getattr(bank_account, "account_kind", None) or "bank").strip().lower()
+    if kind != account_kind:
+        raise ValueError(_("El tipo de cuenta seleccionada no corresponde al modo de pago."))
+    if not bank_account.currency or bank_account.currency != currency:
+        raise ValueError(_("La moneda de la cuenta seleccionada debe coincidir con la moneda del pago."))
+    expected_gl_type = "cash" if kind == "cash" else "bank"
     account = database.session.get(Accounts, bank_account.gl_account_id) if bank_account.gl_account_id else None
     if (
         account is None
         or account.entity != company
-        or account.account_type != "bank"
+        or account.account_type != expected_gl_type
         or not account.active
         or not account.enabled
         or account.group
-        or (account.currency and account.currency != currency)
-    ):
-        raise ValueError(_("La cuenta bancaria debe tener una cuenta GL de banco activa y en la moneda del pago."))
-
-
-def _validate_payment_cash_account(*, company: str, payment_type: str, currency: str, account_id: str | None) -> None:
-    """Validate the cash GL selected for the outgoing or incoming payment leg."""
-    if payment_type not in {"pay", "receive"}:
-        raise ValueError(_("La forma de pago en efectivo solo aplica a pagos y cobros."))
-    account = database.session.get(Accounts, account_id) if account_id else None
-    if (
-        account is None
-        or account.entity != company
-        or account.account_type != "cash"
-        or not account.active
-        or not account.enabled
-        or account.group
+        or not account.currency
         or account.currency != currency
     ):
-        raise ValueError(_("Seleccione una cuenta GL de efectivo activa, habilitada y en la moneda del pago."))
+        raise ValueError(_("La cuenta seleccionada debe tener una cuenta GL activa y en la moneda del pago."))
 
 
 def _validate_payment_target_bank_account(
@@ -3583,6 +3600,9 @@ def _validate_payment_target_bank_account(
         raise ValueError(_("La cuenta bancaria destino no pertenece a la misma compañía del pago."))
     if not target_bank_account.is_active:
         raise ValueError(_("La cuenta bancaria destino está inactiva."))
+    target_kind = (getattr(target_bank_account, "account_kind", None) or "bank").strip().lower()
+    if target_kind != "bank":
+        raise ValueError(_("La cuenta destino debe ser una cuenta bancaria."))
     if payment_type == "internal_transfer":
         source_bank_account = database.session.get(BankAccount, bank_account_id)
         if source_bank_account and source_bank_account.id == target_bank_account.id:
@@ -3816,6 +3836,39 @@ def _resolve_payment_checkbook(
     return external_counter_id
 
 
+def _payment_counter_conditions_match(mapping: SeriesExternalCounterMap, context: dict[str, str]) -> bool:
+    """Evalúa las condiciones JSON de un mapeo serie-contador."""
+    try:
+        conditions = json.loads(mapping.condition_json) if mapping.condition_json else {}
+    except ValueError:
+        return False
+    return isinstance(conditions, dict) and all(context.get(key) == value for key, value in conditions.items())
+
+
+def _payment_checkbook_mapping_matches(
+    *,
+    counter_id: str,
+    naming_series_id: str,
+    bank_account_id: str | None,
+    party_type: str | None,
+) -> bool:
+    """Busca un mapeo serie-contador compatible con el contexto de cheque."""
+    mappings = database.session.execute(
+        database.select(SeriesExternalCounterMap).filter_by(
+            naming_series_id=naming_series_id,
+            external_counter_id=counter_id,
+        )
+    ).scalars()
+    context = {
+        "payment_method": "check",
+        "mode_of_payment": "check",
+        "payment_type": "pay",
+        "party_type": party_type or "",
+        "bank_account_id": bank_account_id or "",
+    }
+    return any(_payment_counter_conditions_match(mapping, context) for mapping in mappings)
+
+
 def _validate_payment_checkbook(
     *,
     counter_id: str,
@@ -3848,26 +3901,13 @@ def _validate_payment_checkbook(
         return
     if not naming_series_id:
         raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
-    mappings = database.session.execute(
-        database.select(SeriesExternalCounterMap).filter_by(
-            naming_series_id=naming_series_id,
-            external_counter_id=counter_id,
-        )
-    ).scalars()
-    context = {
-        "payment_method": "check",
-        "mode_of_payment": "check",
-        "payment_type": "pay",
-        "party_type": party_type or "",
-        "bank_account_id": bank_account_id or "",
-    }
-    for mapping in mappings:
-        try:
-            conditions = json.loads(mapping.condition_json) if mapping.condition_json else {}
-        except ValueError:
-            continue
-        if isinstance(conditions, dict) and all(context.get(key) == value for key, value in conditions.items()):
-            return
+    if _payment_checkbook_mapping_matches(
+        counter_id=counter_id,
+        naming_series_id=naming_series_id,
+        bank_account_id=bank_account_id,
+        party_type=party_type,
+    ):
+        return
     raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
 
 
@@ -3963,7 +4003,6 @@ def _payment_payload_from_request() -> PaymentPayload:
         "reference_no": request.form.get("reference_no") or request.form.get("external_number"),
         "external_reference": request.form.get("external_reference"),
         "currency": request.form.get("currency"),
-        "cash_account_id": request.form.get("cash_account_id"),
         "target_bank_account_id": request.form.get("target_bank_account_id"),
         "mode_of_payment": request.form.get("mode_of_payment"),
         "cost_center_code": request.form.get("cost_center_code"),
@@ -3999,7 +4038,6 @@ def _validate_payment_payload_structure(payload: Any) -> PaymentPayload:
         "reference_no",
         "external_reference",
         "currency",
-        "cash_account_id",
         "remarks",
     )
     if any(payload.get(field) is not None and not isinstance(payload[field], str) for field in string_fields):
@@ -4090,21 +4128,12 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     if mode_of_payment == "transferencia":
         mode_of_payment = "transfer"
     currency = cast(str | None, payload.get("currency"))
-    cash_account_id = cast(str | None, payload.get("cash_account_id"))
-    if mode_of_payment == "cash":
-        cash_account_id = _cash_account_id_from_payload(payload, payment_type, cash_account_id)
 
     # La compañía enviada por el cliente no es una autorización.  Bloquear
     # antes de validar/persistir para no filtrar validaciones a usuarios sin acceso.
     if not company:
         raise ValueError(_("La compañía es obligatoria."))
     exige_acceso_compania("cash", str(company), "crear", allow_unauthenticated=True)
-
-    # Compatibilidad: flujos legacy/document-flow pueden omitir moneda y usar la de la cuenta.
-    if not currency and mode_of_payment != "cash" and bank_account_id:
-        bank_account = database.session.get(BankAccount, bank_account_id)
-        if bank_account and bank_account.currency:
-            currency = str(bank_account.currency)
 
     _validate_payment_header(
         payment_type=payment_type,
@@ -4116,8 +4145,8 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         party_id=payload.get("party_id"),
         mode_of_payment=mode_of_payment,
         currency=currency,
-        paid_from_account_id=cash_account_id if payment_type == "pay" else None,
-        paid_to_account_id=cash_account_id if payment_type == "receive" else None,
+        paid_from_account_id=None,
+        paid_to_account_id=None,
         target_bank_account_id=target_bank_account_id,
         allow_zero_amount=_allows_fully_withheld_payment(payload, amount),
     )
@@ -4127,8 +4156,6 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         payment_type,
         bank_account_id,
         target_bank_account_id,
-        mode_of_payment=mode_of_payment,
-        cash_account_id=cash_account_id,
     )
     _validate_payment_gl_accounts(
         company=str(company),
@@ -4166,40 +4193,15 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     return payment, amount, mode_of_payment
 
 
-def _cash_account_id_from_payload(
-    payload: PaymentPayload,
-    payment_type: str,
-    selected_account_id: str | None,
-) -> str | None:
-    """Resolve the direction-specific cash account and reject mismatched GL legs."""
-    paid_from_account_id = cast(str | None, payload.get("paid_from_account_id"))
-    paid_to_account_id = cast(str | None, payload.get("paid_to_account_id"))
-    expected_account_id = paid_from_account_id if payment_type == "pay" else paid_to_account_id
-    unexpected_account_id = paid_to_account_id if payment_type == "pay" else paid_from_account_id
-    if unexpected_account_id:
-        raise ValueError(_("La cuenta de efectivo no coincide con la dirección del pago."))
-    if selected_account_id and expected_account_id and selected_account_id != expected_account_id:
-        raise ValueError(_("La cuenta de efectivo seleccionada no coincide con la cuenta del pago."))
-    return selected_account_id or expected_account_id
-
-
 def _resolve_gl_accounts(
     payload: PaymentPayload,
     payment_type: str,
     bank_account_id: str | None,
     target_bank_account_id: str | None,
-    *,
-    mode_of_payment: str,
-    cash_account_id: str | None,
 ) -> tuple[str | None, str | None]:
-    """Resolve payment GL legs from the selected cash or bank source."""
+    """Resolve payment GL legs from the selected bank or cash account."""
     if payment_type in {"pay", "receive"}:
-        return _resolve_operational_payment_gl_accounts(
-            payment_type,
-            bank_account_id,
-            mode_of_payment,
-            cash_account_id,
-        )
+        return _resolve_operational_payment_gl_accounts(payment_type, bank_account_id)
     return _resolve_internal_transfer_gl_accounts(
         payload,
         bank_account_id,
@@ -4210,14 +4212,10 @@ def _resolve_gl_accounts(
 def _resolve_operational_payment_gl_accounts(
     payment_type: str,
     bank_account_id: str | None,
-    mode_of_payment: str,
-    cash_account_id: str | None,
 ) -> tuple[str | None, str | None]:
-    """Resolve the treasury leg for pay and receive payments."""
-    account_id = cash_account_id if mode_of_payment == "cash" else None
-    if mode_of_payment != "cash":
-        bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
-        account_id = bank_account.gl_account_id if bank_account else None
+    """Resolve the treasury leg for pay and receive payments from the selected account."""
+    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+    account_id = bank_account.gl_account_id if bank_account else None
     if payment_type == "pay":
         return account_id, None
     return None, account_id
@@ -4288,21 +4286,17 @@ def _parse_payment_date(payload: PaymentPayload) -> date:
 
 
 def _get_payment_currency(currency: str | None, bank_account_id: str | None) -> str:
-    """Return the selected active currency without replacing it from the account.
+    """Return the explicitly selected active payment currency.
 
-    For legacy callers that omit currency (for example document-flow hydration),
-    infer it from the bank account when available. When currency is explicitly
-    provided it is validated and must match the selected bank account.
+    La moneda del pago debe estar definida desde el formulario y coincidir con
+    la cuenta seleccionada; no se infiere de la cuenta ni se acepta vacía.
     """
-    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
     if not currency:
-        if bank_account and bank_account.currency:
-            currency = str(bank_account.currency)
-        else:
-            raise ValueError(_("La moneda del pago es obligatoria."))
+        raise ValueError(_("La moneda del pago es obligatoria."))
     _validate_payment_currency(currency)
+    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
     if bank_account and bank_account.currency and bank_account.currency != currency:
-        raise ValueError(_("La moneda seleccionada no coincide con la moneda de la cuenta bancaria."))
+        raise ValueError(_("La moneda seleccionada no coincide con la moneda de la cuenta."))
     return currency
 
 

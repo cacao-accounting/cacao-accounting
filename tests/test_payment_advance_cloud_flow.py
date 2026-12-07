@@ -172,6 +172,7 @@ def _pagar(client, ids: dict[str, str], *, advance: bool | None, amount: str) ->
         "bank_account_id": ids["banco"],
         "posting_date": "2026-05-15",
         "paid_amount": amount,
+        "currency": "NIO",
         "party_type": "supplier",
         "party_id": ids["proveedor"],
         "lines": [],

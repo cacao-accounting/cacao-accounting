@@ -323,7 +323,7 @@ def get_banks_data(
     end_date: date | None,
 ) -> dict[str, Any]:
     """Obtiene saldos bancarios, conciliaciones y pagos pendientes."""
-    accounts = database.session.query(BankAccount).filter_by(company=company, is_active=True).all()
+    accounts = database.session.query(BankAccount).filter_by(company=company, is_active=True, account_kind="bank").all()
     base_balances, bank_balances, base_currency = _bank_balances(company, accounts, currency)
     cash_accounts = (
         database.session.query(Accounts)

@@ -1938,47 +1938,53 @@ def _validate_payment_bank_account_ownership(company: str, document: PaymentEntr
 
 
 def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> None:
-    """Revalidate the selected cash or bank GL account before payment posting."""
+    """Revalidate the selected cash/bank account and its GL before payment posting."""
     payment_type = str(document.payment_type or "").lower()
     if payment_type not in {"pay", "receive"}:
         return
     currency = str(document.currency or "")
     mode_of_payment = str(document.mode_of_payment or "").strip().lower()
-    if mode_of_payment == "cash":
-        if document.bank_account_id or document.target_bank_account_id:
-            raise PostingError(_("Un pago en efectivo no puede tener dimensiones de cuenta bancaria."))
-        account_id = document.paid_from_account_id if payment_type == "pay" else document.paid_to_account_id
-        account = database.session.get(Accounts, account_id) if account_id else None
-        if (
-            account is None
-            or account.entity != company
-            or account.account_type != "cash"
-            or not account.active
-            or not account.enabled
-            or account.group
-            or account.currency != currency
-        ):
-            raise PostingError(_("La cuenta GL de efectivo del pago ya no es válida para la compañía y moneda."))
-        return
+    expected_kind = "cash" if mode_of_payment == "cash" else "bank"
+    expected_gl_type = "cash" if expected_kind == "cash" else "bank"
 
     bank_account = database.session.get(BankAccount, document.bank_account_id) if document.bank_account_id else None
-    bank_gl = (
-        database.session.get(Accounts, bank_account.gl_account_id) if bank_account and bank_account.gl_account_id else None
-    )
+    if bank_account is not None:
+        bank_gl = database.session.get(Accounts, bank_account.gl_account_id) if bank_account.gl_account_id else None
+        account_kind = str(getattr(bank_account, "account_kind", "bank") or "bank").strip().lower()
+        if (
+            not bank_account.is_active
+            or bank_account.company != company
+            or account_kind != expected_kind
+            or not bank_account.currency
+            or bank_account.currency != currency
+            or bank_gl is None
+            or bank_gl.entity != company
+            or bank_gl.account_type != expected_gl_type
+            or not bank_gl.active
+            or not bank_gl.enabled
+            or bank_gl.group
+            or not bank_gl.currency
+            or bank_gl.currency != currency
+        ):
+            raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
+        return
+
+    # Los documentos generados por el motor documental pueden llegar con la
+    # pata GL ya resuelta (cuenta bancaria predeterminada) sin dimensión de
+    # cuenta. Se revalida la cuenta y se exige moneda explícita, sin inferirla.
+    account_id = _resolve_bank_gl_account_id(document, payment_type == "receive")
+    account = database.session.get(Accounts, account_id) if account_id else None
     if (
-        bank_account is None
-        or not bank_account.is_active
-        or bank_account.company != company
-        or bank_account.currency != currency
-        or bank_gl is None
-        or bank_gl.entity != company
-        or bank_gl.account_type != "bank"
-        or not bank_gl.active
-        or not bank_gl.enabled
-        or bank_gl.group
-        or (bank_gl.currency and bank_gl.currency != currency)
+        account is None
+        or account.entity != company
+        or account.account_type != expected_gl_type
+        or not account.active
+        or not account.enabled
+        or account.group
+        or not account.currency
+        or account.currency != currency
     ):
-        raise PostingError(_("La cuenta bancaria del pago ya no es válida para la compañía y moneda."))
+        raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
 
 
 def _create_payment_pay_entries(
