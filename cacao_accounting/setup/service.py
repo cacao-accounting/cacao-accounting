@@ -259,8 +259,8 @@ def _activate_and_set_default_currency(currency_code: str) -> None:
 
 def _grant_initial_company_access(company_code: str, *, is_initial_entity: bool) -> None:
     """Asegura que la primera compañía quede usable por el admin que la crea."""
-    del is_initial_entity
     from cacao_accounting.database import Entity, Roles, RolesUser, User, UserCompanyAccess, database
+    from cacao_accounting.runtime_mode import is_desktop_mode
 
     company = database.session.execute(database.select(Entity.code).filter_by(code=company_code)).scalar_one_or_none()
     if not company:
@@ -299,6 +299,8 @@ def _grant_initial_company_access(company_code: str, *, is_initial_entity: bool)
         if key not in existing:
             database.session.add(UserCompanyAccess(user_id=user.id, company_code=company_code))
             existing.add(key)
+        if is_initial_entity and is_desktop_mode() and not user.company:
+            user.company = company_code
 
 
 class SetupAlreadyComplete(RuntimeError):

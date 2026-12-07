@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from cacao_accounting import create_app
+from cacao_accounting.auth.permisos import Permisos
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     Book,
@@ -110,6 +111,21 @@ def _run_finalize(app, payload: dict) -> str:
             return "already-complete"
         finally:
             database.session.remove()
+
+
+def test_desktop_setup_assigns_initial_company_to_admin(setup_once_scenario):
+    """Initial Desktop setup assigns the company used for admin scope."""
+    app, ids = setup_once_scenario
+    app.config["MODO_ESCRITORIO"] = True
+    payload = _company_payload()
+
+    with app.app_context():
+        finalize_setup(payload, "nuevo", "NI", "es")
+        admin = database.session.get(User, ids["admin"])
+
+        assert admin is not None
+        assert admin.company == payload["id"]
+        assert Permisos("admin", ids["admin"]).obtener_companias_autorizadas() == [payload["id"]]
 
 
 def _retry_locked(callable_, attempts: int = 5):
