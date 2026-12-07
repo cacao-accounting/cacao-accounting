@@ -25643,6 +25643,9 @@ msgstr "Tax Identification:"
 msgid "Tipo de Documento:"
 msgstr "Document Type:"
 
+msgid "Tercero:"
+msgstr "Party:"
+
 #: cacao_accounting/templates/public/validation_result.html:69
 msgid "Número:"
 msgstr "Number:"

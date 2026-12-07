@@ -65,6 +65,12 @@
                     <div class="col-sm-4 data-label">{{ _('Tipo de Documento:') }}</div>
                     <div class="col-sm-8 data-value">{{ validation.document_type.replace('_', ' ').title() }}</div>
                 </div>
+                {% if validation.party_name %}
+                <div class="row mb-3">
+                    <div class="col-sm-4 data-label">{{ _('Tercero:') }}</div>
+                    <div class="col-sm-8 data-value">{{ validation.party_name }}</div>
+                </div>
+                {% endif %}
                 <div class="row mb-3">
                     <div class="col-sm-4 data-label">{{ _('Número:') }}</div>
                     <div class="col-sm-8 data-value">{{ validation.document_number }}</div>
