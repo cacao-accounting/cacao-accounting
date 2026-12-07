@@ -1385,7 +1385,7 @@ def create_petty_cash_expense(
             posting_date=posted_date,
             transaction_currency=fund.currency or _company_currency(company),
             journal_id=str(journal.id),
-            docstatus=1,
+            docstatus=0,
             naming_series_id=details.naming_series_id,
         )
         database.session.add(expense)
@@ -1399,6 +1399,10 @@ def create_petty_cash_expense(
             )
         except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
             pass
+        # Assign the immutable identifier while the expense is still a draft.
+        # The journal is posted in this same transaction; mark the subledger
+        # document posted only after its numbering fields are finalized.
+        expense.docstatus = 1
         if voucher is not None:
             voucher.voucher_status = "liquidado"
             voucher.expense_id = expense.id
