@@ -398,8 +398,11 @@ def compute_outstanding_amount(
     lecturas bloqueantes en MySQL para que una anulación concurrente observe
     las aplicaciones ya confirmadas y no escriba cachés sobre una foto previa.
     """
+    current_view = as_of_date is None or as_of_date >= date.today()
     if as_of_date is None:
         as_of_date = date.today()
+    if current_view and getattr(document, "docstatus", None) == 2:
+        return Decimal("0")
     posting_date = getattr(document, "posting_date", None)
     if posting_date is not None and posting_date > as_of_date:
         return Decimal("0")
@@ -457,18 +460,18 @@ def compute_outstanding_amount(
         balance += pending_amount if is_return else -pending_amount
         # Una aplicación reduce la factura origen y acerca a cero el saldo
         # firmado negativo de la nota de crédito aplicada.
-        allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date)
+        allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date, current_view=current_view)
         if is_return:
-            allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date)
+            allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date, current_view=current_view)
         balance += allocated_notes if is_return else -allocated_notes
         return _outstanding_result(balance, is_return=is_return, signed=signed)
     allocated_payments = sum(
         decimal_or_zero(reference.allocated_amount)
         for reference in _document_payment_references(document, as_of_date=as_of_date)
     )
-    allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date)
+    allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date, current_view=current_view)
     if is_return:
-        allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date)
+        allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date, current_view=current_view)
     outstanding = grand_total - allocated_payments - allocated_notes
     return _outstanding_result(outstanding, is_return=is_return, signed=signed)
 
@@ -490,6 +493,7 @@ def _note_relation_amount_subquery(
     invoice_model: Any,
     relation_types: tuple[str, ...],
     target_types: tuple[str, ...],
+    current_view: bool,
 ):
     """Construye la subconsulta de importes de notas aplicadas a un documento."""
     return (
@@ -518,7 +522,11 @@ def _note_relation_amount_subquery(
             DocumentRelation.source_type == document_type,
             DocumentRelation.source_id == document_id,
             _relation_active_at_cutoff(as_of_date),
-            DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+            (
+                DocumentRelation.created <= func.current_timestamp()
+                if current_view
+                else DocumentRelation.created < _cutoff_exclusive_start(as_of_date)
+            ),
             or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
             _document_active_at_cutoff(invoice_model, as_of_date),
             invoice_model.company == company,
@@ -537,6 +545,7 @@ def _sum_applied_note_amounts(
     company: str | None,
     as_of_date: date,
     target_types: tuple[str, ...],
+    current_view: bool,
 ) -> Decimal:
     """Suma las notas aplicadas en ventas y compras para los tipos indicados."""
     total = Decimal("0")
@@ -553,12 +562,13 @@ def _sum_applied_note_amounts(
             invoice_model=invoice_model,
             relation_types=relation_types,
             target_types=target_types,
+            current_view=current_view,
         )
         total += decimal_or_zero(database.session.execute(select(func.sum(subquery.c.amount))).scalar())
     return total
 
 
-def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
+def _compute_allocated_notes_amount(document: Any, as_of_date: date, *, current_view: bool = False) -> Decimal:
     """Suma el monto de notas de credito/debito aplicadas y posteadas al documento."""
     raw_document_type = getattr(document, "document_type", None) or getattr(document, "__tablename__", "")
     document_type = normalize_doctype(str(raw_document_type or ""))
@@ -570,6 +580,7 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
         company=company,
         as_of_date=as_of_date,
         target_types=("sales_credit_note", "sales_return", "purchase_credit_note"),
+        current_view=current_view,
     )
     debit = _sum_applied_note_amounts(
         document_type=document_type,
@@ -577,11 +588,12 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date) -> Decimal:
         company=company,
         as_of_date=as_of_date,
         target_types=("sales_debit_note", "purchase_debit_note"),
+        current_view=current_view,
     )
     return credit - debit
 
 
-def _compute_applied_credit_amount(document: Any, as_of_date: date) -> Decimal:
+def _compute_applied_credit_amount(document: Any, as_of_date: date, *, current_view: bool = False) -> Decimal:
     """Sum posted credit-note applications recorded against this document."""
     from cacao_accounting.database import ARAPLedgerEntry
 
@@ -620,7 +632,11 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date) -> Decimal:
                 DocumentRelation.target_id == document_id,
                 DocumentRelation.relation_type == "invoice_reversal",
                 _relation_active_at_cutoff(as_of_date),
-                DocumentRelation.created < _cutoff_exclusive_start(as_of_date),
+                (
+                    DocumentRelation.created <= func.current_timestamp()
+                    if current_view
+                    else DocumentRelation.created < _cutoff_exclusive_start(as_of_date)
+                ),
                 or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
                 _document_active_at_cutoff(source_model, as_of_date),
                 source_model.company == company,

@@ -3075,6 +3075,7 @@ def _persist_sales_reversal_relation(invoice: SalesInvoice) -> None:
     )
     new_relation.revision = next_relation_revision(new_relation)
     database.session.add(new_relation)
+    database.session.flush()
     _refresh_sales_reversal_source(invoice)
 
 

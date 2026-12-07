@@ -561,6 +561,30 @@ def post_document_ar_ap(document: Any, entries: Iterable[GLEntry]) -> list[ARAPL
     return [movement]
 
 
+def _refresh_reversal_document_caches(document: Any) -> None:
+    """Refresh a credit/debit note and its invoice after its state changes."""
+    document_type = _document_type(document)
+    if document_type not in {
+        "sales_credit_note",
+        "sales_debit_note",
+        "sales_return",
+        "purchase_credit_note",
+        "purchase_debit_note",
+    }:
+        return
+
+    from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
+
+    refresh_outstanding_amount_cache(document, for_update=True)
+    source_id = getattr(document, "reversal_of", None)
+    if not source_id:
+        return
+    source_model = SalesInvoice if document_type.startswith("sales_") else PurchaseInvoice
+    source = database.session.get(source_model, str(source_id))
+    if source is not None and str(source.company) == str(document.company):
+        refresh_outstanding_amount_cache(source, for_update=True)
+
+
 def _populate_existing_payment_opening_books(
     existing_opening: ARAPLedgerEntry,
     document: PaymentEntry,
@@ -2206,6 +2230,7 @@ def cancel_document_ar_ap(document: Any, *, cancellation_date: date | None = Non
     reversals = [_reverse_arap_movement(original, document, cancellation_date) for original in originals]
     if isinstance(document, PaymentEntry):
         _refresh_reversed_payment_targets(originals)
+    _refresh_reversal_document_caches(document)
     return reversals
 
 
