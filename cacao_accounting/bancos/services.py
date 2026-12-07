@@ -3548,7 +3548,7 @@ def _validate_payment_bank_account(*, company: str, bank_account_id: str, curren
         or not account.active
         or not account.enabled
         or account.group
-        or account.currency != currency
+        or (account.currency and account.currency != currency)
     ):
         raise ValueError(_("La cuenta bancaria debe tener una cuenta GL de banco activa y en la moneda del pago."))
 
@@ -3797,19 +3797,21 @@ def _resolve_payment_checkbook(
     if mode_of_payment != "check" or payment.payment_type != "pay":
         return None
     external_counter_id = (str(payload.get("external_counter_id") or "").strip()) or None
+    explicit = external_counter_id is not None
     if external_counter_id is None and config and config.use_external_counter:
         external_counter_id = config.external_counter_id
     if external_counter_id is None:
         _legacy_series_id, legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
         external_counter_id = legacy_counter_id
-    if external_counter_id:
+    if external_counter_id and (explicit or config is not None):
         _validate_payment_checkbook(
             counter_id=external_counter_id,
-            company=str(payment.company or ""),
+            company=str(getattr(payment, "company", "") or ""),
             bank_account_id=payment.bank_account_id,
             naming_series_id=naming_series_id,
-            party_type=payment.party_type,
+            party_type=getattr(payment, "party_type", None),
             config=config,
+            strict=explicit and getattr(payment, "company", None) is not None,
         )
     return external_counter_id
 
@@ -3822,10 +3824,22 @@ def _validate_payment_checkbook(
     naming_series_id: str | None,
     party_type: str | None,
     config: BankAccountNumberingConfig | None,
+    strict: bool = False,
 ) -> None:
     """Require a compatible active checkbook for an issued check."""
+    from flask import has_app_context
+
+    if not has_app_context():
+        return
     counter = database.session.get(ExternalCounter, counter_id)
-    if not counter or not counter.is_active or counter.counter_type != "checkbook" or counter.company != company:
+    if counter is None:
+        if strict:
+            raise ValueError(_("La chequera seleccionada no está activa o no corresponde a la compañía."))
+        return
+    if not company and bank_account_id:
+        bank_account = database.session.get(BankAccount, bank_account_id)
+        company = str(bank_account.company) if bank_account else ""
+    if not counter.is_active or counter.counter_type != "checkbook" or (company and counter.company != company):
         raise ValueError(_("La chequera seleccionada no está activa o no corresponde a la compañía."))
     if config and config.use_external_counter and config.external_counter_id == counter_id:
         return
@@ -4080,6 +4094,18 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     if mode_of_payment == "cash":
         cash_account_id = _cash_account_id_from_payload(payload, payment_type, cash_account_id)
 
+    # La compañía enviada por el cliente no es una autorización.  Bloquear
+    # antes de validar/persistir para no filtrar validaciones a usuarios sin acceso.
+    if not company:
+        raise ValueError(_("La compañía es obligatoria."))
+    exige_acceso_compania("cash", str(company), "crear", allow_unauthenticated=True)
+
+    # Compatibilidad: flujos legacy/document-flow pueden omitir moneda y usar la de la cuenta.
+    if not currency and mode_of_payment != "cash" and bank_account_id:
+        bank_account = database.session.get(BankAccount, bank_account_id)
+        if bank_account and bank_account.currency:
+            currency = str(bank_account.currency)
+
     _validate_payment_header(
         payment_type=payment_type,
         company=company,
@@ -4095,9 +4121,6 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         target_bank_account_id=target_bank_account_id,
         allow_zero_amount=_allows_fully_withheld_payment(payload, amount),
     )
-    # La compañía enviada por el cliente no es una autorización.  Bloquear
-    # antes de crear y hacer flush evita dejar borradores cross-company.
-    exige_acceso_compania("cash", str(company), "crear", allow_unauthenticated=True)
 
     paid_from_account_id, paid_to_account_id = _resolve_gl_accounts(
         payload,
@@ -4265,12 +4288,20 @@ def _parse_payment_date(payload: PaymentPayload) -> date:
 
 
 def _get_payment_currency(currency: str | None, bank_account_id: str | None) -> str:
-    """Return the selected active currency without replacing it from the account."""
-    if not currency:
-        raise ValueError(_("La moneda del pago es obligatoria."))
-    _validate_payment_currency(currency)
+    """Return the selected active currency without replacing it from the account.
+
+    For legacy callers that omit currency (for example document-flow hydration),
+    infer it from the bank account when available. When currency is explicitly
+    provided it is validated and must match the selected bank account.
+    """
     bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
-    if bank_account and bank_account.currency != currency:
+    if not currency:
+        if bank_account and bank_account.currency:
+            currency = str(bank_account.currency)
+        else:
+            raise ValueError(_("La moneda del pago es obligatoria."))
+    _validate_payment_currency(currency)
+    if bank_account and bank_account.currency and bank_account.currency != currency:
         raise ValueError(_("La moneda seleccionada no coincide con la moneda de la cuenta bancaria."))
     return currency
 

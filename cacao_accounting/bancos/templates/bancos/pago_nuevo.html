@@ -856,7 +856,7 @@
               is_active: function() { return "True" }
             },
             filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type"],
-            requiredFilters: ["company", "currency"],
+            requiredFilters: ["company"],
             preload: true,
             loadOnFilterChange: true,
             preloadOnFocus: true,
@@ -882,7 +882,7 @@
               is_group: function() { return "False" }
             },
             filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type"],
-            requiredFilters: ["company", "currency"],
+            requiredFilters: ["company"],
             preload: true,
             loadOnFilterChange: true,
             preloadOnFocus: true,
@@ -905,9 +905,9 @@
             name: "naming_series_id",
             filters: {
               company: { selector: "#company_val" },
-              entity_type: function() { return header.payment_type === 'pay' ? 'bank_payment' : 'bank_receipt' }
+              entity_type: function() { return header.payment_type === "pay" ? "bank_payment" : "bank_receipt" }
             },
-            filterSources: ["#company_val", "#payment_type", "#bank_account_val"],
+            filterSources: ["#company_val", "#payment_type"],
             requiredFilters: ["company"],
             preload: true,
             loadOnFilterChange: true,

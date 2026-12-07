@@ -1962,7 +1962,9 @@ def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> 
         return
 
     bank_account = database.session.get(BankAccount, document.bank_account_id) if document.bank_account_id else None
-    bank_gl = database.session.get(Accounts, bank_account.gl_account_id) if bank_account and bank_account.gl_account_id else None
+    bank_gl = (
+        database.session.get(Accounts, bank_account.gl_account_id) if bank_account and bank_account.gl_account_id else None
+    )
     if (
         bank_account is None
         or not bank_account.is_active
@@ -1974,7 +1976,7 @@ def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> 
         or not bank_gl.active
         or not bank_gl.enabled
         or bank_gl.group
-        or bank_gl.currency != currency
+        or (bank_gl.currency and bank_gl.currency != currency)
     ):
         raise PostingError(_("La cuenta bancaria del pago ya no es válida para la compañía y moneda."))
 
