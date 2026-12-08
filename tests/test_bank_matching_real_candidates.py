@@ -221,6 +221,91 @@ def test_candidato_gl_usa_tasa_historica_y_omite_sin_tasa_valida(entorno_contabl
             assert gl_candidates == []
 
 
+def test_candidato_gl_convierte_desde_la_moneda_del_libro_activo(entorno_contable_aislado):
+    """La valoración de la partida usa la moneda funcional persistida por libro."""
+    with entorno_contable_aislado.app.app_context():
+        for code, name in (("NIO", "Córdoba"), ("USD", "Dólar"), ("EUR", "Euro")):
+            if database.session.execute(select(Currency.id).filter_by(code=code)).scalar_one_or_none() is None:
+                database.session.add(Currency(code=code, name=name, decimals=2, active=True, default=False))
+        database.session.flush()
+        book = database.session.execute(select(Book).filter_by(entity="cacao", is_primary=True)).scalar_one()
+        book.currency = "USD"
+        rates_date = FECHA.replace(day=1)
+        database.session.execute(
+            delete(ExchangeRate).where(
+                or_(
+                    and_(ExchangeRate.origin == "USD", ExchangeRate.destination == "EUR"),
+                    and_(ExchangeRate.origin == "EUR", ExchangeRate.destination == "USD"),
+                    and_(ExchangeRate.origin == "NIO", ExchangeRate.destination == "EUR"),
+                    and_(ExchangeRate.origin == "EUR", ExchangeRate.destination == "NIO"),
+                )
+            )
+        )
+        database.session.add_all(
+            [
+                ExchangeRate(origin="USD", destination="EUR", date=rates_date, rate=Decimal("0.9")),
+                ExchangeRate(origin="NIO", destination="EUR", date=rates_date, rate=Decimal("0.8")),
+            ]
+        )
+        bank_gl = Accounts(
+            entity="cacao",
+            code=f"BANK-BOOK-FX-{uuid4().hex[:8]}",
+            name="Banco de libro USD",
+            classification="asset",
+            account_type="bank",
+            currency="USD",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        bank = Bank(name=f"Banco EUR {uuid4().hex[:8]}", is_active=True)
+        database.session.add_all([bank_gl, bank])
+        database.session.flush()
+        bank_account = BankAccount(
+            bank_id=bank.id,
+            company="cacao",
+            account_name="Cuenta EUR",
+            account_no=f"EUR-{uuid4().hex[:8]}",
+            currency="EUR",
+            gl_account_id=bank_gl.id,
+            is_active=True,
+        )
+        database.session.add(bank_account)
+        database.session.flush()
+        gl_entry = GLEntry(
+            posting_date=FECHA,
+            company="cacao",
+            ledger_id=book.id,
+            account_id=bank_gl.id,
+            debit=Decimal("100"),
+            credit=Decimal("0"),
+            account_currency=None,
+            company_currency="USD",
+            bank_account_id=bank_account.id,
+            voucher_type="journal_entry",
+            voucher_id=uuid4().hex,
+        )
+        transaction = BankTransaction(
+            bank_account_id=bank_account.id,
+            posting_date=FECHA,
+            deposit=Decimal("90"),
+            withdrawal=Decimal("0"),
+        )
+        database.session.add_all([gl_entry, transaction])
+        database.session.commit()
+
+        candidates = find_bank_reconciliation_candidates(
+            transaction.id,
+            days_tolerance=0,
+            amount_tolerance=Decimal("0"),
+        )
+
+        gl_candidates = [candidate for candidate in candidates if candidate.reference_id == gl_entry.id]
+        assert len(gl_candidates) == 1
+        assert gl_candidates[0].amount == Decimal("90.00")
+        assert gl_candidates[0].status == "exact"
+
+
 def test_destinos_reales_distintos_quedan_ambiguos(entorno_contable_aislado):
     """Dos pagos reales elegibles no producen conciliación automática."""
     app = entorno_contable_aislado.app

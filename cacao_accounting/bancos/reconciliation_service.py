@@ -189,30 +189,30 @@ def _convert_gl_amount_to_bank_currency(entry: GLEntry, bank_currency: str, comp
     """Resolve a GL amount expressed in the bank transaction currency.
 
     When the GL entry currency differs from the bank currency, the amount is
-    converted from the entry's company currency using historical exchange rates.
+    converted from the active book's currency using historical exchange rates.
     """
-    entry_currency = str(entry.account_currency or entry.company_currency or company_currency or "")
+    book_currency = str(entry.company_currency or company_currency or "")
+    entry_currency = str(entry.account_currency or book_currency)
     account_currency_amount = entry.debit_in_account_currency or entry.credit_in_account_currency
     company_amount = _gl_amount(entry)
 
     if entry_currency == bank_currency and account_currency_amount is not None:
         return _decimal_value(account_currency_amount)
 
-    if bank_currency == company_currency:
+    if bank_currency == book_currency:
         return company_amount
 
-    if not company_currency:
+    if not book_currency:
         raise BankReconciliationError(_("La entrada GL no tiene moneda funcional para convertirla."))
 
-    # ``debit``/``credit`` are persisted in the company currency.  The
-    # account-currency amount is only authoritative when the bank itself uses
-    # that currency (handled above); otherwise convert the functional amount.
-    rate = _lookup_exchange_rate(company_currency, bank_currency, entry.posting_date)
+    # ``debit``/``credit`` use the active book's currency. The entity's
+    # functional currency can differ, so resolve from the persisted GL context.
+    rate = _lookup_exchange_rate(book_currency, bank_currency, entry.posting_date)
     if rate is None:
         raise BankReconciliationError(
             _("No existe tipo de cambio para %(company_currency)s -> %(bank_currency)s en %(posting_date)s.")
             % {
-                "company_currency": company_currency,
+                "company_currency": book_currency,
                 "bank_currency": bank_currency,
                 "posting_date": entry.posting_date,
             }
