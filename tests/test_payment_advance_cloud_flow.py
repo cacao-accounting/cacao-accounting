@@ -784,45 +784,89 @@ def _crear_regla_retencion_tax(app) -> tuple[str, str]:
         return str(tax_account.id), str(rule.id)
 
 
-def _registrar_pago_con_retencion(client, ids: dict[str, str], rule_id: str) -> str:
-    """Crea y aprueba un pago con retención por las rutas públicas."""
+def _previsualizar_retencion(client, ids: dict[str, str], base_amount: Decimal, rule_id: str) -> list[dict[str, Any]]:
+    """Obtiene las líneas calculadas por el endpoint fiscal usado por el formulario."""
+    response = client.post(
+        "/api/fiscal/preview",
+        json={
+            "document_type": "payment_entry",
+            "payment_type": "pay",
+            "company": "cacao",
+            "posting_date": "2026-05-15",
+            "currency": "NIO",
+            "party_type": "supplier",
+            "party_id": ids["proveedor"],
+            "lines": [
+                {
+                    "uid": "PAYMENT-REF",
+                    "item_code": "PAYMENT",
+                    "item_name": "Payment",
+                    "qty": "1",
+                    "rate": str(base_amount),
+                    "amount": str(base_amount),
+                }
+            ],
+            "tax_lines": [],
+        },
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    result = response.get_json()
+    assert result is not None and result["errors"] == []
+    tax_lines = result["tax_lines"]
+    assert len(tax_lines) == 1
+    assert tax_lines[0]["source_rule_id"] == rule_id
+    assert Decimal(tax_lines[0]["base_amount"]) == base_amount
+    return tax_lines
+
+
+def _registrar_pago_con_retencion(client, ids: dict[str, str], amounts: tuple[Decimal, Decimal], rule_id: str) -> str:
+    """Crea y aprueba un pago con la retención retornada por preview."""
+    base_amount, withholding_amount = amounts
+    tax_lines = _previsualizar_retencion(client, ids, base_amount, rule_id)
+    assert Decimal(tax_lines[0]["amount"]) == withholding_amount
     payment_id = _pagar(
         client,
         ids,
         advance=None,
-        amount="22.50",
+        amount=str(base_amount - withholding_amount),
         options={
             "lines": [
                 {
                     "reference_type": "purchase_invoice",
                     "reference_id": ids["factura"],
-                    "allocated_amount": "25",
+                    "allocated_amount": str(base_amount),
                     "payment_exchange_rate": "1",
                 }
             ],
-            "tax_lines": [
-                {
-                    "source_rule_id": rule_id,
-                    "manual": False,
-                    "concept": "withholding",
-                    "type": "withholding",
-                    "calculation_method": "percentage",
-                    "base_amount": "25",
-                    "rate": "10",
-                    "amount": "2.50",
-                    "accounting_treatment": "separate_tax_account",
-                    "affects_document_total": False,
-                }
-            ],
+            "tax_lines": tax_lines,
         },
     )
     _aprobar(client, payment_id)
     return payment_id
 
 
-def _verificar_asiento_retencion(app, payment_id: str, tax_account_id: str) -> None:
+def _sumar_asiento_por_libro(payment_entries, bank_gl_account_id: str) -> tuple[dict, dict[str, Decimal]]:
+    """Calcula balance y crédito bancario por cada libro activo."""
+    grouped: dict[str, tuple[Decimal, Decimal]] = {}
+    bank_by_ledger: dict[str, Decimal] = {}
+    for entry in payment_entries:
+        ledger_id = str(entry.ledger_id)
+        debit, credit = grouped.get(ledger_id, (Decimal("0"), Decimal("0")))
+        grouped[ledger_id] = (debit + entry.debit, credit + entry.credit)
+        if entry.account_id == bank_gl_account_id:
+            bank_by_ledger[ledger_id] = bank_by_ledger.get(ledger_id, Decimal("0")) + (entry.credit - entry.debit)
+    return grouped, bank_by_ledger
+
+
+def _verificar_asiento_retencion(
+    app, payment_id: str, tax_account_id: str, base_amount: Decimal, withholding_amount: Decimal
+) -> None:
     """Comprueba pasivo fiscal, AP bruto y balance por libro."""
     with app.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        assert payment is not None
+        bank_account = database.session.get(BankAccount, payment.bank_account_id)
+        assert bank_account is not None and bank_account.gl_account_id
         payment_entries = (
             database.session.execute(
                 database.select(GLEntry).where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == payment_id)
@@ -837,13 +881,11 @@ def _verificar_asiento_retencion(app, payment_id: str, tax_account_id: str) -> N
         payable_total = sum(
             (entry.debit - entry.credit for entry in payment_entries if entry.account_id in payable_ids), Decimal("0")
         )
-        grouped: dict[str, tuple[Decimal, Decimal]] = {}
-        for entry in payment_entries:
-            debit, credit = grouped.get(str(entry.ledger_id), (Decimal("0"), Decimal("0")))
-            grouped[str(entry.ledger_id)] = (debit + entry.debit, credit + entry.credit)
-        assert tax_lines and all(entry.credit == Decimal("2.50") for entry in tax_lines)
+        grouped, bank_by_ledger = _sumar_asiento_por_libro(payment_entries, bank_account.gl_account_id)
+        assert tax_lines and all(entry.credit == withholding_amount for entry in tax_lines)
         assert all(entry.debit == Decimal("0") for entry in tax_lines)
-        assert payable_total == Decimal("25") * len(grouped)
+        assert payable_total == base_amount * len(grouped)
+        assert bank_by_ledger and all(amount == base_amount - withholding_amount for amount in bank_by_ledger.values())
         assert grouped and all(debit == credit for debit, credit in grouped.values())
 
     from cacao_accounting.contabilidad.default_accounts import validate_gl_account_usage
@@ -852,8 +894,11 @@ def _verificar_asiento_retencion(app, payment_id: str, tax_account_id: str) -> N
         validate_gl_account_usage(tax_account_id, "bank_transaction")
 
 
-def _verificar_pago_retencion_publicado(app, ids: dict[str, str], payment_id: str, tax_account_id: str) -> None:
+def _verificar_pago_retencion_publicado(
+    app, ids: dict[str, str], payment_id: str, tax_account_id: str, amounts: tuple[Decimal, Decimal]
+) -> None:
     """Comprueba saldo liquidado, certificado y asiento del pago."""
+    base_amount, withholding_amount = amounts
     with app.app_context():
         payment = database.session.get(PaymentEntry, payment_id)
         invoice = database.session.get(PurchaseInvoice, ids["factura"])
@@ -862,8 +907,14 @@ def _verificar_pago_retencion_publicado(app, ids: dict[str, str], payment_id: st
         ).scalar_one_or_none()
         assert payment is not None and payment.docstatus == 1
         assert invoice is not None and invoice.outstanding_amount == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice.id) == Decimal("0")
         assert certificate is not None and certificate.docstatus == 1 and certificate.status == "issued"
-    _verificar_asiento_retencion(app, payment_id, tax_account_id)
+        assert certificate.gross_amount == base_amount
+        assert certificate.withheld_amount == withholding_amount
+        assert certificate.cash_amount == base_amount - withholding_amount
+        certificate_lines = json.loads(certificate.lines_json)
+        assert any(line["account_id"] == tax_account_id for line in certificate_lines)
+    _verificar_asiento_retencion(app, payment_id, tax_account_id, base_amount, withholding_amount)
 
 
 def _anular_pago_retencion(client, payment_id: str) -> None:
@@ -875,7 +926,7 @@ def _anular_pago_retencion(client, payment_id: str) -> None:
     assert response.status_code == 302
 
 
-def _verificar_retorno_de_saldo_por_anulacion(app, ids: dict[str, str], payment_id: str) -> None:
+def _verificar_retorno_de_saldo_por_anulacion(app, ids: dict[str, str], payment_id: str, base_amount: Decimal) -> None:
     """Comprueba que anular devuelve el saldo y cancela el certificado."""
     with app.app_context():
         database.session.remove()
@@ -883,24 +934,35 @@ def _verificar_retorno_de_saldo_por_anulacion(app, ids: dict[str, str], payment_
         certificate = database.session.execute(
             database.select(WithholdingCertificate).filter_by(payment_id=payment_id)
         ).scalar_one()
-        assert invoice is not None and invoice.outstanding_amount == Decimal("25")
+        assert invoice is not None and invoice.outstanding_amount == base_amount
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice.id) == base_amount
         assert certificate.docstatus == 2 and certificate.status == "cancelled"
 
 
-def test_retencion_usa_pasivo_tax_al_contabilizar_pago_2589(entorno_contable_aislado):
-    """La retención usa su pasivo tax y reconcilia antes y después de anular."""
-    app = entorno_contable_aislado.app
-    ids = _preparar(app)
+@pytest.mark.parametrize(
+    ("invoice_amount", "withholding_amount"),
+    [(Decimal("25"), Decimal("2.50")), (Decimal("1000"), Decimal("100"))],
+    ids=["monto-de-regresion", "cert-18-05"],
+)
+def test_retencion_usa_pasivo_tax_al_contabilizar_pago_2589(
+    entorno_contable_sqlite_persistente, invoice_amount: Decimal, withholding_amount: Decimal
+):
+    """La retención de preview, contabilización y reversión coincide."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    ids = _preparar(app, invoice_amount=invoice_amount)
     client = _cliente_autenticado(app)
     try:
         tax_account_id, rule_id = _crear_regla_retencion_tax(app)
-        payment_id = _registrar_pago_con_retencion(client, ids, rule_id)
-        _verificar_pago_retencion_publicado(app, ids, payment_id, tax_account_id)
+        amounts = (invoice_amount, withholding_amount)
+        payment_id = _registrar_pago_con_retencion(client, ids, amounts, rule_id)
+        _verificar_pago_retencion_publicado(app, ids, payment_id, tax_account_id, amounts)
         _anular_pago_retencion(client, payment_id)
-        _verificar_retorno_de_saldo_por_anulacion(app, ids, payment_id)
+        _verificar_retorno_de_saldo_por_anulacion(app, ids, payment_id, invoice_amount)
 
-        replacement_id = _registrar_pago_con_retencion(client, ids, rule_id)
-        _verificar_pago_retencion_publicado(app, ids, replacement_id, tax_account_id)
+        replacement_id = _registrar_pago_con_retencion(client, ids, amounts, rule_id)
+        _verificar_pago_retencion_publicado(app, ids, replacement_id, tax_account_id, amounts)
         with app.app_context():
             certificates = (
                 database.session.execute(
