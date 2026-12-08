@@ -275,6 +275,44 @@ def test_caja_se_crea_sin_banco_y_banco_sin_banco_se_rechaza(entorno_contable_ai
     assert "Seleccione un banco activo." in bank_response.get_data(as_text=True)
 
 
+def test_varias_cajas_virtuales_comparten_cuenta_gl(entorno_contable_aislado):
+    """Varias cajas BankAccount pueden operar sobre una misma cuenta contable."""
+    env = entorno_contable_aislado
+    client = _client(env)
+    suffix = uuid4().hex[:6].upper()
+    with env.app.app_context():
+        cash_gl = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1101")).scalar_one()
+        cash_gl_id = cash_gl.id
+
+    for label in ("PRINCIPAL", "SUCURSAL"):
+        response = client.post(
+            "/cash_management/bank-account/new",
+            data={
+                "bank_id": "",
+                "company": "cacao",
+                "account_kind": "cash",
+                "account_name": f"Caja virtual {label} {suffix}",
+                "account_no": f"CAJA-{label}-{suffix}",
+                "iban": "",
+                "currency": "NIO",
+                "gl_account_id": cash_gl_id,
+                "default_naming_series_id": "",
+                "default_external_counter_id": "",
+            },
+        )
+        assert response.status_code == 302
+
+    with env.app.app_context():
+        boxes = (
+            database.session.execute(select(BankAccount).where(BankAccount.account_no.like(f"CAJA-%-{suffix}")))
+            .scalars()
+            .all()
+        )
+        assert len(boxes) == 2
+        assert {box.account_kind for box in boxes} == {"cash"}
+        assert {box.gl_account_id for box in boxes} == {cash_gl_id}
+
+
 def test_formulario_de_pago_carga_serie_y_chequera_mapeadas(entorno_contable_aislado):
     """Al elegir la cuenta, el formulario aplica serie y contador mapeados."""
     env = entorno_contable_aislado

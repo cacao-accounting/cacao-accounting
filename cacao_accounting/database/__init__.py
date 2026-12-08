@@ -3271,6 +3271,9 @@ class BankAccount(database.Model, BaseTabla):  # type: ignore[name-defined]
     consultando ``SUM(debit - credit)`` en ``GLEntry``. Este es el diseño
     correcto de partida doble: el saldo siempre se calcula desde el libro
     mayor, nunca se almacena redundante.
+
+    ``account_kind="cash"`` representa cajas virtuales. Varias cajas pueden
+    compartir la misma cuenta contable GL y conservar identidad operativa propia.
     """
 
     __tablename__ = "bank_account"
