@@ -2420,6 +2420,7 @@ def _create_payment_target(payload: dict[str, Any], *, commit: bool = True) -> d
         posting_date = parse_posting_date(payload.get("posting_date"))
     except IdentifierConfigurationError as exc:
         raise _document_flow_error(str(exc), 400) from exc
+    bank_account = _load_payment_target_bank_account(company, payload.get("bank_account_id"))
     selected_lines = payload.get("lines") or []
     sources = [
         {
@@ -2437,7 +2438,6 @@ def _create_payment_target(payload: dict[str, Any], *, commit: bool = True) -> d
     if prepared["conflicts"] or len(prepared["lines"]) != len(selected_lines):
         raise _document_flow_error(_("La factura origen no coincide con el tercero del pago."), 409)
     payload = {**prepared["header"], **payload}
-    bank_account = _load_payment_bank_account(payload)
     payment = _build_payment_target_payment(company, posting_date, payload)
     assign_payment_identifier(payment, bank_account, posting_date, payload)
     total = _apply_payment_target_lines(payment, company, payload, prepared["lines"])
@@ -2445,16 +2445,6 @@ def _create_payment_target(payload: dict[str, Any], *, commit: bool = True) -> d
     if commit:
         database.session.commit()
     return _payment_target_result(payment)
-
-
-def _load_payment_bank_account(payload: dict[str, Any]) -> Any:
-    """Carga la cuenta bancaria opcional para un pago destino."""
-    from cacao_accounting.database import BankAccount
-
-    bank_account_id = payload.get("bank_account_id")
-    if not bank_account_id:
-        return None
-    return database.session.get(BankAccount, bank_account_id)
 
 
 def _build_payment_target_payment(company: str | None, posting_date: Any, payload: dict[str, Any]) -> PaymentEntry:
