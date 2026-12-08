@@ -33,6 +33,7 @@ from cacao_accounting.database import (
     Item,
     Party,
     PaymentEntry,
+    PaymentExternalReference,
     PaymentReference,
     PurchaseInvoice,
     PurchaseInvoiceItem,
@@ -622,6 +623,124 @@ def test_pago_parcial_exceso_y_cierre_de_factura_2590(entorno_contable_aislado):
         assert ids["factura"] not in page
         assert "PI-1704-" not in page
     finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            defaults.exchange_loss_account_id = ids["previous_exchange_loss"]
+            database.session.commit()
+
+
+def test_referencia_externa_append_only_con_controles_activos_2591(entorno_contable_aislado):
+    """Agrega/corrige referencia externa sin alterar un pago publicado."""
+    app = entorno_contable_aislado.app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    previous_desktop = app.config.get("MODO_ESCRITORIO")
+    previous_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    try:
+        payment_id = _pagar(
+            client,
+            ids,
+            advance=None,
+            amount="25",
+            options={
+                "lines": [
+                    {
+                        "reference_type": "purchase_invoice",
+                        "reference_id": ids["factura"],
+                        "allocated_amount": "25",
+                        "payment_exchange_rate": "1",
+                    }
+                ]
+            },
+        )
+        _aprobar(client, payment_id)
+        with app.app_context():
+            database.session.remove()
+            payment = database.session.get(PaymentEntry, payment_id)
+            invoice = database.session.get(PurchaseInvoice, ids["factura"])
+            assert payment is not None and payment.docstatus == 1
+            assert invoice is not None and invoice.outstanding_amount == Decimal("0")
+            payment_state = (payment.paid_amount, payment.reference_no, payment.docstatus)
+            financial_state = (
+                tuple(
+                    database.session.execute(
+                        database.select(GLEntry.id).where(
+                            GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == payment_id
+                        )
+                    ).scalars()
+                ),
+                tuple(
+                    database.session.execute(
+                        database.select(ARAPLedgerEntry.id).where(ARAPLedgerEntry.document_id == payment_id)
+                    ).scalars()
+                ),
+                tuple(
+                    database.session.execute(
+                        database.select(PaymentReference.id).where(PaymentReference.payment_id == payment_id)
+                    ).scalars()
+                ),
+            )
+
+        for reference in ("TRF-2591-A", "TRF-2591-B"):
+            response = client.post(
+                f"/cash_management/payment/{payment_id}/external-reference",
+                data={"external_reference": reference},
+            )
+            assert response.status_code == 302
+
+        detail = client.get(f"/cash_management/payment/{payment_id}")
+        assert "TRF-2591-B" in detail.get_data(as_text=True)
+        with app.app_context():
+            payment = database.session.get(PaymentEntry, payment_id)
+            invoice = database.session.get(PurchaseInvoice, ids["factura"])
+            versions = (
+                database.session.execute(
+                    database.select(PaymentExternalReference)
+                    .where(PaymentExternalReference.payment_id == payment_id)
+                    .order_by(PaymentExternalReference.version)
+                )
+                .scalars()
+                .all()
+            )
+            assert payment is not None and (payment.paid_amount, payment.reference_no, payment.docstatus) == payment_state
+            assert invoice is not None and invoice.outstanding_amount == Decimal("0")
+            assert (
+                tuple(
+                    database.session.execute(
+                        database.select(GLEntry.id).where(
+                            GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == payment_id
+                        )
+                    ).scalars()
+                ),
+                tuple(
+                    database.session.execute(
+                        database.select(ARAPLedgerEntry.id).where(ARAPLedgerEntry.document_id == payment_id)
+                    ).scalars()
+                ),
+                tuple(
+                    database.session.execute(
+                        database.select(PaymentReference.id).where(PaymentReference.payment_id == payment_id)
+                    ).scalars()
+                ),
+            ) == financial_state
+            assert [(row.version, row.external_reference) for row in versions] == [
+                (1, "TRF-2591-A"),
+                (2, "TRF-2591-B"),
+            ]
+            assert all(row.created_by for row in versions)
+    finally:
+        if previous_desktop is None:
+            app.config.pop("MODO_ESCRITORIO", None)
+        else:
+            app.config["MODO_ESCRITORIO"] = previous_desktop
+        if previous_controls is None:
+            app.config.pop("INTERNAL_CONTROLS_ENFORCE", None)
+        else:
+            app.config["INTERNAL_CONTROLS_ENFORCE"] = previous_controls
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
             defaults.supplier_advance_account_id = ids["previous_advance"]
