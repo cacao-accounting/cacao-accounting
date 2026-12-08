@@ -1191,6 +1191,30 @@ def _apply_request_filters(
         clean_values = [value for value in values if value != ""]
         if clean_values:
             statement = _apply_single_request_filter(statement, spec, filter_name, clean_values, filters)
+    if spec.model is BankAccount:
+        statement = statement.join(Accounts, BankAccount.gl_account_id == Accounts.id)
+        statement = statement.where(
+            Accounts.active.is_(True),
+            Accounts.enabled.is_(True),
+            Accounts.group.is_(False),
+        )
+        account_kind_values = filters.get("account_kind", [])
+        if account_kind_values:
+            expected_gl_types = [
+                "cash" if str(value).lower() == "cash" else "bank"
+                for value in account_kind_values
+                if str(value).lower() in {"bank", "cash"}
+            ]
+            if expected_gl_types:
+                statement = statement.where(Accounts.account_type.in_(expected_gl_types))
+        company_values = filters.get("company", [])
+        if company_values:
+            statement = statement.where(Accounts.entity.in_(company_values))
+        currency_values = filters.get("currency", [])
+        if currency_values:
+            statement = statement.where(
+                or_(Accounts.currency.is_(None), Accounts.currency.in_(currency_values))
+            )
     return statement
 
 

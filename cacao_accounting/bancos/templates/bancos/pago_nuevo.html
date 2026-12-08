@@ -893,6 +893,7 @@
               company: { selector: "#company_val" },
               currency: { selector: "#currency_val" },
               payment_type: { selector: "#payment_type" },
+              mode_of_payment: { selector: "#mode_of_payment_val" },
               account_kind: function() { return "bank" },
               is_active: function() { return "True" }
             },
@@ -919,6 +920,7 @@
               company: { selector: "#company_val" },
               currency: { selector: "#currency_val" },
               payment_type: { selector: "#payment_type" },
+              mode_of_payment: { selector: "#mode_of_payment_val" },
               account_kind: function() { return "cash" },
               is_active: function() { return "True" }
             },
@@ -990,6 +992,7 @@
               autoSelectDefault: true,
               syncModel: "header.external_counter_id",
               syncLabelModel: "header.external_counter_label",
+              preserveSelectionOnFilterChange: true,
               onSelect: function(opt) {
                 header.external_counter_id = opt.value;
                 header.external_counter_label = opt.display_name || "";
@@ -1478,7 +1481,7 @@
                               <label class="form-label text-muted small mb-1">{{ _('Cuenta contable') }}</label>
                               <div class="ca-smart-select" x-data='smartSelect({
                                   doctype: "account",
-                                  name: "modal_payment_tax_account",
+                                  name: "tax_account_id",
                                   filters: { company: { selector: "#company_val" } },
                                   filterSources: ["#company_val"],
                                   requiredFilters: ["company"],

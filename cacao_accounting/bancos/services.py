@@ -3579,8 +3579,7 @@ def _validate_payment_bank_account(*, company: str, bank_account_id: str, curren
         or not account.active
         or not account.enabled
         or account.group
-        or not account.currency
-        or account.currency != currency
+        or (account.currency is not None and account.currency != currency)
     ):
         raise ValueError(_("La cuenta seleccionada debe tener una cuenta GL activa y en la moneda del pago."))
 

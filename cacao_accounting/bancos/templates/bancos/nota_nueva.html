@@ -133,7 +133,11 @@
         <div class="ca-smart-select" x-data='smartSelect({
             doctype: "bank_account",
             name: "bank_account_id",
-            filters: { company: { selector: "#company" }, is_active: function() { return "True" } },
+            filters: {
+              company: { selector: "#company" },
+              account_kind: function() { return "bank" },
+              is_active: function() { return "True" }
+            },
             filterSources: ["#company"],
             onSelect: function(opt) { $dispatch("bank-account-selected", opt) },
             onClear: function() { header.bank_account_id = ""; header.currency = ""; }

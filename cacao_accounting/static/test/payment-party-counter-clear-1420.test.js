@@ -63,6 +63,7 @@ describe('payment party and counter clear (#1420)', function () {
 
     assert.ok(party, 'el template debe declarar el smartSelect de tercero');
     assert.ok(counter, 'el template debe declarar el smartSelect de contador externo');
+    assert.strictEqual(counter.preserveSelectionOnFilterChange, true);
     party.onClear();
     counter.onClear();
 

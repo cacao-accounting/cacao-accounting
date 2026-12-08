@@ -285,6 +285,7 @@ def test_formulario_de_pago_carga_serie_y_chequera_mapeadas(entorno_contable_ais
     html = response.get_data(as_text=True)
     assert 'account_kind: function() { return "bank" }' in html
     assert 'account_kind: function() { return "cash" }' in html
+    assert 'mode_of_payment: { selector: "#mode_of_payment_val" }' in html
     assert "this.header.naming_series_id = option.payment_naming_series_id || ''" in html
     assert "this.header.external_counter_id = this.header.bank_default_external_counter_id" in html
     assert 'syncModel: "header.external_counter_id"' in html
