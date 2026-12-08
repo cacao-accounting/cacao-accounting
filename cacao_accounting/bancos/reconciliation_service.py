@@ -19,7 +19,6 @@ from cacao_accounting.database import (
     BankMatchingRule,
     BankTransaction,
     Entity,
-    ExchangeRate,
     GLEntry,
     PaymentEntry,
     Reconciliation,
@@ -171,35 +170,19 @@ def _gl_amount(entry: GLEntry) -> Decimal:
 
 
 def _lookup_exchange_rate(origin: str, destination: str, posting_date: date) -> Decimal | None:
-    """Look up the latest valid historical rate, including an inverse pair."""
-    if origin == destination:
-        return Decimal("1")
+    """Use the canonical resolver while keeping missing rates optional to candidate search."""
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        MissingConversionRateError,
+        resolve_conversion_rate,
+    )
 
-    def latest_rate(source: str, target: str) -> Decimal | None:
-        row = (
-            database.session.execute(
-                select(ExchangeRate)
-                .where(ExchangeRate.origin == source, ExchangeRate.destination == target, ExchangeRate.date <= posting_date)
-                .order_by(ExchangeRate.date.desc())
-                .with_for_update()
-            )
-            .scalars()
-            .first()
-        )
-        if row is None:
-            return None
-        value = _decimal_value(row.rate)
-        if value <= 0:
-            raise BankReconciliationError(_("El tipo de cambio debe ser mayor que cero."))
-        return value
-
-    direct = latest_rate(origin, destination)
-    if direct is not None:
-        return direct
-    inverse = latest_rate(destination, origin)
-    if inverse is not None:
-        return Decimal("1") / inverse
-    return None
+    try:
+        return resolve_conversion_rate(origin, destination, posting_date)
+    except MissingConversionRateError:
+        return None
+    except CurrencyResolverError as exc:
+        raise BankReconciliationError(str(exc)) from exc
 
 
 def _convert_gl_amount_to_bank_currency(entry: GLEntry, bank_currency: str, company_currency: str | None) -> Decimal:
