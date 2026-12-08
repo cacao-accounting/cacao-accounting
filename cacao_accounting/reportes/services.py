@@ -34,7 +34,6 @@ from cacao_accounting.database import (
     ComprobanteContable,
     DocumentTransition,
     Entity,
-    ExchangeRate,
     FiscalYear,
     GLEntry,
     Item,
@@ -591,43 +590,13 @@ def _convert_to_ledger_currency(
     """
     if not source_currency or not target_currency or source_currency == target_currency:
         return amount
-    rate = (
-        database.session.execute(
-            select(ExchangeRate)
-            .where(
-                ExchangeRate.origin == source_currency,
-                ExchangeRate.destination == target_currency,
-                ExchangeRate.date <= as_of_date,
-            )
-            .order_by(ExchangeRate.date.desc())
-        )
-        .scalars()
-        .first()
-    )
-    if rate is not None:
-        return amount * _decimal_value(rate.rate)
-    inverse = (
-        database.session.execute(
-            select(ExchangeRate)
-            .where(
-                ExchangeRate.origin == target_currency,
-                ExchangeRate.destination == source_currency,
-                ExchangeRate.date <= as_of_date,
-            )
-            .order_by(ExchangeRate.date.desc())
-        )
-        .scalars()
-        .first()
-    )
-    if inverse is not None:
-        inverse_value = _decimal_value(inverse.rate)
-        if inverse_value == 0:
-            return Decimal("0")
-        return amount / inverse_value
-    raise ValueError(
-        _("No existe tipo de cambio de %(source)s a %(target)s en %(date)s.")
-        % {"source": source_currency, "target": target_currency, "date": as_of_date}
-    )
+    from cacao_accounting.document_flow.currency_resolver import CurrencyResolverError, resolve_conversion_rate
+
+    try:
+        rate = resolve_conversion_rate(source_currency, target_currency, as_of_date)
+    except CurrencyResolverError as exc:
+        raise ValueError(str(exc)) from exc
+    return amount * rate
 
 
 def _reconciliation_gl_amount(
