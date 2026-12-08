@@ -96,7 +96,10 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - **Documentos append-only**: conciliaciones y reposiciones conservan saldos derivados del GL; el ajuste contable de
   una conciliación requiere acción explícita y cuenta de diferencia.
 - **Reposición**: sigue borrador → solicitado → aprobado → reembolsado y crea una Nota de Débito bancaria (débito
-  Caja Chica, crédito Banco). Se bloquea si la moneda del fondo y la del banco no coinciden.
+  Caja Chica, crédito Banco). Admite monedas distintas cuando las tasas necesarias están disponibles; si falta una
+  conversión requerida, bloquea la operación sin efectos parciales. El importe bancario se convierte con Currency
+  Resolver y el posting valora cada línea por libro. Criterio aprobado en #1270 y confirmado por la persona responsable
+  durante #2594.
 - **Idempotencia**: un gasto se reserva a lo más una reposición, una reposición genera a lo más una nota de débito y
   una conciliación un solo ajuste. Se resuelve con lock y transición condicional, no con claves idempotentes.
 
