@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from typing import Optional
 
@@ -198,13 +199,15 @@ class AccountingMapper:
             str(advance_account or "") if use_advance_as_party_balance else context.references.get("party_account", "")
         )
         has_any_reference = bool(context.references.custom_references.get("has_any_reference"))
+        document_currency = context.references.get("settlement_document_currency")
+        line_context = replace(context, currency=document_currency) if document_currency else context
         return self._build_line(
-            context,
+            line_context,
             account_id,
             settlement.gross_settlement_amount,
-            side=self._settlement_balance_side(context),
+            side=self._settlement_balance_side(line_context),
             description=f"Settlement - {context.document_type}",
-            exchange_rate=self._document_exchange_rate(context),
+            exchange_rate=self._document_exchange_rate(line_context),
             # #1140: la contrapartida del excedente de un pago con referencias
             # conserva el tercero para conciliar AR/AP contra GL. Un anticipo
             # sin referencias mantiene el contrato previo (sin tercero).

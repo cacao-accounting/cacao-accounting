@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import delete
 
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.posting_service import submit_document
@@ -21,10 +22,13 @@ from cacao_accounting.database import (
     Accounts,
     Bank,
     BankAccount,
+    Book,
     CompanyParty,
     CompanyDefaultAccount,
     ComprobanteContable,
+    Currency,
     DocumentRelation,
+    ExchangeRate,
     GLEntry,
     Item,
     Party,
@@ -60,7 +64,13 @@ def _crear_cuenta_anticipo() -> str:
     return cuenta.id
 
 
-def _preparar(app) -> dict[str, str]:
+def _preparar(
+    app,
+    *,
+    invoice_currency: str = "NIO",
+    invoice_amount: Decimal = Decimal("25"),
+    invoice_exchange_rate: Decimal = Decimal("1"),
+) -> dict[str, str]:
     """Crea banco, cuenta bancaria y factura posteada para el anticipo."""
     with app.app_context():
         supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
@@ -103,6 +113,7 @@ def _preparar(app) -> dict[str, str]:
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
         previous_advance = defaults.supplier_advance_account_id
         previous_auto_apply = defaults.apply_advances_automatically
+        previous_exchange_loss = defaults.exchange_loss_account_id
         defaults.supplier_advance_account_id = anticipo_id
         defaults.apply_advances_automatically = True
         actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
@@ -118,6 +129,69 @@ def _preparar(app) -> dict[str, str]:
         database.session.flush()
         uom = database.session.execute(database.select(UOM).filter_by(code="UND")).scalar_one()
         expense = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="5201")).scalar_one()
+        if invoice_currency != "NIO":
+            currency = database.session.execute(
+                database.select(Currency).filter_by(code=invoice_currency)
+            ).scalar_one_or_none()
+            if currency is None:
+                database.session.add(Currency(code=invoice_currency, name=invoice_currency, decimals=2, active=True))
+            invoice_rate = database.session.execute(
+                database.select(ExchangeRate).filter_by(
+                    origin=invoice_currency,
+                    destination="NIO",
+                    date=date(2026, 5, 15),
+                )
+            ).scalar_one_or_none()
+            if invoice_rate is None:
+                database.session.add(
+                    ExchangeRate(
+                        origin=invoice_currency,
+                        destination="NIO",
+                        date=date(2026, 5, 15),
+                        rate=invoice_exchange_rate,
+                    )
+                )
+            else:
+                invoice_rate.rate = invoice_exchange_rate
+            payment_rate = database.session.execute(
+                database.select(ExchangeRate).filter_by(
+                    origin=invoice_currency,
+                    destination="NIO",
+                    date=date(2026, 5, 20),
+                )
+            ).scalar_one_or_none()
+            if payment_rate is None:
+                database.session.add(
+                    ExchangeRate(
+                        origin=invoice_currency,
+                        destination="NIO",
+                        date=date(2026, 5, 20),
+                        rate=Decimal("37"),
+                    )
+                )
+            else:
+                payment_rate.rate = Decimal("37")
+            inverse_payment_rate = database.session.execute(
+                database.select(ExchangeRate).filter_by(
+                    origin="NIO",
+                    destination=invoice_currency,
+                    date=date(2026, 5, 20),
+                )
+            ).scalar_one_or_none()
+            inverse_rate_value = Decimal("1") / Decimal("37")
+            if inverse_payment_rate is None:
+                database.session.add(
+                    ExchangeRate(
+                        origin="NIO",
+                        destination=invoice_currency,
+                        date=date(2026, 5, 20),
+                        rate=inverse_rate_value,
+                    )
+                )
+            else:
+                inverse_payment_rate.rate = inverse_rate_value
+            defaults.exchange_loss_account_id = expense.id
+            database.session.flush()
         factura = PurchaseInvoice(
             company="cacao",
             posting_date=date(2026, 5, 15),
@@ -125,15 +199,15 @@ def _preparar(app) -> dict[str, str]:
             document_type="purchase_invoice",
             supplier_id=supplier.id,
             supplier_name=supplier.name,
-            transaction_currency="NIO",
+            transaction_currency=invoice_currency,
             base_currency="NIO",
-            exchange_rate=Decimal("1"),
-            total=Decimal("25"),
-            base_total=Decimal("25"),
-            grand_total=Decimal("25"),
-            base_grand_total=Decimal("25"),
-            outstanding_amount=Decimal("25"),
-            base_outstanding_amount=Decimal("25"),
+            exchange_rate=invoice_exchange_rate,
+            total=invoice_amount,
+            base_total=invoice_amount * invoice_exchange_rate,
+            grand_total=invoice_amount,
+            base_grand_total=invoice_amount * invoice_exchange_rate,
+            outstanding_amount=invoice_amount,
+            base_outstanding_amount=invoice_amount * invoice_exchange_rate,
         )
         database.session.add(factura)
         database.session.flush()
@@ -145,9 +219,9 @@ def _preparar(app) -> dict[str, str]:
                 qty=Decimal("1"),
                 qty_in_base_uom=Decimal("1"),
                 uom=uom.code,
-                rate=Decimal("25"),
-                amount=Decimal("25"),
-                base_amount=Decimal("25"),
+                rate=invoice_amount,
+                amount=invoice_amount,
+                base_amount=invoice_amount * invoice_exchange_rate,
                 expense_account_id=expense.id,
             )
         )
@@ -162,6 +236,8 @@ def _preparar(app) -> dict[str, str]:
             "advance_account": anticipo_id,
             "previous_advance": previous_advance,
             "previous_auto_apply": previous_auto_apply,
+            "previous_exchange_loss": previous_exchange_loss,
+            "exchange_loss_account": str(expense.id),
         }
 
 
@@ -178,10 +254,10 @@ def _pagar(
     payload: dict[str, str | bool | list[dict[str, str]]] = {
         "payment_type": overrides.get("payment_type", "pay"),
         "company": "cacao",
-        "bank_account_id": ids["banco"],
-        "posting_date": "2026-05-15",
+        "bank_account_id": overrides.get("bank_account_id", ids["banco"]),
+        "posting_date": overrides.get("posting_date", "2026-05-15"),
         "paid_amount": amount,
-        "currency": "NIO",
+        "currency": overrides.get("currency", "NIO"),
         "party_type": overrides.get("party_type", "supplier"),
         "party_id": overrides.get("party_id") or ids["proveedor"],
         "lines": overrides.get("lines") or [],
@@ -195,10 +271,11 @@ def _pagar(
     return match.group(1)
 
 
-def _aprobar(client, payment_id: str) -> None:
+def _aprobar(client, payment_id: str) -> Any:
     """Aprueba y contabiliza el pago recién creado por la ruta HTTP."""
     response = client.post(f"/cash_management/payment/{payment_id}/submit", follow_redirects=False)
     assert response.status_code == 302
+    return response
 
 
 def _cancelar(client, payment_id: str) -> None:
@@ -220,6 +297,213 @@ def _cliente_autenticado(app):
     with client.session_transaction() as session:
         session.update({"_user_id": actor_id, "_auth_version": auth_version, "_fresh": True})
     return client
+
+
+def test_pago_ap_usd_desde_banco_nio_registra_perdida_realizada_en_todos_los_libros(entorno_contable_aislado):
+    """El pago público conserva AP histórico y registra banco y pérdida por libro."""
+    app = entorno_contable_aislado.app
+    ids = _preparar(
+        app,
+        invoice_currency="USD",
+        invoice_amount=Decimal("100"),
+        invoice_exchange_rate=Decimal("36"),
+    )
+    client = _cliente_autenticado(app)
+    try:
+        payment_id = _pagar(
+            client,
+            ids,
+            advance=None,
+            amount="3700",
+            options={
+                "posting_date": "2026-05-20",
+                "lines": [
+                    {
+                        "reference_type": "purchase_invoice",
+                        "reference_id": ids["factura"],
+                        "allocated_amount": "100",
+                        "payment_exchange_rate": "37",
+                    }
+                ],
+            },
+        )
+        submit_response = _aprobar(client, payment_id)
+
+        with app.app_context():
+            database.session.remove()
+            payment = database.session.get(PaymentEntry, payment_id)
+            invoice = database.session.get(PurchaseInvoice, ids["factura"])
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            payable_id = str(defaults.default_payable)
+            books = database.session.execute(
+                database.select(Book.id, Book.currency).where(Book.entity == "cacao", Book.status == "activo")
+            ).all()
+            with client.session_transaction() as session:
+                flashes = session.get("_flashes", [])
+            assert payment is not None and payment.docstatus == 1, (submit_response.headers.get("Location"), flashes)
+            assert invoice is not None and invoice.outstanding_amount == Decimal("0")
+            assert ARAPLedgerEntry.document_balance("purchase_invoice", ids["factura"]) == Decimal("0")
+            assert payment.is_advance is False
+
+            rows = (
+                database.session.execute(
+                    database.select(GLEntry).where(
+                        GLEntry.voucher_type == "payment_entry",
+                        GLEntry.voucher_id == payment_id,
+                        GLEntry.is_cancelled.is_(False),
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert {row.ledger_id for row in rows} == {book_id for book_id, _ in books}
+            for book_id, book_currency in books:
+                book_rows = [row for row in rows if row.ledger_id == book_id]
+                assert sum((row.debit for row in book_rows), Decimal("0")) == sum(
+                    (row.credit for row in book_rows), Decimal("0")
+                )
+                bank_gl_id = database.session.get(BankAccount, ids["banco"]).gl_account_id
+                expected_lines = (
+                    {
+                        (payable_id, Decimal("3600.00"), Decimal("0.00")),
+                        (ids["exchange_loss_account"], Decimal("100.00"), Decimal("0.00")),
+                        (bank_gl_id, Decimal("0.00"), Decimal("3700.00")),
+                    }
+                    if book_currency == "NIO"
+                    else {
+                        (payable_id, Decimal("100.00"), Decimal("0.00")),
+                        (bank_gl_id, Decimal("0.00"), Decimal("100.00")),
+                    }
+                )
+                assert {(row.account_id, row.debit, row.credit) for row in book_rows} == expected_lines
+                payable_line = next(row for row in book_rows if row.account_id == payable_id)
+                assert payable_line.account_currency == "USD"
+                assert payable_line.debit_in_account_currency == Decimal("100.00")
+                assert payable_line.company_currency == book_currency
+                assert payable_line.exchange_rate == (Decimal("36") if book_currency == "NIO" else Decimal("1"))
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            defaults.exchange_loss_account_id = ids["previous_exchange_loss"]
+            database.session.commit()
+
+
+def test_pago_usd_sin_tasa_al_contabilizar_no_crea_gl_ni_arap(entorno_contable_aislado):
+    """A missing book conversion rejects submit atomically and leaves the draft open."""
+    app = entorno_contable_aislado.app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    try:
+        with app.app_context():
+            usd = database.session.execute(database.select(Currency).filter_by(code="USD")).scalar_one_or_none()
+            if usd is None:
+                usd = Currency(code="USD", name="US Dollar", decimals=2, active=True)
+                database.session.add(usd)
+            bank_gl = Accounts(
+                entity="cacao",
+                code=f"BANK-2592-{uuid4().hex[:8]}",
+                name="Banco USD para control de tasa",
+                classification="asset",
+                account_type="bank",
+                currency="USD",
+                group=False,
+                active=True,
+                enabled=True,
+            )
+            bank = Bank(name=f"Banco USD {uuid4().hex[:8]}", is_active=True)
+            database.session.add_all([bank_gl, bank])
+            database.session.flush()
+            bank_account = BankAccount(
+                company="cacao",
+                bank_id=bank.id,
+                account_name="Cuenta USD control tasa",
+                account_no=f"USD-{uuid4().hex[:8]}",
+                currency="USD",
+                gl_account_id=bank_gl.id,
+                is_active=True,
+            )
+            rate = database.session.execute(
+                database.select(ExchangeRate).filter_by(
+                    origin="USD",
+                    destination="NIO",
+                    date=date(2026, 5, 20),
+                )
+            ).scalar_one_or_none()
+            if rate is None:
+                rate = ExchangeRate(
+                    origin="USD",
+                    destination="NIO",
+                    date=date(2026, 5, 20),
+                    rate=Decimal("37"),
+                )
+                database.session.add(rate)
+            else:
+                rate.rate = Decimal("37")
+            database.session.add(bank_account)
+            database.session.commit()
+            bank_account_id = str(bank_account.id)
+
+        payment_id = _pagar(
+            client,
+            ids,
+            advance=True,
+            amount="10",
+            options={
+                "bank_account_id": bank_account_id,
+                "currency": "USD",
+                "posting_date": "2026-05-20",
+            },
+        )
+        with app.app_context():
+            database.session.execute(
+                delete(ExchangeRate).where(
+                    ExchangeRate.origin == "USD",
+                    ExchangeRate.destination == "NIO",
+                    ExchangeRate.date <= date(2026, 5, 20),
+                )
+            )
+            database.session.execute(
+                delete(ExchangeRate).where(
+                    ExchangeRate.origin == "NIO",
+                    ExchangeRate.destination == "USD",
+                    ExchangeRate.date <= date(2026, 5, 20),
+                )
+            )
+            draft_payment = database.session.get(PaymentEntry, payment_id)
+            assert draft_payment is not None and draft_payment.docstatus == 0
+            draft_payment.exchange_rate = None
+            database.session.commit()
+
+        response = _aprobar(client, payment_id)
+        with app.app_context():
+            database.session.remove()
+            payment = database.session.get(PaymentEntry, payment_id)
+            gl_rows = database.session.execute(
+                database.select(GLEntry.id).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == payment_id,
+                )
+            ).all()
+            arap_rows = database.session.execute(
+                database.select(ARAPLedgerEntry.id).where(ARAPLedgerEntry.document_id == payment_id)
+            ).all()
+            with client.session_transaction() as session:
+                flashes = session.get("_flashes", [])
+
+            assert response.status_code == 302
+            assert payment is not None and payment.docstatus == 0
+            assert gl_rows == []
+            assert arap_rows == []
+            assert any(category == "danger" and "cambio" in message.lower() for category, message in flashes), flashes
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            defaults.exchange_loss_account_id = ids["previous_exchange_loss"]
+            database.session.commit()
 
 
 @pytest.mark.parametrize(
