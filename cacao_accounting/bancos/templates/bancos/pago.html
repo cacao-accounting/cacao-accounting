@@ -113,7 +113,7 @@
         </div>
         <div class="ca-kv-item">
           <label>{{ _('Secuencia') }}</label>
-          <p>{{ registro.naming_series_id or '-' }}</p>
+          <p>{{ naming_series_name or '-' }}</p>
         </div>
         <div class="ca-kv-item">
           <label>{{ _('Estado') }}</label>
@@ -172,7 +172,7 @@
     {% if registro.mode_of_payment == 'check' %}
     <div class="col-md-3">
       <strong>{{ _('Chequera') }}</strong>
-      <p class="mb-0">{{ registro.external_counter_id or '-' }}</p>
+      <p class="mb-0">{{ external_counter_name or '-' }}</p>
     </div>
     <div class="col-md-3">
       <strong>{{ _('Número de cheque') }}</strong>

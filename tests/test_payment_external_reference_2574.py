@@ -38,7 +38,16 @@ from cacao_accounting.bancos.services import (
     set_initial_payment_external_reference,
 )
 from cacao_accounting.bancos.external_reference_service import record_initial_payment_external_reference
-from cacao_accounting.database import Accounts, Bank, BankAccount, NamingSeries, Party, Sequence, SeriesSequenceMap
+from cacao_accounting.database import (
+    Accounts,
+    Bank,
+    BankAccount,
+    ExternalCounter,
+    NamingSeries,
+    Party,
+    Sequence,
+    SeriesSequenceMap,
+)
 
 
 def _create_payment(company: str, *, approved: bool) -> PaymentEntry:
@@ -236,6 +245,47 @@ def test_http_detail_adds_and_corrects_reference_without_changing_payment(
         ]
         assert all(row.created_by for row in versions)
         assert all(row.created is not None for row in versions)
+
+
+def test_http_detail_shows_series_and_checkbook_names(app: Flask, entorno_contable, authenticated_client):
+    """Payment detail renders readable numbering names instead of their IDs."""
+    del entorno_contable
+    suffix = uuid4().hex[:8]
+    with app.app_context():
+        series = NamingSeries(
+            name=f"Pago legible {suffix}",
+            entity_type="bank_payment",
+            company="cacao",
+            prefix_template=f"PAY-{suffix}-",
+            is_active=True,
+        )
+        counter = ExternalCounter(
+            company="cacao",
+            name=f"Chequera legible {suffix}",
+            counter_type="checkbook",
+            prefix=f"CHK-{suffix}-",
+            is_active=True,
+        )
+        database.session.add_all([series, counter])
+        database.session.flush()
+        payment = _create_payment("cacao", approved=False)
+        payment.mode_of_payment = "check"
+        payment.naming_series_id = series.id
+        payment.external_counter_id = counter.id
+        payment.external_number = "00001"
+        database.session.commit()
+        payment_id = str(payment.id)
+        series_id = str(series.id)
+        counter_id = str(counter.id)
+
+    response = authenticated_client("admin").get(f"/cash_management/payment/{payment_id}")
+
+    assert response.status_code == 200
+    page = response.get_data(as_text=True)
+    assert f"Pago legible {suffix}" in page
+    assert f"Chequera legible {suffix}" in page
+    assert series_id not in page
+    assert counter_id not in page
 
 
 def test_posted_payment_rejects_unscoped_external_reference(app: Flask, entorno_contable, monkeypatch: pytest.MonkeyPatch):
