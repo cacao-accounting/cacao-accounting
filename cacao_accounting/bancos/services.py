@@ -2326,7 +2326,7 @@ def _petty_cash_replenishment_bank_amount(
     posting_date,
 ) -> tuple[Decimal, Decimal]:
     """Convierte el importe del fondo a la moneda del banco y su tasa a la base."""
-    from cacao_accounting.contabilidad.posting_service import PostingError, _lookup_exchange_rate
+    from cacao_accounting.document_flow.currency_resolver import CurrencyResolverError, resolve_conversion_rate
 
     if not base_currency:
         raise ValueError(_("La compañía no tiene una moneda funcional configurada."))
@@ -2334,7 +2334,7 @@ def _petty_cash_replenishment_bank_amount(
         raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
     try:
         bank_rate = (
-            _lookup_exchange_rate(bank_currency, base_currency, posting_date)
+            resolve_conversion_rate(bank_currency, base_currency, posting_date)
             if bank_currency != base_currency
             else Decimal("1")
         )
@@ -2342,12 +2342,12 @@ def _petty_cash_replenishment_bank_amount(
             converted_amount = fund_amount
         else:
             fund_rate = (
-                _lookup_exchange_rate(fund_currency, base_currency, posting_date)
+                resolve_conversion_rate(fund_currency, base_currency, posting_date)
                 if fund_currency != base_currency
                 else Decimal("1")
             )
             converted_amount = (fund_amount * fund_rate) / bank_rate
-    except PostingError as exc:
+    except CurrencyResolverError as exc:
         raise ValueError(str(exc)) from exc
     try:
         bank_amount = converted_amount.quantize(money_quantum(currency_decimals(bank_currency)))
