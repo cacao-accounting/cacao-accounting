@@ -20,6 +20,7 @@ from cacao_accounting.bancos.reconciliation_service import (
     reconcile_bank_items,
 )
 from cacao_accounting.bancos.statement_service import auto_reconcile_bank_transaction
+from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.contabilidad.posting_service import PostingError, post_payment_entry, submit_document
 from cacao_accounting.database import (
     Accounts,
@@ -204,28 +205,40 @@ def _crear_cuenta_bancaria_para_nota(bank_gl_id: str) -> BankAccount:
     return bank_account
 
 
-def _crear_extracto_nota(note: PaymentEntry, statement_side: str) -> BankTransaction:
-    """Create statement evidence and an automatic rule for a posted note."""
-    transaction = BankTransaction(
-        bank_account_id=note.bank_account_id,
-        posting_date=FECHA,
-        deposit=Decimal("125") if statement_side == "deposit" else Decimal("0"),
-        withdrawal=Decimal("125") if statement_side == "withdrawal" else Decimal("0"),
-        reference_number=note.document_no,
-    )
+def _crear_extracto_nota(note: PaymentEntry, statement_side: str) -> tuple[BankTransaction, BankMatchingRule]:
+    """Import statement evidence and prepare a disabled automatic rule."""
     rule = BankMatchingRule(
         company="cacao",
         bank_account_id=note.bank_account_id,
-        name=f"Conciliaci?n automática {uuid4().hex[:8]}",
+        name=f"Conciliación automática {uuid4().hex[:8]}",
         days_tolerance=0,
         amount_tolerance=Decimal("0"),
         priority=1,
         is_active=True,
-        auto_reconcile=True,
+        auto_reconcile=False,
     )
-    database.session.add_all([transaction, rule])
+    database.session.add(rule)
     database.session.commit()
-    return transaction
+    adapter = BankStatementAdapter()
+    document = adapter.build_document(
+        [
+            {
+                "bank_account_id": note.bank_account_id,
+                "posting_date": FECHA,
+                "reference_number": note.document_no,
+                "description": "Extracto importado de nota bancaria",
+                "deposit": Decimal("125") if statement_side == "deposit" else None,
+                "withdrawal": Decimal("125") if statement_side == "withdrawal" else None,
+            }
+        ],
+        {"company_id": "cacao", "import_fingerprint": f"note-{uuid4().hex}"},
+    )
+    adapter.persist_document(document)
+    database.session.commit()
+    transaction = database.session.execute(
+        select(BankTransaction).filter_by(bank_account_id=note.bank_account_id, reference_number=note.document_no)
+    ).scalar_one()
+    return transaction, rule
 
 
 def _assert_note_candidate_and_get_gl_id(
@@ -243,8 +256,10 @@ def _assert_note_candidate_and_get_gl_id(
     return next(entry.id for entry in gl_entries if entry.ledger_id == primary_book.id and entry.id in note_gl_ids)
 
 
-def _reconcile_note_transaction(app, transaction: BankTransaction, gl_entry_id: str):
+def _reconcile_note_transaction(app, transaction: BankTransaction, rule: BankMatchingRule, gl_entry_id: str):
     """Reject direct GL matching, then reconcile the source payment document."""
+    rule.auto_reconcile = True
+    database.session.commit()
     actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
     with app.test_request_context("/"):
         login_user(actor)
@@ -274,9 +289,11 @@ def test_extracto_de_nota_se_concilia_con_pago_y_no_con_su_espejo_gl(
         bank_account = _crear_cuenta_bancaria_para_nota(bank_gl_id)
         note = _crear_nota(payment_type, str(bank_account.id), bank_gl_id, offset_id)
         gl_entries = _post_note(note)
-        transaction = _crear_extracto_nota(note, statement_side)
+        gl_count_before_import = database.session.execute(select(GLEntry.id)).all()
+        transaction, rule = _crear_extracto_nota(note, statement_side)
+        assert database.session.execute(select(GLEntry.id)).all() == gl_count_before_import
         gl_entry_id = _assert_note_candidate_and_get_gl_id(note, bank_gl_id, transaction, gl_entries)
-        result = _reconcile_note_transaction(entorno_contable_aislado.app, transaction, gl_entry_id)
+        result = _reconcile_note_transaction(entorno_contable_aislado.app, transaction, rule, gl_entry_id)
 
         assert result.reconciled is True
         assert result.candidate_reference_type == "payment_entry"
