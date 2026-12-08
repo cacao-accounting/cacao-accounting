@@ -32,6 +32,7 @@ from cacao_accounting.database import (
     ExchangeRate,
     GLEntry,
     PaymentEntry,
+    PaymentExternalReference,
     Reconciliation,
     ReconciliationItem,
     User,
@@ -685,3 +686,73 @@ def test_movimiento_parcialmente_conciliado_limita_el_candidato_al_saldo(entorno
         result = auto_reconcile_bank_transaction(transaction.id)
         assert result.reconciled is False
         assert result.reason == "no_unique_exact_match"
+
+
+def test_reconciliacion_prioriza_ultima_referencia_externa(entorno_contable_aislado):
+    """La referencia vigente distingue pagos con mismo importe y fecha."""
+    app = entorno_contable_aislado.app
+    actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
+    with app.test_request_context("/"):
+        login_user(database.session.get(User, actor_id))
+        bank, account, transaction = _crear_transaccion_con_referencia_externa()
+        payment_a = _crear_pago_candidato(account.id, "A")
+        payment_b = _crear_pago_candidato(account.id, "B")
+        database.session.add_all(
+            [
+                PaymentExternalReference(payment_id=payment_a.id, version=1, external_reference="REF-A"),
+                PaymentExternalReference(payment_id=payment_b.id, version=1, external_reference="REF-ANTERIOR"),
+                PaymentExternalReference(payment_id=payment_b.id, version=2, external_reference="REF-B"),
+            ]
+        )
+        database.session.commit()
+
+        candidates = find_bank_reconciliation_candidates(transaction.id, days_tolerance=0, amount_tolerance=Decimal("0"))
+        scores = {candidate.reference_id: candidate.score for candidate in candidates}
+
+        assert bank.id == account.bank_id
+        assert scores == {payment_a.id: 85, payment_b.id: 100}
+        assert {candidate.status for candidate in candidates} == {"exact"}
+
+
+def _crear_transaccion_con_referencia_externa():
+    """Crea una cuenta y un movimiento con referencia de extracto."""
+    suffix = uuid4().hex[:8]
+    bank = Bank(name=f"Banco externo {suffix}", is_active=True)
+    database.session.add(bank)
+    database.session.flush()
+    account = BankAccount(
+        bank_id=bank.id,
+        company="cacao",
+        account_name=f"Cuenta externa {suffix}",
+        account_no=suffix,
+        currency="NIO",
+    )
+    database.session.add(account)
+    database.session.flush()
+    transaction = BankTransaction(
+        bank_account_id=account.id,
+        posting_date=FECHA,
+        deposit=Decimal("100"),
+        withdrawal=Decimal("0"),
+        reference_number="REF-B",
+    )
+    database.session.add(transaction)
+    database.session.flush()
+    return bank, account, transaction
+
+
+def _crear_pago_candidato(bank_account_id: str, suffix: str) -> PaymentEntry:
+    """Crea un pago recibido que coincide por fecha, cuenta y monto."""
+    payment = PaymentEntry(
+        company="cacao",
+        posting_date=FECHA,
+        docstatus=1,
+        payment_type="receive",
+        bank_account_id=bank_account_id,
+        currency="NIO",
+        received_amount=Decimal("100"),
+        reference_no=f"INTERNAL-{suffix}",
+    )
+    database.session.add(payment)
+    database.session.flush()
+    return payment

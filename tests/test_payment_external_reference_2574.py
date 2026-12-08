@@ -42,6 +42,7 @@ from cacao_accounting.database import (
     Accounts,
     Bank,
     BankAccount,
+    BankTransaction,
     ExternalCounter,
     NamingSeries,
     Party,
@@ -505,6 +506,12 @@ def test_http_bank_and_cash_creation_preserve_initial_external_reference(
         cash_versions = list_payment_external_reference_versions(cash_payment_id)
         assert [(row.version, row.external_reference) for row in bank_versions] == [(1, "TRANSFER-BANK-2574")]
         assert [(row.version, row.external_reference) for row in cash_versions] == [(1, "RECIBO-CASH-2574")]
+        assert (
+            database.session.execute(
+                database.select(BankTransaction.id).filter_by(bank_account_id=cash_account_id)
+            ).scalar_one_or_none()
+            is None
+        )
 
 
 @pytest.mark.parametrize("environment_fixture", ["entorno_contable", "entorno_contable_aislado"])

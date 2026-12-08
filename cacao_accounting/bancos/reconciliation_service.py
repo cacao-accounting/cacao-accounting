@@ -22,6 +22,7 @@ from cacao_accounting.database import (
     Entity,
     GLEntry,
     PaymentEntry,
+    PaymentExternalReference,
     Reconciliation,
     ReconciliationItem,
     database,
@@ -621,6 +622,18 @@ def _candidate_payment_amount(
     return _decimal_value(base_amount)
 
 
+def _latest_external_references(payments: Sequence[PaymentEntry]) -> dict[str, str]:
+    """Return the latest append-only external reference for each payment."""
+    if not payments:
+        return {}
+    rows = database.session.execute(
+        select(PaymentExternalReference.payment_id, PaymentExternalReference.external_reference)
+        .where(PaymentExternalReference.payment_id.in_([payment.id for payment in payments]))
+        .order_by(PaymentExternalReference.payment_id, PaymentExternalReference.version)
+    ).all()
+    return {str(payment_id): str(external_reference) for payment_id, external_reference in rows}
+
+
 def _payment_reconciliation_candidates(
     transaction: BankTransaction,
     company: str,
@@ -641,6 +654,7 @@ def _payment_reconciliation_candidates(
     if database.session.get_bind().dialect.name != "sqlite":
         payments_query = payments_query.with_for_update()
     payments = database.session.execute(payments_query).scalars().all()
+    external_references = _latest_external_references(payments)
     candidates: list[BankCandidate] = []
     bank_pending = bank_transaction_pending_amount(transaction)
     for payment in payments:
@@ -662,7 +676,7 @@ def _payment_reconciliation_candidates(
             reference_id=payment.id,
             amount=payment_amount,
             posting_date=payment.posting_date,
-            reference_no=payment.reference_no,
+            reference_no=external_references.get(str(payment.id)) or payment.reference_no,
             bank_transaction=transaction,
             pending=pending,
             bank_pending=bank_pending,
