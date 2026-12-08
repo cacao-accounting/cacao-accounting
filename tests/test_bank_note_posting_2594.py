@@ -8,9 +8,18 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from flask_login import login_user
 from sqlalchemy import delete, select
 
 from cacao_accounting.approval_engine import approved_execution
+from cacao_accounting.bancos.reconciliation_service import (
+    BankReconciliationError,
+    BankReconciliationMatch,
+    BankReconciliationRequest,
+    find_bank_reconciliation_candidates,
+    reconcile_bank_items,
+)
+from cacao_accounting.bancos.statement_service import auto_reconcile_bank_transaction
 from cacao_accounting.contabilidad.posting_service import PostingError, post_payment_entry, submit_document
 from cacao_accounting.database import (
     Accounts,
@@ -18,6 +27,8 @@ from cacao_accounting.database import (
     ARAPOpenItem,
     Bank,
     BankAccount,
+    BankMatchingRule,
+    BankTransaction,
     Book,
     CompanyDefaultAccount,
     Currency,
@@ -172,6 +183,105 @@ def test_notas_bancarias_publican_ambas_cuentas_en_todos_los_libros(
                     None,
                 ),
             }
+
+
+def _crear_cuenta_bancaria_para_nota(bank_gl_id: str) -> BankAccount:
+    """Create the bank account used by a posted note and its statement row."""
+    bank = Bank(name=f"Banco conciliación {uuid4().hex[:8]}", is_active=True)
+    database.session.add(bank)
+    database.session.flush()
+    bank_account = BankAccount(
+        bank_id=bank.id,
+        company="cacao",
+        account_name="Cuenta nota",
+        account_no=f"NOTE-{uuid4().hex[:8]}",
+        currency="NIO",
+        gl_account_id=bank_gl_id,
+        is_active=True,
+    )
+    database.session.add(bank_account)
+    database.session.flush()
+    return bank_account
+
+
+def _crear_extracto_nota(note: PaymentEntry, statement_side: str) -> BankTransaction:
+    """Create statement evidence and an automatic rule for a posted note."""
+    transaction = BankTransaction(
+        bank_account_id=note.bank_account_id,
+        posting_date=FECHA,
+        deposit=Decimal("125") if statement_side == "deposit" else Decimal("0"),
+        withdrawal=Decimal("125") if statement_side == "withdrawal" else Decimal("0"),
+        reference_number=note.document_no,
+    )
+    rule = BankMatchingRule(
+        company="cacao",
+        bank_account_id=note.bank_account_id,
+        name=f"Conciliaci?n automática {uuid4().hex[:8]}",
+        days_tolerance=0,
+        amount_tolerance=Decimal("0"),
+        priority=1,
+        is_active=True,
+        auto_reconcile=True,
+    )
+    database.session.add_all([transaction, rule])
+    database.session.commit()
+    return transaction
+
+
+def _assert_note_candidate_and_get_gl_id(
+    note: PaymentEntry, bank_gl_id: str, transaction: BankTransaction, gl_entries: list[GLEntry]
+) -> str:
+    """Assert statement matching offers the note once, not its bank GL mirror."""
+    candidates = find_bank_reconciliation_candidates(transaction.id, days_tolerance=0, amount_tolerance=Decimal("0"))
+    note_gl_ids = {entry.id for entry in gl_entries if entry.account_id == bank_gl_id}
+    payment_candidates = [candidate for candidate in candidates if candidate.reference_id == note.id]
+    mirrored_gl_candidates = [candidate for candidate in candidates if candidate.reference_id in note_gl_ids]
+    assert len(payment_candidates) == 1
+    assert payment_candidates[0].reference_type == "payment_entry"
+    assert mirrored_gl_candidates == []
+    primary_book = database.session.execute(select(Book).filter_by(entity="cacao", is_primary=True)).scalar_one()
+    return next(entry.id for entry in gl_entries if entry.ledger_id == primary_book.id and entry.id in note_gl_ids)
+
+
+def _reconcile_note_transaction(app, transaction: BankTransaction, gl_entry_id: str):
+    """Reject direct GL matching, then reconcile the source payment document."""
+    actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+    with app.test_request_context("/"):
+        login_user(actor)
+        with pytest.raises(BankReconciliationError), database.session.begin_nested():
+            reconcile_bank_items(
+                BankReconciliationRequest(
+                    company="cacao",
+                    reconciliation_date=FECHA,
+                    matches=[BankReconciliationMatch(transaction.id, "gl_entry", gl_entry_id, Decimal("125"))],
+                ),
+                actor_id=str(actor.id),
+            )
+        return auto_reconcile_bank_transaction(transaction.id, actor_id=str(actor.id))
+
+
+@pytest.mark.parametrize(
+    ("payment_type", "offset_type", "statement_side"),
+    [("debit_note", "expense", "withdrawal"), ("credit_note", "income", "deposit")],
+)
+def test_extracto_de_nota_se_concilia_con_pago_y_no_con_su_espejo_gl(
+    entorno_contable_aislado, payment_type, offset_type, statement_side
+):
+    """An imported statement row uses the posted note, not its duplicate GL projection."""
+    with entorno_contable_aislado.app.app_context():
+        bank_gl_id = _crear_cuenta("NIO", "bank", uuid4().hex[:8])
+        offset_id = _crear_cuenta("NIO", offset_type, uuid4().hex[:8])
+        bank_account = _crear_cuenta_bancaria_para_nota(bank_gl_id)
+        note = _crear_nota(payment_type, str(bank_account.id), bank_gl_id, offset_id)
+        gl_entries = _post_note(note)
+        transaction = _crear_extracto_nota(note, statement_side)
+        gl_entry_id = _assert_note_candidate_and_get_gl_id(note, bank_gl_id, transaction, gl_entries)
+        result = _reconcile_note_transaction(entorno_contable_aislado.app, transaction, gl_entry_id)
+
+        assert result.reconciled is True
+        assert result.candidate_reference_type == "payment_entry"
+        assert result.candidate_reference_id == note.id
+        assert database.session.get(BankTransaction, transaction.id).payment_entry_id == note.id
 
 
 @pytest.mark.parametrize(("currency", "decimals"), [("X0", 0), ("X3", 3), ("X8", 8)])

@@ -700,6 +700,8 @@ def _gl_reconciliation_candidates(
     candidates: list[BankCandidate] = []
     bank_pending = bank_transaction_pending_amount(transaction)
     for entry in _bank_gl_entries(transaction, company, date_from, date_to):
+        if _is_active_payment_gl_mirror(entry, transaction.bank_account_id):
+            continue
         if entry.bank_account_id and entry.bank_account_id != transaction.bank_account_id:
             continue
         if _gl_direction(entry) != _bank_direction(transaction):
@@ -954,6 +956,8 @@ def _add_reconciliation_match(
 def _validate_gl_reconciliation_match(match: BankReconciliationMatch, transaction: BankTransaction) -> None:
     """Validate a GL entry against the reconciled bank account."""
     entry = database.session.get(GLEntry, match.target_id)
+    if entry and _is_active_payment_gl_mirror(entry, transaction.bank_account_id):
+        raise BankReconciliationError(_("La conciliación de un pago debe vincularse con su documento de pago."))
     bank_gl_account_id = _bank_gl_account_id(transaction)
     if not entry or not bank_gl_account_id or entry.account_id != bank_gl_account_id:
         raise BankReconciliationError(_("La entrada GL no pertenece a la cuenta bancaria conciliada."))
@@ -962,6 +966,20 @@ def _validate_gl_reconciliation_match(match: BankReconciliationMatch, transactio
     _validate_gl_entry_eligibility(entry)
     if _gl_direction(entry) != _bank_direction(transaction):
         raise BankReconciliationError(_("La entrada GL no coincide con la dirección bancaria."))
+
+
+def _is_active_payment_gl_mirror(entry: GLEntry, bank_account_id: str) -> bool:
+    """Identify a posted payment's GL representation for its own bank leg."""
+    voucher_type = str(entry.voucher_type or "").replace("_", "").lower()
+    if voucher_type != "paymententry":
+        return False
+    payment = database.session.get(PaymentEntry, entry.voucher_id)
+    return bool(
+        payment
+        and payment.company == entry.company
+        and payment.docstatus == 1
+        and _payment_belongs_to_bank(payment, bank_account_id)
+    )
 
 
 def _validate_payment_reconciliation_match(match: BankReconciliationMatch, transaction: BankTransaction) -> None:
