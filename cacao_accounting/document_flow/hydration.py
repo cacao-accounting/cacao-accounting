@@ -236,6 +236,7 @@ def resolve_source_document(
     *,
     company: str | None = None,
     allow_draft: bool = False,
+    company_mismatch_status: int = 400,
 ) -> Any:
     """Carga y valida un documento fuente aprobado y autorizado."""
     source_key = normalize_doctype(source_type)
@@ -251,7 +252,7 @@ def resolve_source_document(
         raise _document_flow_error(_("El documento origen debe estar aprobado antes de derivar un destino."), 409)
     source_company = getattr(document, "company", None)
     if company and source_company and str(source_company) != str(company):
-        raise _document_flow_error(_("La compañía destino debe coincidir con el documento origen."), 400)
+        raise _document_flow_error(_("La compañía destino debe coincidir con el documento origen."), company_mismatch_status)
     return document
 
 
@@ -461,11 +462,11 @@ def _target_currency_and_rate(
         return transaction_currency, None, None
     if transaction_currency == base_currency:
         return transaction_currency, base_currency, Decimal("1")
-    from cacao_accounting.contabilidad.posting_service import MissingExchangeRateError, _lookup_exchange_rate
+    from cacao_accounting.document_flow.currency_resolver import MissingConversionRateError, resolve_conversion_rate
 
     try:
-        rate = _lookup_exchange_rate(transaction_currency, base_currency, posting_date)
-    except MissingExchangeRateError:
+        rate = resolve_conversion_rate(transaction_currency, base_currency, posting_date)
+    except MissingConversionRateError:
         # La ausencia de tasa es una cortesía informativa en la propuesta; el
         # posting sigue bloqueando si falta. Otros fallos no se ocultan.
         return transaction_currency, base_currency, None
@@ -519,10 +520,16 @@ def _party_header(documents: Sequence[Any], spec: HydrationSpec) -> dict[str, An
 
 def _payment_header(documents: Sequence[Any], spec: HydrationSpec, party_header: dict[str, Any]) -> dict[str, Any]:
     """Completa los campos propios del pago/cobro."""
+    from cacao_accounting.database import Party, database
+
     party_type, payment_type = _payment_profile(spec.source_types[0])
+    party_id = party_header.get("party")
+    party = database.session.get(Party, party_id) if party_id else None
     return {
-        "party_id": party_header.get("party"),
-        "party_name": _resolve_party_label(party_header.get("party"), party_header.get("party_label")),
+        "party_id": party_id,
+        "party_name": (
+            str(party.fiscal_name or party.name) if party else _resolve_party_label(party_id, party_header.get("party_label"))
+        ),
         "party_type": party_type,
         "payment_type": payment_type,
     }
@@ -648,6 +655,7 @@ def prepare_derived_document(
     posting_date: date | None = None,
     include_lines: bool = True,
     allow_draft: bool = False,
+    payment_projector: Callable[[Any, str, str, str, str], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Prepara un documento destino sin persistirlo ni contabilizarlo.
 
@@ -662,6 +670,8 @@ def prepare_derived_document(
     spec = get_hydration_spec(source_key, target_key, purpose=purpose)
     resolved_date = posting_date or date.today()
     header = _build_header([source], spec, company=resolved_company, posting_date=resolved_date)
+    if target_key == "payment_entry" and payload:
+        _apply_payment_currency(header, payload, resolved_date)
     _validate_payload_header(
         header,
         payload,
@@ -670,7 +680,12 @@ def prepare_derived_document(
     if payload:
         supplied_currency = payload.get("currency")
         inherited_currency = header.get("transaction_currency")
-        if supplied_currency and inherited_currency and str(supplied_currency) != str(inherited_currency):
+        if (
+            target_key != "payment_entry"
+            and supplied_currency
+            and inherited_currency
+            and str(supplied_currency) != str(inherited_currency)
+        ):
             raise _document_flow_error(
                 _("El campo %(field)s no puede diferir del contexto obligatorio del documento origen.")
                 % {"field": "currency"},
@@ -688,8 +703,13 @@ def prepare_derived_document(
             if payload.get(field) not in (None, ""):
                 header[field] = payload[field]
     lines: list[dict[str, Any]] = []
-    if include_lines and spec.include_lines and target_key != "payment_entry":
-        lines = _project_source_documents([source], target_key)
+    if include_lines and spec.include_lines:
+        if target_key == "payment_entry":
+            lines = _project_payment_documents(
+                [source], [{"source_type": source_key, "source_id": source_id}], header, payment_projector
+            )
+        else:
+            lines = _project_source_documents([source], target_key)
     return {
         "source": source,
         "sources": [source],
@@ -698,6 +718,15 @@ def prepare_derived_document(
         "lines": lines,
         "missing": [field for field in spec.required_header if header.get(field) in (None, "")],
     }
+
+
+def _apply_payment_currency(header: dict[str, Any], context: dict[str, Any], posting_date: date) -> None:
+    """Resuelve la moneda seleccionada para el pago en la fecha del destino."""
+    currency = context.get("currency") or context.get("transaction_currency")
+    if not currency:
+        return
+    transaction, base, rate = _target_currency_and_rate(str(currency), header.get("base_currency"), posting_date)
+    header.update(currency=transaction, transaction_currency=transaction, base_currency=base, exchange_rate=rate)
 
 
 def _project_source_documents(documents: Sequence[Any], target_type: str) -> list[dict[str, Any]]:
@@ -713,6 +742,47 @@ def _project_source_documents(documents: Sequence[Any], target_type: str) -> lis
             payload["source_document_no"] = document_no
             lines.append(payload)
     return lines
+
+
+def _project_payment_documents(
+    documents: Sequence[Any],
+    sources: Sequence[dict[str, Any]],
+    header: dict[str, Any],
+    payment_projector: Callable[[Any, str, str, str, str], dict[str, Any] | None] | None,
+) -> list[dict[str, Any]]:
+    """Proyecta referencias monetarias usando el saldo efectivo de AR/AP."""
+    from cacao_accounting.document_flow.currency_resolver import MissingConversionRateError, resolve_conversion_rate
+
+    if payment_projector is None:
+        raise ValueError(_("La hidratación de pagos requiere el proyector de referencias autorizado."))
+
+    seen: set[tuple[str, str]] = set()
+    projected: list[dict[str, Any]] = []
+    for document, source in zip(documents, sources):
+        source_type = normalize_doctype(str(source.get("source_type") or ""))
+        key = (source_type, str(document.id))
+        if key in seen:
+            continue
+        seen.add(key)
+        row = payment_projector(
+            document,
+            source_type,
+            str(header.get("party_type") or ""),
+            str(header.get("party_id") or ""),
+            str(header.get("company") or ""),
+        )
+        if row is not None:
+            document_currency = str(row.get("currency") or "")
+            payment_currency = str(header.get("currency") or "")
+            if document_currency and payment_currency:
+                try:
+                    row["payment_exchange_rate"] = str(
+                        resolve_conversion_rate(document_currency, payment_currency, header["posting_date"])
+                    )
+                except MissingConversionRateError:
+                    row["payment_exchange_rate"] = "0"
+            projected.append(row)
+    return projected
 
 
 def _line_key(line: dict[str, Any]) -> tuple[str, str, str]:
@@ -760,7 +830,15 @@ def _append_documents(
     for source in sources:
         source_key = normalize_doctype(str(source.get("source_type") or ""))
         source_id = str(source.get("source_id") or "")
-        documents.append(resolve_source_document(source_key, source_id, company=company or None, allow_draft=True))
+        documents.append(
+            resolve_source_document(
+                source_key,
+                source_id,
+                company=company or None,
+                allow_draft=True,
+                company_mismatch_status=409 if target_key == "payment_entry" else 400,
+            )
+        )
         specs.append(get_hydration_spec(source_key, target_key, purpose=purpose))
     if not documents:
         return [], None
@@ -845,6 +923,7 @@ def prepare_append_source_lines(
     purpose: str | None = None,
     selected_lines: Sequence[dict[str, Any]] | None = None,
     company: str | None = None,
+    payment_projector: Callable[[Any, str, str, str, str], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Prepara lineas a incorporar en un destino abierto o borrador.
 
@@ -865,22 +944,38 @@ def prepare_append_source_lines(
     )
     if spec is None:
         return {"header": {}, "lines": [], "conflicts": [], "sources": []}
-    header = _build_header(documents, spec, company=resolved_company, posting_date=_target_posting_date(target_context))
+    posting_date = _target_posting_date(target_context)
+    header = _build_header(documents, spec, company=resolved_company, posting_date=posting_date)
+    if target_key == "payment_entry":
+        _apply_payment_currency(header, target_context, posting_date)
     header_updates, conflicts = _merge_append_header(target_context, header, spec)
-    existing_qty = _existing_line_quantities(target_context)
-    projected = _append_candidate_lines(
-        documents,
-        target_key,
-        selected_lines=selected_lines,
-        existing_qty=existing_qty,
-    )
-    return {
+    if target_key == "payment_entry":
+        projected = _project_payment_documents(documents, sources, header, payment_projector)
+        existing = {
+            (
+                normalize_doctype(str(line.get("flow_source_type") or line.get("reference_type") or "")),
+                str(line.get("reference_id") or ""),
+            )
+            for line in target_context.get("lines", [])
+            if isinstance(line, dict)
+        }
+        projected = [line for line in projected if (line["flow_source_type"], str(line["reference_id"])) not in existing]
+    else:
+        existing_qty = _existing_line_quantities(target_context)
+        projected = _append_candidate_lines(
+            documents,
+            target_key,
+            selected_lines=selected_lines,
+            existing_qty=existing_qty,
+        )
+    result = {
         "header": {**{key: value for key, value in target_context.items() if key != "lines"}, **header_updates},
         "lines": projected,
         "conflicts": conflicts,
         "sources": documents,
         "spec": spec,
     }
+    return result
 
 
 def hydration_spec_matrix() -> list[dict[str, Any]]:

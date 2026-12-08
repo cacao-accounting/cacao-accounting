@@ -51,6 +51,10 @@ from cacao_accounting.document_flow import (
     get_pending_lines as get_pending_lines,
     list_source_documents,
     payment_reconciliation_candidates,
+)
+from cacao_accounting.document_flow.payment import (
+    PaymentReferenceCandidateRequest,
+    PaymentReferenceValuationContext,
     payment_reference_candidates,
 )
 from cacao_accounting.collaboration_service import (
@@ -1707,18 +1711,28 @@ def api_document_flow_payment_reference_candidates():
         request.args.getlist("source_type") or request.args.getlist("source_types[]") or request.args.getlist("source_types")
     )
     include_orders = (request.args.get("advance_mode") or "").lower() in {"1", "true", "yes", "on"}
+    posting_date_raw = request.args.get("posting_date")
+    try:
+        posting_date = date.fromisoformat(posting_date_raw) if posting_date_raw else None
+    except ValueError:
+        abort(400)
     if not source_types:
         abort(400)
-    module = {"supplier": "purchases", "customer": "sales"}.get(party_type)
-    if module:
-        exige_acceso_compania(module, company, "consultar")
+    exige_acceso_compania("cash", company, "consultar")
     try:
         candidates = payment_reference_candidates(
-            company=company,
-            party_type=party_type,
-            party_id=party_id,
-            source_types=source_types,
-            include_orders=include_orders,
+            PaymentReferenceCandidateRequest(
+                company=company,
+                party_type=party_type,
+                party_id=party_id,
+                source_types=source_types,
+                include_orders=include_orders,
+                valuation=PaymentReferenceValuationContext(
+                    payment_type=request.args.get("payment_type") or None,
+                    currency=request.args.get("currency") or None,
+                    posting_date=posting_date,
+                ),
+            )
         )
     except DocumentFlowError as exc:
         abort(exc.status_code)

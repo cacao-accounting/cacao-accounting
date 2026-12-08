@@ -168,6 +168,33 @@ def test_create_target_persiste_pago_con_origen_por_linea(app, entorno_contable,
         assert relation is not None
 
 
+def test_cash_user_can_search_eligible_payment_references(app, entorno_contable, cajero):
+    """El selector de Caja devuelve identificadores utilizables de la compañía autorizada."""
+    with app.app_context():
+        invoice = _factura_cliente("cacao", "FAC-CANDIDATA-2593")
+        invoice_id, customer_id = str(invoice.id), str(invoice.customer_id)
+        database.session.commit()
+
+    response = _cliente(app, cajero).get(
+        "/api/document-flow/payment-reference-candidates",
+        query_string={
+            "company": "cacao",
+            "party_type": "customer",
+            "party_id": customer_id,
+            "payment_type": "receive",
+            "source_type": "sales_invoice",
+            "currency": "NIO",
+            "posting_date": FECHA.isoformat(),
+        },
+    )
+
+    assert response.status_code == 200
+    rows = [row for row in response.get_json()["items"] if row["reference_id"] == invoice_id]
+    assert len(rows) == 1
+    assert rows[0]["reference_type"] == "sales_invoice"
+    assert Decimal(rows[0]["pending_amount"]) == Decimal("100")
+
+
 @pytest.mark.skipif(DESKTOP, reason="Desktop es monocompañía.")
 def test_create_target_rechaza_factura_fuente_de_otra_compania(app, entorno_contable, cajero):
     """El permiso de caja no autoriza una factura fuente de otra compañía."""

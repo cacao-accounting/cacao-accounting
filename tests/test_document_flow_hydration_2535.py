@@ -8,6 +8,8 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 import json
+from html.parser import HTMLParser
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -27,7 +29,17 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.document_flow.service import DocumentFlowError, create_target_document
-from cacao_accounting.document_flow.hydration import prepare_derived_document, prepare_source_context
+from cacao_accounting.document_flow.hydration import (
+    prepare_derived_document,
+    prepare_source_context,
+)
+from cacao_accounting.document_flow.payment import (
+    PaymentReferenceCandidateRequest,
+    PaymentReferenceValuationContext,
+    payment_reference_candidates,
+    prepare_payment_append_source_lines,
+    prepare_payment_derived_document,
+)
 
 CONTRASENA = "AdminPass!123"
 
@@ -93,6 +105,138 @@ def test_payment_from_invoice_hydrates_party_name_and_currency(entorno_contable_
     assert initial["currency"] == "NIO"
     assert initial["paid_amount"] == "100.00"
     assert initial["lines"][0]["currency"] == "NIO"
+
+
+def test_rejected_payment_from_invoice_preserves_the_submitted_draft(entorno_contable_aislado):
+    """Un rechazo conserva fecha, referencia e importes introducidos en el formulario."""
+    invoice = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-RETRY",
+        currency="NIO",
+        total=Decimal("100.00"),
+        party=_party("PRV001"),
+    )
+    client = entorno_contable_aislado.app.test_client()
+    _login(client)
+    payload = {
+        "company": "cacao",
+        "party_id": invoice.supplier_id,
+        "party_type": "supplier",
+        "payment_type": "pay",
+        "posting_date": "2026-05-20",
+        "currency": "NIO",
+        "paid_amount": "35.00",
+        "external_reference": "RECIBO-35",
+        "lines": [{"reference_type": "purchase_invoice", "reference_id": invoice.id, "allocated_amount": "35.00"}],
+    }
+
+    response = client.post(
+        "/cash_management/payment/new",
+        data={"from_purchase_invoice": invoice.id, "payment_payload": json.dumps(payload)},
+    )
+
+    assert response.status_code == 200
+    initial = _payment_initial(response.get_data(as_text=True))
+    assert initial["posting_date"] == "2026-05-20"
+    assert initial["paid_amount"] == "35.00"
+    assert initial["external_reference"] == "RECIBO-35"
+    assert initial["lines"][0]["reference_id"] == invoice.id
+    assert initial["lines"][0]["allocated_amount"] == "35.00"
+
+
+def test_payment_hydration_and_candidates_share_reference_projection(entorno_contable_aislado):
+    """Los puntos de entrada devuelven el mismo saldo sin persistir un pago."""
+    invoice = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-SHARED",
+        currency="NIO",
+        total=Decimal("100.00"),
+        party=_party("PRV001"),
+    )
+    context = {
+        "company": "cacao",
+        "party_type": "supplier",
+        "party_id": invoice.supplier_id,
+        "payment_type": "pay",
+        "currency": "NIO",
+        "posting_date": "2026-05-20",
+    }
+    with pytest.raises(ValueError, match="proyector de referencias"):
+        prepare_derived_document(
+            "purchase_invoice",
+            invoice.id,
+            "payment_entry",
+            company="cacao",
+            posting_date=date(2026, 5, 20),
+            payload=context,
+        )
+    derived = prepare_payment_derived_document(
+        "purchase_invoice",
+        invoice.id,
+        company="cacao",
+        posting_date=date(2026, 5, 20),
+        payload=context,
+    )
+    appended = prepare_payment_append_source_lines(
+        context,
+        [{"source_type": "purchase_invoice", "source_id": invoice.id}],
+        company="cacao",
+    )
+    candidates = payment_reference_candidates(
+        PaymentReferenceCandidateRequest(
+            company="cacao",
+            party_type="supplier",
+            party_id=invoice.supplier_id,
+            source_types=["purchase_invoice"],
+            valuation=PaymentReferenceValuationContext(
+                payment_type="pay",
+                currency="NIO",
+                posting_date=date(2026, 5, 20),
+            ),
+        )
+    )
+    candidate = next(row for row in candidates if row["reference_id"] == invoice.id)
+
+    assert derived["lines"] == appended["lines"] == [candidate]
+    assert Decimal(candidate["pending_amount"]) == Decimal("100.00")
+    assert not database.session.new
+    assert not database.session.dirty
+
+
+def test_payment_selector_serializes_quoted_party_name_safely(entorno_contable_aislado):
+    """Una razón social con comillas se conserva como dato JSON en Smart Select."""
+    party = _party("PRV001")
+    party.fiscal_name = 'Proveedor "A" O\'Neil <Caja>'
+    invoice = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-QUOTES",
+        currency="NIO",
+        total=Decimal("100.00"),
+        party=party,
+    )
+    client = entorno_contable_aislado.app.test_client()
+    _login(client)
+    response = client.get(f"/cash_management/payment/new?from_purchase_invoice={invoice.id}")
+    assert response.status_code == 200
+
+    class AttributeCollector(HTMLParser):
+        """Recoge el contexto Alpine del selector de tercero renderizado."""
+
+        def __init__(self):
+            super().__init__()
+            self.contexts = []
+
+        def handle_starttag(self, tag, attrs):
+            context = dict(attrs).get("x-data", "")
+            if tag == "div" and 'name: "party_id"' in context:
+                self.contexts.append(context)
+
+    parser = AttributeCollector()
+    parser.feed(response.get_data(as_text=True))
+    assert len(parser.contexts) == 1
+    match = re.search(r"initialLabel:\s*(\"(?:\\.|[^\"\\])*\")", parser.contexts[0])
+    assert match is not None
+    assert json.loads(match.group(1)) == party.fiscal_name
 
 
 def test_payment_from_mixed_currencies_converts_to_the_payment_currency(entorno_contable_aislado):
@@ -443,7 +587,7 @@ def test_every_payment_action_source_param_is_read_by_the_payment_form():
 
 def test_unknown_payment_source_type_is_rejected():
     """Un origen no clasificado no se interpreta como cobro a cliente."""
-    from cacao_accounting.bancos.services import _payment_profile_from_source_type
+    from cacao_accounting.document_flow.hydration import _payment_profile
 
     with pytest.raises(ValueError):
-        _payment_profile_from_source_type("unknown_source")
+        _payment_profile("unknown_source")
