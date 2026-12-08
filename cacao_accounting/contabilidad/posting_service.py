@@ -1710,6 +1710,40 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
     if amount < 0 or (amount == 0 and payment_type not in {"pay", "receive"}):
         raise PostingError(_("El monto del pago debe ser mayor que cero."))
 
+    if payment_type in {"pay", "receive", "internal_transfer"}:
+        return _post_payment_with_calculation_engine(document, payment_type, ledger_code)
+    return _post_bank_note(document, company, payment_type, ledger_code, amount)
+
+
+def _post_bank_note(
+    document: PaymentEntry,
+    company: str,
+    payment_type: str,
+    ledger_code: str | None,
+    amount: Decimal,
+) -> list[GLEntry]:
+    """Post a supported bank note through the current note posting path."""
+    entries: list[GLEntry] = []
+    if payment_type not in {"debit_note", "credit_note"}:
+        raise PostingError(_("Tipo de pago no soportado para contabilizacion."))
+    contexts = _document_contexts(document, ledger_code=ledger_code)
+    for context in contexts:
+        if payment_type == "debit_note":
+            entries.extend(_create_bank_debit_note_entries(context, document, company, amount))
+        else:
+            entries.extend(_create_bank_credit_note_entries(context, document, company, amount))
+
+    entries = append_book_rounding_entries(entries, contexts, document)
+    posted_entries = _add_entries(entries)
+    return posted_entries
+
+
+def _post_payment_with_calculation_engine(
+    document: PaymentEntry,
+    payment_type: str,
+    ledger_code: str | None,
+) -> list[GLEntry]:
+    """Post a payment or transfer through the canonical calculation engine."""
     if payment_type in {"pay", "receive"}:
         from cacao_accounting.document_flow.payment import validate_payment_references_for_posting
 
@@ -1717,28 +1751,17 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
             validate_payment_references_for_posting(document)
         except ValueError as exc:
             raise PostingError(str(exc)) from exc
-        engine_payload = _post_with_calculation_engine_payload(document, ledger_code=ledger_code)
-        if engine_payload is None or not engine_payload.entries or engine_payload.results.get("settlement") is None:
+    engine_payload = _post_with_calculation_engine_payload(document, ledger_code=ledger_code)
+    if engine_payload is None or not engine_payload.entries:
+        raise PostingError(_("No se pudo construir el contexto contable del documento."))
+    if payment_type in {"pay", "receive"}:
+        settlement = engine_payload.results.get("settlement")
+        if settlement is None:
             raise PostingError(_("No se pudo construir el contexto contable del documento."))
         from cacao_accounting.withholding_service import create_withholding_certificate
 
-        create_withholding_certificate(document, engine_payload.results["settlement"])
-        return engine_payload.entries
-    entries: list[GLEntry] = []
-    contexts = _document_contexts(document, ledger_code=ledger_code)
-    for context in contexts:
-        if payment_type == "internal_transfer":
-            entries.extend(_create_payment_transfer_entries(context, document, amount))
-        elif payment_type == "debit_note":
-            entries.extend(_create_bank_debit_note_entries(context, document, company, amount))
-        elif payment_type == "credit_note":
-            entries.extend(_create_bank_credit_note_entries(context, document, company, amount))
-        else:
-            raise PostingError(_("Tipo de pago no soportado para contabilizacion."))
-
-    entries = append_book_rounding_entries(entries, contexts, document)
-    posted_entries = _add_entries(entries)
-    return posted_entries
+        create_withholding_certificate(document, settlement)
+    return engine_payload.entries
 
 
 def _refresh_referenced_outstanding(document: PaymentEntry) -> None:
@@ -1815,106 +1838,6 @@ def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> 
         or account.currency != currency
     ):
         raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
-
-
-def _resolve_fx_account_id(context: LedgerContext, difference: Decimal) -> str:
-    """Resolve the exchange gain/loss account ID for a multi-currency transfer."""
-    defaults = _company_defaults(context.company)
-    if not defaults:
-        account_id = None
-    elif difference > 0:
-        account_id = defaults.exchange_loss_account_id
-    else:
-        account_id = defaults.exchange_gain_account_id
-    return _require_account(
-        account_id,
-        "La transferencia multimoneda requiere cuentas de ganancia/pérdida cambiaria configuradas.",
-    )
-
-
-def _build_fx_difference_entries(
-    context: LedgerContext,
-    source_company_amount: Decimal,
-    target_company_amount: Decimal,
-) -> list[GLEntry]:
-    """Build GL entries for FX difference in multi-currency internal transfers."""
-    difference = source_company_amount - target_company_amount
-    if not difference:
-        return []
-    account_id = _resolve_fx_account_id(context, difference)
-    fx_context = _ledger_context_with_currency(context, context.company_currency, Decimal("1"))
-    debit = difference if difference > 0 else Decimal("0")
-    credit = -difference if difference < 0 else Decimal("0")
-    return [
-        _create_gl_entry(
-            context=fx_context,
-            params=GLEntryParams(
-                account_id=account_id,
-                debit=debit,
-                credit=credit,
-                entry_remarks="Diferencia cambiaria de transferencia interna",
-                is_internal_fx_difference=True,
-            ),
-        )
-    ]
-
-
-def _create_payment_transfer_entries(
-    context: LedgerContext,
-    document: PaymentEntry,
-    amount: Decimal,
-) -> list[GLEntry]:
-    """Crea entradas GL para transferencias internas."""
-    from_account_id = _require_account(
-        _resolve_bank_gl_account_id(document, destination=False),
-        "La transferencia interna requiere cuenta bancaria de origen.",
-    )
-    to_account_id = _require_account(
-        _resolve_bank_gl_account_id(document, destination=True),
-        "La transferencia interna requiere cuenta bancaria de destino.",
-    )
-    source_bank = database.session.get(BankAccount, document.bank_account_id)
-    target_bank = database.session.get(BankAccount, document.target_bank_account_id)
-    if not source_bank or not target_bank:
-        raise PostingError(_("La transferencia interna requiere cuentas bancarias válidas."))
-    source_currency = source_bank.currency
-    target_currency = target_bank.currency
-    if not source_currency or not target_currency:
-        raise PostingError(_("Ambas cuentas bancarias deben tener moneda configurada."))
-    company_currency = context.company_currency or source_currency
-    source_rate = _lookup_exchange_rate(source_currency, company_currency, context.posting_date)
-    target_rate = _lookup_exchange_rate(target_currency, company_currency, context.posting_date)
-    target_amount = _decimal_value(document.received_amount or amount)
-    source_company_amount = _to_company_currency(amount, source_rate, company_currency)
-    target_company_amount = _to_company_currency(target_amount, target_rate, company_currency)
-    debit_context = _ledger_context_with_currency(context, target_currency, target_rate)
-    credit_context = _ledger_context_with_currency(context, source_currency, source_rate)
-    entries = [
-        _create_gl_entry(
-            context=debit_context,
-            params=GLEntryParams(
-                account_id=to_account_id,
-                debit=target_company_amount,
-                credit=Decimal("0"),
-                debit_in_account_currency=target_amount,
-                bank_account_id=document.target_bank_account_id,
-                entry_remarks="Transferencia interna entrada",
-            ),
-        ),
-        _create_gl_entry(
-            context=credit_context,
-            params=GLEntryParams(
-                account_id=from_account_id,
-                debit=Decimal("0"),
-                credit=source_company_amount,
-                credit_in_account_currency=amount,
-                bank_account_id=document.bank_account_id,
-                entry_remarks="Transferencia interna salida",
-            ),
-        ),
-    ]
-    entries.extend(_build_fx_difference_entries(context, source_company_amount, target_company_amount))
-    return entries
 
 
 def _create_bank_debit_note_entries(

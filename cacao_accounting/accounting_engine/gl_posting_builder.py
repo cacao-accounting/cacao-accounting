@@ -148,7 +148,7 @@ def _gl_entry_from_line(
             exchange_rate=Decimal(line.exchange_rate_used or Decimal("1")),
             party_type=context.party_type if line.party_id else None,
             party_id=line.party_id,
-            bank_account_id=_bank_account_id_for_line(document, account_id),
+            bank_account_id=line.bank_account_id or _bank_account_id_for_line(document, account_id),
             cost_center_code=line.cost_center_id,
             project_code=line.project_id,
             entry_remarks=line.description or proforma.memo,
@@ -183,7 +183,14 @@ def _proforma_for_ledger(
     from cacao_accounting.accounting_engine.orchestrator.event_orchestrator import BusinessEventOrchestrator
 
     ledger_calculation_context = _calculation_context_for_ledger(document, context, ledger_context)
-    if (
+    if isinstance(document, PaymentEntry) and context.event_type == "internal_transfer_confirmed":
+        from cacao_accounting.accounting_engine.document_builders import build_calculation_context
+
+        built_context = build_calculation_context(document, functional_currency=ledger_currency)
+        if built_context is None:
+            raise PostingError(_("No se pudo construir el contexto contable del documento."))  # type: ignore[misc]
+        ledger_calculation_context = built_context
+    elif (
         isinstance(document, (PurchaseInvoice, SalesInvoice))
         and not context.references.custom_references.get("account_lines")
         and context.items

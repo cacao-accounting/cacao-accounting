@@ -18,7 +18,7 @@ from cacao_accounting.accounting_engine.common.context import (
 )
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
 from cacao_accounting.i18n import _
-from cacao_accounting.numbers import money_quantum
+from cacao_accounting.numbers import money_quantum, quantize_money
 
 
 class AccountingMapper:
@@ -34,11 +34,69 @@ class AccountingMapper:
         """Create a pro-forma journal entry from engine results."""
         if landed and context.document_type == "import_landed_cost":
             lines = self._map_landed_cost_lines(context, landed, fiscal)
+        elif context.event_type == "internal_transfer_confirmed":
+            lines = self._map_treasury_transfer(context)
         elif settlement and context.event_type in {"payment_confirmed", "collection_confirmed", "refund_confirmed"}:
             lines = self._map_settlement_event(context, settlement)
         else:
             lines = self._map_document_event(context, fiscal, settlement)
         return self._finalize_proforma(context, lines)
+
+    def _map_treasury_transfer(self, context: CalculationContext) -> list[JournalEntryLineProforma]:
+        """Map both bank legs and the realized difference for one ledger currency."""
+        if len(context.treasury_lines) != 2:
+            raise ValueError(_("La transferencia interna requiere dos movimientos bancarios."))
+        try:
+            book_decimals = currency_decimals(context.company_currency)
+        except CurrencyPrecisionError as exc:
+            raise ValueError(_("La moneda del libro requiere precisión decimal configurada.")) from exc
+
+        lines: list[JournalEntryLineProforma] = []
+        for item in context.treasury_lines:
+            try:
+                transaction_amount = quantize_money(item.amount, currency_decimals(item.currency))
+            except CurrencyPrecisionError as exc:
+                raise ValueError(_("La moneda de la cuenta bancaria requiere precisión decimal configurada.")) from exc
+            company_amount = quantize_money(transaction_amount * item.exchange_rate, book_decimals)
+            lines.append(
+                JournalEntryLineProforma(
+                    account_id=item.account_id,
+                    debit=company_amount if item.side == "debit" else Decimal("0"),
+                    credit=company_amount if item.side == "credit" else Decimal("0"),
+                    transaction_currency=item.currency,
+                    company_currency=context.company_currency,
+                    amount_transaction_currency=transaction_amount,
+                    amount_company_currency=company_amount,
+                    exchange_rate_used=item.exchange_rate,
+                    description=item.description,
+                    bank_account_id=item.bank_account_id,
+                )
+            )
+
+        difference = sum((line.credit - line.debit for line in lines), Decimal("0"))
+        if difference:
+            account_key = "exchange_loss_account_id" if difference > 0 else "exchange_gain_account_id"
+            account_id = context.references.get(account_key)
+            if not account_id:
+                raise ValueError(
+                    _("La transferencia multimoneda requiere cuentas de ganancia/pérdida cambiaria configuradas.")
+                )
+            amount = abs(difference)
+            lines.append(
+                JournalEntryLineProforma(
+                    account_id=str(account_id),
+                    debit=amount if difference > 0 else Decimal("0"),
+                    credit=amount if difference < 0 else Decimal("0"),
+                    transaction_currency=context.company_currency,
+                    company_currency=context.company_currency,
+                    amount_transaction_currency=amount,
+                    amount_company_currency=amount,
+                    exchange_rate_used=Decimal("1"),
+                    description=_("Diferencia cambiaria de transferencia interna"),
+                    is_internal_fx_difference=True,
+                )
+            )
+        return lines
 
     def _map_landed_cost_lines(
         self,

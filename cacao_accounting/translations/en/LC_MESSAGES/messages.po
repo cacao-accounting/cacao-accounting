@@ -29265,3 +29265,12 @@ msgstr "Select an active bank or cash-type ledger account for the selected compa
 
 msgid "El descuento por pronto pago no está permitido para esta fecha o importe."
 msgstr "The early payment discount is not allowed for this date or amount."
+
+msgid "Transferencia interna salida"
+msgstr "Internal transfer outflow"
+
+msgid "Transferencia interna entrada"
+msgstr "Internal transfer inflow"
+
+msgid "Diferencia cambiaria de transferencia interna"
+msgstr "Internal transfer exchange difference"

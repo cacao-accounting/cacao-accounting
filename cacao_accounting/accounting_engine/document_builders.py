@@ -18,6 +18,7 @@ from cacao_accounting.accounting_engine.common.context import (
     AccountingReferences,
     CalculationContext,
     ItemContext,
+    TreasuryAccountLineContext,
     TaxRuleContext,
 )
 from cacao_accounting.database import (
@@ -102,7 +103,12 @@ class PaymentSettlementAmounts:
     eligible_discount_amount: Decimal
 
 
-def build_calculation_context(document: Any, *, include_snapshot: bool = True) -> CalculationContext | None:
+def build_calculation_context(
+    document: Any,
+    *,
+    include_snapshot: bool = True,
+    functional_currency: str | None = None,
+) -> CalculationContext | None:
     """Build a calculation context for a supported transactional document.
 
     ``include_snapshot=False`` resuelve la configuración vigente; la persistencia
@@ -115,10 +121,129 @@ def build_calculation_context(document: Any, *, include_snapshot: bool = True) -
     if isinstance(document, SalesInvoice):
         return _build_sales_invoice_context(document, include_snapshot=include_snapshot)
     if isinstance(document, PaymentEntry):
-        return _build_payment_context(document, include_snapshot=include_snapshot)
+        return _build_payment_context(
+            document,
+            include_snapshot=include_snapshot,
+            functional_currency=functional_currency,
+        )
     if isinstance(document, ImportLandedCost):
         return _build_import_landed_cost_context(document, include_snapshot=include_snapshot)
     return None
+
+
+def _build_payment_transfer_context(
+    document: PaymentEntry,
+    *,
+    functional_currency: str | None = None,
+) -> CalculationContext:
+    """Resolve both bank legs and their rates for one functional currency."""
+    company = _require_company(document.company)
+    source_bank, target_bank = _load_payment_transfer_accounts(document, company)
+    posting_date = _payment_transfer_posting_date(document)
+    source_currency, target_currency, book_currency, source_rate, target_rate = _payment_transfer_currency_rates(
+        source_bank,
+        target_bank,
+        document,
+        posting_date,
+        functional_currency,
+    )
+    source_amount = _decimal_value(document.paid_amount)
+    target_amount = _decimal_value(document.received_amount or document.paid_amount)
+    defaults = _company_defaults(company)
+    return CalculationContext(
+        company_id=company,
+        document_type="payment_entry",
+        event_type="internal_transfer_confirmed",
+        transaction_direction="treasury",
+        transaction_date=posting_date,
+        posting_date=posting_date,
+        party_type="treasury",
+        party_id="",
+        currency=source_currency,
+        company_currency=book_currency,
+        exchange_rate=source_rate,
+        rounding_policy={"precision": _currency_decimals_for_context(book_currency)},
+        treasury_lines=[
+            TreasuryAccountLineContext(
+                account_id=str(source_bank.gl_account_id),
+                amount=source_amount,
+                currency=source_currency,
+                exchange_rate=source_rate,
+                side="credit",
+                description=_("Transferencia interna salida"),
+                bank_account_id=str(source_bank.id),
+            ),
+            TreasuryAccountLineContext(
+                account_id=str(target_bank.gl_account_id),
+                amount=target_amount,
+                currency=target_currency,
+                exchange_rate=target_rate,
+                side="debit",
+                description=_("Transferencia interna entrada"),
+                bank_account_id=str(target_bank.id),
+            ),
+        ],
+        references=AccountingReferences(
+            custom_references={
+                "exchange_gain_account_id": getattr(defaults, "exchange_gain_account_id", None),
+                "exchange_loss_account_id": getattr(defaults, "exchange_loss_account_id", None),
+            }
+        ),
+    )
+
+
+def _load_payment_transfer_accounts(document: PaymentEntry, company: str) -> tuple[BankAccount, BankAccount]:
+    """Load and validate the two company-owned transfer accounts."""
+    source_bank = database.session.get(BankAccount, document.bank_account_id) if document.bank_account_id else None
+    target_bank = (
+        database.session.get(BankAccount, document.target_bank_account_id) if document.target_bank_account_id else None
+    )
+    if not source_bank or not target_bank or source_bank.company != company or target_bank.company != company:
+        raise CalculationContextBuilderError(_("La transferencia interna requiere cuentas bancarias válidas."))
+    if (
+        not source_bank.is_active
+        or not target_bank.is_active
+        or not source_bank.gl_account_id
+        or not target_bank.gl_account_id
+    ):
+        raise CalculationContextBuilderError(_("La transferencia requiere dos cuentas bancarias activas y configuradas."))
+    if document.paid_from_account_id and document.paid_from_account_id != source_bank.gl_account_id:
+        raise CalculationContextBuilderError(_("La cuenta contable de origen no coincide con la cuenta bancaria."))
+    if document.paid_to_account_id and document.paid_to_account_id != target_bank.gl_account_id:
+        raise CalculationContextBuilderError(_("La cuenta contable de destino no coincide con la cuenta bancaria."))
+    return source_bank, target_bank
+
+
+def _payment_transfer_posting_date(document: PaymentEntry) -> date:
+    """Require the transfer's actual posting date before resolving rates."""
+    posting_date = document.posting_date
+    if not isinstance(posting_date, date):
+        raise CalculationContextBuilderError(_("La transferencia requiere una fecha de contabilización válida."))
+    return posting_date
+
+
+def _payment_transfer_currency_rates(
+    source_bank: BankAccount,
+    target_bank: BankAccount,
+    document: PaymentEntry,
+    posting_date: date,
+    functional_currency: str | None,
+) -> tuple[str, str, str, Decimal, Decimal]:
+    """Resolve each bank currency against the destination book currency."""
+    from cacao_accounting.document_flow.currency_resolver import CurrencyResolverError, resolve_conversion_rate
+
+    source_currency = str(source_bank.currency or "")
+    target_currency = str(target_bank.currency or "")
+    if not source_currency or not target_currency:
+        raise CalculationContextBuilderError(_("Ambas cuentas bancarias deben tener moneda configurada."))
+    company = _require_company(document.company)
+    book_currency = functional_currency or _company_currency(document, company)
+    try:
+        source_rate = resolve_conversion_rate(source_currency, book_currency, posting_date)
+        target_rate = resolve_conversion_rate(target_currency, book_currency, posting_date)
+    except CurrencyResolverError as exc:
+        raise CalculationContextBuilderError(str(exc)) from exc
+    return source_currency, target_currency, book_currency, source_rate, target_rate
 
 
 def _receipt_item_amount(document: PurchaseReceipt, item: PurchaseReceiptItem) -> Decimal:
@@ -653,8 +778,15 @@ def _build_sales_invoice_context(document: SalesInvoice, *, include_snapshot: bo
     )
 
 
-def _build_payment_context(document: PaymentEntry, *, include_snapshot: bool = True) -> CalculationContext | None:
+def _build_payment_context(
+    document: PaymentEntry,
+    *,
+    include_snapshot: bool = True,
+    functional_currency: str | None = None,
+) -> CalculationContext | None:
     """Build the context for a payment or collection document."""
+    if str(document.payment_type or "").lower() == "internal_transfer":
+        return _build_payment_transfer_context(document, functional_currency=functional_currency)
     spec = _payment_build_spec(document)
     if spec is None:
         return None
