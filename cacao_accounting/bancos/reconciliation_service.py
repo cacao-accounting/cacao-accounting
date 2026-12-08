@@ -18,6 +18,7 @@ from cacao_accounting.database import (
     BankAccount,
     BankMatchingRule,
     BankTransaction,
+    Book,
     Entity,
     GLEntry,
     PaymentEntry,
@@ -308,18 +309,20 @@ def _allocation_context(transaction: BankTransaction, company: str, reconciliati
     depender de datos ajenos a la propia asignación.
     """
     currency = _bank_currency(transaction)
-    company_currency = _company_currency(company)
+    ledger_id = primary_ledger_id(company)
+    ledger = database.session.get(Book, ledger_id)
+    ledger_currency = str(ledger.currency) if ledger and ledger.currency else _company_currency(company)
     exchange_rate: Decimal | None = None
-    if currency and company_currency:
-        if currency == company_currency:
+    if currency and ledger_currency:
+        if currency == ledger_currency:
             exchange_rate = Decimal("1")
         else:
-            exchange_rate = _lookup_exchange_rate(company_currency, currency, reconciliation_date)
+            exchange_rate = _lookup_exchange_rate(ledger_currency, currency, reconciliation_date)
     return {
         "company": company,
         "bank_account_id": transaction.bank_account_id,
         "currency": currency,
-        "ledger_id": primary_ledger_id(company),
+        "ledger_id": ledger_id,
         "direction": _bank_direction(transaction),
         "exchange_rate": exchange_rate,
     }

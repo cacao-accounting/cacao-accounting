@@ -305,6 +305,25 @@ def test_candidato_gl_convierte_desde_la_moneda_del_libro_activo(entorno_contabl
         assert gl_candidates[0].amount == Decimal("90.00")
         assert gl_candidates[0].status == "exact"
 
+        actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
+        with entorno_contable_aislado.app.test_request_context("/"):
+            login_user(database.session.get(User, actor_id))
+            reconcile_bank_items(
+                BankReconciliationRequest(
+                    company="cacao",
+                    reconciliation_date=FECHA,
+                    matches=[BankReconciliationMatch(transaction.id, "gl_entry", gl_entry.id, Decimal("90"))],
+                ),
+                actor_id=actor_id,
+            )
+            database.session.commit()
+
+        reconciliation_item = database.session.execute(
+            select(ReconciliationItem).filter_by(source_id=transaction.id)
+        ).scalar_one()
+        assert reconciliation_item.ledger_id == book.id
+        assert reconciliation_item.exchange_rate == Decimal("0.9")
+
 
 def test_destinos_reales_distintos_quedan_ambiguos(entorno_contable_aislado):
     """Dos pagos reales elegibles no producen conciliación automática."""
