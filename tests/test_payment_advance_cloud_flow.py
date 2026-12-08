@@ -306,9 +306,24 @@ def _cliente_autenticado(app):
     return client
 
 
-def test_pago_ap_usd_desde_banco_nio_registra_perdida_realizada_en_todos_los_libros(entorno_contable_aislado):
+def _assert_payment_reference(payment_id: str, invoice_id: str) -> None:
+    """Checks the booked payment's NIO settlement against its USD invoice allocation."""
+    reference = database.session.execute(
+        database.select(PaymentReference).filter_by(payment_id=payment_id, reference_id=invoice_id)
+    ).scalar_one()
+    assert reference.allocated_amount == Decimal("100")
+    assert reference.payment_amount == Decimal("3700")
+    assert reference.payment_currency == "NIO"
+    assert reference.payment_exchange_rate == Decimal("37")
+
+
+def test_pago_ap_usd_desde_banco_nio_registra_perdida_realizada_en_todos_los_libros(
+    entorno_contable_sqlite_persistente,
+):
     """El pago público conserva AP histórico y registra banco y pérdida por libro."""
-    app = entorno_contable_aislado.app
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     ids = _preparar(
         app,
         invoice_currency="USD",
@@ -351,6 +366,7 @@ def test_pago_ap_usd_desde_banco_nio_registra_perdida_realizada_en_todos_los_lib
             assert invoice is not None and invoice.outstanding_amount == Decimal("0")
             assert ARAPLedgerEntry.document_balance("purchase_invoice", ids["factura"]) == Decimal("0")
             assert payment.is_advance is False
+            _assert_payment_reference(payment_id, ids["factura"])
 
             rows = (
                 database.session.execute(
