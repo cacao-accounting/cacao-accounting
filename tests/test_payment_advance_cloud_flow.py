@@ -255,6 +255,7 @@ def _pagar(
         "payment_type": overrides.get("payment_type", "pay"),
         "company": "cacao",
         "bank_account_id": overrides.get("bank_account_id", ids["banco"]),
+        "mode_of_payment": overrides.get("mode_of_payment", "transfer"),
         "posting_date": overrides.get("posting_date", "2026-05-15"),
         "paid_amount": amount,
         "currency": overrides.get("currency", "NIO"),
@@ -497,6 +498,129 @@ def test_pago_usd_sin_tasa_al_contabilizar_no_crea_gl_ni_arap(entorno_contable_a
             assert gl_rows == []
             assert arap_rows == []
             assert any(category == "danger" and "cambio" in message.lower() for category, message in flashes), flashes
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            defaults.exchange_loss_account_id = ids["previous_exchange_loss"]
+            database.session.commit()
+
+
+def _crear_caja_2590(app) -> str:
+    """Crea una caja NIO para el primer pago del escenario #2590."""
+    with app.app_context():
+        cash_gl = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1101")).scalar_one()
+        cash_account = BankAccount(
+            company="cacao",
+            bank_id=None,
+            account_kind="cash",
+            account_name="Caja para prueba #2590",
+            account_no=f"CAJA-{uuid4().hex[:8]}",
+            currency="NIO",
+            gl_account_id=cash_gl.id,
+            is_active=True,
+        )
+        database.session.add(cash_account)
+        database.session.flush()
+        cash_account_id = str(cash_account.id)
+        database.session.commit()
+    return cash_account_id
+
+
+def test_pago_parcial_exceso_y_cierre_de_factura_2590(entorno_contable_aislado):
+    """El exceso se rechaza y una factura cerrada deja de precargarse."""
+    app = entorno_contable_aislado.app
+    ids = _preparar(app, invoice_amount=Decimal("1000"))
+    client = _cliente_autenticado(app)
+    try:
+        cash_account_id = _crear_caja_2590(app)
+
+        first_payment = _pagar(
+            client,
+            ids,
+            advance=None,
+            amount="350",
+            options={
+                "bank_account_id": cash_account_id,
+                "mode_of_payment": "cash",
+                "lines": [
+                    {
+                        "reference_type": "purchase_invoice",
+                        "reference_id": ids["factura"],
+                        "allocated_amount": "350",
+                        "payment_exchange_rate": "1",
+                    }
+                ],
+            },
+        )
+        _aprobar(client, first_payment)
+        with app.app_context():
+            database.session.remove()
+            invoice = database.session.get(PurchaseInvoice, ids["factura"])
+            assert invoice is not None and invoice.outstanding_amount == Decimal("650")
+
+        excessive_payload = {
+            "payment_type": "pay",
+            "company": "cacao",
+            "bank_account_id": ids["banco"],
+            "posting_date": "2026-05-15",
+            "paid_amount": "650.01",
+            "currency": "NIO",
+            "mode_of_payment": "transfer",
+            "party_type": "supplier",
+            "party_id": ids["proveedor"],
+            "lines": [
+                {
+                    "reference_type": "purchase_invoice",
+                    "reference_id": ids["factura"],
+                    "allocated_amount": "650.01",
+                    "payment_exchange_rate": "1",
+                }
+            ],
+        }
+        with app.app_context():
+            payment_counts_before = (
+                database.session.query(PaymentEntry).count(),
+                database.session.query(PaymentReference).count(),
+            )
+        response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(excessive_payload)})
+        assert response.status_code == 200
+        assert "no puede ser mayor al saldo pendiente" in response.get_data(as_text=True).lower()
+        with app.app_context():
+            assert database.session.get(PurchaseInvoice, ids["factura"]).outstanding_amount == Decimal("650")
+            assert (
+                database.session.query(PaymentEntry).count(),
+                database.session.query(PaymentReference).count(),
+            ) == payment_counts_before
+
+        second_payment = _pagar(
+            client,
+            ids,
+            advance=None,
+            amount="650",
+            options={
+                "lines": [
+                    {
+                        "reference_type": "purchase_invoice",
+                        "reference_id": ids["factura"],
+                        "allocated_amount": "650",
+                        "payment_exchange_rate": "1",
+                    }
+                ]
+            },
+        )
+        _aprobar(client, second_payment)
+        with app.app_context():
+            database.session.remove()
+            invoice = database.session.get(PurchaseInvoice, ids["factura"])
+            assert invoice is not None and invoice.outstanding_amount == Decimal("0")
+
+        response = client.get(f"/cash_management/payment/new?from_purchase_invoice={ids['factura']}")
+        assert response.status_code == 200
+        page = response.get_data(as_text=True)
+        assert ids["factura"] not in page
+        assert "PI-1704-" not in page
     finally:
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
