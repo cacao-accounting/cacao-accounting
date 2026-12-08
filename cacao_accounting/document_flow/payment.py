@@ -663,16 +663,19 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date, *, current_v
         .correlate(ARAPLedgerEntry)
         .exists()
     )
-    represented_amount = database.session.execute(
-        select(func.sum(ARAPLedgerEntry.document_amount)).where(
-            ARAPLedgerEntry.document_type == document_type,
-            ARAPLedgerEntry.document_id == document_id,
-            ARAPLedgerEntry.event_type == "allocation",
-            ARAPLedgerEntry.document_amount > 0,
-            ARAPLedgerEntry.posting_date <= as_of_date,
-            ~reversed_allocation,
+    represented_query = select(func.sum(ARAPLedgerEntry.document_amount)).where(
+        ARAPLedgerEntry.document_type == document_type,
+        ARAPLedgerEntry.document_id == document_id,
+        ARAPLedgerEntry.event_type == "allocation",
+        ARAPLedgerEntry.document_amount > 0,
+        ARAPLedgerEntry.posting_date <= as_of_date,
+        ~reversed_allocation,
+    )
+    if document_type in {"sales_credit_note", "sales_return"}:
+        represented_query = represented_query.where(
+            or_(ARAPLedgerEntry.reference_type.is_(None), ARAPLedgerEntry.reference_type != "payment_entry")
         )
-    ).scalar_one_or_none()
+    represented_amount = database.session.execute(represented_query).scalar_one_or_none()
 
     def _sum_applications(source_model: Any, source_type: str, credit_types: tuple[str, ...]) -> Decimal:
         query = (

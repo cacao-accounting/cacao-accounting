@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+import json
+import re
 from uuid import uuid4
 
 import pytest
@@ -15,10 +17,16 @@ from sqlalchemy import func, select
 from cacao_accounting.database import (
     ARAPLedgerEntry,
     ARAPOpenItem,
+    Accounts,
+    Bank,
+    BankAccount,
+    Book,
     CompanyParty,
     GLEntry,
     Item,
     Party,
+    PaymentEntry,
+    PaymentReference,
     PurchaseInvoice,
     PurchaseMatchingConfig,
     SalesInvoice,
@@ -29,6 +37,7 @@ from cacao_accounting.database import (
 from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.reportes.services import AgingFilters, SubledgerFilters, get_aging_report, get_ar_ap_subledger
 from cacao_accounting.document_identifiers import ensure_default_naming_series_for_company
+from cacao_accounting.ventas.services import _validate_reversal_of
 
 
 def _prepare(app, suffix: str) -> dict[str, str]:
@@ -65,8 +74,8 @@ def _client(app, seed: dict[str, str]):
     return client
 
 
-def _create_invoice(client, seed: dict[str, str], marker: str) -> str:
-    """Create a direct NIO 100 service invoice through HTTP."""
+def _create_invoice(client, seed: dict[str, str], marker: str, amount: Decimal = Decimal("100")) -> str:
+    """Create a direct NIO service invoice through HTTP."""
     response = client.post(
         "/sales/sales-invoice/new",
         data={
@@ -77,7 +86,7 @@ def _create_invoice(client, seed: dict[str, str], marker: str) -> str:
             "remarks": marker,
             "item_code_0": seed["item_code"],
             "item_name_0": seed["item_name"],
-            "qty_0": "2",
+            "qty_0": str(amount / Decimal("50")),
             "rate_0": "50",
             "uom_0": "UND",
         },
@@ -91,12 +100,12 @@ def _create_invoice(client, seed: dict[str, str], marker: str) -> str:
     with client.application.app_context():
         invoice = database.session.get(SalesInvoice, invoice_id)
         assert invoice is not None and invoice.docstatus == 1, response.get_data(as_text=True)[-1500:]
-        assert invoice.grand_total == Decimal("100")
+        assert invoice.grand_total == amount
     return invoice_id
 
 
-def _create_credit_note(client, seed: dict[str, str], invoice_id: str, marker: str) -> str:
-    """Create and post a partial NIO 40 credit note against its invoice."""
+def _create_credit_note(client, seed: dict[str, str], invoice_id: str, marker: str, amount: Decimal = Decimal("40")) -> str:
+    """Create and post a linked NIO credit note against its invoice."""
     with client.application.app_context():
         source_line = database.session.execute(select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice_id)).scalar_one()
         source_line_id = str(source_line.id)
@@ -112,7 +121,7 @@ def _create_credit_note(client, seed: dict[str, str], invoice_id: str, marker: s
             "from_invoice": invoice_id,
             "item_code_0": seed["item_code"],
             "item_name_0": seed["item_name"],
-            "qty_0": "0.8",
+            "qty_0": str(amount / Decimal("50")),
             "rate_0": "50",
             "uom_0": "UND",
             "source_type_0": "sales_invoice",
@@ -130,8 +139,65 @@ def _create_credit_note(client, seed: dict[str, str], invoice_id: str, marker: s
         note = database.session.get(SalesInvoice, note_id)
         assert note is not None and note.docstatus == 1, response.get_data(as_text=True)[-1500:]
         assert note.document_type == "sales_credit_note"
-        assert note.grand_total == Decimal("40")
+        assert note.grand_total == amount
     return note_id
+
+
+def _create_bank_account(app) -> str:
+    """Create an NIO treasury account for the public collection and refund routes."""
+    with app.app_context():
+        bank = Bank(name=f"Banco AR refund {uuid4().hex[:8]}", is_active=True)
+        bank_gl = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+        database.session.add(bank)
+        database.session.flush()
+        account = BankAccount(
+            company="cacao",
+            bank_id=bank.id,
+            account_name=f"Cuenta AR refund {uuid4().hex[:8]}",
+            account_no=f"AR-{uuid4().hex[:8]}",
+            currency="NIO",
+            gl_account_id=bank_gl.id,
+            is_active=True,
+        )
+        database.session.add(account)
+        ensure_default_naming_series_for_company("cacao", ["payment_entry"])
+        database.session.commit()
+        return str(account.id)
+
+
+def _create_customer_payment(client, seed: dict[str, str], bank_account_id: str, values: tuple[str, str, str, str]) -> str:
+    """Create and post a collection or customer refund through public routes."""
+    payment_type, amount, ref_type, ref_id = values
+    payload = {
+        "payment_type": payment_type,
+        "company": "cacao",
+        "bank_account_id": bank_account_id,
+        "mode_of_payment": "transfer",
+        "posting_date": "2026-05-20",
+        "paid_amount": amount,
+        "currency": "NIO",
+        "party_type": "customer",
+        "party_id": seed["customer_id"],
+        "lines": [
+            {
+                "reference_type": ref_type,
+                "reference_id": ref_id,
+                "allocated_amount": amount,
+                "payment_exchange_rate": "1",
+            }
+        ],
+    }
+    response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(payload)})
+    assert response.status_code == 302, response.get_data(as_text=True)
+    match = re.search(r"/payment/([^/?#]+)", response.headers["Location"])
+    assert match is not None
+    payment_id = match.group(1)
+    submitted = client.post(f"/cash_management/payment/{payment_id}/submit", follow_redirects=False)
+    assert submitted.status_code == 302
+    with client.application.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        assert payment is not None and payment.docstatus == 1
+    return payment_id
 
 
 def _report_rows(
@@ -146,6 +212,165 @@ def _report_rows(
             {row.source_id: row.values["outstanding_amount"] for row in aging.rows},
             {row.source_id: row.values["outstanding_amount"] for row in subledger.rows},
         )
+
+
+def _prepare_paid_credit_case(app, seed: dict[str, str], client) -> dict[str, str]:
+    """Post a full collection, then create a commercial credit note."""
+    invoice_id = _create_invoice(client, seed, f"AR-REFUND-INV-{uuid4().hex[:8]}", Decimal("900"))
+    bank_id = _create_bank_account(app)
+    receipt_id = _create_customer_payment(client, seed, bank_id, ("receive", "900", "sales_invoice", invoice_id))
+    note_id = _create_credit_note(client, seed, invoice_id, f"AR-REFUND-NOTE-{uuid4().hex[:8]}", Decimal("300"))
+    with app.app_context():
+        invoice = database.session.get(SalesInvoice, invoice_id)
+        assert invoice is not None and invoice.outstanding_amount == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id) == Decimal("0")
+        note = database.session.get(SalesInvoice, note_id)
+        assert note is not None and note.docstatus == 1
+        assert note.grand_total == Decimal("300")
+        assert ARAPLedgerEntry.document_balance("sales_credit_note", note_id) == Decimal("-300.0000")
+        assert compute_outstanding_amount(note, signed=True) == Decimal("-300.0000")
+    return {"invoice_id": invoice_id, "bank_id": bank_id, "note_id": note_id, "receipt_id": receipt_id}
+
+
+def _assert_excess_credit_rejected(app, client, seed: dict[str, str], invoice_id: str) -> None:
+    """Reject a commercial credit exceeding the invoice even when its AR is closed."""
+    with app.app_context():
+        source_line = database.session.execute(select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice_id)).scalar_one()
+        source_line_id = str(source_line.id)
+        note_count_before = database.session.scalar(
+            select(func.count(SalesInvoice.id)).where(SalesInvoice.reversal_of == invoice_id)
+        )
+    excessive_marker = f"AR-REFUND-EXCESS-{uuid4().hex[:8]}"
+    excessive = client.post(
+        f"/sales/sales-invoice/new?document_type=sales_credit_note&from_invoice={invoice_id}",
+        data={
+            "company": "cacao",
+            "currency": "NIO",
+            "posting_date": "2026-05-20",
+            "customer_id": seed["customer_id"],
+            "remarks": excessive_marker,
+            "document_type": "sales_credit_note",
+            "from_invoice": invoice_id,
+            "item_code_0": seed["item_code"],
+            "item_name_0": seed["item_name"],
+            "qty_0": "12.02",
+            "rate_0": "50",
+            "uom_0": "UND",
+            "source_type_0": "sales_invoice",
+            "source_id_0": invoice_id,
+            "source_item_id_0": source_line_id,
+        },
+    )
+    assert excessive.status_code == 302
+    with client.session_transaction() as session:
+        flashes = session.get("_flashes", [])
+    assert any("pendiente disponible" in message.lower() for _category, message in flashes), flashes
+    with app.app_context():
+        assert (
+            database.session.scalar(select(func.count(SalesInvoice.id)).where(SalesInvoice.reversal_of == invoice_id))
+            == note_count_before
+        )
+        assert database.session.get(SalesInvoice, invoice_id).outstanding_amount == Decimal("0")
+        with pytest.raises(ValueError) as error:
+            _validate_reversal_of(
+                invoice_id,
+                seed["customer_id"],
+                "cacao",
+                note_amount=Decimal("601"),
+                document_type="sales_credit_note",
+            )
+        assert "601" in str(error.value) and "600" in str(error.value)
+
+
+def _post_refund_and_assert_ledgers(app, client, seed: dict[str, str], case: dict[str, str]) -> tuple[str, set[str], set[str]]:
+    """Refund the available credit and verify per-book GL and AR evidence."""
+    note_id = case["note_id"]
+    refund_id = _create_customer_payment(client, seed, case["bank_id"], ("pay", "300", "sales_credit_note", note_id))
+    with app.app_context():
+        note = database.session.get(SalesInvoice, note_id)
+        assert note is not None
+        assert compute_outstanding_amount(note, signed=True) == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("sales_credit_note", note_id) == Decimal("0.0000")
+        payment_references = database.session.scalars(
+            select(PaymentReference).where(PaymentReference.payment_id == refund_id)
+        ).all()
+        assert len(payment_references) == 1
+        assert payment_references[0].reference_id == note_id
+        assert payment_references[0].allocated_amount == Decimal("300")
+        assert ARAPLedgerEntry.document_balance("sales_invoice", case["invoice_id"]) == Decimal("0")
+    original_gl_ids = _assert_refund_gl(app, case, refund_id)
+    with app.app_context():
+        original_arap_ids = set(
+            database.session.scalars(select(ARAPLedgerEntry.id).where(ARAPLedgerEntry.document_id == refund_id)).all()
+        )
+    assert original_gl_ids and original_arap_ids
+
+    return refund_id, original_gl_ids, original_arap_ids
+
+
+def _assert_refund_gl(app, case: dict[str, str], refund_id: str) -> set[str]:
+    """Verify balanced GL entries for each active book and NIO bank delta."""
+    with app.app_context():
+        bank_account = database.session.get(BankAccount, case["bank_id"])
+        assert bank_account is not None and bank_account.gl_account_id
+        book_rows = database.session.execute(
+            select(Book.id, Book.currency).where(Book.entity == "cacao", Book.status == "activo")
+        ).all()
+        gl_rows = database.session.scalars(
+            select(GLEntry).where(
+                GLEntry.voucher_type == "payment_entry",
+                GLEntry.voucher_id.in_([case["receipt_id"], refund_id]),
+                GLEntry.is_cancelled.is_(False),
+            )
+        ).all()
+        assert {row.ledger_id for row in gl_rows} == {book_id for book_id, _currency in book_rows}
+        for book_id, book_currency in book_rows:
+            rows = [row for row in gl_rows if row.ledger_id == book_id]
+            assert sum((row.debit for row in rows), Decimal("0")) == sum((row.credit for row in rows), Decimal("0"))
+            bank_delta = sum(
+                (row.debit - row.credit for row in rows if row.account_id == bank_account.gl_account_id), Decimal("0")
+            )
+            if book_currency == "NIO":
+                assert bank_delta == Decimal("600.00")
+        return {row.id for row in gl_rows if row.voucher_id == refund_id}
+
+
+def _assert_refund_retry_is_idempotent(
+    client, app, refund_id: str, original_gl_ids: set[str], original_arap_ids: set[str]
+) -> None:
+    """Confirm retry leaves the posted GL and AR/AP evidence unchanged."""
+    retry = client.post(f"/cash_management/payment/{refund_id}/submit", follow_redirects=False)
+    assert retry.status_code in {302, 400}
+    with app.app_context():
+        retry_gl_ids = set(
+            database.session.scalars(
+                select(GLEntry.id).where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == refund_id)
+            ).all()
+        )
+        retry_arap_ids = set(
+            database.session.scalars(select(ARAPLedgerEntry.id).where(ARAPLedgerEntry.document_id == refund_id)).all()
+        )
+        assert retry_gl_ids == original_gl_ids
+        assert retry_arap_ids == original_arap_ids
+
+
+def test_credito_comercial_tras_cobro_total_y_reembolso_idempotente_2588(entorno_contable_sqlite_persistente):
+    """A paid source invoice can carry a bounded credit and a posted customer refund."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    seed = _prepare(app, uuid4().hex[:8].upper())
+    client = _client(app, seed)
+    case = _prepare_paid_credit_case(app, seed, client)
+    _assert_excess_credit_rejected(app, client, seed, case["invoice_id"])
+    refund_id, gl_ids, arap_ids = _post_refund_and_assert_ledgers(app, client, seed, case)
+    _assert_refund_retry_is_idempotent(client, app, refund_id, gl_ids, arap_ids)
+    aging_rows, subledger_rows = _report_rows(app, seed["customer_id"], date.today())
+    invoice_id, note_id = case["invoice_id"], case["note_id"]
+    assert aging_rows.get(invoice_id, Decimal("0")) == 0
+    assert aging_rows.get(note_id, Decimal("0")) == 0
+    assert subledger_rows.get(invoice_id, Decimal("0")) == 0
+    assert subledger_rows.get(note_id, Decimal("0")) == 0
 
 
 def _prepare_ap(app, suffix: str) -> dict[str, str]:

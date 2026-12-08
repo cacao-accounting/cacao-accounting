@@ -26311,11 +26311,11 @@ msgstr "Source invoice '%(source)s' does not belong to the same customer."
 #: cacao_accounting/ventas/services.py:2653
 #, python-format
 msgid ""
-"La nota de crédito (%(note_amount)s) excede el saldo pendiente de la factura"
-" origen (%(outstanding)s)."
+"La nota de crédito (%(note_amount)s) excede el importe disponible para acreditar de la factura"
+" origen (%(available)s)."
 msgstr ""
-"The credit note (%(note_amount)s) exceeds the outstanding balance of the "
-"source invoice (%(outstanding)s)."
+"The credit note (%(note_amount)s) exceeds the available amount to credit from the "
+"source invoice (%(available)s)."
 
 #: cacao_accounting/ventas/templates/ventas.html:25
 msgid "Gestiona clientes, pedidos, facturación y cuentas por cobrar."
