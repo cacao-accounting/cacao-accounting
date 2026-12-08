@@ -130,7 +130,7 @@ def test_shared_initial_reference_requires_identifiable_actor(app: Flask, entorn
                 external_reference="SYSTEM-2574",
                 actor_id=None,
             )
-        assert list_payment_external_reference_versions(payment.id) == []
+        assert not list_payment_external_reference_versions(payment.id)
 
 
 def test_external_reference_rejects_invalid_status_missing_payment_and_overlong_value(app: Flask, entorno_contable) -> None:
