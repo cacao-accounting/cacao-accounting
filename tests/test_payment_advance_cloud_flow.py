@@ -38,8 +38,10 @@ from cacao_accounting.database import (
     PurchaseInvoice,
     PurchaseInvoiceItem,
     PurchaseMatchingConfig,
+    TaxRule,
     UOM,
     User,
+    WithholdingCertificate,
     database,
 )
 from cacao_accounting.document_flow.payment import apply_advance_to_invoice
@@ -266,6 +268,8 @@ def _pagar(
     }
     if advance is not None:
         payload["advance_mode"] = advance
+    if overrides.get("tax_lines") is not None:
+        payload["tax_lines"] = overrides["tax_lines"]
     response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(payload)})
     assert response.status_code == 302, response.get_data(as_text=True)
     match = re.search(r"/payment/([^/?#]+)", response.headers["Location"])
@@ -741,6 +745,176 @@ def test_referencia_externa_append_only_con_controles_activos_2591(entorno_conta
             app.config.pop("INTERNAL_CONTROLS_ENFORCE", None)
         else:
             app.config["INTERNAL_CONTROLS_ENFORCE"] = previous_controls
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            defaults.exchange_loss_account_id = ids["previous_exchange_loss"]
+            database.session.commit()
+
+
+def _crear_regla_retencion_tax(app) -> tuple[str, str]:
+    """Crea una regla de pago y su cuenta pasivo de tipo tax."""
+    with app.app_context():
+        tax_account = Accounts(
+            entity="cacao",
+            code=f"TAX-PAY-{uuid4().hex[:6]}",
+            name="Pasivo fiscal de prueba",
+            classification="liability",
+            account_type="tax",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(tax_account)
+        database.session.flush()
+        rule = TaxRule(
+            company="cacao",
+            name=f"Retención pago {uuid4().hex[:6]}",
+            concept="withholding",
+            applies_to="purchase",
+            tax_type="withholding",
+            recognition_event="payment_confirmed",
+            rate=Decimal("10"),
+            account_id=tax_account.id,
+            is_active=True,
+        )
+        database.session.add(rule)
+        database.session.commit()
+        return str(tax_account.id), str(rule.id)
+
+
+def _registrar_pago_con_retencion(client, ids: dict[str, str], rule_id: str) -> str:
+    """Crea y aprueba un pago con retención por las rutas públicas."""
+    payment_id = _pagar(
+        client,
+        ids,
+        advance=None,
+        amount="22.50",
+        options={
+            "lines": [
+                {
+                    "reference_type": "purchase_invoice",
+                    "reference_id": ids["factura"],
+                    "allocated_amount": "25",
+                    "payment_exchange_rate": "1",
+                }
+            ],
+            "tax_lines": [
+                {
+                    "source_rule_id": rule_id,
+                    "manual": False,
+                    "concept": "withholding",
+                    "type": "withholding",
+                    "calculation_method": "percentage",
+                    "base_amount": "25",
+                    "rate": "10",
+                    "amount": "2.50",
+                    "accounting_treatment": "separate_tax_account",
+                    "affects_document_total": False,
+                }
+            ],
+        },
+    )
+    _aprobar(client, payment_id)
+    return payment_id
+
+
+def _verificar_asiento_retencion(app, payment_id: str, tax_account_id: str) -> None:
+    """Comprueba pasivo fiscal, AP bruto y balance por libro."""
+    with app.app_context():
+        payment_entries = (
+            database.session.execute(
+                database.select(GLEntry).where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == payment_id)
+            )
+            .scalars()
+            .all()
+        )
+        tax_lines = [entry for entry in payment_entries if entry.account_id == tax_account_id]
+        payable_ids = set(
+            database.session.execute(database.select(Accounts.id).filter_by(entity="cacao", account_type="payable")).scalars()
+        )
+        payable_total = sum(
+            (entry.debit - entry.credit for entry in payment_entries if entry.account_id in payable_ids), Decimal("0")
+        )
+        grouped: dict[str, tuple[Decimal, Decimal]] = {}
+        for entry in payment_entries:
+            debit, credit = grouped.get(str(entry.ledger_id), (Decimal("0"), Decimal("0")))
+            grouped[str(entry.ledger_id)] = (debit + entry.debit, credit + entry.credit)
+        assert tax_lines and all(entry.credit == Decimal("2.50") for entry in tax_lines)
+        assert all(entry.debit == Decimal("0") for entry in tax_lines)
+        assert payable_total == Decimal("25") * len(grouped)
+        assert grouped and all(debit == credit for debit, credit in grouped.values())
+
+    from cacao_accounting.contabilidad.default_accounts import validate_gl_account_usage
+
+    with pytest.raises(ValueError, match="no puede afectarse desde bank_transaction"):
+        validate_gl_account_usage(tax_account_id, "bank_transaction")
+
+
+def _verificar_pago_retencion_publicado(app, ids: dict[str, str], payment_id: str, tax_account_id: str) -> None:
+    """Comprueba saldo liquidado, certificado y asiento del pago."""
+    with app.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        invoice = database.session.get(PurchaseInvoice, ids["factura"])
+        certificate = database.session.execute(
+            database.select(WithholdingCertificate).filter_by(payment_id=payment_id)
+        ).scalar_one_or_none()
+        assert payment is not None and payment.docstatus == 1
+        assert invoice is not None and invoice.outstanding_amount == Decimal("0")
+        assert certificate is not None and certificate.docstatus == 1 and certificate.status == "issued"
+    _verificar_asiento_retencion(app, payment_id, tax_account_id)
+
+
+def _anular_pago_retencion(client, payment_id: str) -> None:
+    """Cancela el pago por la ruta pública dentro del período original."""
+    response = client.post(
+        f"/cash_management/payment/{payment_id}/cancel",
+        data={"reason": "Anular retención de prueba", "cancellation_date": "2026-05-15"},
+    )
+    assert response.status_code == 302
+
+
+def _verificar_retorno_de_saldo_por_anulacion(app, ids: dict[str, str], payment_id: str) -> None:
+    """Comprueba que anular devuelve el saldo y cancela el certificado."""
+    with app.app_context():
+        database.session.remove()
+        invoice = database.session.get(PurchaseInvoice, ids["factura"])
+        certificate = database.session.execute(
+            database.select(WithholdingCertificate).filter_by(payment_id=payment_id)
+        ).scalar_one()
+        assert invoice is not None and invoice.outstanding_amount == Decimal("25")
+        assert certificate.docstatus == 2 and certificate.status == "cancelled"
+
+
+def test_retencion_usa_pasivo_tax_al_contabilizar_pago_2589(entorno_contable_aislado):
+    """La retención usa su pasivo tax y reconcilia antes y después de anular."""
+    app = entorno_contable_aislado.app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    try:
+        tax_account_id, rule_id = _crear_regla_retencion_tax(app)
+        payment_id = _registrar_pago_con_retencion(client, ids, rule_id)
+        _verificar_pago_retencion_publicado(app, ids, payment_id, tax_account_id)
+        _anular_pago_retencion(client, payment_id)
+        _verificar_retorno_de_saldo_por_anulacion(app, ids, payment_id)
+
+        replacement_id = _registrar_pago_con_retencion(client, ids, rule_id)
+        _verificar_pago_retencion_publicado(app, ids, replacement_id, tax_account_id)
+        with app.app_context():
+            certificates = (
+                database.session.execute(
+                    database.select(WithholdingCertificate).where(
+                        WithholdingCertificate.payment_id.in_([payment_id, replacement_id])
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(certificates) == 2
+            assert sum(certificate.status == "issued" for certificate in certificates) == 1
+            assert sum(certificate.status == "cancelled" for certificate in certificates) == 1
+    finally:
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
             defaults.supplier_advance_account_id = ids["previous_advance"]
