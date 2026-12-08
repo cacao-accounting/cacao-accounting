@@ -14,6 +14,8 @@ from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.posting_service import PostingError, post_payment_entry, submit_document
 from cacao_accounting.database import (
     Accounts,
+    ARAPLedgerEntry,
+    ARAPOpenItem,
     Bank,
     BankAccount,
     Book,
@@ -151,6 +153,8 @@ def test_notas_bancarias_publican_ambas_cuentas_en_todos_los_libros(
         active_books = database.session.execute(select(Book.id).filter_by(entity="cacao", status="activo")).scalars().all()
 
         assert len(rows) == 2 * len(active_books)
+        assert database.session.execute(select(ARAPLedgerEntry.id).where(ARAPLedgerEntry.document_id == note.id)).all() == []
+        assert database.session.execute(select(ARAPOpenItem.id).where(ARAPOpenItem.document_id == note.id)).all() == []
         for book_id in active_books:
             book_rows = [row for row in rows if row.ledger_id == book_id]
             assert len(book_rows) == 2
