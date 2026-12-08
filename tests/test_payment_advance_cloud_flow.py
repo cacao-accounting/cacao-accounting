@@ -19,6 +19,7 @@ from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.posting_service import submit_document
 from cacao_accounting.database import (
     ARAPLedgerEntry,
+    ARAPLedgerBookEntry,
     Accounts,
     Bank,
     BankAccount,
@@ -533,9 +534,61 @@ def _crear_caja_2590(app) -> str:
     return cash_account_id
 
 
-def test_pago_parcial_exceso_y_cierre_de_factura_2590(entorno_contable_aislado):
+def _verificar_pago_parcial_2590(
+    app, ids: dict[str, str], payment_id: str, payment_values: tuple[Decimal, Decimal, str]
+) -> None:
+    """Verifies posted payment evidence, GL, and AP balances for every book."""
+    amount, outstanding, account_id = payment_values
+    with app.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        assert payment is not None and payment.docstatus == 1
+        assert payment.mode_of_payment in {"cash", "transfer"}
+        reference = database.session.execute(database.select(PaymentReference).filter_by(payment_id=payment_id)).scalar_one()
+        assert reference.allocated_amount == amount
+        assert reference.discount_amount in (None, Decimal("0"))
+        assert database.session.query(WithholdingCertificate).filter_by(payment_id=payment_id).count() == 0
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", ids["factura"]) == outstanding
+
+        payable = (
+            database.session.execute(database.select(Accounts).filter_by(entity="cacao", account_type="payable"))
+            .scalars()
+            .first()
+        )
+        bank_account = database.session.get(BankAccount, account_id)
+        assert payable is not None and bank_account is not None and bank_account.gl_account_id
+        entries = database.session.execute(database.select(GLEntry).filter_by(voucher_id=payment_id)).scalars().all()
+        assert entries
+        for ledger_id in {entry.ledger_id for entry in entries}:
+            ledger_entries = [entry for entry in entries if entry.ledger_id == ledger_id]
+            assert sum((entry.debit for entry in ledger_entries), Decimal("0")) == sum(
+                (entry.credit for entry in ledger_entries), Decimal("0")
+            )
+            assert sum((entry.debit for entry in ledger_entries if entry.account_id == payable.id), Decimal("0")) == amount
+            assert (
+                sum((entry.credit for entry in ledger_entries if entry.account_id == bank_account.gl_account_id), Decimal("0"))
+                == amount
+            )
+        ap_entries = (
+            database.session.execute(
+                database.select(ARAPLedgerBookEntry)
+                .join(ARAPLedgerEntry)
+                .where(
+                    ARAPLedgerEntry.document_id == payment_id,
+                    ARAPLedgerEntry.document_type == "payment_entry",
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert ap_entries
+        assert {entry.ledger_id for entry in ap_entries} == {entry.ledger_id for entry in entries}
+
+
+def test_pago_parcial_exceso_y_cierre_de_factura_2590(entorno_contable_sqlite_persistente):
     """El exceso se rechaza y una factura cerrada deja de precargarse."""
-    app = entorno_contable_aislado.app
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
     ids = _preparar(app, invoice_amount=Decimal("1000"))
     client = _cliente_autenticado(app)
     try:
@@ -560,6 +613,7 @@ def test_pago_parcial_exceso_y_cierre_de_factura_2590(entorno_contable_aislado):
             },
         )
         _aprobar(client, first_payment)
+        _verificar_pago_parcial_2590(app, ids, first_payment, (Decimal("350"), Decimal("650"), cash_account_id))
         with app.app_context():
             database.session.remove()
             invoice = database.session.get(PurchaseInvoice, ids["factura"])
@@ -589,6 +643,8 @@ def test_pago_parcial_exceso_y_cierre_de_factura_2590(entorno_contable_aislado):
                 database.session.query(PaymentEntry).count(),
                 database.session.query(PaymentReference).count(),
             )
+            gl_count_before = database.session.query(GLEntry).count()
+            ap_balance_before = ARAPLedgerEntry.document_balance("purchase_invoice", ids["factura"])
         response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(excessive_payload)})
         assert response.status_code == 200
         assert "no puede ser mayor al saldo pendiente" in response.get_data(as_text=True).lower()
@@ -598,6 +654,8 @@ def test_pago_parcial_exceso_y_cierre_de_factura_2590(entorno_contable_aislado):
                 database.session.query(PaymentEntry).count(),
                 database.session.query(PaymentReference).count(),
             ) == payment_counts_before
+            assert database.session.query(GLEntry).count() == gl_count_before
+            assert ARAPLedgerEntry.document_balance("purchase_invoice", ids["factura"]) == ap_balance_before
 
         second_payment = _pagar(
             client,
@@ -616,6 +674,7 @@ def test_pago_parcial_exceso_y_cierre_de_factura_2590(entorno_contable_aislado):
             },
         )
         _aprobar(client, second_payment)
+        _verificar_pago_parcial_2590(app, ids, second_payment, (Decimal("650"), Decimal("0"), ids["banco"]))
         with app.app_context():
             database.session.remove()
             invoice = database.session.get(PurchaseInvoice, ids["factura"])
