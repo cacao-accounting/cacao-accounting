@@ -633,6 +633,7 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
             "currency": "currency",
             "is_active": "is_active",
             "payment_type": "is_active",
+            "mode_of_payment": "account_kind",
             "account_kind": "account_kind",
         },
         default_filters={"is_active": True},
@@ -1160,6 +1161,12 @@ def _apply_single_request_filter(
         return _apply_role_filter(statement, clean_values)
     if spec.model is BankAccount and filter_name == "payment_type":
         return statement
+    if spec.model is BankAccount and filter_name == "mode_of_payment":
+        mode_to_kind = {"cash": "cash", "check": "bank", "transfer": "bank"}
+        kinds = {mode_to_kind.get(str(value).strip().lower()) for value in clean_values}
+        if None in kinds or not kinds:
+            return statement.where(false())
+        return statement.where(BankAccount.account_kind.in_(kinds))
     if spec.model is ExternalCounter and filter_name == "naming_series_id":
         return _filter_counters_for_payment_series(statement, filters)
     if spec.model is ExternalCounter and filter_name in {
@@ -1191,7 +1198,7 @@ def _apply_request_filters(
         clean_values = [value for value in values if value != ""]
         if clean_values:
             statement = _apply_single_request_filter(statement, spec, filter_name, clean_values, filters)
-    if spec.model is BankAccount:
+    if spec.model is BankAccount and (filters.get("account_kind") or filters.get("mode_of_payment")):
         statement = statement.join(Accounts, BankAccount.gl_account_id == Accounts.id)
         statement = statement.where(
             Accounts.active.is_(True),

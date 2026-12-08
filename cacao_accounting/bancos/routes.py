@@ -888,7 +888,7 @@ def _transfer_draft_payload() -> dict[str, Any]:
 
 def _add_transfer_draft_labels(payload: dict[str, Any]) -> None:
     """Agrega los rótulos visibles para los smart-select del borrador."""
-    from cacao_accounting.database import BankAccount, Entity, NamingSeries
+    from cacao_accounting.database import BankAccount, Entity, ExternalCounter, NamingSeries, Party
 
     company = str(payload.get("company") or "")
     if company:
@@ -906,6 +906,14 @@ def _add_transfer_draft_labels(payload: dict[str, Any]) -> None:
         if cuenta_id:
             cuenta = database.session.get(BankAccount, cuenta_id)
             payload[etiqueta] = str((cuenta.account_name if cuenta is not None else "") or cuenta_id)
+    counter_id = str(payload.get("external_counter_id") or "")
+    if counter_id:
+        counter = database.session.get(ExternalCounter, counter_id)
+        payload["external_counter_label"] = str((counter.name if counter is not None else "") or counter_id)
+    party_id = str(payload.get("party_id") or "")
+    if party_id and not payload.get("party_name"):
+        party = database.session.get(Party, party_id)
+        payload["party_name"] = str((party.name if party is not None else "") or party_id)
 
 
 @bancos.route("/payment/transfer/new", methods=["GET", "POST"])
@@ -2192,6 +2200,8 @@ def bancos_pago_nuevo():
     if source_rows:
         initial_payment = _initial_payment_from_sources(source_rows)
         initial_payment["company_label"] = dict(companies).get(initial_payment["company"], "")
+    elif request.method == "POST":
+        initial_payment = _transfer_draft_payload()
 
     return render_template(
         "bancos/pago_nuevo.html",

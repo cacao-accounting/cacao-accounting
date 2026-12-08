@@ -74,6 +74,7 @@ describe('bank selector clear synchronization', function () {
     delete globalThis.fetch;
     delete globalThis.header;
     delete globalThis.alert;
+    delete globalThis.$dispatch;
   });
 
   it('clears and restores the petty cash currency and amount step', function () {
@@ -128,6 +129,56 @@ describe('bank selector clear synchronization', function () {
     assert.deepStrictEqual(component.options, []);
     assert.strictEqual(header.bank_account_id, '');
     assert.strictEqual(header.currency, '');
+  });
+
+  it('runs the payment account selector cascade from the rendered template', function () {
+    const source = readTemplate('pago_nuevo.html');
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <input id="company_val" value="cacao">
+      <input id="currency_val" value="NIO">
+      <input id="payment_type" value="pay">
+      <input id="mode_of_payment_val" value="check">
+      <div id="bank-account"><input type="hidden" id="bank_account_val" name="bank_account_id"></div>
+      <div id="cash-account"><input type="hidden" id="cash_bank_account_val" name="cash_bank_account_id"></div>
+    </body></html>`);
+    globalThis.Event = dom.window.Event;
+    globalThis.CustomEvent = dom.window.CustomEvent;
+    globalThis.$dispatch = () => {};
+    const factory = loadSmartSelect(dom);
+
+    for (const [name, marker, expectedKind] of [
+      ['bank_account_id', 'name: "bank_account_id"', 'bank'],
+      ['cash_bank_account_id', 'name: "cash_bank_account_id"', 'cash'],
+    ]) {
+      document.getElementById('mode_of_payment_val').value = 'check';
+      const config = extractSmartSelectConfig(source, marker);
+      const root = document.getElementById(name === 'bank_account_id' ? 'bank-account' : 'cash-account');
+      const hidden = root.querySelector('input[type="hidden"]');
+      const component = factory(config);
+      component.$root = root;
+      component.$el = root;
+      component.selectedValue = 'ACCOUNT-OLD';
+      component.selectedLabel = 'Cuenta anterior';
+      component.search = 'Cuenta anterior';
+      component.options = [{ value: 'ACCOUNT-OLD', display_name: 'Cuenta anterior' }];
+      hidden.value = 'ACCOUNT-OLD';
+
+      let changeEvents = 0;
+      hidden.addEventListener('change', () => { changeEvents += 1; });
+      component.init();
+      assert.strictEqual(component.resolvedFilters().account_kind, expectedKind);
+      assert.strictEqual(component.resolvedFilters().mode_of_payment, 'check');
+
+      dispatchFilterChange(dom, document.getElementById('mode_of_payment_val'), 'transfer');
+
+      assert.strictEqual(component.selectedValue, '');
+      assert.strictEqual(component.selectedLabel, '');
+      assert.strictEqual(component.search, '');
+      assert.deepStrictEqual(component.options, []);
+      assert.strictEqual(hidden.value, '');
+      assert.ok(changeEvents > 0, 'the named hidden input must receive the change event');
+      component.destroy();
+    }
   });
 
   it('clears the bank note header when the selected account is edited', function () {
