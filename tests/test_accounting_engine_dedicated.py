@@ -200,7 +200,7 @@ def test_settlement_pago_en_moneda_distinta_no_inventa_diferencia(direccion):
     """NIO 3,600 aplicados con USD 100 a tasa 36 no generan diferencia cambiaria."""
     resultado = SettlementEngine().calculate(
         document_total=Decimal("3600"),
-        open_balance=Decimal("3600"),
+        open_balance=Decimal("100"),
         settlement_amount=Decimal("3600"),
         withholding_rules=[],
         options=SettlementOptions(
@@ -218,6 +218,55 @@ def test_settlement_pago_en_moneda_distinta_no_inventa_diferencia(direccion):
     assert resultado.cash_amount == Decimal("100")
     assert resultado.exchange_difference == Decimal("0")
     assert resultado.remaining_balance == Decimal("0")
+
+
+@pytest.mark.parametrize(
+    ("cash_amount", "expected_difference"),
+    [(Decimal("3700"), Decimal("-100")), (Decimal("3500"), Decimal("100"))],
+)
+def test_settlement_pago_usd_desde_moneda_funcional_reconoce_diferencia_realizada(
+    cash_amount: Decimal, expected_difference: Decimal
+):
+    """El pago NIO liquida el valor USD histórico y reconoce pérdida o ganancia realizada."""
+    result = SettlementEngine().calculate(
+        document_total=Decimal("100"),
+        open_balance=Decimal("3600"),
+        settlement_amount=Decimal("100"),
+        withholding_rules=[],
+        options=SettlementOptions(
+            transaction_direction="purchase",
+            document_currency="USD",
+            settlement_currency="NIO",
+            company_currency="NIO",
+            document_exchange_rate=Decimal("36"),
+            settlement_exchange_rate=Decimal("1"),
+            actual_cash_amount=cash_amount,
+        ),
+    )
+
+    assert result.errors == []
+    assert result.cash_amount == cash_amount
+    assert result.exchange_difference == expected_difference
+    assert result.remaining_balance == Decimal("0")
+
+
+def test_settlement_pago_entre_monedas_sin_tasa_no_se_calcula():
+    """Una liquidación entre monedas se rechaza si no tiene tasa de pago vigente."""
+    result = SettlementEngine().calculate(
+        document_total=Decimal("100"),
+        open_balance=Decimal("100"),
+        settlement_amount=Decimal("100"),
+        withholding_rules=[],
+        options=SettlementOptions(
+            transaction_direction="purchase",
+            document_currency="USD",
+            settlement_currency="NIO",
+            company_currency="USD",
+            actual_cash_amount=Decimal("3700"),
+        ),
+    )
+
+    assert any("No existe una tasa de cambio vigente" in error for error in result.errors)
 
 
 def _fingerprint_derivado(snapshot: dict) -> str:

@@ -274,7 +274,7 @@ class SettlementEngine:
             document_rate=document_rate,
             settlement_rate=settlement_rate,
         )
-        if unallocated_difference > 0:
+        if unallocated_difference > 0 and not foreign_settlement:
             errors.append(
                 "El efectivo declarado, las retenciones y el descuento no cuadran con la liquidación. "
                 "Registre la diferencia mediante un ajuste contable explícito."
@@ -282,6 +282,9 @@ class SettlementEngine:
         exchange_values = self._exchange_components(
             open_balance=open_balance,
             settlement_amount=settlement_amount,
+            cash_amount=cash_amount,
+            withholding_total=withholding_total,
+            payment_discount_amount=payment_discount_amount,
             document_total=document_total,
             proportion=proportion,
             transaction_direction=transaction_direction,
@@ -475,6 +478,9 @@ class SettlementEngine:
         *,
         open_balance: Decimal,
         settlement_amount: Decimal,
+        cash_amount: Decimal,
+        withholding_total: Decimal,
+        payment_discount_amount: Decimal,
         document_total: Decimal,
         proportion: Decimal,
         transaction_direction: Optional[str],
@@ -488,7 +494,11 @@ class SettlementEngine:
     ) -> Optional[tuple[Decimal, Decimal, Decimal]]:
         """Calcula diferencia realizada, no realizada y saldo remanente."""
         del settlement_currency
-        if not self._uses_foreign_currency(document_currency, company_currency) and not foreign_settlement:
+        document_is_functional = not self._uses_foreign_currency(document_currency, company_currency)
+        if document_is_functional:
+            carried_balance_company = rounding_manager.round(open_balance * proportion, context_key="accounting")
+            if foreign_settlement:
+                return Decimal("0"), Decimal("0"), open_balance - carried_balance_company
             return Decimal("0"), Decimal("0"), open_balance - settlement_amount
         if foreign_settlement and (not document_rate or not settlement_rate or settlement_rate <= 0):
             return None
@@ -496,7 +506,9 @@ class SettlementEngine:
         unrealized_rate = settlement_rate
         if foreign_settlement:
             effective_settlement_rate = settlement_rate or Decimal("0")
-            settlement_for_difference = settlement_amount * (document_rate or Decimal("1")) / effective_settlement_rate
+            actual_settlement_value = cash_amount * effective_settlement_rate
+            document_settlement_value = (withholding_total + payment_discount_amount) * (document_rate or Decimal("1"))
+            settlement_for_difference = (actual_settlement_value + document_settlement_value) / effective_settlement_rate
             unrealized_rate = document_rate
         exchange_difference, carried_balance_company = self._calculate_exchange_difference(
             open_balance=open_balance,
