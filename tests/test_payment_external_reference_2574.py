@@ -411,6 +411,95 @@ def test_http_bank_and_cash_creation_preserve_initial_external_reference(
         assert [(row.version, row.external_reference) for row in cash_versions] == [(1, "RECIBO-CASH-2574")]
 
 
+@pytest.mark.parametrize("environment_fixture", ["entorno_contable", "entorno_contable_aislado"])
+def test_http_cacao_first_add_and_correct_external_reference(request: pytest.FixtureRequest, environment_fixture: str) -> None:
+    """A payment approved without a reference can receive and correct it later."""
+    env = request.getfixturevalue(environment_fixture)
+    app = env.app
+
+    with app.app_context():
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        admin_id = str(admin.id)
+        supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+        supplier_id = supplier.id
+        cash_gl = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1101")).scalar_one()
+        suffix = uuid4().hex[:8].upper()
+        series = NamingSeries(
+            name=f"Cacao primero caja {suffix}",
+            entity_type="bank_payment",
+            company="cacao",
+            prefix_template=f"CP-{suffix}-",
+            is_active=True,
+        )
+        sequence = Sequence(name=f"Cacao primero secuencia {suffix}")
+        database.session.add_all([series, sequence])
+        database.session.flush()
+        database.session.add(SeriesSequenceMap(naming_series_id=series.id, sequence_id=sequence.id, priority=0))
+        cash_account = BankAccount(
+            bank_id=None,
+            company="cacao",
+            account_kind="cash",
+            account_name=f"Caja Cacao primero {suffix}",
+            account_no=f"CP-CAJA-{suffix}",
+            currency="NIO",
+            gl_account_id=cash_gl.id,
+            default_naming_series_id=series.id,
+            is_active=True,
+        )
+        database.session.add(cash_account)
+        database.session.commit()
+        cash_account_id = cash_account.id
+
+    client = app.test_client()
+    _login_as(client, app, admin_id)
+    payload = {
+        "payment_type": "pay",
+        "company": "cacao",
+        "bank_account_id": cash_account_id,
+        "mode_of_payment": "cash",
+        "currency": "NIO",
+        "posting_date": "2026-05-20",
+        "paid_amount": "75",
+        "party_type": "supplier",
+        "party_id": supplier_id,
+        "lines": [],
+    }
+    create_response = client.post(
+        "/cash_management/payment/new",
+        data={"payment_payload": json.dumps(payload)},
+    )
+    assert create_response.status_code == 302
+    payment_id = create_response.headers["Location"].rstrip("/").rsplit("/", 1)[-1]
+
+    submit_response = client.post(f"/cash_management/payment/{payment_id}/submit")
+    assert submit_response.status_code == 302
+    with app.app_context():
+        assert latest_payment_external_reference(payment_id) is None
+
+    add_response = client.post(
+        f"/cash_management/payment/{payment_id}/external-reference",
+        data={"external_reference": f"RECIBO-{suffix}"},
+    )
+    assert add_response.status_code == 302
+    correction_response = client.post(
+        f"/cash_management/payment/{payment_id}/external-reference",
+        data={"external_reference": f"RECIBO-{suffix}-CORREGIDO"},
+    )
+    assert correction_response.status_code == 302
+
+    detail = client.get(f"/cash_management/payment/{payment_id}")
+    assert detail.status_code == 200
+    body = detail.get_data(as_text=True)
+    assert f"RECIBO-{suffix}" in body
+    assert f"RECIBO-{suffix}-CORREGIDO" in body
+    with app.app_context():
+        versions = list_payment_external_reference_versions(payment_id)
+        assert [(row.version, row.external_reference) for row in versions] == [
+            (1, f"RECIBO-{suffix}"),
+            (2, f"RECIBO-{suffix}-CORREGIDO"),
+        ]
+
+
 @pytest.mark.database
 @pytest.mark.parametrize("environment_fixture", ["entorno_contable_postgresql"])
 def test_postgresql_external_reference_http_lifecycle(request: pytest.FixtureRequest, environment_fixture: str) -> None:

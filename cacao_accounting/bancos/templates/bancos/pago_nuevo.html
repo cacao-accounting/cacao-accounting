@@ -298,6 +298,8 @@
 
       clearBankAccount: function () {
         this.header.bank_account_id = '';
+        this.header.naming_series_id = '';
+        this.header.naming_series_label = '';
         this.header.bank_default_external_counter_id = '';
         this.header.bank_default_external_number = '';
         this.clearCheckbook();
@@ -305,6 +307,8 @@
 
       clearPaymentAccounts: function () {
         this.header.bank_account_id = '';
+        this.header.naming_series_id = '';
+        this.header.naming_series_label = '';
         this.header.bank_default_external_counter_id = '';
         this.header.bank_default_external_number = '';
       },
@@ -313,6 +317,12 @@
         this.header.external_counter_id = '';
         this.header.external_counter_label = '';
         this.header.external_number = '';
+        const counterInput = document.querySelector('input[name="external_counter_id"]');
+        if (counterInput) {
+          counterInput.value = '';
+          counterInput.dispatchEvent(new Event('input', { bubbles: true }));
+          counterInput.dispatchEvent(new Event('change', { bubbles: true }));
+        }
       },
 
       isIssuedCheck: function () {

@@ -152,6 +152,7 @@
             this.search = normalized;
           }
           this.syncFilledState();
+          this.notifyValueChange();
         },
 
         applyExternalLabel(value) {

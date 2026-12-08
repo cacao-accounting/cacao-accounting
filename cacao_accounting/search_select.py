@@ -9,7 +9,7 @@ import json
 
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
 from sqlalchemy import ColumnElement, Select, and_, case, cast, false, func, literal, or_, select, true
 from sqlalchemy.orm.attributes import InstrumentedAttribute
@@ -1200,17 +1200,30 @@ def _filter_counters_for_payment_series(
 ) -> Select[tuple[Any]]:
     """Include legacy direct counters and active series mappings matching context."""
     series_ids = filters.get("naming_series_id", [])
-    if not series_ids:
-        return statement
     context = {
         key: values[0]
         for key, values in filters.items()
         if key in {"bank_account_id", "mode_of_payment", "payment_method", "payment_type", "party_type"} and values
     }
-    counter_ids = set(
+    counter_ids = _counter_ids_for_series_mapping(series_ids, context)
+    counter_ids.update(_counter_ids_for_numbering_config(context))
+    if not counter_ids:
+        return statement.where(false())
+    return statement.where(ExternalCounter.id.in_(sorted(counter_ids)))
+
+
+def _counter_ids_for_series_mapping(
+    series_ids: Sequence[str],
+    context: dict[str, str],
+) -> set[str]:
+    """Resolve counters linked directly or through series mappings."""
+    counter_ids: set[str] = set()
+    if not series_ids:
+        return counter_ids
+    counter_ids.update(
         database.session.execute(select(ExternalCounter.id).where(ExternalCounter.naming_series_id.in_(series_ids))).scalars()
     )
-    mappings = database.session.execute(
+    mappings: Iterable[SeriesExternalCounterMap] = database.session.execute(
         select(SeriesExternalCounterMap).where(SeriesExternalCounterMap.naming_series_id.in_(series_ids))
     ).scalars()
     for mapping in mappings:
@@ -1224,9 +1237,22 @@ def _filter_counters_for_payment_series(
             continue
         if all(context.get(key) == value for key, value in conditions.items()):
             counter_ids.add(mapping.external_counter_id)
-    if not counter_ids:
-        return statement.where(false())
-    return statement.where(ExternalCounter.id.in_(sorted(counter_ids)))
+    return counter_ids
+
+
+def _counter_ids_for_numbering_config(context: dict[str, str]) -> set[str]:
+    """Resolve counters configured directly for the payment account and type."""
+    bank_account_id = context.get("bank_account_id")
+    payment_type = context.get("payment_type")
+    if not bank_account_id or not payment_type:
+        return set()
+    configs = database.session.execute(
+        select(BankAccountNumberingConfig).where(
+            BankAccountNumberingConfig.bank_account_id == bank_account_id,
+            BankAccountNumberingConfig.payment_type == payment_type,
+        )
+    ).scalars()
+    return {config.external_counter_id for config in configs if config.use_external_counter and config.external_counter_id}
 
 
 def _apply_role_filter(statement: Select[tuple[Any]], values: Sequence[str | bool]) -> Select[tuple[Any]]:
