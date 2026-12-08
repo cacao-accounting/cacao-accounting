@@ -45,6 +45,9 @@ _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
 _PAYMENT_RECONCILIATION_TRANSITION: ContextVar[frozenset[str]] = ContextVar(
     "icfr_payment_reconciliation_transition", default=frozenset()
 )
+_PAYMENT_EXTERNAL_REFERENCE_INSERT: ContextVar[frozenset[tuple[int, str]]] = ContextVar(
+    "icfr_payment_external_reference_insert", default=frozenset()
+)
 _SOURCING_LINK_TRANSITION: ContextVar[frozenset[str]] = ContextVar("icfr_sourcing_link_transition", default=frozenset())
 _SOURCING_LINK_COMPANIES: ContextVar[frozenset[str]] = ContextVar("icfr_sourcing_link_companies", default=frozenset())
 _SALES_DELIVERY_LINK_TRANSITION: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
@@ -322,6 +325,17 @@ def payment_reconciliation_transition(*payments: Any) -> Iterator[None]:
         yield
     finally:
         _PAYMENT_RECONCILIATION_TRANSITION.reset(token)
+
+
+@contextmanager
+def payment_external_reference_insert(reference: Any, payment: Any) -> Iterator[None]:
+    """Authorize the service to insert this reference for this payment only."""
+    identity = (id(reference), str(payment.id))
+    token = _PAYMENT_EXTERNAL_REFERENCE_INSERT.set(_PAYMENT_EXTERNAL_REFERENCE_INSERT.get().union({identity}))
+    try:
+        yield
+    finally:
+        _PAYMENT_EXTERNAL_REFERENCE_INSERT.reset(token)
 
 
 @contextmanager
@@ -881,11 +895,7 @@ def _guard_evidence_flush(session: Session) -> None:
     if not _structural_enabled():
         return
     for target in session.new:
-        table = target.__table__.name
-        if table == "petty_cash_replenishment_expense" and id(target) not in _PETTY_CASH_REPLENISHMENT_ASSOCIATION.get():
-            raise ValueError(_("La relación de reposición requiere el servicio autorizado."))
-        if table in ALLOCATION_EVIDENCE_TABLES and id(target) not in _FLOW_TRANSITION.get():
-            raise ValueError(_("La evidencia de flujo requiere el servicio autorizado."))
+        _guard_new_evidence(target)
     for target in set(session.dirty).union(session.deleted):
         table = target.__table__.name
         if table == "balance_confirmation":
@@ -902,6 +912,19 @@ def _guard_evidence_flush(session: Session) -> None:
             raise ValueError(_(LA_EVIDENCIA_DE_AUDITORIA_ES_INMUTABLE))
         _guard_flow_evidence(target, table, changed, deleted)
         _guard_authorized_transition(target, table, changed)
+
+
+def _guard_new_evidence(target: Any) -> None:
+    """Require the corresponding service to authorize new evidence rows."""
+    table = target.__table__.name
+    if table == "payment_external_references" and (
+        (id(target), str(target.payment_id)) not in _PAYMENT_EXTERNAL_REFERENCE_INSERT.get() or not target.created_by
+    ):
+        raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
+    if table == "petty_cash_replenishment_expense" and id(target) not in _PETTY_CASH_REPLENISHMENT_ASSOCIATION.get():
+        raise ValueError(_("La relación de reposición requiere el servicio autorizado."))
+    if table in ALLOCATION_EVIDENCE_TABLES and id(target) not in _FLOW_TRANSITION.get():
+        raise ValueError(_("La evidencia de flujo requiere el servicio autorizado."))
 
 
 def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
@@ -1087,9 +1110,15 @@ def _guard_flow_evidence(target: Any, table: str, changed: set[str], deleted: bo
 
 def _allow_new_line_under_posted_parent(session: Session, target: Any, parent: Any) -> bool:
     """Allow only append-only references or same-transaction posted lines."""
-    if _is_posted_advance_reference(target, parent):
-        return True
-    if _is_authorized_payment_reconciliation_reference(target, parent):
+    from cacao_accounting.database import PaymentEntry, PaymentExternalReference
+
+    if isinstance(target, PaymentExternalReference) and isinstance(parent, PaymentEntry):
+        return (
+            parent.docstatus == 1
+            and str(target.payment_id) == str(parent.id)
+            and (id(target), str(parent.id)) in _PAYMENT_EXTERNAL_REFERENCE_INSERT.get()
+        )
+    if _is_posted_advance_reference(target, parent) or _is_authorized_payment_reconciliation_reference(target, parent):
         return True
     if _sourcing_link_is_authorized(target.__table__.name, target):
         return True

@@ -21,6 +21,7 @@ from cacao_accounting.database import (
     GLEntry,
     Modules,
     PaymentEntry,
+    PaymentExternalReference,
     PaymentReference,
     ReconciliationItem,
     Roles,
@@ -109,22 +110,18 @@ def test_service_preserves_initial_value_and_appends_approved_correction(app: Fl
         assert len(list_payment_external_reference_versions(payment.id)) == 2
 
 
-def test_shared_initial_reference_contract_allows_system_authorship(app: Flask, entorno_contable) -> None:
-    """The shared entry point accepts an optional actor and stores no duplicate source."""
+def test_shared_initial_reference_requires_identifiable_actor(app: Flask, entorno_contable) -> None:
+    """An anonymous reference must not become permanent audit evidence."""
     del entorno_contable
     with app.app_context():
         payment = _create_payment("cacao", approved=False)
-        reference = record_initial_payment_external_reference(
-            payment=payment,
-            external_reference="SYSTEM-2574",
-            actor_id=None,
-        )
-        database.session.commit()
-
-        assert reference is not None
-        assert reference.external_reference == "SYSTEM-2574"
-        assert reference.created_by is None
-        assert reference.version == 1
+        with pytest.raises(ValueError, match="usuario activo identificado"):
+            record_initial_payment_external_reference(
+                payment=payment,
+                external_reference="SYSTEM-2574",
+                actor_id=None,
+            )
+        assert list_payment_external_reference_versions(payment.id) == []
 
 
 def test_external_reference_rejects_invalid_status_missing_payment_and_overlong_value(app: Flask, entorno_contable) -> None:
@@ -189,7 +186,9 @@ def _create_restricted_user(*, allow_edit: bool) -> str:
     return user_id
 
 
-def test_http_detail_adds_and_corrects_reference_without_changing_payment(app: Flask, entorno_contable, authenticated_client):
+def test_http_detail_adds_and_corrects_reference_without_changing_payment(
+    app: Flask, entorno_contable, authenticated_client, monkeypatch: pytest.MonkeyPatch
+):
     """The approved detail exposes the modal and only appends reference history."""
     del entorno_contable
     with app.app_context():
@@ -201,6 +200,7 @@ def test_http_detail_adds_and_corrects_reference_without_changing_payment(app: F
         financial_rows_before = _financial_evidence_counts()
         database.session.commit()
 
+    monkeypatch.setitem(app.config, "INTERNAL_CONTROLS_ENFORCE", True)
     client = authenticated_client("admin")
     initial_detail = client.get(f"/cash_management/payment/{payment_id}")
     assert initial_detail.status_code == 200
@@ -236,6 +236,30 @@ def test_http_detail_adds_and_corrects_reference_without_changing_payment(app: F
         ]
         assert all(row.created_by for row in versions)
         assert all(row.created is not None for row in versions)
+
+
+def test_posted_payment_rejects_unscoped_external_reference(app: Flask, entorno_contable, monkeypatch: pytest.MonkeyPatch):
+    """Direct ORM insertion cannot bypass the service for posted payments."""
+    del entorno_contable
+    with app.app_context():
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        payment = _create_payment("cacao", approved=True)
+        payment_id = payment.id
+        author_id = admin.id
+        database.session.commit()
+        monkeypatch.setitem(app.config, "INTERNAL_CONTROLS_ENFORCE", True)
+        database.session.add(
+            PaymentExternalReference(
+                payment_id=payment_id,
+                version=1,
+                external_reference="UNAUTHORIZED",
+                created_by=author_id,
+            )
+        )
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.flush()
+        database.session.rollback()
+        assert list_payment_external_reference_versions(payment_id) == []
 
 
 def _financial_evidence_counts() -> dict[str, int]:

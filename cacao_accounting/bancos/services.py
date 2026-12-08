@@ -23,7 +23,6 @@ from cacao_accounting.currency_precision import (
     CurrencyPrecisionError,
     currency_amount_exceeds,
     currency_decimals as configured_currency_decimals,
-    quantize_currency_amount,
 )
 from cacao_accounting.numbers import coerce_decimal, money_quantum
 from cacao_accounting.default_scope import lock_default_scope
@@ -92,7 +91,7 @@ from cacao_accounting.document_flow import create_document_relation, revert_rela
 from cacao_accounting.document_flow.registry import normalize_doctype
 
 
-from cacao_accounting.document_flow.service import compute_outstanding_amount, refresh_outstanding_amount_cache
+from cacao_accounting.document_flow.service import refresh_outstanding_amount_cache
 
 from cacao_accounting.i18n import _
 from cacao_accounting.document_identifiers import (
@@ -301,14 +300,20 @@ def _append_payment_external_reference(
 ) -> PaymentExternalReference:
     """Add an immutable, attributed version to the caller's transaction."""
     author_id = str(actor_id or "").strip()
+    author = database.session.get(User, author_id) if author_id else None
+    if author is None or not author.active:
+        raise ValueError(_("La solicitud requiere un usuario activo identificado."))
     reference = PaymentExternalReference(
         payment_id=payment.id,
         version=version,
         external_reference=external_reference,
-        created_by=author_id or None,
+        created_by=author_id,
     )
-    database.session.add(reference)
-    database.session.flush()
+    from cacao_accounting.internal_control_service import payment_external_reference_insert
+
+    with payment_external_reference_insert(reference, payment):
+        database.session.add(reference)
+        database.session.flush()
     return reference
 
 
@@ -2827,21 +2832,6 @@ def _form_decimal(field_name: str, default: str = "0") -> Decimal:
     return coerce_decimal(raw, field_name)
 
 
-def _invoice_outstanding(invoice) -> Decimal:
-    """Devuelve el saldo vivo calculado de una factura."""
-    computed = compute_outstanding_amount(invoice)
-    raw_cached = getattr(invoice, "outstanding_amount", None)
-    if raw_cached is None:
-        return computed
-    cached = Decimal(str(raw_cached))
-    if cached < 0:
-        return computed
-    if cached < computed:
-        refresh_outstanding_amount_cache(invoice)
-        return computed
-    return min(computed, cached)
-
-
 def _payment_reference_lines_from_form() -> list[dict]:
     """Construye las líneas de referencia desde el formulario HTTP."""
     lines: list[dict] = []
@@ -2980,17 +2970,13 @@ def _payment_reference_currency_context(
     document: Any,
 ) -> tuple[str, str, str, date, Decimal, Decimal]:
     """Resuelve monedas, fecha de aplicación y tasas base de una referencia."""
-    document_currency = str(
-        getattr(document, "transaction_currency", None) or getattr(document, "currency", None) or payment.currency or ""
-    )
+    document_currency = str(getattr(document, "transaction_currency", None) or "")
     payment_currency = str(payment.currency or "")
     allocation_date = payment.posting_date or date.today()
     company_entity = database.session.execute(database.select(Entity).filter_by(code=payment.company)).scalar_one_or_none()
-    company_currency = str(getattr(company_entity, "currency", None) or payment.base_currency or "")
-    if not payment_currency:
-        payment_currency = company_currency
-    if not document_currency:
-        document_currency = company_currency
+    company_currency = str(getattr(company_entity, "currency", None) or "")
+    if not document_currency or not payment_currency or not company_currency:
+        raise ValueError(_("La moneda del pago es obligatoria."))
     document_rate = _payment_reference_rate(
         document_currency,
         company_currency,
@@ -3004,61 +2990,6 @@ def _payment_reference_currency_context(
         allocation_date,
     )
     return document_currency, payment_currency, company_currency, allocation_date, document_rate, payment_rate
-
-
-def _payment_reference_amount_context(
-    line: dict,
-    allocated: Decimal,
-    document_rate: Decimal,
-    payment_rate: Decimal,
-    document_currency: str,
-    payment_currency: str,
-    base_currency: str,
-) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]:
-    """Calcula importes documentales, de pago y diferencias de cambio."""
-    from cacao_accounting.currency_precision import quantize_currency_amount
-
-    discount_amount = coerce_decimal(
-        line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8
-    )
-    gain_loss_amount = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
-    difference_amount = coerce_decimal(line.get("difference_amount") or gain_loss_amount or "0", "diferencia")
-    cross_rate = coerce_decimal(line.get("payment_exchange_rate") or "0", "tasa de cambio")
-    expected_cross_rate = (document_rate / payment_rate).quantize(Decimal("0.000000001"))
-    if cross_rate <= 0:
-        cross_rate = expected_cross_rate
-    elif cross_rate.quantize(Decimal("0.000000001")) != expected_cross_rate:
-        raise ValueError(
-            _(
-                "La tasa de cambio de la referencia no corresponde a la tasa vigente del documento "
-                "y del pago; actualice el formulario antes de guardar."
-            )
-        )
-    if cross_rate <= 0:
-        raise ValueError(_("La tasa de cambio de la referencia debe ser mayor que cero."))
-    discount_amount = quantize_currency_amount(discount_amount, document_currency)
-    gain_loss_amount = quantize_currency_amount(gain_loss_amount, document_currency)
-    difference_amount = quantize_currency_amount(difference_amount, document_currency)
-    cash_document_amount = quantize_currency_amount(allocated - discount_amount - gain_loss_amount, document_currency)
-    if cash_document_amount < 0:
-        raise ValueError(_("Los ajustes no pueden superar el importe aplicado."))
-    payment_amount = quantize_currency_amount(cash_document_amount * cross_rate, payment_currency)
-    base_allocated_amount = quantize_currency_amount(allocated * document_rate, base_currency)
-    base_payment_amount = quantize_currency_amount(payment_amount * payment_rate, base_currency)
-    non_cash_base_amount = quantize_currency_amount((discount_amount + gain_loss_amount) * document_rate, base_currency)
-    fx_difference_amount = quantize_currency_amount(
-        base_allocated_amount - non_cash_base_amount - base_payment_amount, base_currency
-    )
-    return (
-        discount_amount,
-        gain_loss_amount,
-        difference_amount,
-        cross_rate,
-        payment_amount,
-        base_allocated_amount,
-        base_payment_amount,
-        fx_difference_amount,
-    )
 
 
 def _build_payment_reference(
@@ -3083,17 +3014,24 @@ def _build_payment_reference(
     ) = _payment_reference_currency_context(payment, document)
     if document_rate <= 0 or payment_rate <= 0:
         raise ValueError(_("No existe una tasa de cambio positiva para aplicar el documento."))
-    (
-        discount_amount,
-        gain_loss_amount,
-        difference_amount,
-        cross_rate,
-        payment_amount,
-        base_allocated_amount,
-        base_payment_amount,
-        fx_difference_amount,
-    ) = _payment_reference_amount_context(
-        line, allocated, document_rate, payment_rate, document_currency, payment_currency, base_currency
+    from cacao_accounting.accounting_engine.settlement.engine import PaymentReferenceOptions, SettlementEngine
+    from cacao_accounting.document_flow.currency_resolver import resolve_conversion_rate
+
+    adjustment = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
+    amounts = SettlementEngine().calculate_payment_reference(
+        allocated=allocated,
+        discount=coerce_decimal(line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8),
+        adjustment=adjustment,
+        difference=coerce_decimal(line.get("difference_amount") or adjustment or "0", "diferencia"),
+        options=PaymentReferenceOptions(
+            document_currency=document_currency,
+            payment_currency=payment_currency,
+            base_currency=base_currency,
+            document_rate=document_rate,
+            payment_rate=payment_rate,
+            cross_rate=resolve_conversion_rate(document_currency, payment_currency, allocation_date),
+            declared_cross_rate=coerce_decimal(line.get("payment_exchange_rate") or "0", "tasa de cambio"),
+        ),
     )
     reference_date = _payment_reference_date(document)
     outstanding_after = outstanding - allocated
@@ -3115,16 +3053,16 @@ def _build_payment_reference(
         outstanding_amount_after=outstanding_after,
         allocated_amount=allocated,
         payment_currency=payment_currency,
-        payment_amount=payment_amount,
-        payment_exchange_rate=cross_rate,
-        base_allocated_amount=base_allocated_amount,
-        base_payment_amount=base_payment_amount,
-        fx_difference_amount=fx_difference_amount,
+        payment_amount=amounts.payment_amount,
+        payment_exchange_rate=amounts.cross_rate,
+        base_allocated_amount=amounts.base.allocated,
+        base_payment_amount=amounts.base.payment,
+        fx_difference_amount=amounts.base.exchange_difference,
         exchange_rate=document_rate,
-        difference_amount=difference_amount or fx_difference_amount,
+        difference_amount=amounts.difference,
         allocation_date=allocation_date,
-        discount_amount=discount_amount,
-        gain_loss_amount=gain_loss_amount,
+        discount_amount=amounts.discount,
+        gain_loss_amount=amounts.adjustment,
         notes=line.get("notes"),
     )
 
@@ -3337,76 +3275,6 @@ def _payment_source_descriptor(reference_type: str, reference_id: str) -> dict[s
             raise ValueError(_("Tipo de referencia de pago no soportado."))
 
 
-def _payment_profile_from_source_type(flow_source_type: str) -> tuple[str, str]:
-    """Resuelve party_type/payment_type según el tipo documental origen."""
-    match flow_source_type:
-        case "purchase_invoice" | "purchase_order" | "purchase_debit_note":
-            return "supplier", "pay"
-        case "purchase_credit_note":
-            return "supplier", "receive"
-        case "sales_invoice" | "sales_order" | "sales_debit_note":
-            return "customer", "receive"
-        case "sales_credit_note" | "sales_return":
-            return "customer", "pay"
-        case _:
-            raise ValueError(_("Tipo de referencia de pago no soportado."))
-
-
-def _payment_party_name(document: Any, party_id: str | None) -> str | None:
-    """Resolve the current canonical legal name from the party master."""
-    if not party_id:
-        return None
-    party = database.session.get(Party, party_id)
-    return str(party.fiscal_name or party.name) if party is not None else None
-
-
-def _payment_initial_amount(
-    source_rows: list[dict[str, object]],
-    payment_currency: str,
-) -> tuple[Decimal | None, list[str]]:
-    """Expresa el total inicial en la moneda del pago usando tasas válidas.
-
-    No suma saldos nominales de monedas distintas ni asume paridad 1:1. Si una
-    referencia no se puede convertir, devuelve ``None`` para que el formulario
-    exija un importe explícito y reporta el conflicto de forma accionable.
-    """
-    total = Decimal("0")
-    warnings: list[str] = []
-    from cacao_accounting.document_flow.context import effective_currency
-
-    for row in source_rows:
-        document = row["document"]
-        flow_source_type = str(row.get("flow_source_type") or row["reference_type"])
-        outstanding = _reference_outstanding(document, flow_source_type)
-        document_currency = effective_currency(document) or payment_currency
-        if not document_currency or document_currency == payment_currency:
-            total += outstanding
-            continue
-        try:
-            rate = _lookup_exchange_rate(
-                document_currency, payment_currency, _payment_reference_date(document) or date.today()
-            )
-        except Exception:
-            warnings.append(
-                _(
-                    "No se pudo convertir el saldo de %(document)s de %(origin)s a %(destination)s: "
-                    "registre una tasa de cambio válida o capture el importe manualmente."
-                )
-                % {
-                    "document": getattr(document, "document_no", None) or document.id,
-                    "origin": document_currency,
-                    "destination": payment_currency,
-                }
-            )
-            continue
-        total += quantize_currency_amount(outstanding * rate, payment_currency)
-    if warnings:
-        return None, warnings
-    if not payment_currency:
-        return total, warnings
-    return quantize_currency_amount(total, payment_currency), warnings
-
-
 def _reference_party_info(document: Any) -> tuple[str, str | None]:
     """Devuelve el tipo e id de tercero esperado para un documento AR/AP."""
     raw_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
@@ -3448,33 +3316,6 @@ def _physical_reference_type(reference_type: str, flow_source_type: str) -> str:
     if source_key in {"sales_credit_note", "sales_debit_note", "sales_return"}:
         return "sales_invoice"
     return normalize_doctype(reference_type)
-
-
-def _order_outstanding(order: PurchaseOrder | SalesOrder, source_type: str) -> Decimal:
-    """Calcula el monto de anticipo aún disponible para una orden."""
-    rows = database.session.execute(
-        database.select(PaymentReference.allocated_amount)
-        .join(DocumentRelation, DocumentRelation.target_item_id == PaymentReference.id)
-        .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
-        .where(
-            DocumentRelation.source_type == source_type,
-            DocumentRelation.source_id == order.id,
-            DocumentRelation.target_type == "payment_entry",
-            DocumentRelation.status == "active",
-            PaymentEntry.docstatus == 1,
-        )
-    ).scalars()
-    allocated = sum((Decimal(str(value or "0")) for value in rows), Decimal("0"))
-    total = Decimal(str(getattr(order, "grand_total", None) or "0"))
-    pending = total - allocated
-    return pending if pending > 0 else Decimal("0")
-
-
-def _reference_outstanding(document: Any, flow_source_type: str) -> Decimal:
-    """Calcula el saldo aplicable antes de la referencia."""
-    if flow_source_type in {"purchase_order", "sales_order"}:
-        return _order_outstanding(cast(PurchaseOrder | SalesOrder, document), flow_source_type)
-    return _invoice_outstanding(document)
 
 
 def _validate_payment_header(
@@ -3705,7 +3546,9 @@ def _apply_payment_reference_line(
     document = cast(PurchaseInvoice | SalesInvoice | PurchaseOrder | SalesOrder, document)
     flow_source_type = _flow_source_type(reference_type, document, line)
     _validate_payment_reference_document(payment=payment, document=document, flow_source_type=flow_source_type)
-    outstanding = _reference_outstanding(document, flow_source_type)
+    from cacao_accounting.document_flow.payment import payment_discount_limit, payment_reference_outstanding
+
+    outstanding = payment_reference_outstanding(document, flow_source_type, for_update=True)
     if outstanding <= 0:
         raise ValueError(
             _("El documento {0} no tiene saldo pendiente (Saldo: {1}).").format(
@@ -3718,6 +3561,11 @@ def _apply_payment_reference_line(
                 allocated, outstanding, getattr(document, "document_no", reference_id)
             )
         )
+    discount = coerce_decimal(line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8)
+    if discount > 0 and currency_amount_exceeds(
+        discount, payment_discount_limit(payment, document, allocated), getattr(document, "transaction_currency", None)
+    ):
+        raise ValueError(_("El descuento por pronto pago no está permitido para esta fecha o importe."))
     reference = _build_payment_reference(
         payment=payment,
         line=line,
@@ -4081,27 +3929,6 @@ def _resolve_payment_exchange_rate(payload: PaymentPayload, payment_currency: st
     return Decimal("1")
 
 
-def _internal_transfer_rate(source_currency: str, target_currency: str, payload: PaymentPayload, posting_date: Any) -> Decimal:
-    """Resolve the destination-leg rate for an internal transfer.
-
-    La pata destino se convierte con la tasa del sistema en la direccion
-    origen->destino, replicando el criterio del posteo
-    (_create_payment_transfer_entries). Confiar en la tasa no validada de la UI
-    (default 1) fabricaba una ganancia/perdida cambiaria ficticia entre cuentas
-    propias de la compania. A igual moneda de origen y destino la pata destino
-    se recibe uno a uno sin aplicar la tasa de la UI.
-    """
-    if source_currency and target_currency and source_currency != target_currency:
-        transfer_rate = _lookup_exchange_rate(source_currency, target_currency, posting_date)
-    elif source_currency and source_currency == target_currency:
-        transfer_rate = Decimal("1")
-    else:
-        transfer_rate = Decimal(str(payload.get("exchange_rate") or "1"))
-    if transfer_rate <= 0:
-        raise ValueError(_("La transferencia multimoneda requiere un tipo de cambio positivo."))
-    return transfer_rate
-
-
 def _apply_internal_transfer_amounts(
     payment: PaymentEntry, payload: PaymentPayload, payment_type: str, amount: Decimal, target_bank: BankAccount | None
 ) -> None:
@@ -4111,10 +3938,11 @@ def _apply_internal_transfer_amounts(
     source_currency = str(payment.currency or "")
     target_currency = str(target_bank.currency)
     posting_date = payment.posting_date or _parse_payment_date(payload)
-    transfer_rate = _internal_transfer_rate(source_currency, target_currency, payload, posting_date)
-    from cacao_accounting.currency_precision import quantize_currency_amount
+    from cacao_accounting.accounting_engine.settlement.engine import SettlementEngine
 
-    payment.received_amount = quantize_currency_amount(amount * transfer_rate, target_currency)
+    payment.received_amount = SettlementEngine().transfer_received_amount(
+        amount, source_currency, target_currency, posting_date
+    )
     payment.base_received_amount = None
 
 
@@ -4199,7 +4027,9 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         exchange_rate=exchange_rate,
         base_currency=base_currency,
     )
-    _update_payment_amounts(payment, payment_type, amount)
+    from cacao_accounting.document_flow.payment import update_payment_amounts
+
+    update_payment_amounts(payment, payment_type, amount)
     _apply_internal_transfer_amounts(payment, payload, payment_type, amount, target_bank)
     database.session.add(payment)
     database.session.flush()
@@ -4366,22 +4196,6 @@ def _create_payment_entry(
         is_advance=bool(payload.get("advance_mode")),
         docstatus=0,
     )
-
-
-def _update_payment_amounts(payment: PaymentEntry, payment_type: str, amount: Decimal) -> None:
-    """Update payment amounts based on payment type and exchange rate."""
-    from cacao_accounting.currency_precision import quantize_currency_amount
-
-    rate = payment.exchange_rate if payment.exchange_rate else Decimal("1")
-    amount = quantize_currency_amount(amount, payment.currency)
-    base_currency = payment.base_currency or _payment_base_currency(payment.company)
-    base_amount = quantize_currency_amount(amount * rate, base_currency)
-    if payment_type in ("pay", "debit_note", "internal_transfer"):
-        payment.paid_amount = amount
-        payment.base_paid_amount = base_amount
-    if payment_type in ("receive", "credit_note", "internal_transfer"):
-        payment.received_amount = amount
-        payment.base_received_amount = base_amount
 
 
 def _payment_identifier_context(payment: PaymentEntry, mode_of_payment: str) -> dict[str, Any]:
