@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from uuid import uuid4
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import and_, delete, or_, select
 
-from cacao_accounting.database import Accounts, Bank, BankAccount, Book, GLEntry, database
+from cacao_accounting.database import Accounts, Bank, BankAccount, Book, ExchangeRate, GLEntry, database
 from cacao_accounting.reportes.services import BankingFilters, get_bank_balance_summary
 
 
@@ -79,3 +81,75 @@ def test_resumen_muestra_saldo_gl_en_moneda_de_cuenta(entorno_contable_aislado):
     assert row.values["currency"] == "USD"
     assert row.values["ending_balance"] == Decimal("100")
     assert report.totals["ending_balance"] == Decimal("100")
+
+
+@pytest.mark.parametrize("rate", [Decimal("36"), Decimal("0"), None])
+@pytest.mark.usefixtures("entorno_contable_aislado")
+def test_resumen_bancario_resuelve_tasa_inversa_y_falla_si_no_es_valida(rate):
+    """A NIO 360 GL balance converts to USD 10 only with a positive historical quote."""
+    account = Accounts(
+        entity="cacao",
+        code=f"BANK-FX-{uuid4().hex[:8]}",
+        name="Cuenta GL funcional",
+        classification="asset",
+        account_type="bank",
+        currency="NIO",
+        group=False,
+        active=True,
+        enabled=True,
+    )
+    database.session.add(account)
+    database.session.flush()
+    bank = database.session.execute(select(Bank).where(Bank.is_active.is_(True))).scalars().first()
+    if bank is None:
+        bank = Bank(name="Banco conversión resumen", is_active=True)
+        database.session.add(bank)
+        database.session.flush()
+    bank_account = BankAccount(
+        bank_id=bank.id,
+        company="cacao",
+        account_name="Banco USD conversión",
+        account_no=f"USD-{account.code}",
+        currency="USD",
+        gl_account_id=account.id,
+        is_active=True,
+    )
+    database.session.add(bank_account)
+    database.session.flush()
+    database.session.execute(
+        delete(ExchangeRate).where(
+            or_(
+                and_(ExchangeRate.origin == "NIO", ExchangeRate.destination == "USD"),
+                and_(ExchangeRate.origin == "USD", ExchangeRate.destination == "NIO"),
+            )
+        )
+    )
+    if rate is not None:
+        database.session.add(ExchangeRate(origin="USD", destination="NIO", date=date(2026, 5, 1), rate=rate))
+    book = database.session.execute(select(Book).filter_by(entity="cacao", is_primary=True)).scalar_one()
+    database.session.add(
+        GLEntry(
+            company="cacao",
+            ledger_id=book.id,
+            account_id=account.id,
+            posting_date=date(2026, 5, 2),
+            debit=Decimal("360"),
+            credit=Decimal("0"),
+            debit_in_account_currency=Decimal("360"),
+            credit_in_account_currency=Decimal("0"),
+            account_currency="NIO",
+            company_currency="NIO",
+            bank_account_id=bank_account.id,
+            voucher_type="journal_entry",
+            voucher_id=f"bank-fx-{account.code}",
+        )
+    )
+    database.session.commit()
+
+    filters = BankingFilters(company="cacao", bank_account_id=str(bank_account.id))
+    if rate is None or rate <= 0:
+        with pytest.raises(ValueError, match="tipo de cambio"):
+            get_bank_balance_summary(filters)
+    else:
+        report = get_bank_balance_summary(filters)
+        assert report.rows[0].values["ending_balance"] == Decimal("10.00")
