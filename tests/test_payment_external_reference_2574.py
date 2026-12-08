@@ -309,7 +309,7 @@ def test_posted_payment_rejects_unscoped_external_reference(app: Flask, entorno_
         with pytest.raises(ValueError, match="inmutables"):
             database.session.flush()
         database.session.rollback()
-        assert list_payment_external_reference_versions(payment_id) == []
+        assert not list_payment_external_reference_versions(payment_id)
 
 
 def _financial_evidence_counts() -> dict[str, int]:
@@ -366,7 +366,7 @@ def test_http_reference_write_requires_edit_permission_and_company_access(
     )
     assert response.status_code == 403
     with app.app_context():
-        assert list_payment_external_reference_versions(payment_id) == []
+        assert not list_payment_external_reference_versions(payment_id)
 
 
 @pytest.mark.parametrize("environment_fixture", ["entorno_contable", "entorno_contable_aislado"])
