@@ -34,7 +34,11 @@ class AccountingMapper:
         """Create a pro-forma journal entry from engine results."""
         if landed and context.document_type == "import_landed_cost":
             lines = self._map_landed_cost_lines(context, landed, fiscal)
-        elif context.event_type == "internal_transfer_confirmed":
+        elif context.event_type in {
+            "internal_transfer_confirmed",
+            "bank_debit_note_confirmed",
+            "bank_credit_note_confirmed",
+        }:
             lines = self._map_treasury_transfer(context)
         elif settlement and context.event_type in {"payment_confirmed", "collection_confirmed", "refund_confirmed"}:
             lines = self._map_settlement_event(context, settlement)
@@ -74,7 +78,7 @@ class AccountingMapper:
             )
 
         difference = sum((line.credit - line.debit for line in lines), Decimal("0"))
-        if difference:
+        if difference and context.event_type == "internal_transfer_confirmed":
             account_key = "exchange_loss_account_id" if difference > 0 else "exchange_gain_account_id"
             account_id = context.references.get(account_key)
             if not account_id:
@@ -492,6 +496,7 @@ class AccountingMapper:
         transaction_amount: Decimal | None = None,
         amount_is_company_currency: bool = False,
         is_internal_fx_difference: bool = False,
+        is_rounding_difference: bool = False,
     ) -> JournalEntryLineProforma:
         """Create a multi-currency pro-forma line."""
         transaction_value = amount if transaction_amount is None else transaction_amount
@@ -502,7 +507,7 @@ class AccountingMapper:
             account_id=account_id,
             debit=debit,
             credit=credit,
-            transaction_currency=context.currency,
+            transaction_currency=context.company_currency if amount_is_company_currency else context.currency,
             company_currency=context.company_currency,
             amount_transaction_currency=transaction_value,
             amount_company_currency=company_amount,
@@ -511,6 +516,7 @@ class AccountingMapper:
             description=description,
             party_id=party_id,
             is_internal_fx_difference=is_internal_fx_difference,
+            is_rounding_difference=is_rounding_difference,
         )
 
     def _finalize_proforma(
@@ -546,8 +552,15 @@ class AccountingMapper:
                 )
                 return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
         rounding_account = context.references.get("default_rounding_account_id")
-        if rounding_account and self._rounding_residual_is_explainable(context, lines, diff):
-            rounding_rate = self._document_exchange_rate(context)
+        pre_quantization_bound = Decimal(str(context.references.custom_references.get("treasury_pre_quantization_bound", "0")))
+        rounding_bound = (self._rounding_difference_bound(context, lines) or Decimal("0")) + pre_quantization_bound
+        if rounding_account and self._rounding_residual_is_explainable(context, lines, diff, rounding_bound):
+            is_treasury_event = context.event_type in {
+                "internal_transfer_confirmed",
+                "bank_debit_note_confirmed",
+                "bank_credit_note_confirmed",
+            }
+            rounding_rate = Decimal("1") if is_treasury_event else self._document_exchange_rate(context)
             lines.append(
                 self._build_line(
                     context,
@@ -557,7 +570,8 @@ class AccountingMapper:
                     description=f"Rounding Difference - {context.document_type}",
                     exchange_rate=rounding_rate,
                     transaction_amount=self._company_to_transaction(abs(diff), rounding_rate),
-                    amount_is_company_currency=True,
+                    amount_is_company_currency=is_treasury_event,
+                    is_rounding_difference=True,
                 )
             )
             return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
@@ -582,9 +596,10 @@ class AccountingMapper:
         context: CalculationContext,
         lines: list[JournalEntryLineProforma],
         difference: Decimal,
+        bound: Decimal | None = None,
     ) -> bool:
         """Return whether the imbalance fits final per-line quantization error."""
-        bound = cls._rounding_difference_bound(context, lines)
+        bound = cls._rounding_difference_bound(context, lines) if bound is None else bound
         return bound is not None and abs(difference) <= bound
 
     @staticmethod

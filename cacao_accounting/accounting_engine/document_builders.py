@@ -51,6 +51,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amount_exceeds, quantize_currency_amount
+from cacao_accounting.numbers import money_quantum, quantize_money
 from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line
 from cacao_accounting.tax_pricing_service import TaxCalculationResult
@@ -190,6 +191,119 @@ def _build_payment_transfer_context(
             }
         ),
     )
+
+
+def _build_payment_bank_note_context(
+    document: PaymentEntry,
+    *,
+    functional_currency: str | None = None,
+) -> CalculationContext:
+    """Build one canonical treasury context for a bank debit or credit note."""
+    company = _require_company(document.company)
+    payment_type = str(document.payment_type or "").lower()
+    bank_account, bank_gl, offset_account, offset_id = _payment_bank_note_accounts(document, company, payment_type)
+    posting_date = _payment_transfer_posting_date(document)
+    currency = _document_currency(document, company)
+    if not bank_account.currency or bank_account.currency != currency:
+        raise CalculationContextBuilderError(_("La moneda de la nota debe coincidir con la moneda de la cuenta bancaria."))
+    amount = _decimal_value(document.paid_amount if payment_type == "debit_note" else document.received_amount)
+    if amount <= 0:
+        raise CalculationContextBuilderError(_("El monto de la nota bancaria debe ser mayor que cero."))
+
+    book_currency = functional_currency or _company_currency(document, company)
+    source_rate = _resolve_treasury_rate(currency, book_currency, posting_date)
+    offset_currency = str(offset_account.currency) if payment_type == "debit_note" and offset_account.currency else currency
+    offset_rate = _resolve_treasury_rate(offset_currency, book_currency, posting_date)
+    offset_amount = amount
+    pre_quantization_bound = Decimal("0")
+    if payment_type == "debit_note":
+        offset_decimals = _currency_decimals_for_context(offset_currency)
+        offset_amount = quantize_money(amount * source_rate / offset_rate, offset_decimals)
+        pre_quantization_bound = money_quantum(offset_decimals) * offset_rate / Decimal("2")
+
+    defaults = _company_defaults(company)
+    bank_line = TreasuryAccountLineContext(
+        account_id=str(bank_gl.id),
+        amount=amount,
+        currency=currency,
+        exchange_rate=source_rate,
+        side="credit" if payment_type == "debit_note" else "debit",
+        description=_("Nota de débito bancaria") if payment_type == "debit_note" else _("Depósito bancario"),
+        bank_account_id=str(bank_account.id),
+    )
+    offset_line = TreasuryAccountLineContext(
+        account_id=offset_id,
+        amount=offset_amount,
+        currency=offset_currency,
+        exchange_rate=offset_rate,
+        side="debit" if payment_type == "debit_note" else "credit",
+        description=_("Nota de débito bancaria") if payment_type == "debit_note" else _("Nota de crédito bancaria"),
+    )
+    lines = [offset_line, bank_line] if payment_type == "debit_note" else [bank_line, offset_line]
+    return CalculationContext(
+        company_id=company,
+        document_type="payment_entry",
+        event_type=f"bank_{payment_type}_confirmed",
+        transaction_direction="treasury",
+        transaction_date=posting_date,
+        posting_date=posting_date,
+        party_type="treasury",
+        party_id="",
+        currency=currency,
+        company_currency=book_currency,
+        exchange_rate=source_rate,
+        rounding_policy={"precision": _currency_decimals_for_context(book_currency)},
+        references=AccountingReferences(
+            custom_references={
+                "default_rounding_account_id": getattr(defaults, "default_rounding_account_id", None),
+                "treasury_pre_quantization_bound": str(pre_quantization_bound),
+            }
+        ),
+        treasury_lines=lines,
+    )
+
+
+def _payment_bank_note_accounts(
+    document: PaymentEntry,
+    company: str,
+    payment_type: str,
+) -> tuple[BankAccount, Accounts, Accounts, str]:
+    """Resolve and revalidate the bank and counterpart accounts for a note."""
+    bank_account = database.session.get(BankAccount, document.bank_account_id) if document.bank_account_id else None
+    bank_gl = (
+        database.session.get(Accounts, bank_account.gl_account_id) if bank_account and bank_account.gl_account_id else None
+    )
+    defaults = _company_defaults(company)
+    if payment_type == "debit_note":
+        offset_id = document.paid_to_account_id or getattr(defaults, "default_expense", None)
+    else:
+        offset_id = document.paid_from_account_id or getattr(defaults, "default_income", None)
+    offset_account = database.session.get(Accounts, offset_id) if offset_id else None
+    if (
+        bank_account is None
+        or bank_account.company != company
+        or not bank_account.is_active
+        or bank_gl is None
+        or bank_gl.entity != company
+    ):
+        raise CalculationContextBuilderError(_("La cuenta bancaria de la nota no es válida para la compañía."))
+    if not bank_gl.active or not bank_gl.enabled or bank_gl.group:
+        raise CalculationContextBuilderError(_("La cuenta GL del pago debe estar activa, habilitada y ser una cuenta hoja."))
+    if offset_account is None or offset_account.entity != company:
+        raise CalculationContextBuilderError(_("La cuenta contable debe pertenecer a la compañía del documento."))
+    if not offset_account.active or not offset_account.enabled or offset_account.group:
+        raise CalculationContextBuilderError(_("La cuenta contable debe estar activa, habilitada y ser una cuenta hoja."))
+    return bank_account, bank_gl, offset_account, str(offset_account.id)
+
+
+def _resolve_treasury_rate(source_currency: str, book_currency: str, posting_date: date) -> Decimal:
+    """Resolve the canonical rate from one treasury currency to a book."""
+    from cacao_accounting.document_flow.currency_resolver import CurrencyResolverError, resolve_conversion_rate
+
+    try:
+        return resolve_conversion_rate(source_currency, book_currency, posting_date)
+    except CurrencyResolverError as exc:
+        raise CalculationContextBuilderError(str(exc)) from exc
 
 
 def _load_payment_transfer_accounts(document: PaymentEntry, company: str) -> tuple[BankAccount, BankAccount]:
@@ -785,8 +899,11 @@ def _build_payment_context(
     functional_currency: str | None = None,
 ) -> CalculationContext | None:
     """Build the context for a payment or collection document."""
-    if str(document.payment_type or "").lower() == "internal_transfer":
+    payment_type = str(document.payment_type or "").lower()
+    if payment_type == "internal_transfer":
         return _build_payment_transfer_context(document, functional_currency=functional_currency)
+    if payment_type in {"debit_note", "credit_note"}:
+        return _build_payment_bank_note_context(document, functional_currency=functional_currency)
     spec = _payment_build_spec(document)
     if spec is None:
         return None

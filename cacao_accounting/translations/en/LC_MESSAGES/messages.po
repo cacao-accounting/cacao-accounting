@@ -29274,3 +29274,21 @@ msgstr "Internal transfer inflow"
 
 msgid "Diferencia cambiaria de transferencia interna"
 msgstr "Internal transfer exchange difference"
+
+msgid "La moneda de la nota debe coincidir con la moneda de la cuenta bancaria."
+msgstr "The note currency must match the bank account currency."
+
+msgid "La cuenta bancaria de la nota no es válida para la compañía."
+msgstr "The bank account is not valid for the note's company."
+
+msgid "El monto de la nota bancaria debe ser mayor que cero."
+msgstr "The bank note amount must be greater than zero."
+
+msgid "Nota de débito bancaria"
+msgstr "Bank debit note"
+
+msgid "Depósito bancario"
+msgstr "Bank deposit"
+
+msgid "Nota de crédito bancaria"
+msgstr "Bank credit note"

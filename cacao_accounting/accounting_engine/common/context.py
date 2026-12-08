@@ -268,6 +268,7 @@ class JournalEntryLineProforma:
     reference_id: Optional[str] = None
     is_internal_fx_difference: bool = False
     bank_account_id: Optional[str] = None
+    is_rounding_difference: bool = False
 
 
 @dataclass(frozen=True)

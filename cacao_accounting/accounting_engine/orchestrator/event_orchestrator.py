@@ -39,7 +39,12 @@ class BusinessEventOrchestrator:
         }
 
         fiscal_result = None
-        if context.event_type != "internal_transfer_confirmed":
+        treasury_events = {
+            "internal_transfer_confirmed",
+            "bank_debit_note_confirmed",
+            "bank_credit_note_confirmed",
+        }
+        if context.event_type not in treasury_events:
             fiscal_result = self.fiscal_engine.calculate(context)
             results["fiscal"] = fiscal_result
 
