@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
+from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.accounting_engine.common.context import AccountingReferences, CalculationContext, SettlementResult
 from cacao_accounting.accounting_engine.orchestrator.mapper import AccountingMapper
 from cacao_accounting.contabilidad.journal_service import JournalValidationError, create_journal_draft, submit_journal
@@ -20,7 +21,7 @@ from cacao_accounting.contabilidad.posting_service import (
     LedgerContext,
     _assert_entries_balance,
     _create_gl_entry,
-    _create_payment_transfer_entries,
+    post_payment_entry,
 )
 from cacao_accounting.database import (
     Accounts,
@@ -35,6 +36,7 @@ from cacao_accounting.database import (
     User,
     database,
 )
+from cacao_accounting.internal_control_service import audit_actor
 
 FECHA = date(2026, 5, 15)
 
@@ -165,33 +167,19 @@ def _seed_transfer_defaults() -> tuple[str, str, str]:
 def test_system_fx_difference_is_marked_by_internal_writer(entorno_contable_aislado):
     """A generated transfer FX line carries an internal marker and remains balance-valid."""
     with entorno_contable_aislado.app.app_context():
-        payment_id, source_id, target_id = _seed_transfer_defaults()
+        payment_id, _, _ = _seed_transfer_defaults()
         payment = database.session.get(PaymentEntry, payment_id)
-        ledger = database.session.execute(select(Book).filter_by(code="DEFAULT_BOOK")).scalar_one()
         assert payment is not None
-        context = LedgerContext(
-            company="cacao",
-            posting_date=FECHA,
-            ledger_id=str(ledger.id),
-            voucher_type="payment_entry",
-            voucher_id=payment_id,
-            document_no=payment.document_no,
-            naming_series_id=None,
-            accounting_period_id=None,
-            fiscal_year_id=None,
-            transaction_currency="USD",
-            company_currency="NIO",
-            document_base_currency="NIO",
-            exchange_rate=Decimal("36.5"),
-            document_remarks=None,
-        )
-        entries = _create_payment_transfer_entries(context, payment, Decimal("100"))
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(payment, actor.id):
+            entries = post_payment_entry(payment)
         fx_entries = [entry for entry in entries if getattr(entry, "_is_internal_fx_difference", False)]
 
-        assert len(entries) == 3
-        assert len(fx_entries) == 1
+        assert len(entries) == 6
+        assert len(fx_entries) == 2
         assert fx_entries[0].remarks == "Diferencia cambiaria de transferencia interna"
-        _assert_entries_balance(entries)
+        primary_book_id = database.session.execute(select(Book.id).filter_by(code="DEFAULT_BOOK")).scalar_one()
+        _assert_entries_balance([entry for entry in entries if entry.ledger_id == primary_book_id])
 
 
 def test_balanced_user_memo_posts_to_books_with_different_currencies(entorno_contable_aislado):
