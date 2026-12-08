@@ -127,6 +127,22 @@ def test_shared_initial_reference_contract_allows_system_authorship(app: Flask, 
         assert reference.version == 1
 
 
+def test_external_reference_rejects_invalid_status_missing_payment_and_overlong_value(app: Flask, entorno_contable) -> None:
+    """Reference writes enforce draft/approved states and a bounded normalized value."""
+    del entorno_contable
+    with app.app_context():
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        approved = _create_payment("cacao", approved=True)
+        with pytest.raises(ValueError, match="borrador"):
+            set_initial_payment_external_reference(approved, "INITIAL-ON-APPROVED", str(admin.id))
+        assert add_approved_payment_external_reference(approved, None, str(admin.id)) is None
+        with pytest.raises(ValueError, match="250 caracteres"):
+            add_approved_payment_external_reference(approved, "R" * 251, str(admin.id))
+        missing = PaymentEntry(id=f"MISSING-{uuid4().hex}")
+        with pytest.raises(ValueError, match="No se encontr\u00f3 el pago"):
+            add_approved_payment_external_reference(missing, "NO-PAYMENT", str(admin.id))
+
+
 def _login_as(client: FlaskClient, app: Flask, user_id: str) -> None:
     """Authenticate a synthetic user directly for HTTP permission tests."""
     with app.app_context():
