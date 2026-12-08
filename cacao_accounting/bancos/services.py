@@ -3788,9 +3788,11 @@ def _finalize_and_commit_payment(
         payload.get("lines") or [],
         allow_order_references=bool(payload.get("advance_mode")),
     )
+    from cacao_accounting.document_flow.payment import mark_payment_as_advance_if_unallocated
     from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 
     payment.unallocated_amount = compute_payment_unallocated_amount(payment)
+    mark_payment_as_advance_if_unallocated(payment, payment.unallocated_amount)
     persist_document_fiscal_snapshot(
         company=str(payment.company or ""),
         document_type="payment_entry",

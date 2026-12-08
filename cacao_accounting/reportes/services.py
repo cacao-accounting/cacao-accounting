@@ -540,6 +540,104 @@ def _subledger_row(
     )
 
 
+def _payment_base_factor(payment: PaymentEntry, amount: Decimal) -> Decimal:
+    """Resolve the posted payment's transaction-to-company currency factor."""
+    base_amount = payment.base_paid_amount or payment.base_received_amount
+    if base_amount is not None and amount:
+        return _decimal_value(base_amount) / amount
+    rate = _decimal_value(payment.exchange_rate)
+    return rate if rate > 0 else Decimal("1")
+
+
+def _payment_ledger_balances(filters: SubledgerFilters, effective_as_of: date) -> dict[str, tuple[Decimal, Decimal]]:
+    """Return signed payment openings and balances from the AR/AP ledger at cutoff."""
+    query = select(
+        ARAPLedgerEntry.document_id,
+        func.sum(case((ARAPLedgerEntry.event_type == "opening", ARAPLedgerEntry.document_amount), else_=0)),
+        func.sum(ARAPLedgerEntry.document_amount),
+    ).where(
+        ARAPLedgerEntry.company == filters.company,
+        ARAPLedgerEntry.party_type == filters.party_type,
+        ARAPLedgerEntry.document_type == "payment_entry",
+        ARAPLedgerEntry.posting_date <= effective_as_of,
+    )
+    if filters.party_id:
+        query = query.where(ARAPLedgerEntry.party_id == filters.party_id)
+    return {
+        str(document_id): (_decimal_value(opening), _decimal_value(balance))
+        for document_id, opening, balance in database.session.execute(query.group_by(ARAPLedgerEntry.document_id))
+    }
+
+
+def _payment_subledger_rows(
+    filters: SubledgerFilters,
+    effective_as_of: date,
+    party_labels: dict[str, str],
+) -> list[tuple[ReportRow, Decimal, Decimal, Decimal]]:
+    """Build signed payment rows from posted AR/AP ledger openings."""
+    payment_balances = _payment_ledger_balances(filters, effective_as_of)
+    if not payment_balances:
+        return []
+    query = select(PaymentEntry).where(
+        PaymentEntry.id.in_(list(payment_balances)),
+        PaymentEntry.company == filters.company,
+        PaymentEntry.party_type == filters.party_type,
+        PaymentEntry.payment_type.in_(("pay", "receive")),
+    )
+    if filters.party_id:
+        query = query.where(PaymentEntry.party_id == filters.party_id)
+
+    rows: list[tuple[ReportRow, Decimal, Decimal, Decimal]] = []
+    for payment in database.session.execute(query.order_by(PaymentEntry.posting_date, PaymentEntry.id)).scalars():
+        opening_amount, ledger_balance = payment_balances[str(payment.id)]
+        if opening_amount == 0:
+            continue
+        rows.append(_payment_subledger_row(payment, opening_amount, ledger_balance, party_labels))
+    return rows
+
+
+def _payment_subledger_row(
+    payment: PaymentEntry,
+    opening_amount: Decimal,
+    ledger_balance: Decimal,
+    party_labels: dict[str, str],
+) -> tuple[ReportRow, Decimal, Decimal, Decimal]:
+    """Build one signed payment row in the report's company currency."""
+    amount = _decimal_value(payment.paid_amount or payment.received_amount)
+    factor = _payment_base_factor(payment, amount)
+    original = (Decimal("1") if opening_amount > 0 else Decimal("-1")) * amount * factor
+    outstanding = ledger_balance * factor
+    paid = original - outstanding
+    party_id = str(payment.party_id or "")
+    party_display = party_labels.get(party_id, payment.party_name or party_id)
+    row = ReportRow(
+        values={
+            "document_type": "payment_entry",
+            "document_id": payment.document_no or payment.id,
+            "document_no": payment.document_no or payment.id,
+            "posting_date": payment.posting_date,
+            "party_id": party_display,
+            "party_reference_id": party_id or None,
+            "original_amount": original,
+            "paid_amount": paid,
+            "outstanding_amount": outstanding,
+            "transaction_currency": payment.currency,
+            "currency": payment.base_currency or payment.currency,
+        },
+        source_id=str(payment.id),
+    )
+    return row, original, paid, outstanding
+
+
+def _subledger_totals(rows: list[tuple[ReportRow, Decimal, Decimal, Decimal]]) -> dict[str, Decimal]:
+    """Sum the signed amounts across invoices and payments."""
+    return {
+        "original_amount": sum((amounts[1] for amounts in rows), Decimal("0")),
+        "paid_amount": sum((amounts[2] for amounts in rows), Decimal("0")),
+        "outstanding_amount": sum((amounts[3] for amounts in rows), Decimal("0")),
+    }
+
+
 def get_ar_ap_subledger(filters: SubledgerFilters) -> PaginatedReport:
     """Devuelve subledger AR/AP basado en documentos y aplicaciones de pago.
 
@@ -549,28 +647,15 @@ def get_ar_ap_subledger(filters: SubledgerFilters) -> PaginatedReport:
     """
     effective_as_of = filters.as_of_date if filters.as_of_date is not None else date.today()
     document_type, document_model, query = _subledger_document_query(filters, effective_as_of)
-
-    rows: list[ReportRow] = []
-    total_original = Decimal("0")
-    total_paid = Decimal("0")
-    total_outstanding = Decimal("0")
+    amounts: list[tuple[ReportRow, Decimal, Decimal, Decimal]] = []
     party_labels = _subledger_party_labels(query)
     for document in database.session.execute(query.order_by(document_model.posting_date)).scalars():
-        row, original, paid, outstanding = _subledger_row(
-            document, document_type, party_labels, effective_as_of, filters.company
-        )
-        total_original += original
-        total_paid += paid
-        total_outstanding += outstanding
-        rows.append(row)
+        amounts.append(_subledger_row(document, document_type, party_labels, effective_as_of, filters.company))
+    amounts.extend(_payment_subledger_rows(filters, effective_as_of, party_labels))
 
     return PaginatedReport(
-        rows=rows,
-        totals={
-            "original_amount": total_original,
-            "paid_amount": total_paid,
-            "outstanding_amount": total_outstanding,
-        },
+        rows=[amounts[0] for amounts in amounts],
+        totals=_subledger_totals(amounts),
     )
 
 

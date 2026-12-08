@@ -9,6 +9,7 @@ import json
 import re
 from datetime import date
 from decimal import Decimal
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -164,18 +165,26 @@ def _preparar(app) -> dict[str, str]:
         }
 
 
-def _pagar(client, ids: dict[str, str], *, advance: bool | None, amount: str) -> str:
+def _pagar(
+    client,
+    ids: dict[str, str],
+    *,
+    advance: bool | None,
+    amount: str,
+    options: dict[str, Any] | None = None,
+) -> str:
     """Envía el formulario de pago por la ruta real."""
+    overrides = options or {}
     payload: dict[str, str | bool | list[dict[str, str]]] = {
-        "payment_type": "pay",
+        "payment_type": overrides.get("payment_type", "pay"),
         "company": "cacao",
         "bank_account_id": ids["banco"],
         "posting_date": "2026-05-15",
         "paid_amount": amount,
         "currency": "NIO",
-        "party_type": "supplier",
-        "party_id": ids["proveedor"],
-        "lines": [],
+        "party_type": overrides.get("party_type", "supplier"),
+        "party_id": overrides.get("party_id") or ids["proveedor"],
+        "lines": overrides.get("lines") or [],
     }
     if advance is not None:
         payload["advance_mode"] = advance
@@ -256,7 +265,7 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(request, environm
                     payment_id,
                     ids["factura"],
                     Decimal("25"),
-                    date(2026, 5, 20),
+                    date(2026, 5, 15),
                 )
             database.session.commit()
             assert referencia.payment_id == payment_id
@@ -309,6 +318,27 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(request, environm
             assert pago_cancelado is not None and pago_cancelado.docstatus == 2
             assert factura is not None and factura.outstanding_amount == Decimal("25")
             assert ARAPLedgerEntry.document_balance("purchase_invoice", ids["factura"]) == Decimal("25")
+            assert ARAPLedgerEntry.document_balance("payment_entry", payment_id) == Decimal("0")
+            from cacao_accounting.reportes.services import SubledgerFilters, get_ar_ap_subledger
+
+            report = get_ar_ap_subledger(
+                SubledgerFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 15),
+                )
+            )
+            assert next(row for row in report.rows if row.source_id == payment_id).values["outstanding_amount"] == Decimal("0")
+            assert next(row for row in report.rows if row.source_id == ids["factura"]).values["outstanding_amount"] == Decimal(
+                "25"
+            )
+            from cacao_accounting.document_flow.payment import payment_reconciliation_candidates
+
+            candidates = payment_reconciliation_candidates(
+                company="cacao", party_type="supplier", party_id=ids["proveedor"], currency="NIO"
+            )
+            assert candidates["payments"] == []
 
             current_arap = database.session.scalars(
                 database.select(ARAPLedgerEntry).where(ARAPLedgerEntry.document_id.in_([payment_id, ids["factura"]]))
@@ -381,8 +411,125 @@ def test_anticipo_creado_en_banca_persiste_recarga_y_se_aplica(request, environm
     ["entorno_contable_aislado", "entorno_contable_postgresql"],
     ids=["sqlite", "postgresql"],
 )
-def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(request, environment_fixture):
-    """Control negativo: un pago normal no adquiere is_advance ni aplica después."""
+def test_excedente_parcial_de_pago_permanece_abierto_y_reportado(request, environment_fixture):
+    """An amount above its invoice allocation remains an open advance candidate."""
+    app = request.getfixturevalue(environment_fixture).app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    original_mode = app.config.get("MODO_ESCRITORIO")
+    original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    app.config["MODO_ESCRITORIO"] = False
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    try:
+        payment_id = _pagar(
+            client,
+            ids,
+            advance=None,
+            amount="30",
+            options={
+                "lines": [
+                    {
+                        "reference_type": "purchase_invoice",
+                        "reference_id": ids["factura"],
+                        "allocated_amount": "10",
+                    }
+                ]
+            },
+        )
+        _aprobar(client, payment_id)
+        with app.app_context():
+            database.session.remove()
+            payment = database.session.get(PaymentEntry, payment_id)
+            assert payment is not None and payment.is_advance is True
+            assert payment.unallocated_amount == Decimal("20")
+            from cacao_accounting.document_flow.payment import payment_reconciliation_candidates
+            from cacao_accounting.reportes.services import SubledgerFilters, get_ar_ap_subledger
+
+            report = get_ar_ap_subledger(
+                SubledgerFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 15),
+                )
+            )
+            rows = {row.source_id: row.values for row in report.rows}
+            assert rows[payment_id]["original_amount"] == Decimal("-30")
+            assert rows[payment_id]["paid_amount"] == Decimal("-10")
+            assert rows[payment_id]["outstanding_amount"] == Decimal("-20")
+            assert rows[ids["factura"]]["outstanding_amount"] == Decimal("15")
+            candidates = payment_reconciliation_candidates(
+                company="cacao", party_type="supplier", party_id=ids["proveedor"], currency="NIO"
+            )
+            assert [(row["payment_id"], row["unallocated_amount"]) for row in candidates["payments"]] == [
+                (payment_id, "20.00000000")
+            ]
+            invoice_candidate = next(row for row in candidates["documents"] if row["reference_id"] == ids["factura"])
+            assert Decimal(invoice_candidate["pending_amount"]) == Decimal("15")
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            database.session.commit()
+        app.config["MODO_ESCRITORIO"] = original_mode
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_pago_totalmente_asignado_no_se_clasifica_como_anticipo(request, environment_fixture):
+    """A fully allocated payment remains an ordinary payment, not an advance."""
+    app = request.getfixturevalue(environment_fixture).app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    original_mode = app.config.get("MODO_ESCRITORIO")
+    original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    app.config["MODO_ESCRITORIO"] = False
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    try:
+        payment_id = _pagar(
+            client,
+            ids,
+            advance=None,
+            amount="10",
+            options={
+                "lines": [
+                    {
+                        "reference_type": "purchase_invoice",
+                        "reference_id": ids["factura"],
+                        "allocated_amount": "10",
+                    }
+                ]
+            },
+        )
+        _aprobar(client, payment_id)
+        with app.app_context():
+            database.session.remove()
+            payment = database.session.get(PaymentEntry, payment_id)
+            assert payment is not None
+            assert payment.is_advance is False
+            assert payment.unallocated_amount == Decimal("0")
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            database.session.commit()
+        app.config["MODO_ESCRITORIO"] = original_mode
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_pago_sin_asignacion_se_clasifica_y_aplica_como_anticipo(request, environment_fixture):
+    """Un pago sin asignación queda como anticipo reportable y luego se aplica."""
     app = request.getfixturevalue(environment_fixture).app
     ids = _preparar(app)
     client = _cliente_autenticado(app)
@@ -396,24 +543,171 @@ def test_pago_normal_persiste_sin_advance_y_no_se_aplica_como_anticipo(request, 
             database.session.remove()
             recargado = database.session.get(PaymentEntry, payment_id)
             assert recargado is not None
-            assert recargado.is_advance is False
+            assert recargado.is_advance is True
             assert recargado.unallocated_amount == Decimal("10")
 
         _aprobar(client, payment_id)
         with app.app_context():
             database.session.remove()
-            with pytest.raises(ValueError, match="El pago no está marcado como anticipo"):
-                apply_advance_to_invoice(
-                    payment_id,
-                    ids["factura"],
-                    Decimal("10"),
-                    date(2026, 5, 20),
+            from cacao_accounting.document_flow.payment import payment_reconciliation_candidates
+            from cacao_accounting.reportes.services import (
+                AgingFilters,
+                SubledgerFilters,
+                get_aging_report,
+                get_ar_ap_subledger,
+            )
+
+            subledger = get_ar_ap_subledger(
+                SubledgerFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 15),
                 )
-            references = database.session.scalars(database.select(PaymentReference).filter_by(payment_id=payment_id)).all()
-            assert references == []
+            )
+            payment_row = next(row for row in subledger.rows if row.source_id == payment_id)
+            assert payment_row.values["outstanding_amount"] == Decimal("-10")
+            aging = get_aging_report(
+                AgingFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 15),
+                )
+            )
+            aging_row = next(row for row in aging.rows if row.source_id == payment_id)
+            assert aging_row.values["outstanding_amount"] == Decimal("-10")
+            candidates = payment_reconciliation_candidates(
+                company="cacao",
+                party_type="supplier",
+                party_id=ids["proveedor"],
+                currency="NIO",
+            )
+            assert [(row["payment_id"], row["unallocated_amount"]) for row in candidates["payments"]] == [
+                (payment_id, "10.00000000")
+            ]
+            assert any(row["reference_id"] == ids["factura"] for row in candidates["documents"])
+            response = client.get(
+                "/api/document-flow/payment-reconciliation-candidates",
+                query_string={
+                    "company": "cacao",
+                    "party_type": "supplier",
+                    "party_id": ids["proveedor"],
+                    "currency": "NIO",
+                },
+            )
+            assert response.status_code == 200
+            assert response.get_json()["payments"][0]["payment_id"] == payment_id
+            assert response.get_json()["payments"][0]["unallocated_amount"] == "10.00000000"
+
+            actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+            with (
+                audit_actor(actor.id, actor.name),
+                approved_execution(database.session.get(PaymentEntry, payment_id), actor.id),
+            ):
+                reference = apply_advance_to_invoice(payment_id, ids["factura"], Decimal("10"), date(2026, 5, 20))
+            assert reference.payment_id == payment_id
+            assert reference.reference_id == ids["factura"]
+            assert reference.allocated_amount == Decimal("10")
+            assert ARAPLedgerEntry.document_balance("payment_entry", payment_id) == Decimal("0")
+            historical = get_ar_ap_subledger(
+                SubledgerFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 15),
+                )
+            )
+            assert next(row for row in historical.rows if row.source_id == payment_id).values["outstanding_amount"] == Decimal(
+                "-10"
+            )
+            current = get_ar_ap_subledger(
+                SubledgerFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 20),
+                )
+            )
+            assert next(row for row in current.rows if row.source_id == payment_id).values["outstanding_amount"] == Decimal(
+                "0"
+            )
             factura = database.session.get(PurchaseInvoice, ids["factura"])
             assert factura is not None
-            assert factura.outstanding_amount == Decimal("25")
+            assert factura.outstanding_amount == Decimal("15")
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            database.session.commit()
+        app.config["MODO_ESCRITORIO"] = original_mode
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_cobro_sin_asignacion_se_reporta_como_anticipo_ar(request, environment_fixture):
+    """An unassigned customer receipt appears as signed AR and a reconciliation candidate."""
+    app = request.getfixturevalue(environment_fixture).app
+    ids = _preparar(app)
+    with app.app_context():
+        customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        customer_id = str(customer.id)
+    client = _cliente_autenticado(app)
+    original_mode = app.config.get("MODO_ESCRITORIO")
+    original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    app.config["MODO_ESCRITORIO"] = False
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    try:
+        payment_id = _pagar(
+            client,
+            ids,
+            advance=None,
+            amount="20",
+            options={"payment_type": "receive", "party_type": "customer", "party_id": customer_id},
+        )
+        _aprobar(client, payment_id)
+        with app.app_context():
+            database.session.remove()
+            payment = database.session.get(PaymentEntry, payment_id)
+            assert payment is not None and payment.is_advance is True
+            from cacao_accounting.document_flow.payment import payment_reconciliation_candidates
+            from cacao_accounting.reportes.services import (
+                AgingFilters,
+                SubledgerFilters,
+                get_aging_report,
+                get_ar_ap_subledger,
+            )
+
+            filters = SubledgerFilters(
+                company="cacao", party_type="customer", party_id=customer_id, as_of_date=date(2026, 5, 15)
+            )
+            subledger = get_ar_ap_subledger(filters)
+            payment_row = next(row for row in subledger.rows if row.source_id == payment_id)
+            assert payment_row.values["outstanding_amount"] == Decimal("-20")
+            aging = get_aging_report(
+                AgingFilters(company="cacao", party_type="customer", party_id=customer_id, as_of_date=date(2026, 5, 15))
+            )
+            aging_row = next(row for row in aging.rows if row.source_id == payment_id)
+            assert aging_row.values["outstanding_amount"] == Decimal("-20")
+            candidates = payment_reconciliation_candidates(
+                company="cacao", party_type="customer", party_id=customer_id, currency="NIO"
+            )
+            assert [(row["payment_id"], row["unallocated_amount"]) for row in candidates["payments"]] == [
+                (payment_id, "20.00000000")
+            ]
+            ar_entries = database.session.scalars(
+                database.select(ARAPLedgerEntry).filter_by(document_id=payment_id, ledger_type="AR")
+            ).all()
+            gl_entries = database.session.scalars(database.select(GLEntry).filter_by(voucher_id=payment_id)).all()
+            assert ar_entries and sum((Decimal(str(entry.document_amount)) for entry in ar_entries), Decimal("0")) == Decimal(
+                "-20.00000000"
+            )
+            assert gl_entries
     finally:
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()

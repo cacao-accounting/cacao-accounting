@@ -94,13 +94,6 @@ _MSG_PAGO_EXCEDE_SALDO = _l("El monto aplicado excede el saldo disponible del pa
 MAX_RECONCILIATION_LINES = 100
 
 
-def _list_open_items(**filters: Any) -> tuple[Any, ...]:
-    """Importa el resolver tarde para evitar ciclos al cargar Flask."""
-    from cacao_accounting.contabilidad.arap_allocation import list_open_items
-
-    return list_open_items(**filters)
-
-
 def _document_flow_error(message: LazyText, status_code: int = 400) -> ValueError:
     """Resuelve DocumentFlowError via import tardio para evitar circular."""
     from cacao_accounting.document_flow.service import DocumentFlowError as _DFE
@@ -859,6 +852,16 @@ def compute_payment_unallocated_amount(payment: PaymentEntry) -> Decimal:
     return remaining if remaining > 0 else Decimal("0")
 
 
+def mark_payment_as_advance_if_unallocated(payment: PaymentEntry, unallocated_amount: Decimal) -> None:
+    """Clasifica como anticipo el saldo abierto de un pago/cobro operativo."""
+    if payment.payment_type not in {"pay", "receive"}:
+        return
+    if payment.party_type not in {"supplier", "customer"} or not payment.party_id:
+        return
+    if decimal_or_zero(unallocated_amount) > 0:
+        payment.is_advance = True
+
+
 def _pending_payment_reference_amount(payment: PaymentEntry, represented_reference_ids: set[Any]) -> Decimal:
     """Suma referencias AR/AP pendientes con relación canónica activa.
 
@@ -1209,20 +1212,9 @@ def _candidate_payments(
     if currency:
         payment_query = payment_query.filter_by(currency=currency)
 
-    open_items = {
-        item.document_id: item
-        for item in _list_open_items(
-            company=company,
-            party_type=party_type,
-            party_id=party_id,
-            currency=currency,
-        )
-        if item.document_type == "payment_entry"
-    }
     rows: list[dict[str, Any]] = []
     for payment in database.session.execute(payment_query.order_by(PaymentEntry.posting_date, PaymentEntry.id)).scalars():
-        open_item = open_items.get(str(payment.id))
-        unallocated = open_item.outstanding if open_item is not None else compute_payment_unallocated_amount(payment)
+        unallocated = compute_payment_unallocated_amount(payment)
         if unallocated <= 0:
             continue
         rows.append(
@@ -2442,6 +2434,9 @@ def _create_payment_target(payload: dict[str, Any], *, commit: bool = True) -> d
     assign_payment_identifier(payment, bank_account, posting_date, payload)
     total = _apply_payment_target_lines(payment, company, payload, prepared["lines"])
     update_payment_amounts(payment, payment.payment_type, total)
+    unallocated_amount = compute_payment_unallocated_amount(payment)
+    payment.unallocated_amount = unallocated_amount
+    mark_payment_as_advance_if_unallocated(payment, unallocated_amount)
     if commit:
         database.session.commit()
     return _payment_target_result(payment)
