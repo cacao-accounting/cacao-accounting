@@ -1024,7 +1024,7 @@ def bancos_cuenta_bancaria_nuevo():
     )
 
     formulario = FormularioCuentaBancaria()
-    formulario.bank_id.choices = [
+    formulario.bank_id.choices = [("", "")] + [
         (b[0].id, b[0].name) for b in database.session.execute(database.select(Bank).filter_by(is_active=True)).all()
     ]
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
@@ -1211,6 +1211,7 @@ def bancos_cuenta_bancaria(account_id):
     return render_template(
         "bancos/banco_cuenta.html",
         registro=registro,
+        cuenta_contable=database.session.get(Accounts, registro.gl_account_id) if registro.gl_account_id else None,
         titulo=titulo,
         numbering_configs=numbering_configs,
         naming_series_options=naming_series_options,
@@ -2283,6 +2284,8 @@ def bancos_pago(payment_id):
         referencias=referencias,
         banco=banco,
         banco_destino=banco_destino,
+        naming_series_name=_lookup_series_name(registro.naming_series_id),
+        external_counter_name=_lookup_counter_name(registro.external_counter_id),
         creador=creador,
         withholding_certificate=withholding_certificate,
         external_reference=latest_payment_external_reference(payment_id),

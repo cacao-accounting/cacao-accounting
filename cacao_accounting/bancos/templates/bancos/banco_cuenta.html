@@ -81,7 +81,7 @@
       </div>
       <div class="ca-kv-item">
         <label>{{ _('Cuenta contable') }}</label>
-        <p>{{ registro.gl_account_id or '-' }}</p>
+        <p>{{ cuenta_contable.name if cuenta_contable else '-' }}</p>
       </div>
     </div>
   </div>
