@@ -29262,3 +29262,6 @@ msgstr "Cash box (cash)"
 #: cacao_accounting/bancos/templates/bancos/banco_cuenta_nuevo.html:1
 msgid "Seleccione una cuenta contable de tipo banco o caja, activa y de la compañía seleccionada."
 msgstr "Select an active bank or cash-type ledger account for the selected company."
+
+msgid "El descuento por pronto pago no está permitido para esta fecha o importe."
+msgstr "The early payment discount is not allowed for this date or amount."

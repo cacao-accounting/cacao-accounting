@@ -35,7 +35,8 @@ function extractSmartSelectConfig(source, marker) {
   const match = matches.find((candidate) => candidate[1].includes(marker));
   assert.ok(match, `No se encontró smartSelect con ${marker}`);
   // eslint-disable-next-line no-eval
-  return (0, eval)(`(${match[1]})`);
+  const config = match[1].replace(/"\{\{[\s\S]*?\}\}"/g, '""').replace(/\{\{[\s\S]*?\}\}/g, '""');
+  return (0, eval)(`(${config})`);
 }
 
 function loadSmartSelect(dom) {
@@ -205,7 +206,7 @@ describe('bank selector clear synchronization', function () {
     </body></html>`);
     globalThis.Event = dom.window.Event;
     globalThis.CustomEvent = dom.window.CustomEvent;
-    const paymentForm = loadPaymentEntryForm(dom, { payment_type: 'pay', mode_of_payment: 'check' });
+    const paymentForm = loadPaymentEntryForm(dom, { payment_type: 'pay', mode_of_payment: 'check', currency: 'NIO' });
     globalThis.header = paymentForm.header;
     globalThis.$dispatch = (name, detail) => {
       dom.window.document.dispatchEvent(new dom.window.CustomEvent(name, { detail }));

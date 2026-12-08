@@ -22,7 +22,8 @@ function loadSmartSelectConfigs(header) {
     return config;
   };
   for (const expression of expressions) {
-    const sanitized = expression.replace(/\{\{[\s\S]*?\}\}/g, '').replace(/\{%[\s\S]*?%\}/g, '');
+    const sanitized = expression.replace(/"\{\{[\s\S]*?\}\}"/g, '""')
+      .replace(/\{\{[\s\S]*?\}\}/g, '""').replace(/\{%[\s\S]*?%\}/g, '');
     // eslint-disable-next-line no-eval
     (0, eval)(sanitized);
   }

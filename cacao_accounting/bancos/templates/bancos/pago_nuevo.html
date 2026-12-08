@@ -260,24 +260,12 @@
       },
 
       applyBankAccount: function (option) {
-        this.header.bank_account_id = option.value || '';
-        const previousCurrency = this.header.currency;
         const selectedCurrency = option.currency || '';
-        if (selectedCurrency && previousCurrency !== selectedCurrency) {
-          this.header.currency = selectedCurrency;
-          this.paymentRatesNeedReview = this.lines.some(
-            (line) => line.currency && line.currency !== selectedCurrency
-          );
-          this.lines.forEach((line) => {
-            if (line.currency === selectedCurrency) {
-              line.payment_exchange_rate = '1';
-              line.payment_amount = line.allocated_amount || '0';
-            } else if (line.currency) {
-              line.payment_exchange_rate = '0';
-              line.payment_amount = '0';
-            }
-          });
+        if (selectedCurrency && selectedCurrency !== this.header.currency) {
+          this.clearBankAccount();
+          return;
         }
+        this.header.bank_account_id = option.value || '';
         this.header.naming_series_id = option.payment_naming_series_id || '';
         this.header.naming_series_label = option.payment_naming_series_label || '';
         this.header.bank_default_external_counter_id = option.payment_external_counter_id
@@ -525,6 +513,7 @@
           company,
           party_id,
           party_type,
+          payment_type: this.header.payment_type,
           currency: this.header.currency,
           posting_date: this.header.posting_date,
           advance_mode: isAdvanceFlow ? '1' : '0'
@@ -822,8 +811,8 @@
         <div class="ca-smart-select" x-data='smartSelect({
             doctype: "company",
             name: "company",
-            initialValue: "{{ initial_payment.company if initial_payment else "" }}",
-            initialLabel: "{{ (initial_payment.company_label if initial_payment else '')|e }}",
+            initialValue: {{ (initial_payment.company|default('') if initial_payment else '')|tojson }},
+            initialLabel: {{ (initial_payment.company_label|default('') if initial_payment else '')|tojson }},
             preload: true,
             preloadOnFocus: true,
             locked: {{ "true" if initial_payment and initial_payment.flow_locked else "false" }},
@@ -847,8 +836,8 @@
         <div class="ca-smart-select" x-data='smartSelect({
             doctype: "mode_of_payment",
             name: "mode_of_payment",
-            initialValue: "{{ initial_payment.mode_of_payment if initial_payment else 'transfer' }}",
-            initialLabel: "{{ _('Efectivo') if initial_payment and initial_payment.mode_of_payment == 'cash' else _('Cheque') if initial_payment and initial_payment.mode_of_payment == 'check' else _('Transferencia') }}",
+            initialValue: {{ (initial_payment.mode_of_payment|default('transfer') if initial_payment else 'transfer')|tojson }},
+            initialLabel: {{ (_('Efectivo') if initial_payment and initial_payment.mode_of_payment == 'cash' else _('Cheque') if initial_payment and initial_payment.mode_of_payment == 'check' else _('Transferencia'))|tojson }},
             preload: true,
             preloadOnFocus: true,
             onSelect: function(opt) { header.mode_of_payment = opt.value; }
@@ -867,8 +856,8 @@
         <div class="ca-smart-select" x-data='smartSelect({
             doctype: "currency",
             name: "currency",
-            initialValue: "{{ initial_payment.currency if initial_payment else '' }}",
-            initialLabel: "{{ initial_payment.currency if initial_payment else '' }}",
+            initialValue: {{ (initial_payment.currency|default('') if initial_payment else '')|tojson }},
+            initialLabel: {{ (initial_payment.currency|default('') if initial_payment else '')|tojson }},
             preload: true,
             preloadOnFocus: true,
             autoSelectDefault: true,
@@ -899,8 +888,8 @@
             },
             filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type"],
             requiredFilters: ["company", "currency"],
-            initialValue: "{{ initial_payment.bank_account_id if initial_payment and initial_payment.mode_of_payment != 'cash' else '' }}",
-            initialLabel: "{{ (initial_payment.bank_account_label if initial_payment and initial_payment.mode_of_payment != 'cash' else '')|e }}",
+            initialValue: {{ (initial_payment.bank_account_id|default('') if initial_payment and initial_payment.mode_of_payment != 'cash' else '')|tojson }},
+            initialLabel: {{ (initial_payment.bank_account_label|default('') if initial_payment and initial_payment.mode_of_payment != 'cash' else '')|tojson }},
             preload: true,
             loadOnFilterChange: true,
             preloadOnFocus: true,
@@ -928,8 +917,8 @@
             },
             filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type"],
             requiredFilters: ["company", "currency"],
-            initialValue: "{{ initial_payment.bank_account_id if initial_payment and initial_payment.mode_of_payment == 'cash' else '' }}",
-            initialLabel: "{{ (initial_payment.bank_account_label if initial_payment and initial_payment.mode_of_payment == 'cash' else '')|e }}",
+            initialValue: {{ (initial_payment.bank_account_id|default('') if initial_payment and initial_payment.mode_of_payment == 'cash' else '')|tojson }},
+            initialLabel: {{ (initial_payment.bank_account_label|default('') if initial_payment and initial_payment.mode_of_payment == 'cash' else '')|tojson }},
             preload: true,
             loadOnFilterChange: true,
             preloadOnFocus: true,
@@ -956,8 +945,8 @@
             },
             filterSources: ["#company_val", "#payment_type"],
             requiredFilters: ["company"],
-            initialValue: "{{ initial_payment.naming_series_id if initial_payment else '' }}",
-            initialLabel: "{{ (initial_payment.naming_series_label if initial_payment else '')|e }}",
+            initialValue: {{ (initial_payment.naming_series_id|default('') if initial_payment else '')|tojson }},
+            initialLabel: {{ (initial_payment.naming_series_label|default('') if initial_payment else '')|tojson }},
             preload: true,
             loadOnFilterChange: true,
             preloadOnFocus: true,
@@ -992,8 +981,8 @@
               },
               filterSources: ["#company_val", "#currency_val", "#mode_of_payment_val", "#payment_type", "#bank_account_val", "#naming_series_val", "#party_type_val"],
               requiredFilters: ["company", "naming_series_id", "bank_account_id"],
-              initialValue: "{{ initial_payment.external_counter_id if initial_payment else '' }}",
-              initialLabel: "{{ (initial_payment.external_counter_label if initial_payment else '')|e }}",
+              initialValue: {{ (initial_payment.external_counter_id|default('') if initial_payment else '')|tojson }},
+              initialLabel: {{ (initial_payment.external_counter_label|default('') if initial_payment else '')|tojson }},
               preload: true,
               loadOnFilterChange: true,
               preloadOnFocus: true,
@@ -1036,8 +1025,8 @@
               <div class="ca-smart-select" x-data='smartSelect({
                   doctype: "party_type",
                   name: "party_type",
-                  initialValue: "{{ initial_payment.party_type if initial_payment else "customer" }}",
-                  initialLabel: "{{ _('Cliente') if not initial_payment or initial_payment.party_type == 'customer' else _('Proveedor') }}",
+                  initialValue: {{ (initial_payment.party_type|default('customer') if initial_payment else 'customer')|tojson }},
+                  initialLabel: {{ (_('Cliente') if not initial_payment or initial_payment.party_type == 'customer' else _('Proveedor'))|tojson }},
                   preload: true,
                   preloadOnFocus: true,
                   onSelect: function(opt) {
@@ -1066,8 +1055,8 @@
                   },
                   filterSources: ["#company_val", "#party_type_val"],
                   requiredFilters: ["company", "party_type"],
-                  initialValue: "{{ initial_payment.party_id if initial_payment else "" }}",
-                  initialLabel: "{{ (initial_payment.party_name if initial_payment else '')|e }}",
+                  initialValue: {{ (initial_payment.party_id|default('') if initial_payment else '')|tojson }},
+                  initialLabel: {{ (initial_payment.party_name|default('') if initial_payment else '')|tojson }},
                   preloadOnFocus: true,
                   onSelect: function(opt) { header.party_id = opt.value; header.party_name = opt.fiscal_name || opt.name || ""; },
                   onClear: function() { header.party_id = ""; header.party_name = ""; }
