@@ -82,6 +82,7 @@ def _cuerpo_nota(cuenta_bancaria_id: str, cuenta_gl_id: str) -> str:
             "bank_account_id": cuenta_bancaria_id,
             "posting_date": "2026-05-15",
             "paid_amount": "10",
+            "currency": "NIO",
             "paid_to_account_id": cuenta_gl_id,
         }
     )
@@ -94,7 +95,8 @@ def test_nota_debito_rechaza_cuenta_gl_no_operativa(entorno_contable, authentica
     with app.app_context():
         sufijo = uuid4().hex[:8]
         cuenta_gl_id = _crear_cuenta_gl(sufijo, BANDERAS_INVALIDAS[variante])
-        cuenta_bancaria_id = _crear_cuenta_bancaria(sufijo, cuenta_gl_id)
+        cuenta_gl_bancaria_id = _crear_cuenta_gl(f"{sufijo}B", BANDERAS_VALIDAS)
+        cuenta_bancaria_id = _crear_cuenta_bancaria(sufijo, cuenta_gl_bancaria_id)
         database.session.commit()
         pagos_antes = database.session.query(PaymentEntry).count()
         gl_antes = database.session.query(GLEntry).count()
