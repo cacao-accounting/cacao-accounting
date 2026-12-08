@@ -2270,14 +2270,22 @@ def _load_payment_bank_account(payload: dict[str, Any]) -> Any:
 
 def _build_payment_target_payment(company: str | None, posting_date: Any, payload: dict[str, Any]) -> PaymentEntry:
     """Construye el pago destino a partir del payload validado."""
+    from cacao_accounting.database import Party
+
     paid_from_account_id, paid_to_account_id = _resolve_payment_target_gl_accounts(company, payload)
+    party_id = payload.get("party_id")
+    party = database.session.get(Party, party_id) if party_id else None
+    party_name = str(party.fiscal_name or party.name) if party else None
+    payment_type = str(payload.get("payment_type") or "receive")
     payment = PaymentEntry(
         company=company,
         docstatus=0,
         posting_date=posting_date,
-        payment_type=str(payload.get("payment_type") or "receive"),
+        payment_type=payment_type,
         party_type=payload.get("party_type"),
         party_id=payload.get("party_id"),
+        party_name=party_name,
+        mode_of_payment=str(payload.get("mode_of_payment") or "transfer").strip().lower(),
         bank_account_id=payload.get("bank_account_id"),
         currency=payload.get("currency"),
         transaction_currency=payload.get("currency"),

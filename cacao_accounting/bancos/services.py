@@ -3866,6 +3866,20 @@ def _payment_checkbook_mapping_matches(
     return any(_payment_counter_conditions_match(mapping, context) for mapping in mappings)
 
 
+def _validate_configured_payment_checkbook(
+    config: BankAccountNumberingConfig | None,
+    counter_id: str,
+) -> bool:
+    """Aplica la configuración explícita de chequera de la cuenta."""
+    if config is None:
+        return False
+    if not config.use_external_counter:
+        raise ValueError(_("La cuenta configurada no permite chequeras para este pago."))
+    if config.external_counter_id != counter_id:
+        raise ValueError(_("La chequera seleccionada no corresponde a la configuración de la cuenta."))
+    return True
+
+
 def _validate_payment_checkbook(
     *,
     counter_id: str,
@@ -3891,7 +3905,7 @@ def _validate_payment_checkbook(
         company = str(bank_account.company) if bank_account else ""
     if not counter.is_active or counter.counter_type != "checkbook" or (company and counter.company != company):
         raise ValueError(_("La chequera seleccionada no está activa o no corresponde a la compañía."))
-    if config and config.use_external_counter and config.external_counter_id == counter_id:
+    if _validate_configured_payment_checkbook(config, counter_id):
         return
     bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
     if bank_account and bank_account.default_external_counter_id == counter_id:

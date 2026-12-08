@@ -279,12 +279,18 @@ def test_http_reference_write_requires_edit_permission_and_company_access(
         assert list_payment_external_reference_versions(payment_id) == []
 
 
+@pytest.mark.parametrize("environment_fixture", ["entorno_contable", "entorno_contable_aislado"])
 def test_http_bank_and_cash_creation_preserve_initial_external_reference(
-    app: Flask, entorno_contable, authenticated_client
+    request: pytest.FixtureRequest, environment_fixture: str
 ) -> None:
     """Bank and cash payments store the initial reference through the real HTTP flow."""
-    del entorno_contable
-    client = authenticated_client("admin")
+    env = request.getfixturevalue(environment_fixture)
+    app = env.app
+    with app.app_context():
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        admin_id = str(admin.id)
+    client = app.test_client()
+    _login_as(client, app, admin_id)
 
     with app.app_context():
         supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
@@ -512,7 +518,10 @@ def test_postgresql_external_reference_http_lifecycle(request: pytest.FixtureReq
         admin_id = str(admin.id)
         supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
         supplier_id = supplier.id
+        customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        customer_id = customer.id
         bank_gl = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+        cash_gl = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code="1101")).scalar_one()
         suffix = uuid4().hex[:8].upper()
 
         bank = Bank(name=f"PG Banco Ref {suffix}", is_active=True)
@@ -542,9 +551,34 @@ def test_postgresql_external_reference_http_lifecycle(request: pytest.FixtureReq
             default_naming_series_id=series.id,
             is_active=True,
         )
-        database.session.add(account)
+        cash_series = NamingSeries(
+            name=f"PG Cobro Caja Ref {suffix}",
+            entity_type="bank_receipt",
+            company="cacao",
+            prefix_template=f"PGC-{suffix}-",
+            is_active=True,
+        )
+        database.session.add_all([account, cash_series])
+        database.session.flush()
+        cash_sequence = Sequence(name=f"PG Secuencia Caja Ref {suffix}")
+        database.session.add(cash_sequence)
+        database.session.flush()
+        database.session.add(SeriesSequenceMap(naming_series_id=cash_series.id, sequence_id=cash_sequence.id, priority=0))
+        cash_account = BankAccount(
+            bank_id=None,
+            company="cacao",
+            account_kind="cash",
+            account_name=f"PG Caja Ref {suffix}",
+            account_no=f"PG-CAJA-{suffix}",
+            currency="NIO",
+            gl_account_id=cash_gl.id,
+            default_naming_series_id=cash_series.id,
+            is_active=True,
+        )
+        database.session.add(cash_account)
         database.session.commit()
         account_id = account.id
+        cash_account_id = cash_account.id
 
     client = app.test_client()
     _login_as(client, app, admin_id)
@@ -587,3 +621,31 @@ def test_postgresql_external_reference_http_lifecycle(request: pytest.FixtureReq
             (1, f"PG-TRANSFER-{suffix}"),
             (2, f"PG-TRANSFER-{suffix}-CORREGIDO"),
         ]
+
+    cash_payload = {
+        "payment_type": "receive",
+        "company": "cacao",
+        "bank_account_id": cash_account_id,
+        "mode_of_payment": "cash",
+        "currency": "NIO",
+        "posting_date": "2026-05-20",
+        "paid_amount": "35",
+        "party_type": "customer",
+        "party_id": customer_id,
+        "external_reference": f"PG-CASH-{suffix}",
+        "lines": [],
+    }
+    cash_create = client.post(
+        "/cash_management/payment/new",
+        data={"payment_payload": json.dumps(cash_payload)},
+    )
+    assert cash_create.status_code == 302
+    cash_payment_id = cash_create.headers["Location"].rstrip("/").rsplit("/", 1)[-1]
+    cash_submit = client.post(f"/cash_management/payment/{cash_payment_id}/submit")
+    assert cash_submit.status_code == 302
+    cash_detail = client.get(f"/cash_management/payment/{cash_payment_id}")
+    assert cash_detail.status_code == 200
+    assert f"PG-CASH-{suffix}" in cash_detail.get_data(as_text=True)
+    with app.app_context():
+        cash_versions = list_payment_external_reference_versions(cash_payment_id)
+        assert [(row.version, row.external_reference) for row in cash_versions] == [(1, f"PG-CASH-{suffix}")]

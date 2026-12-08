@@ -161,6 +161,8 @@ def test_create_target_persiste_pago_con_origen_por_linea(app, entorno_contable,
         assert payment is not None
         assert payment.company == "cacao"
         assert payment.party_id == customer_id
+        assert payment.party_name == "Cliente Principal SA"
+        assert payment.mode_of_payment == "transfer"
         assert reference.reference_id == invoice_id
         assert reference.allocated_amount == Decimal("40")
         assert relation is not None

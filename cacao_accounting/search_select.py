@@ -1212,9 +1212,7 @@ def _apply_request_filters(
             statement = statement.where(Accounts.entity.in_(company_values))
         currency_values = filters.get("currency", [])
         if currency_values:
-            statement = statement.where(
-                or_(Accounts.currency.is_(None), Accounts.currency.in_(currency_values))
-            )
+            statement = statement.where(or_(Accounts.currency.is_(None), Accounts.currency.in_(currency_values)))
     return statement
 
 
