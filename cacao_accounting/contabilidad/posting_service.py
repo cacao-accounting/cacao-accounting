@@ -9,7 +9,7 @@ import json
 
 from dataclasses import dataclass, replace
 
-from datetime import date, datetime
+from datetime import date
 
 from decimal import Decimal, InvalidOperation
 
@@ -35,7 +35,6 @@ from cacao_accounting.database import (
     DeliveryNoteItem,
     DocumentRelation,
     DocumentTransition,
-    ExchangeRate,
     GLEntry,
     ImportLandedCost,
     ImportLandedCostItem,
@@ -44,7 +43,6 @@ from cacao_accounting.database import (
     LandedCostAllocation,
     PartyAccount,
     PaymentEntry,
-    PaymentReference,
     PurchaseInvoice,
     PurchaseInvoiceItem,
     PurchaseReceipt,
@@ -101,8 +99,6 @@ _ERROR_INVENTARIO_REQUIERE_ALMACEN = "La linea de inventario requiere almacen."
 _ERROR_YA_TIENE_ENTRADAS_GL = "Este documento ya tiene entradas GL contabilizadas."
 
 _DOCUMENTO_YA_CONTABILIZADO_MSG = "El documento ya tiene asientos contables activos; no se puede contabilizar dos veces."
-
-_REMARKS_CUENTA_BANCARIA_PAGO = "Cuenta bancaria de pago"
 
 
 class PostingError(ValueError):
@@ -1011,48 +1007,22 @@ def _persist_stock_book_reversals(
 
 
 def _lookup_exchange_rate_details(origin: str, destination: str, posting_date: Any) -> tuple[Decimal, date | None]:
-    """Resuelve la tasa histórica aplicable y la fecha real de su fila."""
-    # #1323: el formulario entrega la fecha como texto; el bind DATE de SQLite
-    # solo acepta objetos date. Se normaliza antes de consultar la tasa.
-    if isinstance(posting_date, datetime):
-        posting_date = posting_date.date()
-    elif not isinstance(posting_date, date):
-        try:
-            posting_date = date.fromisoformat(str(posting_date))
-        except (TypeError, ValueError) as exc:
-            raise PostingError(_("La fecha de contabilizacion es inválida.")) from exc
-    if origin == destination:
-        return Decimal("1"), None
-
-    def latest_rate(source: str, target: str) -> ExchangeRate | None:
-        return (
-            database.session.execute(
-                select(ExchangeRate)
-                .where(ExchangeRate.origin == source, ExchangeRate.destination == target, ExchangeRate.date <= posting_date)
-                .order_by(ExchangeRate.date.desc())
-                .with_for_update()
-            )
-            .scalars()
-            .first()
-        )
-
-    direct = latest_rate(origin, destination)
-    if direct is not None:
-        value = _decimal_value(direct.rate)
-        if value <= 0:
-            raise _invalid_exchange_rate_error()
-        return value, direct.date
-    inverse = latest_rate(destination, origin)
-    if inverse is not None:
-        value = _decimal_value(inverse.rate)
-        if value <= 0:
-            raise _invalid_exchange_rate_error()
-        return Decimal("1") / value, inverse.date
-
-    raise MissingExchangeRateError(
-        _("No existe tipo de cambio registrado para %(origin)s -> %(destination)s en la fecha %(posting_date)s.")
-        % {"origin": origin, "destination": destination, "posting_date": posting_date}
+    """Resuelve la tasa hist?rica aplicable y la fecha real de su fila."""
+    from cacao_accounting.document_flow.currency_resolver import (
+        InvalidConversionDateError,
+        InvalidConversionRateError,
+        MissingConversionRateError,
+        lookup_conversion_rate_details,
     )
+
+    try:
+        return lookup_conversion_rate_details(origin, destination, posting_date)
+    except InvalidConversionDateError as exc:
+        raise PostingError(str(exc)) from exc
+    except InvalidConversionRateError as exc:
+        raise _invalid_exchange_rate_error() from exc
+    except MissingConversionRateError as exc:
+        raise MissingExchangeRateError(str(exc)) from exc
 
 
 def _lookup_exchange_rate(origin: str, destination: str, posting_date: Any) -> Decimal:
@@ -1334,144 +1304,6 @@ def _tax_result_for_document(document: Any, items: Sequence[Any]) -> TaxCalculat
     if result.errors:
         raise PostingError("; ".join(result.errors))
     return tax_calculation_result_from_fiscal(result)
-
-
-def _payment_has_references(payment_id: str) -> bool:
-    from cacao_accounting.document_flow.payment import list_active_payment_references
-
-    payment = database.session.get(PaymentEntry, payment_id)
-    return bool(payment and list_active_payment_references(payment))
-
-
-def _payment_total_allocated(payment_id: str) -> Decimal:
-    """Retorna la suma de allocated_amount de las referencias canónicas de un pago."""
-    from cacao_accounting.document_flow.payment import list_active_payment_references
-
-    payment = database.session.get(PaymentEntry, payment_id)
-    if payment is None:
-        return Decimal("0")
-    return sum(
-        (_decimal_value(reference.allocated_amount) for reference in list_active_payment_references(payment)), Decimal("0")
-    )
-
-
-def _remaining_outstanding_from_ledger(target: Any, as_of_date: date) -> Decimal | None:
-    """Saldo vigente del documento destino desde el ledger canónico.
-
-    Devuelve ``None`` cuando el documento no tiene apertura canónica (flujo
-    legacy), para no alterar su cálculo previo.
-    """
-    from cacao_accounting.database import ARAPLedgerEntry
-    from cacao_accounting.document_flow.registry import normalize_doctype
-
-    document_type = normalize_doctype(str(getattr(target, "document_type", None) or getattr(target, "__tablename__", "")))
-    opening = database.session.execute(
-        select(ARAPLedgerEntry.id)
-        .where(
-            ARAPLedgerEntry.document_type == document_type,
-            ARAPLedgerEntry.document_id == str(target.id),
-            ARAPLedgerEntry.event_type == "opening",
-        )
-        .limit(1)
-    ).scalar_one_or_none()
-    if opening is None:
-        return None
-    balance = ARAPLedgerEntry.document_balance(
-        document_type,
-        str(target.id),
-        as_of_date=as_of_date,
-        currency=getattr(target, "transaction_currency", None) or getattr(target, "currency", None),
-    )
-    is_return = bool(getattr(target, "is_return", False)) or "credit_note" in document_type or "return" in document_type
-    return abs(balance) if is_return else max(balance, Decimal("0"))
-
-
-def _prorate_payment_reference(reference: PaymentReference, factor: Decimal, base_currency: str | None) -> None:
-    """Prorratea los derivados de una referencia recortada al saldo remanente.
-
-    #2392: descuentos, diferencias y snapshots base/FX se calcularon para el
-    importe solicitado original; al aplicar un importe menor deben representar
-    ese mismo importe sin duplicar descuentos ni diferencias.
-    """
-    from cacao_accounting.currency_precision import quantize_currency_amount
-
-    for field in ("discount_amount", "gain_loss_amount", "difference_amount"):
-        current = getattr(reference, field)
-        if current is not None:
-            setattr(reference, field, quantize_currency_amount(_decimal_value(current) * factor, reference.currency))
-    for field in ("base_allocated_amount", "base_payment_amount", "fx_difference_amount"):
-        current = getattr(reference, field)
-        if current is not None:
-            setattr(reference, field, quantize_currency_amount(_decimal_value(current) * factor, base_currency))
-    if reference.base_allocated_amount is not None and reference.base_payment_amount is not None:
-        non_cash_base = (
-            _decimal_value(reference.discount_amount) + _decimal_value(reference.gain_loss_amount)
-        ) * _decimal_value(reference.exchange_rate)
-        reference.fx_difference_amount = quantize_currency_amount(
-            _decimal_value(reference.base_allocated_amount) - non_cash_base - _decimal_value(reference.base_payment_amount),
-            base_currency,
-        )
-
-
-def _cap_payment_references_to_outstanding(document: PaymentEntry) -> None:
-    """Limita cada referencia al saldo vigente del documento destino (#1140).
-
-    El saldo se calcula dentro de la transacción de posting. La parte que
-    excede el saldo abierto no se aplica a la factura: permanece como importe
-    no aplicado del pago y se contabiliza como anticipo del mismo tercero,
-    conforme a la decisión registrada en el issue. Los documentos sin apertura
-    canónica conservan su cálculo previo.
-    """
-    from cacao_accounting.document_flow.payment import list_active_payment_references
-
-    references = list_active_payment_references(document)
-    if not references:
-        return
-    posting_date = getattr(document, "posting_date", None) or date.today()
-    for reference in references:
-        if not reference.reference_id:
-            continue
-        target_model = SalesInvoice if str(reference.reference_type).startswith("sales_") else PurchaseInvoice
-        target = (
-            database.session.execute(select(target_model).where(target_model.id == reference.reference_id).with_for_update())
-            .scalars()
-            .first()
-        )
-        if target is None:
-            continue
-        remaining = _remaining_outstanding_from_ledger(target, posting_date)
-        if remaining is None:
-            continue
-        requested = abs(_decimal_value(reference.allocated_amount))
-        effective = min(requested, remaining)
-        from cacao_accounting.currency_precision import quantize_currency_amount
-
-        reference.outstanding_amount = quantize_currency_amount(remaining, reference.currency)
-        reference.outstanding_amount_after = quantize_currency_amount(remaining - effective, reference.currency)
-        if effective == requested:
-            continue
-        factor = effective / requested if requested else Decimal("0")
-        _prorate_payment_reference(reference, factor, document.base_currency)
-        reference.allocated_amount = effective
-        payment_amount = _decimal_value(reference.payment_amount)
-        if payment_amount:
-            reference.payment_amount = quantize_currency_amount(payment_amount * factor, reference.payment_currency)
-    database.session.flush()
-
-
-def _payment_has_realized_fx_difference(payment_id: str | None) -> bool:
-    """Indica si una referencia de pago conserva una diferencia cambiaria realizada."""
-    if not payment_id:
-        return False
-    from cacao_accounting.document_flow.payment import list_active_payment_references
-
-    payment = database.session.get(PaymentEntry, payment_id)
-    if payment is None:
-        return False
-    return any(
-        reference.fx_difference_amount is not None and _decimal_value(reference.fx_difference_amount) != 0
-        for reference in list_active_payment_references(payment)
-    )
 
 
 def _signed_tax_delta(document: Any, tax_result: TaxCalculationResult | None) -> Decimal:
@@ -1875,29 +1707,27 @@ def post_payment_entry(document: PaymentEntry, ledger_code: str | None = None) -
     _lock_payment_reconciliation_scope(document, company)
     amount = _decimal_value(document.paid_amount or document.received_amount)
     payment_type = getattr(document, "payment_type", "").lower()
-    if amount <= 0:
+    if amount < 0 or (amount == 0 and payment_type not in {"pay", "receive"}):
         raise PostingError(_("El monto del pago debe ser mayor que cero."))
 
     if payment_type in {"pay", "receive"}:
-        _cap_payment_references_to_outstanding(document)
-        engine_payload = _post_with_calculation_engine_payload(document, ledger_code=ledger_code)
-        if engine_payload is not None:
-            settlement = engine_payload.results.get("settlement")
-            if settlement is not None:
-                from cacao_accounting.withholding_service import create_withholding_certificate
+        from cacao_accounting.document_flow.payment import validate_payment_references_for_posting
 
-                create_withholding_certificate(document, settlement)
-            return engine_payload.entries
-        if _payment_has_realized_fx_difference(document.id):
-            raise PostingError(_("Los pagos aplicados con diferencia cambiaria requieren el motor de settlement."))
+        try:
+            validate_payment_references_for_posting(document)
+        except ValueError as exc:
+            raise PostingError(str(exc)) from exc
+        engine_payload = _post_with_calculation_engine_payload(document, ledger_code=ledger_code)
+        if engine_payload is None or not engine_payload.entries or engine_payload.results.get("settlement") is None:
+            raise PostingError(_("No se pudo construir el contexto contable del documento."))
+        from cacao_accounting.withholding_service import create_withholding_certificate
+
+        create_withholding_certificate(document, engine_payload.results["settlement"])
+        return engine_payload.entries
     entries: list[GLEntry] = []
     contexts = _document_contexts(document, ledger_code=ledger_code)
     for context in contexts:
-        if payment_type == "pay":
-            entries.extend(_create_payment_pay_entries(context, document, company, amount))
-        elif payment_type == "receive":
-            entries.extend(_create_payment_receive_entries(context, document, company, amount))
-        elif payment_type == "internal_transfer":
+        if payment_type == "internal_transfer":
             entries.extend(_create_payment_transfer_entries(context, document, amount))
         elif payment_type == "debit_note":
             entries.extend(_create_bank_debit_note_entries(context, document, company, amount))
@@ -1985,200 +1815,6 @@ def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> 
         or account.currency != currency
     ):
         raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
-
-
-def _create_payment_pay_entries(
-    context: LedgerContext,
-    document: PaymentEntry,
-    company: str,
-    amount: Decimal,
-) -> list[GLEntry]:
-    """Crea entradas GL para pagos a proveedores."""
-    defaults = _company_defaults(company)
-    party_type = (getattr(document, "party_type", None) or "supplier").lower()
-    receivable = party_type == "customer"
-    party_account_id = _resolve_party_account_id(document.party_id, company, receivable=receivable)
-    advance_account_id = _advance_account_id(defaults, receivable)
-    bank_account_id = _require_account(
-        _resolve_bank_gl_account_id(document, destination=False),
-        "El pago no tiene una cuenta bancaria de origen configurada.",
-    )
-
-    allocated = _payment_total_allocated(document.id) if party_account_id else Decimal("0")
-
-    if party_account_id and amount > allocated:
-        entries: list[GLEntry] = []
-        if allocated > Decimal("0"):
-            entries.extend(
-                _normal_entries_for_amount(
-                    context=context,
-                    debit_account_id=party_account_id,
-                    credit_account_id=bank_account_id,
-                    amount=allocated,
-                    party_type=party_type,
-                    party_id=document.party_id,
-                    credit_bank_account_id=document.bank_account_id,
-                    debit_remarks="Pago a proveedor",
-                    credit_remarks=_REMARKS_CUENTA_BANCARIA_PAGO,
-                )
-            )
-        excess = amount - allocated
-        supplier_advance_account = _require_account(
-            advance_account_id,
-            "No existe cuenta de anticipo de proveedor configurada para la compañía.",
-        )
-        entries.extend(
-            _normal_entries_for_amount(
-                context=context,
-                debit_account_id=supplier_advance_account,
-                credit_account_id=bank_account_id,
-                amount=excess,
-                party_type=party_type,
-                party_id=document.party_id,
-                credit_bank_account_id=document.bank_account_id,
-                debit_remarks="Anticipo a proveedor",
-                credit_remarks=_REMARKS_CUENTA_BANCARIA_PAGO,
-            )
-        )
-        return entries
-
-    account_id = party_account_id or (None if _payment_has_references(document.id) else advance_account_id)
-    payable_account_id = _require_account(
-        account_id,
-        "No existe cuenta por pagar o anticipo configurada para el proveedor.",
-    )
-    debit_remarks = _payment_debit_remarks(receivable, bool(party_account_id))
-    return _normal_entries_for_amount(
-        context=context,
-        debit_account_id=payable_account_id,
-        credit_account_id=bank_account_id,
-        amount=amount,
-        party_type=party_type,
-        party_id=document.party_id,
-        credit_bank_account_id=document.bank_account_id,
-        debit_remarks=debit_remarks,
-        credit_remarks="Cuenta bancaria de pago",
-    )
-
-
-def _create_payment_receive_entries(
-    context: LedgerContext,
-    document: PaymentEntry,
-    company: str,
-    amount: Decimal,
-) -> list[GLEntry]:
-    """Crea entradas GL para cobros de clientes."""
-    defaults = _company_defaults(company)
-    party_type = (getattr(document, "party_type", None) or "customer").lower()
-    receivable = party_type == "customer"
-    party_account_id = _resolve_party_account_id(document.party_id, company, receivable=receivable)
-    advance_account_id = _advance_account_id(defaults, receivable)
-    bank_account_id = _require_account(
-        _resolve_bank_gl_account_id(document, destination=True),
-        "El pago no tiene una cuenta bancaria de destino configurada.",
-    )
-
-    allocated = _payment_total_allocated(document.id) if party_account_id else Decimal("0")
-
-    if party_account_id and amount > allocated:
-        entries: list[GLEntry] = [
-            _create_gl_entry(
-                context=context,
-                params=GLEntryParams(
-                    account_id=bank_account_id,
-                    debit=amount,
-                    credit=Decimal("0"),
-                    bank_account_id=document.bank_account_id,
-                    entry_remarks="Cuenta bancaria receptora",
-                ),
-            ),
-        ]
-        if allocated > Decimal("0"):
-            entries.append(
-                _create_gl_entry(
-                    context=context,
-                    params=GLEntryParams(
-                        account_id=party_account_id,
-                        debit=Decimal("0"),
-                        credit=allocated,
-                        party_type=party_type,
-                        party_id=document.party_id,
-                        entry_remarks=_payment_entry_remarks(receivable, True),
-                    ),
-                )
-            )
-        excess = amount - allocated
-        if excess > 0:
-            customer_advance_account = _require_account(
-                advance_account_id,
-                "No existe cuenta de anticipo de cliente configurada para la compañía.",
-            )
-            entries.append(
-                _create_gl_entry(
-                    context=context,
-                    params=GLEntryParams(
-                        account_id=customer_advance_account,
-                        debit=Decimal("0"),
-                        credit=excess,
-                        party_type=party_type,
-                        party_id=document.party_id,
-                        entry_remarks="Anticipo de cliente",
-                    ),
-                )
-            )
-        return entries
-
-    account_id = party_account_id or (None if _payment_has_references(document.id) else advance_account_id)
-    receivable_account_id = _require_account(
-        account_id,
-        "No existe cuenta por cobrar o anticipo configurada para el cliente.",
-    )
-    return [
-        _create_gl_entry(
-            context=context,
-            params=GLEntryParams(
-                account_id=bank_account_id,
-                debit=amount,
-                credit=Decimal("0"),
-                bank_account_id=document.bank_account_id,
-                entry_remarks="Cuenta bancaria receptora",
-            ),
-        ),
-        _create_gl_entry(
-            context=context,
-            params=GLEntryParams(
-                account_id=receivable_account_id,
-                debit=Decimal("0"),
-                credit=amount,
-                party_type=party_type,
-                party_id=document.party_id,
-                entry_remarks=_payment_entry_remarks(receivable, bool(party_account_id)),
-            ),
-        ),
-    ]
-
-
-def _advance_account_id(defaults: Any, receivable: bool) -> str | None:
-    """Resolve the configured advance account for a payment direction."""
-    if defaults is None:
-        return None
-    if receivable:
-        return defaults.customer_advance_account_id
-    return defaults.supplier_advance_account_id
-
-
-def _payment_entry_remarks(receivable: bool, has_party_account: bool) -> str:
-    """Describe the receivable/payable side of a payment posting."""
-    if not receivable:
-        return "Reembolso de proveedor"
-    return "Cobro de cliente" if has_party_account else "Anticipo de cliente"
-
-
-def _payment_debit_remarks(receivable: bool, has_party_account: bool) -> str:
-    """Describe the debit side of a supplier or customer payment."""
-    if receivable:
-        return "Reembolso a cliente"
-    return "Pago a proveedor" if has_party_account else "Anticipo a proveedor"
 
 
 def _resolve_fx_account_id(context: LedgerContext, difference: Decimal) -> str:
