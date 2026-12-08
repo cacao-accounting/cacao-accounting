@@ -1162,11 +1162,7 @@ def _apply_single_request_filter(
     if spec.model is BankAccount and filter_name == "payment_type":
         return statement
     if spec.model is BankAccount and filter_name == "mode_of_payment":
-        mode_to_kind = {"cash": "cash", "check": "bank", "transfer": "bank"}
-        kinds = {mode_to_kind.get(str(value).strip().lower()) for value in clean_values}
-        if None in kinds or not kinds:
-            return statement.where(false())
-        return statement.where(BankAccount.account_kind.in_(kinds))
+        return _apply_bank_account_mode_filter(statement, clean_values)
     if spec.model is ExternalCounter and filter_name == "naming_series_id":
         return _filter_counters_for_payment_series(statement, filters)
     if spec.model is ExternalCounter and filter_name in {
@@ -1189,6 +1185,15 @@ def _apply_single_request_filter(
         conditions = [func.lower(column) == str(value).strip().lower() for value in clean_values]
         return statement.where(or_(*conditions))
     return statement.where(_condition_for(column, clean_values))
+
+
+def _apply_bank_account_mode_filter(statement: Select[tuple[Any]], values: list[str]) -> Select[tuple[Any]]:
+    """Map payment modes to bank-account kinds and reject unknown modes."""
+    mode_to_kind = {"cash": "cash", "check": "bank", "transfer": "bank"}
+    kinds = {mode_to_kind.get(str(value).strip().lower()) for value in values}
+    if None in kinds or not kinds:
+        return statement.where(false())
+    return statement.where(BankAccount.account_kind.in_(kinds))
 
 
 def _apply_request_filters(

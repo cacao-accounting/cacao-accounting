@@ -888,16 +888,39 @@ def _transfer_draft_payload() -> dict[str, Any]:
 
 def _add_transfer_draft_labels(payload: dict[str, Any]) -> None:
     """Agrega los rótulos visibles para los smart-select del borrador."""
-    from cacao_accounting.database import BankAccount, Entity, ExternalCounter, NamingSeries, Party
+    _add_company_draft_label(payload)
+    _add_naming_series_draft_label(payload)
+    _add_bank_account_draft_labels(payload)
+    _add_external_counter_draft_label(payload)
+    _add_party_draft_label(payload)
+
+
+def _add_company_draft_label(payload: dict[str, Any]) -> None:
+    """Agrega la etiqueta de compañía cuando el borrador contiene su código."""
+    from cacao_accounting.database import Entity
 
     company = str(payload.get("company") or "")
-    if company:
-        entidad = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
-        payload["company_label"] = str((entidad.name if entidad is not None else "") or company)
-    serie_id = str(payload.get("naming_series_id") or "")
-    if serie_id:
-        serie = database.session.get(NamingSeries, serie_id)
-        payload["naming_series_label"] = str((serie.name if serie is not None else "") or serie_id)
+    if not company:
+        return
+    entity = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
+    payload["company_label"] = str((entity.name if entity is not None else "") or company)
+
+
+def _add_naming_series_draft_label(payload: dict[str, Any]) -> None:
+    """Agrega la etiqueta de secuencia cuando el borrador tiene un identificador."""
+    from cacao_accounting.database import NamingSeries
+
+    series_id = str(payload.get("naming_series_id") or "")
+    if not series_id:
+        return
+    series = database.session.get(NamingSeries, series_id)
+    payload["naming_series_label"] = str((series.name if series is not None else "") or series_id)
+
+
+def _add_bank_account_draft_labels(payload: dict[str, Any]) -> None:
+    """Agrega las etiquetas de cuentas de origen y destino del borrador."""
+    from cacao_accounting.database import BankAccount
+
     for clave, etiqueta in (
         ("bank_account_id", "bank_account_label"),
         ("target_bank_account_id", "target_bank_account_label"),
@@ -906,14 +929,28 @@ def _add_transfer_draft_labels(payload: dict[str, Any]) -> None:
         if cuenta_id:
             cuenta = database.session.get(BankAccount, cuenta_id)
             payload[etiqueta] = str((cuenta.account_name if cuenta is not None else "") or cuenta_id)
+
+
+def _add_external_counter_draft_label(payload: dict[str, Any]) -> None:
+    """Agrega la etiqueta del contador externo del borrador."""
+    from cacao_accounting.database import ExternalCounter
+
     counter_id = str(payload.get("external_counter_id") or "")
-    if counter_id:
-        counter = database.session.get(ExternalCounter, counter_id)
-        payload["external_counter_label"] = str((counter.name if counter is not None else "") or counter_id)
+    if not counter_id:
+        return
+    counter = database.session.get(ExternalCounter, counter_id)
+    payload["external_counter_label"] = str((counter.name if counter is not None else "") or counter_id)
+
+
+def _add_party_draft_label(payload: dict[str, Any]) -> None:
+    """Agrega un nombre de tercero solo si el payload no lo proporcionó."""
+    from cacao_accounting.database import Party
+
     party_id = str(payload.get("party_id") or "")
-    if party_id and not payload.get("party_name"):
-        party = database.session.get(Party, party_id)
-        payload["party_name"] = str((party.name if party is not None else "") or party_id)
+    if not party_id or payload.get("party_name"):
+        return
+    party = database.session.get(Party, party_id)
+    payload["party_name"] = str((party.name if party is not None else "") or party_id)
 
 
 @bancos.route("/payment/transfer/new", methods=["GET", "POST"])
