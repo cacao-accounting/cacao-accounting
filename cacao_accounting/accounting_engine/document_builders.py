@@ -25,7 +25,6 @@ from cacao_accounting.database import (
     BankAccount,
     Book,
     CompanyDefaultAccount,
-    CompanyParty,
     Entity,
     ExchangeRevaluation,
     ExchangeRevaluationItem,
@@ -39,7 +38,6 @@ from cacao_accounting.database import (
     PartyAccount,
     PaymentEntry,
     PaymentReference,
-    PaymentTerms,
     LandedCostAllocation,
     PurchaseInvoice,
     PurchaseInvoiceItem,
@@ -51,7 +49,7 @@ from cacao_accounting.database import (
     Tax,
     database,
 )
-from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
+from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amount_exceeds, quantize_currency_amount
 from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line
 from cacao_accounting.tax_pricing_service import TaxCalculationResult
@@ -1000,8 +998,23 @@ def _payment_eligible_discount(
     references: list[PaymentReference],
 ) -> Decimal:
     """Resolve manual or payment-term discount available to a settlement."""
+    from cacao_accounting.document_flow.payment import payment_discount_limit
+
     manual_discount_total = sum((_decimal_value(ref.discount_amount) for ref in references), Decimal("0"))
     if manual_discount_total > 0:
+        for reference in references:
+            manual_discount = _decimal_value(reference.discount_amount)
+            invoice = _payment_reference_document(reference)
+            if manual_discount <= 0:
+                continue
+            if invoice is None or currency_amount_exceeds(
+                manual_discount,
+                payment_discount_limit(document, invoice, _decimal_value(reference.allocated_amount)),
+                getattr(invoice, "transaction_currency", None),
+            ):
+                raise CalculationContextBuilderError(
+                    _("El descuento por pronto pago no está permitido para esta fecha o importe.")
+                )
         return manual_discount_total
     return _eligible_discount_amount(
         company=company,
@@ -1435,25 +1448,15 @@ def _eligible_discount_amount(
     """
     if not party_id or not references:
         return Decimal("0")
-    company_party = (
-        database.session.execute(select(CompanyParty).filter_by(company=company, party_id=party_id, is_active=True))
-        .scalars()
-        .first()
-    )
-    if not company_party or not company_party.payment_terms_id:
-        return Decimal("0")
-    payment_terms = database.session.get(PaymentTerms, company_party.payment_terms_id)
-    if not payment_terms or payment_terms.discount_days is None or payment_terms.discount_percent is None:
-        return Decimal("0")
-    discount_rate = _decimal_value(payment_terms.discount_percent) / Decimal("100")
+    from cacao_accounting.document_flow.payment import payment_discount_limit
+
+    payment = PaymentEntry(company=company, party_id=party_id, posting_date=payment_date)
     total_discount = Decimal("0")
     for reference in references:
         invoice = _payment_reference_document(reference)
         if invoice is None or not getattr(invoice, "posting_date", None):
             continue
-        due_for_discount = invoice.posting_date + timedelta(days=int(payment_terms.discount_days))
-        if payment_date <= due_for_discount:
-            total_discount += _decimal_value(reference.allocated_amount) * discount_rate
+        total_discount += payment_discount_limit(payment, invoice, _decimal_value(reference.allocated_amount))
     return total_discount
 
 

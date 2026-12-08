@@ -28,7 +28,7 @@ from cacao_accounting.accounting_engine.common.context import (
 )
 from cacao_accounting.accounting_engine.gl_posting_builder import post_proforma_to_gl
 from cacao_accounting.accounting_engine.snapshots.serializer import SnapshotSerializer
-from cacao_accounting.accounting_engine.settlement.engine import SettlementEngine, SettlementOptions
+from cacao_accounting.accounting_engine.settlement.engine import PaymentReferenceOptions, SettlementEngine, SettlementOptions
 from cacao_accounting.contabilidad.posting import PostingError
 from cacao_accounting.database import Accounts, Book, GLEntry, Party, SalesInvoice, User, database
 from cacao_accounting.internal_control_service import audit_actor
@@ -86,6 +86,44 @@ def test_settlement_rechaza_un_monto_no_positivo():
     assert resultado.errors
     assert "greater than zero" in resultado.errors[0]
     assert resultado.cash_amount == Decimal("0")
+
+
+def test_referencia_de_pago_separa_tasa_historica_y_tasa_de_liquidacion(entorno_contable):
+    """La aplicación USD conserva su valor histórico y registra el efectivo NIO real."""
+    with entorno_contable.app.app_context():
+        options = PaymentReferenceOptions(
+            document_currency="USD",
+            payment_currency="NIO",
+            base_currency="NIO",
+            document_rate=Decimal("36"),
+            payment_rate=Decimal("1"),
+            cross_rate=Decimal("37"),
+            declared_cross_rate=Decimal("37"),
+        )
+        result = SettlementEngine().calculate_payment_reference(
+            Decimal("100"), Decimal("0"), Decimal("0"), Decimal("0"), options
+        )
+
+    assert result.payment_amount == Decimal("3700")
+    assert result.base.allocated == Decimal("3600")
+    assert result.base.payment == Decimal("3700")
+    assert result.base.exchange_difference == Decimal("-100")
+
+
+def test_total_de_referencias_cuantiza_despues_de_sumar_conversiones(entorno_contable):
+    """Dos facturas de USD 0.01 a 36.50 suman NIO 0.73, sin redondeo prematuro."""
+    with entorno_contable.app.app_context():
+        total, warnings = SettlementEngine().payment_reference_total(
+            [
+                {"reference_id": "A", "currency": "USD", "pending_amount": "0.01"},
+                {"reference_id": "B", "currency": "USD", "pending_amount": "0.01"},
+            ],
+            "NIO",
+            FECHA,
+        )
+
+    assert total == Decimal("0.73")
+    assert warnings == []
 
 
 def test_settlement_parcial_combina_retencion_descuento_y_efectivo():
