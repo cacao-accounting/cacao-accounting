@@ -9,8 +9,12 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.bancos.cash_forecast_service import CashForecastConversionError, get_cash_forecast_matrix
-from cacao_accounting.database import CashForecast, CashForecastEntry, Currency, Entity, FiscalYear, database
+from cacao_accounting.bancos.cash_forecast_service import (
+    CashForecastConversionError,
+    get_base_amount,
+    get_cash_forecast_matrix,
+)
+from cacao_accounting.database import CashForecast, CashForecastEntry, Currency, Entity, ExchangeRate, FiscalYear, database
 
 
 def _company(currency: str | None) -> str:
@@ -107,3 +111,28 @@ def test_matriz_falla_si_moneda_funcional_esta_inactiva(entorno_contable_aislado
 
         with pytest.raises(CashForecastConversionError, match="no esta activa"):
             get_cash_forecast_matrix(company, forecast_id, today_date=date(2026, 5, 15))
+
+
+def test_conversion_del_pronostico_usa_tasa_inversa_y_rechaza_tasa_ausente(entorno_contable_aislado):
+    """La conversión usa el resolver canónico y no inventa una tasa faltante."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        origin = f"O{uuid4().hex[:3].upper()}"
+        destination = f"D{uuid4().hex[:3].upper()}"
+        database.session.add_all(
+            [
+                Currency(code=origin, name="Moneda origen", decimals=2, active=True, default=False),
+                Currency(code=destination, name="Moneda destino", decimals=2, active=True, default=False),
+                ExchangeRate(
+                    origin=destination,
+                    destination=origin,
+                    date=date(2026, 5, 1),
+                    rate=Decimal("2"),
+                ),
+            ]
+        )
+        database.session.commit()
+
+        assert get_base_amount(Decimal("100"), origin, destination, date(2026, 5, 15)) == Decimal("50")
+        with pytest.raises(CashForecastConversionError, match="tipo de cambio"):
+            get_base_amount(Decimal("100"), origin, "MISSING", date(2026, 5, 15))
