@@ -16,6 +16,7 @@ from cacao_accounting.bancos.reconciliation_service import (
     BankReconciliationError,
     BankReconciliationMatch,
     BankReconciliationRequest,
+    bank_transaction_pending_amount,
     find_bank_reconciliation_candidates,
     reconcile_bank_items,
 )
@@ -37,6 +38,7 @@ from cacao_accounting.database import (
     ExchangeRate,
     GLEntry,
     PaymentEntry,
+    ReconciliationItem,
     User,
     database,
 )
@@ -205,7 +207,7 @@ def _crear_cuenta_bancaria_para_nota(bank_gl_id: str) -> BankAccount:
     return bank_account
 
 
-def _crear_extracto_nota(note: PaymentEntry, statement_side: str) -> tuple[BankTransaction, BankMatchingRule]:
+def _crear_extracto_nota(note: PaymentEntry, statement_side: str) -> tuple[BankTransaction, BankMatchingRule, list[dict]]:
     """Import statement evidence and prepare a disabled automatic rule."""
     rule = BankMatchingRule(
         company="cacao",
@@ -238,7 +240,7 @@ def _crear_extracto_nota(note: PaymentEntry, statement_side: str) -> tuple[BankT
     transaction = database.session.execute(
         select(BankTransaction).filter_by(bank_account_id=note.bank_account_id, reference_number=note.document_no)
     ).scalar_one()
-    return transaction, rule
+    return transaction, rule, document
 
 
 def _assert_note_candidate_and_get_gl_id(
@@ -290,7 +292,7 @@ def test_extracto_de_nota_se_concilia_con_pago_y_no_con_su_espejo_gl(
         note = _crear_nota(payment_type, str(bank_account.id), bank_gl_id, offset_id)
         gl_entries = _post_note(note)
         gl_count_before_import = database.session.execute(select(GLEntry.id)).all()
-        transaction, rule = _crear_extracto_nota(note, statement_side)
+        transaction, rule, _document = _crear_extracto_nota(note, statement_side)
         assert database.session.execute(select(GLEntry.id)).all() == gl_count_before_import
         actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
         with audit_actor(actor.id, actor.name), approved_execution(transaction, actor.id):
@@ -307,6 +309,56 @@ def test_extracto_de_nota_se_concilia_con_pago_y_no_con_su_espejo_gl(
         assert result.candidate_reference_type == "payment_entry"
         assert result.candidate_reference_id == note.id
         assert database.session.get(BankTransaction, transaction.id).payment_entry_id == note.id
+
+
+def test_reimportar_extracto_conciliado_conserva_una_sola_evidencia(entorno_contable_aislado):
+    """Reimportar la misma fila ya conciliada no duplica movimiento ni partida."""
+    with entorno_contable_aislado.app.app_context():
+        bank_gl_id = _crear_cuenta("NIO", "bank", uuid4().hex[:8])
+        offset_id = _crear_cuenta("NIO", "expense", uuid4().hex[:8])
+        bank_account = _crear_cuenta_bancaria_para_nota(bank_gl_id)
+        note = _crear_nota("debit_note", str(bank_account.id), bank_gl_id, offset_id)
+        _post_note(note)
+        transaction, rule, document = _crear_extracto_nota(note, "withdrawal")
+        rule.auto_reconcile = True
+        database.session.commit()
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with entorno_contable_aislado.app.test_request_context("/"):
+            login_user(actor)
+            result = auto_reconcile_bank_transaction(transaction.id, actor_id=str(actor.id))
+        database.session.commit()
+        transaction_id = transaction.id
+        partidas_iniciales = (
+            database.session.execute(select(ReconciliationItem.id).where(ReconciliationItem.source_id == transaction_id))
+            .scalars()
+            .all()
+        )
+        pendiente_inicial = bank_transaction_pending_amount(database.session.get(BankTransaction, transaction_id))
+
+        assert result.reconciled is True
+        assert len(partidas_iniciales) == 1
+        assert pendiente_inicial == Decimal("0")
+
+        with pytest.raises(ValueError, match="ya existe en la base de datos"):
+            BankStatementAdapter().persist_document(document)
+        database.session.rollback()
+
+        movimientos = (
+            database.session.execute(select(BankTransaction).filter_by(bank_account_id=note.bank_account_id)).scalars().all()
+        )
+        partidas = (
+            database.session.execute(select(ReconciliationItem).where(ReconciliationItem.source_id == transaction_id))
+            .scalars()
+            .all()
+        )
+        persistido = database.session.get(BankTransaction, transaction_id)
+
+        assert len(movimientos) == 1
+        assert len(partidas) == 1
+        assert persistido is not None
+        assert persistido.is_reconciled is True
+        assert persistido.payment_entry_id == note.id
+        assert bank_transaction_pending_amount(persistido) == Decimal("0")
 
 
 @pytest.mark.parametrize(("currency", "decimals"), [("X0", 0), ("X3", 3), ("X8", 8)])
