@@ -500,10 +500,13 @@ class AccountingMapper:
         amount_is_company_currency: bool = False,
         is_internal_fx_difference: bool = False,
         is_rounding_difference: bool = False,
+        company_amount_override: Decimal | None = None,
     ) -> JournalEntryLineProforma:
         """Create a multi-currency pro-forma line."""
         transaction_value = amount if transaction_amount is None else transaction_amount
         company_amount = amount if amount_is_company_currency else transaction_value * exchange_rate
+        if company_amount_override is not None:
+            company_amount = company_amount_override
         debit = company_amount if side == "debit" else Decimal("0")
         credit = company_amount if side == "credit" else Decimal("0")
         return JournalEntryLineProforma(
@@ -575,6 +578,7 @@ class AccountingMapper:
                     transaction_amount=self._company_to_transaction(abs(diff), rounding_rate),
                     amount_is_company_currency=is_treasury_event,
                     is_rounding_difference=True,
+                    company_amount_override=abs(diff),
                 )
             )
             return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
