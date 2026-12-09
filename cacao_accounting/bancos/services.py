@@ -2497,11 +2497,24 @@ def _warn_duplicate_payment(payment):
         )
 
 
-def _cash_authorized_companies() -> list[str]:
-    """Return companies the current user may consult in cash management."""
+def _cash_company_scope() -> tuple[bool, list[str]]:
+    """Resuelve el alcance de caja como ``(sin_filtro, compañías_autorizadas)``.
+
+    ``sin_filtro`` solo es verdadero para el administrador en Desktop, que
+    conserva alcance global sobre la única compañía del despliegue.
+    """
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
     module_id = obtener_id_modulo_por_nombre("cash")
     permissions = Permisos(modulo=module_id, usuario=current_user.id)
-    return list(permissions.obtener_companias_autorizadas()) if permissions.consultar else []
+    sin_filtro = bool(permissions.administrador and is_desktop_mode())
+    companies = list(permissions.obtener_companias_autorizadas()) if permissions.consultar else []
+    return sin_filtro, companies
+
+
+def _cash_authorized_companies() -> list[str]:
+    """Return companies the current user may consult in cash management."""
+    return _cash_company_scope()[1]
 
 
 def _apply_cash_company_scope(base_query: Any, model: Any) -> Any:

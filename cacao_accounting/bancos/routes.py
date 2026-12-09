@@ -213,17 +213,13 @@ def _bank_reconciliation_date(company: str) -> date:
 
 def _cash_accessible_companies():
     """Return the companies readable by the current cash-management user."""
-    from cacao_accounting.runtime_mode import is_desktop_mode
+    from cacao_accounting.bancos.services import _cash_company_scope
 
-    permissions = Permisos(
-        modulo=obtener_id_modulo_por_nombre("cash"),
-        usuario=current_user.id,
-    )
     # #2303: en Desktop el administrador conserva el alcance global de una
     # sola compañía; en Cloud su lectura operativa también se limita a su UCA.
-    if permissions.administrador and is_desktop_mode():
+    sin_filtro, companies = _cash_company_scope()
+    if sin_filtro:
         return None
-    companies = permissions.obtener_companias_autorizadas() if permissions.consultar else []
     if not companies:
         return database.select(Book.entity).where(database.false())
     return database.select(Book.entity).where(Book.entity.in_(companies))
