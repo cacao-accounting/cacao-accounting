@@ -22,7 +22,12 @@ from cacao_accounting.bancos.reconciliation_service import (
 )
 from cacao_accounting.bancos.statement_service import auto_reconcile_bank_transaction
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
-from cacao_accounting.contabilidad.posting_service import PostingError, post_payment_entry, submit_document
+from cacao_accounting.contabilidad.posting_service import (
+    PostingError,
+    cancel_document,
+    post_payment_entry,
+    submit_document,
+)
 from cacao_accounting.database import (
     Accounts,
     ARAPLedgerEntry,
@@ -359,6 +364,50 @@ def test_reimportar_extracto_conciliado_conserva_una_sola_evidencia(entorno_cont
         assert persistido.is_reconciled is True
         assert persistido.payment_entry_id == note.id
         assert bank_transaction_pending_amount(persistido) == Decimal("0")
+
+
+def test_extracto_conciliado_no_entra_al_flujo_de_anulacion(entorno_contable_aislado):
+    """El movimiento importado es evidencia y no se anula como documento."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        bank_gl_id = _crear_cuenta("NIO", "bank", uuid4().hex[:8])
+        offset_id = _crear_cuenta("NIO", "expense", uuid4().hex[:8])
+        bank_account = _crear_cuenta_bancaria_para_nota(bank_gl_id)
+        note = _crear_nota("debit_note", str(bank_account.id), bank_gl_id, offset_id)
+        _post_note(note)
+        transaction, rule, _document = _crear_extracto_nota(note, "withdrawal")
+        rule.auto_reconcile = True
+        database.session.commit()
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with app.test_request_context("/"):
+            login_user(actor)
+            auto_reconcile_bank_transaction(transaction.id, actor_id=str(actor.id))
+        database.session.commit()
+        transaction_id, note_id = transaction.id, note.id
+
+        movimiento = database.session.get(BankTransaction, transaction_id)
+        with pytest.raises(PostingError) as exc_info:
+            with audit_actor(actor.id, actor.name), approved_execution(movimiento, actor.id):
+                cancel_document(
+                    movimiento,
+                    reason="Intento de anular evidencia de extracto",
+                    actor_user_id=actor.id,
+                    cancellation_date=FECHA,
+                )
+        database.session.rollback()
+
+        movimiento = database.session.get(BankTransaction, transaction_id)
+        partidas = (
+            database.session.execute(select(ReconciliationItem).where(ReconciliationItem.source_id == transaction_id))
+            .scalars()
+            .all()
+        )
+
+        assert "Solo se puede cancelar un documento aprobado" in str(exc_info.value)
+        assert movimiento is not None and movimiento.is_reconciled is True
+        assert movimiento.payment_entry_id == note_id
+        assert [partida.status for partida in partidas] == ["reconciled"]
+        assert database.session.get(PaymentEntry, note_id).docstatus == 1
 
 
 @pytest.mark.parametrize(("currency", "decimals"), [("X0", 0), ("X3", 3), ("X8", 8)])
