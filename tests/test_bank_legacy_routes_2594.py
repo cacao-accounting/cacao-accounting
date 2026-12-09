@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#2594: los alias legacy del índice de tesorería no se reintroducen.
+"""#2594: las rutas legacy retiradas de Bancos no se reintroducen.
 
-El índice de Bancos se publica en la ruta canónica de su blueprint. Los
-alias históricos no los genera ``url_for`` ni los enlaza ninguna plantilla.
+El índice se publica en la ruta canónica del blueprint y la importación de
+pronósticos usa el asistente compartido. Ninguna de las variantes retiradas
+tiene consumidor en plantillas, JS o pruebas, por lo que no deben volver al
+mapa de rutas.
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ ALIAS_LEGACY = (
     "/cash_management/bancos",
     "/cash_management/cash",
 )
+
+ENDPOINTS_LEGACY = ("bancos.cash_forecast_entry_import",)
 
 
 def test_el_indice_usa_solo_la_ruta_canonica(authenticated_client):
@@ -33,3 +37,10 @@ def test_los_alias_no_estan_registrados_en_el_mapa_de_rutas(alias, app):
     """El alias tampoco existe como regla, aunque se consulte sin sesión."""
     reglas = {rule.rule for rule in app.url_map.iter_rules()}
     assert alias not in reglas
+
+
+@pytest.mark.parametrize("endpoint", ENDPOINTS_LEGACY)
+def test_los_endpoints_legacy_no_estan_registrados(endpoint, app):
+    """Las vistas superadas por sus equivalentes canónicas ya no existen."""
+    endpoints = {rule.endpoint for rule in app.url_map.iter_rules()}
+    assert endpoint not in endpoints
