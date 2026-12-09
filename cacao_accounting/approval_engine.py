@@ -807,7 +807,7 @@ class ApprovalEngine:
         )
 
         if doctype == "payment_entry":
-            from cacao_accounting.bancos import _validate_payment_header
+            from cacao_accounting.bancos.services import _validate_payment_header
 
             payment_type = str(getattr(document, "payment_type", "") or "")
             amount = Decimal(str(getattr(document, "paid_amount", None) or getattr(document, "received_amount", None) or 0))
