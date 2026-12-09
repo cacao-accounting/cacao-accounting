@@ -27,8 +27,7 @@ from cacao_accounting.database import (
     ReconciliationItem,
     database,
 )
-from cacao_accounting.currency_precision import currency_decimals
-from cacao_accounting.numbers import money_quantum
+from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cancellation_scope import effective_gl_scope
 from cacao_accounting.ledger_queries import primary_ledger_id
 from cacao_accounting.numbers import coerce_decimal
@@ -209,8 +208,15 @@ def _convert_gl_amount_to_bank_currency(entry: GLEntry, bank_currency: str, comp
 
     # ``debit``/``credit`` use the active book's currency. The entity's
     # functional currency can differ, so resolve from the persisted GL context.
-    rate = _lookup_exchange_rate(book_currency, bank_currency, entry.posting_date)
-    if rate is None:
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        MissingConversionRateError,
+        convert_currency_amount,
+    )
+
+    try:
+        converted = convert_currency_amount(company_amount, book_currency, bank_currency, entry.posting_date)
+    except MissingConversionRateError as exc:
         raise BankReconciliationError(
             _("No existe tipo de cambio para %(company_currency)s -> %(bank_currency)s en %(posting_date)s.")
             % {
@@ -218,8 +224,10 @@ def _convert_gl_amount_to_bank_currency(entry: GLEntry, bank_currency: str, comp
                 "bank_currency": bank_currency,
                 "posting_date": entry.posting_date,
             }
-        )
-    return (company_amount * rate).quantize(money_quantum(currency_decimals(bank_currency)))
+        ) from exc
+    except CurrencyResolverError as exc:
+        raise BankReconciliationError(str(exc)) from exc
+    return quantize_currency_amount(converted, bank_currency)
 
 
 def _bank_company(transaction: BankTransaction) -> str:
