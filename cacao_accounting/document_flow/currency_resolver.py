@@ -113,6 +113,27 @@ def convert_currency_amount(amount: Decimal, origin: str, destination: str, at_d
     return amount * rate
 
 
+def convert_currency_amount_via_base(
+    amount: Decimal,
+    origin: str,
+    destination: str,
+    base_currency: str,
+    at_date: date,
+) -> Decimal:
+    """Convierte un importe usando la moneda funcional como pivote.
+
+    Se usa cuando las tasas están registradas contra la moneda funcional y no
+    necesariamente contra el par origen/destino. No redondea el resultado.
+    """
+    if not base_currency:
+        raise MissingConversionRateError(_("La compañía requiere una moneda funcional configurada."))
+    if origin == destination:
+        return amount
+    origin_rate = resolve_conversion_rate(origin, base_currency, at_date)
+    destination_rate = resolve_conversion_rate(destination, base_currency, at_date)
+    return amount * origin_rate / destination_rate
+
+
 def company_functional_currency(company: str | None) -> str | None:
     """Devuelve la moneda funcional vigente de la compañía o ``None``.
 
@@ -319,6 +340,7 @@ __all__ = [
     "assert_currency_explicit",
     "company_functional_currency",
     "convert_currency_amount",
+    "convert_currency_amount_via_base",
     "lookup_conversion_rate_details",
     "resolve_conversion_rate",
     "resolve_transaction_currency",

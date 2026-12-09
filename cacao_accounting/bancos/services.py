@@ -2326,7 +2326,11 @@ def _petty_cash_replenishment_bank_amount(
     posting_date,
 ) -> tuple[Decimal, Decimal]:
     """Convierte el importe del fondo a la moneda del banco y su tasa a la base."""
-    from cacao_accounting.document_flow.currency_resolver import CurrencyResolverError, resolve_conversion_rate
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        convert_currency_amount_via_base,
+        resolve_conversion_rate,
+    )
 
     if not base_currency:
         raise ValueError(_("La compañía no tiene una moneda funcional configurada."))
@@ -2338,15 +2342,13 @@ def _petty_cash_replenishment_bank_amount(
             if bank_currency != base_currency
             else Decimal("1")
         )
-        if bank_currency == fund_currency:
-            converted_amount = fund_amount
-        else:
-            fund_rate = (
-                resolve_conversion_rate(fund_currency, base_currency, posting_date)
-                if fund_currency != base_currency
-                else Decimal("1")
-            )
-            converted_amount = (fund_amount * fund_rate) / bank_rate
+        converted_amount = convert_currency_amount_via_base(
+            fund_amount,
+            fund_currency,
+            bank_currency,
+            base_currency,
+            posting_date,
+        )
     except CurrencyResolverError as exc:
         raise ValueError(str(exc)) from exc
     try:
@@ -2387,10 +2389,6 @@ def replenish_petty_cash(
         base_currency,
         replenishment.request_date,
     )
-    try:
-        base_paid_amount = (bank_amount * exchange_rate).quantize(money_quantum(configured_currency_decimals(base_currency)))
-    except CurrencyPrecisionError as exc:
-        raise ValueError(_("La moneda funcional requiere precisión decimal configurada.")) from exc
     payment = PaymentEntry(
         payment_type="debit_note",
         company=replenishment.company,
@@ -2400,7 +2398,6 @@ def replenish_petty_cash(
         base_currency=base_currency,
         exchange_rate=exchange_rate,
         paid_amount=bank_amount,
-        base_paid_amount=base_paid_amount,
         unallocated_amount=bank_amount,
         paid_to_account_id=fund.account_id,
         posting_date=replenishment.request_date,
@@ -2409,6 +2406,9 @@ def replenish_petty_cash(
         remarks="Reposicion de Caja Chica",
         docstatus=0,
     )
+    from cacao_accounting.document_flow.payment import update_payment_amounts
+
+    update_payment_amounts(payment, "debit_note", bank_amount)
     database.session.add(payment)
     database.session.flush()
     assign_document_identifier(
