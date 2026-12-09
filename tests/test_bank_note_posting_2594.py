@@ -292,6 +292,14 @@ def test_extracto_de_nota_se_concilia_con_pago_y_no_con_su_espejo_gl(
         gl_count_before_import = database.session.execute(select(GLEntry.id)).all()
         transaction, rule = _crear_extracto_nota(note, statement_side)
         assert database.session.execute(select(GLEntry.id)).all() == gl_count_before_import
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(transaction, actor.id):
+            with pytest.raises(PostingError, match="no soportado"):
+                submit_document(transaction)
+        database.session.expire_all()
+        transaction = database.session.get(BankTransaction, transaction.id)
+        assert transaction is not None
+        assert database.session.execute(select(GLEntry.id)).all() == gl_count_before_import
         gl_entry_id = _assert_note_candidate_and_get_gl_id(note, bank_gl_id, transaction, gl_entries)
         result = _reconcile_note_transaction(entorno_contable_aislado.app, transaction, rule, gl_entry_id)
 

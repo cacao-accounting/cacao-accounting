@@ -2329,79 +2329,11 @@ def _posting_date_for(document: Any) -> Any:
     return posting_date
 
 
-def _bank_transaction_account_id(document: BankTransaction) -> str:
-    bank_account = database.session.get(BankAccount, document.bank_account_id)
-    if not bank_account or not bank_account.gl_account_id:
-        raise PostingError(_("La transacción bancaria no tiene una cuenta GL bancaria configurada."))
-    return bank_account.gl_account_id
-
-
 def _bank_transaction_company(document: BankTransaction) -> str:
     bank_account = database.session.get(BankAccount, document.bank_account_id)
     if not bank_account or not bank_account.company:
         raise PostingError(_("La transacción bancaria no esta asociada a una compañía."))
     return str(bank_account.company)
-
-
-def _bank_transaction_offset_account_id(document: BankTransaction, credit: bool) -> str:
-    company = _bank_transaction_company(document)
-    defaults = _company_defaults(company)
-    if not defaults:
-        raise PostingError(_("No existe configuración contable predeterminada para la compañía."))
-    if credit:
-        return _require_account(
-            defaults.default_income,
-            "No existe cuenta de ingresos configurada para notas bancarias de depósito.",
-        )
-    return _require_account(
-        defaults.default_expense,
-        "No existe cuenta de gastos configurada para notas bancarias de retiro.",
-    )
-
-
-def post_bank_transaction(document: BankTransaction, ledger_code: str | None = None) -> list[GLEntry]:
-    """Genera GL para una nota bancaria manual."""
-    from cacao_accounting.approval_engine import assert_execution_authorized
-
-    assert_execution_authorized(document)
-    if _has_active_gl_entries(document):
-        raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
-    amount = _decimal_value(document.deposit if document.deposit is not None else document.withdrawal)
-    if amount <= 0:
-        raise PostingError(_("La nota bancaria no tiene un monto valido."))
-
-    bank_account_id = _bank_transaction_account_id(document)
-    credit = document.deposit is not None
-    offset_account_id = _bank_transaction_offset_account_id(document, credit=credit)
-
-    entries: list[GLEntry] = []
-    for context in _document_contexts(document, ledger_code=ledger_code):
-        if credit:
-            entries.extend(
-                _normal_entries_for_amount(
-                    context=context,
-                    debit_account_id=bank_account_id,
-                    credit_account_id=offset_account_id,
-                    amount=amount,
-                    debit_remarks="Depósito bancario",
-                    credit_remarks="Ingreso bancario",
-                    debit_bank_account_id=document.bank_account_id,
-                )
-            )
-        else:
-            entries.extend(
-                _normal_entries_for_amount(
-                    context=context,
-                    debit_account_id=offset_account_id,
-                    credit_account_id=bank_account_id,
-                    amount=amount,
-                    debit_remarks="Gasto bancario",
-                    credit_remarks=RETIRO_BANCARIO,
-                    credit_bank_account_id=document.bank_account_id,
-                )
-            )
-
-    return _add_entries(entries)
 
 
 def _insert_stock_bin_race_safe(company: str, item_code: str, warehouse: str) -> Any:
@@ -5578,8 +5510,6 @@ def post_document_to_gl(document: Any, ledger_code: str | None = None) -> list[G
         entries = post_payment_entry(document, ledger_code=ledger_code)
     elif isinstance(document, StockEntry):
         entries = post_stock_entry(document, ledger_code=ledger_code)
-    elif isinstance(document, BankTransaction):
-        entries = post_bank_transaction(document, ledger_code=ledger_code)
     elif isinstance(document, ComprobanteContable):
         entries = post_comprobante_contable(document, ledger_code=ledger_code)
     elif isinstance(document, ImportLandedCost):
