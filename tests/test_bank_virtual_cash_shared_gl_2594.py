@@ -90,7 +90,7 @@ def _postear(nota: PaymentEntry) -> None:
 
 
 def test_cajas_virtuales_con_gl_compartido_no_duplican_el_saldo(entorno_contable_aislado):
-    """Cada caja muestra su saldo y la suma coincide con la cuenta GL."""
+    """Cada caja muestra su saldo, la suma coincide con el GL y no suma otros libros."""
     with entorno_contable_aislado.app.app_context():
         shared_gl = _crear_cuenta_gl("cash", uuid4().hex[:8])
         offset = _crear_cuenta_gl("expense", uuid4().hex[:8])
@@ -108,6 +108,12 @@ def test_cajas_virtuales_con_gl_compartido_no_duplican_el_saldo(entorno_contable
             .all()
         )
         saldo_gl = sum((entry.debit or Decimal("0")) - (entry.credit or Decimal("0")) for entry in gl_entries)
+        secondary_gl = (
+            database.session.execute(select(GLEntry).where(GLEntry.account_id == shared_gl, GLEntry.ledger_id != primary_book))
+            .scalars()
+            .all()
+        )
+        saldo_secundario = sum((entry.debit or Decimal("0")) - (entry.credit or Decimal("0")) for entry in secondary_gl)
 
         assert database.session.get(BankAccount, caja_a).gl_account_id == shared_gl
         assert database.session.get(BankAccount, caja_b).gl_account_id == shared_gl
@@ -115,4 +121,7 @@ def test_cajas_virtuales_con_gl_compartido_no_duplican_el_saldo(entorno_contable
         assert saldos["Caja B"] == Decimal("50")
         assert summary.totals["ending_balance"] == Decimal("150")
         assert saldo_gl == Decimal("150")
+        # Multilibro: el libro secundario conserva su propia valoración y el
+        # reporte operativo no la suma al saldo del libro principal.
+        assert saldo_secundario == Decimal("150")
         assert {str(entry.bank_account_id) for entry in gl_entries} == {caja_a, caja_b}
