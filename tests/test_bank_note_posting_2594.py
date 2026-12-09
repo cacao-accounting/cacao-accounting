@@ -212,7 +212,9 @@ def _crear_cuenta_bancaria_para_nota(bank_gl_id: str) -> BankAccount:
     return bank_account
 
 
-def _crear_extracto_nota(note: PaymentEntry, statement_side: str) -> tuple[BankTransaction, BankMatchingRule, list[dict]]:
+def _crear_extracto_nota(
+    note: PaymentEntry, statement_side: str, *, con_referencia: bool = True
+) -> tuple[BankTransaction, BankMatchingRule, list[dict]]:
     """Import statement evidence and prepare a disabled automatic rule."""
     rule = BankMatchingRule(
         company="cacao",
@@ -232,7 +234,7 @@ def _crear_extracto_nota(note: PaymentEntry, statement_side: str) -> tuple[BankT
             {
                 "bank_account_id": note.bank_account_id,
                 "posting_date": FECHA,
-                "reference_number": note.document_no,
+                "reference_number": note.document_no if con_referencia else "",
                 "description": "Extracto importado de nota bancaria",
                 "deposit": Decimal("125") if statement_side == "deposit" else None,
                 "withdrawal": Decimal("125") if statement_side == "withdrawal" else None,
@@ -243,7 +245,7 @@ def _crear_extracto_nota(note: PaymentEntry, statement_side: str) -> tuple[BankT
     adapter.persist_document(document)
     database.session.commit()
     transaction = database.session.execute(
-        select(BankTransaction).filter_by(bank_account_id=note.bank_account_id, reference_number=note.document_no)
+        select(BankTransaction).filter_by(bank_account_id=note.bank_account_id)
     ).scalar_one()
     return transaction, rule, document
 
@@ -364,6 +366,50 @@ def test_reimportar_extracto_conciliado_conserva_una_sola_evidencia(entorno_cont
         assert persistido.is_reconciled is True
         assert persistido.payment_entry_id == note.id
         assert bank_transaction_pending_amount(persistido) == Decimal("0")
+
+
+def test_reimportar_extracto_sin_referencia_conciliado_se_omite(entorno_contable_aislado):
+    """La identidad por huella descarta la repetición sin tocar la conciliación."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        bank_gl_id = _crear_cuenta("NIO", "bank", uuid4().hex[:8])
+        offset_id = _crear_cuenta("NIO", "expense", uuid4().hex[:8])
+        bank_account = _crear_cuenta_bancaria_para_nota(bank_gl_id)
+        note = _crear_nota("debit_note", str(bank_account.id), bank_gl_id, offset_id)
+        _post_note(note)
+        transaction, rule, document = _crear_extracto_nota(note, "withdrawal", con_referencia=False)
+        rule.auto_reconcile = True
+        database.session.commit()
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with app.test_request_context("/"):
+            login_user(actor)
+            result = auto_reconcile_bank_transaction(transaction.id, actor_id=str(actor.id))
+        database.session.commit()
+        transaction_id = transaction.id
+        pendiente_antes = bank_transaction_pending_amount(database.session.get(BankTransaction, transaction_id))
+
+        assert result.reconciled is True
+        assert pendiente_antes == Decimal("0")
+
+        BankStatementAdapter().persist_document(document)
+        database.session.commit()
+
+        movimientos = (
+            database.session.execute(select(BankTransaction).filter_by(bank_account_id=note.bank_account_id)).scalars().all()
+        )
+        partidas = (
+            database.session.execute(select(ReconciliationItem).where(ReconciliationItem.source_id == transaction_id))
+            .scalars()
+            .all()
+        )
+        persistido = database.session.get(BankTransaction, transaction_id)
+
+        assert len(movimientos) == 1
+        assert len(partidas) == 1
+        assert persistido is not None
+        assert persistido.is_reconciled is True
+        assert persistido.payment_entry_id == note.id
+        assert bank_transaction_pending_amount(persistido) == pendiente_antes
 
 
 def test_extracto_conciliado_no_entra_al_flujo_de_anulacion(entorno_contable_aislado):
