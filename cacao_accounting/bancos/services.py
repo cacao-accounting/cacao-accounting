@@ -2858,19 +2858,6 @@ def _payment_reference_model(reference_type: str) -> type[Any]:
     raise ValueError(_("Tipo de referencia inválido: {0}").format(reference_type))
 
 
-def _payment_reference_expected_payment_type(flow_source_type: str) -> str | None:
-    """Devuelve el tipo de pago esperado para un tipo documental origen."""
-    return {
-        "purchase_invoice": "pay",
-        "purchase_credit_note": "receive",
-        "purchase_debit_note": "pay",
-        "sales_invoice": "receive",
-        "sales_credit_note": "pay",
-        "sales_return": "pay",
-        "sales_debit_note": "receive",
-    }.get(flow_source_type)
-
-
 def _load_payment_reference_document(reference_type: str, reference_id: str, flow_source_type: str) -> Any:
     """Obtiene el documento real referenciado para el pago con bloqueo de fila."""
     del flow_source_type
@@ -2929,8 +2916,9 @@ def _validate_payment_reference_document(
         from werkzeug.exceptions import Conflict
 
         raise Conflict(_("El tercero del pago no coincide con el documento referenciado."))
-    expected_payment_type = _payment_reference_expected_payment_type(flow_source_type)
-    if expected_payment_type and payment.payment_type != expected_payment_type:
+    from cacao_accounting.document_flow.payment import _payment_type_matches_source
+
+    if not _payment_type_matches_source(str(payment.payment_type or ""), flow_source_type):
         raise ValueError(_("El tipo de pago no corresponde con el tipo de nota referenciada."))
     document_currency = getattr(document, "transaction_currency", None) or getattr(document, "currency", None)
     _validate_document_payment_exchange_rate(document, document_currency)

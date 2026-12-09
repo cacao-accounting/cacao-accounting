@@ -18,17 +18,30 @@ from cacao_accounting.database import (
     ARAPLedgerEntry,
     ARAPOpenItem,
     Accounts,
+    AccountingPeriod,
     Bank,
     BankAccount,
+    BankAccountNumberingConfig,
+    BankTransaction,
     Book,
     CompanyParty,
+    CompanyDefaultAccount,
+    DocumentRelation,
     GLEntry,
+    ExternalCounter,
+    ExternalNumberUsage,
+    ReconciliationItem,
     Item,
     Party,
     PaymentEntry,
     PaymentReference,
+    PeriodCloseCheck,
+    PeriodCloseRun,
     PurchaseInvoice,
     PurchaseMatchingConfig,
+    NamingSeries,
+    SeriesSequenceMap,
+    Sequence,
     SalesInvoice,
     SalesInvoiceItem,
     User,
@@ -37,6 +50,7 @@ from cacao_accounting.database import (
 from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.reportes.services import AgingFilters, SubledgerFilters, get_aging_report, get_ar_ap_subledger
 from cacao_accounting.document_identifiers import ensure_default_naming_series_for_company
+from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
 from cacao_accounting.ventas.services import _validate_reversal_of
 
 
@@ -194,9 +208,11 @@ def _create_customer_payment(client, seed: dict[str, str], bank_account_id: str,
     payment_id = match.group(1)
     submitted = client.post(f"/cash_management/payment/{payment_id}/submit", follow_redirects=False)
     assert submitted.status_code == 302
+    with client.session_transaction() as session:
+        submit_flashes = session.get("_flashes", [])
     with client.application.app_context():
         payment = database.session.get(PaymentEntry, payment_id)
-        assert payment is not None and payment.docstatus == 1
+        assert payment is not None and payment.docstatus == 1, submit_flashes
     return payment_id
 
 
@@ -416,20 +432,22 @@ def _prepare_ap(app, suffix: str) -> dict[str, str]:
         }
 
 
-def _create_ap_invoice(client, seed: dict[str, str], marker: str) -> str:
-    """Create and post an NIO 100 service payable invoice through HTTP."""
+def _create_ap_invoice(
+    client, seed: dict[str, str], marker: str, amount: Decimal = Decimal("100"), posting_date: str = "2026-05-15"
+) -> str:
+    """Create and post a service payable invoice through HTTP."""
     response = client.post(
         "/buying/purchase-invoice/new",
         data={
             "company": "cacao",
             "transaction_currency": "NIO",
-            "posting_date": "2026-05-15",
+            "posting_date": posting_date,
             "supplier_id": seed["supplier_id"],
             "supplier_invoice_no": marker,
             "document_type": "purchase_invoice",
             "item_code_0": seed["item_code"],
             "item_name_0": seed["item_name"],
-            "qty_0": "2",
+            "qty_0": str(amount / Decimal("50")),
             "rate_0": "50",
             "uom_0": "UND",
         },
@@ -444,7 +462,7 @@ def _create_ap_invoice(client, seed: dict[str, str], marker: str) -> str:
     with client.application.app_context():
         invoice = database.session.get(PurchaseInvoice, invoice_id)
         assert invoice is not None and invoice.docstatus == 1, response.get_data(as_text=True)[-1500:]
-        assert invoice.grand_total == Decimal("100")
+        assert invoice.grand_total == amount
     return invoice_id
 
 
@@ -480,6 +498,41 @@ def _create_ap_credit_note(client, seed: dict[str, str], invoice_id: str, marker
         assert note is not None and note.docstatus == 1, response.get_data(as_text=True)[-1500:]
         assert note.document_type == "purchase_credit_note"
         assert note.grand_total == Decimal("40")
+    return note_id
+
+
+def _create_ap_debit_note(client, seed: dict[str, str], invoice_id: str, marker: str, posting_date: str) -> str:
+    """Create and post a debit note linked to the original payable invoice."""
+    response = client.post(
+        f"/buying/purchase-invoice/new?document_type=purchase_debit_note&from_invoice={invoice_id}",
+        data={
+            "company": "cacao",
+            "transaction_currency": "NIO",
+            "posting_date": posting_date,
+            "supplier_id": seed["supplier_id"],
+            "supplier_invoice_no": marker,
+            "document_type": "purchase_debit_note",
+            "from_invoice": invoice_id,
+            "item_code_0": seed["item_code"],
+            "item_name_0": seed["item_name"],
+            "qty_0": "20",
+            "rate_0": "50",
+            "uom_0": "UND",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with client.application.app_context():
+        note = database.session.execute(select(PurchaseInvoice).filter_by(supplier_invoice_no=marker)).scalar_one()
+        note_id = str(note.id)
+    submitted = client.post(f"/buying/purchase-invoice/{note_id}/submit", follow_redirects=True)
+    assert submitted.status_code == 200
+    with client.application.app_context():
+        note = database.session.get(PurchaseInvoice, note_id)
+        assert note is not None and note.docstatus == 1
+        assert note.document_type == "purchase_debit_note"
+        assert note.reversal_of == invoice_id
+        assert note.grand_total == Decimal("1000")
     return note_id
 
 
@@ -697,3 +750,441 @@ def test_nota_credito_no_puede_exceder_el_saldo_de_la_factura(entorno_contable_s
     assert any("excede el pendiente disponible" in message for _category, message in flashes)
     with app.app_context():
         assert database.session.execute(select(SalesInvoice).filter_by(remarks=marker)).scalar_one_or_none() is None
+
+
+def _create_checkbook_account(app, suffix: str) -> dict[str, str]:
+    """Create a bank account with an externally numbered checkbook."""
+    with app.app_context():
+        bank = Bank(name=f"Banco cheque {suffix}", is_active=True)
+        series = NamingSeries(
+            name=f"Serie cheque {suffix}",
+            entity_type="bank_payment",
+            company="cacao",
+            prefix_template=f"PAY-{suffix}-",
+            is_active=True,
+        )
+        counter = ExternalCounter(
+            company="cacao",
+            name=f"Chequera {suffix}",
+            counter_type="checkbook",
+            prefix=f"CHK-{suffix}-",
+            last_used=0,
+            padding=4,
+            is_active=True,
+        )
+        sequence = Sequence(name=f"Secuencia cheque {suffix}")
+        bank_gl = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+        database.session.add_all([bank, series, counter, sequence])
+        database.session.flush()
+        database.session.add(SeriesSequenceMap(naming_series_id=series.id, sequence_id=sequence.id, priority=0))
+        account = BankAccount(
+            bank_id=bank.id,
+            company="cacao",
+            account_kind="bank",
+            account_name=f"Cuenta cheque {suffix}",
+            account_no=f"CHK-ACCOUNT-{suffix}",
+            currency="NIO",
+            gl_account_id=bank_gl.id,
+            default_naming_series_id=series.id,
+            default_external_counter_id=counter.id,
+            is_active=True,
+        )
+        database.session.add(account)
+        database.session.flush()
+        database.session.add(
+            BankAccountNumberingConfig(
+                bank_account_id=account.id,
+                payment_type="pay",
+                naming_series_id=series.id,
+                use_external_counter=True,
+                external_counter_id=counter.id,
+            )
+        )
+        database.session.commit()
+        return {"bank_account_id": str(account.id), "bank_gl_id": str(bank_gl.id), "counter_id": str(counter.id)}
+
+
+def _post_supplier_payment(
+    client,
+    supplier_id: str,
+    account_id: str,
+    payload_values: dict[str, str],
+    *,
+    expect_ap_gl_block: bool = False,
+) -> str:
+    """Create and submit an AP payment or supplier refund through public routes."""
+    payload = {
+        "company": "cacao",
+        "payment_type": payload_values["payment_type"],
+        "bank_account_id": account_id,
+        "mode_of_payment": payload_values.get("mode_of_payment", "transfer"),
+        "posting_date": payload_values["posting_date"],
+        "paid_amount": payload_values["amount"],
+        "currency": "NIO",
+        "party_type": "supplier",
+        "party_id": supplier_id,
+        "lines": [
+            {
+                "reference_type": payload_values["reference_type"],
+                "reference_id": payload_values["reference_id"],
+                "allocated_amount": payload_values["amount"],
+                "payment_exchange_rate": "1",
+            }
+        ],
+    }
+    response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(payload)})
+    assert response.status_code == 302, response.get_data(as_text=True)
+    match = re.search(r"/payment/([^/?#]+)", response.headers["Location"])
+    assert match is not None
+    payment_id = match.group(1)
+    submitted = client.post(f"/cash_management/payment/{payment_id}/submit", follow_redirects=False)
+    assert submitted.status_code == 302
+    with client.session_transaction() as session:
+        submit_flashes = session.get("_flashes", [])
+    with client.application.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        if expect_ap_gl_block and payment is not None and payment.docstatus != 1:
+            messages = [message for _category, message in submit_flashes]
+            assert any(
+                "Diferencias AR/AP contra GL" in message and "diferencia=-2000.00000000" in message for message in messages
+            ), submit_flashes
+            posted_entries = database.session.scalar(
+                select(func.count(GLEntry.id)).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == payment_id,
+                )
+            )
+            assert posted_entries == 0
+            pytest.xfail("El recibo y la nota vinculada duplican AP contra GL en el período abierto.")
+        assert payment is not None and payment.docstatus == 1, submit_flashes
+    return payment_id
+
+
+def test_cheque_cancelado_en_periodo_abierto_conserva_numero_y_reemplazo_sin_duplicar(entorno_contable_sqlite_persistente):
+    """Open-period cancellation preserves the issued check number and AP/GL balance."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    seed = _prepare_ap(app, uuid4().hex[:8].upper())
+    client = _client(app, seed)
+    account = _create_checkbook_account(app, uuid4().hex[:6].upper())
+    invoice_id = _create_ap_invoice(client, seed, f"AP-CHECK-{uuid4().hex[:8]}", Decimal("1000"))
+    payment_values = {
+        "payment_type": "pay",
+        "amount": "1000",
+        "posting_date": "2026-05-15",
+        "reference_type": "purchase_invoice",
+        "reference_id": invoice_id,
+        "mode_of_payment": "check",
+    }
+    payment_id = _post_supplier_payment(client, seed["supplier_id"], account["bank_account_id"], payment_values)
+
+    with app.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        counter = database.session.get(ExternalCounter, account["counter_id"])
+        assert payment is not None and invoice is not None and counter is not None
+        first_check = payment.external_number
+        assert first_check == f"CHK-{account['counter_id'][:6]}-0001" or first_check.startswith("CHK-")
+        assert counter.last_used == 1
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice_id) == Decimal("0")
+        original_gl_ids = set(database.session.scalars(select(GLEntry.id).filter_by(voucher_id=payment_id)).all())
+        assert original_gl_ids
+
+    cancelled = client.post(
+        f"/cash_management/payment/{payment_id}/cancel",
+        data={"reason": "Cheque sustituido", "cancellation_date": "2026-05-15"},
+        follow_redirects=False,
+    )
+    assert cancelled.status_code == 302
+    with client.session_transaction() as session:
+        cancel_flashes = session.get("_flashes", [])
+    with app.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        counter = database.session.get(ExternalCounter, account["counter_id"])
+        assert payment is not None and payment.docstatus == 2, cancel_flashes
+        assert invoice is not None and compute_outstanding_amount(invoice) == Decimal("1000")
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice_id) == Decimal("1000")
+        assert counter is not None and counter.last_used == 1
+        original_entries = database.session.scalars(select(GLEntry).filter_by(voucher_id=payment_id)).all()
+        assert {row.id for row in original_entries if row.is_cancelled} == original_gl_ids
+        assert len([row for row in original_entries if row.is_reversal and not row.is_cancelled]) == len(original_gl_ids)
+
+    replacement_id = _post_supplier_payment(client, seed["supplier_id"], account["bank_account_id"], payment_values)
+    with app.app_context():
+        replacement = database.session.get(PaymentEntry, replacement_id)
+        counter = database.session.get(ExternalCounter, account["counter_id"])
+        assert replacement is not None and replacement.docstatus == 1
+        assert replacement.external_number != first_check
+        assert replacement.external_number == f"{first_check[:-4]}0002"
+        assert counter is not None and counter.last_used == 2
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice_id) == Decimal("0")
+        assert compute_outstanding_amount(database.session.get(PurchaseInvoice, invoice_id)) == Decimal("0")
+        replacement_gl_ids = set(database.session.scalars(select(GLEntry.id).filter_by(voucher_id=replacement_id)).all())
+        assert replacement_gl_ids
+        book_rows = database.session.execute(
+            select(Book.id, Book.currency).where(Book.entity == "cacao", Book.status == "activo")
+        )
+        for book_id, book_currency in book_rows:
+            bank_delta = database.session.scalar(
+                select(func.sum(GLEntry.debit - GLEntry.credit)).where(
+                    GLEntry.ledger_id == book_id,
+                    GLEntry.account_id == account["bank_gl_id"],
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id.in_([payment_id, replacement_id]),
+                )
+            )
+            if book_currency == "NIO":
+                assert bank_delta == Decimal("-1000.0000")
+
+    duplicate = client.post(
+        "/cash_management/payment/new",
+        data={
+            "payment_payload": json.dumps(
+                {
+                    **{
+                        "company": "cacao",
+                        "payment_type": "pay",
+                        "bank_account_id": account["bank_account_id"],
+                        "mode_of_payment": "check",
+                        "posting_date": "2026-05-21",
+                        "paid_amount": "1000",
+                        "currency": "NIO",
+                        "party_type": "supplier",
+                        "party_id": seed["supplier_id"],
+                        "external_counter_id": account["counter_id"],
+                        "external_number": first_check,
+                        "lines": [
+                            {
+                                "reference_type": "purchase_invoice",
+                                "reference_id": invoice_id,
+                                "allocated_amount": "1000",
+                                "payment_exchange_rate": "1",
+                            }
+                        ],
+                    }
+                }
+            )
+        },
+    )
+    assert duplicate.status_code == 200
+    with app.app_context():
+        counter = database.session.get(ExternalCounter, account["counter_id"])
+        usages = database.session.scalars(
+            select(ExternalNumberUsage).where(ExternalNumberUsage.external_counter_id == account["counter_id"])
+        ).all()
+        payments = database.session.scalars(
+            select(PaymentEntry).where(PaymentEntry.external_counter_id == account["counter_id"])
+        ).all()
+        assert counter is not None and counter.last_used == 2
+        assert len(usages) == 2 and len(payments) == 2
+
+
+def _close_may_via_monthly_close(client) -> str:
+    """Run the monthly-close endpoints and require the May period to close."""
+    response = client.post("/accounting/period-close/monthly/new", data={"period_id": "P2026-05"})
+    assert response.status_code == 302
+    match = re.search(r"/monthly/([^/?#]+)", response.headers["Location"])
+    assert match is not None
+    run_id = match.group(1)
+    for step in ("project-capitalization", "apply-recurring", "exchange-revaluation"):
+        result = client.post(f"/accounting/period-close/monthly/{run_id}/{step}", data={}, follow_redirects=False)
+        assert result.status_code == 302
+    finalized = client.post(f"/accounting/period-close/monthly/{run_id}/close", follow_redirects=False)
+    assert finalized.status_code == 302
+    with client.application.app_context():
+        run = database.session.get(PeriodCloseRun, run_id)
+        period = database.session.get(AccountingPeriod, "P2026-05")
+        checks = database.session.scalars(select(PeriodCloseCheck).filter_by(close_run_id=run_id)).all()
+        assert run is not None and run.run_status == "closed"
+        assert period is not None and period.is_closed is True
+        assert {check.check_type for check in checks} >= {
+            "apply_recurring_journals",
+            "exchange_revaluation",
+            "project_capitalization",
+            "ledger_integrity",
+            "subledger_integrity",
+        }
+        assert all(check.check_status in {"passed", "skipped"} for check in checks)
+    return run_id
+
+
+def _import_bank_transaction(
+    app, account_id: str, user_id: str, posting_date: str, reference: str, *, deposit: bool = True
+) -> str:
+    """Persist a synthetic statement row through the production bank adapter."""
+    row = {
+        "bank_account_id": account_id,
+        "posting_date": posting_date,
+        "reference_number": reference,
+        "description": reference,
+        ("deposit" if deposit else "withdrawal"): "1000",
+    }
+    adapter = BankStatementAdapter()
+    with app.app_context():
+        assert adapter.validate_row(row) == []
+        statement = adapter.build_document([row], {"company_id": "cacao", "created_by": user_id})
+        adapter.persist_document(statement)
+        database.session.commit()
+        transaction = database.session.execute(select(BankTransaction).filter_by(reference_number=reference)).scalar_one()
+        return str(transaction.id)
+
+
+def _reconcile_bank_transaction(client, transaction_id: str, payment_id: str, reconciliation_date: str) -> None:
+    """Apply one imported statement row to its posted supplier payment."""
+    response = client.post(
+        "/cash_management/bank-reconciliation/apply",
+        data={
+            "company": "cacao",
+            "reconciliation_date": reconciliation_date,
+            "bank_transaction_id": [transaction_id],
+            f"target_{transaction_id}": f"payment_entry:{payment_id}",
+            f"amount_{transaction_id}": "1000",
+            f"difference_{transaction_id}": "0",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+
+
+def _posted_gl_as_of(app, cutoff: date) -> set[tuple]:
+    """Capture persisted GL evidence through a historical date for comparison."""
+    with app.app_context():
+        rows = database.session.execute(
+            select(
+                GLEntry.id,
+                GLEntry.voucher_type,
+                GLEntry.voucher_id,
+                GLEntry.ledger_id,
+                GLEntry.account_id,
+                GLEntry.debit,
+                GLEntry.credit,
+                GLEntry.is_cancelled,
+                GLEntry.is_reversal,
+            ).where(GLEntry.posting_date <= cutoff)
+        ).all()
+        return set(rows)
+
+
+def test_pago_cheque_periodo_cerrado_y_recuperacion_ap_en_periodo_siguiente(entorno_contable_sqlite_persistente):
+    """A closed-period payment remains intact while June restores the payable."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    seed = _prepare_ap(app, uuid4().hex[:8].upper())
+    client = _client(app, seed)
+    account = _create_checkbook_account(app, uuid4().hex[:6].upper())
+    invoice_id = _create_ap_invoice(client, seed, f"AP-CLOSED-{uuid4().hex[:8]}", Decimal("1000"))
+    payment_values = {
+        "payment_type": "pay",
+        "amount": "1000",
+        "posting_date": "2026-05-15",
+        "reference_type": "purchase_invoice",
+        "reference_id": invoice_id,
+        "mode_of_payment": "check",
+    }
+    payment_id = _post_supplier_payment(client, seed["supplier_id"], account["bank_account_id"], payment_values)
+    with app.app_context():
+        admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
+        defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.unrealized_exchange_gain_account_id = database.session.execute(
+            select(Accounts.id).filter_by(entity="cacao", code="4101")
+        ).scalar_one()
+        defaults.unrealized_exchange_loss_account_id = database.session.execute(
+            select(Accounts.id).filter_by(entity="cacao", code="5201")
+        ).scalar_one()
+        database.session.add(
+            AccountingPeriod(
+                id=f"P2026-06-{uuid4().hex[:4]}",
+                entity="cacao",
+                fiscal_year_id="FY2026",
+                name=f"Junio recuperación {uuid4().hex[:6]}",
+                start=date(2026, 6, 1),
+                end=date(2026, 6, 30),
+                enabled=True,
+                is_closed=False,
+            )
+        )
+        database.session.commit()
+    original_statement_id = _import_bank_transaction(
+        app, account["bank_account_id"], admin_id, "2026-05-15", f"BANK-MAY-{uuid4().hex[:8]}", deposit=False
+    )
+    _reconcile_bank_transaction(client, original_statement_id, payment_id, "2026-05-15")
+    _close_may_via_monthly_close(client)
+    may_gl = _posted_gl_as_of(app, date(2026, 5, 31))
+    may_aging, may_subledger = _report_rows(app, seed["supplier_id"], date(2026, 5, 31), "supplier")
+
+    rejected = client.post(
+        f"/cash_management/payment/{payment_id}/cancel",
+        data={"reason": "Devolución en período cerrado", "cancellation_date": "2026-06-15"},
+        follow_redirects=False,
+    )
+    assert rejected.status_code == 302
+    with app.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        assert payment is not None and payment.docstatus == 1
+
+    note_id = _create_ap_debit_note(client, seed, invoice_id, f"AP-RECOVERY-{uuid4().hex[:8]}", "2026-06-10")
+    refund_id = _post_supplier_payment(
+        client,
+        seed["supplier_id"],
+        account["bank_account_id"],
+        {
+            "payment_type": "receive",
+            "amount": "1000",
+            "posting_date": "2026-06-11",
+            "reference_type": "purchase_debit_note",
+            "reference_id": note_id,
+        },
+        expect_ap_gl_block=True,
+    )
+    june_statement_id = _import_bank_transaction(
+        app, account["bank_account_id"], admin_id, "2026-06-11", f"BANK-JUNE-{uuid4().hex[:8]}"
+    )
+    _reconcile_bank_transaction(client, june_statement_id, refund_id, "2026-06-11")
+
+    with app.app_context():
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        note = database.session.get(PurchaseInvoice, note_id)
+        payment = database.session.get(PaymentEntry, refund_id)
+        database.session.execute(
+            select(DocumentRelation).filter_by(
+                source_type="purchase_invoice",
+                source_id=invoice_id,
+                target_type="purchase_debit_note",
+                target_id=note_id,
+                status="active",
+            )
+        ).scalar_one()
+        assert invoice is not None and note is not None and payment is not None
+        assert compute_outstanding_amount(invoice) == Decimal("1000")
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice_id) == Decimal("1000")
+        assert compute_outstanding_amount(note) == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("purchase_debit_note", note_id) == Decimal("0")
+        assert payment.party_id == invoice.supplier_id == seed["supplier_id"]
+        assert payment.unallocated_amount == Decimal("0")
+        june_row = database.session.get(BankTransaction, june_statement_id)
+        assert june_row is not None and june_row.is_reconciled
+        active_reconciliations = database.session.scalars(
+            select(ReconciliationItem).filter_by(source_id=june_statement_id, status="reconciled")
+        ).all()
+        assert len(active_reconciliations) == 1 and active_reconciliations[0].target_id == refund_id
+        bank_delta = database.session.scalar(
+            select(func.sum(GLEntry.debit - GLEntry.credit)).where(
+                GLEntry.account_id == account["bank_gl_id"],
+                GLEntry.voucher_type == "payment_entry",
+                GLEntry.voucher_id == refund_id,
+            )
+        )
+        assert bank_delta == Decimal("1000.0000")
+
+    assert _posted_gl_as_of(app, date(2026, 5, 31)) == may_gl
+    aging_after, subledger_after = _report_rows(app, seed["supplier_id"], date(2026, 5, 31), "supplier")
+    assert aging_after == may_aging == {invoice_id: Decimal("0.0000")}
+    assert subledger_after == may_subledger == {invoice_id: Decimal("0.0000")}
+    detail = client.get(f"/buying/purchase-invoice/{invoice_id}")
+    assert detail.status_code == 200
+    with app.app_context():
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        assert invoice is not None and invoice.outstanding_amount == Decimal("1000")

@@ -1286,12 +1286,15 @@ def _payment_reference_party(document: Any, flow_source_type: str) -> tuple[str,
 
 def _payment_type_matches_source(payment_type: str, flow_source_type: str) -> bool:
     """Valida que el tipo de pago sea compatible con factura o nota."""
-    if normalize_doctype(flow_source_type) == "purchase_return":
+    source_type = normalize_doctype(flow_source_type)
+    if source_type == "purchase_return":
         return False
+    if source_type == "purchase_debit_note":
+        # A supplier can return funds against the debit note restoring a closed-period payable.
+        return payment_type in {"pay", "receive"}
     expected = {
         "purchase_invoice": "pay",
         "purchase_order": "pay",
-        "purchase_debit_note": "pay",
         "purchase_credit_note": "receive",
         "sales_invoice": "receive",
         "sales_order": "receive",
