@@ -19,7 +19,7 @@ from cacao_accounting import create_app
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.config import configuracion
 from cacao_accounting.contabilidad.posting_service import post_payment_entry
-from cacao_accounting.database import Bank, BankAccount, PaymentEntry, User, database
+from cacao_accounting.database import Accounts, Bank, BankAccount, PaymentEntry, User, database
 from cacao_accounting.default_scope import lock_default_scopes
 from cacao_accounting.internal_control_service import audit_actor
 
@@ -44,23 +44,31 @@ def test_posting_de_pago_espera_el_lock_de_conciliacion():
         suffix = uuid4().hex[:6].upper()
         with app.app_context():
             admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+            bank_gl_id = database.session.execute(
+                database.select(Accounts.id).filter_by(entity="cacao", code="1102")
+            ).scalar_one()
             bank = Bank(name=f"Banco {suffix}", is_active=True)
             database.session.add(bank)
             database.session.flush()
-            account = BankAccount(
-                bank_id=bank.id,
-                company="cacao",
-                account_name=f"Cuenta {suffix}",
-                account_no=f"ACC-{suffix}",
-                currency="NIO",
-            )
-            database.session.add(account)
+            accounts = [
+                BankAccount(
+                    bank_id=bank.id,
+                    company="cacao",
+                    account_name=f"Cuenta {suffix} {leg}",
+                    account_no=f"ACC-{suffix}-{leg}",
+                    currency="NIO",
+                    gl_account_id=bank_gl_id,
+                )
+                for leg in (1, 2)
+            ]
+            database.session.add_all(accounts)
             database.session.flush()
+            source_account, target_account = accounts
             payment = PaymentEntry(
                 company="cacao",
                 payment_type="internal_transfer",
-                bank_account_id=account.id,
-                target_bank_account_id=account.id,
+                bank_account_id=source_account.id,
+                target_bank_account_id=target_account.id,
                 posting_date=date(2026, 5, 12),
                 paid_amount=10,
                 received_amount=10,
@@ -72,7 +80,7 @@ def test_posting_de_pago_espera_el_lock_de_conciliacion():
             )
             database.session.add(payment)
             database.session.commit()
-            account_id = account.id
+            account_id = source_account.id
             payment_id = payment.id
             admin_id = str(admin.id)
             database.session.remove()
