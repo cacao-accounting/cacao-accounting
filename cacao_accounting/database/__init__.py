@@ -4292,6 +4292,16 @@ def _validate_bank_transaction_amounts(mapper, connection, target: BankTransacti
         raise ValueError(_("La transacción bancaria requiere exactamente un deposito o retiro positivo."))
 
 
+def _identity_amount(value: Any) -> str:
+    """Normaliza un importe para que la identidad no dependa de su escala decimal."""
+    if value is None:
+        return ""
+    try:
+        return format(Decimal(str(value)).normalize(), "f")
+    except (ArithmeticError, ValueError):
+        return str(value)
+
+
 def _bank_transaction_identity(transaction: BankTransaction) -> str:
     """Build a deterministic identity for a bank movement.
 
@@ -4306,8 +4316,8 @@ def _bank_transaction_identity(transaction: BankTransaction) -> str:
         str(transaction.bank_account_id or ""),
         transaction.posting_date.isoformat() if transaction.posting_date else "",
         str(transaction.reference_number or ""),
-        str(transaction.deposit if transaction.deposit is not None else ""),
-        str(transaction.withdrawal if transaction.withdrawal is not None else ""),
+        _identity_amount(transaction.deposit),
+        _identity_amount(transaction.withdrawal),
         discriminator,
     )
     return hashlib.sha256("|".join(values).encode("utf-8")).hexdigest()

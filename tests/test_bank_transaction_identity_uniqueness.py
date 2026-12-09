@@ -404,6 +404,33 @@ def test_identity_conflict_detection_ignores_other_integrity_errors():
     assert not _is_bank_identity_conflict(unrelated_error)
 
 
+def test_identity_stays_stable_after_the_row_is_updated(bank_identity_scenario):
+    """La escala de Numeric no cambia la identidad al actualizar la fila."""
+    app, _company_code, account_id = bank_identity_scenario
+    with app.app_context():
+        movement = BankTransaction(
+            bank_account_id=account_id,
+            posting_date=MOVEMENT_DATE,
+            withdrawal=Decimal("125.00"),
+            description="Comisión bancaria",
+            import_reference="archivo-A:1",
+        )
+        database.session.add(movement)
+        database.session.commit()
+        movement_id = movement.id
+        identity = movement.identity_key
+
+        database.session.expire_all()
+        persisted = database.session.get(BankTransaction, movement_id)
+        assert persisted is not None
+        assert persisted.withdrawal == Decimal("125.00000000")
+        persisted.is_reconciled = True
+        database.session.commit()
+        database.session.expire_all()
+
+        assert database.session.get(BankTransaction, movement_id).identity_key == identity
+
+
 @pytest.mark.database
 def test_identity_uniqueness_on_the_configured_engine():
     """La misma garantía se cumple en el motor configurado (PostgreSQL/MySQL)."""
