@@ -257,10 +257,6 @@ BANCOS_CAJA_CHICA_VALE_LISTA = "bancos.caja_chica_vale_lista"
 
 
 @bancos.route("/")
-@bancos.route("/caja")
-@bancos.route("/tesoreria")
-@bancos.route("/bancos")
-@bancos.route("/cash")
 @modulo_activo("cash")
 @login_required
 def bancos_():
