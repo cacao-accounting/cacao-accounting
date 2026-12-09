@@ -26,6 +26,9 @@ git show fbef114431e603a89599c3c3c3de7e1a1cf5143e:SESSIONS.md
   soportada es rehacer el setup desde cero —en Pre-Alpha la base es descartable—, nunca rellenar evidencia histórica.
 - **Multimoneda**: cada libro conserva su moneda funcional y conversión histórica; el importe base de la entidad no
   se reutiliza en otros libros. Si falta una tasa, se bloquea el registro completo.
+- **Reportes operativos por libro principal**: los reportes operativos se leen y expresan en la moneda del libro
+  principal (`primary_ledger_id`). Solo Bancos puede mostrar reportes en la moneda de la cuenta bancaria. La
+  cobertura multilibro y multimoneda corresponde a Contabilidad y R2R.
 - **AR/AP por documento**: el saldo del tercero es la suma de documentos no cerrados. Anular un pago devuelve el
   saldo de las facturas asociadas sin borrar el pago original ni su anulación.
 - **Anulación vs reversión**: la anulación es del mismo período y fecha; la reversión es de otro período. Ambas se
