@@ -125,7 +125,7 @@ def test_resultado_pendiente_identifica_solicitud_y_no_marca_conciliado(pending_
     solicitudes: list[BankReconciliationRequest] = []
     monkeypatch.setattr(statement_service, "find_bank_reconciliation_candidates", lambda *_a, **_k: [_candidato()])
 
-    def reconcile_with_actor(request, *, actor_id=None):
+    def reconcile_with_actor(request, *, actor_id=None, **_kwargs):
         solicitudes.append(request)
         actores.append(actor_id)
         return approval

@@ -818,8 +818,35 @@ def _populate_payment_entry_id(bank_transaction: BankTransaction | None, bank_tr
             break
 
 
+def _log_reconciliation_events(request: BankReconciliationRequest, reconciliation: Any) -> None:
+    """Registra en AuditTrail cada movimiento conciliado por el flujo manual."""
+    from cacao_accounting.audit_trail_service import log_task_event
+
+    for match in request.matches:
+        transaction = database.session.get(BankTransaction, match.bank_transaction_id)
+        if transaction is None:
+            continue
+        total = _bank_amount(transaction)
+        fully_reconciled = total > 0 and _allocated_for_source(str(transaction.id)) >= total
+        action = "reconciled" if fully_reconciled else "partially_reconciled"
+        comment = _(
+            "Conciliación bancaria aplicada contra %(target_type)s %(target_id)s "
+            "por %(amount)s (conciliación %(reconciliation_id)s)."
+        ) % {
+            "target_type": match.target_type,
+            "target_id": match.target_id,
+            "amount": match.allocated_amount,
+            "reconciliation_id": reconciliation.id,
+        }
+        log_task_event(transaction, action, comment)
+
+
 def reconcile_bank_items(
-    request: BankReconciliationRequest, *, actor_id: str | None = None, differences: list | None = None
+    request: BankReconciliationRequest,
+    *,
+    actor_id: str | None = None,
+    differences: list | None = None,
+    audit_event: bool = True,
 ) -> Any:
     """Crea una conciliacion bancaria parcial o total."""
     if not request.matches:
@@ -891,6 +918,8 @@ def reconcile_bank_items(
 
     database.session.flush()
     _update_reconciled_transactions(source_totals, request.matches)
+    if audit_event:
+        _log_reconciliation_events(request, reconciliation)
 
     return reconciliation
 

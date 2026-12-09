@@ -9483,6 +9483,13 @@ msgstr "The amount applied cannot be greater than the total payment amount."
 msgid "La cuenta bancaria no existe."
 msgstr "The bank account does not exist."
 
+#: cacao_accounting/bancos/reconciliation_service.py
+#, python-format
+msgid ""
+"Conciliación bancaria aplicada contra %(target_type)s %(target_id)s "
+"por %(amount)s (conciliación %(reconciliation_id)s)."
+msgstr "Bank reconciliation applied against %(target_type)s %(target_id)s for %(amount)s (reconciliation %(reconciliation_id)s)."
+
 #: cacao_accounting/bancos/statement_service.py:189
 msgid "Conciliación automática aplicada"
 msgstr "Automatic reconciliation applied"
