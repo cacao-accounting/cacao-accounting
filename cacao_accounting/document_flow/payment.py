@@ -621,12 +621,18 @@ def _sum_applied_note_amounts(
 
 
 def _compute_allocated_notes_amount(document: Any, as_of_date: date, *, current_view: bool = False) -> Decimal:
-    """Suma el monto de notas de credito/debito aplicadas y posteadas al documento."""
+    """Suma el monto de notas de credito aplicadas y posteadas al documento.
+
+    Las notas de debito son documentos AR/AP independientes con su propio
+    saldo documental: su apertura vive en el ledger bajo su propio tipo de
+    documento. Netearlas contra la factura origen duplicaba el saldo a nivel
+    de tercero y hacia que el cache divergiera del ledger (#2538).
+    """
     raw_document_type = getattr(document, "document_type", None) or getattr(document, "__tablename__", "")
     document_type = normalize_doctype(str(raw_document_type or ""))
     document_id = getattr(document, "id", "")
     company = getattr(document, "company", None)
-    credit = _sum_applied_note_amounts(
+    return _sum_applied_note_amounts(
         document_type=document_type,
         document_id=document_id,
         company=company,
@@ -634,15 +640,6 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date, *, current_
         target_types=("sales_credit_note", "sales_return", "purchase_credit_note"),
         current_view=current_view,
     )
-    debit = _sum_applied_note_amounts(
-        document_type=document_type,
-        document_id=document_id,
-        company=company,
-        as_of_date=as_of_date,
-        target_types=("sales_debit_note", "purchase_debit_note"),
-        current_view=current_view,
-    )
-    return credit - debit
 
 
 def _compute_applied_credit_amount(document: Any, as_of_date: date, *, current_view: bool = False) -> Decimal:
