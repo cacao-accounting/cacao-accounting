@@ -333,11 +333,17 @@ class SettlementEngine:
         audit_trail: list[AuditStep],
         step_counter: int,
     ) -> tuple[list[SettlementLine], list[AuditStep], Decimal, int]:
-        """Calcula retenciones y componentes de settlement proporcionales."""
+        """Calcula retenciones y conserva los importes canonizados en snapshots."""
         withholding_total = Decimal("0")
         for rule in withholding_rules:
-            rule_base = rounding_manager.round(document_total * proportion, context_key="fiscal")
-            amount = rounding_manager.round(rule_base * rule.rate / Decimal("100"), context_key="fiscal")
+            if rule.calculation_method == "manual":
+                rule_base = rounding_manager.round(rule.base_amount, context_key="fiscal")
+                amount = rounding_manager.round(rule.amount, context_key="fiscal")
+                formula = f"snapshot base {rule_base}, amount {amount}"
+            else:
+                rule_base = rounding_manager.round(document_total * proportion, context_key="fiscal")
+                amount = rounding_manager.round(rule_base * rule.rate / Decimal("100"), context_key="fiscal")
+                formula = f"({document_total} * {proportion}) * {rule.rate}%"
             settlement_lines.append(
                 SettlementLine(
                     line_id=f"SETTLE-{step_counter:03}",
@@ -357,7 +363,7 @@ class SettlementEngine:
                 AuditStep(
                     step=step_counter,
                     concept=rule.concept,
-                    formula=f"({document_total} * {proportion}) * {rule.rate}%",
+                    formula=formula,
                     base_amount=rule_base,
                     rate=rule.rate,
                     result=amount,

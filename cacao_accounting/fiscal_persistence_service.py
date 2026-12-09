@@ -710,6 +710,7 @@ def _document_tax_context_from_row(
         calculation_method="manual",
         rate=_to_decimal(row.rate),
         amount=_to_decimal(row.amount),
+        base_amount=_to_decimal(row.base_amount),
         base_mode=str(snapshot.get("base_mode") or "goods"),
         include_concepts=unique_concepts(_as_list(snapshot.get("include_concepts"))),
         exclude_concepts=unique_concepts(_as_list(snapshot.get("exclude_concepts"))),

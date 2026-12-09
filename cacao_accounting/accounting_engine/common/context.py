@@ -56,6 +56,7 @@ class TaxRuleContext:
     calculation_method: str  # percentage, fixed, manual
     rate: Decimal = Decimal("0")
     amount: Decimal = Decimal("0")
+    base_amount: Decimal = Decimal("0")
     base_mode: str = "goods"  # goods, accumulated
     include_concepts: List[str] = field(default_factory=list)
     exclude_concepts: List[str] = field(default_factory=list)
