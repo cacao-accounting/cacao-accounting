@@ -23,6 +23,7 @@ from cacao_accounting.currency_precision import (
     CurrencyPrecisionError,
     currency_amount_exceeds,
     currency_decimals as configured_currency_decimals,
+    quantize_currency_amount,
 )
 from cacao_accounting.numbers import coerce_decimal, money_quantum
 from cacao_accounting.default_scope import lock_default_scope
@@ -1781,8 +1782,16 @@ def _petty_cash_ledger_balance_in_fund_currency(
     ledger_currency = str(ledger.currency)
     if ledger_currency == fund_currency:
         return ledger_balance
-    rate = _lookup_exchange_rate(ledger_currency, fund_currency, as_of_date or date.today())
-    return (ledger_balance * rate).quantize(money_quantum(currency_decimals(fund_currency)))
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        convert_currency_amount,
+    )
+
+    try:
+        converted = convert_currency_amount(ledger_balance, ledger_currency, fund_currency, as_of_date or date.today())
+    except CurrencyResolverError as exc:
+        raise PostingError(str(exc)) from exc
+    return quantize_currency_amount(converted, fund_currency)
 
 
 def petty_cash_ledger_balance_in_fund_currency(petty_cash: PettyCashAccount, as_of_date: date | None = None) -> Decimal | None:
