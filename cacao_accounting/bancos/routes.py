@@ -2209,7 +2209,7 @@ def bancos_pago_nuevo():
     initial_payment: dict[str, object] = {}
     if request.method == "POST":
         initial_payment = _transfer_draft_payload()
-    elif source_rows:
+    if not initial_payment and source_rows:
         initial_payment = _initial_payment_from_sources(source_rows)
         initial_payment["company_label"] = dict(companies).get(initial_payment["company"], "")
 
