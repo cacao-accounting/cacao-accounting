@@ -97,3 +97,36 @@ def test_handler_bancario_devuelve_saldo_en_moneda_de_cuenta(entorno_contable_ai
     item = next(row for row in result["items"] if row["id"] == bank_account_id)
     assert item["currency"] == "USD"
     assert Decimal(item["balance"]) == Decimal("10")
+
+
+def test_handler_bancario_limita_el_saldo_al_libro_principal(entorno_contable_aislado):
+    """#2594: el handler no suma la valoración de un libro secundario."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        bank_account_id = _crear_cuenta_con_movimiento()
+        secundario = database.session.execute(select(Book).filter_by(code="NIIF")).scalar_one()
+        cuenta = database.session.get(BankAccount, bank_account_id)
+        assert cuenta is not None
+        database.session.add(
+            GLEntry(
+                company="cacao",
+                ledger_id=secundario.id,
+                account_id=cuenta.gl_account_id,
+                posting_date=date(2026, 5, 2),
+                debit=Decimal("720"),
+                credit=Decimal("0"),
+                debit_in_account_currency=Decimal("20"),
+                credit_in_account_currency=Decimal("0"),
+                account_currency="USD",
+                company_currency="NIO",
+                bank_account_id=bank_account_id,
+                voucher_type="payment_entry",
+                voucher_id="deposito-usd-2594-secundario",
+            )
+        )
+        database.session.commit()
+
+        result = get_banking_accounts.handler(context=_contexto(), company_id="cacao")
+
+    item = next(row for row in result["items"] if row["id"] == bank_account_id)
+    assert Decimal(item["balance"]) == Decimal("10")
