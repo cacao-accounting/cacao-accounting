@@ -1266,13 +1266,19 @@ def _filter_candidates_by_currency(
     return [document for document in documents if document.get("currency") in {"", currency}]
 
 
-def _payment_reference_model(flow_source_type: str) -> type[PurchaseInvoice] | type[SalesInvoice]:
-    """Devuelve el modelo fisico de una referencia AR/AP."""
+def payment_reference_model(
+    flow_source_type: str,
+) -> type[PurchaseInvoice] | type[SalesInvoice] | type[PurchaseOrder] | type[SalesOrder]:
+    """Devuelve el modelo fisico de una referencia AR/AP u orden de compra/venta."""
     source_key = normalize_doctype(flow_source_type)
     if source_key in {"purchase_invoice", "purchase_credit_note", "purchase_debit_note"}:
         return PurchaseInvoice
     if source_key in {"sales_invoice", "sales_credit_note", "sales_debit_note", "sales_return"}:
         return SalesInvoice
+    if source_key == "purchase_order":
+        return PurchaseOrder
+    if source_key == "sales_order":
+        return SalesOrder
     raise _document_flow_error(_("Tipo de referencia inválido."))
 
 
@@ -1752,7 +1758,7 @@ def _validate_payment(payment: Any, company: str, party_type: str, party_id: str
 
 
 def _get_reference_document(flow_source_type: str, document_id: str, company: str, party_type: str, party_id: str) -> Any:
-    model = _payment_reference_model(flow_source_type)
+    model = payment_reference_model(flow_source_type)
     document = database.session.get(model, document_id, with_for_update=True)
     if not document or getattr(document, "docstatus", 0) != 1:
         raise _document_flow_error(_("El documento referenciado debe existir y estar aprobado."), 404)

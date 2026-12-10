@@ -25,7 +25,7 @@ from cacao_accounting.currency_precision import (
     currency_decimals as configured_currency_decimals,
     quantize_currency_amount,
 )
-from cacao_accounting.numbers import coerce_decimal, money_quantum
+from cacao_accounting.numbers import coerce_decimal
 from cacao_accounting.default_scope import lock_default_scope
 
 from cacao_accounting.bancos.reconciliation_service import (
@@ -84,7 +84,7 @@ from cacao_accounting.database.helpers import get_active_naming_series
 
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
-from cacao_accounting.contabilidad.posting_service import PostingError, _lookup_exchange_rate
+from cacao_accounting.contabilidad.posting_service import PostingError
 
 from cacao_accounting.document_flow import create_document_relation, revert_relations_for_target
 
@@ -2361,7 +2361,7 @@ def _petty_cash_replenishment_bank_amount(
     except CurrencyResolverError as exc:
         raise ValueError(str(exc)) from exc
     try:
-        bank_amount = converted_amount.quantize(money_quantum(currency_decimals(bank_currency)))
+        bank_amount = quantize_currency_amount(converted_amount, bank_currency)
     except CurrencyPrecisionError as exc:
         raise ValueError(_("La moneda del banco requiere precisión decimal configurada.")) from exc
     return bank_amount, bank_rate
@@ -2870,20 +2870,12 @@ def _payment_reference_lines_from_form() -> list[dict]:
     return lines
 
 
-def _payment_reference_model(reference_type: str) -> type[Any]:
-    """Resuelve el modelo real para una referencia de pago."""
-    if reference_type in ("purchase_invoice", "purchase_order", "purchase_credit_note", "purchase_debit_note"):
-        return PurchaseInvoice if "invoice" in reference_type or "note" in reference_type else PurchaseOrder
-    if reference_type in ("sales_invoice", "sales_order", "sales_credit_note", "sales_return", "sales_debit_note"):
-        is_invoice_like = "invoice" in reference_type or "note" in reference_type or "return" in reference_type
-        return SalesInvoice if is_invoice_like else SalesOrder
-    raise ValueError(_("Tipo de referencia inválido: {0}").format(reference_type))
-
-
 def _load_payment_reference_document(reference_type: str, reference_id: str, flow_source_type: str) -> Any:
     """Obtiene el documento real referenciado para el pago con bloqueo de fila."""
     del flow_source_type
-    model = _payment_reference_model(reference_type)
+    from cacao_accounting.document_flow.payment import payment_reference_model
+
+    model = payment_reference_model(reference_type)
     document = database.session.get(model, reference_id, with_for_update=True)
     if not document:
         raise ValueError(_("Documento referenciado no existe."))
@@ -2960,6 +2952,13 @@ def _validate_document_payment_exchange_rate(document: Any, document_currency: s
         raise ValueError(_("El documento referenciado no tiene un tipo de cambio válido para su moneda de transacción."))
 
 
+def historical_conversion_rate(origin: str, destination: str, at_date: Any) -> Decimal:
+    """Resuelve una tasa histórica mediante el Currency Resolver canónico."""
+    from cacao_accounting.document_flow.currency_resolver import resolve_conversion_rate
+
+    return resolve_conversion_rate(origin, destination, at_date)
+
+
 def _payment_reference_rate(
     currency: str,
     company_currency: str,
@@ -2971,7 +2970,7 @@ def _payment_reference_rate(
     if currency == company_currency:
         return Decimal("1")
     if rate <= 0:
-        return _lookup_exchange_rate(currency, company_currency, allocation_date)
+        return historical_conversion_rate(currency, company_currency, allocation_date)
     return rate
 
 
@@ -3025,7 +3024,6 @@ def _build_payment_reference(
     if document_rate <= 0 or payment_rate <= 0:
         raise ValueError(_("No existe una tasa de cambio positiva para aplicar el documento."))
     from cacao_accounting.accounting_engine.settlement.engine import PaymentReferenceOptions, SettlementEngine
-    from cacao_accounting.document_flow.currency_resolver import resolve_conversion_rate
 
     adjustment = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
     amounts = SettlementEngine().calculate_payment_reference(
@@ -3039,7 +3037,7 @@ def _build_payment_reference(
             base_currency=base_currency,
             document_rate=document_rate,
             payment_rate=payment_rate,
-            cross_rate=resolve_conversion_rate(document_currency, payment_currency, allocation_date),
+            cross_rate=historical_conversion_rate(document_currency, payment_currency, allocation_date),
             declared_cross_rate=coerce_decimal(line.get("payment_exchange_rate") or "0", "tasa de cambio"),
         ),
     )
@@ -3937,7 +3935,7 @@ def _resolve_payment_exchange_rate(payload: PaymentPayload, payment_currency: st
     company_currency = company_entity.currency if company_entity else None
     posting_date_raw = payload.get("posting_date")
     if company_currency and payment_currency != company_currency and posting_date_raw:
-        return _lookup_exchange_rate(payment_currency, company_currency, posting_date_raw)  # type: ignore[misc]
+        return historical_conversion_rate(payment_currency, company_currency, posting_date_raw)
     return Decimal("1")
 
 
