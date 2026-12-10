@@ -94,3 +94,21 @@ def test_la_revision_sin_ejecutor_falla_cerrado(monkeypatch):
 
     with pytest.raises(ValueError):
         _execute(SimpleNamespace(document_type="bank_reconciliation", review_payload={}), object())
+
+
+def test_las_cadenas_nuevas_tienen_traduccion_ingles():
+    """Las cadenas visibles nuevas del despacho estan en el catalogo ingles."""
+    from babel.messages.pofile import read_po
+
+    po_path = Path("cacao_accounting/translations/en/LC_MESSAGES/messages.po")
+    with po_path.open(encoding="utf-8") as catalog_file:
+        catalog = read_po(catalog_file)
+
+    esperadas = {
+        "No hay un ejecutor registrado para el tipo de revisión %(type)s.": (
+            "No executor is registered for review type %(type)s."
+        ),
+        "No hay manejadores registrados para cancelar pagos.": "No handlers are registered to cancel payments.",
+    }
+    for msgid, traduccion in esperadas.items():
+        assert catalog[msgid].string == traduccion
