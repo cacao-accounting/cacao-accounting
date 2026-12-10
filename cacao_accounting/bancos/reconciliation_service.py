@@ -27,6 +27,7 @@ from cacao_accounting.database import (
     ReconciliationItem,
     database,
 )
+from cacao_accounting.control_review_service import register_review_executor
 from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cancellation_scope import effective_gl_scope
 from cacao_accounting.ledger_queries import primary_ledger_id
@@ -1102,3 +1103,28 @@ def _reconciliation_pending_amounts(
         - target_totals.get(target_key, Decimal("0"))
     )
     return source_pending, target_pending
+
+
+def execute_bank_reconciliation_review(req: Any, user: Any) -> Any:
+    """Ejecuta una revision aprobada de conciliacion bancaria."""
+    from cacao_accounting.bancos.services import _post_bank_difference_adjustment
+
+    payload = req.review_payload
+    matches = [
+        BankReconciliationMatch(**{**item, "allocated_amount": Decimal(item["allocated_amount"])})
+        for item in payload["matches"]
+    ]
+    result = reconcile_bank_items(
+        BankReconciliationRequest(req.company_id, date.fromisoformat(payload["date"]), matches),
+        actor_id=str(user.id),
+        differences=payload.get("differences", []),
+    )
+    for transaction_id, amount in payload.get("differences", []):
+        transaction = database.session.get(BankTransaction, transaction_id, with_for_update=True)
+        if transaction is None:
+            raise ValueError(_("La transacción bancaria no existe."))
+        _post_bank_difference_adjustment(result.id, transaction, Decimal(amount), user_id=str(user.id))
+    return result
+
+
+register_review_executor("bank_reconciliation", execute_bank_reconciliation_review)

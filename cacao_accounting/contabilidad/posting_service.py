@@ -5696,9 +5696,9 @@ def _cancel_document(
             )
             _emit_cancel_events(document, voucher_id, company)
             if isinstance(document, PaymentEntry):
-                from cacao_accounting.bancos.services import _apply_payment_cancellation_hooks
+                from cacao_accounting.document_flow.payment import run_payment_cancellation_hooks
 
-                _apply_payment_cancellation_hooks(document)
+                run_payment_cancellation_hooks(document)
 
             result = _add_entries(reversals)
             if stock_adjustments:

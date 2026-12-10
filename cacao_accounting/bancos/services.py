@@ -45,7 +45,6 @@ from cacao_accounting.database import (
     BankAccountNumberingConfig,
     BankTransaction,
     Book,
-    CompanyParty,
     ComprobanteContable,
     CostCenter,
     Currency,
@@ -87,6 +86,7 @@ from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 from cacao_accounting.contabilidad.posting_service import PostingError
 
 from cacao_accounting.document_flow import create_document_relation, revert_relations_for_target
+from cacao_accounting.document_flow.payment import register_payment_cancellation_hook
 
 
 from cacao_accounting.document_flow.registry import normalize_doctype
@@ -3326,158 +3326,6 @@ def _physical_reference_type(reference_type: str, flow_source_type: str) -> str:
     return normalize_doctype(reference_type)
 
 
-def _validate_payment_header(
-    *,
-    payment_type: str,
-    company: str | None,
-    bank_account_id: str | None,
-    posting_date_raw: str | None,
-    amount: Decimal,
-    party_type: str | None,
-    party_id: str | None,
-    mode_of_payment: str,
-    currency: str | None,
-    paid_from_account_id: str | None,
-    paid_to_account_id: str | None,
-    target_bank_account_id: str | None = None,
-    allow_zero_amount: bool = False,
-) -> None:
-    """Validate the required Payment Entry header fields."""
-    _validate_payment_header_required_fields(
-        company=company,
-        bank_account_id=bank_account_id,
-        mode_of_payment=mode_of_payment,
-        posting_date_raw=posting_date_raw,
-        amount=amount,
-        allow_zero_amount=allow_zero_amount,
-    )
-    validated_company = cast(str, company)
-    _validate_payment_currency(currency)
-    expected_kind = "cash" if mode_of_payment == "cash" else "bank"
-    _validate_payment_bank_account(
-        company=validated_company,
-        bank_account_id=cast(str, bank_account_id),
-        currency=cast(str, currency),
-        account_kind=expected_kind,
-    )
-    _validate_payment_target_bank_account(
-        company=validated_company,
-        bank_account_id=bank_account_id or "",
-        payment_type=payment_type,
-        target_bank_account_id=target_bank_account_id,
-    )
-    _validate_payment_party(
-        payment_type=payment_type,
-        party_type=party_type,
-        party_id=party_id,
-        company=validated_company,
-    )
-
-
-def _validate_payment_header_required_fields(
-    *,
-    company: str | None,
-    bank_account_id: str | None,
-    mode_of_payment: str,
-    posting_date_raw: str | None,
-    amount: Decimal,
-    allow_zero_amount: bool = False,
-) -> None:
-    """Validate the required payment header fields that are independent."""
-    if not company:
-        raise ValueError(_("La compañía es obligatoria."))
-    if mode_of_payment not in {"cash", "check", "transfer"}:
-        raise ValueError(_("La forma de pago no es válida."))
-    if not bank_account_id:
-        raise ValueError(_("La cuenta es obligatoria."))
-    if not posting_date_raw:
-        raise ValueError(_("La fecha del pago es obligatoria."))
-    if amount < 0 or (amount == 0 and not allow_zero_amount):
-        raise ValueError(_("El monto del pago debe ser mayor que cero."))
-
-
-def _validate_payment_currency(currency: str | None) -> None:
-    """Require an explicitly selected active payment currency."""
-    if not currency:
-        raise ValueError(_("La moneda del pago es obligatoria."))
-    currency_record = database.session.execute(database.select(Currency).filter_by(code=currency)).scalar_one_or_none()
-    if not currency_record or not currency_record.active:
-        raise ValueError(_("La moneda seleccionada no existe o está inactiva."))
-
-
-def _validate_payment_bank_account(*, company: str, bank_account_id: str, currency: str, account_kind: str = "bank") -> None:
-    """Validate the selected bank/cash account and its GL account against the payment context."""
-    bank_account = database.session.get(BankAccount, bank_account_id)
-    if not bank_account:
-        raise ValueError(_("La cuenta seleccionada no existe."))
-    if bank_account.company != company:
-        raise ValueError(_("La cuenta seleccionada no pertenece a la misma compañía del pago."))
-    if not bank_account.is_active:
-        raise ValueError(_("La cuenta seleccionada está inactiva."))
-    kind = (getattr(bank_account, "account_kind", None) or "bank").strip().lower()
-    if kind != account_kind:
-        raise ValueError(_("El tipo de cuenta seleccionada no corresponde al modo de pago."))
-    if not bank_account.currency or bank_account.currency != currency:
-        raise ValueError(_("La moneda de la cuenta seleccionada debe coincidir con la moneda del pago."))
-    expected_gl_type = "cash" if kind == "cash" else "bank"
-    account = database.session.get(Accounts, bank_account.gl_account_id) if bank_account.gl_account_id else None
-    if (
-        account is None
-        or account.entity != company
-        or account.account_type != expected_gl_type
-        or not account.active
-        or not account.enabled
-        or account.group
-        or (account.currency is not None and account.currency != currency)
-    ):
-        raise ValueError(_("La cuenta seleccionada debe tener una cuenta GL activa y en la moneda del pago."))
-
-
-def _validate_payment_target_bank_account(
-    *, company: str, bank_account_id: str, payment_type: str, target_bank_account_id: str | None
-) -> None:
-    """Validate that the target bank account is active and belongs to the company."""
-    if not target_bank_account_id:
-        return
-    target_bank_account = database.session.get(BankAccount, target_bank_account_id)
-    if not target_bank_account:
-        raise ValueError(_("La cuenta bancaria destino no existe."))
-    if target_bank_account.company != company:
-        raise ValueError(_("La cuenta bancaria destino no pertenece a la misma compañía del pago."))
-    if not target_bank_account.is_active:
-        raise ValueError(_("La cuenta bancaria destino está inactiva."))
-    target_kind = (getattr(target_bank_account, "account_kind", None) or "bank").strip().lower()
-    if target_kind != "bank":
-        raise ValueError(_("La cuenta destino debe ser una cuenta bancaria."))
-    if payment_type == "internal_transfer":
-        source_bank_account = database.session.get(BankAccount, bank_account_id)
-        if source_bank_account and source_bank_account.id == target_bank_account.id:
-            raise ValueError(_("La cuenta bancaria de origen y destino deben ser distintas."))
-        if not target_bank_account.currency:
-            raise ValueError(_("La cuenta bancaria destino no tiene moneda configurada."))
-
-
-def _validate_payment_party(
-    *, payment_type: str, party_type: str | None, party_id: str | None, company: str | None = None
-) -> None:
-    """Validate party role, activity, and company authorization for a payment."""
-    if payment_type in ("pay", "receive") and (not party_type or not party_id):
-        raise ValueError(_("El tercero es obligatorio para pagos y cobros."))
-    if party_id and party_type not in ("supplier", "customer"):
-        raise ValueError(_("El tipo de tercero del pago no es válido."))
-    if not party_id:
-        return
-    party = database.session.get(Party, party_id)
-    role_is_valid = bool(party and party_type and (party.is_supplier if party_type == "supplier" else party.is_customer))
-    if not party or not party.is_active or not role_is_valid:
-        raise ValueError(_("El tercero seleccionado no está activo o no tiene el rol indicado."))
-    company_party = database.session.execute(
-        database.select(CompanyParty).filter_by(company=company, party_id=party_id, is_active=True)
-    ).scalar_one_or_none()
-    if company_party is None:
-        raise ValueError(_("El tercero no está habilitado para la compañía del pago."))
-
-
 def _save_payment_references(
     payment: PaymentEntry,
     lines: list[dict] | None = None,
@@ -3986,7 +3834,9 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         raise ValueError(_("La compañía es obligatoria."))
     exige_acceso_compania("cash", str(company), "crear", allow_unauthenticated=True)
 
-    _validate_payment_header(
+    from cacao_accounting.document_flow.payment import validate_payment_header
+
+    validate_payment_header(
         payment_type=payment_type,
         company=company,
         bank_account_id=bank_account_id,
@@ -4146,7 +3996,9 @@ def _get_payment_currency(currency: str | None, bank_account_id: str | None) -> 
     """
     if not currency:
         raise ValueError(_("La moneda del pago es obligatoria."))
-    _validate_payment_currency(currency)
+    from cacao_accounting.document_flow.payment import validate_payment_currency
+
+    validate_payment_currency(currency)
     bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
     if bank_account and bank_account.currency and bank_account.currency != currency:
         raise ValueError(_("La moneda seleccionada no coincide con la moneda de la cuenta."))
@@ -4368,3 +4220,8 @@ def _refresh_bank_transaction_reconciliation(transaction: BankTransaction) -> No
         .order_by(ReconciliationItem.created, ReconciliationItem.id)
         .limit(1)
     ).scalar_one_or_none()
+
+
+# El dominio de pagos ejecuta los hooks registrados al cancelar un pago; Bancos
+# aporta la limpieza de conciliaciones y relaciones sin que el core lo importe.
+register_payment_cancellation_hook(_apply_payment_cancellation_hooks)
