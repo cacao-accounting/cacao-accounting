@@ -125,44 +125,51 @@
 {# Ayuda a renderizar la barra lateral en las páginas de la aplicación #}
 {% macro barralateral() -%}
 <nav id="BarraLateralMenu" class="ca-sidebar">
+  <div class="ca-sidebar-controls d-none d-md-flex">
+    <button id="ca-sidebar-toggle" class="ca-sidebar-toggle" type="button" aria-expanded="true"
+      aria-controls="BarraLateralMenu" title="{{ _('Colapsar barra lateral') }}"
+      aria-label="{{ _('Colapsar barra lateral') }}">
+      <i class="bi bi-layout-sidebar-inset" aria-hidden="true"></i>
+    </button>
+  </div>
   <ul class="nav">
     {% if validar_modulo_activo("accounting") and permisos(modulo=id_modulo("accounting"), usuario=usuario.id).autorizado -%}
     <li class="nav-item">
-      <a href="{{ url_for('contabilidad.conta') }}" class="nav-link {% if request.blueprint == 'contabilidad' %}active{% endif %}">
+      <a href="{{ url_for('contabilidad.conta') }}" aria-label="{{ _('Contabilidad') }}" class="nav-link {% if request.blueprint == 'contabilidad' %}active{% endif %}">
         <i class="bi bi-book"></i>
-        {{ _('Contabilidad') }}
+        <span class="ca-sidebar-text">{{ _('Contabilidad') }}</span>
       </a>
     </li>
     {%- endif %}
     {% if validar_modulo_activo("cash") and permisos(modulo=id_modulo("cash"), usuario=usuario.id).autorizado %}
     <li class="nav-item">
-      <a href="{{ url_for('bancos.bancos_') }}" class="nav-link {% if request.blueprint == 'bancos' %}active{% endif %}">
+      <a href="{{ url_for('bancos.bancos_') }}" aria-label="{{ _('Caja y Bancos') }}" class="nav-link {% if request.blueprint == 'bancos' %}active{% endif %}">
         <i class="bi bi-bank"></i>
-        {{ _('Caja y Bancos') }}
+        <span class="ca-sidebar-text">{{ _('Caja y Bancos') }}</span>
       </a>
     </li>
     {%- endif %}
     {% if validar_modulo_activo("purchases") and permisos(modulo=id_modulo("purchases"), usuario=usuario.id).autorizado %}
     <li class="nav-item">
-      <a href="{{ url_for('compras.compras_') }}" class="nav-link {% if request.blueprint == 'compras' %}active{% endif %}">
+      <a href="{{ url_for('compras.compras_') }}" aria-label="{{ _('Compras') }}" class="nav-link {% if request.blueprint == 'compras' %}active{% endif %}">
         <i class="bi bi-cart4"></i>
-        {{ _('Compras') }}
+        <span class="ca-sidebar-text">{{ _('Compras') }}</span>
       </a>
     </li>
     {%- endif %}
     {% if validar_modulo_activo("inventory") and permisos(modulo=id_modulo("inventory"), usuario=usuario.id).autorizado -%}
     <li class="nav-item">
-      <a href="{{ url_for('inventario.inventario_') }}" class="nav-link {% if request.blueprint == 'inventario' %}active{% endif %}">
+      <a href="{{ url_for('inventario.inventario_') }}" aria-label="{{ _('Inventarios') }}" class="nav-link {% if request.blueprint == 'inventario' %}active{% endif %}">
         <i class="bi bi-shop"></i>
-        {{ _('Inventarios') }}
+        <span class="ca-sidebar-text">{{ _('Inventarios') }}</span>
       </a>
     </li>
     {%- endif %}
     {% if validar_modulo_activo("sales") and permisos(modulo=id_modulo("sales"), usuario=usuario.id).autorizado %}
     <li class="nav-item">
-      <a href="{{ url_for('ventas.ventas_') }}" class="nav-link {% if request.blueprint == 'ventas' %}active{% endif %}">
+      <a href="{{ url_for('ventas.ventas_') }}" aria-label="{{ _('Ventas') }}" class="nav-link {% if request.blueprint == 'ventas' %}active{% endif %}">
         <i class="bi bi-handbag"></i>
-        {{ _('Ventas') }}
+        <span class="ca-sidebar-text">{{ _('Ventas') }}</span>
       </a>
     </li>
     {%- endif %}
@@ -170,9 +177,9 @@
     {% for modulo in modulos_extra -%}
     {% if validar_modulo_activo(modulo.nombre_modulo) and tiene_acceso_bi_empresa(modulo.nombre_modulo, usuario.id) -%}
     <li class="nav-item">
-      <a href="{{ url_for( modulo.url ) }}" class="nav-link">
+      <a href="{{ url_for( modulo.url ) }}" aria-label="{{ modulo.nombre }}" class="nav-link">
         {{ modulo.icon}}
-        {{ modulo.nombre }}
+        <span class="ca-sidebar-text">{{ modulo.nombre }}</span>
       </a>
     </li>
     {%- endif %}
@@ -180,9 +187,9 @@
     {%- endif %}
     {% if validar_modulo_activo("admin") and permisos(modulo=id_modulo("admin"), usuario=usuario.id).autorizado -%}
     <li class="nav-item">
-      <a href="{{ url_for('admin.admin_') }}" class="nav-link {% if request.blueprint == 'admin' %}active{% endif %}">
+      <a href="{{ url_for('admin.admin_') }}" aria-label="{{ _('Administración') }}" class="nav-link {% if request.blueprint == 'admin' %}active{% endif %}">
         <i class="bi bi-gear"></i>
-        {{ _('Administración') }}
+        <span class="ca-sidebar-text">{{ _('Administración') }}</span>
         {% set ap_count = pending_approval_count() %}
         {% if ap_count > 0 %}
         <span class="ca-approval-count" data-status="pending_approval"
@@ -205,6 +212,43 @@
     </li>
   </ul>
 </nav>
+<script>
+  (function () {
+    var sidebar = document.getElementById('BarraLateralMenu');
+    var toggle = document.getElementById('ca-sidebar-toggle');
+    var desktop = window.matchMedia('(min-width: 768px)');
+    if (!sidebar || !toggle) return;
+
+    function setCollapsed(collapsed) {
+      sidebar.classList.toggle('is-collapsed', collapsed);
+      document.documentElement.classList.toggle('ca-sidebar-collapsed', collapsed);
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      var label = collapsed ? '{{ _('Expandir barra lateral') }}' : '{{ _('Colapsar barra lateral') }}';
+      toggle.setAttribute('aria-label', label);
+      toggle.setAttribute('title', label);
+      toggle.querySelector('i').className = collapsed
+        ? 'bi bi-layout-sidebar-inset-reverse'
+        : 'bi bi-layout-sidebar-inset';
+    }
+
+    function applyBreakpoint() {
+      if (!desktop.matches) setCollapsed(false);
+    }
+
+    toggle.addEventListener('click', function () {
+      setCollapsed(!sidebar.classList.contains('is-collapsed'));
+    });
+    sidebar.addEventListener('focusin', function (event) {
+      if (event.target.closest('.nav-link')) sidebar.classList.add('has-nav-focus');
+    });
+    sidebar.addEventListener('focusout', function (event) {
+      if (!event.target.closest('.nav-link')) return;
+      var nextFocus = event.relatedTarget;
+      sidebar.classList.toggle('has-nav-focus', Boolean(nextFocus && nextFocus.closest('.nav-link')));
+    });
+    desktop.addEventListener('change', applyBreakpoint);
+  })();
+</script>
 {%- endmacro %}
 
 

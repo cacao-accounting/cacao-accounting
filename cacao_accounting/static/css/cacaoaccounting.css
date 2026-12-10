@@ -285,7 +285,7 @@ h6 { font-size: .9rem; color: var(--ca-text-secondary); }
   overflow-x: hidden;
   z-index: 100;
   padding: .5rem 0 1rem;
-  transition: background .25s;
+  transition: background .25s, width .25s;
 }
 
 .ca-sidebar .nav {
@@ -293,6 +293,32 @@ h6 { font-size: .9rem; color: var(--ca-text-secondary); }
   padding: .5rem 0;
 }
 .ca-sidebar .nav-item { width: 100%; }
+
+.ca-sidebar-controls {
+  justify-content: flex-end;
+  padding: 0 .65rem;
+}
+
+.ca-sidebar-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ca-sidebar-icon);
+  background: transparent;
+  cursor: pointer;
+}
+
+.ca-sidebar-toggle:hover,
+.ca-sidebar-toggle:focus-visible {
+  color: var(--ca-sidebar-hover-icon);
+  background: var(--ca-sidebar-hover-bg);
+}
+
+.ca-sidebar-toggle:focus-visible { outline: 2px solid var(--ca-sidebar-active-border); }
 
 .ca-sidebar .nav-link {
   display: flex !important;
@@ -332,6 +358,40 @@ h6 { font-size: .9rem; color: var(--ca-text-secondary); }
   font-weight: 600 !important;
 }
 .ca-sidebar .nav-link.active i { color: var(--ca-sidebar-active-border) !important; }
+
+@media (min-width: 768px) {
+  html.ca-sidebar-collapsed { --ca-content-margin-left: 64px; }
+
+  .ca-sidebar.is-collapsed { width: 64px !important; }
+
+  .ca-sidebar.is-collapsed:hover,
+  .ca-sidebar.is-collapsed.has-nav-focus { width: var(--ca-sidebar-width) !important; }
+
+  .ca-sidebar.is-collapsed .ca-sidebar-controls { justify-content: center; }
+
+  .ca-sidebar.is-collapsed .nav-link {
+    justify-content: center;
+    gap: 0 !important;
+    padding-right: .5rem !important;
+    padding-left: .5rem !important;
+  }
+
+  .ca-sidebar.is-collapsed .ca-sidebar-text,
+  .ca-sidebar.is-collapsed .ca-approval-count { display: none; }
+
+  .ca-sidebar.is-collapsed:hover .nav-link,
+  .ca-sidebar.is-collapsed.has-nav-focus .nav-link {
+    justify-content: flex-start;
+    gap: .65rem !important;
+    padding-right: 1.1rem !important;
+    padding-left: 1.1rem !important;
+  }
+
+  .ca-sidebar.is-collapsed:hover .ca-sidebar-text,
+  .ca-sidebar.is-collapsed.has-nav-focus .ca-sidebar-text,
+  .ca-sidebar.is-collapsed:hover .ca-approval-count,
+  .ca-sidebar.is-collapsed.has-nav-focus .ca-approval-count { display: inline; }
+}
 
 /* Sidebar section divider label */
 .ca-sidebar-label {

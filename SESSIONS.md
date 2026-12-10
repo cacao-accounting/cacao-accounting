@@ -244,3 +244,9 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - `docs/redis_data_cache.md`: contrato de caché.
 - `docs/precision_contract.md`: contrato de precisión decimal.
 
+## Interfaz
+
+- **Barra lateral en escritorio**: puede colapsarse a una columna de iconos desde 768 px; al pasar el mouse o
+  enfocarla con teclado muestra las etiquetas temporalmente. El ajuste solo dura mientras la página está abierta.
+  En móvil se conserva el menú colapsable existente.
+

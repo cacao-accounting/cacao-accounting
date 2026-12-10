@@ -29303,3 +29303,9 @@ msgstr "Bank deposit"
 
 msgid "Nota de crédito bancaria"
 msgstr "Bank credit note"
+
+msgid "Colapsar barra lateral"
+msgstr "Collapse sidebar"
+
+msgid "Expandir barra lateral"
+msgstr "Expand sidebar"
