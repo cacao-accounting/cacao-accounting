@@ -29,6 +29,7 @@ from cacao_accounting.database import (
     ComprobanteContable,
     Currency,
     DocumentRelation,
+    Entity,
     ExchangeRate,
     GLEntry,
     Item,
@@ -1546,6 +1547,435 @@ def test_cobro_sin_asignacion_se_reporta_como_anticipo_ar(request, environment_f
                 "-20.00000000"
             )
             assert gl_entries
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            database.session.commit()
+        app.config["MODO_ESCRITORIO"] = original_mode
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
+
+
+def _asegurar_tasa_usd(rate_date: date, rate: Decimal) -> None:
+    """Garantiza la tasa directa e inversa USD/NIO para la fecha indicada."""
+    for origin, destination, value in (("USD", "NIO", rate), ("NIO", "USD", Decimal("1") / rate)):
+        existing = database.session.execute(
+            database.select(ExchangeRate).filter_by(origin=origin, destination=destination, date=rate_date)
+        ).scalar_one_or_none()
+        if existing is None:
+            database.session.add(ExchangeRate(origin=origin, destination=destination, date=rate_date, rate=value))
+        else:
+            existing.rate = value
+
+
+def _crear_banco_en_moneda(currency: str) -> str:
+    """Crea una cuenta GL y su cuenta bancaria en la moneda indicada."""
+    suffix = uuid4().hex[:8]
+    cuenta_gl = Accounts(
+        entity="cacao",
+        code=f"BANK-{currency}-{suffix}",
+        name=f"Banco {currency} {suffix}",
+        classification="asset",
+        account_type="bank",
+        currency=currency,
+        group=False,
+        active=True,
+        enabled=True,
+    )
+    banco = Bank(name=f"Banco {currency} {suffix}", is_active=True)
+    database.session.add_all([cuenta_gl, banco])
+    database.session.flush()
+    cuenta_bancaria = BankAccount(
+        company="cacao",
+        bank_id=banco.id,
+        account_name=f"Cuenta {currency}",
+        account_no=f"{currency}-{suffix}",
+        currency=currency,
+        gl_account_id=cuenta_gl.id,
+        is_active=True,
+    )
+    database.session.add(cuenta_bancaria)
+    database.session.commit()
+    return str(cuenta_bancaria.id)
+
+
+def _libros_activos_cacao() -> dict[str, str]:
+    """Devuelve el identificador y la moneda de cada libro activo de la compañía."""
+    books = database.session.scalars(database.select(Book).where(Book.entity == "cacao", Book.status == "activo")).all()
+    return {str(book.id): str(book.currency) for book in books}
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_anticipo_usd_se_presenta_en_moneda_primaria_y_valora_cada_libro_2595(request, environment_fixture):
+    """El reporte operativo consolida en la moneda primaria y cada libro conserva su valoración."""
+    escenario = request.getfixturevalue(environment_fixture)
+    app = escenario.app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    original_mode = app.config.get("MODO_ESCRITORIO")
+    original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    app.config["MODO_ESCRITORIO"] = False
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    libro_secundario_id = str(escenario.book_secondary.id)
+    try:
+        with app.app_context():
+            _asegurar_tasa_usd(date(2026, 5, 20), Decimal("37"))
+            libro_secundario = database.session.get(Book, libro_secundario_id)
+            assert libro_secundario is not None
+            libro_secundario.currency = "USD"
+            database.session.commit()
+            banco_usd = _crear_banco_en_moneda("USD")
+
+        payment_id = _pagar(
+            client,
+            ids,
+            advance=True,
+            amount="10",
+            options={
+                "bank_account_id": banco_usd,
+                "currency": "USD",
+                "posting_date": "2026-05-20",
+            },
+        )
+        _aprobar(client, payment_id)
+
+        with app.app_context():
+            database.session.remove()
+            from cacao_accounting.document_flow.payment import payment_reconciliation_candidates
+            from cacao_accounting.reportes.services import (
+                AgingFilters,
+                SubledgerFilters,
+                get_aging_report,
+                get_ar_ap_subledger,
+            )
+
+            payment = database.session.get(PaymentEntry, payment_id)
+            assert payment is not None and payment.docstatus == 1
+            assert payment.is_advance is True
+            assert payment.unallocated_amount == Decimal("10")
+            assert payment.base_paid_amount == Decimal("370")
+
+            filtros = SubledgerFilters(
+                company="cacao",
+                party_type="supplier",
+                party_id=ids["proveedor"],
+                as_of_date=date(2026, 5, 20),
+            )
+            subledger = get_ar_ap_subledger(filtros)
+            payment_row = next(row for row in subledger.rows if row.source_id == payment_id)
+            assert payment_row.values["transaction_currency"] == "USD"
+            assert payment_row.values["currency"] == "NIO"
+            assert payment_row.values["outstanding_amount"] == Decimal("-370")
+
+            aging = get_aging_report(
+                AgingFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 20),
+                )
+            )
+            aging_row = next(row for row in aging.rows if row.source_id == payment_id)
+            assert aging_row.values["outstanding_amount"] == Decimal("-370")
+
+            candidates = payment_reconciliation_candidates(company="cacao", party_type="supplier", party_id=ids["proveedor"])
+            assert [(row["payment_id"], row["unallocated_amount"]) for row in candidates["payments"]] == [
+                (payment_id, "10.00000000")
+            ]
+
+            libros = _libros_activos_cacao()
+            book_entries = database.session.scalars(
+                database.select(ARAPLedgerBookEntry)
+                .join(ARAPLedgerEntry, ARAPLedgerBookEntry.ledger_entry_id == ARAPLedgerEntry.id)
+                .where(
+                    ARAPLedgerEntry.document_type == "payment_entry",
+                    ARAPLedgerEntry.document_id == payment_id,
+                )
+            ).all()
+            assert {entry.ledger_id for entry in book_entries} == set(libros)
+            for entry in book_entries:
+                assert entry.document_currency == "USD"
+                assert entry.book_currency == libros[entry.ledger_id]
+                expected_rate = Decimal("37") if libros[entry.ledger_id] == "NIO" else Decimal("1")
+                expected_book_amount = Decimal("370") if libros[entry.ledger_id] == "NIO" else Decimal("10")
+                assert entry.exchange_rate == expected_rate
+                assert abs(entry.book_amount) == expected_book_amount
+
+            bank_account = database.session.get(BankAccount, banco_usd)
+            assert bank_account is not None
+            gl_rows = database.session.scalars(
+                database.select(GLEntry).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == payment_id,
+                    GLEntry.is_cancelled.is_(False),
+                )
+            ).all()
+            assert {row.ledger_id for row in gl_rows} == set(libros)
+            for book_id, book_currency in libros.items():
+                book_rows = [row for row in gl_rows if row.ledger_id == book_id]
+                assert sum((row.debit for row in book_rows), Decimal("0")) == sum(
+                    (row.credit for row in book_rows), Decimal("0")
+                )
+                bank_line = next(row for row in book_rows if row.account_id == bank_account.gl_account_id)
+                expected_book_amount = Decimal("370") if book_currency == "NIO" else Decimal("10")
+                assert bank_line.credit == expected_book_amount
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            defaults.exchange_loss_account_id = ids["previous_exchange_loss"]
+            libro_secundario = database.session.get(Book, libro_secundario_id)
+            if libro_secundario is not None:
+                libro_secundario.currency = "NIO"
+            database.session.commit()
+        app.config["MODO_ESCRITORIO"] = original_mode
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
+
+
+def _crear_compania_ajena_con_anticipo() -> dict[str, str]:
+    """Crea una segunda compañía con anticipo abierto, factura, libro y GL propios."""
+    suffix = uuid4().hex[:6]
+    company = f"b{suffix}"
+    database.session.add(
+        Entity(
+            code=company,
+            name=f"Otra {suffix}",
+            company_name=f"Compañía Ajena {suffix}",
+            tax_id=f"TAX-{suffix}",
+            currency="NIO",
+            enabled=True,
+        )
+    )
+    database.session.flush()
+    libro = Book(
+        entity=company,
+        code=f"B{suffix}",
+        name=f"Libro ajeno {suffix}",
+        status="activo",
+        is_primary=True,
+        currency="NIO",
+    )
+    cuenta = Accounts(
+        entity=company,
+        code=f"1102{suffix}",
+        name=f"Banco ajeno {suffix}",
+        classification="asset",
+        account_type="bank",
+        currency="NIO",
+        group=False,
+        active=True,
+        enabled=True,
+    )
+    tercero = Party(code=f"PRV-{suffix}", name=f"Proveedor Ajeno {suffix}", is_supplier=True, is_active=True)
+    database.session.add_all([libro, cuenta, tercero])
+    database.session.flush()
+    database.session.add(CompanyParty(company=company, party_id=tercero.id, is_active=True))
+    pago = PaymentEntry(
+        company=company,
+        payment_type="pay",
+        posting_date=date(2026, 5, 15),
+        docstatus=1,
+        party_type="supplier",
+        party_id=tercero.id,
+        party_name=tercero.name,
+        currency="NIO",
+        transaction_currency="NIO",
+        base_currency="NIO",
+        paid_amount=Decimal("50"),
+        base_paid_amount=Decimal("50"),
+        exchange_rate=Decimal("1"),
+        document_no=f"PAY-AJENO-{suffix}",
+        is_advance=True,
+        unallocated_amount=Decimal("50"),
+    )
+    database.session.add(pago)
+    database.session.flush()
+    database.session.add(
+        ARAPLedgerEntry(
+            company=company,
+            ledger_type="AP",
+            party_type="supplier",
+            party_id=tercero.id,
+            document_type="payment_entry",
+            document_id=pago.id,
+            document_no=pago.document_no,
+            posting_date=date(2026, 5, 15),
+            event_type="opening",
+            currency="NIO",
+            document_amount=Decimal("-50"),
+        )
+    )
+    database.session.add_all(
+        [
+            GLEntry(
+                company=company,
+                ledger_id=libro.id,
+                account_id=cuenta.id,
+                posting_date=date(2026, 5, 15),
+                debit=Decimal("50"),
+                credit=Decimal("0"),
+                voucher_type="payment_entry",
+                voucher_id=pago.id,
+                party_type="supplier",
+                party_id=tercero.id,
+            ),
+            GLEntry(
+                company=company,
+                ledger_id=libro.id,
+                account_id=cuenta.id,
+                posting_date=date(2026, 5, 15),
+                debit=Decimal("0"),
+                credit=Decimal("50"),
+                voucher_type="payment_entry",
+                voucher_id=pago.id,
+                party_type="supplier",
+                party_id=tercero.id,
+            ),
+        ]
+    )
+    factura = PurchaseInvoice(
+        company=company,
+        posting_date=date(2026, 5, 15),
+        document_no=f"PI-AJENA-{suffix}",
+        document_type="purchase_invoice",
+        supplier_id=tercero.id,
+        supplier_name=tercero.name,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+        total=Decimal("100"),
+        base_total=Decimal("100"),
+        grand_total=Decimal("100"),
+        base_grand_total=Decimal("100"),
+        outstanding_amount=Decimal("100"),
+        base_outstanding_amount=Decimal("100"),
+        docstatus=1,
+    )
+    database.session.add(factura)
+    database.session.commit()
+    return {
+        "company": company,
+        "payment": str(pago.id),
+        "party": str(tercero.id),
+        "invoice": str(factura.id),
+        "book": str(libro.id),
+        "gl_account": str(cuenta.id),
+    }
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_aislamiento_de_compania_en_subledger_aging_candidatos_y_gl_2595(request, environment_fixture):
+    """Los reportes, candidatos y GL de una compañía no exponen datos de otra."""
+    escenario = request.getfixturevalue(environment_fixture)
+    app = escenario.app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    original_mode = app.config.get("MODO_ESCRITORIO")
+    original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    app.config["MODO_ESCRITORIO"] = False
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    try:
+        pago_cacao = _pagar(client, ids, advance=True, amount="10")
+        _aprobar(client, pago_cacao)
+        with app.app_context():
+            ajeno = _crear_compania_ajena_con_anticipo()
+            database.session.remove()
+            from cacao_accounting.document_flow.payment import payment_reconciliation_candidates
+            from cacao_accounting.document_flow.service import DocumentFlowError
+            from cacao_accounting.reportes.services import (
+                AgingFilters,
+                SubledgerFilters,
+                get_aging_report,
+                get_ar_ap_subledger,
+            )
+
+            sub_cacao = get_ar_ap_subledger(
+                SubledgerFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 15),
+                )
+            )
+            sub_cacao_ids = {row.source_id for row in sub_cacao.rows}
+            assert pago_cacao in sub_cacao_ids
+            assert ajeno["payment"] not in sub_cacao_ids
+
+            aging_cacao = get_aging_report(
+                AgingFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 15),
+                )
+            )
+            aging_cacao_ids = {row.source_id for row in aging_cacao.rows}
+            assert pago_cacao in aging_cacao_ids
+            assert ajeno["payment"] not in aging_cacao_ids
+
+            candidatos_cacao = payment_reconciliation_candidates(
+                company="cacao", party_type="supplier", party_id=ids["proveedor"]
+            )
+            assert {row["payment_id"] for row in candidatos_cacao["payments"]} == {pago_cacao}
+
+            sub_ajena = get_ar_ap_subledger(
+                SubledgerFilters(
+                    company=ajeno["company"],
+                    party_type="supplier",
+                    party_id=ajeno["party"],
+                    as_of_date=date(2026, 5, 15),
+                )
+            )
+            assert {row.source_id for row in sub_ajena.rows} == {ajeno["payment"], ajeno["invoice"]}
+            aging_ajena = get_aging_report(
+                AgingFilters(
+                    company=ajeno["company"],
+                    party_type="supplier",
+                    party_id=ajeno["party"],
+                    as_of_date=date(2026, 5, 15),
+                )
+            )
+            assert {row.source_id for row in aging_ajena.rows} == {ajeno["payment"], ajeno["invoice"]}
+
+            candidatos_ajena = payment_reconciliation_candidates(
+                company=ajeno["company"], party_type="supplier", party_id=ajeno["party"]
+            )
+            assert [(row["payment_id"], row["unallocated_amount"]) for row in candidatos_ajena["payments"]] == [
+                (ajeno["payment"], "50.00000000")
+            ]
+
+            gl_cacao = database.session.scalars(database.select(GLEntry).where(GLEntry.voucher_id == pago_cacao)).all()
+            gl_ajeno = database.session.scalars(database.select(GLEntry).where(GLEntry.voucher_id == ajeno["payment"])).all()
+            assert gl_cacao and gl_ajeno
+            assert {row.company for row in gl_cacao} == {"cacao"}
+            assert {row.company for row in gl_ajeno} == {ajeno["company"]}
+
+            pago = database.session.get(PaymentEntry, pago_cacao)
+            actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+            with pytest.raises(DocumentFlowError) as error:
+                with (
+                    audit_actor(actor.id, actor.name),
+                    approved_execution(pago, actor.id),
+                ):
+                    apply_advance_to_invoice(pago_cacao, ajeno["invoice"], Decimal("5"), date(2026, 5, 15))
+            assert error.value.status_code == 409
+            assert "companias distintas" in str(error.value)
+            assert (
+                database.session.execute(
+                    database.select(PaymentReference.id).where(PaymentReference.payment_id == pago_cacao)
+                ).first()
+                is None
+            )
     finally:
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
