@@ -111,10 +111,6 @@
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       <li>
-        <a href="{{ url_for('contabilidad.asistente_cierre_mensual') }}">{{ _("Asistente de Cierre Mensual") }}</a>
-        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
-      </li>
-      <li>
         <a href="{{ url_for('contabilidad.revalorizaciones_cambiarias') }}">{{ _("Revalorización cambiaria") }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
@@ -136,7 +132,27 @@
     </ul>
   </div>
 
-  {# ── Columna 3: Presupuesto ───────────────────────── #}
+  {# ── Columna 3: Cierre ────────────────────────────── #}
+  <div class="ca-module-card ca-module-card--secondary">
+    <h5><i class="bi bi-calendar-check"></i> {{ _("Cierre") }}</h5>
+    <ul class="ca-module-links">
+
+      {% if acceso.autorizado %}
+      <li>
+        <a href="{{ url_for('contabilidad.asistente_cierre_mensual') }}">{{ _("Asistente de Cierre Mensual") }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
+      {% else %}
+      <li class="ca-no-access">
+        <span>{{ _("Asistente de Cierre Mensual") }}</span>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access', view_permission='access')) }}
+      </li>
+      {% endif %}
+
+    </ul>
+  </div>
+
+  {# ── Columna 4: Presupuesto ───────────────────────── #}
   {% if not MODO_ESCRITORIO %}
   <div class="ca-module-card ca-module-card--secondary">
     <h5><i class="bi bi-wallet2"></i> {{ _("Presupuesto") }}</h5>
@@ -162,18 +178,12 @@
   </div>
   {% endif %}
 
-  {# ── Columna 4: Reportes ──────────────────────────── #}
+  {# ── Columna 5: Reportes ──────────────────────────── #}
   <div class="ca-module-card ca-module-card--secondary">
     <h5><i class="bi bi-bar-chart-fill"></i> {{ _("Reportes") }}</h5>
     <ul class="ca-module-links">
 
       {% if acceso.autorizado %}
-      {% if is_cloud_mode() and acceso.reportes %}
-      <li>
-        <a href="{{ url_for('reportes.internal_control', company=company) }}">{{ _("Control Interno") }}</a>
-        {{ macros.module_status_badge(module_badge(access=acceso, required='reportes')) }}
-      </li>
-      {% endif %}
       <li>
         <a href="{{ url_for('reportes.account_movement', company=company) }}">{{ _("Detalle de Movimiento Contable") }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='reportes')) }}
@@ -194,6 +204,22 @@
         <a href="{{ url_for('reportes.income_statement', company=company) }}">{{ _("Estado de Resultado") }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='reportes')) }}
       </li>
+      {% else %}
+      <li class="ca-no-access">
+        <span>{{ _("Reportes") }}</span>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='reportes', view_permission='reportes')) }}
+      </li>
+      {% endif %}
+
+    </ul>
+  </div>
+
+  {# ── Columna 6: Flujo de Efectivo ─────────────────── #}
+  <div class="ca-module-card ca-module-card--secondary">
+    <h5><i class="bi bi-cash-stack"></i> {{ _("Flujo de efectivo") }}</h5>
+    <ul class="ca-module-links">
+
+      {% if acceso.autorizado %}
       <li>
         <a href="{{ url_for('reportes.cash_flow', company=company) }}">{{ _("Estado de Flujo de Efectivo") }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='reportes')) }}
@@ -204,13 +230,26 @@
       </li>
       {% else %}
       <li class="ca-no-access">
-        <span>{{ _("Reportes") }}</span>
+        <span>{{ _("Flujo de efectivo") }}</span>
         {{ macros.module_status_badge(module_badge(access=acceso, required='reportes', view_permission='reportes')) }}
       </li>
       {% endif %}
 
     </ul>
   </div>
+
+  {# ── Columna 7: Control Interno ───────────────────── #}
+  {% if is_cloud_mode() and acceso.reportes and acceso.autorizado %}
+  <div class="ca-module-card ca-module-card--secondary">
+    <h5><i class="bi bi-shield-check"></i> {{ _("Control Interno") }}</h5>
+    <ul class="ca-module-links">
+      <li>
+        <a href="{{ url_for('reportes.internal_control', company=company) }}">{{ _("Control Interno") }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='reportes')) }}
+      </li>
+    </ul>
+  </div>
+  {% endif %}
 
 </div>
 </div>
