@@ -262,8 +262,8 @@ def test_buscador_cuenta_gl_filtra_por_moneda_y_tipo(app, entorno_contable, auth
     assert {option["value"] for option in response.get_json()["results"]} == {expected_id}
     form_response = authenticated_client("admin").get("/cash_management/bank-account/new")
     form_html = form_response.get_data(as_text=True)
-    assert 'currency: { selector: "#currency" }' in form_html
-    assert 'filterSources: ["#company", "#account_kind", "#currency"]' in form_html
+    assert 'currency: { selector: "#currency_val" }' in form_html
+    assert 'filterSources: ["#company", "#account_kind", "#currency_val"]' in form_html
 
 
 @pytest.mark.parametrize(
