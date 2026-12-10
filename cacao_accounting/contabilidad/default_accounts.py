@@ -114,7 +114,7 @@ ACCOUNT_TYPE_ALLOWED_VOUCHERS: dict[str, frozenset[str]] = {
     "receivable": frozenset({"sales_invoice", "payment_entry", "exchange_revaluation"}),
     "payable": frozenset({"purchase_invoice", "payment_entry", "exchange_revaluation"}),
     "inventory": frozenset({"purchase_receipt", "delivery_note", "stock_entry"}),
-    "tax": frozenset({"sales_invoice", "purchase_invoice"}),
+    "tax": frozenset({"sales_invoice", "purchase_invoice", "payment_entry"}),
     "bridge": frozenset({"purchase_receipt", "purchase_invoice", "stock_entry"}),
     "purchase_settlement_variance": frozenset({"purchase_receipt", "purchase_invoice", "journal_entry"}),
     "cost_of_goods_sold": frozenset({"delivery_note"}),

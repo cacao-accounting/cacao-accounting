@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
@@ -35,8 +36,142 @@ class SettlementOptions:
     explicit_exchange_difference: Optional[Decimal] = None
 
 
+@dataclass(frozen=True)
+class PaymentReferenceBaseAmounts:
+    """Importes de una aplicación en moneda funcional."""
+
+    allocated: Decimal
+    payment: Decimal
+    exchange_difference: Decimal
+
+
+@dataclass(frozen=True)
+class PaymentReferenceAmounts:
+    """Importes de una aplicación en sus monedas documentales y funcional."""
+
+    discount: Decimal
+    adjustment: Decimal
+    difference: Decimal
+    cross_rate: Decimal
+    payment_amount: Decimal
+    base: PaymentReferenceBaseAmounts
+
+
+@dataclass(frozen=True)
+class PaymentReferenceOptions:
+    """Contexto monetario de una aplicación individual."""
+
+    document_currency: str
+    payment_currency: str
+    base_currency: str
+    document_rate: Decimal
+    payment_rate: Decimal
+    cross_rate: Decimal
+    declared_cross_rate: Decimal
+
+
 class SettlementEngine:
     """Deterministic financial settlement engine."""
+
+    def transfer_received_amount(self, amount: Decimal, source: str, destination: str, posting_date: date) -> Decimal:
+        """Valora el importe recibido en la moneda de la cuenta destino."""
+        from cacao_accounting.currency_precision import quantize_currency_amount
+        from cacao_accounting.document_flow.currency_resolver import convert_currency_amount
+
+        if not source or not destination:
+            raise ValueError(_("La moneda del pago es obligatoria."))
+        return quantize_currency_amount(convert_currency_amount(amount, source, destination, posting_date), destination)
+
+    def payment_reference_total(
+        self, references: list[dict[str, Any]], payment_currency: str, posting_date: date
+    ) -> tuple[Decimal | None, list[str]]:
+        """Prepara el total de referencias usando conversiones a la fecha del pago."""
+        from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
+        from cacao_accounting.document_flow.currency_resolver import MissingConversionRateError, convert_currency_amount
+
+        total = Decimal("0")
+        warnings: list[str] = []
+        for reference in references:
+            origin = str(reference.get("currency") or "")
+            try:
+                converted = convert_currency_amount(
+                    Decimal(str(reference["pending_amount"])), origin, payment_currency, posting_date
+                )
+            except (CurrencyPrecisionError, MissingConversionRateError):
+                warnings.append(
+                    _(
+                        "No se pudo convertir el saldo de %(document)s de %(origin)s a %(destination)s: "
+                        "registre una tasa de cambio válida o capture el importe manualmente."
+                    )
+                    % {
+                        "document": reference.get("document_no") or reference["reference_id"],
+                        "origin": origin,
+                        "destination": payment_currency,
+                    }
+                )
+                continue
+            total += converted
+        if warnings:
+            return None, warnings
+        return quantize_currency_amount(total, payment_currency), warnings
+
+    def early_payment_discount_limit(
+        self,
+        allocated: Decimal,
+        invoice_date: date | None,
+        payment_date: date,
+        discount_days: int | None,
+        discount_percent: Decimal | None,
+    ) -> Decimal:
+        """Calcula el máximo de pronto pago elegible para una referencia."""
+        if invoice_date is None or discount_days is None or discount_percent is None:
+            return Decimal("0")
+        if payment_date > invoice_date + timedelta(days=discount_days):
+            return Decimal("0")
+        return allocated * discount_percent / Decimal("100")
+
+    def calculate_payment_reference(
+        self,
+        allocated: Decimal,
+        discount: Decimal,
+        adjustment: Decimal,
+        difference: Decimal,
+        options: PaymentReferenceOptions,
+    ) -> PaymentReferenceAmounts:
+        """Valora una aplicación usando tasas documentales y de liquidación distintas."""
+        from cacao_accounting.currency_precision import quantize_currency_amount
+
+        quantum = Decimal("0.000000001")
+        if options.cross_rate <= 0:
+            raise ValueError(_("La tasa de cambio de la referencia debe ser mayor que cero."))
+        if options.declared_cross_rate > 0 and options.declared_cross_rate.quantize(quantum) != options.cross_rate.quantize(
+            quantum
+        ):
+            raise ValueError(
+                _(
+                    "La tasa de cambio de la referencia no corresponde a la tasa vigente del documento "
+                    "y del pago; actualice el formulario antes de guardar."
+                )
+            )
+        discount = quantize_currency_amount(discount, options.document_currency)
+        adjustment = quantize_currency_amount(adjustment, options.document_currency)
+        difference = quantize_currency_amount(difference, options.document_currency)
+        cash_document = quantize_currency_amount(allocated - discount - adjustment, options.document_currency)
+        if cash_document < 0:
+            raise ValueError(_("Los ajustes no pueden superar el importe aplicado."))
+        cash = quantize_currency_amount(cash_document * options.cross_rate, options.payment_currency)
+        base_allocated = quantize_currency_amount(allocated * options.document_rate, options.base_currency)
+        base_cash = quantize_currency_amount(cash * options.payment_rate, options.base_currency)
+        base_adjustments = quantize_currency_amount((discount + adjustment) * options.document_rate, options.base_currency)
+        fx = quantize_currency_amount(base_allocated - base_adjustments - base_cash, options.base_currency)
+        return PaymentReferenceAmounts(
+            discount,
+            adjustment,
+            difference,
+            options.cross_rate,
+            cash,
+            PaymentReferenceBaseAmounts(base_allocated, base_cash, fx),
+        )
 
     def calculate(
         self,
@@ -139,7 +274,7 @@ class SettlementEngine:
             document_rate=document_rate,
             settlement_rate=settlement_rate,
         )
-        if unallocated_difference > 0:
+        if unallocated_difference > 0 and not foreign_settlement:
             errors.append(
                 "El efectivo declarado, las retenciones y el descuento no cuadran con la liquidación. "
                 "Registre la diferencia mediante un ajuste contable explícito."
@@ -147,6 +282,9 @@ class SettlementEngine:
         exchange_values = self._exchange_components(
             open_balance=open_balance,
             settlement_amount=settlement_amount,
+            cash_amount=cash_amount,
+            withholding_total=withholding_total,
+            payment_discount_amount=payment_discount_amount,
             document_total=document_total,
             proportion=proportion,
             transaction_direction=transaction_direction,
@@ -195,11 +333,17 @@ class SettlementEngine:
         audit_trail: list[AuditStep],
         step_counter: int,
     ) -> tuple[list[SettlementLine], list[AuditStep], Decimal, int]:
-        """Calcula retenciones y componentes de settlement proporcionales."""
+        """Calcula retenciones y conserva los importes canonizados en snapshots."""
         withholding_total = Decimal("0")
         for rule in withholding_rules:
-            rule_base = rounding_manager.round(document_total * proportion, context_key="fiscal")
-            amount = rounding_manager.round(rule_base * rule.rate / Decimal("100"), context_key="fiscal")
+            if rule.calculation_method == "manual":
+                rule_base = rounding_manager.round(rule.base_amount, context_key="fiscal")
+                amount = rounding_manager.round(rule.amount, context_key="fiscal")
+                formula = f"snapshot base {rule_base}, amount {amount}"
+            else:
+                rule_base = rounding_manager.round(document_total * proportion, context_key="fiscal")
+                amount = rounding_manager.round(rule_base * rule.rate / Decimal("100"), context_key="fiscal")
+                formula = f"({document_total} * {proportion}) * {rule.rate}%"
             settlement_lines.append(
                 SettlementLine(
                     line_id=f"SETTLE-{step_counter:03}",
@@ -219,7 +363,7 @@ class SettlementEngine:
                 AuditStep(
                     step=step_counter,
                     concept=rule.concept,
-                    formula=f"({document_total} * {proportion}) * {rule.rate}%",
+                    formula=formula,
                     base_amount=rule_base,
                     rate=rule.rate,
                     result=amount,
@@ -340,6 +484,9 @@ class SettlementEngine:
         *,
         open_balance: Decimal,
         settlement_amount: Decimal,
+        cash_amount: Decimal,
+        withholding_total: Decimal,
+        payment_discount_amount: Decimal,
         document_total: Decimal,
         proportion: Decimal,
         transaction_direction: Optional[str],
@@ -353,7 +500,11 @@ class SettlementEngine:
     ) -> Optional[tuple[Decimal, Decimal, Decimal]]:
         """Calcula diferencia realizada, no realizada y saldo remanente."""
         del settlement_currency
-        if not self._uses_foreign_currency(document_currency, company_currency) and not foreign_settlement:
+        document_is_functional = not self._uses_foreign_currency(document_currency, company_currency)
+        if document_is_functional:
+            carried_balance_company = rounding_manager.round(open_balance * proportion, context_key="accounting")
+            if foreign_settlement:
+                return Decimal("0"), Decimal("0"), open_balance - carried_balance_company
             return Decimal("0"), Decimal("0"), open_balance - settlement_amount
         if foreign_settlement and (not document_rate or not settlement_rate or settlement_rate <= 0):
             return None
@@ -361,7 +512,9 @@ class SettlementEngine:
         unrealized_rate = settlement_rate
         if foreign_settlement:
             effective_settlement_rate = settlement_rate or Decimal("0")
-            settlement_for_difference = settlement_amount * (document_rate or Decimal("1")) / effective_settlement_rate
+            actual_settlement_value = cash_amount * effective_settlement_rate
+            document_settlement_value = (withholding_total + payment_discount_amount) * (document_rate or Decimal("1"))
+            settlement_for_difference = (actual_settlement_value + document_settlement_value) / effective_settlement_rate
             unrealized_rate = document_rate
         exchange_difference, carried_balance_company = self._calculate_exchange_difference(
             open_balance=open_balance,

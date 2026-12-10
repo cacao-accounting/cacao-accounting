@@ -18,16 +18,17 @@ from cacao_accounting.database import (
     BankAccount,
     BankMatchingRule,
     BankTransaction,
+    Book,
     Entity,
-    ExchangeRate,
     GLEntry,
     PaymentEntry,
+    PaymentExternalReference,
     Reconciliation,
     ReconciliationItem,
     database,
 )
-from cacao_accounting.currency_precision import currency_decimals
-from cacao_accounting.numbers import money_quantum
+from cacao_accounting.control_review_service import register_review_executor
+from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cancellation_scope import effective_gl_scope
 from cacao_accounting.ledger_queries import primary_ledger_id
 from cacao_accounting.numbers import coerce_decimal
@@ -171,70 +172,63 @@ def _gl_amount(entry: GLEntry) -> Decimal:
 
 
 def _lookup_exchange_rate(origin: str, destination: str, posting_date: date) -> Decimal | None:
-    """Look up the latest valid historical rate, including an inverse pair."""
-    if origin == destination:
-        return Decimal("1")
+    """Use the canonical resolver while keeping missing rates optional to candidate search."""
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        MissingConversionRateError,
+        resolve_conversion_rate,
+    )
 
-    def latest_rate(source: str, target: str) -> Decimal | None:
-        row = (
-            database.session.execute(
-                select(ExchangeRate)
-                .where(ExchangeRate.origin == source, ExchangeRate.destination == target, ExchangeRate.date <= posting_date)
-                .order_by(ExchangeRate.date.desc())
-                .with_for_update()
-            )
-            .scalars()
-            .first()
-        )
-        if row is None:
-            return None
-        value = _decimal_value(row.rate)
-        if value <= 0:
-            raise BankReconciliationError(_("El tipo de cambio debe ser mayor que cero."))
-        return value
-
-    direct = latest_rate(origin, destination)
-    if direct is not None:
-        return direct
-    inverse = latest_rate(destination, origin)
-    if inverse is not None:
-        return Decimal("1") / inverse
-    return None
+    try:
+        return resolve_conversion_rate(origin, destination, posting_date)
+    except MissingConversionRateError:
+        return None
+    except CurrencyResolverError as exc:
+        raise BankReconciliationError(str(exc)) from exc
 
 
 def _convert_gl_amount_to_bank_currency(entry: GLEntry, bank_currency: str, company_currency: str | None) -> Decimal:
     """Resolve a GL amount expressed in the bank transaction currency.
 
     When the GL entry currency differs from the bank currency, the amount is
-    converted from the entry's company currency using historical exchange rates.
+    converted from the active book's currency using historical exchange rates.
     """
-    entry_currency = str(entry.account_currency or entry.company_currency or company_currency or "")
+    book_currency = str(entry.company_currency or company_currency or "")
+    entry_currency = str(entry.account_currency or book_currency)
     account_currency_amount = entry.debit_in_account_currency or entry.credit_in_account_currency
     company_amount = _gl_amount(entry)
 
     if entry_currency == bank_currency and account_currency_amount is not None:
         return _decimal_value(account_currency_amount)
 
-    if bank_currency == company_currency:
+    if bank_currency == book_currency:
         return company_amount
 
-    if not company_currency:
+    if not book_currency:
         raise BankReconciliationError(_("La entrada GL no tiene moneda funcional para convertirla."))
 
-    # ``debit``/``credit`` are persisted in the company currency.  The
-    # account-currency amount is only authoritative when the bank itself uses
-    # that currency (handled above); otherwise convert the functional amount.
-    rate = _lookup_exchange_rate(company_currency, bank_currency, entry.posting_date)
-    if rate is None:
+    # ``debit``/``credit`` use the active book's currency. The entity's
+    # functional currency can differ, so resolve from the persisted GL context.
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        MissingConversionRateError,
+        convert_currency_amount,
+    )
+
+    try:
+        converted = convert_currency_amount(company_amount, book_currency, bank_currency, entry.posting_date)
+    except MissingConversionRateError as exc:
         raise BankReconciliationError(
             _("No existe tipo de cambio para %(company_currency)s -> %(bank_currency)s en %(posting_date)s.")
             % {
-                "company_currency": company_currency,
+                "company_currency": book_currency,
                 "bank_currency": bank_currency,
                 "posting_date": entry.posting_date,
             }
-        )
-    return (company_amount * rate).quantize(money_quantum(currency_decimals(bank_currency)))
+        ) from exc
+    except CurrencyResolverError as exc:
+        raise BankReconciliationError(str(exc)) from exc
+    return quantize_currency_amount(converted, bank_currency)
 
 
 def _bank_company(transaction: BankTransaction) -> str:
@@ -325,18 +319,20 @@ def _allocation_context(transaction: BankTransaction, company: str, reconciliati
     depender de datos ajenos a la propia asignación.
     """
     currency = _bank_currency(transaction)
-    company_currency = _company_currency(company)
+    ledger_id = primary_ledger_id(company)
+    ledger = database.session.get(Book, ledger_id)
+    ledger_currency = str(ledger.currency) if ledger and ledger.currency else _company_currency(company)
     exchange_rate: Decimal | None = None
-    if currency and company_currency:
-        if currency == company_currency:
+    if currency and ledger_currency:
+        if currency == ledger_currency:
             exchange_rate = Decimal("1")
         else:
-            exchange_rate = _lookup_exchange_rate(company_currency, currency, reconciliation_date)
+            exchange_rate = _lookup_exchange_rate(ledger_currency, currency, reconciliation_date)
     return {
         "company": company,
         "bank_account_id": transaction.bank_account_id,
         "currency": currency,
-        "ledger_id": primary_ledger_id(company),
+        "ledger_id": ledger_id,
         "direction": _bank_direction(transaction),
         "exchange_rate": exchange_rate,
     }
@@ -635,6 +631,18 @@ def _candidate_payment_amount(
     return _decimal_value(base_amount)
 
 
+def _latest_external_references(payments: Sequence[PaymentEntry]) -> dict[str, str]:
+    """Return the latest append-only external reference for each payment."""
+    if not payments:
+        return {}
+    rows = database.session.execute(
+        select(PaymentExternalReference.payment_id, PaymentExternalReference.external_reference)
+        .where(PaymentExternalReference.payment_id.in_([payment.id for payment in payments]))
+        .order_by(PaymentExternalReference.payment_id, PaymentExternalReference.version)
+    ).all()
+    return {str(payment_id): str(external_reference) for payment_id, external_reference in rows}
+
+
 def _payment_reconciliation_candidates(
     transaction: BankTransaction,
     company: str,
@@ -655,6 +663,7 @@ def _payment_reconciliation_candidates(
     if database.session.get_bind().dialect.name != "sqlite":
         payments_query = payments_query.with_for_update()
     payments = database.session.execute(payments_query).scalars().all()
+    external_references = _latest_external_references(payments)
     candidates: list[BankCandidate] = []
     bank_pending = bank_transaction_pending_amount(transaction)
     for payment in payments:
@@ -676,7 +685,7 @@ def _payment_reconciliation_candidates(
             reference_id=payment.id,
             amount=payment_amount,
             posting_date=payment.posting_date,
-            reference_no=payment.reference_no,
+            reference_no=external_references.get(str(payment.id)) or payment.reference_no,
             bank_transaction=transaction,
             pending=pending,
             bank_pending=bank_pending,
@@ -714,6 +723,8 @@ def _gl_reconciliation_candidates(
     candidates: list[BankCandidate] = []
     bank_pending = bank_transaction_pending_amount(transaction)
     for entry in _bank_gl_entries(transaction, company, date_from, date_to):
+        if _is_active_payment_gl_mirror(entry, transaction.bank_account_id):
+            continue
         if entry.bank_account_id and entry.bank_account_id != transaction.bank_account_id:
             continue
         if _gl_direction(entry) != _bank_direction(transaction):
@@ -808,8 +819,35 @@ def _populate_payment_entry_id(bank_transaction: BankTransaction | None, bank_tr
             break
 
 
+def _log_reconciliation_events(request: BankReconciliationRequest, reconciliation: Any) -> None:
+    """Registra en AuditTrail cada movimiento conciliado por el flujo manual."""
+    from cacao_accounting.audit_trail_service import log_task_event
+
+    for match in request.matches:
+        transaction = database.session.get(BankTransaction, match.bank_transaction_id)
+        if transaction is None:
+            continue
+        total = _bank_amount(transaction)
+        fully_reconciled = total > 0 and _allocated_for_source(str(transaction.id)) >= total
+        action = "reconciled" if fully_reconciled else "partially_reconciled"
+        comment = _(
+            "Conciliación bancaria aplicada contra %(target_type)s %(target_id)s "
+            "por %(amount)s (conciliación %(reconciliation_id)s)."
+        ) % {
+            "target_type": match.target_type,
+            "target_id": match.target_id,
+            "amount": match.allocated_amount,
+            "reconciliation_id": reconciliation.id,
+        }
+        log_task_event(transaction, action, comment)
+
+
 def reconcile_bank_items(
-    request: BankReconciliationRequest, *, actor_id: str | None = None, differences: list | None = None
+    request: BankReconciliationRequest,
+    *,
+    actor_id: str | None = None,
+    differences: list | None = None,
+    audit_event: bool = True,
 ) -> Any:
     """Crea una conciliacion bancaria parcial o total."""
     if not request.matches:
@@ -881,6 +919,8 @@ def reconcile_bank_items(
 
     database.session.flush()
     _update_reconciled_transactions(source_totals, request.matches)
+    if audit_event:
+        _log_reconciliation_events(request, reconciliation)
 
     return reconciliation
 
@@ -968,6 +1008,8 @@ def _add_reconciliation_match(
 def _validate_gl_reconciliation_match(match: BankReconciliationMatch, transaction: BankTransaction) -> None:
     """Validate a GL entry against the reconciled bank account."""
     entry = database.session.get(GLEntry, match.target_id)
+    if entry and _is_active_payment_gl_mirror(entry, transaction.bank_account_id):
+        raise BankReconciliationError(_("La conciliación de un pago debe vincularse con su documento de pago."))
     bank_gl_account_id = _bank_gl_account_id(transaction)
     if not entry or not bank_gl_account_id or entry.account_id != bank_gl_account_id:
         raise BankReconciliationError(_("La entrada GL no pertenece a la cuenta bancaria conciliada."))
@@ -976,6 +1018,20 @@ def _validate_gl_reconciliation_match(match: BankReconciliationMatch, transactio
     _validate_gl_entry_eligibility(entry)
     if _gl_direction(entry) != _bank_direction(transaction):
         raise BankReconciliationError(_("La entrada GL no coincide con la dirección bancaria."))
+
+
+def _is_active_payment_gl_mirror(entry: GLEntry, bank_account_id: str) -> bool:
+    """Identify a posted payment's GL representation for its own bank leg."""
+    voucher_type = str(entry.voucher_type or "").replace("_", "").lower()
+    if voucher_type != "paymententry":
+        return False
+    payment = database.session.get(PaymentEntry, entry.voucher_id)
+    return bool(
+        payment
+        and payment.company == entry.company
+        and payment.docstatus == 1
+        and _payment_belongs_to_bank(payment, bank_account_id)
+    )
 
 
 def _validate_payment_reconciliation_match(match: BankReconciliationMatch, transaction: BankTransaction) -> None:
@@ -1047,3 +1103,28 @@ def _reconciliation_pending_amounts(
         - target_totals.get(target_key, Decimal("0"))
     )
     return source_pending, target_pending
+
+
+def execute_bank_reconciliation_review(req: Any, user: Any) -> Any:
+    """Ejecuta una revision aprobada de conciliacion bancaria."""
+    from cacao_accounting.bancos.services import _post_bank_difference_adjustment
+
+    payload = req.review_payload
+    matches = [
+        BankReconciliationMatch(**{**item, "allocated_amount": Decimal(item["allocated_amount"])})
+        for item in payload["matches"]
+    ]
+    result = reconcile_bank_items(
+        BankReconciliationRequest(req.company_id, date.fromisoformat(payload["date"]), matches),
+        actor_id=str(user.id),
+        differences=payload.get("differences", []),
+    )
+    for transaction_id, amount in payload.get("differences", []):
+        transaction = database.session.get(BankTransaction, transaction_id, with_for_update=True)
+        if transaction is None:
+            raise ValueError(_("La transacción bancaria no existe."))
+        _post_bank_difference_adjustment(result.id, transaction, Decimal(amount), user_id=str(user.id))
+    return result
+
+
+register_review_executor("bank_reconciliation", execute_bank_reconciliation_review)

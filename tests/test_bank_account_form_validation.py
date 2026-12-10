@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.database import Accounts, Bank, BankAccount, database
+from cacao_accounting.database import Accounts, Bank, BankAccount, Currency, database
 
 MENSAJE_CUENTA_GL = "Seleccione una cuenta contable de tipo banco, activa y habilitada, para la compañía indicada."
 
@@ -45,11 +45,11 @@ def _crear_cuenta_gl_banco(sufijo: str, entidad: str = "cacao", **banderas) -> s
     return str(cuenta.id)
 
 
-def _enviar_cuenta_bancaria(authenticated_client, banco_id: str, **extras) -> object:
+def _enviar_cuenta_bancaria(authenticated_client, banco_id: str | None, **extras) -> object:
     """POSTea el formulario de cuenta bancaria con valores base y extras."""
     sufijo = uuid4().hex[:8]
     datos = {
-        "bank_id": banco_id,
+        "bank_id": banco_id or "",
         "company": "cacao",
         "account_name": f"Cuenta forma {sufijo}",
         "account_no": f"FB-{sufijo}",
@@ -159,6 +159,111 @@ def test_cuenta_bancaria_acepta_banco_activo(app, entorno_contable, authenticate
         assert cuenta.company == "cacao"
         assert cuenta.currency == "NIO"
         assert cuenta.account_no.startswith("FB-")
+
+
+def test_caja_efectivo_acepta_alta_sin_banco(app, entorno_contable, authenticated_client):
+    """Una cuenta de efectivo puede crearse sin referencia a banco."""
+    with app.app_context():
+        gl_caja = Accounts(
+            entity="cacao",
+            code=f"1101-{uuid4().hex[:8]}",
+            name=f"Caja forma {uuid4().hex[:8]}",
+            classification="asset",
+            account_type="cash",
+            currency="NIO",
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        database.session.add(gl_caja)
+        database.session.commit()
+        gl_caja_id = str(gl_caja.id)
+
+    response = _enviar_cuenta_bancaria(
+        authenticated_client,
+        None,
+        account_kind="cash",
+        gl_account_id=gl_caja_id,
+    )
+
+    assert response.status_code == 302
+    with app.app_context():
+        cuenta = database.session.execute(database.select(BankAccount).filter_by(gl_account_id=gl_caja_id)).scalar_one()
+        assert cuenta.account_kind == "cash"
+        assert cuenta.bank_id is None
+
+
+def test_detalle_cuenta_muestra_nombre_de_cuenta_contable(app, entorno_contable, authenticated_client):
+    """El detalle de una cuenta bancaria muestra el nombre de su cuenta GL."""
+    with app.app_context():
+        sufijo = uuid4().hex[:8]
+        gl_account = _crear_cuenta_gl_banco(sufijo)
+        banco_id = _crear_banco(sufijo)
+        bank_account = BankAccount(
+            bank_id=banco_id,
+            company="cacao",
+            account_kind="bank",
+            account_name=f"Cuenta detalle {sufijo}",
+            account_no=f"FD-{sufijo}",
+            currency="NIO",
+            gl_account_id=gl_account,
+        )
+        database.session.add(bank_account)
+        database.session.commit()
+        bank_account_id = str(bank_account.id)
+        gl_account_id = str(gl_account)
+
+    response = authenticated_client("admin").get(f"/cash_management/bank-account/{bank_account_id}")
+
+    assert response.status_code == 200
+    page = response.get_data(as_text=True)
+    assert f"Bancos forma {sufijo}" in page
+    assert gl_account_id not in page
+
+
+def test_buscador_cuenta_gl_filtra_por_moneda_y_tipo(app, entorno_contable, authenticated_client):
+    """El selector envía tipo y moneda y el catálogo respeta ambos filtros."""
+    with app.app_context():
+        sufijo = uuid4().hex[:8]
+        currency_usd = database.session.execute(database.select(Currency).filter_by(code="USD")).scalar_one_or_none()
+        if currency_usd is None:
+            database.session.add(Currency(code="USD", name="Dólar", decimals=2, active=True, default=False))
+        accounts = [
+            Accounts(
+                entity="cacao",
+                code=f"1191-{currency}-{sufijo}",
+                name=f"Selector {sufijo}",
+                classification="asset",
+                account_type="bank",
+                currency=currency,
+                active=True,
+                enabled=True,
+                group=False,
+            )
+            for currency in ("NIO", "USD")
+        ]
+        database.session.add_all(accounts)
+        database.session.commit()
+        expected_id = str(accounts[0].id)
+
+    response = authenticated_client("admin").get(
+        "/api/search-select",
+        query_string={
+            "doctype": "account",
+            "q": f"Selector {sufijo}",
+            "company": "cacao",
+            "account_type": "bank",
+            "currency": "NIO",
+            "is_active": "true",
+        },
+    )
+
+    assert response.status_code == 200
+    assert {option["value"] for option in response.get_json()["results"]} == {expected_id}
+    form_response = authenticated_client("admin").get("/cash_management/bank-account/new")
+    form_html = form_response.get_data(as_text=True)
+    assert 'currency: { selector: "#currency" }' in form_html
+    assert 'filterSources: ["#company", "#account_kind", "#currency"]' in form_html
 
 
 @pytest.mark.parametrize(

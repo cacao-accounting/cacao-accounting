@@ -109,6 +109,40 @@ def test_importe_cero_se_normaliza_a_ausente():
     assert _build_imported_deposit("0,00") is None
 
 
+def test_fila_con_deposito_y_retiro_simultaneos_se_rechaza():
+    """Una fila no puede representar dos direcciones económicas a la vez."""
+    _ensure_bank_account()
+    errores = BankStatementAdapter().validate_row(
+        {
+            "bank_account_id": ACCOUNT_ID,
+            "posting_date": date(2026, 5, 15),
+            "reference_number": "BANK-REF",
+            "description": "Fila con ambos lados",
+            "deposit": Decimal("10"),
+            "withdrawal": Decimal("5"),
+        }
+    )
+    assert "Una fila bancaria no puede contener depósito y retiro simultáneamente." in errores
+
+
+def test_el_modelo_rechaza_deposito_y_retiro_simultaneos():
+    """La restricción del modelo cubre escrituras que omiten la validación previa."""
+    from cacao_accounting.database import BankTransaction
+
+    _ensure_bank_account()
+    database.session.add(
+        BankTransaction(
+            bank_account_id=ACCOUNT_ID,
+            posting_date=date(2026, 5, 15),
+            deposit=Decimal("10"),
+            withdrawal=Decimal("5"),
+        )
+    )
+    with pytest.raises(ValueError, match="exactamente un deposito o retiro"):
+        database.session.flush()
+    database.session.rollback()
+
+
 def test_xlsx_numeric_decimal_is_distinguished_from_ambiguous_text(tmp_path):
     """Numeric XLSX cells retain numeric meaning while equivalent text stays ambiguous."""
     from openpyxl import Workbook

@@ -754,12 +754,14 @@ def assign_document_identifier(
     sequence_id = _pick_sequence_id(naming_series.id, external_context)
     # #1982: resolver y validar el contador antes de asignar el número interno;
     # una referencia inactiva no debe dejar document_no parcial.
-    counter = _resolve_external_counter(
-        naming_series_id=naming_series.id,
-        context=external_context,
-        explicit_counter_id=external_counter_id,
-        company=company_code,
-    )
+    counter = None
+    if not (external_context and external_context.get("disable_external_counter")):
+        counter = _resolve_external_counter(
+            naming_series_id=naming_series.id,
+            context=external_context,
+            explicit_counter_id=external_counter_id,
+            company=company_code,
+        )
     if counter and counter.company != company_code:
         raise IdentifierConfigurationError(_("El contador externo no pertenece a la compañía indicada."))
 

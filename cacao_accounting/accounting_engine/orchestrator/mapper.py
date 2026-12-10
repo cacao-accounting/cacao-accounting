@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from typing import Optional
 
@@ -18,7 +19,7 @@ from cacao_accounting.accounting_engine.common.context import (
 )
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
 from cacao_accounting.i18n import _
-from cacao_accounting.numbers import money_quantum
+from cacao_accounting.numbers import money_quantum, quantize_money
 
 
 class AccountingMapper:
@@ -34,11 +35,73 @@ class AccountingMapper:
         """Create a pro-forma journal entry from engine results."""
         if landed and context.document_type == "import_landed_cost":
             lines = self._map_landed_cost_lines(context, landed, fiscal)
+        elif context.event_type in {
+            "internal_transfer_confirmed",
+            "bank_debit_note_confirmed",
+            "bank_credit_note_confirmed",
+        }:
+            lines = self._map_treasury_transfer(context)
         elif settlement and context.event_type in {"payment_confirmed", "collection_confirmed", "refund_confirmed"}:
             lines = self._map_settlement_event(context, settlement)
         else:
             lines = self._map_document_event(context, fiscal, settlement)
         return self._finalize_proforma(context, lines)
+
+    def _map_treasury_transfer(self, context: CalculationContext) -> list[JournalEntryLineProforma]:
+        """Map both bank legs and the realized difference for one ledger currency."""
+        if len(context.treasury_lines) != 2:
+            raise ValueError(_("La transferencia interna requiere dos movimientos bancarios."))
+        try:
+            book_decimals = currency_decimals(context.company_currency)
+        except CurrencyPrecisionError as exc:
+            raise ValueError(_("La moneda del libro requiere precisión decimal configurada.")) from exc
+
+        lines: list[JournalEntryLineProforma] = []
+        for item in context.treasury_lines:
+            try:
+                transaction_amount = quantize_money(item.amount, currency_decimals(item.currency))
+            except CurrencyPrecisionError as exc:
+                raise ValueError(_("La moneda de la cuenta bancaria requiere precisión decimal configurada.")) from exc
+            company_amount = quantize_money(transaction_amount * item.exchange_rate, book_decimals)
+            lines.append(
+                JournalEntryLineProforma(
+                    account_id=item.account_id,
+                    debit=company_amount if item.side == "debit" else Decimal("0"),
+                    credit=company_amount if item.side == "credit" else Decimal("0"),
+                    transaction_currency=item.currency,
+                    company_currency=context.company_currency,
+                    amount_transaction_currency=transaction_amount,
+                    amount_company_currency=company_amount,
+                    exchange_rate_used=item.exchange_rate,
+                    description=item.description,
+                    bank_account_id=item.bank_account_id,
+                )
+            )
+
+        difference = sum((line.credit - line.debit for line in lines), Decimal("0"))
+        if difference and context.event_type == "internal_transfer_confirmed":
+            account_key = "exchange_loss_account_id" if difference > 0 else "exchange_gain_account_id"
+            account_id = context.references.get(account_key)
+            if not account_id:
+                raise ValueError(
+                    _("La transferencia multimoneda requiere cuentas de ganancia/pérdida cambiaria configuradas.")
+                )
+            amount = abs(difference)
+            lines.append(
+                JournalEntryLineProforma(
+                    account_id=str(account_id),
+                    debit=amount if difference > 0 else Decimal("0"),
+                    credit=amount if difference < 0 else Decimal("0"),
+                    transaction_currency=context.company_currency,
+                    company_currency=context.company_currency,
+                    amount_transaction_currency=amount,
+                    amount_company_currency=amount,
+                    exchange_rate_used=Decimal("1"),
+                    description=_("Diferencia cambiaria de transferencia interna"),
+                    is_internal_fx_difference=True,
+                )
+            )
+        return lines
 
     def _map_landed_cost_lines(
         self,
@@ -136,13 +199,15 @@ class AccountingMapper:
             str(advance_account or "") if use_advance_as_party_balance else context.references.get("party_account", "")
         )
         has_any_reference = bool(context.references.custom_references.get("has_any_reference"))
+        document_currency = context.references.get("settlement_document_currency")
+        line_context = replace(context, currency=document_currency) if document_currency else context
         return self._build_line(
-            context,
+            line_context,
             account_id,
             settlement.gross_settlement_amount,
-            side=self._settlement_balance_side(context),
+            side=self._settlement_balance_side(line_context),
             description=f"Settlement - {context.document_type}",
-            exchange_rate=self._document_exchange_rate(context),
+            exchange_rate=self._document_exchange_rate(line_context),
             # #1140: la contrapartida del excedente de un pago con referencias
             # conserva el tercero para conciliar AR/AP contra GL. Un anticipo
             # sin referencias mantiene el contrato previo (sin tercero).
@@ -434,17 +499,21 @@ class AccountingMapper:
         transaction_amount: Decimal | None = None,
         amount_is_company_currency: bool = False,
         is_internal_fx_difference: bool = False,
+        is_rounding_difference: bool = False,
+        company_amount_override: Decimal | None = None,
     ) -> JournalEntryLineProforma:
         """Create a multi-currency pro-forma line."""
         transaction_value = amount if transaction_amount is None else transaction_amount
         company_amount = amount if amount_is_company_currency else transaction_value * exchange_rate
+        if company_amount_override is not None:
+            company_amount = company_amount_override
         debit = company_amount if side == "debit" else Decimal("0")
         credit = company_amount if side == "credit" else Decimal("0")
         return JournalEntryLineProforma(
             account_id=account_id,
             debit=debit,
             credit=credit,
-            transaction_currency=context.currency,
+            transaction_currency=context.company_currency if amount_is_company_currency else context.currency,
             company_currency=context.company_currency,
             amount_transaction_currency=transaction_value,
             amount_company_currency=company_amount,
@@ -453,6 +522,7 @@ class AccountingMapper:
             description=description,
             party_id=party_id,
             is_internal_fx_difference=is_internal_fx_difference,
+            is_rounding_difference=is_rounding_difference,
         )
 
     def _finalize_proforma(
@@ -488,8 +558,15 @@ class AccountingMapper:
                 )
                 return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
         rounding_account = context.references.get("default_rounding_account_id")
-        if rounding_account and self._rounding_residual_is_explainable(context, lines, diff):
-            rounding_rate = self._document_exchange_rate(context)
+        pre_quantization_bound = Decimal(str(context.references.custom_references.get("treasury_pre_quantization_bound", "0")))
+        rounding_bound = (self._rounding_difference_bound(context, lines) or Decimal("0")) + pre_quantization_bound
+        if rounding_account and self._rounding_residual_is_explainable(context, lines, diff, rounding_bound):
+            is_treasury_event = context.event_type in {
+                "internal_transfer_confirmed",
+                "bank_debit_note_confirmed",
+                "bank_credit_note_confirmed",
+            }
+            rounding_rate = Decimal("1") if is_treasury_event else self._document_exchange_rate(context)
             lines.append(
                 self._build_line(
                     context,
@@ -499,7 +576,9 @@ class AccountingMapper:
                     description=f"Rounding Difference - {context.document_type}",
                     exchange_rate=rounding_rate,
                     transaction_amount=self._company_to_transaction(abs(diff), rounding_rate),
-                    amount_is_company_currency=True,
+                    amount_is_company_currency=is_treasury_event,
+                    is_rounding_difference=True,
+                    company_amount_override=abs(diff),
                 )
             )
             return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")
@@ -524,9 +603,10 @@ class AccountingMapper:
         context: CalculationContext,
         lines: list[JournalEntryLineProforma],
         difference: Decimal,
+        bound: Decimal | None = None,
     ) -> bool:
         """Return whether the imbalance fits final per-line quantization error."""
-        bound = cls._rounding_difference_bound(context, lines)
+        bound = cls._rounding_difference_bound(context, lines) if bound is None else bound
         return bound is not None and abs(difference) <= bound
 
     @staticmethod

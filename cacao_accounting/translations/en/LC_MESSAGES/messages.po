@@ -8496,6 +8496,10 @@ msgstr "The amount exceeds the outstanding balance of the target document."
 msgid "La entrada GL no pertenece a la cuenta bancaria conciliada."
 msgstr "The GL entry does not belong to the reconciled bank account."
 
+#: cacao_accounting/bancos/reconciliation_service.py
+msgid "La conciliación de un pago debe vincularse con su documento de pago."
+msgstr "A payment reconciliation must link to its payment document."
+
 #: cacao_accounting/bancos/reconciliation_service.py:913
 msgid "La entrada GL pertenece a otra cuenta bancaria."
 msgstr "The GL entry belongs to another bank account."
@@ -9478,6 +9482,13 @@ msgstr "The amount applied cannot be greater than the total payment amount."
 #: cacao_accounting/bancos/statement_service.py:117
 msgid "La cuenta bancaria no existe."
 msgstr "The bank account does not exist."
+
+#: cacao_accounting/bancos/reconciliation_service.py
+#, python-format
+msgid ""
+"Conciliación bancaria aplicada contra %(target_type)s %(target_id)s "
+"por %(amount)s (conciliación %(reconciliation_id)s)."
+msgstr "Bank reconciliation applied against %(target_type)s %(target_id)s for %(amount)s (reconciliation %(reconciliation_id)s)."
 
 #: cacao_accounting/bancos/statement_service.py:189
 msgid "Conciliación automática aplicada"
@@ -25643,6 +25654,9 @@ msgstr "Tax Identification:"
 msgid "Tipo de Documento:"
 msgstr "Document Type:"
 
+msgid "Tercero:"
+msgstr "Party:"
+
 #: cacao_accounting/templates/public/validation_result.html:69
 msgid "Número:"
 msgstr "Number:"
@@ -26304,11 +26318,11 @@ msgstr "Source invoice '%(source)s' does not belong to the same customer."
 #: cacao_accounting/ventas/services.py:2653
 #, python-format
 msgid ""
-"La nota de crédito (%(note_amount)s) excede el saldo pendiente de la factura"
-" origen (%(outstanding)s)."
+"La nota de crédito (%(note_amount)s) excede el importe disponible para acreditar de la factura"
+" origen (%(available)s)."
 msgstr ""
-"The credit note (%(note_amount)s) exceeds the outstanding balance of the "
-"source invoice (%(outstanding)s)."
+"The credit note (%(note_amount)s) exceeds the available amount to credit from the "
+"source invoice (%(available)s)."
 
 #: cacao_accounting/ventas/templates/ventas.html:25
 msgid "Gestiona clientes, pedidos, facturación y cuentas por cobrar."
@@ -29139,3 +29153,167 @@ msgstr "Sourcing links must be modified through the audited service."
 
 msgid "La cuenta de redondeo configurada no es una cuenta contable utilizable."
 msgstr "The configured rounding account is not a usable accounting account."
+
+msgid "Identificador del pago en el banco o recibo externo"
+msgstr "Payment identifier from the bank or external receipt"
+
+msgid "Corregir referencia externa"
+msgstr "Correct external reference"
+
+msgid "Agregar referencia externa"
+msgstr "Add external reference"
+
+msgid "Historial de referencias externas"
+msgstr "External reference history"
+
+msgid "Autor"
+msgstr "Author"
+
+msgid "Fecha y hora"
+msgstr "Date and time"
+
+msgid "Guardar referencia"
+msgstr "Save reference"
+
+msgid "La referencia inicial solo puede agregarse a un pago en borrador."
+msgstr "The initial reference can only be added to a draft payment."
+
+msgid "Solo se puede agregar una referencia a un pago aprobado."
+msgstr "A reference can only be added to an approved payment."
+
+msgid "La referencia externa no puede exceder 250 caracteres."
+msgstr "The external reference cannot exceed 250 characters."
+
+msgid "No se encontró el pago indicado."
+msgstr "The specified payment could not be found."
+
+msgid "Debe identificarse a la persona que registra la referencia externa."
+msgstr "The person recording the external reference must be identified."
+
+msgid "La referencia externa es obligatoria."
+msgstr "The external reference is required."
+
+msgid "Referencia externa guardada."
+msgstr "External reference saved."
+
+msgid "Las referencias externas de pagos son inmutables; agregue otra versión."
+msgstr "Payment external references are immutable; add another version."
+
+msgid "Las versiones de referencias externas no se pueden eliminar."
+msgstr "External reference versions cannot be deleted."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "El tipo de cuenta no es válido."
+msgstr "The account type is invalid."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "El tipo de cuenta seleccionada no corresponde al modo de pago."
+msgstr "The selected account type does not match the payment method."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta destino debe ser una cuenta bancaria."
+msgstr "The target account must be a bank account."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta es obligatoria."
+msgstr "The account is required."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta seleccionada debe tener una cuenta GL activa y en la moneda del pago."
+msgstr "The selected account must have an active GL account in the payment currency."
+
+#: cacao_accounting/contabilidad/posting_service.py:1
+msgid "La cuenta seleccionada del pago ya no es válida para la compañía y moneda."
+msgstr "The selected payment account is no longer valid for the company and currency."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta seleccionada está inactiva."
+msgstr "The selected account is inactive."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta seleccionada no existe."
+msgstr "The selected account does not exist."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La cuenta seleccionada no pertenece a la misma compañía del pago."
+msgstr "The selected account does not belong to the same payment company."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La moneda de la cuenta seleccionada debe coincidir con la moneda del pago."
+msgstr "The selected account currency must match the payment currency."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La moneda del pago es obligatoria."
+msgstr "The payment currency is required."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "La moneda seleccionada no coincide con la moneda de la cuenta."
+msgstr "The selected currency does not match the account currency."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "Seleccione un banco activo o deje el campo vacío para una caja."
+msgstr "Select an active bank or leave the field empty for a cash box."
+
+#: cacao_accounting/bancos/services.py:1
+msgid "Seleccione una cuenta contable de tipo caja, activa y habilitada, para la compañía indicada."
+msgstr "Select an active and enabled cash-type ledger account for the indicated company."
+
+#: cacao_accounting/bancos/templates/bancos/pago_nuevo.html:1
+msgid "Buscar caja..."
+msgstr "Search cash box..."
+
+#: cacao_accounting/bancos/templates/bancos/banco_cuenta_nuevo.html:1
+msgid "Buscar cuenta contable"
+msgstr "Search ledger account"
+
+#: cacao_accounting/bancos/forms.py:1
+msgid "Caja (efectivo)"
+msgstr "Cash box (cash)"
+
+#: cacao_accounting/bancos/templates/bancos/banco_cuenta_nuevo.html:1
+msgid "Seleccione una cuenta contable de tipo banco o caja, activa y de la compañía seleccionada."
+msgstr "Select an active bank or cash-type ledger account for the selected company."
+
+msgid "El descuento por pronto pago no está permitido para esta fecha o importe."
+msgstr "The early payment discount is not allowed for this date or amount."
+
+msgid "Transferencia interna salida"
+msgstr "Internal transfer outflow"
+
+msgid "Transferencia interna entrada"
+msgstr "Internal transfer inflow"
+
+msgid "Diferencia cambiaria de transferencia interna"
+msgstr "Internal transfer exchange difference"
+
+msgid "La moneda de la nota debe coincidir con la moneda de la cuenta bancaria."
+msgstr "The note currency must match the bank account currency."
+
+msgid "La cuenta bancaria de la nota no es válida para la compañía."
+msgstr "The bank account is not valid for the note's company."
+
+msgid "El monto de la nota bancaria debe ser mayor que cero."
+msgstr "The bank note amount must be greater than zero."
+
+msgid "Nota de débito bancaria"
+msgstr "Bank debit note"
+
+msgid "Depósito bancario"
+msgstr "Bank deposit"
+
+msgid "Nota de crédito bancaria"
+msgstr "Bank credit note"
+
+msgid "Colapsar barra lateral"
+msgstr "Collapse sidebar"
+
+msgid "Expandir barra lateral"
+msgstr "Expand sidebar"
+
+#: cacao_accounting/control_review_service.py
+msgid "No hay un ejecutor registrado para el tipo de revisión %(type)s."
+msgstr "No executor is registered for review type %(type)s."
+
+#: cacao_accounting/document_flow/payment.py
+msgid "No hay manejadores registrados para cancelar pagos."
+msgstr "No handlers are registered to cancel payments."

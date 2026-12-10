@@ -33,6 +33,19 @@ class ItemContext:
 
 
 @dataclass(frozen=True)
+class TreasuryAccountLineContext:
+    """Source amount and dimensions for a bank ledger line."""
+
+    account_id: str
+    amount: Decimal
+    currency: str
+    exchange_rate: Decimal
+    side: str
+    description: str
+    bank_account_id: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class TaxRuleContext:
     """Context for a tax or charge rule."""
 
@@ -43,6 +56,7 @@ class TaxRuleContext:
     calculation_method: str  # percentage, fixed, manual
     rate: Decimal = Decimal("0")
     amount: Decimal = Decimal("0")
+    base_amount: Decimal = Decimal("0")
     base_mode: str = "goods"  # goods, accumulated
     include_concepts: List[str] = field(default_factory=list)
     exclude_concepts: List[str] = field(default_factory=list)
@@ -120,6 +134,7 @@ class CalculationContext:
     accounting_policy: Dict[str, Any] = field(default_factory=dict)
     references: AccountingReferences = field(default_factory=AccountingReferences)
     settlement_amount: Optional[Decimal] = None
+    treasury_lines: List[TreasuryAccountLineContext] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -253,6 +268,8 @@ class JournalEntryLineProforma:
     reference_type: Optional[str] = None
     reference_id: Optional[str] = None
     is_internal_fx_difference: bool = False
+    bank_account_id: Optional[str] = None
+    is_rounding_difference: bool = False
 
 
 @dataclass(frozen=True)

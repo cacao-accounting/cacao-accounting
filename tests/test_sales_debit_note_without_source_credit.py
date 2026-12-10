@@ -266,7 +266,7 @@ def _create_and_submit_payment(entorno, *, customer_id: str, invoice_id: str, am
                 "exchange_rate": "1",
                 "lines": [
                     {
-                        "source_document_type": "sales_invoice",
+                        "source_document_type": "sales_debit_note",
                         "source_document_id": invoice_id,
                         "allocated_amount": amount,
                     }

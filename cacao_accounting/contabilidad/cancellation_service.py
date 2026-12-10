@@ -15,8 +15,6 @@ from sqlalchemy import and_, or_, select
 
 from cacao_accounting.database import (
     AccountingPeriod,
-    BankAccount,
-    BankTransaction,
     ComprobanteContable,
     DocumentRelation,
     DocumentTransition,
@@ -118,11 +116,8 @@ def _validate_document_status(document: Any) -> None:
 
 
 def _document_company(document: Any) -> str:
-    """Resolve the company of an ordinary or bank document."""
+    """Resolve the company of an ordinary document."""
     company = str(getattr(document, "company", None) or getattr(document, "entity", None) or "")
-    if not company and isinstance(document, BankTransaction):
-        bank_account = database.session.get(BankAccount, document.bank_account_id)
-        company = str(getattr(bank_account, "company", None) or "")
     if not company:
         raise CancellationPolicyError(_("El documento no tiene compañía definida."))
     return company
@@ -233,21 +228,6 @@ def active_cancellation_dependencies(document: Any, source_type: str, source_id:
         ).scalars()
         dependencies.extend(
             CancellationDependency("aplicacion de pago", str(row.payment_id), "payment_entry") for row in payment_rows
-        )
-
-    if isinstance(document, BankTransaction):
-        reconciliation_rows = database.session.execute(
-            select(ReconciliationItem).where(
-                or_(
-                    ReconciliationItem.source_id == source_id,
-                    ReconciliationItem.target_id == source_id,
-                    ReconciliationItem.reference_id == source_id,
-                ),
-                ReconciliationItem.status.not_in(("cancelled", "reverted", "closed")),
-            )
-        ).scalars()
-        dependencies.extend(
-            CancellationDependency("conciliacion bancaria", str(row.id), "reconciliation_item") for row in reconciliation_rows
         )
 
     # #1316: una partida bancaria puede conciliarse contra una línea GL del

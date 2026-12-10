@@ -135,12 +135,15 @@ def cargar_catalogo_de_cuentas():
     """Catalogo de cuentas de demostración."""
     from cacao_accounting.contabilidad.ctas import base, cargar_catalogos
     from cacao_accounting.contabilidad.default_accounts import apply_catalog_default_mapping
+    from cacao_accounting.database import Entity
     from cacao_accounting.runtime_mode import force_single_entity
 
     log.debug("Cargando catalogos de cuentas.")
     companies = ("CACAO",) if force_single_entity() else ("CACAO", "DULCE", "CAFE")
     for company in companies:
-        cargar_catalogos(base, company)
+        entity = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
+        moneda = entity.currency if entity else None
+        cargar_catalogos(base, company, moneda=moneda)
         apply_catalog_default_mapping(company, base.file)
 
     for c in _make_cuentas():
@@ -214,6 +217,7 @@ def tasas_de_cambio():
 def cargar_bancos():
     """Bancos, cuentas bancarias y chequeras de demostración."""
     from cacao_accounting.database import (
+        Accounts,
         Bank,
         BankAccount,
         BankAccountNumberingConfig,
@@ -250,12 +254,22 @@ def cargar_bancos():
     bank_by_name = {
         bank.name: bank for bank in database.session.execute(database.select(Bank).order_by(Bank.name)).scalars().all()
     }
+    gl_by_code = {
+        account.code: account
+        for account in database.session.execute(database.select(Accounts).filter(Accounts.entity == "CACAO")).scalars()
+    }
+
+    def gl_id(code):
+        account = gl_by_code.get(code)
+        return account.id if account else None
+
     bank_accounts_data = [
         {
             "bank": bank_by_name["Banco Nacional de Desarrollo"],
             "account_name": "Cuenta Corriente Cacao NIO",
             "account_no": "CTA-DEMO-NIO",
             "currency": "NIO",
+            "gl_account_id": gl_id("11.01.002.001"),
             "counter_name": "Chequera Cacao NIO",
             "counter_prefix": "NIO-CHK-",
         },
@@ -264,6 +278,7 @@ def cargar_bancos():
             "account_name": "Cuenta Corriente Cacao USD",
             "account_no": "CTA-DEMO-USD",
             "currency": "USD",
+            "gl_account_id": gl_id("11.01.002.002"),
             "counter_name": "Chequera Cacao USD",
             "counter_prefix": "USD-CHK-",
         },
@@ -284,9 +299,11 @@ def cargar_bancos():
         bank_account = BankAccount(
             bank_id=data["bank"].id,
             company="CACAO",
+            account_kind="bank",
             account_name=data["account_name"],
             account_no=data["account_no"],
             currency=data["currency"],
+            gl_account_id=data["gl_account_id"],
             default_naming_series_id=payment_series.id,
             default_external_counter_id=counter.id,
             is_active=True,
@@ -320,6 +337,40 @@ def cargar_bancos():
                 external_counter_id=counter.id if use_external else None,
             )
             database.session.add(cfg)
+
+    cash_gl_id = gl_id("11.01.001.001")
+    if cash_gl_id:
+        cash_account = BankAccount(
+            bank_id=None,
+            company="CACAO",
+            account_kind="cash",
+            account_name="Caja Cacao NIO",
+            account_no="CAJA-DEMO-NIO",
+            currency="NIO",
+            gl_account_id=cash_gl_id,
+            is_active=True,
+        )
+        database.session.add(cash_account)
+        database.session.flush()
+        for payment_type, entity_type in PAYMENT_TYPE_TO_ENTITY_TYPE.items():
+            naming_series = (
+                database.session.execute(
+                    database.select(NamingSeries)
+                    .filter_by(company="CACAO", entity_type=entity_type, is_active=True)
+                    .order_by(NamingSeries.is_default.desc())
+                )
+                .scalars()
+                .first()
+            )
+            database.session.add(
+                BankAccountNumberingConfig(
+                    bank_account_id=cash_account.id,
+                    payment_type=payment_type,
+                    naming_series_id=naming_series.id if naming_series else None,
+                    use_external_counter=False,
+                    external_counter_id=None,
+                )
+            )
 
     database.session.commit()
 

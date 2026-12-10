@@ -401,22 +401,6 @@ def cash_forecast_entry_delete(forecast_id, entry_id):
     return redirect(url_for(CASH_FORECAST_DETAIL_ENDPOINT, forecast_id=forecast.id))
 
 
-@bancos.route("/cash-forecast/<forecast_id>/entry/import", methods=["POST"])
-@modulo_activo("cash")
-@login_required
-def cash_forecast_entry_import(forecast_id):
-    """Redirige al asistente de importación compartido."""
-    forecast = database.session.get(CashForecast, forecast_id)
-    if not forecast:
-        abort(404)
-    _require_forecast_access(forecast, "editar")
-    flash(
-        _("La importación de proyecciones manuales ahora se realiza a través del asistente de importación compartido."),
-        "info",
-    )
-    return redirect(url_for("imports.new"))
-
-
 def _cash_forecast_company_selection() -> tuple[str | None, list[tuple[str, str]]]:
     """Resuelve la compañía seleccionada y conserva el catálogo para la vista."""
     companies = obtener_lista_entidades_por_id_razonsocial()

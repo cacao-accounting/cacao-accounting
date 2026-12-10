@@ -56,6 +56,7 @@ def test_edicion_incluye_descuento_porcentual_y_monto(app, entorno_contable, aut
     html = response.get_data(as_text=True)
     assert '"discount_percentage": "10' in html
     assert '"discount_amount": "10' in html
+    assert '"currency": "NIO"' in html
 
 
 def test_guardar_sin_cambios_preserva_el_descuento(app, entorno_contable, authenticated_client):

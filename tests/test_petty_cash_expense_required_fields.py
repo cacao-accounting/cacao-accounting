@@ -232,6 +232,23 @@ def test_gasto_con_centro_de_costo_se_persiste_y_postea(caja_gasto_centro_costo)
 
     response = _postear_gasto(client, ids)
 
+    assert response.status_code == 302, re.sub(r"<[^>]+>", " ", response.get_data(as_text=True))[:2000]
+    with application.app_context():
+        gasto = database.session.execute(database.select(PettyCashExpense)).scalar_one()
+        assert gasto.docstatus == 1
+        assert gasto.cost_center_code == "CC-GASTO"
+        assert gasto.amount == Decimal("25.0000")
+
+
+def test_gasto_directo_funciona_con_controles_estructurales(caja_gasto_centro_costo):
+    """A valid petty cash expense uses the authorized posting flow under enforced controls."""
+    application, ids = caja_gasto_centro_costo
+    application.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    client = application.test_client()
+    _iniciar(client)
+
+    response = _postear_gasto(client, ids)
+
     assert response.status_code == 302, response.get_data(as_text=True)
     with application.app_context():
         gasto = database.session.execute(database.select(PettyCashExpense)).scalar_one()

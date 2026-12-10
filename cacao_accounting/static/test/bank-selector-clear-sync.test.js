@@ -35,7 +35,8 @@ function extractSmartSelectConfig(source, marker) {
   const match = matches.find((candidate) => candidate[1].includes(marker));
   assert.ok(match, `No se encontró smartSelect con ${marker}`);
   // eslint-disable-next-line no-eval
-  return (0, eval)(`(${match[1]})`);
+  const config = match[1].replace(/"\{\{[\s\S]*?\}\}"/g, '""').replace(/\{\{[\s\S]*?\}\}/g, '""');
+  return (0, eval)(`(${config})`);
 }
 
 function loadSmartSelect(dom) {
@@ -54,6 +55,16 @@ function loadSmartSelect(dom) {
   return factory;
 }
 
+function loadPaymentEntryForm(dom, initial = {}) {
+  globalThis.document = dom.window.document;
+  globalThis.cacaoLocalIsoDate = () => '2026-05-15';
+  const script = extractScript(readTemplate('pago_nuevo.html'), 'paymentEntryForm')
+    .replace(/\{\{[\s\S]*?\}\}/g, '');
+  // eslint-disable-next-line no-eval
+  (0, eval)(script);
+  return globalThis.paymentEntryForm({ initial });
+}
+
 function dispatchFilterChange(dom, element, value) {
   element.value = value;
   element.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
@@ -69,11 +80,13 @@ describe('bank selector clear synchronization', function () {
     else globalThis.CustomEvent = nativeCustomEvent;
     delete globalThis.pettyCashFundSteps;
     delete globalThis.bankNoteForm;
+    delete globalThis.paymentEntryForm;
     delete globalThis.cacaoLocalIsoDate;
     delete globalThis.Alpine;
     delete globalThis.fetch;
     delete globalThis.header;
     delete globalThis.alert;
+    delete globalThis.$dispatch;
   });
 
   it('clears and restores the petty cash currency and amount step', function () {
@@ -128,6 +141,172 @@ describe('bank selector clear synchronization', function () {
     assert.deepStrictEqual(component.options, []);
     assert.strictEqual(header.bank_account_id, '');
     assert.strictEqual(header.currency, '');
+  });
+
+  it('runs the payment account selector cascade from the rendered template', function () {
+    const source = readTemplate('pago_nuevo.html');
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <input id="company_val" value="cacao">
+      <input id="currency_val" value="NIO">
+      <input id="payment_type" value="pay">
+      <input id="mode_of_payment_val" value="check">
+      <div id="bank-account"><input type="hidden" id="bank_account_val" name="bank_account_id"></div>
+      <div id="cash-account"><input type="hidden" id="cash_bank_account_val" name="cash_bank_account_id"></div>
+    </body></html>`);
+    globalThis.Event = dom.window.Event;
+    globalThis.CustomEvent = dom.window.CustomEvent;
+    globalThis.$dispatch = () => {};
+    const factory = loadSmartSelect(dom);
+
+    for (const [name, marker, expectedKind] of [
+      ['bank_account_id', 'name: "bank_account_id"', 'bank'],
+      ['cash_bank_account_id', 'name: "cash_bank_account_id"', 'cash'],
+    ]) {
+      document.getElementById('mode_of_payment_val').value = 'check';
+      const config = extractSmartSelectConfig(source, marker);
+      const root = document.getElementById(name === 'bank_account_id' ? 'bank-account' : 'cash-account');
+      const hidden = root.querySelector('input[type="hidden"]');
+      const component = factory(config);
+      component.$root = root;
+      component.$el = root;
+      component.selectedValue = 'ACCOUNT-OLD';
+      component.selectedLabel = 'Cuenta anterior';
+      component.search = 'Cuenta anterior';
+      component.options = [{ value: 'ACCOUNT-OLD', display_name: 'Cuenta anterior' }];
+      hidden.value = 'ACCOUNT-OLD';
+
+      let changeEvents = 0;
+      hidden.addEventListener('change', () => { changeEvents += 1; });
+      component.init();
+      assert.strictEqual(component.resolvedFilters().account_kind, expectedKind);
+      assert.strictEqual(component.resolvedFilters().mode_of_payment, 'check');
+
+      dispatchFilterChange(dom, document.getElementById('mode_of_payment_val'), 'transfer');
+
+      assert.strictEqual(component.selectedValue, '');
+      assert.strictEqual(component.selectedLabel, '');
+      assert.strictEqual(component.search, '');
+      assert.deepStrictEqual(component.options, []);
+      assert.strictEqual(hidden.value, '');
+      assert.ok(changeEvents > 0, 'the named hidden input must receive the change event');
+      component.destroy();
+    }
+  });
+
+  it('keeps the selected series and checkbook when changing bank accounts', function () {
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <input id="company_val" value="cacao">
+      <input id="currency_val" value="NIO">
+      <input id="payment_type" value="pay">
+      <input id="mode_of_payment_val" value="check">
+      <input id="party_type_val" value="supplier">
+      <div id="bank-root"><input type="hidden" id="bank_account_val" name="bank_account_id" value="BANK-A"></div>
+      <div id="series-root"><input type="hidden" id="naming_series_val" name="naming_series_id" value="SERIES-A"></div>
+      <div id="counter-root"><input type="hidden" id="counter_val" name="external_counter_id" value="COUNTER-A"></div>
+    </body></html>`);
+    globalThis.Event = dom.window.Event;
+    globalThis.CustomEvent = dom.window.CustomEvent;
+    const paymentForm = loadPaymentEntryForm(dom, { payment_type: 'pay', mode_of_payment: 'check', currency: 'NIO' });
+    globalThis.header = paymentForm.header;
+    globalThis.$dispatch = (name, detail) => {
+      dom.window.document.dispatchEvent(new dom.window.CustomEvent(name, { detail }));
+    };
+    paymentForm.fetchTaxPreview = () => {};
+    paymentForm.$watch = () => {};
+    paymentForm.header.bank_account_id = 'BANK-A';
+    paymentForm.header.naming_series_id = 'SERIES-A';
+    paymentForm.header.external_counter_id = 'COUNTER-A';
+    paymentForm.header.external_counter_label = 'Chequera A';
+    paymentForm.header.external_number = 'CHK-001';
+    paymentForm.init();
+
+    const factory = loadSmartSelect(dom);
+    const source = readTemplate('pago_nuevo.html');
+    const bankRoot = document.getElementById('bank-root');
+    const bankAccount = factory(extractSmartSelectConfig(source, 'name: "bank_account_id"'));
+    bankAccount.$root = bankRoot;
+    bankAccount.$el = bankRoot;
+    bankAccount.init();
+
+    const seriesRoot = document.getElementById('series-root');
+    const series = factory(extractSmartSelectConfig(source, 'name: "naming_series_id"'));
+    series.$root = seriesRoot;
+    series.$el = seriesRoot;
+    let syncSeries;
+    series.$watch = (path, callback) => {
+      if (path === 'header.naming_series_id') syncSeries = callback;
+    };
+    series.init();
+
+    const counterRoot = document.getElementById('counter-root');
+    const counter = factory(extractSmartSelectConfig(source, 'name: "external_counter_id"'));
+    counter.$root = counterRoot;
+    counter.$el = counterRoot;
+    counter.selectedValue = 'COUNTER-A';
+    counter.selectedLabel = 'Chequera A';
+    counter.search = 'Chequera A';
+    let syncCounter;
+    let syncCounterLabel;
+    counter.$watch = (path, callback) => {
+      if (path === 'header.external_counter_id') syncCounter = callback;
+      if (path === 'header.external_counter_label') syncCounterLabel = callback;
+    };
+    counter.init();
+
+    bankAccount.selectOption({
+      value: 'BANK-B',
+      display_name: 'Cuenta B',
+      currency: 'NIO',
+      payment_naming_series_id: 'SERIES-B',
+      payment_naming_series_label: 'Serie B',
+      payment_external_counter_id: 'COUNTER-B',
+      payment_external_counter_label: 'Chequera B',
+      payment_external_number: 'CHK-002',
+    });
+    syncSeries(paymentForm.header.naming_series_id);
+    syncCounter(paymentForm.header.external_counter_id);
+    syncCounterLabel(paymentForm.header.external_counter_label);
+
+    assert.strictEqual(paymentForm.header.bank_account_id, 'BANK-B');
+    assert.strictEqual(paymentForm.header.naming_series_id, 'SERIES-B');
+    assert.strictEqual(series.selectedValue, 'SERIES-B');
+    assert.strictEqual(document.getElementById('naming_series_val').value, 'SERIES-B');
+    assert.strictEqual(paymentForm.header.external_counter_id, 'COUNTER-B');
+    assert.strictEqual(paymentForm.header.external_number, 'CHK-002');
+    assert.strictEqual(counter.selectedValue, 'COUNTER-B');
+    assert.strictEqual(document.getElementById('counter_val').value, 'COUNTER-B');
+
+    bankAccount.destroy();
+    series.destroy();
+    counter.destroy();
+  });
+
+  it('invalidates foreign currency rates when the posting date changes', function () {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    const paymentForm = loadPaymentEntryForm(dom, {
+      payment_type: 'pay',
+      mode_of_payment: 'transfer',
+      currency: 'NIO',
+    });
+    paymentForm.lines = [
+      { currency: 'USD', payment_exchange_rate: '36', allocated_amount: '100', payment_amount: '3600' },
+      { currency: 'NIO', payment_exchange_rate: '1', allocated_amount: '50', payment_amount: '50' },
+    ];
+    const watchers = {};
+    let totalsRecalculated = 0;
+    paymentForm.$watch = (path, callback) => { watchers[path] = callback; };
+    paymentForm.fetchTaxPreview = () => {};
+    paymentForm.calculateTotal = () => { totalsRecalculated += 1; };
+    paymentForm.init();
+
+    watchers['header.posting_date']('2026-05-16', '2026-05-15');
+
+    assert.strictEqual(paymentForm.paymentRatesNeedReview, true);
+    assert.strictEqual(paymentForm.lines[0].payment_exchange_rate, '0');
+    assert.strictEqual(paymentForm.lines[0].payment_amount, '0');
+    assert.strictEqual(paymentForm.lines[1].payment_exchange_rate, '1');
+    assert.strictEqual(paymentForm.lines[1].payment_amount, '50');
+    assert.strictEqual(totalsRecalculated, 1);
   });
 
   it('clears the bank note header when the selected account is edited', function () {

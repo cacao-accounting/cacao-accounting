@@ -115,7 +115,7 @@ def test_forecast_links_and_route_require_consultar(entorno_contable):
     user_id, auth_version = _cash_viewer(app, consultar=False, reportes=True)
     client = _client_for(app, user_id, auth_version)
 
-    portada = client.get("/cash_management/cash")
+    portada = client.get("/cash_management/")
     assert portada.status_code == 200
     html = portada.get_data(as_text=True)
     assert _forecast_link_paths(html) == set()
@@ -132,7 +132,7 @@ def test_forecast_links_and_route_available_with_consultar(entorno_contable):
     user_id, auth_version = _cash_viewer(app, consultar=True, reportes=False)
     client = _client_for(app, user_id, auth_version)
 
-    portada = client.get("/cash_management/cash")
+    portada = client.get("/cash_management/")
     assert portada.status_code == 200
     html = portada.get_data(as_text=True)
     assert _forecast_link_paths(html) == RUTAS_PRONOSTICO

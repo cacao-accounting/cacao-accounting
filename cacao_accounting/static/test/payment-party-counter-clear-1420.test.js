@@ -22,7 +22,8 @@ function loadSmartSelectConfigs(header) {
     return config;
   };
   for (const expression of expressions) {
-    const sanitized = expression.replace(/\{\{[\s\S]*?\}\}/g, '').replace(/\{%[\s\S]*?%\}/g, '');
+    const sanitized = expression.replace(/"\{\{[\s\S]*?\}\}"/g, '""')
+      .replace(/\{\{[\s\S]*?\}\}/g, '""').replace(/\{%[\s\S]*?%\}/g, '');
     // eslint-disable-next-line no-eval
     (0, eval)(sanitized);
   }
@@ -63,6 +64,7 @@ describe('payment party and counter clear (#1420)', function () {
 
     assert.ok(party, 'el template debe declarar el smartSelect de tercero');
     assert.ok(counter, 'el template debe declarar el smartSelect de contador externo');
+    assert.strictEqual(counter.preserveSelectionOnFilterChange, true);
     party.onClear();
     counter.onClear();
 
@@ -76,6 +78,7 @@ describe('payment party and counter clear (#1420)', function () {
     const create = loadPaymentEntryForm();
     const component = create({ initial: { payment_type: 'pay', party_type: 'supplier', company: 'cacao' } });
     component.header.company = 'cacao';
+    component.header.currency = 'NIO';
     component.header.bank_account_id = 'BANK-1';
     component.header.party_id = '';
     component.header.party_name = '';

@@ -21,7 +21,7 @@ def test_dashboard_enlaza_al_asistente_canonico(authenticated_client):
     """El tablero lleva al asistente que ofrece importación de extractos."""
     client = authenticated_client("admin")
 
-    response = client.get("/cash_management/bancos")
+    response = client.get("/cash_management/")
 
     assert response.status_code == 200
     body = response.get_data(as_text=True)

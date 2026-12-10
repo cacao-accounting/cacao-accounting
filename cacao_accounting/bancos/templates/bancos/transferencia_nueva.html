@@ -76,6 +76,8 @@
           target_bank_account_id: this.header.target_bank_account_id,
           paid_amount: this.header.paid_amount,
           exchange_rate: this.header.exchange_rate,
+          currency: this.header.currency,
+          target_currency: this.header.target_currency,
           remarks: this.header.remarks,
           reference_no: this.header.reference_no
         });
@@ -152,7 +154,7 @@
                     doctype="bank_account",
                     name="bank_account_id",
                     label=_("Banco Origen"),
-                    filters={"company": {"selector": "#company"}, "is_active": "True"},
+                    filters={"company": {"selector": "#company"}, "account_kind": "bank", "is_active": "True"},
                     filter_sources=["#company"],
                     required_filters=["company"],
                     required=True,
@@ -185,7 +187,7 @@
                     doctype="bank_account",
                     name="target_bank_account_id",
                     label=_("Banco Destino"),
-                    filters={"company": {"selector": "#company"}, "is_active": "True"},
+                    filters={"company": {"selector": "#company"}, "account_kind": "bank", "is_active": "True"},
                     filter_sources=["#company"],
                     required_filters=["company"],
                     required=True,

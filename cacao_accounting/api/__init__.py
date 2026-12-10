@@ -51,6 +51,10 @@ from cacao_accounting.document_flow import (
     get_pending_lines as get_pending_lines,
     list_source_documents,
     payment_reconciliation_candidates,
+)
+from cacao_accounting.document_flow.payment import (
+    PaymentReferenceCandidateRequest,
+    PaymentReferenceValuationContext,
     payment_reference_candidates,
 )
 from cacao_accounting.collaboration_service import (
@@ -863,7 +867,7 @@ def _search_select_payload(
 
 
 _SEARCH_SELECT_MODULE: dict[str, Any] = {
-    "account": "accounting",
+    "account": ("accounting", "cash"),
     "account_id": "accounting",
     "account_code": "accounting",
     "book": "accounting",
@@ -878,11 +882,11 @@ _SEARCH_SELECT_MODULE: dict[str, Any] = {
     "budget": "accounting",
     "tax_template": "accounting",
     "tax_rule": "accounting",
-    "naming_series": ("accounting", "inventory"),
+    "naming_series": ("accounting", "inventory", "cash"),
     "voucher_type": "accounting",
     "document_no": "accounting",
-    "external_counter": "accounting",
-    "cost_center": "accounting",
+    "external_counter": ("accounting", "cash"),
+    "cost_center": ("accounting", "cash"),
     "cost_center_id": "accounting",
     "dimension_value": "accounting",
     "unit": "accounting",
@@ -898,7 +902,7 @@ _SEARCH_SELECT_MODULE: dict[str, Any] = {
     "supplier": "purchases",
     # Catálogos compartidos de terceros/precios: cualquiera de los módulos
     # comerciales que los usan concede la consulta.
-    "party": ("sales", "purchases", "inventory"),
+    "party": ("sales", "purchases", "inventory", "cash"),
     "party_group": ("sales", "purchases"),
     "customer_group": ("sales", "purchases"),
     "supplier_group": ("sales", "purchases"),
@@ -1707,18 +1711,28 @@ def api_document_flow_payment_reference_candidates():
         request.args.getlist("source_type") or request.args.getlist("source_types[]") or request.args.getlist("source_types")
     )
     include_orders = (request.args.get("advance_mode") or "").lower() in {"1", "true", "yes", "on"}
+    posting_date_raw = request.args.get("posting_date")
+    try:
+        posting_date = date.fromisoformat(posting_date_raw) if posting_date_raw else None
+    except ValueError:
+        abort(400)
     if not source_types:
         abort(400)
-    module = {"supplier": "purchases", "customer": "sales"}.get(party_type)
-    if module:
-        exige_acceso_compania(module, company, "consultar")
+    exige_acceso_compania("cash", company, "consultar")
     try:
         candidates = payment_reference_candidates(
-            company=company,
-            party_type=party_type,
-            party_id=party_id,
-            source_types=source_types,
-            include_orders=include_orders,
+            PaymentReferenceCandidateRequest(
+                company=company,
+                party_type=party_type,
+                party_id=party_id,
+                source_types=source_types,
+                include_orders=include_orders,
+                valuation=PaymentReferenceValuationContext(
+                    payment_type=request.args.get("payment_type") or None,
+                    currency=request.args.get("currency") or None,
+                    posting_date=posting_date,
+                ),
+            )
         )
     except DocumentFlowError as exc:
         abort(exc.status_code)

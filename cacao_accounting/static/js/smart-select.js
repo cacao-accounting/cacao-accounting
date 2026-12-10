@@ -80,6 +80,7 @@
         autoSelectDefault: config.autoSelectDefault || false,
         defaultAfterMs: config.defaultAfterMs || 0,
         locked: Boolean(config.locked),
+        preserveSelectionOnFilterChange: Boolean(config.preserveSelectionOnFilterChange),
         messages: {
           placeholder: '',
           loading: '...',
@@ -152,6 +153,7 @@
             this.search = normalized;
           }
           this.syncFilledState();
+          this.notifyValueChange();
         },
 
         applyExternalLabel(value) {
@@ -224,7 +226,9 @@
           if (nextSignature === this.lastFilterSignature) return;
           this.lastFilterSignature = nextSignature;
           this._invalidatePendingRequest();
-          this.clearSelection();
+          if (!this.preserveSelectionOnFilterChange) {
+            this.clearSelection();
+          }
           if ((this.preload || this.loadOnFilterChange) && this.requiredFiltersPresent()) {
             void this.preloadOptions();
           }

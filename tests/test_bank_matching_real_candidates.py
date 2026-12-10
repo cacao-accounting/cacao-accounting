@@ -8,7 +8,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from flask_login import login_user
-from sqlalchemy import inspect, select
+from sqlalchemy import and_, delete, inspect, or_, select
 import pytest
 
 from cacao_accounting.bancos.reconciliation_service import (
@@ -20,18 +20,26 @@ from cacao_accounting.bancos.reconciliation_service import (
 )
 from cacao_accounting.bancos.statement_service import auto_reconcile_bank_transaction
 from cacao_accounting.database import (
+    Accounts,
     AuditTrail,
     Bank,
     BankAccount,
     BankMatchingRule,
     BankTransaction,
+    Book,
+    Currency,
     Entity,
+    ExchangeRate,
+    GLEntry,
     PaymentEntry,
+    PaymentExternalReference,
     Reconciliation,
     ReconciliationItem,
     User,
     database,
 )
+
+FECHA = date(2026, 5, 15)
 
 
 def _escenario():
@@ -122,6 +130,200 @@ def test_reglas_reales_obtienen_mismo_importe_y_concilian(entorno_contable_aisla
         ).scalar_one()
         assert regla_prioritaria.name in evento.comment
         assert payment.id in evento.comment
+
+
+@pytest.mark.parametrize("inverse_rate", [Decimal("36"), None, Decimal("0")])
+def test_candidato_gl_usa_tasa_historica_y_omite_sin_tasa_valida(entorno_contable_aislado, inverse_rate):
+    """GL NIO 360 matches USD 10 by inverse rate and skips absent or invalid quotes."""
+    with entorno_contable_aislado.app.app_context():
+        for code, name in (("NIO", "Córdoba"), ("USD", "Dólar")):
+            if database.session.execute(select(Currency.id).filter_by(code=code)).scalar_one_or_none() is None:
+                database.session.add(Currency(code=code, name=name, decimals=2, active=True, default=False))
+        database.session.flush()
+        book = database.session.execute(select(Book).filter_by(entity="cacao", is_primary=True)).scalar_one()
+        database.session.execute(
+            delete(ExchangeRate).where(
+                or_(
+                    and_(ExchangeRate.origin == "NIO", ExchangeRate.destination == "USD"),
+                    and_(ExchangeRate.origin == "USD", ExchangeRate.destination == "NIO"),
+                )
+            )
+        )
+        bank_gl = Accounts(
+            entity="cacao",
+            code=f"BANK-FX-{uuid4().hex[:8]}",
+            name="Banco funcional",
+            classification="asset",
+            account_type="bank",
+            currency="NIO",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        bank = Bank(name=f"Banco FX {uuid4().hex[:8]}", is_active=True)
+        database.session.add_all([bank_gl, bank])
+        database.session.flush()
+        bank_account = BankAccount(
+            bank_id=bank.id,
+            company="cacao",
+            account_name="Cuenta en dólares",
+            account_no=f"USD-{uuid4().hex[:8]}",
+            currency="USD",
+            gl_account_id=bank_gl.id,
+            is_active=True,
+        )
+        database.session.add(bank_account)
+        database.session.flush()
+        if inverse_rate is not None:
+            rate = database.session.execute(
+                select(ExchangeRate).filter_by(origin="USD", destination="NIO", date=FECHA.replace(day=1))
+            ).scalar_one_or_none()
+            if rate is None:
+                rate = ExchangeRate(origin="USD", destination="NIO", date=FECHA.replace(day=1), rate=inverse_rate)
+                database.session.add(rate)
+            else:
+                rate.rate = inverse_rate
+        gl_entry = GLEntry(
+            posting_date=FECHA,
+            company="cacao",
+            ledger_id=book.id,
+            account_id=bank_gl.id,
+            debit=Decimal("360"),
+            credit=Decimal("0"),
+            debit_in_account_currency=Decimal("360"),
+            account_currency="NIO",
+            company_currency="NIO",
+            exchange_rate=Decimal("1"),
+            bank_account_id=bank_account.id,
+            voucher_type="journal_entry",
+            voucher_id=uuid4().hex,
+        )
+        transaction = BankTransaction(
+            bank_account_id=bank_account.id,
+            posting_date=FECHA,
+            deposit=Decimal("10"),
+            withdrawal=Decimal("0"),
+        )
+        database.session.add_all([gl_entry, transaction])
+        database.session.commit()
+
+        candidates = find_bank_reconciliation_candidates(
+            transaction.id,
+            days_tolerance=0,
+            amount_tolerance=Decimal("0"),
+        )
+
+        gl_candidates = [candidate for candidate in candidates if candidate.reference_id == gl_entry.id]
+        if inverse_rate and inverse_rate > 0:
+            assert len(gl_candidates) == 1
+            assert gl_candidates[0].amount == Decimal("10.00")
+            assert gl_candidates[0].status == "exact"
+        else:
+            assert gl_candidates == []
+
+
+def test_candidato_gl_convierte_desde_la_moneda_del_libro_activo(entorno_contable_aislado):
+    """La valoración de la partida usa la moneda funcional persistida por libro."""
+    with entorno_contable_aislado.app.app_context():
+        for code, name in (("NIO", "Córdoba"), ("USD", "Dólar"), ("EUR", "Euro")):
+            if database.session.execute(select(Currency.id).filter_by(code=code)).scalar_one_or_none() is None:
+                database.session.add(Currency(code=code, name=name, decimals=2, active=True, default=False))
+        database.session.flush()
+        book = database.session.execute(select(Book).filter_by(entity="cacao", is_primary=True)).scalar_one()
+        book.currency = "USD"
+        rates_date = FECHA.replace(day=1)
+        database.session.execute(
+            delete(ExchangeRate).where(
+                or_(
+                    and_(ExchangeRate.origin == "USD", ExchangeRate.destination == "EUR"),
+                    and_(ExchangeRate.origin == "EUR", ExchangeRate.destination == "USD"),
+                    and_(ExchangeRate.origin == "NIO", ExchangeRate.destination == "EUR"),
+                    and_(ExchangeRate.origin == "EUR", ExchangeRate.destination == "NIO"),
+                )
+            )
+        )
+        database.session.add_all(
+            [
+                ExchangeRate(origin="USD", destination="EUR", date=rates_date, rate=Decimal("0.9")),
+                ExchangeRate(origin="NIO", destination="EUR", date=rates_date, rate=Decimal("0.8")),
+            ]
+        )
+        bank_gl = Accounts(
+            entity="cacao",
+            code=f"BANK-BOOK-FX-{uuid4().hex[:8]}",
+            name="Banco de libro USD",
+            classification="asset",
+            account_type="bank",
+            currency="USD",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        bank = Bank(name=f"Banco EUR {uuid4().hex[:8]}", is_active=True)
+        database.session.add_all([bank_gl, bank])
+        database.session.flush()
+        bank_account = BankAccount(
+            bank_id=bank.id,
+            company="cacao",
+            account_name="Cuenta EUR",
+            account_no=f"EUR-{uuid4().hex[:8]}",
+            currency="EUR",
+            gl_account_id=bank_gl.id,
+            is_active=True,
+        )
+        database.session.add(bank_account)
+        database.session.flush()
+        gl_entry = GLEntry(
+            posting_date=FECHA,
+            company="cacao",
+            ledger_id=book.id,
+            account_id=bank_gl.id,
+            debit=Decimal("100"),
+            credit=Decimal("0"),
+            account_currency=None,
+            company_currency="USD",
+            bank_account_id=bank_account.id,
+            voucher_type="journal_entry",
+            voucher_id=uuid4().hex,
+        )
+        transaction = BankTransaction(
+            bank_account_id=bank_account.id,
+            posting_date=FECHA,
+            deposit=Decimal("90"),
+            withdrawal=Decimal("0"),
+        )
+        database.session.add_all([gl_entry, transaction])
+        database.session.commit()
+
+        candidates = find_bank_reconciliation_candidates(
+            transaction.id,
+            days_tolerance=0,
+            amount_tolerance=Decimal("0"),
+        )
+
+        gl_candidates = [candidate for candidate in candidates if candidate.reference_id == gl_entry.id]
+        assert len(gl_candidates) == 1
+        assert gl_candidates[0].amount == Decimal("90.00")
+        assert gl_candidates[0].status == "exact"
+
+        actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
+        with entorno_contable_aislado.app.test_request_context("/"):
+            login_user(database.session.get(User, actor_id))
+            reconcile_bank_items(
+                BankReconciliationRequest(
+                    company="cacao",
+                    reconciliation_date=FECHA,
+                    matches=[BankReconciliationMatch(transaction.id, "gl_entry", gl_entry.id, Decimal("90"))],
+                ),
+                actor_id=actor_id,
+            )
+            database.session.commit()
+
+        reconciliation_item = database.session.execute(
+            select(ReconciliationItem).filter_by(source_id=transaction.id)
+        ).scalar_one()
+        assert reconciliation_item.ledger_id == book.id
+        assert reconciliation_item.exchange_rate == Decimal("0.9")
 
 
 def test_destinos_reales_distintos_quedan_ambiguos(entorno_contable_aislado):
@@ -484,3 +686,73 @@ def test_movimiento_parcialmente_conciliado_limita_el_candidato_al_saldo(entorno
         result = auto_reconcile_bank_transaction(transaction.id)
         assert result.reconciled is False
         assert result.reason == "no_unique_exact_match"
+
+
+def test_reconciliacion_prioriza_ultima_referencia_externa(entorno_contable_aislado):
+    """La referencia vigente distingue pagos con mismo importe y fecha."""
+    app = entorno_contable_aislado.app
+    actor_id = str(inspect(entorno_contable_aislado.admin_user).identity[0])
+    with app.test_request_context("/"):
+        login_user(database.session.get(User, actor_id))
+        bank, account, transaction = _crear_transaccion_con_referencia_externa()
+        payment_a = _crear_pago_candidato(account.id, "A")
+        payment_b = _crear_pago_candidato(account.id, "B")
+        database.session.add_all(
+            [
+                PaymentExternalReference(payment_id=payment_a.id, version=1, external_reference="REF-A"),
+                PaymentExternalReference(payment_id=payment_b.id, version=1, external_reference="REF-ANTERIOR"),
+                PaymentExternalReference(payment_id=payment_b.id, version=2, external_reference="REF-B"),
+            ]
+        )
+        database.session.commit()
+
+        candidates = find_bank_reconciliation_candidates(transaction.id, days_tolerance=0, amount_tolerance=Decimal("0"))
+        scores = {candidate.reference_id: candidate.score for candidate in candidates}
+
+        assert bank.id == account.bank_id
+        assert scores == {payment_a.id: 85, payment_b.id: 100}
+        assert {candidate.status for candidate in candidates} == {"exact"}
+
+
+def _crear_transaccion_con_referencia_externa():
+    """Crea una cuenta y un movimiento con referencia de extracto."""
+    suffix = uuid4().hex[:8]
+    bank = Bank(name=f"Banco externo {suffix}", is_active=True)
+    database.session.add(bank)
+    database.session.flush()
+    account = BankAccount(
+        bank_id=bank.id,
+        company="cacao",
+        account_name=f"Cuenta externa {suffix}",
+        account_no=suffix,
+        currency="NIO",
+    )
+    database.session.add(account)
+    database.session.flush()
+    transaction = BankTransaction(
+        bank_account_id=account.id,
+        posting_date=FECHA,
+        deposit=Decimal("100"),
+        withdrawal=Decimal("0"),
+        reference_number="REF-B",
+    )
+    database.session.add(transaction)
+    database.session.flush()
+    return bank, account, transaction
+
+
+def _crear_pago_candidato(bank_account_id: str, suffix: str) -> PaymentEntry:
+    """Crea un pago recibido que coincide por fecha, cuenta y monto."""
+    payment = PaymentEntry(
+        company="cacao",
+        posting_date=FECHA,
+        docstatus=1,
+        payment_type="receive",
+        bank_account_id=bank_account_id,
+        currency="NIO",
+        received_amount=Decimal("100"),
+        reference_no=f"INTERNAL-{suffix}",
+    )
+    database.session.add(payment)
+    database.session.flush()
+    return payment

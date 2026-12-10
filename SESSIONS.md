@@ -26,6 +26,9 @@ git show fbef114431e603a89599c3c3c3de7e1a1cf5143e:SESSIONS.md
   soportada es rehacer el setup desde cero —en Pre-Alpha la base es descartable—, nunca rellenar evidencia histórica.
 - **Multimoneda**: cada libro conserva su moneda funcional y conversión histórica; el importe base de la entidad no
   se reutiliza en otros libros. Si falta una tasa, se bloquea el registro completo.
+- **Reportes operativos por libro principal**: los reportes operativos se leen y expresan en la moneda del libro
+  principal (`primary_ledger_id`). Solo Bancos puede mostrar reportes en la moneda de la cuenta bancaria. La
+  cobertura multilibro y multimoneda corresponde a Contabilidad y R2R.
 - **AR/AP por documento**: el saldo del tercero es la suma de documentos no cerrados. Anular un pago devuelve el
   saldo de las facturas asociadas sin borrar el pago original ni su anulación.
 - **Anulación vs reversión**: la anulación es del mismo período y fecha; la reversión es de otro período. Ambas se
@@ -96,9 +99,15 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - **Documentos append-only**: conciliaciones y reposiciones conservan saldos derivados del GL; el ajuste contable de
   una conciliación requiere acción explícita y cuenta de diferencia.
 - **Reposición**: sigue borrador → solicitado → aprobado → reembolsado y crea una Nota de Débito bancaria (débito
-  Caja Chica, crédito Banco). Se bloquea si la moneda del fondo y la del banco no coinciden.
-- **Idempotencia**: un gasto se reserva a lo más una reposición, una reposición genera a lo más una nota de débito y
-  una conciliación un solo ajuste. Se resuelve con lock y transición condicional, no con claves idempotentes.
+  Caja Chica, crédito Banco). Admite monedas distintas cuando las tasas necesarias están disponibles; si falta una
+  conversión requerida, bloquea la operación sin efectos parciales. El importe bancario se convierte con Currency
+  Resolver y el posting valora cada línea por libro. Criterio aprobado en #1270 y confirmado por la persona responsable
+  durante #2594.
+- **Reserva por defecto**: no implementar reservas automáticas de gastos; criterio confirmado por la persona
+  responsable durante #2594. El vínculo explícito del gasto con su reposición conserva la idempotencia existente.
+- **Idempotencia**: una reposición genera a lo más una nota de débito y una
+  conciliación un solo ajuste. Se resuelve con lock y transición condicional,
+  no con claves idempotentes.
 
 ## Concurrencia e idempotencia
 
@@ -112,8 +121,7 @@ Esta política fue aprobada por la persona responsable durante la investigación
   cambiaria.
 - **Revaluación**: `run` bloquea la fila del período (empresa + período) antes de leer corridas previas; `void` usa
   transición condicional y la reversión automática salta corridas ya anuladas.
-- **Pendientes**: liquidación de vales, reserva de caja chica por defecto, aplicaciones AR/AP y
-  cierres/presupuestos/configuración.
+- **Pendientes**: aplicaciones AR/AP y cierres/presupuestos/configuración.
 
 ## Auditoría y controles internos (Cloud)
 
@@ -235,4 +243,10 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - `docs/tax-cost-engines/`: motor fiscal, retenciones, landed cost y auditoría.
 - `docs/redis_data_cache.md`: contrato de caché.
 - `docs/precision_contract.md`: contrato de precisión decimal.
+
+## Interfaz
+
+- **Barra lateral en escritorio**: puede colapsarse a una columna de iconos desde 768 px; al pasar el mouse o
+  enfocarla con teclado muestra las etiquetas temporalmente. El ajuste solo dura mientras la página está abierta.
+  En móvil se conserva el menú colapsable existente.
 

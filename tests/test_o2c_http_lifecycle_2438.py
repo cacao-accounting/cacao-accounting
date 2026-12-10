@@ -212,6 +212,7 @@ def _create_collection(client, bank_account_id: str, customer_id: str, invoice_i
                     "bank_account_id": bank_account_id,
                     "posting_date": "2026-05-18",
                     "paid_amount": str(amount),
+                    "currency": "NIO",
                     "party_type": "customer",
                     "party_id": customer_id,
                     "lines": [
@@ -318,6 +319,29 @@ def test_ciclo_o2c_http_entregas_parciales_factura_y_cobros(request, environment
     first_payment_id = _create_collection(client, bank_account_id, customer_id, first_invoice_id, 100, suffix)
     second_invoice_id = _create_invoice(client, order_id, second_delivery_id, invoice_series_id, customer_id, suffix)
     second_payment_id = _create_collection(client, bank_account_id, customer_id, second_invoice_id, 400, f"{suffix}-FULL")
+
+    form_response = client.get(f"/cash_management/payment/new?from_sales_invoice={second_invoice_id}")
+    assert form_response.status_code == 200
+    html = form_response.get_data(as_text=True)
+    marker = "paymentEntryForm({ initial: "
+    initial, _ = json.JSONDecoder().raw_decode(html[html.index(marker) + len(marker) :])
+    assert not any(line["reference_id"] == second_invoice_id for line in initial["lines"])
+    candidates_response = client.get(
+        "/api/document-flow/payment-reference-candidates",
+        query_string={
+            "company": "cacao",
+            "party_type": "customer",
+            "party_id": customer_id,
+            "payment_type": "receive",
+            "currency": "NIO",
+            "posting_date": "2026-05-20",
+            "source_type": "sales_invoice",
+        },
+    )
+    assert candidates_response.status_code == 200
+    candidates = {row["reference_id"]: row for row in candidates_response.get_json()["items"]}
+    assert second_invoice_id not in candidates
+    assert Decimal(candidates[first_invoice_id]["pending_amount"]) == Decimal("140")
 
     with app.app_context():
         order = database.session.get(SalesOrder, order_id)

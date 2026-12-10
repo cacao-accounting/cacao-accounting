@@ -161,9 +161,38 @@ def test_create_target_persiste_pago_con_origen_por_linea(app, entorno_contable,
         assert payment is not None
         assert payment.company == "cacao"
         assert payment.party_id == customer_id
+        assert payment.party_name == "Cliente Principal SA"
+        assert payment.mode_of_payment == "transfer"
         assert reference.reference_id == invoice_id
         assert reference.allocated_amount == Decimal("40")
         assert relation is not None
+
+
+def test_cash_user_can_search_eligible_payment_references(app, entorno_contable, cajero):
+    """El selector de Caja devuelve identificadores utilizables de la compañía autorizada."""
+    with app.app_context():
+        invoice = _factura_cliente("cacao", "FAC-CANDIDATA-2593")
+        invoice_id, customer_id = str(invoice.id), str(invoice.customer_id)
+        database.session.commit()
+
+    response = _cliente(app, cajero).get(
+        "/api/document-flow/payment-reference-candidates",
+        query_string={
+            "company": "cacao",
+            "party_type": "customer",
+            "party_id": customer_id,
+            "payment_type": "receive",
+            "source_type": "sales_invoice",
+            "currency": "NIO",
+            "posting_date": FECHA.isoformat(),
+        },
+    )
+
+    assert response.status_code == 200
+    rows = [row for row in response.get_json()["items"] if row["reference_id"] == invoice_id]
+    assert len(rows) == 1
+    assert rows[0]["reference_type"] == "sales_invoice"
+    assert Decimal(rows[0]["pending_amount"]) == Decimal("100")
 
 
 @pytest.mark.skipif(DESKTOP, reason="Desktop es monocompañía.")

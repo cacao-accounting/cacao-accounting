@@ -1534,6 +1534,7 @@ def _purchase_order_transaction_config(
         ],
         "initialHeader": {
             "company": registro.company or "",
+            "transaction_currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.supplier_id or "",
@@ -3415,6 +3416,7 @@ def _persist_purchase_reversal_relation(invoice: PurchaseInvoice) -> None:
     new_relation = _new_purchase_reversal_relation(invoice, target_type, amount)
     new_relation.revision = next_relation_revision(new_relation)
     database.session.add(new_relation)
+    database.session.flush()
     _refresh_purchase_reversal_source(invoice)
 
 

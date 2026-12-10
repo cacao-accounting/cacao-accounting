@@ -26,6 +26,7 @@ from cacao_accounting.contabilidad.posting_service import (
     rounding_difference_bound,
 )
 from cacao_accounting.database import (
+    Accounts,
     BankAccount,
     GLEntry,
     PaymentEntry,
@@ -122,6 +123,8 @@ def _gl_entry_from_line(
     account_id = str(line.account_id or "").strip()
     if not account_id:
         raise PostingError(_("Falta una cuenta contable requerida para contabilizar el asiento."))  # type: ignore[misc]
+    if line.is_rounding_difference:
+        _validate_rounding_account(account_id, context.company_id)
     debit = Decimal(line.debit or Decimal("0"))
     credit = Decimal(line.credit or Decimal("0"))
     source_currency = str(line.transaction_currency or context.currency)
@@ -137,8 +140,12 @@ def _gl_entry_from_line(
         book_amount = debit or credit
     debit = quantize_money(book_amount, book_decimals) if debit else Decimal("0")
     credit = quantize_money(book_amount, book_decimals) if credit else Decimal("0")
+    line_context = cast(
+        LedgerContext,
+        replace(persistence_context, transaction_currency=source_currency),
+    )
     return _create_gl_entry(  # type: ignore[misc]
-        context=persistence_context,
+        context=line_context,
         params=GLEntryParams(
             account_id=account_id,
             debit=debit,
@@ -148,13 +155,22 @@ def _gl_entry_from_line(
             exchange_rate=Decimal(line.exchange_rate_used or Decimal("1")),
             party_type=context.party_type if line.party_id else None,
             party_id=line.party_id,
-            bank_account_id=_bank_account_id_for_line(document, account_id),
+            bank_account_id=line.bank_account_id or _bank_account_id_for_line(document, account_id),
             cost_center_code=line.cost_center_id,
             project_code=line.project_id,
             entry_remarks=line.description or proforma.memo,
             is_internal_fx_difference=line.is_internal_fx_difference,
         ),
     )
+
+
+def _validate_rounding_account(account_id: str, company: str) -> None:
+    """Require the configured rounding account to be usable for its company."""
+    account = database.session.get(Accounts, account_id)
+    if account is None or account.entity != company:
+        raise PostingError(_("La cuenta de redondeo debe pertenecer a la compañía del documento."))  # type: ignore[misc]
+    if account.group or not account.active or not account.enabled:
+        raise PostingError(_("La cuenta de redondeo configurada no es una cuenta contable utilizable."))  # type: ignore[misc]
 
 
 def _bank_account_id_for_line(document: Any, account_id: str) -> str | None:
@@ -183,7 +199,19 @@ def _proforma_for_ledger(
     from cacao_accounting.accounting_engine.orchestrator.event_orchestrator import BusinessEventOrchestrator
 
     ledger_calculation_context = _calculation_context_for_ledger(document, context, ledger_context)
-    if (
+    treasury_events = {
+        "internal_transfer_confirmed",
+        "bank_debit_note_confirmed",
+        "bank_credit_note_confirmed",
+    }
+    if isinstance(document, PaymentEntry) and context.event_type in treasury_events:
+        from cacao_accounting.accounting_engine.document_builders import build_calculation_context
+
+        built_context = build_calculation_context(document, functional_currency=ledger_currency)
+        if built_context is None:
+            raise PostingError(_("No se pudo construir el contexto contable del documento."))  # type: ignore[misc]
+        ledger_calculation_context = built_context
+    elif (
         isinstance(document, (PurchaseInvoice, SalesInvoice))
         and not context.references.custom_references.get("account_lines")
         and context.items

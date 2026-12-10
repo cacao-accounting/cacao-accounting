@@ -33,6 +33,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 from sqlalchemy.dialects.mysql import DATETIME as MySQLDateTime
 from sqlalchemy.orm import validates
+from sqlalchemy.orm.state import InstanceState
 from ulid import ULID
 
 from cacao_accounting.dimension_identity import normalize_dimension_value
@@ -3270,6 +3271,9 @@ class BankAccount(database.Model, BaseTabla):  # type: ignore[name-defined]
     consultando ``SUM(debit - credit)`` en ``GLEntry``. Este es el diseño
     correcto de partida doble: el saldo siempre se calcula desde el libro
     mayor, nunca se almacena redundante.
+
+    ``account_kind="cash"`` representa cajas virtuales. Varias cajas pueden
+    compartir la misma cuenta contable GL y conservar identidad operativa propia.
     """
 
     __tablename__ = "bank_account"
@@ -3277,7 +3281,7 @@ class BankAccount(database.Model, BaseTabla):  # type: ignore[name-defined]
     bank_id = database.Column(
         database.String(26),
         database.ForeignKey("bank.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     company = database.Column(
@@ -3295,6 +3299,8 @@ class BankAccount(database.Model, BaseTabla):  # type: ignore[name-defined]
     gl_account_id = database.Column(
         database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
+    # bank: cuenta bancaria (cheque/transferencia). cash: caja (efectivo).
+    account_kind = database.Column(database.String(20), nullable=False, default="bank", server_default="bank")
     default_naming_series_id = database.Column(
         database.String(26), database.ForeignKey(NAMING_SERIES_ID, ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True
     )
@@ -3625,6 +3631,40 @@ class PaymentEntry(database.Model, DocBase):  # type: ignore[name-defined]
     mode_of_payment = database.Column(database.String(50), nullable=True)
     remarks = database.Column(database.Text(), nullable=True)
     is_advance = database.Column(database.Boolean(), default=False, nullable=False)
+
+
+class PaymentExternalReference(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Versioned external identifiers associated with a payment."""
+
+    __tablename__ = "payment_external_references"
+    __table_args__ = (
+        database.UniqueConstraint("payment_id", "version", name="uq_payment_external_reference_version"),
+        CheckConstraint("version > 0", name="ck_payment_external_reference_version_positive"),
+    )
+    payment_id = database.Column(
+        database.String(26),
+        database.ForeignKey(PAYMENT_ENTRY_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    version = database.Column(database.Integer(), nullable=False)
+    external_reference = database.Column(database.String(250), nullable=False)
+
+
+def _reject_payment_external_reference_mutation(mapper: object, connection: object, target: PaymentExternalReference) -> None:
+    """Prevent edits to an external-reference version after it is recorded."""
+    state: InstanceState[PaymentExternalReference] = inspect(target)
+    if any(attribute.history.has_changes() for attribute in state.attrs):
+        raise ValueError(_("Las referencias externas de pagos son inmutables; agregue otra versión."))
+
+
+def _reject_payment_external_reference_delete(mapper: object, connection: object, target: PaymentExternalReference) -> None:
+    """Prevent physical deletion of external-reference history."""
+    raise ValueError(_("Las versiones de referencias externas no se pueden eliminar."))
+
+
+event.listens_for(PaymentExternalReference, "before_update")(_reject_payment_external_reference_mutation)
+event.listens_for(PaymentExternalReference, "before_delete")(_reject_payment_external_reference_delete)
 
 
 class PaymentReference(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -4252,6 +4292,16 @@ def _validate_bank_transaction_amounts(mapper, connection, target: BankTransacti
         raise ValueError(_("La transacción bancaria requiere exactamente un deposito o retiro positivo."))
 
 
+def _identity_amount(value: Any) -> str:
+    """Normaliza un importe para que la identidad no dependa de su escala decimal."""
+    if value is None:
+        return ""
+    try:
+        return format(Decimal(str(value)).normalize(), "f")
+    except (ArithmeticError, ValueError):
+        return str(value)
+
+
 def _bank_transaction_identity(transaction: BankTransaction) -> str:
     """Build a deterministic identity for a bank movement.
 
@@ -4266,8 +4316,8 @@ def _bank_transaction_identity(transaction: BankTransaction) -> str:
         str(transaction.bank_account_id or ""),
         transaction.posting_date.isoformat() if transaction.posting_date else "",
         str(transaction.reference_number or ""),
-        str(transaction.deposit if transaction.deposit is not None else ""),
-        str(transaction.withdrawal if transaction.withdrawal is not None else ""),
+        _identity_amount(transaction.deposit),
+        _identity_amount(transaction.withdrawal),
         discriminator,
     )
     return hashlib.sha256("|".join(values).encode("utf-8")).hexdigest()

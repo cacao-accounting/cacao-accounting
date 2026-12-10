@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
 
-"""#1140: al contabilizar un pago se revalida el saldo del documento destino.
+"""Al contabilizar un pago se revalida el saldo de cada documento destino.
 
-Dos borradores pueden reservar el mismo saldo. Al postear el segundo, la
-factura no debe quedar negativa: la aplicación se limita a su saldo vigente
-y el excedente permanece como anticipo del mismo tercero.
+Un borrador obsoleto se rechaza sin convertir silenciosamente su aplicación
+en un anticipo. Los anticipos explícitos mantienen su comportamiento.
 """
 
 # pylint: disable=duplicate-code
@@ -13,12 +12,13 @@ y el excedente permanece como anticipo del mismo tercero.
 from datetime import date
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import func, select
 
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.contabilidad.arap_gl_reconciliation import reconcile_arap_to_gl
 from cacao_accounting.contabilidad.posting_service import (
-    _cap_payment_references_to_outstanding,
+    PostingError,
     post_document_to_gl,
     submit_document,
 )
@@ -30,12 +30,14 @@ from cacao_accounting.database import (
     BankAccount,
     Book,
     CompanyDefaultAccount,
+    CompanyParty,
     DocumentRelation,
     ExchangeRate,
     GLEntry,
     Party,
     PaymentEntry,
     PaymentReference,
+    PaymentTerms,
     PurchaseInvoice,
     SalesInvoice,
     User,
@@ -80,7 +82,9 @@ def _bank_account(currency: str = "NIO") -> str:
     bank = Bank(name="Banco Revalidación", is_active=True)
     database.session.add(bank)
     database.session.flush()
-    gl_account_id = database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="1102")).scalar_one()
+    gl_account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+    gl_account.currency = currency
+    gl_account_id = gl_account.id
     account = BankAccount(
         bank_id=bank.id,
         company="cacao",
@@ -260,11 +264,62 @@ def test_posting_refresca_cache_de_facturas_referenciadas(entorno_contable_aisla
         assert refreshed.base_outstanding_amount == Decimal("60.0000")
 
 
-def test_segundo_pago_restringe_la_aplicacion_y_deja_anticipo(entorno_contable_aislado):
-    """Dos borradores de 100: el segundo no deja la factura en negativo."""
+def test_pago_no_publica_si_falta_el_motor(entorno_contable_aislado, monkeypatch):
+    """Una aprobación sin resultado del motor deja el pago en borrador y sin GL."""
+    from cacao_accounting.contabilidad import posting_service
+
     app = entorno_contable_aislado.app
     with app.app_context():
-        _, supplier_advance = _advance_accounts()
+        _advance_accounts()
+        bank_account_id = _bank_account()
+        supplier_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
+        invoice = _invoice(PurchaseInvoice, "supplier_id", supplier_id, "PI-ENGINE-REQUIRED", Decimal("100"))
+        payment_id = _payment(bank_account_id, invoice, Decimal("40"), "PAY-ENGINE-REQUIRED")
+        database.session.commit()
+        payment = database.session.get(PaymentEntry, payment_id)
+        admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
+        monkeypatch.setattr(posting_service, "_post_with_calculation_engine_payload", lambda *_args, **_kwargs: None)
+
+        with audit_actor(admin_id, "Admin"), approved_execution(payment, admin_id):
+            with pytest.raises(PostingError, match="contexto contable"):
+                submit_document(payment)
+
+        database.session.expire_all()
+        assert database.session.get(PaymentEntry, payment_id).docstatus == 0
+        assert database.session.scalar(select(func.count(GLEntry.id)).where(GLEntry.voucher_id == payment_id)) == 0
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", str(invoice.id)) == Decimal("100")
+
+
+def test_descuento_manual_se_revalida_al_cambiar_la_fecha(entorno_contable_aislado):
+    """Un descuento válido deja de ser elegible después del plazo pactado."""
+    from cacao_accounting.document_flow.payment import validate_payment_references_for_posting
+
+    with entorno_contable_aislado.app.app_context():
+        bank_account_id = _bank_account()
+        supplier_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
+        terms = PaymentTerms(name="Pronto pago #2570", discount_days=10, discount_percent=Decimal("2"))
+        database.session.add(terms)
+        database.session.flush()
+        company_party = database.session.execute(
+            select(CompanyParty).filter_by(company="cacao", party_id=supplier_id)
+        ).scalar_one()
+        company_party.payment_terms_id = terms.id
+        invoice = _invoice(PurchaseInvoice, "supplier_id", supplier_id, "PI-DISCOUNT-2570", Decimal("100"))
+        payment_id = _payment(bank_account_id, invoice, Decimal("100"), "PAY-DISCOUNT-2570", discount_amount=Decimal("2"))
+        payment = database.session.get(PaymentEntry, payment_id)
+        validate_payment_references_for_posting(payment)
+
+        payment.posting_date = date(2026, 5, 30)
+        with pytest.raises(ValueError, match="descuento por pronto pago"):
+            validate_payment_references_for_posting(payment)
+        assert database.session.scalar(select(func.count(GLEntry.id)).where(GLEntry.voucher_id == payment_id)) == 0
+
+
+def test_segundo_pago_obsoleto_se_rechaza_sin_generar_anticipo(entorno_contable_aislado):
+    """Dos borradores de 100: el segundo no se contabiliza tras liquidar el primero."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        _advance_accounts()
         bank_account_id = _bank_account()
         supplier_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
         invoice = _invoice(PurchaseInvoice, "supplier_id", supplier_id, "PI-1140", Decimal("100"))
@@ -272,22 +327,23 @@ def test_segundo_pago_restringe_la_aplicacion_y_deja_anticipo(entorno_contable_a
         second = _payment(bank_account_id, invoice, Decimal("100"), "PAY-1140-2")
 
         _post(first)
-        _post(second)
+        with pytest.raises(PostingError, match="excede el saldo pendiente"):
+            _post(second)
+        database.session.rollback()
 
         assert ARAPLedgerEntry.document_balance("purchase_invoice", str(invoice.id)) == Decimal("0")
         assert ARAPLedgerEntry.document_balance("payment_entry", first) == Decimal("0")
-        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("-100.0000")
-        advance_debits = _amounts_by_book(second, supplier_advance, GLEntry.debit)
-        assert advance_debits and all(value == Decimal("100.0000") for value in advance_debits)
+        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("0")
+        assert database.session.scalar(select(func.count(GLEntry.id)).where(GLEntry.voucher_id == second)) == 0
         reference = database.session.execute(select(PaymentReference).filter_by(payment_id=second)).scalar_one()
-        assert reference.allocated_amount == Decimal("0.0000")
+        assert reference.allocated_amount == Decimal("100.0000")
 
 
-def test_cobro_duplicado_de_cliente_deja_anticipo(entorno_contable_aislado):
-    """El mismo criterio aplica a cobros de cliente (dirección AR)."""
+def test_cobro_obsoleto_de_cliente_se_rechaza_sin_anticipo(entorno_contable_aislado):
+    """El cobro obsoleto se rechaza también para clientes."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        customer_advance, _ = _advance_accounts()
+        _advance_accounts()
         bank_account_id = _bank_account()
         customer_id = str(database.session.execute(select(Party.id).filter_by(code="CLI001")).scalar_one())
         invoice = _invoice(SalesInvoice, "customer_id", customer_id, "SI-1140", Decimal("100"))
@@ -295,16 +351,17 @@ def test_cobro_duplicado_de_cliente_deja_anticipo(entorno_contable_aislado):
         second = _payment(bank_account_id, invoice, Decimal("100"), "REC-1140-2")
 
         _post(first)
-        _post(second)
+        with pytest.raises(PostingError, match="excede el saldo pendiente"):
+            _post(second)
+        database.session.rollback()
 
         assert ARAPLedgerEntry.document_balance("sales_invoice", str(invoice.id)) == Decimal("0")
-        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("-100.0000")
-        advance_credits = _amounts_by_book(second, customer_advance, GLEntry.credit)
-        assert advance_credits and all(value == Decimal("100.0000") for value in advance_credits)
+        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("0")
+        assert database.session.scalar(select(func.count(GLEntry.id)).where(GLEntry.voucher_id == second)) == 0
 
 
 def test_pago_con_excedente_desde_el_borrador_separa_anticipo(entorno_contable_aislado):
-    """Un único pago de 150 contra 100 aplica 100 y deja 50 como anticipo."""
+    """Un pago de 150 con aplicación explícita de 100 deja 50 como anticipo."""
     app = entorno_contable_aislado.app
     with app.app_context():
         _, supplier_advance = _advance_accounts()
@@ -312,6 +369,11 @@ def test_pago_con_excedente_desde_el_borrador_separa_anticipo(entorno_contable_a
         supplier_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
         invoice = _invoice(PurchaseInvoice, "supplier_id", supplier_id, "PI-1140-EXC", Decimal("100"))
         payment = _payment(bank_account_id, invoice, Decimal("150"), "PAY-1140-EXC")
+        reference = database.session.execute(select(PaymentReference).filter_by(payment_id=payment)).scalar_one()
+        reference.allocated_amount = Decimal("100")
+        reference.payment_amount = Decimal("100")
+        relation = database.session.execute(select(DocumentRelation).filter_by(target_id=payment)).scalar_one()
+        relation.amount = Decimal("100")
 
         _post(payment)
 
@@ -397,8 +459,10 @@ def _seed_invoice_gl_and_books(invoice: PurchaseInvoice, supplier_id: str) -> li
     return [str(book.id) for book in books]
 
 
-def test_recorte_parcial_prorratea_descuento_y_snapshots(entorno_contable_aislado):
-    """#2392: un recorte con descuento manual escala todos los componentes."""
+def test_rechazo_de_sobreasignacion_preserva_descuento_y_snapshots(entorno_contable_aislado):
+    """El descuento y sus snapshots no se reescriben al rechazar una aplicación obsoleta."""
+    from cacao_accounting.document_flow.payment import validate_payment_references_for_posting
+
     app = entorno_contable_aislado.app
     with app.app_context():
         _, _supplier_advance = _advance_accounts()
@@ -421,23 +485,25 @@ def test_recorte_parcial_prorratea_descuento_y_snapshots(entorno_contable_aislad
         )
         payment = database.session.get(PaymentEntry, payment_id)
 
-        _cap_payment_references_to_outstanding(payment)
-        database.session.flush()
+        with pytest.raises(ValueError, match="excede el saldo pendiente"):
+            validate_payment_references_for_posting(payment)
 
         reference = database.session.execute(select(PaymentReference).filter_by(payment_id=payment_id)).scalar_one()
-        assert reference.allocated_amount == Decimal("50.0000")
-        assert reference.payment_amount == Decimal("45.0000")
-        assert reference.discount_amount == Decimal("5.0000")
-        assert reference.difference_amount == Decimal("5.0000")
-        assert reference.base_allocated_amount == Decimal("50.0000")
-        assert reference.base_payment_amount == Decimal("45.0000")
+        assert reference.allocated_amount == Decimal("100.0000")
+        assert reference.payment_amount == Decimal("90.0000")
+        assert reference.discount_amount == Decimal("10.0000")
+        assert reference.difference_amount == Decimal("10.0000")
+        assert reference.base_allocated_amount == Decimal("100.0000")
+        assert reference.base_payment_amount == Decimal("90.0000")
         assert reference.fx_difference_amount == Decimal("0.0000")
         assert reference.outstanding_amount == Decimal("50.0000")
-        assert reference.outstanding_amount_after == Decimal("0.0000")
+        assert reference.outstanding_amount_after == Decimal("-50.0000")
 
 
-def test_recorte_parcial_prorratea_diferencia_cambiaria(entorno_contable_aislado):
-    """#2392: los snapshots base/FX se recalculan sobre el importe efectivo."""
+def test_rechazo_de_sobreasignacion_preserva_snapshots_cambiarios(entorno_contable_aislado):
+    """La aplicación rechazada conserva sus importes y diferencia cambiaria."""
+    from cacao_accounting.document_flow.payment import validate_payment_references_for_posting
+
     app = entorno_contable_aislado.app
     with app.app_context():
         _advance_accounts()
@@ -458,24 +524,24 @@ def test_recorte_parcial_prorratea_diferencia_cambiaria(entorno_contable_aislado
         )
         payment = database.session.get(PaymentEntry, payment_id)
 
-        _cap_payment_references_to_outstanding(payment)
-        database.session.flush()
+        with pytest.raises(ValueError, match="excede el saldo pendiente"):
+            validate_payment_references_for_posting(payment)
 
         reference = database.session.execute(select(PaymentReference).filter_by(payment_id=payment_id)).scalar_one()
-        assert reference.allocated_amount == Decimal("50.0000")
-        assert reference.payment_amount == Decimal("1750.0000")
-        assert reference.base_allocated_amount == Decimal("1800.0000")
-        assert reference.base_payment_amount == Decimal("1750.0000")
-        assert reference.fx_difference_amount == Decimal("50.0000")
+        assert reference.allocated_amount == Decimal("100.0000")
+        assert reference.payment_amount == Decimal("3500.0000")
+        assert reference.base_allocated_amount == Decimal("3600.0000")
+        assert reference.base_payment_amount == Decimal("3500.0000")
+        assert reference.fx_difference_amount == Decimal("100.0000")
         assert reference.outstanding_amount == Decimal("50.0000")
-        assert reference.outstanding_amount_after == Decimal("0.0000")
+        assert reference.outstanding_amount_after == Decimal("-50.0000")
 
 
-def test_posting_recortado_con_descuento_actualiza_saldo_y_concilia(entorno_contable_aislado):
-    """El pago posteado conserva el saldo posterior real y el exceso como anticipo."""
+def test_posting_obsoleto_con_descuento_se_rechaza_y_concilia(entorno_contable_aislado):
+    """Un descuento no autoriza recortar un borrador ni postear su excedente."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        _, supplier_advance = _advance_accounts()
+        _advance_accounts()
         defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
         defaults.purchase_discount_account_id = str(
             database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="4101")).scalar_one()
@@ -513,22 +579,19 @@ def test_posting_recortado_con_descuento_actualiza_saldo_y_concilia(entorno_cont
         payment = database.session.get(PaymentEntry, second)
         admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
         with audit_actor(admin_id, "Admin"), approved_execution(payment, admin_id):
-            submit_document(payment)
-        database.session.commit()
+            with pytest.raises(PostingError, match="excede el saldo pendiente"):
+                submit_document(payment)
         database.session.expire_all()
         reference = database.session.execute(select(PaymentReference).filter_by(payment_id=second)).scalar_one()
-        assert reference.allocated_amount == Decimal("50.0000")
-        assert reference.payment_amount == Decimal("45.0000")
-        assert reference.discount_amount == Decimal("5.0000")
-        assert reference.outstanding_amount == Decimal("50.0000")
+        assert reference.allocated_amount == Decimal("100.0000")
+        assert reference.payment_amount == Decimal("90.0000")
+        assert reference.discount_amount == Decimal("10.0000")
+        assert reference.outstanding_amount == Decimal("100.0000")
         assert reference.outstanding_amount_after == Decimal("0.0000")
-        assert ARAPLedgerEntry.document_balance("purchase_invoice", str(invoice.id)) == Decimal("0")
-        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("-45.0000")
-        advance_debits = _amounts_by_book(second, supplier_advance, GLEntry.debit)
-        assert advance_debits and all(value == Decimal("45.0000") for value in advance_debits)
-        discount_id = str(defaults.purchase_discount_account_id)
-        discount_credits = _amounts_by_book(second, discount_id, GLEntry.credit)
-        assert discount_credits and all(value == Decimal("5.0000") for value in discount_credits)
+        assert database.session.get(PaymentEntry, second).docstatus == 0
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", str(invoice.id)) == Decimal("50")
+        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("0")
+        assert database.session.scalar(select(func.count(GLEntry.id)).where(GLEntry.voucher_id == second)) == 0
         reconcile_arap_to_gl(
             company="cacao",
             as_of_date=date(2026, 5, 20),
@@ -538,11 +601,11 @@ def test_posting_recortado_con_descuento_actualiza_saldo_y_concilia(entorno_cont
         )
 
 
-def test_posting_recortado_con_diferencia_cambiaria_actualiza_saldo_y_concilia(entorno_contable_aislado):
-    """El recorte FX conserva la tasa, reconoce la ganancia y deja el exceso como anticipo."""
+def test_posting_obsoleto_con_diferencia_cambiaria_se_rechaza_y_concilia(entorno_contable_aislado):
+    """Una aplicación obsoleta en moneda extranjera se rechaza sin crear GL."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        _, supplier_advance = _advance_accounts()
+        _advance_accounts()
         defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
         gain_account_id = str(
             database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="4101")).scalar_one()
@@ -614,23 +677,21 @@ def test_posting_recortado_con_diferencia_cambiaria_actualiza_saldo_y_concilia(e
         payment = database.session.get(PaymentEntry, second)
         admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
         with audit_actor(admin_id, "Admin"), approved_execution(payment, admin_id):
-            submit_document(payment)
-        database.session.commit()
+            with pytest.raises(PostingError, match="excede el saldo pendiente"):
+                submit_document(payment)
         database.session.expire_all()
         reference = database.session.execute(select(PaymentReference).filter_by(payment_id=second)).scalar_one()
-        assert reference.allocated_amount == Decimal("50.0000")
-        assert reference.payment_amount == Decimal("50.0000")
-        assert reference.base_allocated_amount == Decimal("1800.0000")
-        assert reference.base_payment_amount == Decimal("1750.0000")
-        assert reference.fx_difference_amount == Decimal("50.0000")
-        assert reference.outstanding_amount == Decimal("50.0000")
+        assert reference.allocated_amount == Decimal("100.0000")
+        assert reference.payment_amount == Decimal("100.0000")
+        assert reference.base_allocated_amount == Decimal("3600.0000")
+        assert reference.base_payment_amount == Decimal("3500.0000")
+        assert reference.fx_difference_amount == Decimal("100.0000")
+        assert reference.outstanding_amount == Decimal("100.0000")
         assert reference.outstanding_amount_after == Decimal("0.0000")
-        assert ARAPLedgerEntry.document_balance("purchase_invoice", str(invoice.id)) == Decimal("0")
-        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("-50.0000")
-        advance_debits = _amounts_by_book(second, supplier_advance, GLEntry.debit)
-        assert advance_debits and all(value == Decimal("1750.0000") for value in advance_debits)
-        gain_credits = _amounts_by_book(second, gain_account_id, GLEntry.credit)
-        assert gain_credits and all(value == Decimal("50.0000") for value in gain_credits)
+        assert database.session.get(PaymentEntry, second).docstatus == 0
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", str(invoice.id)) == Decimal("50")
+        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("0")
+        assert database.session.scalar(select(func.count(GLEntry.id)).where(GLEntry.voucher_id == second)) == 0
         reconcile_arap_to_gl(
             company="cacao",
             as_of_date=date(2026, 5, 20),
@@ -640,8 +701,8 @@ def test_posting_recortado_con_diferencia_cambiaria_actualiza_saldo_y_concilia(e
         )
 
 
-def test_conciliacion_arap_gl_tras_restringir_el_segundo_pago(entorno_contable_aislado):
-    """El posting real mantiene conciliados AR/AP y GL tras el exceso."""
+def test_conciliacion_arap_gl_tras_rechazar_el_segundo_pago(entorno_contable_aislado):
+    """El rechazo del segundo borrador conserva la conciliación del primero."""
     app = entorno_contable_aislado.app
     with app.app_context():
         _advance_accounts()
@@ -654,14 +715,18 @@ def test_conciliacion_arap_gl_tras_restringir_el_segundo_pago(entorno_contable_a
         database.session.commit()
         admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
 
-        for payment_id in (first, second):
-            payment = database.session.get(PaymentEntry, payment_id)
-            with audit_actor(admin_id, "Admin"), approved_execution(payment, admin_id):
+        payment = database.session.get(PaymentEntry, first)
+        with audit_actor(admin_id, "Admin"), approved_execution(payment, admin_id):
+            submit_document(payment)
+        database.session.commit()
+        payment = database.session.get(PaymentEntry, second)
+        with audit_actor(admin_id, "Admin"), approved_execution(payment, admin_id):
+            with pytest.raises(PostingError, match="excede el saldo pendiente"):
                 submit_document(payment)
-            database.session.commit()
 
         assert ARAPLedgerEntry.document_balance("purchase_invoice", str(invoice.id)) == Decimal("0")
-        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("-100.0000")
+        assert ARAPLedgerEntry.document_balance("payment_entry", second) == Decimal("0")
+        assert database.session.get(PaymentEntry, second).docstatus == 0
         reconcile_arap_to_gl(
             company="cacao",
             as_of_date=date(2026, 5, 20),

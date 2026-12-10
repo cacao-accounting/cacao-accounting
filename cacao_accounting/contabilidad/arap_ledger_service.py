@@ -561,6 +561,30 @@ def post_document_ar_ap(document: Any, entries: Iterable[GLEntry]) -> list[ARAPL
     return [movement]
 
 
+def _refresh_reversal_document_caches(document: Any) -> None:
+    """Refresh a credit/debit note and its invoice after its state changes."""
+    document_type = _document_type(document)
+    if document_type not in {
+        "sales_credit_note",
+        "sales_debit_note",
+        "sales_return",
+        "purchase_credit_note",
+        "purchase_debit_note",
+    }:
+        return
+
+    from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
+
+    refresh_outstanding_amount_cache(document, for_update=True)
+    source_id = getattr(document, "reversal_of", None)
+    if not source_id:
+        return
+    source_model = SalesInvoice if document_type.startswith("sales_") else PurchaseInvoice
+    source = database.session.get(source_model, str(source_id))
+    if source is not None and str(source.company) == str(document.company):
+        refresh_outstanding_amount_cache(source, for_update=True)
+
+
 def _populate_existing_payment_opening_books(
     existing_opening: ARAPLedgerEntry,
     document: PaymentEntry,
@@ -793,11 +817,20 @@ def _build_payment_posting_context(
     """Consolida los datos documentales del pago para el posting."""
     party_entries = _party_gl_entries(entries, _party_id(document))
     payment_account_id = str(getattr(party_entries[0], "account_id", None) or "") if party_entries else ""
+    payment_amount = _decimal(document.paid_amount or document.received_amount)
+    reference_amount = sum(
+        (
+            _decimal(reference.payment_amount or reference.allocated_amount)
+            for reference in references
+            if payment_reference_affects_arap(reference.flow_source_type, reference.reference_type)
+        ),
+        Decimal("0"),
+    )
     return _PaymentPostingContext(
         document=document,
         party_entries=party_entries,
         references=references,
-        total=_decimal(document.paid_amount or document.received_amount),
+        total=max(payment_amount, reference_amount),
         payment_sign=_payment_party_sign(document),
         payment_currency=str(_currency(document) or ""),
         payment_date=getattr(document, "posting_date", None) or date.today(),
@@ -2206,6 +2239,7 @@ def cancel_document_ar_ap(document: Any, *, cancellation_date: date | None = Non
     reversals = [_reverse_arap_movement(original, document, cancellation_date) for original in originals]
     if isinstance(document, PaymentEntry):
         _refresh_reversed_payment_targets(originals)
+    _refresh_reversal_document_caches(document)
     return reversals
 
 

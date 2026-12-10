@@ -25,7 +25,7 @@ from cacao_accounting.currency_precision import (
     currency_decimals as configured_currency_decimals,
     quantize_currency_amount,
 )
-from cacao_accounting.numbers import coerce_decimal, money_quantum
+from cacao_accounting.numbers import coerce_decimal
 from cacao_accounting.default_scope import lock_default_scope
 
 from cacao_accounting.bancos.reconciliation_service import (
@@ -55,6 +55,7 @@ from cacao_accounting.database import (
     NamingSeries,
     Party,
     PaymentEntry,
+    PaymentExternalReference,
     PaymentReference,
     PettyCashAccount,
     PettyCashExpense,
@@ -82,15 +83,16 @@ from cacao_accounting.database.helpers import get_active_naming_series
 
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
-from cacao_accounting.contabilidad.posting_service import PostingError, _lookup_exchange_rate
+from cacao_accounting.contabilidad.posting_service import PostingError
 
 from cacao_accounting.document_flow import create_document_relation, revert_relations_for_target
+from cacao_accounting.document_flow.payment import register_payment_cancellation_hook
 
 
 from cacao_accounting.document_flow.registry import normalize_doctype
 
 
-from cacao_accounting.document_flow.service import compute_outstanding_amount, refresh_outstanding_amount_cache
+from cacao_accounting.document_flow.service import refresh_outstanding_amount_cache
 
 from cacao_accounting.i18n import _
 from cacao_accounting.document_identifiers import (
@@ -196,11 +198,124 @@ class PaymentPayload(TypedDict, total=False):
     reference_date: str | None
     party_name: str | None
     reference_no: str | None
+    external_reference: str | None
+    currency: str | None
     remarks: str | None
     lines: list[dict[str, object]] | None
     advance_mode: bool | None
     tax_lines: object | None
     tax_summary: object | None
+
+
+def latest_payment_external_reference(payment_id: str) -> PaymentExternalReference | None:
+    """Return the current immutable external-reference version for a payment."""
+    return database.session.execute(
+        database.select(PaymentExternalReference)
+        .filter_by(payment_id=payment_id)
+        .order_by(PaymentExternalReference.version.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def list_payment_external_reference_versions(payment_id: str) -> list[PaymentExternalReference]:
+    """List a payment's external-reference versions in chronological order."""
+    return list(
+        database.session.execute(
+            database.select(PaymentExternalReference)
+            .filter_by(payment_id=payment_id)
+            .order_by(PaymentExternalReference.version)
+        ).scalars()
+    )
+
+
+def set_initial_payment_external_reference(
+    payment: PaymentEntry,
+    external_reference: str | None,
+    actor_id: str | None,
+) -> PaymentExternalReference | None:
+    """Set a draft payment's initial external reference without rewriting history.
+
+    An absent optional value is intentionally a no-op, allowing callers such as
+    the payment-entry API to share this function without branching.
+    """
+    value = _normalized_payment_external_reference(external_reference)
+    if not value:
+        return None
+
+    locked_payment = _lock_payment_for_external_reference(payment)
+    if locked_payment.docstatus != 0:
+        raise ValueError(_("La referencia inicial solo puede agregarse a un pago en borrador."))
+    latest = latest_payment_external_reference(locked_payment.id)
+    if latest:
+        return latest
+    return _append_payment_external_reference(locked_payment, value, actor_id, version=1)
+
+
+def add_approved_payment_external_reference(
+    payment: PaymentEntry,
+    external_reference: str | None,
+    actor_id: str | None,
+) -> PaymentExternalReference | None:
+    """Append a new external-reference version to an approved payment."""
+    value = _normalized_payment_external_reference(external_reference)
+    if not value:
+        return None
+
+    locked_payment = _lock_payment_for_external_reference(payment)
+    if locked_payment.docstatus != 1:
+        raise ValueError(_("Solo se puede agregar una referencia a un pago aprobado."))
+    latest = latest_payment_external_reference(locked_payment.id)
+    if latest and latest.external_reference == value:
+        return latest
+    next_version = latest.version + 1 if latest else 1
+    return _append_payment_external_reference(locked_payment, value, actor_id, version=next_version)
+
+
+def _normalized_payment_external_reference(external_reference: str | None) -> str:
+    """Normalize and validate an optional reference before persistence."""
+    value = str(external_reference or "").strip()
+    if len(value) > 250:
+        raise ValueError(_("La referencia externa no puede exceder 250 caracteres."))
+    return value
+
+
+def _lock_payment_for_external_reference(payment: PaymentEntry) -> PaymentEntry:
+    """Reload and lock the payment before assigning a version number."""
+    locked_payment = database.session.execute(
+        database.select(PaymentEntry)
+        .where(PaymentEntry.id == payment.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if locked_payment is None:
+        raise ValueError(_("No se encontró el pago indicado."))
+    return locked_payment
+
+
+def _append_payment_external_reference(
+    payment: PaymentEntry,
+    external_reference: str,
+    actor_id: str | None,
+    *,
+    version: int,
+) -> PaymentExternalReference:
+    """Add an immutable, attributed version to the caller's transaction."""
+    author_id = str(actor_id or "").strip()
+    author = database.session.get(User, author_id) if author_id else None
+    if author is None or not author.active:
+        raise ValueError(_("La solicitud requiere un usuario activo identificado."))
+    reference = PaymentExternalReference(
+        payment_id=payment.id,
+        version=version,
+        external_reference=external_reference,
+        created_by=author_id,
+    )
+    from cacao_accounting.internal_control_service import payment_external_reference_insert
+
+    with payment_external_reference_insert(reference, payment):
+        database.session.add(reference)
+        database.session.flush()
+    return reference
 
 
 def _series_choices(entity_type: str, company: str | None) -> list[tuple[str, str]]:
@@ -284,47 +399,85 @@ def _validate_bank_account_numbering_defaults(
     return naming_series_id, external_counter_id
 
 
+def _validate_bank_account_bank_reference(*, bank_id: str | None, account_kind: str) -> None:
+    """Valida el banco de una cuenta bancaria; la caja puede no tener banco."""
+    if account_kind not in {"bank", "cash"}:
+        raise IdentifierConfigurationError(_("El tipo de cuenta no es válido."))
+    if not bank_id:
+        if account_kind == "bank":
+            raise IdentifierConfigurationError(_("Seleccione un banco activo."))
+        return
+    bank = database.session.get(Bank, bank_id)
+    if not bank or not bank.is_active:
+        if account_kind == "cash":
+            raise IdentifierConfigurationError(_("Seleccione un banco activo o deje el campo vacío para una caja."))
+        raise IdentifierConfigurationError(_("Seleccione un banco activo."))
+
+
+def _validate_bank_account_currency_reference(currency: str | None) -> None:
+    """Exige una moneda activa para la cuenta bancaria/caja."""
+    if not currency:
+        raise IdentifierConfigurationError(_("La moneda es obligatoria."))
+    moneda = database.session.execute(database.select(Currency).filter_by(code=currency)).scalar_one_or_none()
+    if not moneda or not moneda.active:
+        raise IdentifierConfigurationError(_("La moneda seleccionada no está activa."))
+
+
+def _validate_bank_account_gl_reference(
+    *, company: str | None, currency: str | None, gl_account_id: str | None, account_kind: str
+) -> None:
+    """Valida la cuenta contable asociada y su tipo banco/caja."""
+    if not gl_account_id:
+        return
+    account = database.session.execute(
+        database.select(Accounts)
+        .where(Accounts.id == gl_account_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    expected_type = "cash" if account_kind == "cash" else "bank"
+    if (
+        not account
+        or account.entity != company
+        or account.account_type != expected_type
+        or not account.active
+        or not account.enabled
+        or account.group
+    ):
+        if account_kind == "cash":
+            raise IdentifierConfigurationError(
+                _("Seleccione una cuenta contable de tipo caja, activa y habilitada, para la compañía indicada.")
+            )
+        raise IdentifierConfigurationError(
+            _("Seleccione una cuenta contable de tipo banco, activa y habilitada, para la compañía indicada.")
+        )
+    if not account.currency or account.currency != currency:
+        raise IdentifierConfigurationError(
+            _("La moneda de la cuenta bancaria debe coincidir con la moneda de su cuenta contable GL.")
+        )
+
+
 def _validate_bank_account_references(
     *,
     company: str | None,
     bank_id: str | None,
     currency: str | None,
     gl_account_id: str | None,
+    account_kind: str = "bank",
 ) -> None:
-    """Verifica que las referencias de una cuenta bancaria estén vigentes.
+    """Verifica que las referencias de una cuenta bancaria/caja estén vigentes.
 
     Las choices del formulario solo ofrecen registros activos; esta guardia
     cubre además la desactivación concurrente entre el GET y el POST.
     """
-    bank = database.session.get(Bank, bank_id) if bank_id else None
-    if not bank or not bank.is_active:
-        raise IdentifierConfigurationError(_("Seleccione un banco activo."))
-    if currency:
-        moneda = database.session.execute(database.select(Currency).filter_by(code=currency)).scalar_one_or_none()
-        if not moneda or not moneda.active:
-            raise IdentifierConfigurationError(_("La moneda seleccionada no está activa."))
-    if gl_account_id:
-        account = database.session.execute(
-            database.select(Accounts)
-            .where(Accounts.id == gl_account_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).scalar_one_or_none()
-        if (
-            not account
-            or account.entity != company
-            or account.account_type != "bank"
-            or not account.active
-            or not account.enabled
-            or account.group
-        ):
-            raise IdentifierConfigurationError(
-                _("Seleccione una cuenta contable de tipo banco, activa y habilitada, para la compañía indicada.")
-            )
-        if account.currency != currency:
-            raise IdentifierConfigurationError(
-                _("La moneda de la cuenta bancaria debe coincidir con la moneda de su cuenta contable GL.")
-            )
+    _validate_bank_account_bank_reference(bank_id=bank_id, account_kind=account_kind)
+    _validate_bank_account_currency_reference(currency)
+    _validate_bank_account_gl_reference(
+        company=company,
+        currency=currency,
+        gl_account_id=gl_account_id,
+        account_kind=account_kind,
+    )
 
 
 def _ensure_bank_account_counter_mapping(bank_account: BankAccount) -> None:
@@ -1385,7 +1538,7 @@ def create_petty_cash_expense(
             posting_date=posted_date,
             transaction_currency=fund.currency or _company_currency(company),
             journal_id=str(journal.id),
-            docstatus=1,
+            docstatus=0,
             naming_series_id=details.naming_series_id,
         )
         database.session.add(expense)
@@ -1399,6 +1552,10 @@ def create_petty_cash_expense(
             )
         except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
             pass
+        # Assign the immutable identifier while the expense is still a draft.
+        # The journal is posted in this same transaction; mark the subledger
+        # document posted only after its numbering fields are finalized.
+        expense.docstatus = 1
         if voucher is not None:
             voucher.voucher_status = "liquidado"
             voucher.expense_id = expense.id
@@ -1625,8 +1782,16 @@ def _petty_cash_ledger_balance_in_fund_currency(
     ledger_currency = str(ledger.currency)
     if ledger_currency == fund_currency:
         return ledger_balance
-    rate = _lookup_exchange_rate(ledger_currency, fund_currency, as_of_date or date.today())
-    return (ledger_balance * rate).quantize(money_quantum(currency_decimals(fund_currency)))
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        convert_currency_amount,
+    )
+
+    try:
+        converted = convert_currency_amount(ledger_balance, ledger_currency, fund_currency, as_of_date or date.today())
+    except CurrencyResolverError as exc:
+        raise PostingError(str(exc)) from exc
+    return quantize_currency_amount(converted, fund_currency)
 
 
 def petty_cash_ledger_balance_in_fund_currency(petty_cash: PettyCashAccount, as_of_date: date | None = None) -> Decimal | None:
@@ -2170,7 +2335,11 @@ def _petty_cash_replenishment_bank_amount(
     posting_date,
 ) -> tuple[Decimal, Decimal]:
     """Convierte el importe del fondo a la moneda del banco y su tasa a la base."""
-    from cacao_accounting.contabilidad.posting_service import PostingError, _lookup_exchange_rate
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        convert_currency_amount_via_base,
+        resolve_conversion_rate,
+    )
 
     if not base_currency:
         raise ValueError(_("La compañía no tiene una moneda funcional configurada."))
@@ -2178,23 +2347,21 @@ def _petty_cash_replenishment_bank_amount(
         raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
     try:
         bank_rate = (
-            _lookup_exchange_rate(bank_currency, base_currency, posting_date)
+            resolve_conversion_rate(bank_currency, base_currency, posting_date)
             if bank_currency != base_currency
             else Decimal("1")
         )
-        if bank_currency == fund_currency:
-            converted_amount = fund_amount
-        else:
-            fund_rate = (
-                _lookup_exchange_rate(fund_currency, base_currency, posting_date)
-                if fund_currency != base_currency
-                else Decimal("1")
-            )
-            converted_amount = (fund_amount * fund_rate) / bank_rate
-    except PostingError as exc:
+        converted_amount = convert_currency_amount_via_base(
+            fund_amount,
+            fund_currency,
+            bank_currency,
+            base_currency,
+            posting_date,
+        )
+    except CurrencyResolverError as exc:
         raise ValueError(str(exc)) from exc
     try:
-        bank_amount = converted_amount.quantize(money_quantum(currency_decimals(bank_currency)))
+        bank_amount = quantize_currency_amount(converted_amount, bank_currency)
     except CurrencyPrecisionError as exc:
         raise ValueError(_("La moneda del banco requiere precisión decimal configurada.")) from exc
     return bank_amount, bank_rate
@@ -2231,10 +2398,6 @@ def replenish_petty_cash(
         base_currency,
         replenishment.request_date,
     )
-    try:
-        base_paid_amount = (bank_amount * exchange_rate).quantize(money_quantum(configured_currency_decimals(base_currency)))
-    except CurrencyPrecisionError as exc:
-        raise ValueError(_("La moneda funcional requiere precisión decimal configurada.")) from exc
     payment = PaymentEntry(
         payment_type="debit_note",
         company=replenishment.company,
@@ -2244,7 +2407,6 @@ def replenish_petty_cash(
         base_currency=base_currency,
         exchange_rate=exchange_rate,
         paid_amount=bank_amount,
-        base_paid_amount=base_paid_amount,
         unallocated_amount=bank_amount,
         paid_to_account_id=fund.account_id,
         posting_date=replenishment.request_date,
@@ -2253,6 +2415,9 @@ def replenish_petty_cash(
         remarks="Reposicion de Caja Chica",
         docstatus=0,
     )
+    from cacao_accounting.document_flow.payment import update_payment_amounts
+
+    update_payment_amounts(payment, "debit_note", bank_amount)
     database.session.add(payment)
     database.session.flush()
     assign_document_identifier(
@@ -2332,11 +2497,24 @@ def _warn_duplicate_payment(payment):
         )
 
 
-def _cash_authorized_companies() -> list[str]:
-    """Return companies the current user may consult in cash management."""
+def _cash_company_scope() -> tuple[bool, list[str]]:
+    """Resuelve el alcance de caja como ``(sin_filtro, compañías_autorizadas)``.
+
+    ``sin_filtro`` solo es verdadero para el administrador en Desktop, que
+    conserva alcance global sobre la única compañía del despliegue.
+    """
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
     module_id = obtener_id_modulo_por_nombre("cash")
     permissions = Permisos(modulo=module_id, usuario=current_user.id)
-    return list(permissions.obtener_companias_autorizadas()) if permissions.consultar else []
+    sin_filtro = bool(permissions.administrador and is_desktop_mode())
+    companies = list(permissions.obtener_companias_autorizadas()) if permissions.consultar else []
+    return sin_filtro, companies
+
+
+def _cash_authorized_companies() -> list[str]:
+    """Return companies the current user may consult in cash management."""
+    return _cash_company_scope()[1]
 
 
 def _apply_cash_company_scope(base_query: Any, model: Any) -> Any:
@@ -2676,21 +2854,6 @@ def _form_decimal(field_name: str, default: str = "0") -> Decimal:
     return coerce_decimal(raw, field_name)
 
 
-def _invoice_outstanding(invoice) -> Decimal:
-    """Devuelve el saldo vivo calculado de una factura."""
-    computed = compute_outstanding_amount(invoice)
-    raw_cached = getattr(invoice, "outstanding_amount", None)
-    if raw_cached is None:
-        return computed
-    cached = Decimal(str(raw_cached))
-    if cached < 0:
-        return computed
-    if cached < computed:
-        refresh_outstanding_amount_cache(invoice)
-        return computed
-    return min(computed, cached)
-
-
 def _payment_reference_lines_from_form() -> list[dict]:
     """Construye las líneas de referencia desde el formulario HTTP."""
     lines: list[dict] = []
@@ -2707,33 +2870,12 @@ def _payment_reference_lines_from_form() -> list[dict]:
     return lines
 
 
-def _payment_reference_model(reference_type: str) -> type[Any]:
-    """Resuelve el modelo real para una referencia de pago."""
-    if reference_type in ("purchase_invoice", "purchase_order", "purchase_credit_note", "purchase_debit_note"):
-        return PurchaseInvoice if "invoice" in reference_type or "note" in reference_type else PurchaseOrder
-    if reference_type in ("sales_invoice", "sales_order", "sales_credit_note", "sales_return", "sales_debit_note"):
-        is_invoice_like = "invoice" in reference_type or "note" in reference_type or "return" in reference_type
-        return SalesInvoice if is_invoice_like else SalesOrder
-    raise ValueError(_("Tipo de referencia inválido: {0}").format(reference_type))
-
-
-def _payment_reference_expected_payment_type(flow_source_type: str) -> str | None:
-    """Devuelve el tipo de pago esperado para un tipo documental origen."""
-    return {
-        "purchase_invoice": "pay",
-        "purchase_credit_note": "receive",
-        "purchase_debit_note": "pay",
-        "sales_invoice": "receive",
-        "sales_credit_note": "pay",
-        "sales_return": "pay",
-        "sales_debit_note": "receive",
-    }.get(flow_source_type)
-
-
 def _load_payment_reference_document(reference_type: str, reference_id: str, flow_source_type: str) -> Any:
     """Obtiene el documento real referenciado para el pago con bloqueo de fila."""
     del flow_source_type
-    model = _payment_reference_model(reference_type)
+    from cacao_accounting.document_flow.payment import payment_reference_model
+
+    model = payment_reference_model(reference_type)
     document = database.session.get(model, reference_id, with_for_update=True)
     if not document:
         raise ValueError(_("Documento referenciado no existe."))
@@ -2788,8 +2930,9 @@ def _validate_payment_reference_document(
         from werkzeug.exceptions import Conflict
 
         raise Conflict(_("El tercero del pago no coincide con el documento referenciado."))
-    expected_payment_type = _payment_reference_expected_payment_type(flow_source_type)
-    if expected_payment_type and payment.payment_type != expected_payment_type:
+    from cacao_accounting.document_flow.payment import _payment_type_matches_source
+
+    if not _payment_type_matches_source(str(payment.payment_type or ""), flow_source_type):
         raise ValueError(_("El tipo de pago no corresponde con el tipo de nota referenciada."))
     document_currency = getattr(document, "transaction_currency", None) or getattr(document, "currency", None)
     _validate_document_payment_exchange_rate(document, document_currency)
@@ -2809,6 +2952,13 @@ def _validate_document_payment_exchange_rate(document: Any, document_currency: s
         raise ValueError(_("El documento referenciado no tiene un tipo de cambio válido para su moneda de transacción."))
 
 
+def historical_conversion_rate(origin: str, destination: str, at_date: Any) -> Decimal:
+    """Resuelve una tasa histórica mediante el Currency Resolver canónico."""
+    from cacao_accounting.document_flow.currency_resolver import resolve_conversion_rate
+
+    return resolve_conversion_rate(origin, destination, at_date)
+
+
 def _payment_reference_rate(
     currency: str,
     company_currency: str,
@@ -2820,7 +2970,7 @@ def _payment_reference_rate(
     if currency == company_currency:
         return Decimal("1")
     if rate <= 0:
-        return _lookup_exchange_rate(currency, company_currency, allocation_date)
+        return historical_conversion_rate(currency, company_currency, allocation_date)
     return rate
 
 
@@ -2829,17 +2979,13 @@ def _payment_reference_currency_context(
     document: Any,
 ) -> tuple[str, str, str, date, Decimal, Decimal]:
     """Resuelve monedas, fecha de aplicación y tasas base de una referencia."""
-    document_currency = str(
-        getattr(document, "transaction_currency", None) or getattr(document, "currency", None) or payment.currency or ""
-    )
+    document_currency = str(getattr(document, "transaction_currency", None) or "")
     payment_currency = str(payment.currency or "")
     allocation_date = payment.posting_date or date.today()
     company_entity = database.session.execute(database.select(Entity).filter_by(code=payment.company)).scalar_one_or_none()
-    company_currency = str(getattr(company_entity, "currency", None) or payment.base_currency or "")
-    if not payment_currency:
-        payment_currency = company_currency
-    if not document_currency:
-        document_currency = company_currency
+    company_currency = str(getattr(company_entity, "currency", None) or "")
+    if not document_currency or not payment_currency or not company_currency:
+        raise ValueError(_("La moneda del pago es obligatoria."))
     document_rate = _payment_reference_rate(
         document_currency,
         company_currency,
@@ -2853,61 +2999,6 @@ def _payment_reference_currency_context(
         allocation_date,
     )
     return document_currency, payment_currency, company_currency, allocation_date, document_rate, payment_rate
-
-
-def _payment_reference_amount_context(
-    line: dict,
-    allocated: Decimal,
-    document_rate: Decimal,
-    payment_rate: Decimal,
-    document_currency: str,
-    payment_currency: str,
-    base_currency: str,
-) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]:
-    """Calcula importes documentales, de pago y diferencias de cambio."""
-    from cacao_accounting.currency_precision import quantize_currency_amount
-
-    discount_amount = coerce_decimal(
-        line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8
-    )
-    gain_loss_amount = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
-    difference_amount = coerce_decimal(line.get("difference_amount") or gain_loss_amount or "0", "diferencia")
-    cross_rate = coerce_decimal(line.get("payment_exchange_rate") or "0", "tasa de cambio")
-    expected_cross_rate = (document_rate / payment_rate).quantize(Decimal("0.000000001"))
-    if cross_rate <= 0:
-        cross_rate = expected_cross_rate
-    elif cross_rate.quantize(Decimal("0.000000001")) != expected_cross_rate:
-        raise ValueError(
-            _(
-                "La tasa de cambio de la referencia no corresponde a la tasa vigente del documento "
-                "y del pago; actualice el formulario antes de guardar."
-            )
-        )
-    if cross_rate <= 0:
-        raise ValueError(_("La tasa de cambio de la referencia debe ser mayor que cero."))
-    discount_amount = quantize_currency_amount(discount_amount, document_currency)
-    gain_loss_amount = quantize_currency_amount(gain_loss_amount, document_currency)
-    difference_amount = quantize_currency_amount(difference_amount, document_currency)
-    cash_document_amount = quantize_currency_amount(allocated - discount_amount - gain_loss_amount, document_currency)
-    if cash_document_amount < 0:
-        raise ValueError(_("Los ajustes no pueden superar el importe aplicado."))
-    payment_amount = quantize_currency_amount(cash_document_amount * cross_rate, payment_currency)
-    base_allocated_amount = quantize_currency_amount(allocated * document_rate, base_currency)
-    base_payment_amount = quantize_currency_amount(payment_amount * payment_rate, base_currency)
-    non_cash_base_amount = quantize_currency_amount((discount_amount + gain_loss_amount) * document_rate, base_currency)
-    fx_difference_amount = quantize_currency_amount(
-        base_allocated_amount - non_cash_base_amount - base_payment_amount, base_currency
-    )
-    return (
-        discount_amount,
-        gain_loss_amount,
-        difference_amount,
-        cross_rate,
-        payment_amount,
-        base_allocated_amount,
-        base_payment_amount,
-        fx_difference_amount,
-    )
 
 
 def _build_payment_reference(
@@ -2932,17 +3023,23 @@ def _build_payment_reference(
     ) = _payment_reference_currency_context(payment, document)
     if document_rate <= 0 or payment_rate <= 0:
         raise ValueError(_("No existe una tasa de cambio positiva para aplicar el documento."))
-    (
-        discount_amount,
-        gain_loss_amount,
-        difference_amount,
-        cross_rate,
-        payment_amount,
-        base_allocated_amount,
-        base_payment_amount,
-        fx_difference_amount,
-    ) = _payment_reference_amount_context(
-        line, allocated, document_rate, payment_rate, document_currency, payment_currency, base_currency
+    from cacao_accounting.accounting_engine.settlement.engine import PaymentReferenceOptions, SettlementEngine
+
+    adjustment = coerce_decimal(line.get("gain_loss_amount") or "0", "diferencia de cambio")
+    amounts = SettlementEngine().calculate_payment_reference(
+        allocated=allocated,
+        discount=coerce_decimal(line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8),
+        adjustment=adjustment,
+        difference=coerce_decimal(line.get("difference_amount") or adjustment or "0", "diferencia"),
+        options=PaymentReferenceOptions(
+            document_currency=document_currency,
+            payment_currency=payment_currency,
+            base_currency=base_currency,
+            document_rate=document_rate,
+            payment_rate=payment_rate,
+            cross_rate=historical_conversion_rate(document_currency, payment_currency, allocation_date),
+            declared_cross_rate=coerce_decimal(line.get("payment_exchange_rate") or "0", "tasa de cambio"),
+        ),
     )
     reference_date = _payment_reference_date(document)
     outstanding_after = outstanding - allocated
@@ -2964,16 +3061,16 @@ def _build_payment_reference(
         outstanding_amount_after=outstanding_after,
         allocated_amount=allocated,
         payment_currency=payment_currency,
-        payment_amount=payment_amount,
-        payment_exchange_rate=cross_rate,
-        base_allocated_amount=base_allocated_amount,
-        base_payment_amount=base_payment_amount,
-        fx_difference_amount=fx_difference_amount,
+        payment_amount=amounts.payment_amount,
+        payment_exchange_rate=amounts.cross_rate,
+        base_allocated_amount=amounts.base.allocated,
+        base_payment_amount=amounts.base.payment,
+        fx_difference_amount=amounts.base.exchange_difference,
         exchange_rate=document_rate,
-        difference_amount=difference_amount or fx_difference_amount,
+        difference_amount=amounts.difference,
         allocation_date=allocation_date,
-        discount_amount=discount_amount,
-        gain_loss_amount=gain_loss_amount,
+        discount_amount=amounts.discount,
+        gain_loss_amount=amounts.adjustment,
         notes=line.get("notes"),
     )
 
@@ -3186,79 +3283,6 @@ def _payment_source_descriptor(reference_type: str, reference_id: str) -> dict[s
             raise ValueError(_("Tipo de referencia de pago no soportado."))
 
 
-def _payment_profile_from_source_type(flow_source_type: str) -> tuple[str, str]:
-    """Resuelve party_type/payment_type según el tipo documental origen."""
-    match flow_source_type:
-        case "purchase_invoice" | "purchase_order" | "purchase_debit_note":
-            return "supplier", "pay"
-        case "purchase_credit_note":
-            return "supplier", "receive"
-        case "sales_invoice" | "sales_order" | "sales_debit_note":
-            return "customer", "receive"
-        case "sales_credit_note" | "sales_return":
-            return "customer", "pay"
-        case _:
-            raise ValueError(_("Tipo de referencia de pago no soportado."))
-
-
-def _payment_party_name(document: Any, party_id: str | None) -> str | None:
-    """Resuelve el nombre visible del tercero sin confiar solo en el ID."""
-    explicit_name = getattr(document, "supplier_name", None) or getattr(document, "customer_name", None)
-    if explicit_name:
-        return str(explicit_name)
-    if not party_id:
-        return None
-    party = database.session.get(Party, party_id)
-    return str(party.name) if party is not None else None
-
-
-def _payment_initial_amount(
-    source_rows: list[dict[str, object]],
-    payment_currency: str,
-) -> tuple[Decimal | None, list[str]]:
-    """Expresa el total inicial en la moneda del pago usando tasas válidas.
-
-    No suma saldos nominales de monedas distintas ni asume paridad 1:1. Si una
-    referencia no se puede convertir, devuelve ``None`` para que el formulario
-    exija un importe explícito y reporta el conflicto de forma accionable.
-    """
-    total = Decimal("0")
-    warnings: list[str] = []
-    from cacao_accounting.document_flow.context import effective_currency
-
-    for row in source_rows:
-        document = row["document"]
-        flow_source_type = str(row.get("flow_source_type") or row["reference_type"])
-        outstanding = _reference_outstanding(document, flow_source_type)
-        document_currency = effective_currency(document) or payment_currency
-        if not document_currency or document_currency == payment_currency:
-            total += outstanding
-            continue
-        try:
-            rate = _lookup_exchange_rate(
-                document_currency, payment_currency, _payment_reference_date(document) or date.today()
-            )
-        except Exception:
-            warnings.append(
-                _(
-                    "No se pudo convertir el saldo de %(document)s de %(origin)s a %(destination)s: "
-                    "registre una tasa de cambio válida o capture el importe manualmente."
-                )
-                % {
-                    "document": getattr(document, "document_no", None) or document.id,
-                    "origin": document_currency,
-                    "destination": payment_currency,
-                }
-            )
-            continue
-        total += quantize_currency_amount(outstanding * rate, payment_currency)
-    if warnings:
-        return None, warnings
-    if not payment_currency:
-        return total, warnings
-    return quantize_currency_amount(total, payment_currency), warnings
-
-
 def _reference_party_info(document: Any) -> tuple[str, str | None]:
     """Devuelve el tipo e id de tercero esperado para un documento AR/AP."""
     raw_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
@@ -3300,124 +3324,6 @@ def _physical_reference_type(reference_type: str, flow_source_type: str) -> str:
     if source_key in {"sales_credit_note", "sales_debit_note", "sales_return"}:
         return "sales_invoice"
     return normalize_doctype(reference_type)
-
-
-def _order_outstanding(order: PurchaseOrder | SalesOrder, source_type: str) -> Decimal:
-    """Calcula el monto de anticipo aún disponible para una orden."""
-    rows = database.session.execute(
-        database.select(PaymentReference.allocated_amount)
-        .join(DocumentRelation, DocumentRelation.target_item_id == PaymentReference.id)
-        .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
-        .where(
-            DocumentRelation.source_type == source_type,
-            DocumentRelation.source_id == order.id,
-            DocumentRelation.target_type == "payment_entry",
-            DocumentRelation.status == "active",
-            PaymentEntry.docstatus == 1,
-        )
-    ).scalars()
-    allocated = sum((Decimal(str(value or "0")) for value in rows), Decimal("0"))
-    total = Decimal(str(getattr(order, "grand_total", None) or "0"))
-    pending = total - allocated
-    return pending if pending > 0 else Decimal("0")
-
-
-def _reference_outstanding(document: Any, flow_source_type: str) -> Decimal:
-    """Calcula el saldo aplicable antes de la referencia."""
-    if flow_source_type in {"purchase_order", "sales_order"}:
-        return _order_outstanding(cast(PurchaseOrder | SalesOrder, document), flow_source_type)
-    return _invoice_outstanding(document)
-
-
-def _validate_payment_header(
-    *,
-    payment_type: str,
-    company: str | None,
-    bank_account_id: str | None,
-    posting_date_raw: str | None,
-    amount: Decimal,
-    party_type: str | None,
-    party_id: str | None,
-    target_bank_account_id: str | None = None,
-    allow_zero_amount: bool = False,
-) -> None:
-    """Validate the required Payment Entry header fields."""
-    _validate_payment_header_required_fields(
-        company=company,
-        bank_account_id=bank_account_id,
-        posting_date_raw=posting_date_raw,
-        amount=amount,
-        allow_zero_amount=allow_zero_amount,
-    )
-    validated_company = cast(str, company)
-    validated_bank_account_id = cast(str, bank_account_id)
-    _validate_payment_bank_account(company=validated_company, bank_account_id=validated_bank_account_id)
-    _validate_payment_target_bank_account(
-        company=validated_company,
-        bank_account_id=validated_bank_account_id,
-        payment_type=payment_type,
-        target_bank_account_id=target_bank_account_id,
-    )
-    _validate_payment_party(payment_type=payment_type, party_type=party_type, party_id=party_id)
-
-
-def _validate_payment_header_required_fields(
-    *,
-    company: str | None,
-    bank_account_id: str | None,
-    posting_date_raw: str | None,
-    amount: Decimal,
-    allow_zero_amount: bool = False,
-) -> None:
-    """Validate the required payment header fields that are independent."""
-    if not company:
-        raise ValueError(_("La compañía es obligatoria."))
-    if not bank_account_id:
-        raise ValueError(_("La cuenta bancaria es obligatoria."))
-    if not posting_date_raw:
-        raise ValueError(_("La fecha del pago es obligatoria."))
-    if amount < 0 or (amount == 0 and not allow_zero_amount):
-        raise ValueError(_("El monto del pago debe ser mayor que cero."))
-
-
-def _validate_payment_bank_account(*, company: str, bank_account_id: str) -> None:
-    """Validate that the payment source bank account is active and belongs to the company."""
-    bank_account = database.session.get(BankAccount, bank_account_id)
-    if not bank_account:
-        raise ValueError(_("La cuenta bancaria seleccionada no existe."))
-    if bank_account.company != company:
-        raise ValueError(_("La cuenta bancaria no pertenece a la misma compañía del pago."))
-    if not bank_account.is_active:
-        raise ValueError(_("La cuenta bancaria seleccionada está inactiva."))
-
-
-def _validate_payment_target_bank_account(
-    *, company: str, bank_account_id: str, payment_type: str, target_bank_account_id: str | None
-) -> None:
-    """Validate that the target bank account is active and belongs to the company."""
-    if not target_bank_account_id:
-        return
-    target_bank_account = database.session.get(BankAccount, target_bank_account_id)
-    if not target_bank_account:
-        raise ValueError(_("La cuenta bancaria destino no existe."))
-    if target_bank_account.company != company:
-        raise ValueError(_("La cuenta bancaria destino no pertenece a la misma compañía del pago."))
-    if not target_bank_account.is_active:
-        raise ValueError(_("La cuenta bancaria destino está inactiva."))
-    if payment_type == "internal_transfer":
-        source_bank_account = database.session.get(BankAccount, bank_account_id)
-        if source_bank_account and source_bank_account.id == target_bank_account.id:
-            raise ValueError(_("La cuenta bancaria de origen y destino deben ser distintas."))
-        if not target_bank_account.currency:
-            raise ValueError(_("La cuenta bancaria destino no tiene moneda configurada."))
-
-
-def _validate_payment_party(*, payment_type: str, party_type: str | None, party_id: str | None) -> None:
-    """Validate the relationship between payment type and party."""
-    if payment_type in ("pay", "receive") and (not party_type or not party_id):
-        raise ValueError(_("El tercero es obligatorio para pagos y cobros."))
-    if party_id and party_type not in ("supplier", "customer"):
-        raise ValueError(_("El tipo de tercero del pago no es válido."))
 
 
 def _save_payment_references(
@@ -3496,7 +3402,9 @@ def _apply_payment_reference_line(
     document = cast(PurchaseInvoice | SalesInvoice | PurchaseOrder | SalesOrder, document)
     flow_source_type = _flow_source_type(reference_type, document, line)
     _validate_payment_reference_document(payment=payment, document=document, flow_source_type=flow_source_type)
-    outstanding = _reference_outstanding(document, flow_source_type)
+    from cacao_accounting.document_flow.payment import payment_discount_limit, payment_reference_outstanding
+
+    outstanding = payment_reference_outstanding(document, flow_source_type, for_update=True)
     if outstanding <= 0:
         raise ValueError(
             _("El documento {0} no tiene saldo pendiente (Saldo: {1}).").format(
@@ -3509,6 +3417,11 @@ def _apply_payment_reference_line(
                 allocated, outstanding, getattr(document, "document_no", reference_id)
             )
         )
+    discount = coerce_decimal(line.get("discount_amount") or "0", "descuento", non_negative=True, max_fractional_digits=8)
+    if discount > 0 and currency_amount_exceeds(
+        discount, payment_discount_limit(payment, document, allocated), getattr(document, "transaction_currency", None)
+    ):
+        raise ValueError(_("El descuento por pronto pago no está permitido para esta fecha o importe."))
     reference = _build_payment_reference(
         payment=payment,
         line=line,
@@ -3569,29 +3482,148 @@ def _resolve_payment_numbering(
     mode_of_payment: str,
 ) -> tuple[str | None, str | None]:
     """Resolve naming_series_id and external_counter_id for a payment."""
-    config = _resolve_bank_account_numbering_config(payment.bank_account_id, payment.payment_type or "pay")
-    # El formulario serializa campos no seleccionados como cadena vacía. Se
-    # normalizan a None para que la configuración por cuenta/tipo aplique antes
-    # que los defaults generales (#2181).
-    naming_series_id = (str(payload.get("naming_series_id") or "").strip()) or None
-    if naming_series_id is None:
-        payment_type = payment.payment_type or "pay"
-        if config and config.naming_series_id:
-            naming_series_id = _compatible_default_payment_series(config.naming_series_id, payment_type)
-        if naming_series_id is None:
-            legacy_series_id, _legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
-            naming_series_id = _compatible_default_payment_series(legacy_series_id, payment_type)
-
-    external_counter_id: str | None = None
-    if mode_of_payment == "check":
-        external_counter_id = (str(payload.get("external_counter_id") or "").strip()) or None
-        if external_counter_id is None and config and config.use_external_counter:
-            external_counter_id = config.external_counter_id
-        if external_counter_id is None:
-            _legacy_series_id, legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
-            external_counter_id = legacy_counter_id
-
+    payment_type = payment.payment_type or "pay"
+    config = _resolve_bank_account_numbering_config(payment.bank_account_id, payment_type)
+    naming_series_id = _resolve_payment_naming_series(payload, payment, config)
+    external_counter_id = _resolve_payment_checkbook(payload, payment, mode_of_payment, naming_series_id, config)
     return naming_series_id, external_counter_id
+
+
+def _resolve_payment_naming_series(
+    payload: PaymentPayload,
+    payment: PaymentEntry,
+    config: BankAccountNumberingConfig | None,
+) -> str | None:
+    """Resolve the effective naming series without consuming numbering."""
+    payment_type = payment.payment_type or "pay"
+    naming_series_id = (str(payload.get("naming_series_id") or "").strip()) or None
+    if naming_series_id is not None:
+        return naming_series_id
+    if config and config.naming_series_id:
+        naming_series_id = _compatible_default_payment_series(config.naming_series_id, payment_type)
+    if naming_series_id is None:
+        legacy_series_id, _legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
+        naming_series_id = _compatible_default_payment_series(legacy_series_id, payment_type)
+    return naming_series_id
+
+
+def _resolve_payment_checkbook(
+    payload: PaymentPayload,
+    payment: PaymentEntry,
+    mode_of_payment: str,
+    naming_series_id: str | None,
+    config: BankAccountNumberingConfig | None,
+) -> str | None:
+    """Resolve and validate a checkbook only for cheque payments."""
+    if mode_of_payment != "check" or payment.payment_type != "pay":
+        return None
+    external_counter_id = (str(payload.get("external_counter_id") or "").strip()) or None
+    explicit = external_counter_id is not None
+    if external_counter_id is None and config and config.use_external_counter:
+        external_counter_id = config.external_counter_id
+    if external_counter_id is None:
+        _legacy_series_id, legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
+        external_counter_id = legacy_counter_id
+    if external_counter_id and (explicit or config is not None):
+        _validate_payment_checkbook(
+            counter_id=external_counter_id,
+            company=str(getattr(payment, "company", "") or ""),
+            bank_account_id=payment.bank_account_id,
+            naming_series_id=naming_series_id,
+            party_type=getattr(payment, "party_type", None),
+            config=config,
+            strict=explicit and getattr(payment, "company", None) is not None,
+        )
+    return external_counter_id
+
+
+def _payment_counter_conditions_match(mapping: SeriesExternalCounterMap, context: dict[str, str]) -> bool:
+    """Evalúa las condiciones JSON de un mapeo serie-contador."""
+    try:
+        conditions = json.loads(mapping.condition_json) if mapping.condition_json else {}
+    except ValueError:
+        return False
+    return isinstance(conditions, dict) and all(context.get(key) == value for key, value in conditions.items())
+
+
+def _payment_checkbook_mapping_matches(
+    *,
+    counter_id: str,
+    naming_series_id: str,
+    bank_account_id: str | None,
+    party_type: str | None,
+) -> bool:
+    """Busca un mapeo serie-contador compatible con el contexto de cheque."""
+    mappings = database.session.execute(
+        database.select(SeriesExternalCounterMap).filter_by(
+            naming_series_id=naming_series_id,
+            external_counter_id=counter_id,
+        )
+    ).scalars()
+    context = {
+        "payment_method": "check",
+        "mode_of_payment": "check",
+        "payment_type": "pay",
+        "party_type": party_type or "",
+        "bank_account_id": bank_account_id or "",
+    }
+    return any(_payment_counter_conditions_match(mapping, context) for mapping in mappings)
+
+
+def _validate_configured_payment_checkbook(
+    config: BankAccountNumberingConfig | None,
+    counter_id: str,
+) -> bool:
+    """Aplica la configuración explícita de chequera de la cuenta."""
+    if config is None:
+        return False
+    if not config.use_external_counter:
+        raise ValueError(_("La cuenta configurada no permite chequeras para este pago."))
+    if config.external_counter_id != counter_id:
+        raise ValueError(_("La chequera seleccionada no corresponde a la configuración de la cuenta."))
+    return True
+
+
+def _validate_payment_checkbook(
+    *,
+    counter_id: str,
+    company: str,
+    bank_account_id: str | None,
+    naming_series_id: str | None,
+    party_type: str | None,
+    config: BankAccountNumberingConfig | None,
+    strict: bool = False,
+) -> None:
+    """Require a compatible active checkbook for an issued check."""
+    from flask import has_app_context
+
+    if not has_app_context():
+        return
+    counter = database.session.get(ExternalCounter, counter_id)
+    if counter is None:
+        if strict:
+            raise ValueError(_("La chequera seleccionada no está activa o no corresponde a la compañía."))
+        return
+    if not company and bank_account_id:
+        bank_account = database.session.get(BankAccount, bank_account_id)
+        company = str(bank_account.company) if bank_account else ""
+    if not counter.is_active or counter.counter_type != "checkbook" or (company and counter.company != company):
+        raise ValueError(_("La chequera seleccionada no está activa o no corresponde a la compañía."))
+    if _validate_configured_payment_checkbook(config, counter_id):
+        return
+    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+    if bank_account and bank_account.default_external_counter_id == counter_id:
+        return
+    if not naming_series_id:
+        raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
+    if _payment_checkbook_mapping_matches(
+        counter_id=counter_id,
+        naming_series_id=naming_series_id,
+        bank_account_id=bank_account_id,
+        party_type=party_type,
+    ):
+        return
+    raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
 
 
 def _finalize_and_commit_payment(
@@ -3600,14 +3632,23 @@ def _finalize_and_commit_payment(
     amount: Decimal,
 ) -> Any:
     """Validate references, persist fiscal snapshot, log, and commit."""
+    from cacao_accounting.bancos.external_reference_service import record_initial_payment_external_reference
+
+    record_initial_payment_external_reference(
+        payment=payment,
+        external_reference=payload.get("external_reference") or "",
+        actor_id=str(current_user.id) if current_user.is_authenticated else None,
+    )
     ref_totals = _save_payment_references(
         payment,
         payload.get("lines") or [],
         allow_order_references=bool(payload.get("advance_mode")),
     )
+    from cacao_accounting.document_flow.payment import mark_payment_as_advance_if_unallocated
     from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 
     payment.unallocated_amount = compute_payment_unallocated_amount(payment)
+    mark_payment_as_advance_if_unallocated(payment, payment.unallocated_amount)
     persist_document_fiscal_snapshot(
         company=str(payment.company or ""),
         document_type="payment_entry",
@@ -3679,6 +3720,8 @@ def _payment_payload_from_request() -> PaymentPayload:
         "naming_series_id": request.form.get("naming_series"),
         "external_counter_id": request.form.get("external_counter_id"),
         "reference_no": request.form.get("reference_no") or request.form.get("external_number"),
+        "external_reference": request.form.get("external_reference"),
+        "currency": request.form.get("currency"),
         "target_bank_account_id": request.form.get("target_bank_account_id"),
         "mode_of_payment": request.form.get("mode_of_payment"),
         "cost_center_code": request.form.get("cost_center_code"),
@@ -3712,6 +3755,8 @@ def _validate_payment_payload_structure(payload: Any) -> PaymentPayload:
         "reference_date",
         "party_name",
         "reference_no",
+        "external_reference",
+        "currency",
         "remarks",
     )
     if any(payload.get(field) is not None and not isinstance(payload[field], str) for field in string_fields):
@@ -3738,29 +3783,8 @@ def _resolve_payment_exchange_rate(payload: PaymentPayload, payment_currency: st
     company_currency = company_entity.currency if company_entity else None
     posting_date_raw = payload.get("posting_date")
     if company_currency and payment_currency != company_currency and posting_date_raw:
-        return _lookup_exchange_rate(payment_currency, company_currency, posting_date_raw)  # type: ignore[misc]
+        return historical_conversion_rate(payment_currency, company_currency, posting_date_raw)
     return Decimal("1")
-
-
-def _internal_transfer_rate(source_currency: str, target_currency: str, payload: PaymentPayload, posting_date: Any) -> Decimal:
-    """Resolve the destination-leg rate for an internal transfer.
-
-    La pata destino se convierte con la tasa del sistema en la direccion
-    origen->destino, replicando el criterio del posteo
-    (_create_payment_transfer_entries). Confiar en la tasa no validada de la UI
-    (default 1) fabricaba una ganancia/perdida cambiaria ficticia entre cuentas
-    propias de la compania. A igual moneda de origen y destino la pata destino
-    se recibe uno a uno sin aplicar la tasa de la UI.
-    """
-    if source_currency and target_currency and source_currency != target_currency:
-        transfer_rate = _lookup_exchange_rate(source_currency, target_currency, posting_date)
-    elif source_currency and source_currency == target_currency:
-        transfer_rate = Decimal("1")
-    else:
-        transfer_rate = Decimal(str(payload.get("exchange_rate") or "1"))
-    if transfer_rate <= 0:
-        raise ValueError(_("La transferencia multimoneda requiere un tipo de cambio positivo."))
-    return transfer_rate
 
 
 def _apply_internal_transfer_amounts(
@@ -3772,10 +3796,11 @@ def _apply_internal_transfer_amounts(
     source_currency = str(payment.currency or "")
     target_currency = str(target_bank.currency)
     posting_date = payment.posting_date or _parse_payment_date(payload)
-    transfer_rate = _internal_transfer_rate(source_currency, target_currency, payload, posting_date)
-    from cacao_accounting.currency_precision import quantize_currency_amount
+    from cacao_accounting.accounting_engine.settlement.engine import SettlementEngine
 
-    payment.received_amount = quantize_currency_amount(amount * transfer_rate, target_currency)
+    payment.received_amount = SettlementEngine().transfer_received_amount(
+        amount, source_currency, target_currency, posting_date
+    )
     payment.base_received_amount = None
 
 
@@ -3798,8 +3823,20 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     bank_account_id = cast(str | None, payload.get("bank_account_id"))
     amount = Decimal(str(payload.get("paid_amount") or "0"))
     target_bank_account_id = cast(str | None, payload.get("target_bank_account_id"))
+    mode_of_payment = str(payload.get("mode_of_payment") or "transfer").strip().lower()
+    if mode_of_payment == "transferencia":
+        mode_of_payment = "transfer"
+    currency = cast(str | None, payload.get("currency"))
 
-    _validate_payment_header(
+    # La compañía enviada por el cliente no es una autorización.  Bloquear
+    # antes de validar/persistir para no filtrar validaciones a usuarios sin acceso.
+    if not company:
+        raise ValueError(_("La compañía es obligatoria."))
+    exige_acceso_compania("cash", str(company), "crear", allow_unauthenticated=True)
+
+    from cacao_accounting.document_flow.payment import validate_payment_header
+
+    validate_payment_header(
         payment_type=payment_type,
         company=company,
         bank_account_id=bank_account_id,
@@ -3807,15 +3844,19 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         amount=amount,
         party_type=payload.get("party_type"),
         party_id=payload.get("party_id"),
+        mode_of_payment=mode_of_payment,
+        currency=currency,
+        paid_from_account_id=None,
+        paid_to_account_id=None,
         target_bank_account_id=target_bank_account_id,
         allow_zero_amount=_allows_fully_withheld_payment(payload, amount),
     )
-    # La compañía enviada por el cliente no es una autorización.  Bloquear
-    # antes de crear y hacer flush evita dejar borradores cross-company.
-    exige_acceso_compania("cash", str(company), "crear", allow_unauthenticated=True)
 
     paid_from_account_id, paid_to_account_id = _resolve_gl_accounts(
-        payload, payment_type, bank_account_id, target_bank_account_id
+        payload,
+        payment_type,
+        bank_account_id,
+        target_bank_account_id,
     )
     _validate_payment_gl_accounts(
         company=str(company),
@@ -3826,9 +3867,8 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         paid_to_account_id=paid_to_account_id,
     )
     reference_date = _parse_reference_date(payload.get("reference_date"))
-    payment_currency = _get_payment_currency(bank_account_id)
+    payment_currency = _get_payment_currency(currency, bank_account_id)
     target_bank = database.session.get(BankAccount, target_bank_account_id) if target_bank_account_id else None
-    mode_of_payment = str(payload.get("mode_of_payment") or "").strip().lower()
 
     exchange_rate = _resolve_payment_exchange_rate(payload, payment_currency, company)
     base_currency = _payment_base_currency(company)
@@ -3847,7 +3887,9 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         exchange_rate=exchange_rate,
         base_currency=base_currency,
     )
-    _update_payment_amounts(payment, payment_type, amount)
+    from cacao_accounting.document_flow.payment import update_payment_amounts
+
+    update_payment_amounts(payment, payment_type, amount)
     _apply_internal_transfer_amounts(payment, payload, payment_type, amount, target_bank)
     database.session.add(payment)
     database.session.flush()
@@ -3860,18 +3902,42 @@ def _resolve_gl_accounts(
     bank_account_id: str | None,
     target_bank_account_id: str | None,
 ) -> tuple[str | None, str | None]:
-    """Resolve GL account IDs from bank accounts for internal transfers."""
+    """Resolve payment GL legs from the selected bank or cash account."""
+    if payment_type in {"pay", "receive"}:
+        return _resolve_operational_payment_gl_accounts(payment_type, bank_account_id)
+    return _resolve_internal_transfer_gl_accounts(
+        payload,
+        bank_account_id,
+        target_bank_account_id,
+    )
+
+
+def _resolve_operational_payment_gl_accounts(
+    payment_type: str,
+    bank_account_id: str | None,
+) -> tuple[str | None, str | None]:
+    """Resolve the treasury leg for pay and receive payments from the selected account."""
+    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+    account_id = bank_account.gl_account_id if bank_account else None
+    if payment_type == "pay":
+        return account_id, None
+    return None, account_id
+
+
+def _resolve_internal_transfer_gl_accounts(
+    payload: PaymentPayload,
+    bank_account_id: str | None,
+    target_bank_account_id: str | None,
+) -> tuple[str | None, str | None]:
+    """Resolve GL legs from the source and target bank accounts."""
     paid_from_account_id = payload.get("paid_from_account_id")
     paid_to_account_id = payload.get("paid_to_account_id")
-
-    if payment_type == "internal_transfer":
-        source_bank = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
-        target_bank = database.session.get(BankAccount, target_bank_account_id) if target_bank_account_id else None
-        if source_bank and not paid_from_account_id:
-            paid_from_account_id = source_bank.gl_account_id
-        if target_bank and not paid_to_account_id:
-            paid_to_account_id = target_bank.gl_account_id
-
+    source_bank = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+    target_bank = database.session.get(BankAccount, target_bank_account_id) if target_bank_account_id else None
+    if source_bank and not paid_from_account_id:
+        paid_from_account_id = source_bank.gl_account_id
+    if target_bank and not paid_to_account_id:
+        paid_to_account_id = target_bank.gl_account_id
     return paid_from_account_id, paid_to_account_id
 
 
@@ -3922,13 +3988,21 @@ def _parse_payment_date(payload: PaymentPayload) -> date:
     return date.today()
 
 
-def _get_payment_currency(bank_account_id: str | None) -> str:
-    """Get payment currency from bank account."""
+def _get_payment_currency(currency: str | None, bank_account_id: str | None) -> str:
+    """Return the explicitly selected active payment currency.
+
+    La moneda del pago debe estar definida desde el formulario y coincidir con
+    la cuenta seleccionada; no se infiere de la cuenta ni se acepta vacía.
+    """
+    if not currency:
+        raise ValueError(_("La moneda del pago es obligatoria."))
+    from cacao_accounting.document_flow.payment import validate_payment_currency
+
+    validate_payment_currency(currency)
     bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
-    payment_currency = bank_account.currency if bank_account else None
-    if not payment_currency:
-        raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
-    return payment_currency
+    if bank_account and bank_account.currency and bank_account.currency != currency:
+        raise ValueError(_("La moneda seleccionada no coincide con la moneda de la cuenta."))
+    return currency
 
 
 def _payment_base_currency(company: str | None) -> str | None:
@@ -3955,6 +4029,8 @@ def _create_payment_entry(
     base_currency: str | None = None,
 ) -> PaymentEntry:
     """Create a PaymentEntry object from payload data."""
+    party = database.session.get(Party, payload.get("party_id")) if payload.get("party_id") else None
+    party_name = str((party.fiscal_name or party.name) if party else "") or None
     return PaymentEntry(
         payment_type=payment_type,
         company=company,
@@ -3969,7 +4045,7 @@ def _create_payment_entry(
         unallocated_amount=amount,
         party_type=cast(str | None, payload.get("party_type")),
         party_id=cast(str | None, payload.get("party_id")),
-        party_name=cast(str | None, payload.get("party_name")),
+        party_name=party_name,
         paid_from_account_id=paid_from_account_id,
         paid_to_account_id=paid_to_account_id,
         cost_center_code=cast(str | None, payload.get("cost_center_code")),
@@ -3984,27 +4060,12 @@ def _create_payment_entry(
     )
 
 
-def _update_payment_amounts(payment: PaymentEntry, payment_type: str, amount: Decimal) -> None:
-    """Update payment amounts based on payment type and exchange rate."""
-    from cacao_accounting.currency_precision import quantize_currency_amount
-
-    rate = payment.exchange_rate if payment.exchange_rate else Decimal("1")
-    amount = quantize_currency_amount(amount, payment.currency)
-    base_currency = payment.base_currency or _payment_base_currency(payment.company)
-    base_amount = quantize_currency_amount(amount * rate, base_currency)
-    if payment_type in ("pay", "debit_note", "internal_transfer"):
-        payment.paid_amount = amount
-        payment.base_paid_amount = base_amount
-    if payment_type in ("receive", "credit_note", "internal_transfer"):
-        payment.received_amount = amount
-        payment.base_received_amount = base_amount
-
-
-def _payment_identifier_context(payment: PaymentEntry, mode_of_payment: str) -> dict[str, str]:
+def _payment_identifier_context(payment: PaymentEntry, mode_of_payment: str) -> dict[str, Any]:
     """Build the external context for payment numbering."""
     context = {
         "payment_type": payment.payment_type,
         "mode_of_payment": mode_of_payment,
+        "disable_external_counter": not (mode_of_payment == "check" and payment.payment_type == "pay"),
     }
     if mode_of_payment == "check":
         context["bank_account_id"] = str(payment.bank_account_id or "")
@@ -4159,3 +4220,8 @@ def _refresh_bank_transaction_reconciliation(transaction: BankTransaction) -> No
         .order_by(ReconciliationItem.created, ReconciliationItem.id)
         .limit(1)
     ).scalar_one_or_none()
+
+
+# El dominio de pagos ejecuta los hooks registrados al cancelar un pago; Bancos
+# aporta la limpieza de conciliaciones y relaciones sin que el core lo importe.
+register_payment_cancellation_hook(_apply_payment_cancellation_hooks)

@@ -38,10 +38,17 @@ class BusinessEventOrchestrator:
             "snapshot": None,
         }
 
-        fiscal_result = self.fiscal_engine.calculate(context)
-        results["fiscal"] = fiscal_result
+        fiscal_result = None
+        treasury_events = {
+            "internal_transfer_confirmed",
+            "bank_debit_note_confirmed",
+            "bank_credit_note_confirmed",
+        }
+        if context.event_type not in treasury_events:
+            fiscal_result = self.fiscal_engine.calculate(context)
+            results["fiscal"] = fiscal_result
 
-        if self._should_run_landed_cost(context):
+        if self._should_run_landed_cost(context) and fiscal_result is not None:
             already_capitalized = set(context.references.get("already_capitalized_components", []))
             is_invoice = context.event_type in ("purchase_invoice_confirmed", "purchase_credit_note_confirmed")
             capitalizable_lines = [

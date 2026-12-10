@@ -58,6 +58,7 @@ class PublicValidationView:
     status: str
     company_name: str
     company_tax_id: str
+    party_name: str
     document_type: str
     document_number: str
     document_date: date | str | None
@@ -221,6 +222,7 @@ class ValidationService:
             status=str(validation_result["status"]),
             company_name=str(data.get("company_name") or getattr(entity, "company_name", record.company_code)),
             company_tax_id=str(data.get("company_tax_id") or getattr(entity, "tax_id", "")),
+            party_name=str(data.get("party_name") or ""),
             document_type=str(data.get("document_type") or record.document_type),
             document_number=str(record.document_number or data.get("document_number") or ""),
             document_date=data.get("document_date") or record.document_date,
@@ -258,6 +260,7 @@ class ValidationService:
             "document_type": document_type,
             "document_id": str(document.id),
             "document_number": str(_first_attr(document, "document_no", "name") or document.id),
+            "party_name": str(_first_attr(document, "party_name", "customer_name", "supplier_name", "payee_name") or ""),
             "document_date": _first_attr(document, "posting_date", "document_date", "run_date", "date"),
             "currency": _first_attr(document, "transaction_currency", "currency"),
             "grand_total": _as_decimal(explicit_total if explicit_total is not None else grand_total),

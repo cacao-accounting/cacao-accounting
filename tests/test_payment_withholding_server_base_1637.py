@@ -22,9 +22,11 @@ from cacao_accounting.database import (
     Accounts,
     Bank,
     BankAccount,
+    CompanyParty,
     Party,
     PaymentEntry,
     PaymentReference,
+    PaymentTerms,
     PurchaseInvoice,
     TaxRule,
     User,
@@ -217,6 +219,13 @@ def test_descuento_reduce_la_base_de_retencion_del_pago(app, entorno_contable):
     payment_id, _admin = _pago(app, supplier_id, amount="150")
 
     with app.app_context(), app.test_request_context("/cash_management/payment/new", method="POST"):
+        terms = PaymentTerms(name=f"Descuento prueba {uuid4().hex[:8]}", discount_days=10, discount_percent=Decimal("25"))
+        database.session.add(terms)
+        database.session.flush()
+        company_party = database.session.execute(
+            database.select(CompanyParty).filter_by(company="cacao", party_id=supplier_id)
+        ).scalar_one()
+        company_party.payment_terms_id = terms.id
         pago = database.session.get(PaymentEntry, payment_id)
         _finalize_and_commit_payment(
             pago,

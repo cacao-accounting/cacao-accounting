@@ -113,11 +113,10 @@ from cacao_accounting.bancos.services import (
     _save_numbering_configs,
     _build_numbering_config_response,
     _form_decimal,
-    _payment_party_name,
-    _payment_initial_amount,
-    _payment_reference_date,
-    _reference_outstanding,
     _create_payment_from_request,
+    add_approved_payment_external_reference,
+    latest_payment_external_reference,
+    list_payment_external_reference_versions,
     _payment_source_rows_from_request,
     create_petty_cash_account,
     create_petty_cash_expense,
@@ -214,17 +213,13 @@ def _bank_reconciliation_date(company: str) -> date:
 
 def _cash_accessible_companies():
     """Return the companies readable by the current cash-management user."""
-    from cacao_accounting.runtime_mode import is_desktop_mode
+    from cacao_accounting.bancos.services import _cash_company_scope
 
-    permissions = Permisos(
-        modulo=obtener_id_modulo_por_nombre("cash"),
-        usuario=current_user.id,
-    )
     # #2303: en Desktop el administrador conserva el alcance global de una
     # sola compañía; en Cloud su lectura operativa también se limita a su UCA.
-    if permissions.administrador and is_desktop_mode():
+    sin_filtro, companies = _cash_company_scope()
+    if sin_filtro:
         return None
-    companies = permissions.obtener_companias_autorizadas() if permissions.consultar else []
     if not companies:
         return database.select(Book.entity).where(database.false())
     return database.select(Book.entity).where(Book.entity.in_(companies))
@@ -258,10 +253,6 @@ BANCOS_CAJA_CHICA_VALE_LISTA = "bancos.caja_chica_vale_lista"
 
 
 @bancos.route("/")
-@bancos.route("/caja")
-@bancos.route("/tesoreria")
-@bancos.route("/bancos")
-@bancos.route("/cash")
 @modulo_activo("cash")
 @login_required
 def bancos_():
@@ -722,7 +713,7 @@ def bancos_conciliacion_bancaria_aplicar() -> ResponseReturnValue:
 def bancos_reglas_matching():
     """Administra reglas de matching bancario."""
     company_scope = _cash_accessible_companies()
-    accounts_query = database.select(BankAccount).filter_by(is_active=True)
+    accounts_query = database.select(BankAccount).filter_by(is_active=True, account_kind="bank")
     rules_query = database.select(BankMatchingRule)
     if company_scope is not None:
         accounts_query = accounts_query.where(BankAccount.company.in_(company_scope))
@@ -885,16 +876,39 @@ def _transfer_draft_payload() -> dict[str, Any]:
 
 def _add_transfer_draft_labels(payload: dict[str, Any]) -> None:
     """Agrega los rótulos visibles para los smart-select del borrador."""
-    from cacao_accounting.database import BankAccount, Entity, NamingSeries
+    _add_company_draft_label(payload)
+    _add_naming_series_draft_label(payload)
+    _add_bank_account_draft_labels(payload)
+    _add_external_counter_draft_label(payload)
+    _add_party_draft_label(payload)
+
+
+def _add_company_draft_label(payload: dict[str, Any]) -> None:
+    """Agrega la etiqueta de compañía cuando el borrador contiene su código."""
+    from cacao_accounting.database import Entity
 
     company = str(payload.get("company") or "")
-    if company:
-        entidad = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
-        payload["company_label"] = str((entidad.name if entidad is not None else "") or company)
-    serie_id = str(payload.get("naming_series_id") or "")
-    if serie_id:
-        serie = database.session.get(NamingSeries, serie_id)
-        payload["naming_series_label"] = str((serie.name if serie is not None else "") or serie_id)
+    if not company:
+        return
+    entity = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
+    payload["company_label"] = str((entity.name if entity is not None else "") or company)
+
+
+def _add_naming_series_draft_label(payload: dict[str, Any]) -> None:
+    """Agrega la etiqueta de secuencia cuando el borrador tiene un identificador."""
+    from cacao_accounting.database import NamingSeries
+
+    series_id = str(payload.get("naming_series_id") or "")
+    if not series_id:
+        return
+    series = database.session.get(NamingSeries, series_id)
+    payload["naming_series_label"] = str((series.name if series is not None else "") or series_id)
+
+
+def _add_bank_account_draft_labels(payload: dict[str, Any]) -> None:
+    """Agrega las etiquetas de cuentas de origen y destino del borrador."""
+    from cacao_accounting.database import BankAccount
+
     for clave, etiqueta in (
         ("bank_account_id", "bank_account_label"),
         ("target_bank_account_id", "target_bank_account_label"),
@@ -903,6 +917,28 @@ def _add_transfer_draft_labels(payload: dict[str, Any]) -> None:
         if cuenta_id:
             cuenta = database.session.get(BankAccount, cuenta_id)
             payload[etiqueta] = str((cuenta.account_name if cuenta is not None else "") or cuenta_id)
+
+
+def _add_external_counter_draft_label(payload: dict[str, Any]) -> None:
+    """Agrega la etiqueta del contador externo del borrador."""
+    from cacao_accounting.database import ExternalCounter
+
+    counter_id = str(payload.get("external_counter_id") or "")
+    if not counter_id:
+        return
+    counter = database.session.get(ExternalCounter, counter_id)
+    payload["external_counter_label"] = str((counter.name if counter is not None else "") or counter_id)
+
+
+def _add_party_draft_label(payload: dict[str, Any]) -> None:
+    """Agrega un nombre de tercero solo si el payload no lo proporcionó."""
+    from cacao_accounting.database import Party
+
+    party_id = str(payload.get("party_id") or "")
+    if not party_id or payload.get("party_name"):
+        return
+    party = database.session.get(Party, party_id)
+    payload["party_name"] = str((party.name if party is not None else "") or party_id)
 
 
 @bancos.route("/payment/transfer/new", methods=["GET", "POST"])
@@ -980,7 +1016,7 @@ def bancos_cuenta_bancaria_nuevo():
     )
 
     formulario = FormularioCuentaBancaria()
-    formulario.bank_id.choices = [
+    formulario.bank_id.choices = [("", "")] + [
         (b[0].id, b[0].name) for b in database.session.execute(database.select(Bank).filter_by(is_active=True)).all()
     ]
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
@@ -1000,7 +1036,12 @@ def bancos_cuenta_bancaria_nuevo():
     formulario.gl_account_id.choices = [("", "")] + [
         (str(account.id), f"{account.code} - {account.name}")
         for account in database.session.execute(
-            database.select(Accounts).filter_by(account_type="bank", active=True, enabled=True, group=False)
+            database.select(Accounts).filter(
+                Accounts.account_type.in_(("bank", "cash")),
+                Accounts.active.is_(True),
+                Accounts.enabled.is_(True),
+                Accounts.group.is_(False),
+            )
         ).scalars()
     ]
     formulario.default_naming_series_id.choices = [("", "")] + [
@@ -1018,6 +1059,7 @@ def bancos_cuenta_bancaria_nuevo():
     if formulario.validate_on_submit():
         gl_account_id = request.form.get("gl_account_id") or None
         company = request.form.get("company")
+        account_kind = request.form.get("account_kind") or "bank"
         default_naming_series_id = request.form.get("default_naming_series_id") or None
         default_external_counter_id = request.form.get("default_external_counter_id") or None
         exige_acceso_compania("cash", company, "crear")
@@ -1027,6 +1069,7 @@ def bancos_cuenta_bancaria_nuevo():
                 bank_id=request.form.get("bank_id"),
                 currency=request.form.get("currency") or None,
                 gl_account_id=gl_account_id,
+                account_kind=account_kind,
             )
             default_naming_series_id, default_external_counter_id = _validate_bank_account_numbering_defaults(
                 company=company,
@@ -1037,8 +1080,9 @@ def bancos_cuenta_bancaria_nuevo():
             flash(_(str(exc)), "danger")
             return render_template(BANCOS_BANCO_CUENTA_NUEVO_HTML, form=formulario, titulo=titulo)
         cuenta = BankAccount(
-            bank_id=request.form.get("bank_id"),
+            bank_id=request.form.get("bank_id") or None,
             company=company,
+            account_kind=account_kind,
             account_name=request.form.get("account_name"),
             account_no=request.form.get("account_no"),
             iban=request.form.get("iban"),
@@ -1159,6 +1203,7 @@ def bancos_cuenta_bancaria(account_id):
     return render_template(
         "bancos/banco_cuenta.html",
         registro=registro,
+        cuenta_contable=database.session.get(Accounts, registro.gl_account_id) if registro.gl_account_id else None,
         titulo=titulo,
         numbering_configs=numbering_configs,
         naming_series_options=naming_series_options,
@@ -1920,7 +1965,11 @@ def caja_chica_reposicion_lista():
         cuentas = (
             database.session.execute(
                 database.select(BankAccount)
-                .where(BankAccount.company.in_(company_codes), BankAccount.is_active.is_(True))
+                .where(
+                    BankAccount.company.in_(company_codes),
+                    BankAccount.is_active.is_(True),
+                    BankAccount.account_kind == "bank",
+                )
                 .order_by(BankAccount.account_name)
             )
             .scalars()
@@ -2092,42 +2141,14 @@ def caja_chica_gasto_anular(e_id):
     return redirect(url_for("bancos.caja_chica_gasto_lista"))
 
 
-def _payment_reference_lines_for_initial_payment(source_rows: list[dict[str, object]]) -> list[dict]:
-    """Construye las líneas iniciales de referencia del pago."""
-    lines: list[dict] = []
-    for row in source_rows:
-        document = row["document"]
-        flow_source_type = row.get("flow_source_type", row["reference_type"])
-        outstanding = _reference_outstanding(document, flow_source_type)
-        reference_date_value = _payment_reference_date(document)
-        lines.append(
-            {
-                "reference_type": row["reference_type"],
-                "flow_source_type": flow_source_type,
-                "reference_id": document.id,
-                "document_no": document.document_no or document.id,
-                "reference_date": reference_date_value.isoformat() if reference_date_value else "",
-                "currency": effective_currency(document) or "",
-                "reference_label": row.get("label", ""),
-                # JSON/Alpine must receive the exact decimal representation;
-                # converting to float here loses financial precision before
-                # the user can confirm the allocation.
-                "total_amount": str(Decimal(str(document.grand_total or 0))),
-                "outstanding_amount": str(Decimal(str(outstanding))),
-                "allocated_amount": str(Decimal(str(outstanding))),
-            }
-        )
-    return lines
-
-
 def _initial_payment_from_sources(source_rows: list[dict[str, object]]) -> dict[str, object]:
     """Hidrata el estado inicial del formulario de pago desde sus orígenes."""
-    from cacao_accounting.document_flow.hydration import prepare_source_context
+    from cacao_accounting.document_flow.payment import prepare_payment_append_source_lines
 
     first_row = source_rows[0]
     first = first_row["document"]
-    source_context = prepare_source_context(
-        "payment_entry",
+    prepared = prepare_payment_append_source_lines(
+        {},
         [
             {
                 "source_type": str(row.get("flow_source_type") or row["reference_type"]),
@@ -2137,20 +2158,32 @@ def _initial_payment_from_sources(source_rows: list[dict[str, object]]) -> dict[
         ],
         company=getattr(first, "company", None),
     )
+    source_context = prepared["header"]
     payment_currency = source_context.get("transaction_currency") or effective_currency(first) or ""
-    initial_amount, conversion_warnings = _payment_initial_amount(source_rows, payment_currency)
+    initial_amount = prepared.get("payment_total")
+    conversion_warnings = prepared.get("conversion_warnings", [])
     party_id = source_context.get("party_id") or getattr(first, "supplier_id", None) or getattr(first, "customer_id", None)
     return {
         "company": first.company,
         "flow_locked": True,
         "party_id": party_id,
-        "party_name": source_context.get("party_name") or _payment_party_name(first, party_id) or "",
+        "party_name": source_context.get("party_name") or "",
         "party_type": source_context.get("party_type"),
         "payment_type": source_context.get("payment_type"),
         "currency": payment_currency,
         "paid_amount": "" if initial_amount is None else str(initial_amount),
         "conversion_warnings": conversion_warnings,
-        "lines": _payment_reference_lines_for_initial_payment(source_rows),
+        "lines": [
+            {
+                **line,
+                "reference_date": line["document_date"],
+                "reference_label": line["flow_source_type"],
+                "total_amount": line["grand_total"],
+                "outstanding_amount": line["pending_amount"],
+                "allocated_amount": line["pending_amount"],
+            }
+            for line in prepared["lines"]
+        ],
         "advance_mode": any(row["reference_type"] in ("purchase_order", "sales_order") for row in source_rows),
     }
 
@@ -2174,7 +2207,9 @@ def bancos_pago_nuevo():
 
     companies = obtener_lista_entidades_por_id_razonsocial()
     initial_payment: dict[str, object] = {}
-    if source_rows:
+    if request.method == "POST":
+        initial_payment = _transfer_draft_payload()
+    if not initial_payment and source_rows:
         initial_payment = _initial_payment_from_sources(source_rows)
         initial_payment["company_label"] = dict(companies).get(initial_payment["company"], "")
 
@@ -2222,6 +2257,16 @@ def bancos_pago(payment_id):
         database.select(WithholdingCertificate).filter_by(payment_id=registro.id)
     ).scalar_one_or_none()
 
+    external_reference_versions = list_payment_external_reference_versions(payment_id)
+    author_ids = {version.created_by for version in external_reference_versions if version.created_by}
+    external_reference_authors = {}
+    if author_ids:
+        external_reference_authors = {
+            user.id: user for user in database.session.execute(database.select(User).where(User.id.in_(author_ids))).scalars()
+        }
+    cash_permissions = Permisos(modulo=obtener_id_modulo_por_nombre("cash"), usuario=str(current_user.id))
+    can_edit_external_reference = cash_permissions.editar and cash_permissions.tiene_acceso_compania(registro.company)
+
     titulo = (registro.document_no or payment_id) + " - " + APPNAME
     return render_template(
         "bancos/pago.html",
@@ -2231,10 +2276,46 @@ def bancos_pago(payment_id):
         referencias=referencias,
         banco=banco,
         banco_destino=banco_destino,
+        naming_series_name=_lookup_series_name(registro.naming_series_id),
+        external_counter_name=_lookup_counter_name(registro.external_counter_id),
         creador=creador,
         withholding_certificate=withholding_certificate,
+        external_reference=latest_payment_external_reference(payment_id),
+        external_reference_versions=external_reference_versions,
+        external_reference_authors=external_reference_authors,
+        can_edit_external_reference=can_edit_external_reference,
         audit_timeline=format_document_timeline("payment_entry", registro.id),
     )
+
+
+@bancos.route("/payment/<payment_id>/external-reference", methods=["POST"])
+@modulo_activo("cash")
+@login_required
+@verifica_permiso("cash", "editar")
+def bancos_pago_external_reference(payment_id: str) -> ResponseReturnValue:
+    """Append a reference version without changing the approved payment."""
+    registro = database.session.get(PaymentEntry, payment_id)
+    if registro is None:
+        abort(404)
+    exige_acceso_compania("cash", registro.company, "editar")
+    if registro.docstatus != 1:
+        abort(400)
+    external_reference = request.form.get("external_reference", "")
+    if not external_reference.strip():
+        flash(_("La referencia externa es obligatoria."), "danger")
+        return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
+    try:
+        add_approved_payment_external_reference(registro, external_reference, str(current_user.id))
+        database.session.commit()
+    except ValueError as exc:
+        database.session.rollback()
+        flash(_(str(exc)), "danger")
+        return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
+    except SQLAlchemyError:
+        database.session.rollback()
+        raise
+    flash(_("Referencia externa guardada."), "success")
+    return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
 
 
 @bancos.route("/payment/<payment_id>/submit", methods=["POST"])

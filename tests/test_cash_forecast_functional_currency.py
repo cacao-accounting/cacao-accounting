@@ -9,8 +9,12 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.bancos.cash_forecast_service import CashForecastConversionError, get_cash_forecast_matrix
-from cacao_accounting.database import CashForecast, CashForecastEntry, Currency, Entity, FiscalYear, database
+from cacao_accounting.bancos.cash_forecast_service import (
+    CashForecastConversionError,
+    get_base_amount,
+    get_cash_forecast_matrix,
+)
+from cacao_accounting.database import CashForecast, CashForecastEntry, Currency, Entity, ExchangeRate, FiscalYear, database
 
 
 def _company(currency: str | None) -> str:
@@ -107,3 +111,52 @@ def test_matriz_falla_si_moneda_funcional_esta_inactiva(entorno_contable_aislado
 
         with pytest.raises(CashForecastConversionError, match="no esta activa"):
             get_cash_forecast_matrix(company, forecast_id, today_date=date(2026, 5, 15))
+
+
+def test_conversion_del_pronostico_valida_tasas_directas_inversas_y_ausentes(entorno_contable_aislado):
+    """El pronóstico acepta tasas válidas y rechaza tasas ausentes o inválidas."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        origin = f"O{uuid4().hex[:3].upper()}"
+        destination = f"D{uuid4().hex[:3].upper()}"
+        database.session.add_all(
+            [
+                Currency(code=origin, name="Moneda origen", decimals=2, active=True, default=False),
+                Currency(code=destination, name="Moneda destino", decimals=2, active=True, default=False),
+                ExchangeRate(
+                    origin=destination,
+                    destination=origin,
+                    date=date(2026, 5, 1),
+                    rate=Decimal("2"),
+                ),
+            ]
+        )
+        database.session.commit()
+
+        assert get_base_amount(Decimal("100"), origin, origin, date(2026, 5, 15)) == Decimal("100")
+        assert get_base_amount(Decimal("100"), origin, destination, date(2026, 5, 15)) == Decimal("50")
+        with pytest.raises(CashForecastConversionError, match="tipo de cambio"):
+            get_base_amount(Decimal("100"), origin, "MISSING", date(2026, 5, 15))
+
+        database.session.add(
+            ExchangeRate(
+                origin=origin,
+                destination=destination,
+                date=date(2026, 5, 10),
+                rate=Decimal("3"),
+            )
+        )
+        database.session.commit()
+        assert get_base_amount(Decimal("100"), origin, destination, date(2026, 5, 15)) == Decimal("300")
+
+        database.session.add(
+            ExchangeRate(
+                origin=origin,
+                destination=destination,
+                date=date(2026, 5, 15),
+                rate=Decimal("0"),
+            )
+        )
+        database.session.commit()
+        with pytest.raises(CashForecastConversionError, match="tipo de cambio"):
+            get_base_amount(Decimal("100"), origin, destination, date(2026, 5, 15))

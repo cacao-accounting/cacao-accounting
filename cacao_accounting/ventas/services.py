@@ -3027,6 +3027,9 @@ def _persist_sales_reversal_relation(invoice: SalesInvoice) -> None:
     """Persist the invoice-to-credit-note relation used by AR outstanding."""
     if invoice.document_type not in {"sales_credit_note", "sales_debit_note", "sales_return"} or not invoice.reversal_of:
         return
+    source = database.session.get(SalesInvoice, invoice.reversal_of)
+    if source is None:
+        return
     target_type = invoice.document_type
     relation = (
         database.session.execute(
@@ -3045,7 +3048,7 @@ def _persist_sales_reversal_relation(invoice: SalesInvoice) -> None:
     )
     amount = Decimal(str(invoice.grand_total or "0"))
     if relation:
-        if relation.status == "active" and relation.qty == Decimal("1") and relation.amount == amount:
+        if relation.status == "active":
             _refresh_sales_reversal_source(invoice)
             return
         if relation.status == "active":
@@ -3057,6 +3060,11 @@ def _persist_sales_reversal_relation(invoice: SalesInvoice) -> None:
                 relation.reversed_at = datetime.now(UTC)
                 relation.reversal_reason = "reversal_document_revised"
                 database.session.flush()
+    if target_type in {"sales_credit_note", "sales_return"}:
+        from cacao_accounting.document_flow.payment import compute_outstanding_amount
+
+        # Only the source's still-open AR is applied; any excess remains customer credit.
+        amount = min(amount, compute_outstanding_amount(source))
     assert_relation_same_party("sales_invoice", invoice.reversal_of, target_type, invoice.id)
     new_relation = DocumentRelation(
         source_type="sales_invoice",
@@ -3075,6 +3083,7 @@ def _persist_sales_reversal_relation(invoice: SalesInvoice) -> None:
     )
     new_relation.revision = next_relation_revision(new_relation)
     database.session.add(new_relation)
+    database.session.flush()
     _refresh_sales_reversal_source(invoice)
 
 
@@ -3562,15 +3571,28 @@ def _validate_reversal_of(
     if company and source.company != company:
         raise ValueError(_("La factura origen '%(source)s' no pertenece a la misma compañía.") % {"source": reversal_of})
     if document_type in {"sales_credit_note", "sales_return"} and note_amount is not None:
-        from cacao_accounting.document_flow.payment import compute_outstanding_amount
-
-        # Una NC no puede eludir pagos ya aplicados eligiendo una fecha anterior.
-        # El límite se evalúa contra el saldo vivo actual del documento origen.
-        outstanding = compute_outstanding_amount(source)
-        if note_amount > outstanding:
+        # The commercial cap includes active posted notes, independent of current AR.
+        credited_amount = database.session.execute(
+            database.select(func.coalesce(func.sum(SalesInvoice.grand_total), 0))
+            .select_from(DocumentRelation)
+            .join(SalesInvoice, SalesInvoice.id == DocumentRelation.target_id)
+            .where(
+                DocumentRelation.source_type == "sales_invoice",
+                DocumentRelation.source_id == source.id,
+                DocumentRelation.target_type.in_(("sales_credit_note", "sales_return")),
+                DocumentRelation.relation_type == "invoice_reversal",
+                DocumentRelation.status == "active",
+                SalesInvoice.docstatus == 1,
+            )
+        ).scalar_one()
+        available_credit = max(Decimal("0"), Decimal(str(source.grand_total or "0")) - Decimal(str(credited_amount or "0")))
+        if note_amount > available_credit:
             raise ValueError(
-                _("La nota de crédito (%(note_amount)s) excede el saldo pendiente de la factura origen (%(outstanding)s).")
-                % {"note_amount": note_amount, "outstanding": outstanding}
+                _(
+                    "La nota de crédito (%(note_amount)s) excede el importe disponible para acreditar "
+                    "de la factura origen (%(available)s)."
+                )
+                % {"note_amount": note_amount, "available": available_credit}
             )
 
 

@@ -23,7 +23,6 @@ from cacao_accounting.database import (
     PaymentTerms,
 )
 from cacao_accounting.cancellation_scope import effective_gl_scope
-from cacao_accounting.contabilidad.posting import _lookup_exchange_rate
 from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.ledger_queries import primary_ledger_id
 from cacao_accounting.numbers import coerce_decimal
@@ -160,16 +159,16 @@ def get_base_amount(amount, currency_code, company_currency, target_date):
     """Convierte un monto de moneda extranjera a la moneda de la compañía."""
     if not currency_code or currency_code == company_currency:
         return Decimal(str(amount))
+    from cacao_accounting.document_flow.currency_resolver import CurrencyResolverError, resolve_conversion_rate
+
     try:
-        rate = _lookup_exchange_rate(currency_code, company_currency, target_date)
-        if rate is not None and Decimal(str(rate)) > 0:
-            return Decimal(str(amount)) * Decimal(str(rate))
-    except (ValueError, SQLAlchemyError):
-        pass
-    raise CashForecastConversionError(
-        _("No existe tipo de cambio para %(currency_code)s -> %(company_currency)s en %(target_date)s.")
-        % {"currency_code": currency_code, "company_currency": company_currency, "target_date": target_date}
-    )
+        rate = resolve_conversion_rate(currency_code, company_currency, target_date)
+    except (CurrencyResolverError, SQLAlchemyError) as exc:
+        message = _("No existe tipo de cambio para %(currency_code)s -> %(company_currency)s en %(target_date)s.")
+        raise CashForecastConversionError(
+            message % {"currency_code": currency_code, "company_currency": company_currency, "target_date": target_date}
+        ) from exc
+    return Decimal(str(amount)) * rate
 
 
 def _resolve_company_currency(company: str) -> str:

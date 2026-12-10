@@ -121,6 +121,52 @@ def test_saldo_de_cuenta_usa_su_moneda_y_total_usa_moneda_base(bank_balance_scen
     assert kpi["currency"] == "NIO"
 
 
+def test_dashboard_muestra_saldo_de_cuenta_gl_de_efectivo(bank_balance_scene):
+    """Las cuentas GL de efectivo activas aparecen junto con las cuentas bancarias."""
+    with bank_balance_scene.app_context():
+        cash_account = Accounts(
+            entity="cacao",
+            code="1101",
+            name="Caja principal",
+            classification="activo",
+            account_type="cash",
+            currency="NIO",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(cash_account)
+        database.session.flush()
+        libro = database.session.query(Book).filter_by(entity="cacao").first()
+        database.session.add(
+            GLEntry(
+                posting_date=date(2026, 5, 16),
+                company="cacao",
+                account_id=cash_account.id,
+                ledger_id=libro.id,
+                debit=Decimal("500"),
+                credit=Decimal("0"),
+                debit_in_account_currency=Decimal("500"),
+                credit_in_account_currency=Decimal("0"),
+                account_currency="NIO",
+                company_currency="NIO",
+                exchange_rate=Decimal("1"),
+                voucher_type="journal_entry",
+                voucher_id="JE-CASH-2575",
+                is_cancelled=False,
+            )
+        )
+        database.session.commit()
+
+        payload = get_banks_data("cacao", "NIO", None, None)
+
+    filas = {fila["account_no"]: fila for fila in payload["tables"]["account_balances"]}
+    assert Decimal(str(filas["1101"]["balance"])) == Decimal("500")
+    assert filas["1101"]["currency"] == "NIO"
+    assert Decimal(str(payload["kpis"]["balance"]["value"])) == Decimal("4100")
+    assert payload["kpis"]["accounts"]["value"] == 2
+
+
 def test_segunda_cuenta_en_otra_moneda_conserva_su_propio_saldo(bank_balance_scene):
     """#1597: una cuenta EUR muestra 100 EUR sin alterar el total base."""
     with bank_balance_scene.app_context():

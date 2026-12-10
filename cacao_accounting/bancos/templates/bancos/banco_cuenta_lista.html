@@ -31,6 +31,7 @@
     <thead>
       <tr>
         <th scope="col">{{ _("Nombre") }}</th>
+        <th scope="col">{{ _('Tipo') }}</th>
         <th scope="col">{{ _('Número de Cuenta') }}</th>
         <th scope="col">{{ _("Moneda") }}</th>
       </tr>
@@ -39,6 +40,7 @@
       {% for item in consulta.items -%}
       <tr>
         <td><a class="fw-bold" href="{{ url_for('bancos.bancos_cuenta_bancaria', account_id=item.id) }}">{{ item.account_name }}</a></td>
+        <td>{{ _('Caja (efectivo)') if item.account_kind == 'cash' else _('Cuenta bancaria') }}</td>
         <td>{{ item.account_no or "" }}</td>
         <td>{{ item.currency or "" }}</td>
       </tr>

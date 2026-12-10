@@ -577,6 +577,7 @@ def _sembrar_entorno(
             )
             database.session.add(period)
 
+        moneda_funcional = company.currency or "NIO"
         for code, name, classification, account_type in (
             ("1101", "Caja General", "asset", "cash"),
             ("1102", "Bancos", "asset", "bank"),
@@ -597,6 +598,7 @@ def _sembrar_entorno(
                         name=name,
                         classification=classification,
                         account_type=account_type,
+                        currency=moneda_funcional,
                         group=False,
                         active=True,
                         enabled=True,
@@ -609,6 +611,8 @@ def _sembrar_entorno(
                     account.enabled = True
                 if account.group is None:
                     account.group = False
+                if not account.currency:
+                    account.currency = moneda_funcional
 
         database.session.flush()
 

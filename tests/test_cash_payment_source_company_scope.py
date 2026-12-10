@@ -242,6 +242,7 @@ def test_payment_post_rejects_unscoped_source_without_persisting(app, entorno_co
         "bank_account_id": bank_account_id,
         "posting_date": "2026-05-15",
         "paid_amount": "25",
+        "currency": "NIO",
         "party_type": "supplier",
         "party_id": supplier_id,
         "advance_mode": True,

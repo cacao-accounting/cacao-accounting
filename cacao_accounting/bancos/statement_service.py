@@ -289,6 +289,7 @@ def _apply_auto_reconciliation(
             ],
         ),
         actor_id=actor_id,
+        audit_event=False,
     )
     from cacao_accounting.database import ApprovalRequest
 

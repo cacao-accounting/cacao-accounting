@@ -7,12 +7,11 @@ from __future__ import annotations
 
 from contextvars import ContextVar
 from contextlib import contextmanager
-from datetime import date
 from decimal import Decimal
 import hashlib
 import json
 from typing import Any
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
@@ -30,6 +29,14 @@ _OPERATION_SCOPE = {
     "period_reopen": ("accounting", "close"),
 }
 _execution: ContextVar[Any] = ContextVar("control_review_execution", default=None)
+
+ReviewExecutor = Callable[[Any, Any], Any]
+_REVIEW_EXECUTORS: dict[str, ReviewExecutor] = {}
+
+
+def register_review_executor(document_type: str, executor: ReviewExecutor) -> None:
+    """Registra el ejecutor de un tipo de revision aportado por su modulo operativo."""
+    _REVIEW_EXECUTORS[document_type] = executor
 
 
 def _operation_actor(kind: str, company: str, actor_id: str | None) -> Any:
@@ -220,29 +227,10 @@ def _execute(req: Any, user: Any) -> Any:
         from cacao_accounting.contabilidad.services import reopen_accounting_period
 
         return reopen_accounting_period(req.document_id, str(user.id), payload["reason"], commit=False)
-    from cacao_accounting.bancos.reconciliation_service import (
-        BankReconciliationMatch,
-        BankReconciliationRequest,
-        reconcile_bank_items,
-    )
-    from cacao_accounting.bancos.services import _post_bank_difference_adjustment
-    from cacao_accounting.database import BankTransaction
-
-    matches = [
-        BankReconciliationMatch(**{**item, "allocated_amount": Decimal(item["allocated_amount"])})
-        for item in payload["matches"]
-    ]
-    result = reconcile_bank_items(
-        BankReconciliationRequest(req.company_id, date.fromisoformat(payload["date"]), matches),
-        actor_id=str(user.id),
-        differences=payload.get("differences", []),
-    )
-    for transaction_id, amount in payload.get("differences", []):
-        transaction = database.session.get(BankTransaction, transaction_id, with_for_update=True)
-        if transaction is None:
-            raise ValueError(_("La transacción bancaria no existe."))
-        _post_bank_difference_adjustment(result.id, transaction, Decimal(amount), user_id=str(user.id))
-    return result
+    executor = _REVIEW_EXECUTORS.get(req.document_type)
+    if executor is None:
+        raise ValueError(_("No hay un ejecutor registrado para el tipo de revisión %(type)s.") % {"type": req.document_type})
+    return executor(req, user)
 
 
 def approve_review(req: Any, user: Any, comments: str | None = None) -> Any:

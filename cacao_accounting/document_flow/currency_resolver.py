@@ -21,9 +21,13 @@ operacion se rechaza antes de crear el documento derivado.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Sequence
 
-from cacao_accounting.database import Entity, database
+from sqlalchemy import select
+
+from cacao_accounting.database import Entity, ExchangeRate, database
 from cacao_accounting.document_flow import DocumentFlowError
 from cacao_accounting.i18n import _
 
@@ -35,6 +39,99 @@ class ResolvedCurrency:
     transaction_currency: str
     base_currency: str
     source: str  # source | user | company
+
+
+class CurrencyResolverError(ValueError):
+    """Error controlado al resolver una conversión monetaria."""
+
+
+class MissingConversionRateError(CurrencyResolverError):
+    """No existe una tasa aplicable al par y fecha solicitados."""
+
+
+class InvalidConversionRateError(CurrencyResolverError):
+    """La tasa encontrada no es positiva."""
+
+
+class InvalidConversionDateError(CurrencyResolverError):
+    """La fecha usada para buscar la tasa no es válida."""
+
+
+def lookup_conversion_rate_details(origin: str, destination: str, at_date: Any) -> tuple[Decimal, date | None]:
+    """Resuelve la tasa directa o inversa más reciente hasta la fecha indicada."""
+    if isinstance(at_date, datetime):
+        rate_date = at_date.date()
+    elif isinstance(at_date, date):
+        rate_date = at_date
+    else:
+        try:
+            rate_date = date.fromisoformat(str(at_date))
+        except (TypeError, ValueError) as exc:
+            raise InvalidConversionDateError(_("La fecha de contabilización es inválida.")) from exc
+    if origin == destination:
+        return Decimal("1"), None
+
+    def latest_rate(source: str, target: str) -> ExchangeRate | None:
+        return (
+            database.session.execute(
+                select(ExchangeRate)
+                .where(ExchangeRate.origin == source, ExchangeRate.destination == target, ExchangeRate.date <= rate_date)
+                .order_by(ExchangeRate.date.desc())
+                .with_for_update()
+            )
+            .scalars()
+            .first()
+        )
+
+    direct = latest_rate(origin, destination)
+    if direct is not None:
+        value = Decimal(str(direct.rate))
+        if value <= 0:
+            raise InvalidConversionRateError(_("El tipo de cambio debe ser mayor que cero."))
+        return value, direct.date
+    inverse = latest_rate(destination, origin)
+    if inverse is not None:
+        value = Decimal(str(inverse.rate))
+        if value <= 0:
+            raise InvalidConversionRateError(_("El tipo de cambio debe ser mayor que cero."))
+        return Decimal("1") / value, inverse.date
+
+    raise MissingConversionRateError(
+        _("No existe tipo de cambio registrado para %(origin)s -> %(destination)s en la fecha %(at_date)s.")
+        % {"origin": origin, "destination": destination, "at_date": rate_date}
+    )
+
+
+def resolve_conversion_rate(origin: str, destination: str, at_date: date) -> Decimal:
+    """Resuelve la tasa del par monetario a la fecha indicada."""
+    return lookup_conversion_rate_details(origin, destination, at_date)[0]
+
+
+def convert_currency_amount(amount: Decimal, origin: str, destination: str, at_date: date) -> Decimal:
+    """Convierte un importe sin redondear los cálculos intermedios."""
+    rate = resolve_conversion_rate(origin, destination, at_date)
+    return amount * rate
+
+
+def convert_currency_amount_via_base(
+    amount: Decimal,
+    origin: str,
+    destination: str,
+    base_currency: str,
+    at_date: date,
+) -> Decimal:
+    """Convierte un importe usando la moneda funcional como pivote.
+
+    Se usa cuando las tasas están registradas contra la moneda funcional y no
+    necesariamente contra el par origen/destino. No redondea el resultado.
+    """
+    if not base_currency:
+        raise MissingConversionRateError(_("La compañía requiere una moneda funcional configurada."))
+    if origin == destination:
+        return amount
+    origin_rate = resolve_conversion_rate(origin, base_currency, at_date)
+    destination_rate = resolve_conversion_rate(destination, base_currency, at_date)
+    return amount * origin_rate / destination_rate
 
 
 def company_functional_currency(company: str | None) -> str | None:
@@ -235,9 +332,17 @@ def assert_base_currency_snapshot(
 
 __all__ = [
     "ResolvedCurrency",
+    "CurrencyResolverError",
+    "InvalidConversionDateError",
+    "InvalidConversionRateError",
+    "MissingConversionRateError",
     "assert_base_currency_snapshot",
     "assert_currency_explicit",
     "company_functional_currency",
+    "convert_currency_amount",
+    "convert_currency_amount_via_base",
+    "lookup_conversion_rate_details",
+    "resolve_conversion_rate",
     "resolve_transaction_currency",
     "source_transaction_currencies",
     "validate_flow_currency_homogeneity",

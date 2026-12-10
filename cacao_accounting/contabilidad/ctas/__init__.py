@@ -51,7 +51,23 @@ def _is_group(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "si", "sí"}
 
 
-def cargar_catalogos(catalogo, entidad):
+def _resolve_catalog_currency(entidad, moneda: str | None = None) -> str | None:
+    """Resuelve la moneda base para cuentas cargadas desde catálogo."""
+    if moneda:
+        return str(moneda).strip().upper() or None
+    entity_currency = getattr(entidad, "currency", None)
+    if entity_currency:
+        return str(entity_currency).strip().upper() or None
+    entity_code = entidad if isinstance(entidad, str) else getattr(entidad, "code", None)
+    if not entity_code:
+        return None
+    from cacao_accounting.database import Entity
+
+    row = database.session.execute(database.select(Entity.currency).filter_by(code=entity_code)).scalar_one_or_none()
+    return str(row).strip().upper() if row else None
+
+
+def cargar_catalogos(catalogo, entidad, moneda: str | None = None):
     """
     Utilitario para cargar un catalogo de cuentas al sistema.
 
@@ -59,6 +75,7 @@ def cargar_catalogos(catalogo, entidad):
     """
     cuentas = DictReader(open(catalogo.file, "r", encoding="utf-8"))
     entity_code = entidad.code if hasattr(entidad, "code") else entidad
+    currency = _resolve_catalog_currency(entidad, moneda)
     for cuenta in cuentas:
         parent = _value(cuenta, "parent") or None
 
@@ -73,6 +90,7 @@ def cargar_catalogos(catalogo, entidad):
             classification=_value(cuenta, "classification"),
             type_=_value(cuenta, "type") or None,
             account_type=_value(cuenta, "account_type") or None,
+            currency=currency,
             status="active",
         )
         database.session.add(registro)
