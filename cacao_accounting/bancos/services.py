@@ -3699,6 +3699,308 @@ def _create_payment_from_request():
     return None
 
 
+def _edit_payment_from_request(payment: PaymentEntry):
+    """Update a draft payment from the submitted payload."""
+    from werkzeug.exceptions import HTTPException
+
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.audit_trail_service import log_update
+    from cacao_accounting.document_versioning import check_document_version
+
+    try:
+        if not check_document_version(payment, request.form.get("version")):
+            return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment.id))
+        ApprovalEngine.ensure_document_editable(payment)
+        if payment.docstatus != 0:
+            raise ValueError(_("Solo se puede editar un pago en borrador."))
+        payload = _payment_payload_from_request()
+        before = _payment_audit_snapshot(payment)
+        _apply_payment_payload_to_existing(payment, payload)
+        after = _payment_audit_snapshot(payment)
+        log_update(payment, before=before, after=after)
+        database.session.commit()
+        flash(_("Pago actualizado correctamente."), "success")
+        return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment.id))
+    except HTTPException:
+        database.session.rollback()
+        raise
+    except (ValueError, ArithmeticError) as exc:
+        database.session.rollback()
+        flash_error(exc)
+    except Exception:
+        database.session.rollback()
+        raise
+    return None
+
+
+def _payment_audit_snapshot(payment: PaymentEntry) -> dict[str, Any]:
+    """Capture the persisted payment columns before and after an edit."""
+    return {column.name: getattr(payment, column.name) for column in payment.__table__.columns}
+
+
+def payment_edit_initial(payment: PaymentEntry) -> dict[str, Any]:
+    """Build the form's initial state from a persisted draft payment."""
+    external_reference = latest_payment_external_reference(payment.id)
+    return {
+        **_payment_edit_header(payment),
+        "paid_amount": str(_payment_form_amount(payment) or 0),
+        "external_reference": external_reference.external_reference if external_reference else "",
+        "advance_mode": bool(payment.is_advance),
+        "lines": [_payment_edit_line(reference) for reference in _draft_payment_references(payment.id)],
+    }
+
+
+def _payment_form_amount(payment: PaymentEntry) -> Decimal | None:
+    """Return the amount shown by the payment form for its direction."""
+    if payment.payment_type in {"pay", "debit_note", "internal_transfer"}:
+        return payment.paid_amount
+    return payment.received_amount
+
+
+def _iso_date(value: Any) -> str:
+    """Serialize an optional date for the form."""
+    return value.isoformat() if value else ""
+
+
+def _payment_edit_header(payment: PaymentEntry) -> dict[str, Any]:
+    """Map the persisted payment header to the form's initial keys."""
+    return {
+        "payment_type": payment.payment_type,
+        "posting_date": _iso_date(payment.posting_date),
+        "mode_of_payment": payment.mode_of_payment or "transfer",
+        "company": payment.company or "",
+        "flow_locked": True,
+        "party_type": payment.party_type or "",
+        "party_id": payment.party_id or "",
+        "party_name": payment.party_name or "",
+        "bank_account_id": payment.bank_account_id or "",
+        "target_bank_account_id": payment.target_bank_account_id or "",
+        "paid_from_account_id": payment.paid_from_account_id or "",
+        "paid_to_account_id": payment.paid_to_account_id or "",
+        "currency": payment.currency or "",
+        "reference_no": payment.reference_no or "",
+        "reference_date": _iso_date(payment.reference_date),
+        "external_counter_id": payment.external_counter_id or "",
+        "external_number": payment.external_number or "",
+        "cost_center_code": payment.cost_center_code or "",
+        "unit_code": payment.unit_code or "",
+        "project_code": payment.project_code or "",
+        "remarks": payment.remarks or "",
+        "naming_series_id": payment.naming_series_id or "",
+    }
+
+
+def _draft_payment_references(payment_id: str) -> list[PaymentReference]:
+    """Return the provisional references persisted for a draft payment."""
+    return list(database.session.execute(database.select(PaymentReference).filter_by(payment_id=payment_id)).scalars())
+
+
+def _payment_edit_line(reference: PaymentReference) -> dict[str, str]:
+    """Map a persisted reference to the shape expected by the payment form."""
+    return {
+        "reference_type": reference.reference_type,
+        "reference_id": reference.reference_id,
+        "flow_source_type": reference.flow_source_type or reference.reference_type,
+        "reference_label": reference.flow_source_type or reference.reference_type,
+        "document_no": reference.reference_document_no or reference.reference_id,
+        "reference_date": reference.reference_date.isoformat() if reference.reference_date else "",
+        "currency": reference.currency or "",
+        "total_amount": str(reference.total_amount or 0),
+        "outstanding_amount": str(reference.outstanding_amount or 0),
+        "allocated_amount": str(reference.allocated_amount or 0),
+        "payment_amount": str(reference.payment_amount or 0),
+        "payment_exchange_rate": str(reference.payment_exchange_rate or 1),
+        "discount_amount": str(reference.discount_amount or 0),
+        "gain_loss_amount": str(reference.gain_loss_amount or 0),
+        "notes": reference.notes or "",
+    }
+
+
+def _apply_payment_payload_to_existing(payment: PaymentEntry, payload: PaymentPayload) -> None:
+    """Validate the payload and apply it to an existing draft payment."""
+    values = _validated_payment_edit_values(payment, payload)
+    _assign_payment_edit_values(payment, payload, values)
+    _persist_payment_edit_values(payment, payload, values)
+
+
+def _validated_payment_edit_values(payment: PaymentEntry, payload: PaymentPayload) -> dict[str, Any]:
+    """Validate the header and accounts of a draft payment edit."""
+    from cacao_accounting.document_flow.payment import validate_payment_header
+
+    payment_type = _validated_payment_type(payload.get("payment_type"))
+    company = cast(str | None, payload.get("company"))
+    if not company:
+        raise ValueError(_("La compañía es obligatoria."))
+    if company != payment.company:
+        raise ValueError(_("La compañía de un documento existente no puede cambiarse."))
+    _assert_payment_external_reference_unchanged(payment, payload)
+    exige_acceso_compania("cash", company, "editar", allow_unauthenticated=True)
+
+    bank_account_id = cast(str | None, payload.get("bank_account_id"))
+    target_bank_account_id = cast(str | None, payload.get("target_bank_account_id"))
+    amount = Decimal(str(payload.get("paid_amount") or "0"))
+    mode_of_payment = _normalized_payment_mode(payload)
+    currency = cast(str | None, payload.get("currency"))
+    validate_payment_header(
+        payment_type=payment_type,
+        company=company,
+        bank_account_id=bank_account_id,
+        posting_date_raw=payload.get("posting_date"),
+        amount=amount,
+        party_type=payload.get("party_type"),
+        party_id=payload.get("party_id"),
+        mode_of_payment=mode_of_payment,
+        currency=currency,
+        target_bank_account_id=target_bank_account_id,
+        allow_zero_amount=_allows_fully_withheld_payment(payload, amount),
+    )
+    paid_from_account_id, paid_to_account_id = _resolve_gl_accounts(
+        payload,
+        payment_type,
+        bank_account_id,
+        target_bank_account_id,
+    )
+    _validate_payment_gl_accounts(
+        company=company,
+        payment_type=payment_type,
+        bank_account_id=bank_account_id,
+        target_bank_account_id=target_bank_account_id,
+        paid_from_account_id=paid_from_account_id,
+        paid_to_account_id=paid_to_account_id,
+    )
+    return {
+        "payment_type": payment_type,
+        "company": company,
+        "bank_account_id": bank_account_id,
+        "target_bank_account_id": target_bank_account_id,
+        "amount": amount,
+        "mode_of_payment": mode_of_payment,
+        "paid_from_account_id": paid_from_account_id,
+        "paid_to_account_id": paid_to_account_id,
+        "payment_currency": _get_payment_currency(currency, bank_account_id),
+        "target_bank": database.session.get(BankAccount, target_bank_account_id) if target_bank_account_id else None,
+        "party": database.session.get(Party, payload.get("party_id")) if payload.get("party_id") else None,
+    }
+
+
+def _normalized_payment_mode(payload: PaymentPayload) -> str:
+    """Normalize the payment method accepted by the header validators."""
+    mode_of_payment = str(payload.get("mode_of_payment") or "transfer").strip().lower()
+    return "transfer" if mode_of_payment == "transferencia" else mode_of_payment
+
+
+def _assert_payment_external_reference_unchanged(payment: PaymentEntry, payload: PaymentPayload) -> None:
+    """Reject rewrites of the immutable initial external reference."""
+    requested = str(payload.get("external_reference") or "").strip()
+    latest = latest_payment_external_reference(payment.id)
+    current = latest.external_reference if latest else ""
+    if requested and requested != current:
+        raise ValueError(_("La referencia externa no puede modificarse al editar un pago en borrador."))
+
+
+def _assign_payment_edit_values(
+    payment: PaymentEntry,
+    payload: PaymentPayload,
+    values: dict[str, Any],
+) -> None:
+    """Copy the validated header values onto the draft payment."""
+    party = values["party"]
+    payment.payment_type = values["payment_type"]
+    payment.bank_account_id = values["bank_account_id"]
+    payment.target_bank_account_id = values["target_bank_account_id"]
+    payment.currency = values["payment_currency"]
+    payment.transaction_currency = values["payment_currency"]
+    payment.base_currency = _payment_base_currency(values["company"])
+    payment.exchange_rate = _resolve_payment_exchange_rate(payload, values["payment_currency"], values["company"])
+    payment.posting_date = _parse_payment_date(payload)
+    payment.party_type = cast(str | None, payload.get("party_type"))
+    payment.party_id = cast(str | None, payload.get("party_id"))
+    payment.party_name = str((party.fiscal_name or party.name) if party else "") or None
+    payment.paid_from_account_id = values["paid_from_account_id"]
+    payment.paid_to_account_id = values["paid_to_account_id"]
+    payment.cost_center_code = cast(str | None, payload.get("cost_center_code"))
+    payment.unit_code = cast(str | None, payload.get("unit_code"))
+    payment.project_code = cast(str | None, payload.get("project_code"))
+    payment.reference_no = cast(str | None, payload.get("reference_no"))
+    payment.reference_date = _parse_reference_date(payload.get("reference_date"))
+    payment.mode_of_payment = values["mode_of_payment"]
+    payment.remarks = cast(str | None, payload.get("remarks"))
+    payment.is_advance = bool(payload.get("advance_mode"))
+
+
+def _persist_payment_edit_values(
+    payment: PaymentEntry,
+    payload: PaymentPayload,
+    values: dict[str, Any],
+) -> None:
+    """Recalculate amounts, references and fiscal snapshot for the edit."""
+    from cacao_accounting.document_flow.payment import (
+        mark_payment_as_advance_if_unallocated,
+        update_payment_amounts,
+    )
+    from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
+
+    payment.paid_amount = Decimal("0")
+    payment.received_amount = Decimal("0")
+    payment.base_paid_amount = Decimal("0")
+    payment.base_received_amount = Decimal("0")
+    amount = values["amount"]
+    update_payment_amounts(payment, values["payment_type"], amount)
+    _apply_internal_transfer_amounts(payment, payload, values["payment_type"], amount, values["target_bank"])
+
+    ref_totals = _replace_draft_payment_references(payment, payload)
+    payment.unallocated_amount = compute_payment_unallocated_amount(payment)
+    mark_payment_as_advance_if_unallocated(payment, payment.unallocated_amount)
+    persist_document_fiscal_snapshot(
+        company=str(payment.company or ""),
+        document_type="payment_entry",
+        document_id=payment.id,
+        currency=payment.currency,
+        tax_lines=payload.get("tax_lines"),
+        tax_summary=payload.get("tax_summary"),
+        server_subtotal=ref_totals["payment_amount"],
+        document=payment,
+    )
+    _validate_payment_reference_totals(amount, ref_totals, _payment_withholding_total(payment.id))
+
+
+def _replace_draft_payment_references(payment: PaymentEntry, payload: PaymentPayload) -> dict[str, Decimal]:
+    """Replace the provisional allocations of a draft payment.
+
+    Un borrador no ha generado asientos GL ni movimientos AR/AP: sus
+    referencias son provisionales. Las relaciones documentales se revierten
+    con ``draft_edited`` (append-only) y las referencias provisionales se
+    recrean desde el payload; las referencias de documentos aprobados nunca
+    pasan por este camino.
+    """
+    from cacao_accounting.document_flow.service import refresh_source_caches_for_target
+
+    existing = _draft_payment_references(payment.id)
+    if "lines" not in payload:
+        return _payment_reference_totals_from(existing)
+    revert_relations_for_target("payment_entry", payment.id, reason="draft_edited")
+    refresh_source_caches_for_target("payment_entry", payment.id)
+    for reference in existing:
+        database.session.delete(reference)
+    database.session.flush()
+    return _save_payment_references(
+        payment,
+        payload.get("lines") or [],
+        allow_order_references=bool(payload.get("advance_mode")),
+    )
+
+
+def _payment_reference_totals_from(references: list[PaymentReference]) -> dict[str, Decimal]:
+    """Sum the persisted reference amounts without reallocating them."""
+    totals = _payment_reference_totals()
+    for reference in references:
+        totals["allocated"] += Decimal(str(reference.allocated_amount or 0))
+        totals["payment_amount"] += Decimal(str(reference.payment_amount or 0))
+        totals["discount"] += Decimal(str(reference.discount_amount or 0))
+        totals["gain_loss"] += Decimal(str(reference.gain_loss_amount or 0))
+    return totals
+
+
 def _payment_payload_from_request() -> PaymentPayload:
     """Return the payment payload from the request body or form fields."""
     payload_raw = request.form.get("payment_payload")

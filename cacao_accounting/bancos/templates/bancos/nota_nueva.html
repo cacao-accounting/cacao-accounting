@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block contenido %}
+{% set draft = draft_payload or {} %}
 
 <nav aria-label="{{ _('breadcrumb') }}">
   <ol class="breadcrumb lh-sm">
@@ -33,6 +34,7 @@
         project_code: '',
         remarks: '',
         reference_no: '',
+        ...config.draft,
       },
       payload: '',
 
@@ -75,14 +77,15 @@
   };
 </script>
 
-<form method="post" x-data='bankNoteForm({ paymentType: "{{ payment_type }}" })' @submit="prepareSubmit">
+<form method="post" x-data='bankNoteForm({ paymentType: "{{ payment_type }}", draft: {{ draft|tojson }} })' @submit="prepareSubmit">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if edit %}<input type="hidden" name="version" value="{{ registro.version }}">{% endif %}
   <input type="hidden" name="payment_payload" :value="payload">
 
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h4 class="mb-0">{{ titulo }}</h4>
     <div class="d-flex gap-2">
-      <a href="{{ url_for('bancos.bancos_nota_debito_lista' if payment_type == 'debit_note' else 'bancos.bancos_nota_credito_lista') }}" class="btn btn-sm btn-outline-secondary">{{ _('Cancelar') }}</a>
+      <a href="{{ url_for('bancos.bancos_pago', payment_id=registro.id) if edit else url_for('bancos.bancos_nota_debito_lista' if payment_type == 'debit_note' else 'bancos.bancos_nota_credito_lista') }}" class="btn btn-sm btn-outline-secondary">{{ _('Cancelar') }}</a>
       <button class="btn btn-sm btn-primary" type="submit">
         <i class="bi bi-save"></i> {{ _('Guardar borrador') }}
       </button>
@@ -95,7 +98,9 @@
         <label class="form-label">{{ _('Compañía') }} <span class="text-danger">*</span></label>
         <div class="ca-smart-select" x-data='smartSelect({
             doctype: "company",
-            name: "company"
+            name: "company",
+            initialValue: {{ draft.get("company", "")|tojson }},
+            initialLabel: {{ (draft.get("company_label") or draft.get("company", ""))|tojson }}
           })'>
           <input type="hidden" id="company" name="company" x-model="selectedValue" x-effect="header.company = selectedValue">
           <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar compañía...') }}" required>
@@ -116,7 +121,9 @@
               entity_type: "{{ 'bank_debit_note' if payment_type == 'debit_note' else 'bank_credit_note' }}"
             },
             filterSources: ["#company"],
-            autoSelectDefault: true
+            autoSelectDefault: true,
+            initialValue: {{ draft.get("naming_series_id", "")|tojson }},
+            initialLabel: {{ (draft.get("naming_series_label") or draft.get("naming_series_id", ""))|tojson }}
           })'>
           <input type="hidden" name="naming_series_id" x-model="selectedValue" x-effect="header.naming_series_id = selectedValue">
           <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Secuencia...') }}" required>
@@ -140,7 +147,9 @@
             },
             filterSources: ["#company"],
             onSelect: function(opt) { $dispatch("bank-account-selected", opt) },
-            onClear: function() { header.bank_account_id = ""; header.currency = ""; }
+            onClear: function() { header.bank_account_id = ""; header.currency = ""; },
+            initialValue: {{ draft.get("bank_account_id", "")|tojson }},
+            initialLabel: {{ (draft.get("bank_account_label") or draft.get("bank_account_id", ""))|tojson }}
           })'>
           <input type="hidden" name="bank_account_id" x-model="selectedValue" x-effect="header.bank_account_id = selectedValue">
           <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta...') }}" required>
@@ -174,7 +183,9 @@
             doctype: "cost_center",
             name: "cost_center_code",
             filters: { company: { selector: "#company" }, is_active: function() { return "True" } },
-            filterSources: ["#company"]
+            filterSources: ["#company"],
+            initialValue: {{ draft.get("cost_center_code", "")|tojson }},
+            initialLabel: {{ (draft.get("cost_center_code_label") or draft.get("cost_center_code", ""))|tojson }}
           })'>
           <input type="hidden" name="cost_center_code" x-model="selectedValue" x-effect="header.cost_center_code = selectedValue">
           <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar centro de costo...') }}">
@@ -191,7 +202,9 @@
             doctype: "unit",
             name: "unit_code",
             filters: { company: { selector: "#company" } },
-            filterSources: ["#company"]
+            filterSources: ["#company"],
+            initialValue: {{ draft.get("unit_code", "")|tojson }},
+            initialLabel: {{ (draft.get("unit_code_label") or draft.get("unit_code", ""))|tojson }}
           })'>
           <input type="hidden" name="unit_code" x-model="selectedValue" x-effect="header.unit_code = selectedValue">
           <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar unidad de negocio...') }}">
@@ -208,7 +221,9 @@
             doctype: "project",
             name: "project_code",
             filters: { company: { selector: "#company" } },
-            filterSources: ["#company"]
+            filterSources: ["#company"],
+            initialValue: {{ draft.get("project_code", "")|tojson }},
+            initialLabel: {{ (draft.get("project_code_label") or draft.get("project_code", ""))|tojson }}
           })'>
           <input type="hidden" name="project_code" x-model="selectedValue" x-effect="header.project_code = selectedValue">
           <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar proyecto...') }}">
@@ -231,7 +246,9 @@
                 doctype: "account",
                 name: "paid_to_account_id",
                 filters: { company: { selector: "#company" } },
-                filterSources: ["#company"]
+                filterSources: ["#company"],
+                initialValue: {{ draft.get("paid_to_account_id", "")|tojson }},
+                initialLabel: {{ (draft.get("paid_to_account_id_label") or draft.get("paid_to_account_id", ""))|tojson }}
               })'>
               <input type="hidden" x-model="selectedValue" x-effect="header.paid_to_account_id = selectedValue">
               <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta contable...') }}" required>
@@ -247,7 +264,9 @@
                 doctype: "account",
                 name: "paid_from_account_id",
                 filters: { company: { selector: "#company" } },
-                filterSources: ["#company"]
+                filterSources: ["#company"],
+                initialValue: {{ draft.get("paid_from_account_id", "")|tojson }},
+                initialLabel: {{ (draft.get("paid_from_account_id_label") or draft.get("paid_from_account_id", ""))|tojson }}
               })'>
               <input type="hidden" x-model="selectedValue" x-effect="header.paid_from_account_id = selectedValue">
               <input class="form-control" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar cuenta contable...') }}" required>

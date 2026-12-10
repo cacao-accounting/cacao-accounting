@@ -29329,3 +29329,31 @@ msgstr "Bank updated."
 #: cacao_accounting/bancos/routes.py
 msgid "Estado del banco actualizado."
 msgstr "Bank status updated."
+
+#: cacao_accounting/bancos/routes.py
+msgid "Editar Pago"
+msgstr "Edit Payment"
+
+#: cacao_accounting/bancos/routes.py
+msgid "Editar Transferencia Bancaria"
+msgstr "Edit Bank Transfer"
+
+#: cacao_accounting/bancos/routes.py
+msgid "Editar Nota de Débito Bancario"
+msgstr "Edit Bank Debit Note"
+
+#: cacao_accounting/bancos/routes.py
+msgid "Editar Nota de Crédito Bancario"
+msgstr "Edit Bank Credit Note"
+
+#: cacao_accounting/bancos/routes.py
+msgid "Solo se puede editar un pago en borrador."
+msgstr "Only a draft payment can be edited."
+
+#: cacao_accounting/bancos/routes.py
+msgid "Pago actualizado correctamente."
+msgstr "Payment updated successfully."
+
+#: cacao_accounting/bancos/services.py
+msgid "La referencia externa no puede modificarse al editar un pago en borrador."
+msgstr "The external reference cannot be changed while editing a draft payment."

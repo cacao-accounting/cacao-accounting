@@ -781,6 +781,7 @@
 
 <form class="ca-payment-form" method="post" x-data='paymentEntryForm({ initial: {{ initial_payment|tojson if initial_payment else "{}" }} })' @submit="prepareSubmit">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if edit %}<input type="hidden" name="version" value="{{ registro.version }}">{% endif %}
   <input type="hidden" name="payment_payload" :value="payload">
 
   <div class="ca-payment-toolbar">
@@ -789,7 +790,7 @@
       <p class="text-muted mb-0">{{ _('Borrador') }}</p>
     </div>
     <div class="d-flex gap-2">
-      <a href="{{ url_for('bancos.bancos_pago_lista') }}" class="btn btn-sm btn-outline-secondary">{{ _('Cancelar') }}</a>
+      <a href="{{ url_for('bancos.bancos_pago', payment_id=registro.id) if edit else url_for('bancos.bancos_pago_lista') }}" class="btn btn-sm btn-outline-secondary">{{ _('Cancelar') }}</a>
       <button class="btn btn-sm btn-primary" type="submit">
         <i class="bi bi-save"></i> {{ _('Guardar borrador') }}
       </button>
@@ -1252,7 +1253,7 @@
       <div class="row g-3">
           <div class="col-md-6">
               <label class="form-label text-muted small mb-1">{{ _('Referencia externa') }}</label>
-              <input class="form-control bg-light" type="text" x-model="header.external_reference" maxlength="250" autocomplete="off">
+              <input class="form-control bg-light" type="text" x-model="header.external_reference" maxlength="250" autocomplete="off" {% if edit %}disabled{% endif %}>
           </div>
           <div class="col-md-6">
               <label class="form-label text-muted small mb-1">{{ _('No. de referencia bancaria') }}</label>

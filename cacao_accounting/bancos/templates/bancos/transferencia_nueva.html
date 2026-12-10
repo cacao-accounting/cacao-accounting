@@ -88,12 +88,13 @@
 
 <form method="post" x-data='bankTransferForm({ paymentType: "{{ payment_type }}", draft: {{ (draft_payload or {})|tojson }} })' @submit="prepareSubmit">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if edit %}<input type="hidden" name="version" value="{{ registro.version }}">{% endif %}
   <input type="hidden" name="payment_payload" :value="payload">
 
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h4 class="mb-0">{{ titulo }}</h4>
     <div class="d-flex gap-2">
-      <a href="{{ url_for('bancos.bancos_transferencia_lista') }}" class="btn btn-sm btn-outline-secondary">{{ _('Cancelar') }}</a>
+      <a href="{{ url_for('bancos.bancos_pago', payment_id=registro.id) if edit else url_for('bancos.bancos_transferencia_lista') }}" class="btn btn-sm btn-outline-secondary">{{ _('Cancelar') }}</a>
       <button class="btn btn-sm btn-primary" type="submit">
         <i class="bi bi-save"></i> {{ _('Guardar borrador') }}
       </button>

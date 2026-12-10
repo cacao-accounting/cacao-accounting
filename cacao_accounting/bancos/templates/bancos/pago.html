@@ -50,6 +50,11 @@
 {% set payment_amount = registro.received_amount if registro.payment_type in ['receive', 'credit_note'] else registro.paid_amount %}
 {% set payment_label = {'pay': _('Pagar'), 'receive': _('Recibir'), 'credit_note': _('Nota de crédito'), 'debit_note': _('Nota de débito'), 'internal_transfer': _('Transferencia interna')}.get(registro.payment_type, registro.payment_type) %}
 {% set payment_actions %}
+  {% if registro.docstatus == 0 and can_edit_payment %}
+  <a href="{{ url_for('bancos.bancos_pago_editar', payment_id=registro.id) }}" class="btn btn-sm btn-outline-primary">
+    <i class="bi bi-pencil me-1"></i>{{ _('Editar') }}
+  </a>
+  {% endif %}
   {{ macros.workflow_buttons(
         registro.docstatus,
         url_for('bancos.bancos_pago_submit', payment_id=registro.id),
@@ -161,14 +166,6 @@
     <h6 class="ca-card-title mb-0"><i class="bi bi-credit-card-2-front me-1"></i>{{ _('Datos bancarios') }}</h6>
   </div>
   <div class="row g-3 p-3">
-    <div class="col-md-3">
-      <strong>{{ _('Referencia') }}</strong>
-      <p class="mb-0">{{ registro.reference_no or '-' }}</p>
-    </div>
-    <div class="col-md-3">
-      <strong>{{ _('Fecha de referencia') }}</strong>
-      <p class="mb-0">{{ registro.reference_date or '-' }}</p>
-    </div>
     {% if registro.mode_of_payment == 'check' %}
     <div class="col-md-3">
       <strong>{{ _('Chequera') }}</strong>
@@ -182,6 +179,11 @@
     <div class="col-md-12">
       <strong>{{ _('Observaciones') }}</strong>
       <p class="mb-0">{{ registro.remarks or '-' }}</p>
+    </div>
+    <div class="col-md-12">
+      <small class="text-muted">
+        {{ _('Referencia') }}: {{ registro.reference_no or '-' }} · {{ _('Fecha de referencia') }}: {{ registro.reference_date or '-' }}
+      </small>
     </div>
   </div>
 </div>

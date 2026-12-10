@@ -114,6 +114,8 @@ from cacao_accounting.bancos.services import (
     _build_numbering_config_response,
     _form_decimal,
     _create_payment_from_request,
+    _edit_payment_from_request,
+    payment_edit_initial,
     add_approved_payment_external_reference,
     latest_payment_external_reference,
     list_payment_external_reference_versions,
@@ -881,6 +883,25 @@ def _add_transfer_draft_labels(payload: dict[str, Any]) -> None:
     _add_bank_account_draft_labels(payload)
     _add_external_counter_draft_label(payload)
     _add_party_draft_label(payload)
+    _add_dimension_draft_labels(payload)
+
+
+def _add_dimension_draft_labels(payload: dict[str, Any]) -> None:
+    """Agrega los rótulos de dimensiones y cuentas contables del borrador."""
+    from cacao_accounting.database import Accounts, CostCenter, Project, Unit
+
+    for field, model in (
+        ("cost_center_code", CostCenter),
+        ("unit_code", Unit),
+        ("project_code", Project),
+        ("paid_from_account_id", Accounts),
+        ("paid_to_account_id", Accounts),
+    ):
+        value = str(payload.get(field) or "")
+        if not value:
+            continue
+        registro = database.session.get(model, value)
+        payload[f"{field}_label"] = str(getattr(registro, "name", None) or value) if registro else value
 
 
 def _add_company_draft_label(payload: dict[str, Any]) -> None:
@@ -2304,6 +2325,7 @@ def bancos_pago(payment_id):
         }
     cash_permissions = Permisos(modulo=obtener_id_modulo_por_nombre("cash"), usuario=str(current_user.id))
     can_edit_external_reference = cash_permissions.editar and cash_permissions.tiene_acceso_compania(registro.company)
+    can_edit_payment = cash_permissions.editar and cash_permissions.tiene_acceso_compania(registro.company)
 
     titulo = (registro.document_no or payment_id) + " - " + APPNAME
     return render_template(
@@ -2322,7 +2344,73 @@ def bancos_pago(payment_id):
         external_reference_versions=external_reference_versions,
         external_reference_authors=external_reference_authors,
         can_edit_external_reference=can_edit_external_reference,
+        can_edit_payment=can_edit_payment,
         audit_timeline=format_document_timeline("payment_entry", registro.id),
+    )
+
+
+@bancos.route("/payment/<payment_id>/edit", methods=["GET", "POST"])
+@modulo_activo("cash")
+@login_required
+@verifica_permiso("cash", "editar")
+def bancos_pago_editar(payment_id: str):
+    """Edita un pago en borrador."""
+    from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
+
+    registro = database.session.get(PaymentEntry, payment_id)
+    if not registro:
+        abort(404)
+    exige_acceso_compania("cash", registro.company, "editar")
+    if registro.docstatus != 0:
+        flash(_("Solo se puede editar un pago en borrador."), "danger")
+        return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
+
+    companies = obtener_lista_entidades_por_id_razonsocial()
+    if request.method == "POST":
+        response = _edit_payment_from_request(registro)
+        if response is not None:
+            return response
+        initial = _transfer_draft_payload()
+    else:
+        from cacao_accounting.approval_engine import ApprovalEngine
+
+        try:
+            ApprovalEngine.ensure_document_editable(registro)
+        except ValueError as error:
+            flash(str(error), "danger")
+            return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
+        initial = payment_edit_initial(registro)
+    _add_transfer_draft_labels(initial)
+    initial["company_label"] = dict(companies).get(str(initial.get("company") or ""), "")
+
+    payment_type = str(registro.payment_type or "pay")
+    if payment_type == "internal_transfer":
+        return render_template(
+            "bancos/transferencia_nueva.html",
+            titulo=_("Editar Transferencia Bancaria") + " - " + APPNAME,
+            payment_type=payment_type,
+            draft_payload=initial,
+            edit=True,
+            registro=registro,
+        )
+    if payment_type in {"debit_note", "credit_note"}:
+        titulo = _("Editar Nota de Débito Bancario") if payment_type == "debit_note" else _("Editar Nota de Crédito Bancario")
+        return render_template(
+            "bancos/nota_nueva.html",
+            titulo=titulo + " - " + APPNAME,
+            payment_type=payment_type,
+            draft_payload=initial,
+            edit=True,
+            registro=registro,
+        )
+    return render_template(
+        "bancos/pago_nuevo.html",
+        titulo=_("Editar Pago") + " - " + APPNAME,
+        initial_payment=initial,
+        transaction_config={},
+        companies=companies,
+        edit=True,
+        registro=registro,
     )
 
 
