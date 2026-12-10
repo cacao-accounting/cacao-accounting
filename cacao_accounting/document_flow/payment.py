@@ -1780,6 +1780,10 @@ def _validate_payment(payment: Any, company: str, party_type: str, party_id: str
 
 
 def _get_reference_document(flow_source_type: str, document_id: str, company: str, party_type: str, party_id: str) -> Any:
+    # Las ordenes se referencian unicamente como anticipo (PaymentReference);
+    # no son documentos AR/AP y no deben liquidarse contra facturas o notas.
+    if normalize_doctype(flow_source_type) in {"purchase_order", "sales_order"}:
+        raise _document_flow_error(_("Las órdenes solo pueden referenciarse en flujo de anticipo."), 409)
     model = payment_reference_model(flow_source_type)
     document = database.session.get(model, document_id, with_for_update=True)
     if not document or getattr(document, "docstatus", 0) != 1:
