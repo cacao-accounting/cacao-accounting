@@ -3846,8 +3846,6 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
         party_id=payload.get("party_id"),
         mode_of_payment=mode_of_payment,
         currency=currency,
-        paid_from_account_id=None,
-        paid_to_account_id=None,
         target_bank_account_id=target_bank_account_id,
         allow_zero_amount=_allows_fully_withheld_payment(payload, amount),
     )

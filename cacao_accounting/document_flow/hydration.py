@@ -518,7 +518,7 @@ def _party_header(documents: Sequence[Any], spec: HydrationSpec) -> dict[str, An
     }
 
 
-def _payment_header(documents: Sequence[Any], spec: HydrationSpec, party_header: dict[str, Any]) -> dict[str, Any]:
+def _payment_header(spec: HydrationSpec, party_header: dict[str, Any]) -> dict[str, Any]:
     """Completa los campos propios del pago/cobro."""
     from cacao_accounting.database import Party, database
 
@@ -560,7 +560,7 @@ def _build_header(
         **party_header,
     }
     if spec.target_type == "payment_entry":
-        header.update(_payment_header(documents, spec, party_header))
+        header.update(_payment_header(spec, party_header))
     if spec.logistics_provider is not None:
         header.update(spec.logistics_provider(documents[0]))
     for rule in spec.header_rules:

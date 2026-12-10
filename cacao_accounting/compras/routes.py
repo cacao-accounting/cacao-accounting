@@ -3258,7 +3258,6 @@ def _purchase_invoice_source_context(
     *,
     from_order_id: str | None,
     from_receipt_id: str | None,
-    from_invoice_id: str | None,
     company_id: str | None,
 ) -> tuple[str, dict[str, object]]:
     """Hidrata la cabecera de factura o nota desde su documento fuente."""
@@ -3335,7 +3334,6 @@ def compras_factura_compra_nuevo():
             document_type,
             from_order_id=from_order_id,
             from_receipt_id=from_receipt_id,
-            from_invoice_id=from_invoice_id,
             company_id=company_id,
         )
         transaction_config["initialSourceType"] = initial_source_type

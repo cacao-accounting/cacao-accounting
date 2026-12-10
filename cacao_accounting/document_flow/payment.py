@@ -62,6 +62,8 @@ _MSG_TASA_PAGO_POSITIVA = _l("Se requiere una tasa positiva entre la moneda del 
 _MSG_TASA_PAGO_NO_DISPONIBLE = _l(
     "No existe una tasa registrada para la moneda del documento y la del pago en la fecha de conciliación."
 )
+_MSG_TIPO_REFERENCIA_INVALIDO = _l("Tipo de referencia inválido.")
+_MSG_FACTURA_ORIGEN_NO_COINCIDE = _l("La factura origen no coincide con el tercero del pago.")
 
 PaymentCancellationHook = Callable[[PaymentEntry], None]
 _PAYMENT_CANCELLATION_HOOKS: list[PaymentCancellationHook] = []
@@ -1139,7 +1141,7 @@ def _locked_payment_reference_source(payment: PaymentEntry, source_type: str, so
     """Bloquea el origen y valida su identidad, compañía y sentido."""
     model = _get_model_by_type().get(source_type)
     if model is None or not source_id:
-        raise _document_flow_error(_("Tipo de referencia inválido."), 409)
+        raise _document_flow_error(_MSG_TIPO_REFERENCIA_INVALIDO, 409)
     source = database.session.execute(
         select(model).where(model.id == source_id).with_for_update().execution_options(populate_existing=True)
     ).scalar_one_or_none()
@@ -1152,7 +1154,7 @@ def _locked_payment_reference_source(payment: PaymentEntry, source_type: str, so
         raise _document_flow_error(_("El documento referenciado debe estar aprobado."), 409)
     party_type, party_id = _payment_candidate_party(source, source_type)
     if party_type != payment.party_type or str(party_id or "") != str(payment.party_id or ""):
-        raise _document_flow_error(_("La factura origen no coincide con el tercero del pago."), 409)
+        raise _document_flow_error(_MSG_FACTURA_ORIGEN_NO_COINCIDE, 409)
     if not _payment_type_matches_source(str(payment.payment_type or ""), source_type):
         raise _document_flow_error(_("El tipo de pago no corresponde con la factura origen."), 409)
     return source
@@ -1301,7 +1303,7 @@ def payment_reference_model(
         return PurchaseOrder
     if source_key == "sales_order":
         return SalesOrder
-    raise _document_flow_error(_("Tipo de referencia inválido."))
+    raise _document_flow_error(_MSG_TIPO_REFERENCIA_INVALIDO)
 
 
 def _payment_reference_party(document: Any, flow_source_type: str) -> tuple[str, str | None]:
@@ -2463,7 +2465,7 @@ def _create_payment_target(payload: dict[str, Any], *, commit: bool = True) -> d
     context = {key: value for key, value in payload.items() if key != "lines"}
     prepared = prepare_payment_append_source_lines(context, sources, company=company)
     if prepared["conflicts"] or len(prepared["lines"]) != len(selected_lines):
-        raise _document_flow_error(_("La factura origen no coincide con el tercero del pago."), 409)
+        raise _document_flow_error(_MSG_FACTURA_ORIGEN_NO_COINCIDE, 409)
     payload = {**prepared["header"], **payload}
     payment = _build_payment_target_payment(company, posting_date, payload)
     assign_payment_identifier(payment, bank_account, posting_date, payload)
@@ -2597,7 +2599,7 @@ def _load_payment_target_invoice(payment: PaymentEntry, company: str | None, ref
     """Carga y valida la factura origen de una línea de conciliación."""
     model = _get_model_by_type().get(reference_type)
     if model is None:
-        raise _document_flow_error(_("Tipo de referencia inválido."), 400)
+        raise _document_flow_error(_MSG_TIPO_REFERENCIA_INVALIDO, 400)
     invoice = database.session.get(model, reference_id, with_for_update=True)
     if not invoice:
         raise _document_flow_error(_("Factura origen no encontrada."), 404)
@@ -2607,7 +2609,7 @@ def _load_payment_target_invoice(payment: PaymentEntry, company: str | None, ref
         raise _document_flow_error(_("La factura origen debe estar aprobada."), 409)
     expected_party_type, expected_party_id = _payment_reference_party(invoice, reference_type)
     if payment.party_type != expected_party_type or payment.party_id != expected_party_id:
-        raise _document_flow_error(_("La factura origen no coincide con el tercero del pago."), 409)
+        raise _document_flow_error(_MSG_FACTURA_ORIGEN_NO_COINCIDE, 409)
     if not _payment_type_matches_source(payment.payment_type, reference_type):
         raise _document_flow_error(_("El tipo de pago no corresponde con la factura origen."), 409)
     return invoice
@@ -2772,8 +2774,6 @@ def validate_payment_header(
     party_id: str | None,
     mode_of_payment: str,
     currency: str | None,
-    paid_from_account_id: str | None,
-    paid_to_account_id: str | None,
     target_bank_account_id: str | None = None,
     allow_zero_amount: bool = False,
 ) -> None:

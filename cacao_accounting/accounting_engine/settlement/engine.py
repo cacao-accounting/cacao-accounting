@@ -70,6 +70,17 @@ class PaymentReferenceOptions:
     declared_cross_rate: Decimal
 
 
+@dataclass(frozen=True)
+class ExchangeContext:
+    """Contexto cambiario de una liquidación."""
+
+    document_currency: Optional[str]
+    company_currency: Optional[str]
+    foreign_settlement: bool
+    document_rate: Optional[Decimal]
+    settlement_rate: Optional[Decimal]
+
+
 class SettlementEngine:
     """Deterministic financial settlement engine."""
 
@@ -289,12 +300,13 @@ class SettlementEngine:
             proportion=proportion,
             transaction_direction=transaction_direction,
             rounding_manager=rounding_manager,
-            document_currency=document_currency,
-            company_currency=company_currency,
-            settlement_currency=settlement_currency,
-            foreign_settlement=foreign_settlement,
-            document_rate=document_rate,
-            settlement_rate=settlement_rate,
+            exchange=ExchangeContext(
+                document_currency=document_currency,
+                company_currency=company_currency,
+                foreign_settlement=foreign_settlement,
+                document_rate=document_rate,
+                settlement_rate=settlement_rate,
+            ),
         )
         if exchange_values is None:
             return SettlementResult(
@@ -491,30 +503,25 @@ class SettlementEngine:
         proportion: Decimal,
         transaction_direction: Optional[str],
         rounding_manager: RoundingManager,
-        document_currency: Optional[str],
-        company_currency: Optional[str],
-        settlement_currency: Optional[str],
-        foreign_settlement: bool,
-        document_rate: Optional[Decimal],
-        settlement_rate: Optional[Decimal],
+        exchange: ExchangeContext,
     ) -> Optional[tuple[Decimal, Decimal, Decimal]]:
         """Calcula diferencia realizada, no realizada y saldo remanente."""
-        del settlement_currency
-        document_is_functional = not self._uses_foreign_currency(document_currency, company_currency)
+        document_is_functional = not self._uses_foreign_currency(exchange.document_currency, exchange.company_currency)
         if document_is_functional:
             carried_balance_company = rounding_manager.round(open_balance * proportion, context_key="accounting")
-            if foreign_settlement:
+            if exchange.foreign_settlement:
                 return Decimal("0"), Decimal("0"), open_balance - carried_balance_company
             return Decimal("0"), Decimal("0"), open_balance - settlement_amount
-        if foreign_settlement and (not document_rate or not settlement_rate or settlement_rate <= 0):
-            return None
         settlement_for_difference = settlement_amount
-        unrealized_rate = settlement_rate
-        if foreign_settlement:
-            effective_settlement_rate = settlement_rate or Decimal("0")
-            actual_settlement_value = cash_amount * effective_settlement_rate
-            document_settlement_value = (withholding_total + payment_discount_amount) * (document_rate or Decimal("1"))
-            settlement_for_difference = (actual_settlement_value + document_settlement_value) / effective_settlement_rate
+        unrealized_rate = exchange.settlement_rate
+        if exchange.foreign_settlement:
+            document_rate = exchange.document_rate
+            settlement_rate = exchange.settlement_rate
+            if not document_rate or not settlement_rate or settlement_rate <= 0:
+                return None
+            actual_settlement_value = cash_amount * settlement_rate
+            document_settlement_value = (withholding_total + payment_discount_amount) * document_rate
+            settlement_for_difference = (actual_settlement_value + document_settlement_value) / settlement_rate
             unrealized_rate = document_rate
         exchange_difference, carried_balance_company = self._calculate_exchange_difference(
             open_balance=open_balance,
@@ -522,8 +529,8 @@ class SettlementEngine:
             proportion=proportion,
             transaction_direction=transaction_direction,
             rounding_manager=rounding_manager,
-            document_exchange_rate=document_rate,
-            settlement_exchange_rate=settlement_rate,
+            document_exchange_rate=exchange.document_rate,
+            settlement_exchange_rate=exchange.settlement_rate,
         )
         remaining_balance = open_balance - carried_balance_company
         unrealized_exchange_difference = self._calculate_unrealized_exchange_difference(

@@ -29,6 +29,11 @@ LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_ = "Los cambios sensibles deben 
 LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U = (
     "Los datos financieros posteados son inmutables; use una reversión o ajuste."
 )
+VINCULOS_ABASTECIMIENTO_SOLO_SERVICIO_AUDITADO = (
+    "Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."
+)
+PARTIDAS_ABIERTAS_NO_SE_ELIMINAN = "Las partidas abiertas no se eliminan; registre un movimiento compensatorio."
+IDENTIDAD_DE_PARTIDA_ABIERTA_INMUTABLE = "La identidad y el saldo original de una partida abierta son inmutables."
 
 _ACTOR: ContextVar[tuple[str | None, str] | None] = ContextVar("icfr_actor", default=None)
 _USER_COMPANY_ACCESS_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
@@ -462,7 +467,7 @@ def _sourcing_row_matches_roots(
     return False
 
 
-def _sourcing_row_company_matches(target: Any, identities: frozenset[str]) -> bool:
+def _sourcing_row_company_matches(target: Any) -> bool:
     """Reject cross-company link rows when the root company is known."""
     company = getattr(target, "company", None)
     companies = _SOURCING_LINK_COMPANIES.get()
@@ -474,7 +479,7 @@ def _sourcing_link_is_authorized(table_name: str, target: Any | None = None) -> 
     identities = _SOURCING_LINK_TRANSITION.get()
     if table_name not in SOURCING_LINK_TABLES or not identities or target is None:
         return False
-    if not _sourcing_row_company_matches(target, identities):
+    if not _sourcing_row_company_matches(target):
         return False
     session = object_session(target) or database.session
     if target in getattr(session, "deleted", ()):
@@ -547,7 +552,7 @@ def _require_sourcing_scope(connection: Any, clause: Any, multiparams: Any, para
     """Return whether the statement is authorized, raising when it escapes scope."""
     authorized = _sourcing_statement_is_authorized(connection, clause, multiparams, params)
     if authorized is False:
-        raise ValueError(_("Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."))
+        raise ValueError(_(VINCULOS_ABASTECIMIENTO_SOLO_SERVICIO_AUDITADO))
     return bool(authorized)
 
 
@@ -1246,7 +1251,7 @@ def _guard_new_sourcing_row(target: Any) -> bool:
     if target.__table__.name not in SOURCING_LINK_TABLES or not _SOURCING_LINK_TRANSITION.get():
         return False
     if not _sourcing_link_is_authorized(target.__table__.name, target):
-        raise ValueError(_("Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."))
+        raise ValueError(_(VINCULOS_ABASTECIMIENTO_SOLO_SERVICIO_AUDITADO))
     return True
 
 
@@ -1303,9 +1308,9 @@ def _guard_line(session: Session, target: Any, changed: set[str]) -> None:
         raise ValueError(_("La cancelación del ledger debe realizarse mediante el servicio auditado."))
     if target.__table__.name == "ar_ap_open_item":
         if target in session.deleted:
-            raise ValueError(_("Las partidas abiertas no se eliminan; registre un movimiento compensatorio."))
+            raise ValueError(_(PARTIDAS_ABIERTAS_NO_SE_ELIMINAN))
         if changed - OPEN_ITEM_MUTABLE_FIELDS:
-            raise ValueError(_("La identidad y el saldo original de una partida abierta son inmutables."))
+            raise ValueError(_(IDENTIDAD_DE_PARTIDA_ABIERTA_INMUTABLE))
     if _audited_document(target):
         return
     if changed.issubset(MUTABLE_STATE) and target not in session.deleted:
@@ -1339,7 +1344,7 @@ def _guard_line_parents(session: Session, target: Any) -> None:
         if _sourcing_link_is_authorized(target.__table__.name, target):
             return
         if _SOURCING_LINK_TRANSITION.get():
-            raise ValueError(_("Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."))
+            raise ValueError(_(VINCULOS_ABASTECIMIENTO_SOLO_SERVICIO_AUDITADO))
     for parent_class, parent_id in _line_parents(target):
         parent = session.get(parent_class, parent_id)
         if parent is None:
@@ -1840,13 +1845,13 @@ def _reject_open_item_original_amount(table: Any, clause: Any, multiparams: Any,
     if table.name != "ar_ap_open_item":
         return
     if isinstance(clause, Delete):
-        raise ValueError(_("Las partidas abiertas no se eliminan; registre un movimiento compensatorio."))
+        raise ValueError(_(PARTIDAS_ABIERTAS_NO_SE_ELIMINAN))
     if not isinstance(clause, Update):
         return
     for row in _parameter_sets(multiparams, params):
         changed = _statement_values_for_parameters(clause, row, table)
         if changed.keys() - OPEN_ITEM_MUTABLE_FIELDS:
-            raise ValueError(_("La identidad y el saldo original de una partida abierta son inmutables."))
+            raise ValueError(_(IDENTIDAD_DE_PARTIDA_ABIERTA_INMUTABLE))
 
 
 def _normalized_values(values: Any, parameters: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1919,7 +1924,7 @@ def _guard_core_insert_row(connection: Any, table: Any, row: dict[str, Any], par
     if table.name in SOURCING_LINK_TABLES and _SOURCING_LINK_TRANSITION.get():
         identities = _SOURCING_LINK_TRANSITION.get()
         if not any(str(row.get(field) or "") in identities for field in _SOURCING_LINK_PARENT_FIELDS):
-            raise ValueError(_("Los vínculos de abastecimiento deben modificarse mediante el servicio auditado."))
+            raise ValueError(_(VINCULOS_ABASTECIMIENTO_SOLO_SERVICIO_AUDITADO))
         return
     for foreign_key in table.foreign_keys:
         parent_table = foreign_key.column.table
@@ -2107,9 +2112,9 @@ def _guard_financial_bulk(state: Any) -> None:
     changed = {getattr(key, "key", key) for key in values}
     if table.name == "ar_ap_open_item":
         if state.is_delete:
-            raise ValueError(_("Las partidas abiertas no se eliminan; registre un movimiento compensatorio."))
+            raise ValueError(_(PARTIDAS_ABIERTAS_NO_SE_ELIMINAN))
         if state.is_update and changed - OPEN_ITEM_MUTABLE_FIELDS:
-            raise ValueError(_("La identidad y el saldo original de una partida abierta son inmutables."))
+            raise ValueError(_(IDENTIDAD_DE_PARTIDA_ABIERTA_INMUTABLE))
     payload = {getattr(key, "key", key): getattr(value, "value", None) for key, value in values.items()}
     restores_draft = payload.get("docstatus") == 0 or payload.get("status") == "draft"
     if state.is_update and changed and changed.issubset(MUTABLE_STATE) and not restores_draft:
