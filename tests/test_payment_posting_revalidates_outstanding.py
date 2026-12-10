@@ -734,3 +734,59 @@ def test_conciliacion_arap_gl_tras_rechazar_el_segundo_pago(entorno_contable_ais
             party_id=supplier_id,
             ledger_ids=ledger_ids,
         )
+
+
+def test_pago_con_residuo_de_tasa_subcentavo_purga_lineas_gl_en_cero(entorno_contable_aislado):
+    """Un residuo de división menor al centavo no bloquea el posting del pago.
+
+    El tipo de cambio de liquidación se deriva de saldo abierto / total del
+    documento. Con una división inexacta el residuo de diferencia cambiaria y
+    redondeo es subcentavo: ambas líneas se cuantizan a cero en la moneda del
+    libro y deben purgarse, no rechazarse.
+    """
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        _advance_accounts()
+        defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.exchange_gain_account_id = str(
+            database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="4101")).scalar_one()
+        )
+        defaults.exchange_loss_account_id = str(
+            database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="5101")).scalar_one()
+        )
+        defaults.default_rounding_account_id = defaults.exchange_loss_account_id
+        bank_account_id = _bank_account("USD")
+        supplier_id = str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
+        invoice = _invoice(
+            PurchaseInvoice,
+            "supplier_id",
+            supplier_id,
+            "PI-SUBCENT",
+            Decimal("11620.01"),
+            currency="USD",
+            exchange_rate=Decimal("0.027304624"),
+        )
+        invoice.outstanding_amount = Decimal("11620.01")
+        invoice.base_outstanding_amount = Decimal("317.28")
+        _seed_invoice_gl_and_books(invoice, supplier_id)
+        payment_id = _payment(
+            bank_account_id,
+            invoice,
+            Decimal("11620.01"),
+            "PAY-SUBCENT",
+            currency="USD",
+            payment_rate=Decimal("0.027304624"),
+        )
+
+        _post(payment_id)
+
+        database.session.expire_all()
+        entries = database.session.execute(select(GLEntry).where(GLEntry.voucher_id == payment_id)).scalars().all()
+        assert entries
+        assert all(entry.debit or entry.credit for entry in entries)
+        for ledger_id in {entry.ledger_id for entry in entries}:
+            ledger_entries = [entry for entry in entries if entry.ledger_id == ledger_id]
+            debit = sum((Decimal(entry.debit or 0) for entry in ledger_entries), Decimal("0"))
+            credit = sum((Decimal(entry.credit or 0) for entry in ledger_entries), Decimal("0"))
+            assert debit == credit
+        assert database.session.get(PaymentEntry, payment_id).docstatus == 1

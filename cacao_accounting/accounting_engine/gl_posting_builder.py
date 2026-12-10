@@ -60,7 +60,7 @@ def post_proforma_to_gl(
         ledger_entries: list[GLEntry] = []
         for line in ledger_proforma.lines:
             entry = _gl_entry_from_line(document, context, persistence_context, ledger_proforma, line)
-            if entry.debit == 0 and entry.credit == 0:
+            if entry is None:
                 continue
             ledger_entries.append(entry)
         ledger_entries.extend(_rounding_entries_if_needed(ledger_entries, ledger_proforma, context, persistence_context))
@@ -112,21 +112,51 @@ def _persistence_context(context: CalculationContext, ledger_context: LedgerCont
     return ledger_context
 
 
+def _single_sided_book_amounts(line: Any, book_decimals: int) -> tuple[Decimal, Decimal]:
+    """Resuelve una línea del proforma a un único lado en moneda del libro.
+
+    Una línea con débito y crédito simultáneos se registra por su neto:
+    prevalece el lado mayor por la diferencia (0,04 débito y 0,03 crédito deja
+    0,01 débito). El neto se valora con la tasa de la línea porque
+    ``amount_company_currency`` representa un solo lado. Si el importe se
+    cuantiza a cero en la moneda del libro, la línea no tiene representación
+    contable y se devuelve ``(0, 0)``.
+    """
+    source_debit = Decimal(line.debit or Decimal("0"))
+    source_credit = Decimal(line.credit or Decimal("0"))
+    book_amount = Decimal(line.amount_company_currency or 0)
+    if source_debit > 0 and source_credit > 0:
+        net = source_debit - source_credit
+        book_net = quantize_money(abs(net) * Decimal(line.exchange_rate_used or Decimal("1")), book_decimals)
+        if book_net == 0:
+            return Decimal("0"), Decimal("0")
+        return (book_net, Decimal("0")) if net > 0 else (Decimal("0"), book_net)
+    if not book_amount:
+        book_amount = source_debit or source_credit
+    amount = quantize_money(book_amount, book_decimals)
+    if amount == 0:
+        return Decimal("0"), Decimal("0")
+    return (amount, Decimal("0")) if source_debit else (Decimal("0"), amount)
+
+
 def _gl_entry_from_line(
     document: Any,
     context: CalculationContext,
     persistence_context: LedgerContext,
     proforma: JournalEntryProforma,
     line: Any,
-) -> GLEntry:
-    """Build one GLEntry from a pro-forma line."""
+) -> GLEntry | None:
+    """Build one GLEntry from a pro-forma line.
+
+    Netea las líneas de dos lados y devuelve ``None`` cuando el importe del
+    libro se cuantiza a cero: la línea no tiene representación en la moneda
+    funcional y no debe persistirse.
+    """
     account_id = str(line.account_id or "").strip()
     if not account_id:
         raise PostingError(_("Falta una cuenta contable requerida para contabilizar el asiento."))  # type: ignore[misc]
     if line.is_rounding_difference:
         _validate_rounding_account(account_id, context.company_id)
-    debit = Decimal(line.debit or Decimal("0"))
-    credit = Decimal(line.credit or Decimal("0"))
     source_currency = str(line.transaction_currency or context.currency)
     book_currency = str(persistence_context.company_currency or "")
     try:
@@ -135,11 +165,9 @@ def _gl_entry_from_line(
     except CurrencyPrecisionError as exc:
         raise PostingError(_("La moneda del documento o del libro requiere precisión decimal configurada.")) from exc
     transaction_amount = quantize_money(Decimal(line.amount_transaction_currency), source_decimals)
-    book_amount = Decimal(line.amount_company_currency or 0)
-    if not book_amount:
-        book_amount = debit or credit
-    debit = quantize_money(book_amount, book_decimals) if debit else Decimal("0")
-    credit = quantize_money(book_amount, book_decimals) if credit else Decimal("0")
+    debit, credit = _single_sided_book_amounts(line, book_decimals)
+    if debit == 0 and credit == 0:
+        return None
     line_context = cast(
         LedgerContext,
         replace(persistence_context, transaction_currency=source_currency),

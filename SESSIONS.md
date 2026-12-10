@@ -39,6 +39,10 @@ git show fbef114431e603a89599c3c3c3de7e1a1cf5143e:SESSIONS.md
   apertura no apunta al GL.
 - **Referencias documentales**: las notas de crédito/débito de compra resuelven `PurchaseInvoice`; las de venta,
   `SalesInvoice`. No se cruzan familias aunque compartan tabla física.
+- **Líneas GL**: cada línea se resuelve a un solo lado en la moneda del libro. Si trae débito y crédito a la vez se
+  registra por su neto (prevalece el lado mayor por la diferencia); nunca se persiste con ambos lados. Si el importe
+  se cuantiza a cero, la línea no tiene representación contable: se descarta sin crear asiento de ajuste ni bloquear
+  el posting.
 
 ## Impuestos, precios y costos
 
