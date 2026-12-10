@@ -110,7 +110,7 @@
           error: {{ _('No se pudieron cargar las opciones')|tojson }}
         }
       })'>
-        <input type="hidden" name="currency" x-model="selectedValue">
+        <input type="hidden" id="currency_val" name="currency" x-model="selectedValue">
         <input class="form-control form-control-sm ca-smart-select-input" id="currency" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" :placeholder="messages.placeholder">
         <div class="ca-smart-select-menu" x-show="open" x-cloak>
           <template x-for="option in options" :key="option.value">
@@ -140,10 +140,10 @@
         filters: {
           company: { selector: "#company" },
           account_type: { selector: "#account_kind" },
-          currency: { selector: "#currency" },
+          currency: { selector: "#currency_val" },
           is_active: true
         },
-        filterSources: ["#company", "#account_kind", "#currency"],
+        filterSources: ["#company", "#account_kind", "#currency_val"],
         messages: {
           placeholder: {{ _('Buscar cuenta contable')|tojson }},
           loading: {{ _('Cargando...')|tojson }},

@@ -499,4 +499,26 @@ describe('bank selector clear synchronization', function () {
     component.prepareSubmit(cleared);
     assert.strictEqual(cleared.prevented, true);
   });
+
+  it('filters the bank account GL selector by the selected currency code', function () {
+    const source = readTemplate('banco_cuenta_nuevo.html');
+    const config = extractSmartSelectConfig(source, 'name: "gl_account_id"');
+    const currencySelector = config.filters.currency.selector;
+    const hiddenCurrency = new RegExp('<input[^>]*type="hidden"[^>]*name="currency"[^>]*>').exec(source);
+    assert.ok(hiddenCurrency, 'El formulario debe tener un input oculto para la moneda');
+    assert.ok(
+      hiddenCurrency[0].includes(`id="${currencySelector.slice(1)}"`),
+      'El filtro de moneda debe leer el código seleccionado, no el texto de búsqueda'
+    );
+
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <input id="company" value="cacao">
+      <select id="account_kind"><option value="bank" selected>banco</option></select>
+      <input id="currency" value="NIO - Cordoba Oro">
+      <input id="currency_val" value="NIO">
+    </body></html>`);
+    const factory = loadSmartSelect(dom);
+    const resolved = factory(config).resolvedFilters();
+    assert.deepStrictEqual(resolved, { company: 'cacao', account_type: 'bank', currency: 'NIO', is_active: 'true' });
+  });
 });
