@@ -1003,6 +1003,44 @@ def bancos_banco(bank_id):
     return render_template("bancos/banco.html", registro=registro, titulo=titulo)
 
 
+@bancos.route("/bank/<bank_id>/edit", methods=["GET", "POST"])
+@modulo_activo("cash")
+@login_required
+@verifica_permiso("cash", "editar")
+def bancos_banco_editar(bank_id):
+    """Edita un banco existente."""
+    from cacao_accounting.bancos.forms import FormularioBanco
+
+    registro = database.session.get(Bank, bank_id)
+    if not registro:
+        abort(404)
+
+    formulario = FormularioBanco(obj=registro)
+    titulo = _("Editar banco") + " - " + APPNAME
+    if formulario.validate_on_submit():
+        registro.name = formulario.name.data
+        registro.swift_code = formulario.swift_code.data or None
+        database.session.commit()
+        flash(_("Banco actualizado."), "success")
+        return redirect(url_for("bancos.bancos_banco", bank_id=registro.id))
+    return render_template("bancos/banco_nuevo.html", form=formulario, registro=registro, edit=True, titulo=titulo)
+
+
+@bancos.route("/bank/<bank_id>/toggle-active", methods=["POST"])
+@modulo_activo("cash")
+@login_required
+@verifica_permiso("cash", "editar")
+def bancos_banco_toggle_active(bank_id):
+    """Habilita o deshabilita un banco."""
+    registro = database.session.get(Bank, bank_id)
+    if not registro:
+        abort(404)
+    registro.is_active = not registro.is_active
+    database.session.commit()
+    flash(_("Estado del banco actualizado."), "success")
+    return redirect(url_for("bancos.bancos_banco", bank_id=registro.id))
+
+
 @bancos.route("/bank-account/new", methods=["GET", "POST"])
 @modulo_activo("cash")
 @login_required

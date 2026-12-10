@@ -23,6 +23,14 @@
     <div class="d-flex gap-2 flex-wrap">
       <a href="{{ url_for('bancos.bancos_banco_lista') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-list-ul me-1"></i>{{ _('Listado') }}</a>
       <a href="{{ url_for('bancos.bancos_banco_nuevo') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>{{ _('Nuevo') }}</a>
+      <a href="{{ url_for('bancos.bancos_banco_editar', bank_id=registro.id) }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-pencil me-1"></i>{{ _('Editar') }}</a>
+      <form method="post" action="{{ url_for('bancos.bancos_banco_toggle_active', bank_id=registro.id) }}" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-sm btn-outline-{% if registro.is_active %}danger{% else %}success{% endif %}">
+          <i class="bi bi-{% if registro.is_active %}pause-circle{% else %}play-circle{% endif %} me-1"></i>
+          {{ _('Deshabilitar') if registro.is_active else _('Habilitar') }}
+        </button>
+      </form>
     </div>
   </div>
   <div class="p-3">

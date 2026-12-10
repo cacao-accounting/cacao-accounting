@@ -29317,3 +29317,15 @@ msgstr "No executor is registered for review type %(type)s."
 #: cacao_accounting/document_flow/payment.py
 msgid "No hay manejadores registrados para cancelar pagos."
 msgstr "No handlers are registered to cancel payments."
+
+#: cacao_accounting/bancos/routes.py
+msgid "Editar banco"
+msgstr "Edit bank"
+
+#: cacao_accounting/bancos/routes.py
+msgid "Banco actualizado."
+msgstr "Bank updated."
+
+#: cacao_accounting/bancos/routes.py
+msgid "Estado del banco actualizado."
+msgstr "Bank status updated."

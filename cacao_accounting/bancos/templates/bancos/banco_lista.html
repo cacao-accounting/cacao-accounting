@@ -29,6 +29,7 @@
         <th scope="col">{{ _("Nombre") }}</th>
         <th scope="col">SWIFT</th>
         <th scope="col">{{ _("Activo") }}</th>
+        <th scope="col" class="text-center">{{ _("Acciones") }}</th>
       </tr>
     </thead>
     <tbody>
@@ -37,10 +38,23 @@
         <td><a class="fw-bold" href="{{ url_for('bancos.bancos_banco', bank_id=item.id) }}">{{ item.name }}</a></td>
         <td>{{ item.swift_code or "" }}</td>
         <td>{{ _('Sí') if item.is_active else _('No') }}</td>
+        <td class="text-center">
+          <a href="{{ url_for('bancos.bancos_banco_editar', bank_id=item.id) }}" class="btn btn-xs btn-outline-primary" title="{{ _('Editar') }}">
+            <i class="bi bi-pencil"></i>
+          </a>
+          <form method="post" action="{{ url_for('bancos.bancos_banco_toggle_active', bank_id=item.id) }}" class="d-inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit"
+                    class="btn btn-xs btn-outline-{% if item.is_active %}danger{% else %}success{% endif %}"
+                    title="{{ _('Deshabilitar') if item.is_active else _('Habilitar') }}">
+              <i class="bi bi-{% if item.is_active %}pause-circle{% else %}play-circle{% endif %}"></i>
+            </button>
+          </form>
+        </td>
       </tr>
       {% else %}
       <tr>
-        <td colspan="3" class="text-center text-muted py-4" role="status">
+        <td colspan="4" class="text-center text-muted py-4" role="status">
           {{ _('No se encontraron bancos para los filtros seleccionados.') }}
         </td>
       </tr>
