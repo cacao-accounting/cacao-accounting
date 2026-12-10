@@ -699,7 +699,7 @@ def _sembrar_entorno(
                 ExchangeRate(
                     origin="NIO",
                     destination="USD",
-                    rate=Decimal("1") / Decimal("36.50"),
+                    rate=(Decimal("1") / Decimal("36.50")).quantize(Decimal("0.000000001")),
                     date=date(2026, 5, 1),
                 )
             )
