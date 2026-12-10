@@ -125,13 +125,6 @@
 {# Ayuda a renderizar la barra lateral en las páginas de la aplicación #}
 {% macro barralateral() -%}
 <nav id="BarraLateralMenu" class="ca-sidebar">
-  <div class="ca-sidebar-controls d-none d-md-flex">
-    <button id="ca-sidebar-toggle" class="ca-sidebar-toggle" type="button" aria-expanded="true"
-      aria-controls="BarraLateralMenu" title="{{ _('Colapsar barra lateral') }}"
-      aria-label="{{ _('Colapsar barra lateral') }}">
-      <i class="bi bi-layout-sidebar-inset" aria-hidden="true"></i>
-    </button>
-  </div>
   <ul class="nav">
     {% if validar_modulo_activo("accounting") and permisos(modulo=id_modulo("accounting"), usuario=usuario.id).autorizado -%}
     <li class="nav-item">
@@ -211,6 +204,13 @@
       </form>
     </li>
   </ul>
+  <div class="ca-sidebar-controls d-none d-md-flex">
+    <button id="ca-sidebar-toggle" class="ca-sidebar-toggle" type="button" aria-expanded="true"
+      aria-controls="BarraLateralMenu" title="{{ _('Colapsar barra lateral') }}"
+      aria-label="{{ _('Colapsar barra lateral') }}">
+      <i class="bi bi-layout-sidebar-inset" aria-hidden="true"></i>
+    </button>
+  </div>
 </nav>
 <script>
   (function () {
@@ -236,7 +236,14 @@
     }
 
     toggle.addEventListener('click', function () {
-      setCollapsed(!sidebar.classList.contains('is-collapsed'));
+      var collapsed = !sidebar.classList.contains('is-collapsed');
+      setCollapsed(collapsed);
+      // El puntero queda sobre la barra tras el clic; sin este bloqueo el
+      // :hover la reexpandiría de inmediato y solo se movería el contenido.
+      sidebar.classList.toggle('is-collapse-locked', collapsed);
+    });
+    sidebar.addEventListener('mouseleave', function () {
+      sidebar.classList.remove('is-collapse-locked');
     });
     sidebar.addEventListener('focusin', function (event) {
       if (event.target.closest('.nav-link')) sidebar.classList.add('has-nav-focus');
