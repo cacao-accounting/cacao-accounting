@@ -27,7 +27,7 @@ from cacao_accounting.logs import log
 
 from cacao_accounting.i18n import _
 
-MAXIMO_RESULTADOS_EN_CONSULTA_PAGINADA = 10
+MAXIMO_RESULTADOS_EN_CONSULTA_PAGINADA = 20
 DB_CONNECTION_FAILED = "No se pudo establecer conexion a la base de datos."
 DB_RETRYING_CONNECTION = "Reintentando conectar a la base de datos."
 
