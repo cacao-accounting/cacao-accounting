@@ -1615,8 +1615,6 @@ def test_anticipo_usd_se_presenta_en_moneda_primaria_y_valora_cada_libro_2595(re
     """El reporte operativo consolida en la moneda primaria y cada libro conserva su valoración."""
     escenario = request.getfixturevalue(environment_fixture)
     app = escenario.app
-    ids = _preparar(app)
-    client = _cliente_autenticado(app)
     original_mode = app.config.get("MODO_ESCRITORIO")
     original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
     app.config["MODO_ESCRITORIO"] = False
@@ -1624,11 +1622,14 @@ def test_anticipo_usd_se_presenta_en_moneda_primaria_y_valora_cada_libro_2595(re
     libro_secundario_id = str(escenario.book_secondary.id)
     try:
         with app.app_context():
-            _asegurar_tasa_usd(date(2026, 5, 20), Decimal("37"))
             libro_secundario = database.session.get(Book, libro_secundario_id)
             assert libro_secundario is not None
             libro_secundario.currency = "USD"
             database.session.commit()
+        ids = _preparar(app, invoice_currency="USD", invoice_amount=Decimal("10"), invoice_exchange_rate=Decimal("36"))
+        client = _cliente_autenticado(app)
+        with app.app_context():
+            _asegurar_tasa_usd(date(2026, 5, 20), Decimal("36"))
             banco_usd = _crear_banco_en_moneda("USD")
 
         payment_id = _pagar(
@@ -1658,7 +1659,7 @@ def test_anticipo_usd_se_presenta_en_moneda_primaria_y_valora_cada_libro_2595(re
             assert payment is not None and payment.docstatus == 1
             assert payment.is_advance is True
             assert payment.unallocated_amount == Decimal("10")
-            assert payment.base_paid_amount == Decimal("370")
+            assert payment.base_paid_amount == Decimal("360")
 
             filtros = SubledgerFilters(
                 company="cacao",
@@ -1670,7 +1671,7 @@ def test_anticipo_usd_se_presenta_en_moneda_primaria_y_valora_cada_libro_2595(re
             payment_row = next(row for row in subledger.rows if row.source_id == payment_id)
             assert payment_row.values["transaction_currency"] == "USD"
             assert payment_row.values["currency"] == "NIO"
-            assert payment_row.values["outstanding_amount"] == Decimal("-370")
+            assert payment_row.values["outstanding_amount"] == Decimal("-360")
 
             aging = get_aging_report(
                 AgingFilters(
@@ -1681,7 +1682,7 @@ def test_anticipo_usd_se_presenta_en_moneda_primaria_y_valora_cada_libro_2595(re
                 )
             )
             aging_row = next(row for row in aging.rows if row.source_id == payment_id)
-            assert aging_row.values["outstanding_amount"] == Decimal("-370")
+            assert aging_row.values["outstanding_amount"] == Decimal("-360")
 
             candidates = payment_reconciliation_candidates(company="cacao", party_type="supplier", party_id=ids["proveedor"])
             assert [(row["payment_id"], row["unallocated_amount"]) for row in candidates["payments"]] == [
@@ -1701,8 +1702,8 @@ def test_anticipo_usd_se_presenta_en_moneda_primaria_y_valora_cada_libro_2595(re
             for entry in book_entries:
                 assert entry.document_currency == "USD"
                 assert entry.book_currency == libros[entry.ledger_id]
-                expected_rate = Decimal("37") if libros[entry.ledger_id] == "NIO" else Decimal("1")
-                expected_book_amount = Decimal("370") if libros[entry.ledger_id] == "NIO" else Decimal("10")
+                expected_rate = Decimal("36") if libros[entry.ledger_id] == "NIO" else Decimal("1")
+                expected_book_amount = Decimal("360") if libros[entry.ledger_id] == "NIO" else Decimal("10")
                 assert entry.exchange_rate == expected_rate
                 assert abs(entry.book_amount) == expected_book_amount
 
@@ -1722,8 +1723,71 @@ def test_anticipo_usd_se_presenta_en_moneda_primaria_y_valora_cada_libro_2595(re
                     (row.credit for row in book_rows), Decimal("0")
                 )
                 bank_line = next(row for row in book_rows if row.account_id == bank_account.gl_account_id)
-                expected_book_amount = Decimal("370") if book_currency == "NIO" else Decimal("10")
+                expected_book_amount = Decimal("360") if book_currency == "NIO" else Decimal("10")
                 assert bank_line.credit == expected_book_amount
+
+            # Aplicación posterior del anticipo USD contra la factura NIO: 37 NIO = 1 USD.
+            actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+            with (
+                audit_actor(actor.id, actor.name),
+                approved_execution(payment, actor.id),
+            ):
+                reference = apply_advance_to_invoice(
+                    payment_id,
+                    ids["factura"],
+                    Decimal("10"),
+                    date(2026, 5, 20),
+                )
+            database.session.commit()
+
+            assert reference.allocated_amount == Decimal("10")
+            assert reference.payment_amount == Decimal("10")
+            assert reference.outstanding_amount_after == Decimal("0")
+            assert ARAPLedgerEntry.document_balance("payment_entry", payment_id) == Decimal("0")
+            assert ARAPLedgerEntry.document_balance("purchase_invoice", ids["factura"]) == Decimal("0")
+
+            subledger = get_ar_ap_subledger(filtros)
+            assert [row.source_id for row in subledger.rows].count(payment_id) == 1
+            payment_row = next(row for row in subledger.rows if row.source_id == payment_id)
+            invoice_row = next(row for row in subledger.rows if row.source_id == ids["factura"])
+            assert payment_row.values["outstanding_amount"] == Decimal("0")
+            assert invoice_row.values["outstanding_amount"] == Decimal("0")
+
+            aging = get_aging_report(
+                AgingFilters(
+                    company="cacao",
+                    party_type="supplier",
+                    party_id=ids["proveedor"],
+                    as_of_date=date(2026, 5, 20),
+                )
+            )
+            aging_rows = {row.source_id: row.values["outstanding_amount"] for row in aging.rows}
+            assert aging_rows.get(payment_id, Decimal("0")) == Decimal("0")
+            assert aging_rows.get(ids["factura"], Decimal("0")) == Decimal("0")
+
+            candidates = payment_reconciliation_candidates(company="cacao", party_type="supplier", party_id=ids["proveedor"])
+            assert candidates["payments"] == []
+            assert all(row["reference_id"] != ids["factura"] for row in candidates["documents"])
+
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            payable_id = str(defaults.default_payable)
+            for book_id, book_currency in libros.items():
+                advance_lines = database.session.scalars(
+                    database.select(GLEntry).where(
+                        GLEntry.account_id == ids["advance_account"],
+                        GLEntry.ledger_id == book_id,
+                        GLEntry.is_cancelled.is_(False),
+                    )
+                ).all()
+                assert sum((line.debit - line.credit for line in advance_lines), Decimal("0")) == Decimal("0")
+                payable_lines = database.session.scalars(
+                    database.select(GLEntry).where(
+                        GLEntry.account_id == payable_id,
+                        GLEntry.ledger_id == book_id,
+                        GLEntry.is_cancelled.is_(False),
+                    )
+                ).all()
+                assert sum((line.debit - line.credit for line in payable_lines), Decimal("0")) == Decimal("0")
     finally:
         with app.app_context():
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
