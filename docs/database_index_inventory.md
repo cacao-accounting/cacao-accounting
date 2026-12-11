@@ -77,19 +77,25 @@ desechable, 100.000 filas de `gl_entry`, mediana de 7 ejecuciones):
 
 | Consulta | Antes | Después | Plan después |
 | --- | ---: | ---: | --- |
-| `party_id = ?` | 0.16 ms | 0.06 ms | SEARCH `ix_gl_entry_party_id` |
-| `party_type = ? AND party_id = ?` | 0.05 ms | 0.07 ms | SEARCH `ix_gl_entry_party` (sin cambio) |
-| `accounting_period_id = ?` | 57.76 ms | 0.05 ms | SEARCH `ix_gl_entry_accounting_period_id` |
-| `fiscal_year_id = ?` | 45.21 ms | 5.92 ms | SEARCH `ix_gl_entry_fiscal_year_id` |
-| `company = ? AND cost_center_code = ?` | 57.07 ms | 1.59 ms | SEARCH `ix_gl_entry_company_cost_center` |
-| `reference_open_item_id = ?` | 61.34 ms | 0.07 ms | SEARCH `ix_gl_entry_reference_open_item_id` |
+| `party_id = ?` | 21.05 ms | 0.11 ms | SEARCH `ix_gl_entry_party_id` |
+| `party_type = ? AND party_id = ?` | 0.09 ms | 0.07 ms | SEARCH `ix_gl_entry_party` (sin cambio) |
+| `accounting_period_id = ?` | 56.57 ms | 0.07 ms | SEARCH `ix_gl_entry_accounting_period_id` |
+| `fiscal_year_id = ?` | 62.46 ms | 10.01 ms | SEARCH `ix_gl_entry_fiscal_year_id` |
+| `company = ? AND cost_center_code = ?` | 311.22 ms | 2.61 ms | SEARCH `ix_gl_entry_company_cost_center` |
+| `reference_open_item_id = ?` | 48.59 ms | 0.09 ms | SEARCH `ix_gl_entry_reference_open_item_id` |
 
-Todas pasan de `SCAN` a `SEARCH`; la ganancia es de dos órdenes de magnitud en las
-FKs de período, partida abierta y centro de costo. `party_id` tiene ganancia menor
-porque SQLite puede usar el índice compuesto con *skip-scan* cuando solo se filtra
-la segunda columna; se conserva porque es la cobertura general de la FK exigida
-por la política (un índice cuya columna aparece después de una no restringida no
-cuenta como cobertura general) y aporta una mejora medible.
+Todas pasan de `SCAN` a `SEARCH`; la ganancia es de dos a tres órdenes de
+magnitud en las FKs de período, partida abierta y centro de costo. `party_id` se
+conserva porque es la cobertura general de la FK exigida por la política (un
+índice cuya columna aparece después de una no restringida no cuenta como
+cobertura general) y aporta una mejora medible.
+
+**Costo de escritura:** insertar 10.000 filas de `gl_entry` pasa de 13.075 ms a
+17.603 ms (+34.6 %, ≈0.45 ms por fila). Es el precio de cinco índices sobre el
+ledger append-only; se justifica porque las consultas de saldo, cierre y
+partidas abiertas mejoran entre 6× y 300× y la escritura contable es mucho
+menos frecuente que su lectura. La medición es reproducible con el mismo
+script y no usa umbrales frágiles en CI.
 
 Los índices agregados son los cinco de `gl_entry`: `ix_gl_entry_party_id`,
 `ix_gl_entry_accounting_period_id`, `ix_gl_entry_fiscal_year_id`,
