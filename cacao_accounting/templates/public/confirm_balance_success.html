@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "macros.html" as ui %}
 {% block contenido %}
 
 <div class="container my-5" style="max-width: 600px;">
@@ -18,7 +19,7 @@
         <div class="ca-kv-item"><label>{{ _('Referencia de confirmación') }}</label><p>{{ confirmation.document_no }}</p></div>
         <div class="ca-kv-item"><label>{{ _('Resultado') }}</label><p class="fw-bold {% if confirmation.response_type == 'confirmed' %}text-success{% else %}text-danger{% endif %}">{{ _('Conciliado') if confirmation.response_type == 'confirmed' else _('No conciliado') }}</p></div>
         <div class="ca-kv-item"><label>{{ _('Respondiente') }}</label><p>{{ confirmation.respondent_first_name }} {{ confirmation.respondent_last_name }} ({{ confirmation.respondent_email }})</p></div>
-        <div class="ca-kv-item"><label>{{ _('Fecha de respuesta') }}</label><p>{{ confirmation.responded_at.strftime('%d/%m/%Y %H:%M:%S UTC') }}</p></div>
+        <div class="ca-kv-item"><label>{{ _('Fecha de respuesta') }}</label><p>{{ ui.local_datetime(confirmation.responded_at, '%d/%m/%Y %H:%M:%S') }}</p></div>
       </div>
     </div>
 

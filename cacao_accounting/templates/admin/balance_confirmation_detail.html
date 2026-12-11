@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "macros.html" as ui %}
 {% block contenido %}
 
 <nav aria-label="{{ _('breadcrumb') }}">
@@ -50,8 +51,8 @@
           <div class="ca-kv-item"><label>{{ _('Tercero') }}</label><p><strong>{{ party.name }}</strong></p></div>
           <div class="ca-kv-item"><label>{{ _('Compañía') }}</label><p>{{ company.company_name if company else confirmation.company }}</p></div>
           <div class="ca-kv-item"><label>{{ _('Fecha de Corte') }}</label><p>{{ confirmation.cutoff_date.strftime('%d/%m/%Y') }}</p></div>
-          <div class="ca-kv-item"><label>{{ _('Creado En') }}</label><p>{{ confirmation.created.strftime('%d/%m/%Y %H:%M') }}</p></div>
-          <div class="ca-kv-item"><label>{{ _('Fecha de Expiración') }}</label><p>{{ confirmation.expires_at.strftime('%d/%m/%Y %H:%M') if confirmation.expires_at else '-' }}</p></div>
+          <div class="ca-kv-item"><label>{{ _('Creado En') }}</label><p>{{ ui.local_datetime(confirmation.created) }}</p></div>
+          <div class="ca-kv-item"><label>{{ _('Fecha de Expiración') }}</label><p>{{ ui.local_datetime(confirmation.expires_at) }}</p></div>
         </div>
 
         {% if confirmation.status in ('confirmed', 'disputed') %}
@@ -60,7 +61,7 @@
             <div class="ca-kv-list">
               <div class="ca-kv-item"><label>{{ _('Resultado') }}</label><p class="fw-bold {% if confirmation.status == 'confirmed' %}text-success{% else %}text-danger{% endif %}">{{ _('Conciliado') if confirmation.status == 'confirmed' else _('No conciliado') }}</p></div>
               <div class="ca-kv-item"><label>{{ _('Respondiente') }}</label><p>{{ confirmation.respondent_first_name }} {{ confirmation.respondent_last_name }} ({{ confirmation.respondent_email }})</p></div>
-              <div class="ca-kv-item"><label>{{ _('Fecha / Hora') }}</label><p>{{ confirmation.responded_at.strftime('%d/%m/%Y %H:%M:%S UTC') }}</p></div>
+              <div class="ca-kv-item"><label>{{ _('Fecha / Hora') }}</label><p>{{ ui.local_datetime(confirmation.responded_at, '%d/%m/%Y %H:%M:%S') }}</p></div>
               <div class="ca-kv-item"><label>{{ _('IP / User-Agent') }}</label><p class="small text-muted">{{ confirmation.respondent_ip }} <br> {{ confirmation.respondent_user_agent }}</p></div>
               {% if confirmation.response_comment %}
                 <div class="ca-kv-item"><label>{{ _('Comentario / Explicación') }}</label><p class="text-dark bg-white border rounded p-2">"{{ confirmation.response_comment }}"</p></div>
@@ -194,10 +195,10 @@
 
               <div class="text-muted small">
                 {% if inv.sent_at %}
-                  <p class="mb-0"><i class="bi bi-envelope-open me-1"></i> {{ _('Enviado:') }} {{ inv.sent_at.strftime('%d/%m/%Y %H:%M') }}</p>
+                  <p class="mb-0"><i class="bi bi-envelope-open me-1"></i> {{ _('Enviado:') }} {{ ui.local_datetime(inv.sent_at) }}</p>
                 {% endif %}
                 {% if inv.last_access_at %}
-                  <p class="mb-0"><i class="bi bi-eye me-1"></i> {{ _('Último acceso:') }} {{ inv.last_access_at.strftime('%d/%m/%Y %H:%M') }}</p>
+                  <p class="mb-0"><i class="bi bi-eye me-1"></i> {{ _('Último acceso:') }} {{ ui.local_datetime(inv.last_access_at) }}</p>
                 {% endif %}
                 {% if inv.failed_attempts > 0 %}
                   <p class="mb-0 text-danger"><i class="bi bi-shield-exclamation me-1"></i> {{ _('Intentos fallidos:') }} {{ inv.failed_attempts }}</p>
@@ -220,7 +221,7 @@
             <div class="list-group-item px-0">
               <div class="d-flex justify-content-between mb-1">
                 <strong class="text-dark">{{ log.event.actor_name or _('Sistema') }}</strong>
-                <span class="text-muted" style="font-size: 0.75rem;">{{ log.event.timestamp.strftime('%d/%m %H:%M') }}</span>
+                <span class="text-muted" style="font-size: 0.75rem;">{{ ui.local_datetime(log.event.timestamp, '%d/%m %H:%M') }}</span>
               </div>
               <p class="mb-1 text-primary fw-bold" style="font-size: 0.8rem;">
                 {% if log.event.action == 'balance_confirmation_created' %}

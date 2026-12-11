@@ -93,7 +93,7 @@
                 </div>
                 <hr>
                 <p class="text-muted small text-center">
-                    {{ _('Fecha de validación:') }} {{ validation.validation_time.strftime('%Y-%m-%d %H:%M:%S') }}<br><br>
+                    {{ _('Fecha de validación:') }} <time datetime="{{ validation.validation_time.isoformat() }}{{ '' if validation.validation_time.tzinfo else 'Z' }}" data-ca-local-time>{{ validation.validation_time.strftime('%Y-%m-%d %H:%M:%S') }} UTC</time><br><br>
                     {{ _('Esta es una página de validación pública de Cacao Accounting.') }}
                     {{ _('Verifique que la URL en su navegador sea la oficial de la empresa emisora.') }}
                 </p>
@@ -103,5 +103,6 @@
             </div>
         </div>
     </div>
+<script src="/static/js/local-time.js?v=20261211-1" defer></script>
 </body>
 </html>
