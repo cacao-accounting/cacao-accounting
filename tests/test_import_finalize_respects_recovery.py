@@ -10,7 +10,7 @@ sigue procesando, `_finalize_execution()` no debe sobrescribirlo con estado
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import update
@@ -62,7 +62,7 @@ def _batch(app, *, status: int = 4, started_at=None):
             record_type="journal_entry",
             source_format="csv",
             import_status=status,
-            started_at=started_at if started_at is not None else datetime.now() - timedelta(hours=5),
+            started_at=started_at if started_at is not None else datetime.now(UTC) - timedelta(hours=5),
         )
         database.session.add(batch)
         database.session.commit()
@@ -157,7 +157,7 @@ def test_finalize_conserva_estado_si_recovery_gana_entre_lectura_y_update(tmp_pa
                 if not notified["done"] and getattr(statement, "is_update", False):
                     notified["done"] = True
                     with app.app_context():
-                        recovery._claim_expired_batch(batch_id, datetime.now())
+                        recovery._claim_expired_batch(batch_id, datetime.now(UTC))
                         database.session.commit()
                         database.session.remove()
                 return original_execute(statement, *args, **kwargs)
@@ -279,7 +279,7 @@ def test_recovery_conserva_estado_si_gana_antes_de_confirmar_cancelacion(tmp_pat
                 if not interleaving["done"] and getattr(statement, "is_update", False):
                     interleaving["done"] = True
                     with app.app_context():
-                        assert recovery._claim_expired_batch(batch_id, datetime.now()) is True
+                        assert recovery._claim_expired_batch(batch_id, datetime.now(UTC)) is True
                         database.session.commit()
                         database.session.remove()
                 return original_execute(statement, *args, **kwargs)
@@ -421,10 +421,10 @@ def test_worker_se_detiene_cuando_recovery_reclama_entre_documentos(tmp_path, mo
                 if recovery_triggered or len(processed) != 1:
                     return
                 recovery_triggered = True
-                stale_at = datetime.now() - timedelta(hours=5)
+                stale_at = datetime.now(UTC) - timedelta(hours=5)
                 database.session.execute(update(ImportBatch).where(ImportBatch.id == batch_id).values(started_at=stale_at))
                 database.session.commit()
-                cutoff = datetime.now() - timedelta(hours=4)
+                cutoff = datetime.now(UTC) - timedelta(hours=4)
                 assert recovery._claim_expired_batch(batch_id, cutoff) is True
                 database.session.commit()
 
