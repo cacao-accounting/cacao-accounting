@@ -62,16 +62,29 @@
       }
       element.textContent = new Intl.DateTimeFormat(undefined, formatterOptions).format(instant);
       element.setAttribute('title', instant.toISOString());
+      // Evita reformatear (y realimentar al observador) el mismo nodo.
+      element.removeAttribute('data-ca-local-time');
     });
+  }
+
+  function observeDynamicContent() {
+    if (typeof MutationObserver === 'undefined' || !document.body) {
+      return;
+    }
+    new MutationObserver(function () {
+      formatLocalTimes(document);
+    }).observe(document.body, { childList: true, subtree: true });
   }
 
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function () {
         formatLocalTimes(document);
+        observeDynamicContent();
       });
     } else {
       formatLocalTimes(document);
+      observeDynamicContent();
     }
   }
 

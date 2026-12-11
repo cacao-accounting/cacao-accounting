@@ -6,8 +6,10 @@
 {#- Muestra un instante UTC en la zona local del usuario (#2599).
     Las fechas civiles/contables no usan este macro. -#}
 {% macro local_datetime(value, formato='%d/%m/%Y %H:%M') -%}
-{%- if value and value.isoformat is defined and value.strftime is defined -%}
-<time datetime="{{ value.isoformat() }}{{ '' if value.tzinfo else 'Z' }}" data-ca-local-time>{{ value.strftime(formato) }} UTC</time>
+{#- Solo un datetime aware es un instante. Una fecha civil (date) o un
+    datetime naive se muestran como texto: no se declaran UTC ni se convierten. -#}
+{%- if value and value.tzinfo -%}
+<time datetime="{{ value.isoformat() }}" data-ca-local-time>{{ value.strftime(formato) }} {{ _('UTC') }}</time>
 {%- elif value -%}
 {{ value }}
 {%- else -%}-{%- endif -%}

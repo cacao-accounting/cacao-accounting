@@ -18,6 +18,9 @@ function fakeElement(datetime) {
     setAttribute: (name, value) => {
       attributes[name] = value;
     },
+    removeAttribute: (name) => {
+      delete attributes[name];
+    },
     attributes,
   };
 }
