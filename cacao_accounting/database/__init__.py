@@ -32,7 +32,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.dialects.mysql import DATETIME as MySQLDateTime
-from sqlalchemy.orm import validates
+from sqlalchemy.orm import declared_attr, validates
 from sqlalchemy.orm.state import InstanceState
 from ulid import ULID
 
@@ -251,6 +251,16 @@ class BaseTransaccion(BaseTabla):
 class DocBase(BaseTabla):
     """Base para documentos transaccionales con ciclo de vida contable completo."""
 
+    # Vocabulario documental vigente (0 borrador, 1 aprobado/contabilizado,
+    # 2 anulado). El nombre del CHECK incluye la tabla porque MySQL exige
+    # nombres de restricción únicos por esquema, no por tabla. Las subclases
+    # con __table_args__ propio repiten este mismo CHECK porque el de un
+    # mixin no se fusiona con el de la subclase.
+    @declared_attr.directive
+    def __table_args__(cls) -> tuple[Any, ...]:
+        """Declara el CHECK de vocabulario con un nombre único por tabla."""
+        return (database.CheckConstraint("docstatus IN (0, 1, 2)", name=f"ck_{cls.__tablename__}_docstatus_vocab"),)
+
     docstatus = database.Column(database.Integer(), default=0, nullable=False, index=True)
     posting_date = database.Column(database.Date(), nullable=True, index=True)
     document_date = database.Column(database.Date(), nullable=True)
@@ -317,7 +327,10 @@ class ExchangeRate(database.Model, BaseTabla):  # type: ignore[name-defined]
     """Tasa de conversión entre dos monedas distintas."""
 
     __tablename__ = "exchange_rate"
-    __table_args__ = (UniqueConstraint("origin", "destination", "date", name="uq_exchange_rate_date"),)
+    __table_args__ = (
+        UniqueConstraint("origin", "destination", "date", name="uq_exchange_rate_date"),
+        database.CheckConstraint("rate > '0'", name="ck_exchange_rate_positive"),
+    )
     origin = database.Column(
         database.String(10), database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=False
     )
@@ -682,7 +695,10 @@ class FiscalYear(database.Model, BaseTabla):  # type: ignore[name-defined]
     """Anio fiscal de una entidad."""
 
     __tablename__ = "fiscal_year"
-    __table_args__ = (database.UniqueConstraint("entity", "name", name="uq_fiscal_year_name"),)
+    __table_args__ = (
+        database.UniqueConstraint("entity", "name", name="uq_fiscal_year_name"),
+        database.CheckConstraint("year_start_date <= year_end_date", name="ck_fiscal_year_start_le_end"),
+    )
     entity = database.Column(
         database.String(10),
         database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -719,6 +735,10 @@ class AccountingPeriod(database.Model, BaseTabla):  # type: ignore[name-defined]
     is_closed = database.Column(database.Boolean(), default=False, nullable=False)
     start = database.Column(database.Date(), nullable=False)
     end = database.Column(database.Date(), nullable=False)
+
+    # Expresión con objetos columna (no texto): «end» es palabra reservada
+    # en PostgreSQL/MySQL y cada dialecto debe citarla a su manera.
+    __table_args__ = (database.CheckConstraint(start <= end, name="ck_accounting_period_start_le_end"),)
 
 
 class Accounts(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -941,6 +961,7 @@ class Sequence(database.Model, BaseTabla):  # type: ignore[name-defined]
     """
 
     __tablename__ = "sequence"
+    __table_args__ = (database.CheckConstraint("increment > 0", name="ck_sequence_increment_positive"),)
     name = database.Column(database.String(100), nullable=False)
     current_value = database.Column(database.Integer(), default=0, nullable=False)
     increment = database.Column(database.Integer(), default=1, nullable=False)
@@ -1678,7 +1699,10 @@ class StockEntry(database.Model, DocBase):  # type: ignore[name-defined]
     """Entrada de almacen (movimiento de inventario)."""
 
     __tablename__ = "stock_entry"
-    __table_args__ = (database.Index("ix_stock_entry_company_docstatus", "company", "docstatus"),)
+    __table_args__ = (
+        database.Index("ix_stock_entry_company_docstatus", "company", "docstatus"),
+        database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_stock_entry_docstatus_vocab"),
+    )
     # receipt, issue, transfer
     purpose = database.Column(database.String(30), nullable=False, index=True)
     from_warehouse = database.Column(
@@ -2639,6 +2663,7 @@ class PurchaseInvoice(database.Model, DocBase):  # type: ignore[name-defined]
     __table_args__ = (
         database.Index("ix_purchase_invoice_company_docstatus", "company", "docstatus"),
         database.UniqueConstraint("supplier_id", "supplier_invoice_key", name="uq_purchase_invoice_supplier_number"),
+        database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_purchase_invoice_docstatus_vocab"),
     )
     supplier_id = database.Column(
         database.String(26),
@@ -3154,7 +3179,10 @@ class SalesInvoice(database.Model, DocBase):  # type: ignore[name-defined]
     """Factura de venta."""
 
     __tablename__ = "sales_invoice"
-    __table_args__ = (database.Index("ix_sales_invoice_company_docstatus", "company", "docstatus"),)
+    __table_args__ = (
+        database.Index("ix_sales_invoice_company_docstatus", "company", "docstatus"),
+        database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_sales_invoice_docstatus_vocab"),
+    )
     customer_id = database.Column(
         database.String(26),
         database.ForeignKey(PARTY_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -3369,7 +3397,10 @@ class PettyCashVoucher(database.Model, DocBase):  # type: ignore[name-defined]
     """
 
     __tablename__ = "petty_cash_voucher"
-    __table_args__ = (database.UniqueConstraint("company", "voucher_no", name="uq_petty_cash_voucher"),)
+    __table_args__ = (
+        database.UniqueConstraint("company", "voucher_no", name="uq_petty_cash_voucher"),
+        database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_petty_cash_voucher_docstatus_vocab"),
+    )
     petty_cash_id = database.Column(
         database.String(26),
         database.ForeignKey(PETTY_CASH_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -3425,7 +3456,10 @@ class PettyCashExpense(database.Model, DocBase):  # type: ignore[name-defined]
     """
 
     __tablename__ = "petty_cash_expense"
-    __table_args__ = (database.UniqueConstraint("company", "document_no", name="uq_petty_cash_expense"),)
+    __table_args__ = (
+        database.UniqueConstraint("company", "document_no", name="uq_petty_cash_expense"),
+        database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_petty_cash_expense_docstatus_vocab"),
+    )
     petty_cash_id = database.Column(
         database.String(26),
         database.ForeignKey(PETTY_CASH_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -3475,6 +3509,7 @@ class PettyCashReconciliation(database.Model, DocBase):  # type: ignore[name-def
     __tablename__ = "petty_cash_reconciliation"
     __table_args__ = (
         database.UniqueConstraint("company", "petty_cash_id", "reconciliation_date", name="uq_petty_cash_reconciliation"),
+        database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_petty_cash_reconciliation_docstatus_vocab"),
     )
     petty_cash_id = database.Column(
         database.String(26),
@@ -3505,7 +3540,10 @@ class PettyCashReplenishment(database.Model, DocBase):  # type: ignore[name-defi
     """Solicitud para reponer gastos de caja chica desde una cuenta bancaria."""
 
     __tablename__ = "petty_cash_replenishment"
-    __table_args__ = (database.UniqueConstraint("company", "document_no", name="uq_petty_cash_replenishment"),)
+    __table_args__ = (
+        database.UniqueConstraint("company", "document_no", name="uq_petty_cash_replenishment"),
+        database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_petty_cash_replenishment_docstatus_vocab"),
+    )
     petty_cash_id = database.Column(
         database.String(26),
         database.ForeignKey(PETTY_CASH_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -3585,7 +3623,10 @@ class PaymentEntry(database.Model, DocBase):  # type: ignore[name-defined]
     """Entrada de pago."""
 
     __tablename__ = "payment_entry"
-    __table_args__ = (database.Index("ix_payment_entry_company_docstatus", "company", "docstatus"),)
+    __table_args__ = (
+        database.Index("ix_payment_entry_company_docstatus", "company", "docstatus"),
+        database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_payment_entry_docstatus_vocab"),
+    )
     # receive, pay, internal_transfer
     payment_type = database.Column(database.String(30), nullable=False, index=True)
     party_type = database.Column(database.String(20), nullable=True, index=True)
@@ -4053,6 +4094,7 @@ class WithholdingCertificate(database.Model, DocBase):  # type: ignore[name-defi
         database.UniqueConstraint("payment_id", name="uq_withholding_certificate_payment"),
         database.UniqueConstraint("certificate_no", name="uq_withholding_certificate_number"),
         database.Index("ix_withholding_certificate_company_date", "company", "posting_date"),
+        database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_withholding_certificate_docstatus_vocab"),
     )
     document_type = database.Column(database.String(50), nullable=False, default="withholding_certificate")
     payment_id = database.Column(
@@ -5602,7 +5644,7 @@ class ExchangeRevaluation(database.Model, DocBase):  # type: ignore[name-defined
     """Revalorizacion de moneda extranjera."""
 
     __tablename__ = "exchange_revaluation"
-    __table_args__ = ()
+    __table_args__ = (database.CheckConstraint("docstatus IN (0, 1, 2)", name="ck_exchange_revaluation_docstatus_vocab"),)
     year = database.Column(database.Integer(), nullable=True, index=True)
     month = database.Column(database.Integer(), nullable=True, index=True)
     run_date = database.Column(database.Date(), nullable=True, index=True)
