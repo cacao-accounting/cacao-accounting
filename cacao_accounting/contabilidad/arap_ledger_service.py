@@ -495,7 +495,9 @@ def _book_exchange_rate(company: str, source: str, target: str, posting_date: da
     ).scalar_one_or_none()
     inverse_rate = _positive_finite_rate(inverse.rate) if inverse else None
     if inverse_rate is not None:
-        return Decimal("1") / inverse_rate
+        # La tasa inversa se persiste en una columna de escala 9: se cuantiza
+        # en esta frontera con el mismo contrato que el resolver de moneda.
+        return quantize_scale(Decimal("1") / inverse_rate, 9)
     company_currency = database.session.execute(select(Entity.currency).where(Entity.code == company)).scalar_one_or_none()
     fallback_rate = _positive_finite_rate(fallback)
     if target == company_currency and fallback_rate is not None:

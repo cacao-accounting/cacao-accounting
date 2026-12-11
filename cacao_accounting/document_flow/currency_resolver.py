@@ -30,6 +30,7 @@ from sqlalchemy import select
 from cacao_accounting.database import Entity, ExchangeRate, database
 from cacao_accounting.document_flow import DocumentFlowError
 from cacao_accounting.i18n import _
+from cacao_accounting.numbers import quantize_scale
 
 
 @dataclass(frozen=True)
@@ -94,7 +95,12 @@ def lookup_conversion_rate_details(origin: str, destination: str, at_date: Any) 
         value = Decimal(str(inverse.rate))
         if value <= 0:
             raise InvalidConversionRateError(_("El tipo de cambio debe ser mayor que cero."))
-        return Decimal("1") / value, inverse.date
+        # La tasa inversa se cuantiza a la escala de almacenamiento de las
+        # tasas (9 decimales, ROUND_HALF_EVEN) en esta frontera: la división
+        # decimal no es terminante y el valor crudo excede la escala de la
+        # columna donde se persiste. La cuantización monetaria de los importes
+        # sigue siendo responsabilidad del servicio de dominio.
+        return quantize_scale(Decimal("1") / value, 9), inverse.date
 
     raise MissingConversionRateError(
         _("No existe tipo de cambio registrado para %(origin)s -> %(destination)s en la fecha %(at_date)s.")
