@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
+import re
 import sys
 from collections import defaultdict
 
@@ -68,6 +69,17 @@ def classify(metadata) -> dict[str, list]:
     return result
 
 
+_TRUNCATED_NAME = re.compile(r"^(.*)_[0-9a-f]{4}$")
+
+
+def _same_index_name(declared: str, physical: str) -> bool:
+    """Compara nombres tolerando el truncado con hash de PostgreSQL/MySQL."""
+    if declared == physical:
+        return True
+    match = _TRUNCATED_NAME.match(physical)
+    return bool(match and len(physical) >= 55 and declared.startswith(match.group(1)))
+
+
 def physical_indexes(database_url: str) -> dict[str, set[str]]:
     """Lee los índices físicos de un motor real (catálogo, solo lectura)."""
     from sqlalchemy import create_engine
@@ -76,8 +88,19 @@ def physical_indexes(database_url: str) -> dict[str, set[str]]:
     try:
         inspector = inspect(engine)
         report = {}
+        if engine.dialect.name == "sqlite":
+            # La reflexión de SQLAlchemy omite índices parciales en SQLite;
+            # PRAGMA index_list es la fuente física completa.
+            with engine.connect() as connection:
+                for table in inspector.get_table_names():
+                    rows = connection.exec_driver_sql(f'PRAGMA index_list("{table}")')
+                    report[table] = {row[1] for row in rows}
+            return report
         for table in inspector.get_table_names():
+            # Un UNIQUE puede materializarse como índice del catálogo o como
+            # restricción aparte según el motor; se consideran ambos.
             names = {index["name"] for index in inspector.get_indexes(table) if index.get("name")}
+            names |= {constraint["name"] for constraint in inspector.get_unique_constraints(table) if constraint.get("name")}
             report[table] = names
         return report
     finally:
@@ -118,7 +141,13 @@ def main() -> int:
         print(f"\nmotor: {arguments.database_url}")
         print(f"tablas fisicas: {len(physical)}")
         for table in sorted(set(metadata_names) & set(physical)):
-            only_metadata = metadata_names[table] - physical[table]
+            # PostgreSQL (63) y MySQL (64) truncan identificadores largos
+            # agregando un sufijo de hash: el nombre físico no es idéntico.
+            only_metadata = {
+                name
+                for name in metadata_names[table]
+                if not any(_same_index_name(name, physical_name) for physical_name in physical[table])
+            }
             if only_metadata:
                 print(f"  {table}: declarados y no presentes -> {sorted(only_metadata)}")
 

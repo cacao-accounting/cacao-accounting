@@ -37,6 +37,24 @@ Se eliminaron 174 índices que no aportaban ninguna garantía adicional:
 Resultado: **692 índices explícitos** y cero duplicados exactos de PK/UNIQUE en
 metadata (`scripts/audit_database_indexes.py` devuelve código 0).
 
+## Verificación física por motor
+
+Con `--database-url` sobre esquemas creados con `create_all()` (175 tablas en cada motor):
+
+| Motor | Resultado |
+| --- | --- |
+| SQLite | 175 tablas, sin índices declarados ausentes |
+| PostgreSQL 18 | 175 tablas, sin índices declarados ausentes (los nombres largos se truncan con hash a 63 caracteres) |
+| MySQL 8.4 | 175 tablas; 6 UNIQUE parciales no existen físicamente |
+
+Los 6 UNIQUE parciales ausentes en MySQL son `uq_approval_pending_review`,
+`uq_document_relation_active_line`, `uq_generated_identifier_log_global_identifier`,
+`uq_naming_series_default_company`, `uq_naming_series_default_global` y
+`uq_petty_cash_account_default_company`. MySQL no soporta índices parciales: es una
+divergencia funcional preexistente entre motores, no una redundancia. No se elimina
+ninguna garantía de SQLite/PostgreSQL por ello; queda como seguimiento específico para
+decidir si MySQL requiere un mecanismo alternativo.
+
 ## Candidatos por prefijo: conservados hasta medición
 
 El script enumera 23 índices cuyas columnas son prefijo de otro índice. Ninguno se
