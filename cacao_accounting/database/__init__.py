@@ -197,10 +197,9 @@ class CacaoConfig(database.Model):  # type: ignore[name-defined]
         database.String(26),
         primary_key=True,
         nullable=False,
-        index=True,
         default=obtiene_texto_unico,
     )
-    key = database.Column(database.String(50), nullable=False, index=True)
+    key = database.Column(database.String(50), nullable=False)
     value = database.Column(database.String(500), nullable=False, index=True)
 
 
@@ -642,10 +641,7 @@ class Book(database.Model, BaseTabla):  # type: ignore[name-defined]
     Cada transaccion genera una entrada en gl_entry por cada libro activo.
     """
 
-    __table_args__ = (
-        database.UniqueConstraint("entity", "code", name="libro_unico"),
-        database.Index("ix_book_entity_code", "entity", "code"),
-    )
+    __table_args__ = (database.UniqueConstraint("entity", "code", name="libro_unico"),)
     code = database.Column(database.String(10), unique=True, index=True, nullable=False)
     name = database.Column(database.String(100), nullable=False)
     entity = database.Column(database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))
@@ -744,10 +740,7 @@ class AccountingPeriod(database.Model, BaseTabla):  # type: ignore[name-defined]
 class Accounts(database.Model, BaseTabla):  # type: ignore[name-defined]
     """La base de contabilidad es el catalogo de cuentas."""
 
-    __table_args__ = (
-        database.UniqueConstraint("entity", "code", name="cta_unica"),
-        database.Index("ix_accounts_entity_code", "entity", "code"),
-    )
+    __table_args__ = (database.UniqueConstraint("entity", "code", name="cta_unica"),)
     active = database.Column(database.Boolean(), index=True)
     enabled = database.Column(database.Boolean(), index=True)
     entity = database.Column(database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))
@@ -769,10 +762,7 @@ class Accounts(database.Model, BaseTabla):  # type: ignore[name-defined]
 class CostCenter(database.Model, BaseTabla):  # type: ignore[name-defined]
     """Centro de Costos — dimension analitica para clasificacion de gastos e ingresos."""
 
-    __table_args__ = (
-        database.UniqueConstraint("entity", "code", name="cc_unico"),
-        database.Index("ix_cost_center_entity_code", "entity", "code"),
-    )
+    __table_args__ = (database.UniqueConstraint("entity", "code", name="cc_unico"),)
     active = database.Column(database.Boolean(), index=True)
     default = database.Column(database.Boolean())
     enabled = database.Column(database.Boolean(), index=True)
@@ -1620,7 +1610,7 @@ class Warehouse(database.Model, BaseTabla):  # type: ignore[name-defined]
         UniqueConstraint("company", "code", name="uq_warehouse_code"),
         UniqueConstraint("code", name="uq_warehouse_code_global"),
     )
-    code = database.Column(database.String(20), index=True, nullable=False)
+    code = database.Column(database.String(20), nullable=False)
     name = database.Column(database.String(150), nullable=False)
     company = database.Column(
         database.String(10),
@@ -1792,7 +1782,6 @@ class StockLedgerEntry(database.Model):  # type: ignore[name-defined]
         database.String(26),
         primary_key=True,
         nullable=False,
-        index=True,
         default=obtiene_texto_unico,
     )
     posting_date = database.Column(database.Date(), nullable=False, index=True)
@@ -1952,7 +1941,6 @@ class StockValuationLayer(database.Model):  # type: ignore[name-defined]
         database.String(26),
         primary_key=True,
         nullable=False,
-        index=True,
         default=obtiene_texto_unico,
     )
     item_code = database.Column(
@@ -2523,7 +2511,6 @@ class PurchaseQuotationAward(database.Model):  # type: ignore[name-defined]
         database.String(26),
         database.ForeignKey(PURCHASE_QUOTATION_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
-        index=True,
     )
     negotiation_round_id = database.Column(
         database.String(26),
@@ -3773,7 +3760,6 @@ class ArApReconciliationPolicy(database.Model, BaseTabla):  # type: ignore[name-
         database.String(10),
         database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
-        index=True,
     )
     mode = database.Column(database.String(10), nullable=False, default="strict")
     tolerance = database.Column(ExactNumeric(precision=20, scale=9), nullable=False, default=Decimal("0.01"))
@@ -4101,7 +4087,6 @@ class WithholdingCertificate(database.Model, DocBase):  # type: ignore[name-defi
         database.String(26),
         database.ForeignKey(PAYMENT_ENTRY_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
-        index=True,
     )
     supplier_id = database.Column(
         database.String(26),
@@ -4110,7 +4095,7 @@ class WithholdingCertificate(database.Model, DocBase):  # type: ignore[name-defi
         index=True,
     )
     supplier_name = database.Column(database.String(200), nullable=False)
-    certificate_no = database.Column(database.String(100), nullable=False, index=True)
+    certificate_no = database.Column(database.String(100), nullable=False)
     currency = database.Column(database.String(10), nullable=True)
     gross_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=False, default=0)
     withheld_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=False, default=0)
@@ -4223,7 +4208,6 @@ class DocumentTransition(database.Model, BaseTabla):  # type: ignore[name-define
     __tablename__ = "document_transition"
     __table_args__ = (
         database.UniqueConstraint("source_type", "source_id", "transition_type", name="uq_document_transition_effective"),
-        database.Index("ix_document_transition_source", "source_type", "source_id", "transition_type"),
         database.Index("ix_document_transition_company_period", "company", "accounting_period_id"),
     )
     source_type = database.Column(database.String(50), nullable=False)
@@ -4298,7 +4282,7 @@ class BankTransaction(database.Model, BaseTabla):  # type: ignore[name-defined]
 
     __tablename__ = "bank_transaction"
     __table_args__ = (database.UniqueConstraint("identity_key", name="uq_bank_transaction_identity"),)
-    identity_key = database.Column(database.String(64), nullable=False, index=True)
+    identity_key = database.Column(database.String(64), nullable=False)
     bank_account_id = database.Column(
         database.String(26),
         database.ForeignKey(BANK_ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -4394,7 +4378,6 @@ class GLBase:
         database.String(26),
         primary_key=True,
         nullable=False,
-        index=True,
         default=obtiene_texto_unico,
     )
     entity = database.Column(database.String(10), index=True)
@@ -4687,7 +4670,6 @@ class GLEntry(database.Model):  # type: ignore[name-defined]
         database.String(26),
         primary_key=True,
         nullable=False,
-        index=True,
         default=obtiene_texto_unico,
     )
     posting_date = database.Column(database.Date(), nullable=False, index=True)
@@ -5464,7 +5446,7 @@ class PurchaseReconciliation(database.Model, BaseTabla):  # type: ignore[name-de
         nullable=True,
         index=True,
     )
-    idempotency_key = database.Column(database.String(255), nullable=True, index=True)
+    idempotency_key = database.Column(database.String(255), nullable=True)
     # matching_type snapshot from config at the time of reconciliation
     matching_type = database.Column(database.String(10), default="3-way", nullable=False)
     price_tolerance_type = database.Column(database.String(10), nullable=True)
@@ -5817,7 +5799,6 @@ class AuditLog(database.Model):  # type: ignore[name-defined]
         database.String(26),
         primary_key=True,
         nullable=False,
-        index=True,
         default=obtiene_texto_unico,
     )
     entity_type = database.Column(database.String(50), nullable=False, index=True)
@@ -5846,7 +5827,7 @@ class AuditTrail(database.Model):  # type: ignore[name-defined]
         database.Index("ix_audit_trail_payload_hash", "payload_hash"),
         database.Index("ix_audit_trail_prev_hash", "prev_hash"),
     )
-    id = database.Column(database.String(26), primary_key=True, nullable=False, index=True, default=obtiene_texto_unico)
+    id = database.Column(database.String(26), primary_key=True, nullable=False, default=obtiene_texto_unico)
     document_type = database.Column(database.String(80), nullable=False)
     document_id = database.Column(database.String(26), nullable=False)
     document_no = database.Column(database.String(100), nullable=True, index=True)

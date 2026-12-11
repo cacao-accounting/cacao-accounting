@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+"""Auditoría reproducible y de solo lectura de los índices del esquema (#2597).
+
+Clasifica los índices declarados en la metadata SQLAlchemy:
+
+* ``exact_duplicate``: índice no único cuyas columnas coinciden exactamente con
+  la PK o un UNIQUE global. Es candidato inequívoco a eliminación.
+* ``prefix_candidate``: índice cuyas columnas son prefijo de otro índice. NO es
+  una eliminación autorizada: requiere medición con consultas reales.
+* ``fk_uncovered``: FK sin ningún índice cuyo prefijo inicial cubra sus
+  columnas; se prioriza por tabla según el issue.
+
+Con ``--database-url`` se compara además la metadata con el esquema físico de
+un motor real (solo lectura de catálogos). Uso:
+
+    python scripts/audit_database_indexes.py
+    python scripts/audit_database_indexes.py --database-url sqlite:////tmp/cacao.sqlite
+
+Devuelve código 1 si encuentra duplicados exactos, para usarlo como guardia.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import pathlib
+import sys
+from collections import defaultdict
+
+os.environ.setdefault("CACAO_TEST", "True")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from sqlalchemy import inspect  # noqa: E402
+
+from cacao_accounting.database import database  # noqa: E402
+
+
+def _columns(index) -> tuple[str, ...]:
+    return tuple(column.name for column in index.columns)
+
+
+def classify(metadata) -> dict[str, list]:
+    """Clasifica índices de la metadata sin modificar el esquema."""
+    result: dict[str, list] = {"exact_duplicate": [], "prefix_candidate": [], "fk_uncovered": []}
+    for table in metadata.tables.values():
+        primary = tuple(column.name for column in table.primary_key.columns)
+        uniques = {
+            tuple(column.name for column in constraint.columns)
+            for constraint in table.constraints
+            if constraint.__class__.__name__ == "UniqueConstraint"
+        }
+        declared = {_columns(index) for index in table.indexes}
+        for index in table.indexes:
+            columns = _columns(index)
+            if not index.unique and (columns == primary or columns in uniques):
+                result["exact_duplicate"].append((table.name, index.name, columns))
+            for other in table.indexes:
+                other_columns = _columns(other)
+                if other is not index and len(columns) < len(other_columns) and other_columns[: len(columns)] == columns:
+                    result["prefix_candidate"].append((table.name, index.name, columns, other.name, other_columns))
+        for foreign_key in table.foreign_key_constraints:
+            columns = tuple(element.parent.name for element in foreign_key.elements)
+            covered = any(declared_columns[: len(columns)] == columns for declared_columns in declared)
+            covered = covered or columns[:1] == primary[:1]
+            if not covered:
+                result["fk_uncovered"].append((table.name, foreign_key.referred_table.name, columns))
+    return result
+
+
+def physical_indexes(database_url: str) -> dict[str, set[str]]:
+    """Lee los índices físicos de un motor real (catálogo, solo lectura)."""
+    from sqlalchemy import create_engine
+
+    engine = create_engine(database_url)
+    try:
+        inspector = inspect(engine)
+        report = {}
+        for table in inspector.get_table_names():
+            names = {index["name"] for index in inspector.get_indexes(table) if index.get("name")}
+            report[table] = names
+        return report
+    finally:
+        engine.dispose()
+
+
+def main() -> int:
+    """Imprime el inventario clasificado y devuelve 1 ante duplicados exactos."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--database-url", help="Motor real a inspeccionar (solo lectura de catálogos).")
+    parser.add_argument(
+        "--max-list",
+        type=int,
+        default=20,
+        help="Máximo de entradas detalladas por categoría.",
+    )
+    arguments = parser.parse_args()
+
+    metadata = database.metadata
+    total_indexes = sum(len(table.indexes) for table in metadata.tables.values())
+    classified = classify(metadata)
+
+    print(f"tablas: {len(metadata.tables)}")
+    print(f"indices explicitos en metadata: {total_indexes}")
+    for category in ("exact_duplicate", "prefix_candidate", "fk_uncovered"):
+        entries = classified[category]
+        print(f"\n{category}: {len(entries)}")
+        for entry in entries[: arguments.max_list]:
+            print("  ", entry)
+        if len(entries) > arguments.max_list:
+            print(f"   ... {len(entries) - arguments.max_list} más")
+
+    if arguments.database_url:
+        physical = physical_indexes(arguments.database_url)
+        metadata_names = defaultdict(set)
+        for table in metadata.tables.values():
+            metadata_names[table.name] = {index.name for index in table.indexes}
+        print(f"\nmotor: {arguments.database_url}")
+        print(f"tablas fisicas: {len(physical)}")
+        for table in sorted(set(metadata_names) & set(physical)):
+            only_metadata = metadata_names[table] - physical[table]
+            if only_metadata:
+                print(f"  {table}: declarados y no presentes -> {sorted(only_metadata)}")
+
+    return 1 if classified["exact_duplicate"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
