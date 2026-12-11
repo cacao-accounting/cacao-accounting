@@ -28,6 +28,7 @@ from cacao_accounting.database import (
 
 from cacao_accounting.i18n import _
 from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
+from cacao_accounting.database.decimal import validate_numeric_domain
 
 EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU = "El monto excede el rango permitido para el presupuesto."
 
@@ -69,7 +70,7 @@ def _lock_budget_for_line_write(budget_id: str) -> Budget | None:
     ).scalar_one_or_none()
 
 
-def _parse_budget_amount(value: Any, *, currency_code: str, dialect_name: str | None = None) -> Decimal:
+def _parse_budget_amount(value: Any, *, currency_code: str) -> Decimal:
     """Quantize a budget amount to its currency and validate NUMERIC(24,8) storage."""
     try:
         amount = Decimal(str(value))
@@ -83,18 +84,10 @@ def _parse_budget_amount(value: Any, *, currency_code: str, dialect_name: str | 
         raise BudgetError(_("La moneda del presupuesto requiere precisión decimal configurada.")) from exc
     if amount.copy_abs() > _MAX_BUDGET_AMOUNT:
         raise BudgetError(_(EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU))
-    if dialect_name is None:
-        dialect_name = database.session.get_bind().dialect.name
-    if dialect_name == "sqlite":
-        try:
-            expected_amount = amount.quantize(Decimal("0.00000001"))
-            sqlite_amount = Decimal(f"{float(amount):.8f}")
-        except (InvalidOperation, OverflowError) as exc:
-            raise BudgetError(_(EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU)) from exc
-        if not sqlite_amount.is_finite() or sqlite_amount.copy_abs() > _MAX_BUDGET_AMOUNT:
-            raise BudgetError(_(EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU))
-        if sqlite_amount != expected_amount:
-            raise BudgetError(_("El monto no puede almacenarse con ocho decimales sin perder precisión."))
+    try:
+        validate_numeric_domain(amount, 24, 8)
+    except ValueError as exc:
+        raise BudgetError(_(EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU)) from exc
     return amount
 
 

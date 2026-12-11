@@ -45,3 +45,44 @@ aplicación/cancelación y reversión. Cada ledger debe conservar balance exacto
 las diferencias con GL, AP/AR e inventario deben ser reconciliables.
 
 Esta política fue aprobada el 2026-12-05 y está registrada en `SESSIONS.md`.
+
+## Representación física y aritmética SQL
+
+La capa central `cacao_accounting.database.decimal` implementa el contrato con
+`ExactNumeric`, un `TypeDecorator` parametrizable por la precisión y escala de
+cada columna:
+
+- **SQLite:** el valor se persiste como `TEXT` canónico en notación fija, con la
+  collation numérica `cacao_decimal`. No se usa la afinidad `NUMERIC` de SQLite,
+  que convertiría importes fraccionarios a `REAL`. Cada conexión registra las
+  funciones `decimal_add`, `decimal_sub`, `decimal_mul`, `decimal_neg` y
+  `decimal_is_canonical`, y el agregado/ventana `decimal_sum`.
+- **PostgreSQL y MySQL:** se conserva `NUMERIC`/`DECIMAL(precision, scale)` con
+  lectura y escritura como `Decimal`.
+- **Validación común:** los tres motores rechazan `NaN`, infinito, `float`,
+  valores fuera de rango y valores con dígitos significativos fuera de la
+  escala declarada. El adaptador nunca redondea ni trunca: si el servicio de
+  dominio necesita reducir la escala, debe cuantizar antes con su política
+  aprobada.
+
+Los agregados exactos (`decimal_sum`) pueden superar el rango de una fila
+individual. Los promedios no se calculan con `AVG` del motor: se obtienen de la
+suma exacta y el conteo no nulo mediante `average_decimal()`, que divide en un
+contexto decimal local explícito (28 dígitos, `ROUND_HALF_EVEN`) y produce el mismo
+resultado en todos los motores.
+
+### Acceso externo a bases SQLite
+
+La representación `TEXT` es un detalle interno. Las herramientas SQLite
+externas (CLI `sqlite3`, visores, exportadores, BI) no registran
+automáticamente la collation ni las funciones decimales:
+
+- Para comparar u ordenar numéricamente, deben registrar la collation
+  `cacao_decimal` o convertir el texto con su propia capa decimal.
+- `SUM()` nativo sobre esas columnas convierte a coma flotante y no es exacto;
+  no debe usarse para totales financieros.
+- Las copias de seguridad y restauración del archivo son seguras: el formato es
+  texto y no depende de extensiones.
+- Las consultas MCP, APIs, reportes y exportaciones de la aplicación sí conocen
+  el contrato y devuelven `Decimal`; cualquier integración externa debe tratar
+  estas columnas como texto decimal, nunca como número binario.

@@ -163,14 +163,15 @@ def _preparar_libros_multimoneda(app) -> list[tuple[str, str]]:
         for book in books:
             book.currency = "NIO" if book.is_primary else "USD"
 
+        inverse_rate = (Decimal("1") / Decimal("36")).quantize(Decimal("0.000000001"))
         rate = database.session.execute(
             database.select(ExchangeRate).filter_by(origin="NIO", destination="USD", date=FECHA)
         ).scalar_one_or_none()
         if rate is None:
-            rate = ExchangeRate(origin="NIO", destination="USD", date=FECHA, rate=Decimal("1") / Decimal("36"))
+            rate = ExchangeRate(origin="NIO", destination="USD", date=FECHA, rate=inverse_rate)
             database.session.add(rate)
         else:
-            rate.rate = Decimal("1") / Decimal("36")
+            rate.rate = inverse_rate
         database.session.commit()
         return [(str(book.id), str(book.currency)) for book in books]
 
@@ -202,7 +203,7 @@ def _registrar_stock_ledger_inicial(app, item_code: str, warehouse: str, books: 
         database.session.add(movement)
         database.session.flush()
         for ledger_id, currency in books:
-            book_rate = Decimal("1") if currency == "NIO" else Decimal("1") / Decimal("36")
+            book_rate = Decimal("1") if currency == "NIO" else (Decimal("1") / Decimal("36")).quantize(Decimal("0.000000001"))
             database.session.add(
                 StockLedgerBookEntry(
                     stock_ledger_entry_id=movement.id,

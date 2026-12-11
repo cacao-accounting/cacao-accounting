@@ -28,6 +28,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.currency_precision import quantize_currency_amount
+from cacao_accounting.numbers import quantize_scale
 from cacao_accounting.document_flow.registry import (
     ALLOWED_FLOWS,
     DOCUMENT_TYPES,
@@ -679,8 +680,8 @@ def create_document_relation(
         qty=qty_decimal,
         qty_in_base_uom=base_qty,
         uom=presentation_uom,
-        rate=decimal_or_zero(rate),
-        amount=decimal_or_zero(amount),
+        rate=quantize_scale(decimal_or_zero(rate), 8),
+        amount=quantize_scale(decimal_or_zero(amount), 8),
         relation_type=relation_type or flow.relation_type,
         status="active",
     )

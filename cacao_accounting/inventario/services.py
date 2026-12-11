@@ -16,7 +16,7 @@ from typing import Any, Mapping
 from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.exceptions import flash_error
-from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import coerce_decimal, quantize_scale
 
 from flask import abort, flash, redirect, render_template, request, url_for
 
@@ -650,8 +650,8 @@ def _save_stock_entry_item(entry: StockEntry, index: int, item_code: str) -> Dec
     """Create one stock movement line and its source relation."""
     line_cost_center, line_project, line_remarks = _stock_entry_line_detail(entry, index)
     qty = _form_decimal(f"qty_{index}", "1", non_negative=True)
-    rate = _form_decimal(f"rate_{index}", "0", non_negative=True)
-    amount = _line_amount(index)
+    rate = quantize_scale(_form_decimal(f"rate_{index}", "0", non_negative=True), 8)
+    amount = quantize_scale(_line_amount(index), 8)
     if qty == 0 and entry.purpose in {"adjustment_positive", "adjustment_negative"}:
         amount = _form_decimal(f"amount_{index}", "0", non_negative=True)
     default_uom = _item_default_uom(item_code)

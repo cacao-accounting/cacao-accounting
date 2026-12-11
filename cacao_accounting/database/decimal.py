@@ -17,14 +17,15 @@ La estrategia central es:
 
 El código de negocio no distingue dialectos: usa :class:`ExactNumeric` en los
 modelos y las expresiones :func:`decimal_sum`, :func:`decimal_sub`,
-:func:`decimal_add`, :func:`decimal_mul`, :func:`decimal_neg` y
-:func:`decimal_avg` cuando necesita aritmética exacta dentro de SQL.
+:func:`decimal_add`, :func:`decimal_mul` y :func:`decimal_neg` cuando necesita
+aritmética exacta dentro de SQL. Los promedios se calculan en Python con
+:func:`average_decimal` a partir de la suma exacta y el conteo no nulo.
 """
 
 # ---------------------------------------------------------------------------------------
 # Libreria estandar
 # ---------------------------------------------------------------------------------------
-from decimal import Decimal, localcontext, ROUND_HALF_EVEN
+from decimal import Context, Decimal, localcontext, ROUND_HALF_EVEN
 from typing import Any, Optional
 
 # ---------------------------------------------------------------------------------------
@@ -33,13 +34,27 @@ from typing import Any, Optional
 from sqlalchemy import CheckConstraint, Numeric, Table, Text, event, literal
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.sql.elements import ClauseElement
+from sqlalchemy.sql.elements import BindParameter, Case, ClauseElement
 from sqlalchemy.sql.expression import ColumnElement
-from sqlalchemy.sql.functions import FunctionElement, GenericFunction
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.functions import FunctionElement, GenericFunction, coalesce
 from sqlalchemy.sql.functions import sum as _sqlalchemy_sum
 from sqlalchemy.types import TypeDecorator
 
 DECIMAL_COLLATION = "cacao_decimal"
+
+#: Operadores de comparación que deben usar la collation numérica exacta.
+_NUMERIC_COMPARISON_OPERATORS = frozenset(
+    {
+        operators.eq,
+        operators.ne,
+        operators.lt,
+        operators.le,
+        operators.gt,
+        operators.ge,
+        operators.between_op,
+    }
+)
 
 #: Precisión significativa usada al dividir (promedios). La división decimal
 #: puede no ser terminante; el redondeo es explícito y no depende del contexto
@@ -73,6 +88,14 @@ def coerce_decimal(value: Any) -> Decimal:
     return decimal_value
 
 
+def _exponent(value: Decimal) -> int:
+    """Devuelve el exponente entero de un decimal finito."""
+    exponent = value.as_tuple().exponent
+    if not isinstance(exponent, int):
+        raise ValueError("Los importes decimales deben ser finitos.")
+    return exponent
+
+
 def _tuple_to_coefficient(value: Decimal) -> int:
     """Devuelve el coeficiente entero exacto de un ``Decimal``."""
     sign, digits, _ = value.as_tuple()
@@ -95,11 +118,11 @@ def _from_coefficient_exponent(coefficient: int, exponent: int) -> Decimal:
 
 def exact_add(left: Decimal, right: Decimal, *, subtract: bool = False) -> Decimal:
     """Suma (o resta) dos decimales alineando exponentes como enteros."""
-    left_tuple = left.as_tuple()
-    right_tuple = right.as_tuple()
-    exponent = min(left_tuple.exponent, right_tuple.exponent)
-    left_coefficient = _tuple_to_coefficient(left) * 10 ** (left_tuple.exponent - exponent)
-    right_coefficient = _tuple_to_coefficient(right) * 10 ** (right_tuple.exponent - exponent)
+    left_exponent = _exponent(left)
+    right_exponent = _exponent(right)
+    exponent = min(left_exponent, right_exponent)
+    left_coefficient = _tuple_to_coefficient(left) * 10 ** (left_exponent - exponent)
+    right_coefficient = _tuple_to_coefficient(right) * 10 ** (right_exponent - exponent)
     if subtract:
         right_coefficient = -right_coefficient
     return _from_coefficient_exponent(left_coefficient + right_coefficient, exponent)
@@ -109,7 +132,7 @@ def exact_multiply(left: Decimal, right: Decimal) -> Decimal:
     """Multiplica dos decimales usando coeficientes enteros exactos."""
     return _from_coefficient_exponent(
         _tuple_to_coefficient(left) * _tuple_to_coefficient(right),
-        left.as_tuple().exponent + right.as_tuple().exponent,
+        _exponent(left) + _exponent(right),
     )
 
 
@@ -126,6 +149,24 @@ def canonical_text(value: Decimal) -> str:
     return format(value, "f")
 
 
+def validate_numeric_domain(value: Decimal, precision: Optional[int], scale: Optional[int]) -> None:
+    """Valida escala representable y rango de ``Numeric(precision, scale)``.
+
+    No redondea: un valor con dígitos significativos fuera de la escala se
+    rechaza para que la pérdida de precisión nunca sea silenciosa. Los ceros
+    de relleno más allá de la escala declarada sí se aceptan.
+    """
+    if scale is not None:
+        exponent = _exponent(value)
+        if exponent < -scale:
+            discarded = value.as_tuple().digits[exponent + scale :]
+            if any(discarded):
+                raise ValueError(f"El valor {value} excede la escala {scale} y perdería precisión.")
+    if precision is not None and scale is not None and value != 0:
+        if value.adjusted() > precision - scale - 1:
+            raise ValueError(f"El valor {value} excede el rango de Numeric({precision}, {scale}).")
+
+
 def storage_text(value: Decimal, precision: Optional[int], scale: Optional[int]) -> str:
     """Valida y devuelve el texto canónico almacenado en SQLite.
 
@@ -133,15 +174,7 @@ def storage_text(value: Decimal, precision: Optional[int], scale: Optional[int])
     significativos fuera de la escala se rechaza en lugar de truncarse. El
     rango se valida contra ``precision``/``scale`` de la columna.
     """
-    if scale is not None:
-        exponent = value.as_tuple().exponent
-        if exponent < -scale:
-            discarded = value.as_tuple().digits[-(exponent + scale) :]
-            if any(discarded):
-                raise ValueError(f"El valor {value} excede la escala {scale} y perdería precisión.")
-    if precision is not None and scale is not None and value != 0:
-        if value.adjusted() > precision - scale - 1:
-            raise ValueError(f"El valor {value} excede el rango de Numeric({precision}, {scale}).")
+    validate_numeric_domain(value, precision, scale)
     if value == 0:
         value = abs(value)
     if scale is None:
@@ -149,10 +182,10 @@ def storage_text(value: Decimal, precision: Optional[int], scale: Optional[int])
     return format(value, f".{scale}f")
 
 
-def _decimal_collation(left: str, right: str) -> int:
+def _decimal_collation(left: Any, right: Any) -> int:
     """Collation numérica para texto decimal canónico."""
-    left_value = Decimal(left)
-    right_value = Decimal(right)
+    left_value = Decimal(str(left))
+    right_value = Decimal(str(right))
     if left_value < right_value:
         return -1
     if left_value > right_value:
@@ -181,7 +214,10 @@ def _sqlite_mul(left: Any, right: Any) -> Optional[str]:
 def _sqlite_neg(value: Any) -> Optional[str]:
     if value is None:
         return None
-    return canonical_text(-coerce_decimal(value))
+    negated = coerce_decimal(value).copy_negate()
+    if negated == 0:
+        negated = abs(negated)
+    return canonical_text(negated)
 
 
 def _sqlite_is_canonical(value: Any, precision: Any, scale: Any) -> int:
@@ -203,34 +239,41 @@ def _sqlite_is_canonical(value: Any, precision: Any, scale: Any) -> int:
 
 
 class _ExactAccumulator:
-    """Acumulador decimal exacto basado en coeficiente y exponente."""
+    """Acumulador decimal exacto con contexto local de precisión suficiente."""
 
     def __init__(self) -> None:
-        self.coefficient = 0
-        self.exponent: Optional[int] = None
+        self.accumulated = Decimal(0)
+        self.context = Context(prec=DIVISION_PRECISION)
         self.count = 0
 
+    def _accumulate(self, decimal_value: Decimal, *, subtract: bool = False) -> None:
+        """Suma o resta sin redondear ampliando el contexto cuando hace falta."""
+        exponent = min(_exponent(self.accumulated), _exponent(decimal_value))
+        digits = max(self.accumulated.adjusted(), decimal_value.adjusted()) - exponent + 2
+        if self.context.prec < digits:
+            self.context.prec = digits
+        if subtract:
+            self.accumulated = self.context.subtract(self.accumulated, decimal_value)
+        else:
+            self.accumulated = self.context.add(self.accumulated, decimal_value)
+
     def step(self, value: Any) -> None:
+        """Acumula un valor no nulo."""
         if value is None:
             return
-        decimal_value = coerce_decimal(value)
-        value_exponent = decimal_value.as_tuple().exponent
-        value_coefficient = _tuple_to_coefficient(decimal_value)
-        if self.exponent is None:
-            self.coefficient = value_coefficient
-            self.exponent = value_exponent
-        else:
-            exponent = min(self.exponent, value_exponent)
-            self.coefficient = self.coefficient * 10 ** (self.exponent - exponent) + value_coefficient * 10 ** (
-                value_exponent - exponent
-            )
-            self.exponent = exponent
+        self._accumulate(coerce_decimal(value))
         self.count += 1
 
     def total(self) -> Optional[Decimal]:
-        if self.exponent is None:
-            return None
-        return _from_coefficient_exponent(self.coefficient, self.exponent)
+        """Devuelve el total exacto o ``None`` si no se acumuló ningún valor."""
+        return self.accumulated if self.count else None
+
+    def remove(self, value: Any) -> None:
+        """Descuenta un valor que sale del marco de la ventana."""
+        if value is None:
+            return
+        self._accumulate(coerce_decimal(value), subtract=True)
+        self.count -= 1
 
 
 class _DecimalSum(_ExactAccumulator):
@@ -241,22 +284,37 @@ class _DecimalSum(_ExactAccumulator):
         return None if total is None else canonical_text(total)
 
 
-class _DecimalAvg(_ExactAccumulator):
-    """Agregado ``decimal_avg``: suma exacta entre el conteo no nulo.
+class _DecimalWindowSum(_DecimalSum):
+    """``decimal_sum`` como función de ventana exacta.
 
-    La división usa una precisión y redondeo explícitos (28 dígitos,
-    ``ROUND_HALF_EVEN``) en un contexto local; nunca modifica el contexto
-    global de ``decimal``.
+    SQLite solo permite funciones de ventana registradas explícitamente; el
+    acumulador descuenta los valores que abandonan el marco mediante
+    ``inverse`` conservando la aritmética decimal exacta.
     """
 
-    def finalize(self) -> Optional[str]:
+    def inverse(self, value: Any) -> None:
+        """Descuenta un valor que deja de pertenecer a la ventana."""
+        self.remove(value)
+
+    def value(self) -> Optional[str]:
+        """Devuelve el total exacto del marco actual de la ventana."""
         total = self.total()
-        if total is None:
-            return None
-        with localcontext() as context:
-            context.prec = DIVISION_PRECISION
-            context.rounding = DIVISION_ROUNDING
-            return canonical_text(total / Decimal(self.count))
+        return None if total is None else canonical_text(total)
+
+
+def average_decimal(total: Decimal, count: int) -> Decimal:
+    """Calcula un promedio exacto a partir de la suma y el conteo no nulo.
+
+    La división usa precisión y redondeo explícitos en un contexto local, de
+    modo que el resultado es idéntico en todos los motores y no depende del
+    contexto global de ``decimal``. No se usa ``AVG`` nativo.
+    """
+    if count <= 0:
+        raise ValueError("El promedio decimal requiere al menos un valor.")
+    with localcontext() as context:
+        context.prec = DIVISION_PRECISION
+        context.rounding = DIVISION_ROUNDING
+        return total / Decimal(count)
 
 
 def register_sqlite_decimal_connection(dbapi_connection: Any) -> None:
@@ -267,8 +325,7 @@ def register_sqlite_decimal_connection(dbapi_connection: Any) -> None:
     dbapi_connection.create_function("decimal_mul", 2, _sqlite_mul, deterministic=True)
     dbapi_connection.create_function("decimal_neg", 1, _sqlite_neg, deterministic=True)
     dbapi_connection.create_function("decimal_is_canonical", 3, _sqlite_is_canonical, deterministic=True)
-    dbapi_connection.create_aggregate("decimal_sum", 1, _DecimalSum)
-    dbapi_connection.create_aggregate("decimal_avg", 1, _DecimalAvg)
+    dbapi_connection.create_window_function("decimal_sum", 1, _DecimalWindowSum)
 
 
 @event.listens_for(Engine, "connect")
@@ -297,47 +354,73 @@ class ExactNumeric(TypeDecorator):
         """Comparador que compila aritmética decimal exacta por dialecto."""
 
         def __add__(self, other: Any) -> "decimal_add":
+            """Compila la suma a una expresión decimal exacta."""
             return decimal_add(self.expr, decimal_clause(other))
 
         def __radd__(self, other: Any) -> "decimal_add":
+            """Compila la suma con el operando decimal a la izquierda."""
             return decimal_add(decimal_clause(other), self.expr)
 
         def __sub__(self, other: Any) -> "decimal_sub":
+            """Compila la resta a una expresión decimal exacta."""
             return decimal_sub(self.expr, decimal_clause(other))
 
         def __rsub__(self, other: Any) -> "decimal_sub":
+            """Compila la resta con el operando decimal a la izquierda."""
             return decimal_sub(decimal_clause(other), self.expr)
 
         def __mul__(self, other: Any) -> "decimal_mul":
+            """Compila la multiplicación a una expresión decimal exacta."""
             return decimal_mul(self.expr, decimal_clause(other))
 
         def __rmul__(self, other: Any) -> "decimal_mul":
+            """Compila la multiplicación con el operando decimal a la izquierda."""
             return decimal_mul(decimal_clause(other), self.expr)
 
         def __neg__(self) -> "decimal_neg":
+            """Compila la negación a una expresión decimal exacta."""
             return decimal_neg(self.expr)
+
+        def __truediv__(self, other: Any) -> Any:
+            """Rechaza la división SQL: no conserva la precisión decimal."""
+            raise TypeError(
+                "La división SQL de valores decimales no conserva la precisión; "
+                "use average_decimal() o cuantice en el servicio de dominio."
+            )
+
+        def __rtruediv__(self, other: Any) -> Any:
+            """Rechaza la división SQL con el valor decimal a la derecha."""
+            raise TypeError(
+                "La división SQL de valores decimales no conserva la precisión; "
+                "use average_decimal() o cuantice en el servicio de dominio."
+            )
 
     comparator_factory = Comparator
 
     def __init__(self, precision: Optional[int] = None, scale: Optional[int] = None, **kwargs: Any) -> None:
+        """Conserva la precisión y escala declaradas para cada columna."""
         self.precision = precision
         self.scale = scale
         super().__init__(**kwargs)
 
     def load_dialect_impl(self, dialect: Any) -> Any:
+        """Usa TEXT exacto en SQLite y NUMERIC nativo en el resto de motores."""
         if dialect.name == "sqlite":
             return dialect.type_descriptor(Text(collation=DECIMAL_COLLATION))
         return dialect.type_descriptor(Numeric(self.precision, self.scale, asdecimal=True))
 
     def process_bind_param(self, value: Any, dialect: Any) -> Any:
+        """Valida y serializa el valor decimal al contrato del motor."""
         if value is None:
             return None
         decimal_value = coerce_decimal(value)
+        validate_numeric_domain(decimal_value, self.precision, self.scale)
         if dialect.name == "sqlite":
             return storage_text(decimal_value, self.precision, self.scale)
         return decimal_value
 
     def process_result_value(self, value: Any, dialect: Any) -> Any:
+        """Rechaza resultados aproximados y reconstruye el ``Decimal`` exacto."""
         if value is None:
             return None
         if dialect.name == "sqlite":
@@ -349,6 +432,8 @@ class ExactNumeric(TypeDecorator):
         return coerce_decimal(value)
 
     def process_literal_param(self, value: Any, dialect: Any) -> str:
+        """Serializa literales con el mismo contrato canónico que las columnas."""
+        del dialect
         decimal_value = coerce_decimal(value)
         return storage_text(decimal_value, self.precision, self.scale)
 
@@ -363,12 +448,29 @@ class DecimalExpression(TypeDecorator):
     impl = Numeric
     cache_ok = True
 
+    class Comparator(Numeric.Comparator):
+        """Comparador que aplica la collation numérica solo a comparaciones."""
+
+        def operate(self, op: Any, *other: Any, **kwargs: Any) -> Any:
+            """Envuelve las comparaciones decimales sin afectar agregados ni ventanas."""
+            if other and other[0] is not None and op in _NUMERIC_COMPARISON_OPERATORS:
+                return op(
+                    _NumericCollate(self.expr),
+                    *(decimal_clause(value) for value in other),
+                    **kwargs,
+                )
+            return super().operate(op, *other, **kwargs)
+
+    comparator_factory = Comparator
+
     def load_dialect_impl(self, dialect: Any) -> Any:
+        """Usa TEXT en SQLite y NUMERIC sin escala fija en el resto de motores."""
         if dialect.name == "sqlite":
             return dialect.type_descriptor(Text())
         return dialect.type_descriptor(Numeric(asdecimal=True))
 
     def process_bind_param(self, value: Any, dialect: Any) -> Any:
+        """Serializa un literal decimal exacto sin imponer la escala de una columna."""
         if value is None:
             return None
         decimal_value = coerce_decimal(value)
@@ -377,6 +479,7 @@ class DecimalExpression(TypeDecorator):
         return decimal_value
 
     def process_result_value(self, value: Any, dialect: Any) -> Any:
+        """Rechaza resultados aproximados de expresiones y agregados decimales."""
         if value is None:
             return None
         if dialect.name == "sqlite":
@@ -440,11 +543,28 @@ class decimal_sum(GenericFunction):
     type = DecimalExpression()
 
 
-class decimal_avg(GenericFunction):
-    """Promedio decimal exacto con división de precisión explícita."""
+class _NumericCollate(ColumnElement):
+    """Aplica la collation numérica de SQLite a una expresión decimal."""
 
-    inherit_cache = True
-    type = DecimalExpression()
+    __visit_name__ = "numeric_collate"
+
+    def __init__(self, expression: Any) -> None:
+        """Conserva la expresión cuya comparación debe ser numérica."""
+        self.expression = expression
+
+
+@compiles(_NumericCollate)
+@compiles(_NumericCollate, "postgresql")
+@compiles(_NumericCollate, "mysql")
+def _compile_numeric_collate(element: _NumericCollate, compiler: Any, **keyword: Any) -> str:
+    """Fuera de SQLite el tipo NUMERIC ya compara numéricamente."""
+    return compiler.process(element.expression, **keyword)
+
+
+@compiles(_NumericCollate, "sqlite")
+def _compile_numeric_collate_sqlite(element: _NumericCollate, compiler: Any, **keyword: Any) -> str:
+    """Fuerza la collation numérica solo en la comparación, no en el agregado."""
+    return f"{compiler.process(element.expression, **keyword)} COLLATE {DECIMAL_COLLATION}"
 
 
 @compiles(decimal_add)
@@ -457,7 +577,7 @@ def _compile_decimal_add(element: FunctionElement, compiler: Any, **keyword: Any
 
 @compiles(decimal_add, "sqlite")
 def _compile_decimal_add_sqlite(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
-    return f"decimal_add({compiler.process(element.clauses, **keyword)}) COLLATE {DECIMAL_COLLATION}"
+    return f"decimal_add({compiler.process(element.clauses, **keyword)})"
 
 
 @compiles(decimal_sub)
@@ -470,7 +590,7 @@ def _compile_decimal_sub(element: FunctionElement, compiler: Any, **keyword: Any
 
 @compiles(decimal_sub, "sqlite")
 def _compile_decimal_sub_sqlite(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
-    return f"decimal_sub({compiler.process(element.clauses, **keyword)}) COLLATE {DECIMAL_COLLATION}"
+    return f"decimal_sub({compiler.process(element.clauses, **keyword)})"
 
 
 @compiles(decimal_mul)
@@ -483,7 +603,7 @@ def _compile_decimal_mul(element: FunctionElement, compiler: Any, **keyword: Any
 
 @compiles(decimal_mul, "sqlite")
 def _compile_decimal_mul_sqlite(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
-    return f"decimal_mul({compiler.process(element.clauses, **keyword)}) COLLATE {DECIMAL_COLLATION}"
+    return f"decimal_mul({compiler.process(element.clauses, **keyword)})"
 
 
 @compiles(decimal_neg)
@@ -496,7 +616,7 @@ def _compile_decimal_neg(element: FunctionElement, compiler: Any, **keyword: Any
 
 @compiles(decimal_neg, "sqlite")
 def _compile_decimal_neg_sqlite(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
-    return f"decimal_neg({compiler.process(element.clauses, **keyword)}) COLLATE {DECIMAL_COLLATION}"
+    return f"decimal_neg({compiler.process(element.clauses, **keyword)})"
 
 
 @compiles(decimal_sum)
@@ -508,20 +628,7 @@ def _compile_decimal_sum(element: FunctionElement, compiler: Any, **keyword: Any
 
 @compiles(decimal_sum, "sqlite")
 def _compile_decimal_sum_sqlite(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
-    return f"decimal_sum({compiler.process(element.clauses, **keyword)}) COLLATE {DECIMAL_COLLATION}"
-
-
-@compiles(decimal_avg)
-@compiles(decimal_avg, "postgresql")
-@compiles(decimal_avg, "mysql")
-def _compile_decimal_avg(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
-    arguments = compiler.process(element.clauses, **keyword)
-    return f"(sum({arguments}) / count({arguments}))"
-
-
-@compiles(decimal_avg, "sqlite")
-def _compile_decimal_avg_sqlite(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
-    return f"decimal_avg({compiler.process(element.clauses, **keyword)}) COLLATE {DECIMAL_COLLATION}"
+    return f"decimal_sum({compiler.process(element.clauses, **keyword)})"
 
 
 def _argument_is_decimal(element: FunctionElement) -> bool:
@@ -533,6 +640,60 @@ def _argument_is_decimal(element: FunctionElement) -> bool:
     return isinstance(argument_type, (ExactNumeric, DecimalExpression))
 
 
+def _is_decimal_clause(clause: Any) -> bool:
+    """Indica si la cláusula participa en el contrato decimal exacto."""
+    return isinstance(getattr(clause, "type", None), (ExactNumeric, DecimalExpression))
+
+
+def _render_decimal_literal(clause: Any, compiler: Any, **keyword: Any) -> str:
+    """Compila un literal numérico como texto decimal cuando corresponde."""
+    if isinstance(clause, BindParameter) and isinstance(clause.value, (int, Decimal)):
+        return compiler.process(literal(Decimal(clause.value), type_=DecimalExpression()), **keyword)
+    return compiler.process(clause, **keyword)
+
+
+@compiles(Case, "sqlite")
+def _compile_case_sqlite(element: Case, compiler: Any, **keyword: Any) -> str:
+    """Compila ``CASE`` sin mezclar ramas decimales con literales numéricos.
+
+    Una rama decimal devuelve texto; si otra rama es un literal numérico,
+    SQLite lo entregaría como entero o ``REAL`` y el resultado perdería el
+    contrato exacto.
+    """
+    result_clauses = [result for _, result in element.whens]
+    if element.else_ is not None:
+        result_clauses.append(element.else_)
+    if not any(_is_decimal_clause(clause) for clause in result_clauses):
+        return compiler.visit_case(element, **keyword)
+    parts = ["CASE"]
+    if element.value is not None:
+        parts.append(compiler.process(element.value, **keyword))
+    for condition, result in element.whens:
+        parts.append(
+            f"WHEN {compiler.process(condition, **keyword)} " f"THEN {_render_decimal_literal(result, compiler, **keyword)}"
+        )
+    if element.else_ is not None:
+        parts.append(f"ELSE {_render_decimal_literal(element.else_, compiler, **keyword)}")
+    parts.append("END")
+    return " ".join(parts) + f" COLLATE {DECIMAL_COLLATION}"
+
+
+@compiles(coalesce, "sqlite")
+def _compile_coalesce_sqlite(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
+    """Compila ``coalesce`` sin mezclar texto decimal con literales numéricos.
+
+    Si algún argumento es decimal exacto, los literales enteros o decimales se
+    emiten como texto canónico. De lo contrario SQLite devolvería un valor
+    numérico (``REAL``) para el resultado del ``coalesce`` y el adaptador
+    rechazaría la lectura como pérdida de precisión.
+    """
+    clauses = list(element.clauses)
+    if not any(_is_decimal_clause(clause) for clause in clauses):
+        return compiler.visit_function(element, **keyword)
+    parts = [_render_decimal_literal(clause, compiler, **keyword) for clause in clauses]
+    return f"coalesce({', '.join(parts)}) COLLATE {DECIMAL_COLLATION}"
+
+
 @compiles(_sqlalchemy_sum, "sqlite")
 def _compile_sql_sum_sqlite(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
     """Compila ``sum()`` a suma exacta solo cuando el argumento es decimal.
@@ -542,7 +703,7 @@ def _compile_sql_sum_sqlite(element: FunctionElement, compiler: Any, **keyword: 
     """
     arguments = compiler.process(element.clauses, **keyword)
     if _argument_is_decimal(element):
-        return f"decimal_sum({arguments}) COLLATE {DECIMAL_COLLATION}"
+        return f"decimal_sum({arguments})"
     return f"sum({arguments})"
 
 
@@ -552,6 +713,7 @@ class CanonicalDecimalCheck(ColumnElement):
     __visit_name__ = "canonical_decimal_check"
 
     def __init__(self, column_name: str, precision: Optional[int], scale: Optional[int]) -> None:
+        """Guarda la columna y su contrato para compilar el CHECK canónico."""
         self.column_name = column_name
         self.precision = precision
         self.scale = scale
@@ -582,7 +744,7 @@ def _canonical_check_name(table_name: str, column_name: str) -> str:
     raw = f"ck_decimal_canonical_{table_name}_{column_name}"
     if len(raw) <= 64:
         return raw
-    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:10]
     return f"{raw[:53]}_{digest}"
 
 

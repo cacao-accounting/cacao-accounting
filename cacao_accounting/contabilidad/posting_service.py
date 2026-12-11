@@ -20,7 +20,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amounts_differ, currency_decimals
-from cacao_accounting.numbers import money_quantum, quantize_money
+from cacao_accounting.numbers import money_quantum, quantize_money, quantize_scale
 
 from cacao_accounting.database import (
     Accounts,
@@ -2433,7 +2433,7 @@ def _upsert_stock_bin(
         bin_row.reserved_qty = max(Decimal("0"), reserved_qty)
 
     if bin_row.actual_qty > 0:
-        bin_row.valuation_rate = bin_row.stock_value / bin_row.actual_qty
+        bin_row.valuation_rate = quantize_scale(bin_row.stock_value / bin_row.actual_qty, 9)
     else:
         bin_row.valuation_rate = Decimal("0")
 
@@ -2707,6 +2707,9 @@ def _create_stock_movement(
 
     if not warehouse:
         raise PostingError(_ERROR_INVENTARIO_REQUIERE_ALMACEN)
+    # La tasa es un snapshot de la columna Numeric(20, 9): se cuantiza en la
+    # frontera de persistencia sin alterar el valor ni el costo consumido.
+    valuation_rate = quantize_scale(_decimal_value(valuation_rate), 9)
     # #2373: las salidas que reducen el valor del lote comparten el lock de
     # valor por lote con los ajustes de qty=0.
     batch_id, batch_available = _batch_value_guard(document, line, warehouse, qty_change, _skip_layer_consumption)
@@ -2737,7 +2740,7 @@ def _create_stock_movement(
                 as_of_date=getattr(document, "posting_date", None),
             )
             source_layer_id = consumed_source_layer
-            valuation_rate = cost_rate
+            valuation_rate = quantize_scale(cost_rate, 9)
             value_change = -cost_amount
             line._inventory_cost_amount = cost_amount
             line._consumed_layers = consumed_layers
@@ -2755,7 +2758,7 @@ def _create_stock_movement(
             )
             cost_amount = cost_rate * abs(qty_change)
             line._inventory_cost_amount = cost_amount
-            valuation_rate = cost_rate
+            valuation_rate = quantize_scale(cost_rate, 9)
             value_change = -cost_amount
             consumed_layers = []
             line._consumed_layers = consumed_layers
@@ -2927,7 +2930,7 @@ def _reconciliation_valuation(
         )
         line._inventory_cost_amount = abs(fifo_value_change)
     else:
-        valuation_rate = value_change / qty_change if qty_change != 0 else Decimal("0")
+        valuation_rate = quantize_scale(value_change / qty_change, 9) if qty_change != 0 else Decimal("0")
     return valuation_rate, fifo_value_change
 
 
@@ -2970,7 +2973,7 @@ def _add_reconciliation_valuation_layers(
                 StockValuationLayer(
                     **layer_kwargs,
                     qty=Decimal("0"),
-                    rate=stock_value_after / qty_after if qty_after > 0 else Decimal("0"),
+                    rate=quantize_scale(stock_value_after / qty_after, 9) if qty_after > 0 else Decimal("0"),
                     stock_value_difference=value_adjustment,
                     remaining_qty=max(qty_after, Decimal("0")),
                     remaining_stock_value=max(stock_value_after, Decimal("0")),
@@ -3022,7 +3025,7 @@ def _create_stock_reconciliation_movement(document: StockEntry, line: StockEntry
     )
     if qty_change != 0:
         update_serial_state(line, outgoing=qty_change < 0, warehouse=warehouse)
-    valuation_rate_after = stock_value_after / qty_after if qty_after > 0 else Decimal("0")
+    valuation_rate_after = quantize_scale(stock_value_after / qty_after, 9) if qty_after > 0 else Decimal("0")
     _add_reconciliation_valuation_layers(
         document,
         line,
@@ -3290,7 +3293,7 @@ def _movement_inflow_receipt(document: StockEntry, line: Any, purpose: str, qty:
     # desalineados (#1873, #1891).
     if qty > 0 and value <= 0:
         raise PostingError(_("La entrada de inventario requiere un valor funcional mayor que cero."))
-    valuation_rate = value / qty if qty else valuation_rate
+    valuation_rate = quantize_scale(value / qty, 9) if qty else valuation_rate
     line._inventory_cost_amount = value
     return _create_stock_movement(
         document=document,
@@ -3950,7 +3953,7 @@ def _incoming_stock_values(
         value_change = _delivery_return_cost(document, line, warehouse, qty_change)
         line._inventory_cost_amount = value_change
     valuation_rate = (
-        value_change / qty_change
+        quantize_scale(value_change / qty_change, 9)
         if qty_change != 0
         else _decimal_value(line.valuation_rate or getattr(line, "rate", None) or 0)
     )
@@ -3983,16 +3986,17 @@ def _create_stock_ledger_for_document(
         if is_purchase_return:
             cost_amount, source_layer_id = _purchase_return_cost(document, line, warehouse, abs(qty_change))
             cost_rate = (cost_amount / abs(qty_change)) if qty_change != 0 else Decimal("0")
-            valuation_rate = cost_rate
+            valuation_rate = quantize_scale(cost_rate, 9)
             value_change = -cost_amount
         else:
             cost_amount, cost_rate, source_layer_id, consumed_layers = _outgoing_stock_values(
                 document, line, warehouse, qty_change, item
             )
-            valuation_rate = cost_rate
+            valuation_rate = quantize_scale(cost_rate, 9)
             value_change = -cost_amount
     else:
         value_change, valuation_rate = _incoming_stock_values(document, line, warehouse, qty_change, value_change)
+        valuation_rate = quantize_scale(valuation_rate, 9)
 
     update_serial_state(line, outgoing=qty_change < 0, warehouse=warehouse)
     delivery_order_id = document.sales_order_id if isinstance(document, (DeliveryNote, SalesInvoice)) else None
@@ -4073,7 +4077,7 @@ def _create_delivery_return_movements(
     for entry in composition:
         entry_qty = entry["qty"]
         entry_cost = _quantize_inventory_value(document, entry["qty"] * entry["rate"])
-        entry_rate = entry_cost / entry_qty if entry_qty else Decimal("0")
+        entry_rate = quantize_scale(entry_cost / entry_qty, 9) if entry_qty else Decimal("0")
         movements.extend(
             _create_stock_movement(
                 document=document,
@@ -4300,7 +4304,7 @@ def _add_multi_layer_restoration(
         value = remaining_value if is_last else min(qty * Decimal(str(part["rate"])), remaining_value)
         if qty <= 0:
             continue
-        rate = value / qty if qty else Decimal("0")
+        rate = quantize_scale(value / qty, 9) if qty else Decimal("0")
         database.session.add(
             StockValuationLayer(
                 item_code=movement.item_code,
@@ -4388,7 +4392,7 @@ def _create_stock_reversal(
     # both quantity and value, so its layer rate must come from that restored
     # value rather than from the exhausted bin snapshot.
     if qty_change > 0 and value_change > 0:
-        valuation_rate = value_change / qty_change
+        valuation_rate = quantize_scale(value_change / qty_change, 9)
     posting_date = cancellation_date
     # La ruta de cancelación valida el conjunto completo bajo lock. Un caller
     # directo conserva la guarda individual para no crear un prefijo negativo.

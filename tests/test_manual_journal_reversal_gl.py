@@ -56,7 +56,12 @@ def _prepare_multibook_reversal_inputs() -> None:
     database.session.add_all(
         [
             ExchangeRate(origin="USD", destination="NIO", rate=Decimal("37.50"), date=date(2026, 6, 1)),
-            ExchangeRate(origin="NIO", destination="USD", rate=Decimal("1") / Decimal("37.50"), date=date(2026, 6, 1)),
+            ExchangeRate(
+                origin="NIO",
+                destination="USD",
+                rate=(Decimal("1") / Decimal("37.50")).quantize(Decimal("0.000000001")),
+                date=date(2026, 6, 1),
+            ),
         ]
     )
     database.session.commit()

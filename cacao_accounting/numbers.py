@@ -38,6 +38,17 @@ def quantize_money(amount: Decimal, currency_decimals: int) -> Decimal:
     return amount.quantize(money_quantum(currency_decimals), rounding=ROUND_HALF_EVEN)
 
 
+def quantize_scale(amount: Decimal, scale: int) -> Decimal:
+    """Cuantiza al contrato de una columna ``Numeric(p, s)`` con modo explícito.
+
+    Se usa únicamente en fronteras que ya decidieron almacenar con esa escala;
+    no sustituye la cuantización monetaria del servicio de dominio.
+    """
+    if isinstance(scale, bool) or not isinstance(scale, int) or scale < 0:
+        raise ValueError("scale must be a non-negative integer")
+    return amount.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_HALF_EVEN)
+
+
 def coerce_decimal(
     value: Any,
     field_name: str,

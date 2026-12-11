@@ -20,7 +20,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm.attributes import set_committed_value
 
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
-from cacao_accounting.numbers import money_quantum
+from cacao_accounting.numbers import money_quantum, quantize_scale
 from cacao_accounting.database import (
     ARAPLedgerBookEntry,
     ARAPLedgerEntry,
@@ -157,7 +157,7 @@ def _add_book_entry(
     if not amount:
         return
     document_amount = _decimal(movement.document_amount)
-    exchange_rate = abs(amount / document_amount) if document_amount else Decimal("1")
+    exchange_rate = quantize_scale(abs(amount / document_amount), 9) if document_amount else Decimal("1")
     if movement.ledger_type == "AR":
         debit = amount if amount > 0 else Decimal("0")
         credit = -amount if amount < 0 else Decimal("0")
