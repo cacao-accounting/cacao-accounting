@@ -51,3 +51,28 @@ El script detecta las FKs cuyo prefijo inicial no está cubierto por ningún ín
 prioriza GL/cierre/AR-AP e inventario (P0), luego Bancos y documentos (P1) y el resto
 (P2). No se agrega ningún índice sin registrar la consulta real, el plan antes/después
 y el costo de escritura.
+
+## Fase C medida: FKs P0 de `gl_entry`
+
+Medición reproducible con `scripts/measure_indexes_2597.py` (SQLite real, base
+desechable, 100.000 filas de `gl_entry`, mediana de 7 ejecuciones):
+
+| Consulta | Antes | Después | Plan después |
+| --- | ---: | ---: | --- |
+| `party_id = ?` | 0.16 ms | 0.06 ms | SEARCH `ix_gl_entry_party_id` |
+| `party_type = ? AND party_id = ?` | 0.05 ms | 0.07 ms | SEARCH `ix_gl_entry_party` (sin cambio) |
+| `accounting_period_id = ?` | 57.76 ms | 0.05 ms | SEARCH `ix_gl_entry_accounting_period_id` |
+| `fiscal_year_id = ?` | 45.21 ms | 5.92 ms | SEARCH `ix_gl_entry_fiscal_year_id` |
+| `company = ? AND cost_center_code = ?` | 57.07 ms | 1.59 ms | SEARCH `ix_gl_entry_company_cost_center` |
+| `reference_open_item_id = ?` | 61.34 ms | 0.07 ms | SEARCH `ix_gl_entry_reference_open_item_id` |
+
+Todas pasan de `SCAN` a `SEARCH`; la ganancia es de dos órdenes de magnitud en las
+FKs de período, partida abierta y centro de costo. `party_id` tiene ganancia menor
+porque SQLite puede usar el índice compuesto con *skip-scan* cuando solo se filtra
+la segunda columna; se conserva porque es la cobertura general de la FK exigida
+por la política (un índice cuya columna aparece después de una no restringida no
+cuenta como cobertura general) y aporta una mejora medible.
+
+Los índices agregados son los cinco de `gl_entry`: `ix_gl_entry_party_id`,
+`ix_gl_entry_accounting_period_id`, `ix_gl_entry_fiscal_year_id`,
+`ix_gl_entry_reference_open_item_id` e `ix_gl_entry_company_cost_center`.

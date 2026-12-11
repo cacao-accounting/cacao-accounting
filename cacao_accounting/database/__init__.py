@@ -4653,6 +4653,7 @@ class GLEntry(database.Model):  # type: ignore[name-defined]
         database.Index("ix_gl_entry_voucher", "voucher_type", "voucher_id"),
         database.Index("ix_gl_entry_party", "party_type", "party_id"),
         database.Index("ix_gl_entry_company_date", "company", "posting_date"),
+        database.Index("ix_gl_entry_company_cost_center", "company", "cost_center_code"),
         database.Index("ix_gl_entry_ledger", "ledger_id", "posting_date"),
         database.Index("ix_gl_entry_report_scope", "company", "ledger_id", "posting_date", "account_id"),
         database.Index("ix_gl_entry_reversal", "reversal_of"),
@@ -4704,7 +4705,10 @@ class GLEntry(database.Model):  # type: ignore[name-defined]
     # Tercero (AR/AP) — requerido si la cuenta es receivable o payable
     party_type = database.Column(database.String(20), nullable=True)
     party_id = database.Column(
-        database.String(26), database.ForeignKey(PARTY_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+        database.String(26),
+        database.ForeignKey(PARTY_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+        index=True,
     )
     bank_account_id = database.Column(
         database.String(26),
@@ -4724,17 +4728,24 @@ class GLEntry(database.Model):  # type: ignore[name-defined]
     )
     # Periodo fiscal
     fiscal_year_id = database.Column(
-        database.String(26), database.ForeignKey(FISCAL_YEAR_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+        database.String(26),
+        database.ForeignKey(FISCAL_YEAR_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+        index=True,
     )
     accounting_period_id = database.Column(
         database.String(26),
         database.ForeignKey(ACCOUNTING_PERIOD_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
+        index=True,
     )
     reference_type = database.Column(database.String(50), nullable=True, index=True)
     reference_name = database.Column(database.String(100), nullable=True, index=True)
     reference_open_item_id = database.Column(
-        database.String(26), database.ForeignKey(AR_AP_OPEN_ITEM_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+        database.String(26),
+        database.ForeignKey(AR_AP_OPEN_ITEM_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+        index=True,
     )
     economic_line_id = database.Column(database.String(26), nullable=True, index=True)
     # Dimensiones analiticas de primer nivel
