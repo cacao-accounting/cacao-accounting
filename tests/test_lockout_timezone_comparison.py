@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-AHORA_UTC = datetime(2026, 11, 23, 12, 0)
+AHORA_UTC = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
 
 
 def test_lockout_aware_futuro_bloquea(app, monkeypatch):

@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 from cacao_accounting.database import database
 from cacao_accounting.imports.models import ImportBatch
@@ -19,7 +19,8 @@ class RelojConDesfase(datetime):
     def now(cls, tz=None):
         """Devuelve un instante fijo en UTC o el mismo instante en hora local."""
         if tz is None:
-            return cls(2026, 11, 1, 15, 0)
+            # Hora local del usuario (UTC-6): usarla daría un corte erróneo.
+            return cls(2026, 11, 1, 15, 0, tzinfo=timezone(timedelta(hours=-6)))
         return cls(2026, 11, 1, 21, 0, tzinfo=UTC)
 
 
@@ -42,8 +43,8 @@ def test_recupera_lote_vencido_aunque_la_hora_local_este_atrasada(entorno_contab
     """Son las 21:00 UTC (15:00 local): un lote de 16:00 UTC ya excedió 4 horas."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        vencido = _lote("cacao", datetime(2026, 11, 1, 16, 0))
-        activo = _lote("cacao", datetime(2026, 11, 1, 19, 0))
+        vencido = _lote("cacao", datetime(2026, 11, 1, 16, 0, tzinfo=UTC))
+        activo = _lote("cacao", datetime(2026, 11, 1, 19, 0, tzinfo=UTC))
         database.session.commit()
         vencido_id = vencido.id
         activo_id = activo.id

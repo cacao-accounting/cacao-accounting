@@ -72,7 +72,7 @@ def test_partial_import_recovery_resumes_without_duplicate_documents(app, tmp_pa
         assert database.session.execute(database.select(Party).filter_by(name=committed_name)).scalar_one_or_none()
 
         failed = database.session.get(ImportBatch, batch_id)
-        failed.started_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=5)
+        failed.started_at = datetime.now(UTC) - timedelta(hours=5)
         database.session.commit()
         assert recover_crashed_batches() >= 1
 
@@ -134,7 +134,7 @@ def test_partial_import_rejects_changed_source_without_replacing_evidence(app, t
         with path.open("a", encoding="utf-8", newline="") as source:
             csv.writer(source).writerow([f"Cliente {suffix} tercero"])
         crashed = database.session.get(ImportBatch, batch.id)
-        crashed.started_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=5)
+        crashed.started_at = datetime.now(UTC) - timedelta(hours=5)
         database.session.commit()
         recover_crashed_batches()
 

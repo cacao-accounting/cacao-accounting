@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -114,7 +114,7 @@ def _escenario(entorno_contable_aislado):
                 status="active",
                 # La asignación existe en borrador antes del corte; solo se
                 # contabiliza el pago el 15 de junio.
-                created=datetime(2026, 5, 20),
+                created=datetime(2026, 5, 20, tzinfo=timezone.utc),
             )
         )
         database.session.add(

@@ -51,7 +51,7 @@ def test_commit_interno_del_adapter_renueva_el_lease(app, entorno_contable, monk
     """Un commit interno durante un documento largo evita una recuperación prematura."""
     del entorno_contable
     # MySQL DATETIME stores second precision; align fixed times across supported backends.
-    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    now = datetime.now(UTC).replace(microsecond=0)
     advanced_time = now + timedelta(hours=5)
 
     with app.app_context():
@@ -78,7 +78,7 @@ def test_commit_interno_del_adapter_renueva_el_lease(app, entorno_contable, monk
             @staticmethod
             def persist_document(_document):
                 """Commit an error row like a domain service committing internally."""
-                monkeypatch.setattr(import_service, "_utc_now_naive", lambda: advanced_time)
+                monkeypatch.setattr(import_service, "_utc_now", lambda: advanced_time)
                 database.session.add(ImportBatchError(batch_id=batch_id, error_type="TEST_DOCUMENT", message="Persistido"))
                 database.session.commit()
 
@@ -116,7 +116,7 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
     batch_id = ""
     currency_created = False
     # MySQL DATETIME stores second precision; keep the exact expected lease portable.
-    lease_time = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    lease_time = datetime.now(UTC).replace(microsecond=0)
 
     with application.app_context():
         sufijo = uuid4().hex[:6].upper()
@@ -150,7 +150,7 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
 
     # pylint: disable=protected-access  # Signals when recovery reaches the row claim.
     original_claim = recovery._claim_expired_batch
-    monkeypatch.setattr(import_service, "_utc_now_naive", lambda: lease_time)
+    monkeypatch.setattr(import_service, "_utc_now", lambda: lease_time)
 
     def observe_recovery_claim(candidate_id, timeout_limit):
         if candidate_id == batch_id:

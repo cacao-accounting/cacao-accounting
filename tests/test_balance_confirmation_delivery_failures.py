@@ -177,8 +177,8 @@ def test_falla_individual_conserva_credenciales_previas(confirmation_status, res
             assert failed.token_hash == hashlib.sha256(old_tokens["failed@example.test"].encode()).hexdigest()
             assert failed.verification_code_hash == hashlib.sha256(CODIGO_PREVIO.encode("ascii")).hexdigest()
             assert failed.status == previous_status
-            expected_sent_at = previous_sent_at.replace(tzinfo=None) if previous_sent_at else None
-            assert failed.sent_at == expected_sent_at
+            # El contrato #2599 entrega instantes UTC aware al leer la base.
+            assert failed.sent_at == previous_sent_at
             assert failed.failed_attempts == (3 if resend else 0)
 
         body = sent_bodies["ok@example.test"]

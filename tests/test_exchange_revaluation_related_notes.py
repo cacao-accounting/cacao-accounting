@@ -9,7 +9,7 @@ de transacciones en su saldo abierto y en su valor contable anterior.
 
 # pylint: disable=duplicate-code,too-many-arguments,too-many-positional-arguments
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -105,7 +105,7 @@ def _gl(
 
 def _scenario(
     note_cancelled_at: datetime | None = None,
-    relation_created: datetime = datetime(2026, 5, 20),
+    relation_created: datetime = datetime(2026, 5, 20, tzinfo=timezone.utc),
 ) -> tuple[str, str, list[str]]:
     """Crea factura de 100, nota de crédito de 25 y su evidencia GL."""
     party_id = _customer_id()
@@ -189,7 +189,7 @@ def test_revaluacion_sin_cambio_de_tasa_no_ajusta_la_factura_con_nota(entorno_co
 
 def _purchase_scenario(
     note_cancelled_at: datetime | None = None,
-    relation_created: datetime = datetime(2026, 5, 20),
+    relation_created: datetime = datetime(2026, 5, 20, tzinfo=timezone.utc),
 ) -> tuple[str, str, list[str], str]:
     """Crea factura de compra de 100, nota de crédito de 25 y su evidencia GL."""
     supplier = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
@@ -259,7 +259,7 @@ def test_nota_de_venta_cancelada_despues_del_corte_conserva_el_valor(entorno_con
     """La nota vigente al corte sigue restando aunque se anule después."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        invoice_id, receivable_id, ledger_ids = _scenario(datetime(2026, 6, 10))
+        invoice_id, receivable_id, ledger_ids = _scenario(datetime(2026, 6, 10, tzinfo=timezone.utc))
 
         for ledger_id in ledger_ids:
             carrying = _document_carrying_value_in_ledger(
@@ -285,7 +285,7 @@ def test_nota_de_venta_cancelada_antes_del_corte_se_excluye(entorno_contable_ais
     """Una nota anulada antes del corte no forma parte del valor histórico."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        invoice_id, receivable_id, ledger_ids = _scenario(datetime(2026, 5, 10))
+        invoice_id, receivable_id, ledger_ids = _scenario(datetime(2026, 5, 10, tzinfo=timezone.utc))
 
         for ledger_id in ledger_ids:
             carrying = _document_carrying_value_in_ledger(
@@ -305,7 +305,7 @@ def test_nota_de_compra_cancelada_despues_del_corte_conserva_el_valor(entorno_co
     """La nota de compra vigente al corte también se reconstruye en el pasivo."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        invoice_id, payable_id, ledger_ids, _note_id_value = _purchase_scenario(datetime(2026, 6, 10))
+        invoice_id, payable_id, ledger_ids, _note_id_value = _purchase_scenario(datetime(2026, 6, 10, tzinfo=timezone.utc))
 
         for ledger_id in ledger_ids:
             carrying = _document_carrying_value_in_ledger(
@@ -325,7 +325,7 @@ def test_nota_aplicada_despues_del_corte_se_excluye(entorno_contable_aislado):
     """Una relación activa creada después del corte no altera el valor histórico."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        invoice_id, receivable_id, ledger_ids = _scenario(relation_created=datetime(2026, 6, 10))
+        invoice_id, receivable_id, ledger_ids = _scenario(relation_created=datetime(2026, 6, 10, tzinfo=timezone.utc))
 
         for ledger_id in ledger_ids:
             carrying = _document_carrying_value_in_ledger(
