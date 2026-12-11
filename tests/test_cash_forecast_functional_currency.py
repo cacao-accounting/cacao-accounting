@@ -113,7 +113,7 @@ def test_matriz_falla_si_moneda_funcional_esta_inactiva(entorno_contable_aislado
             get_cash_forecast_matrix(company, forecast_id, today_date=date(2026, 5, 15))
 
 
-def test_conversion_del_pronostico_valida_tasas_directas_inversas_y_ausentes(entorno_contable_aislado):
+def test_conversion_del_pronostico_valida_tasas_directas_inversas_y_ausentes(entorno_contable_aislado, monkeypatch):
     """El pronóstico acepta tasas válidas y rechaza tasas ausentes o inválidas."""
     app = entorno_contable_aislado.app
     with app.app_context():
@@ -149,14 +149,14 @@ def test_conversion_del_pronostico_valida_tasas_directas_inversas_y_ausentes(ent
         database.session.commit()
         assert get_base_amount(Decimal("100"), origin, destination, date(2026, 5, 15)) == Decimal("300")
 
-        database.session.add(
-            ExchangeRate(
-                origin=origin,
-                destination=destination,
-                date=date(2026, 5, 15),
-                rate=Decimal("0"),
-            )
+        # El CHECK del esquema impide persistir tasas no positivas (#2598);
+        # se simula la lectura inválida para cubrir la guarda del servicio.
+        from cacao_accounting.document_flow import currency_resolver
+
+        monkeypatch.setattr(
+            currency_resolver,
+            "resolve_conversion_rate",
+            lambda *args, **kwargs: (_ for _ in ()).throw(currency_resolver.InvalidConversionRateError("El tipo de cambio debe ser mayor que cero.")),
         )
-        database.session.commit()
         with pytest.raises(CashForecastConversionError, match="tipo de cambio"):
             get_base_amount(Decimal("100"), origin, destination, date(2026, 5, 15))

@@ -133,7 +133,7 @@ def test_reglas_reales_obtienen_mismo_importe_y_concilian(entorno_contable_aisla
 
 
 @pytest.mark.parametrize("inverse_rate", [Decimal("36"), None, Decimal("0")])
-def test_candidato_gl_usa_tasa_historica_y_omite_sin_tasa_valida(entorno_contable_aislado, inverse_rate):
+def test_candidato_gl_usa_tasa_historica_y_omite_sin_tasa_valida(entorno_contable_aislado, inverse_rate, monkeypatch):
     """GL NIO 360 matches USD 10 by inverse rate and skips absent or invalid quotes."""
     with entorno_contable_aislado.app.app_context():
         for code, name in (("NIO", "Córdoba"), ("USD", "Dólar")):
@@ -174,7 +174,7 @@ def test_candidato_gl_usa_tasa_historica_y_omite_sin_tasa_valida(entorno_contabl
         )
         database.session.add(bank_account)
         database.session.flush()
-        if inverse_rate is not None:
+        if inverse_rate is not None and inverse_rate > 0:
             rate = database.session.execute(
                 select(ExchangeRate).filter_by(origin="USD", destination="NIO", date=FECHA.replace(day=1))
             ).scalar_one_or_none()
@@ -183,6 +183,15 @@ def test_candidato_gl_usa_tasa_historica_y_omite_sin_tasa_valida(entorno_contabl
                 database.session.add(rate)
             else:
                 rate.rate = inverse_rate
+        elif inverse_rate is not None:
+            # El CHECK del esquema impide persistir tasas no positivas (#2598);
+            # se simula la lectura inválida para cubrir la omisión del candidato.
+            from cacao_accounting.document_flow import currency_resolver
+
+            def _tasa_invalida(*_args, **_kwargs):
+                raise currency_resolver.InvalidConversionRateError("El tipo de cambio debe ser mayor que cero.")
+
+            monkeypatch.setattr(currency_resolver, "resolve_conversion_rate", _tasa_invalida)
         gl_entry = GLEntry(
             posting_date=FECHA,
             company="cacao",
