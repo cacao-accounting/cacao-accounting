@@ -12,7 +12,7 @@ usuario, igual que el listado de ``/admin/me/pending-approvals``.
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -444,7 +444,7 @@ def _agregar_solicitudes_paginadas(application, cantidad: int = 25) -> None:
     """Siembra solicitudes visibles con orden temporal estable para la bandeja."""
     # La bandeja ordena por created_at descendente. Una base fija futura hace
     # que el orden no dependa de la hora de ejecución.
-    base_temporal = datetime(2099, 1, 1)
+    base_temporal = datetime(2099, 1, 1, tzinfo=timezone.utc)
     with application.app_context():
         for indice in range(cantidad):
             factura = SalesInvoice(
