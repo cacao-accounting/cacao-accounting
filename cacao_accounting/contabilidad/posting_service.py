@@ -672,12 +672,17 @@ def _resolve_gl_amounts(
     exchange_rate = _entry_exchange_rate(context, exchange_rate)
     debit_in_ac = debit if debit_in_ac is None else debit_in_ac
     credit_in_ac = credit if credit_in_ac is None else credit_in_ac
+    # Los importes se calculan con la tasa exacta; la tasa que se persiste es
+    # un snapshot en la escala 9 de la columna. Cuantizarla solo aquí evita
+    # rechazar por escala un producto de tasas (p. ej. 0.9 * 0.027777778)
+    # sin alterar los importes contables ya cuantizados por moneda.
+    stored_rate = quantize_scale(exchange_rate, 9) if exchange_rate is not None else None
     return (
         _ledger_amount(context, debit, debit_in_ac, exchange_rate),
         _ledger_amount(context, credit, credit_in_ac, exchange_rate),
         debit_in_ac,
         credit_in_ac,
-        exchange_rate,
+        stored_rate,
     )
 
 
