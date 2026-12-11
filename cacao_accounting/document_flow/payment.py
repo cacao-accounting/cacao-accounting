@@ -46,6 +46,7 @@ from cacao_accounting.database import (
     SalesOrder,
     database,
 )
+from cacao_accounting.database.utc import utcnow
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amount_exceeds, quantize_currency_amount
 from cacao_accounting.document_flow.registry import normalize_doctype, payment_reference_affects_arap
 from cacao_accounting.document_flow.repository import decimal_or_zero, document_matches_type
@@ -599,7 +600,7 @@ def _note_relation_amount_subquery(
             DocumentRelation.source_id == document_id,
             _relation_active_at_cutoff(as_of_date),
             (
-                DocumentRelation.created <= func.current_timestamp()
+                DocumentRelation.created <= utcnow()
                 if current_view
                 else DocumentRelation.created < _cutoff_exclusive_start(as_of_date)
             ),
@@ -709,7 +710,7 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date, *, current_v
                 DocumentRelation.relation_type == "invoice_reversal",
                 _relation_active_at_cutoff(as_of_date),
                 (
-                    DocumentRelation.created <= func.current_timestamp()
+                    DocumentRelation.created <= utcnow()
                     if current_view
                     else DocumentRelation.created < _cutoff_exclusive_start(as_of_date)
                 ),
