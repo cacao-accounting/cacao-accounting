@@ -20,7 +20,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amounts_differ, currency_decimals
-from cacao_accounting.numbers import money_quantum, quantize_money, quantize_scale
+from cacao_accounting.numbers import money_quantum, quantize_money, quantize_exchange_rate, quantize_scale
 
 from cacao_accounting.database import (
     Accounts,
@@ -676,7 +676,7 @@ def _resolve_gl_amounts(
     # un snapshot en la escala 9 de la columna. Cuantizarla solo aquí evita
     # rechazar por escala un producto de tasas (p. ej. 0.9 * 0.027777778)
     # sin alterar los importes contables ya cuantizados por moneda.
-    stored_rate = quantize_scale(exchange_rate, 9) if exchange_rate is not None else None
+    stored_rate = quantize_exchange_rate(exchange_rate) if exchange_rate else exchange_rate
     return (
         _ledger_amount(context, debit, debit_in_ac, exchange_rate),
         _ledger_amount(context, credit, credit_in_ac, exchange_rate),

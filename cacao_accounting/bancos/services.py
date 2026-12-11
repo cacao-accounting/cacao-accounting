@@ -25,7 +25,7 @@ from cacao_accounting.currency_precision import (
     currency_decimals as configured_currency_decimals,
     quantize_currency_amount,
 )
-from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import coerce_decimal, quantize_exchange_rate
 from cacao_accounting.default_scope import lock_default_scope
 
 from cacao_accounting.bancos.reconciliation_service import (
@@ -4088,7 +4088,7 @@ def _resolve_payment_exchange_rate(payload: PaymentPayload, payment_currency: st
     company_currency = company_entity.currency if company_entity else None
     posting_date_raw = payload.get("posting_date")
     if company_currency and payment_currency != company_currency and posting_date_raw:
-        return historical_conversion_rate(payment_currency, company_currency, posting_date_raw)
+        return quantize_exchange_rate(historical_conversion_rate(payment_currency, company_currency, posting_date_raw))
     return Decimal("1")
 
 

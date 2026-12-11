@@ -18,7 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm.exc import StaleDataError
 
 from cacao_accounting.exceptions import flash_error
-from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import coerce_decimal, quantize_exchange_rate
 from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.form_lines import form_line_items
@@ -2956,7 +2956,7 @@ def _purchase_exchange_rate(company: str | None, posting_date: Any, transaction_
             _("El tipo de cambio para %(source)s -> %(target)s debe ser positivo.")
             % {"source": transaction_currency, "target": entity.currency}
         )
-    return exchange_rate
+    return quantize_exchange_rate(exchange_rate)
 
 
 PURCHASE_AUDIT_FIELDS = (

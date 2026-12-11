@@ -20,7 +20,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm.attributes import set_committed_value
 
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
-from cacao_accounting.numbers import money_quantum, quantize_scale
+from cacao_accounting.numbers import money_quantum, quantize_exchange_rate
 from cacao_accounting.database import (
     ARAPLedgerBookEntry,
     ARAPLedgerEntry,
@@ -157,7 +157,7 @@ def _add_book_entry(
     if not amount:
         return
     document_amount = _decimal(movement.document_amount)
-    exchange_rate = quantize_scale(abs(amount / document_amount), 9) if document_amount else Decimal("1")
+    exchange_rate = quantize_exchange_rate(abs(amount / document_amount)) if document_amount else Decimal("1")
     if movement.ledger_type == "AR":
         debit = amount if amount > 0 else Decimal("0")
         credit = -amount if amount < 0 else Decimal("0")
@@ -172,7 +172,7 @@ def _add_book_entry(
         book_currency=book.currency,
         document_amount=document_amount,
         book_amount=amount,
-        exchange_rate=exchange_rate or Decimal("1"),
+        exchange_rate=exchange_rate,
         debit=debit,
         credit=credit,
         gl_entry_id=getattr(gl_entry, "id", None),
@@ -497,7 +497,7 @@ def _book_exchange_rate(company: str, source: str, target: str, posting_date: da
     if inverse_rate is not None:
         # La tasa inversa se persiste en una columna de escala 9: se cuantiza
         # en esta frontera con el mismo contrato que el resolver de moneda.
-        return quantize_scale(Decimal("1") / inverse_rate, 9)
+        return quantize_exchange_rate(Decimal("1") / inverse_rate)
     company_currency = database.session.execute(select(Entity.currency).where(Entity.code == company)).scalar_one_or_none()
     fallback_rate = _positive_finite_rate(fallback)
     if target == company_currency and fallback_rate is not None:
