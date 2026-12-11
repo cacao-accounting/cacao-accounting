@@ -4,7 +4,7 @@
 """Modulo de Caja y Bancos."""
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from decimal import Decimal
 
@@ -112,6 +112,7 @@ from cacao_accounting.ledger_queries import primary_ledger_id
 
 
 from cacao_accounting.audit_trail_service import log_create
+from cacao_accounting.database.utc import utcnow
 
 LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_ = "La cuenta bancaria seleccionada no tiene moneda configurada."
 LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA = "La estructura del pago no es válida."
@@ -636,7 +637,9 @@ def petty_cash_open_vouchers_total(petty_cash: PettyCashAccount, as_of_date=None
         PettyCashVoucher.petty_cash_id == petty_cash.id
     )
     if as_of_date is not None:
-        cutoff_start = datetime.combine(as_of_date + timedelta(days=1), time.min)
+        # Frontera UTC explícita del corte de reporte; la fecha civil de
+        # posteo no se convierte (#2599).
+        cutoff_start = datetime.combine(as_of_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
         settled_expense_after_cutoff = database.exists(
             database.select(PettyCashExpense.id).where(
                 PettyCashExpense.id == PettyCashVoucher.expense_id,
@@ -1280,7 +1283,7 @@ def _apply_voucher_status_effects(voucher: PettyCashVoucher, new_status: str, pr
         if previous_status == "entregado":
             voucher.delivered_on = voucher.delivered_on or voucher.posting_date
         voucher.docstatus = 2
-        voucher.cancelled_at = database.func.now()
+        voucher.cancelled_at = utcnow()
     elif new_status == "entregado":
         voucher.docstatus = 1
         voucher.delivered_on = voucher.delivered_on or date.today()

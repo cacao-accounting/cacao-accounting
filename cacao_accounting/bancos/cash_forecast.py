@@ -33,6 +33,7 @@ from cacao_accounting.bancos.cash_forecast_service import (
     validate_forecast_entry_date,
 )
 from cacao_accounting.i18n import _, _l
+from cacao_accounting.database.utc import utcnow
 
 CASH_FORECAST_DETAIL_ENDPOINT = "bancos.cash_forecast_detail"
 BANCOS_PREFIX = "bancos.bancos_"
@@ -242,7 +243,7 @@ def cash_forecast_approve(forecast_id):
 
     forecast.status = "Approved"
     forecast.approved_by = getattr(current_user, "id", None)
-    forecast.approved_at = database.func.now()
+    forecast.approved_at = utcnow()
     database.session.commit()
     flash(_("Pronóstico de flujo de caja aprobado con éxito."), "success")
     return redirect(url_for(CASH_FORECAST_DETAIL_ENDPOINT, forecast_id=forecast.id))

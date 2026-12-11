@@ -31,13 +31,13 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.engine import Engine
-from sqlalchemy.dialects.mysql import DATETIME as MySQLDateTime
 from sqlalchemy.orm import declared_attr, validates
 from sqlalchemy.orm.state import InstanceState
 from ulid import ULID
 
 from cacao_accounting.dimension_identity import normalize_dimension_value
 from cacao_accounting.database.decimal import ExactNumeric
+from cacao_accounting.database.utc import UTCDateTime, utcnow
 from cacao_accounting.email_identity import normalize_user_email
 from cacao_accounting.i18n import _, _l
 
@@ -209,20 +209,21 @@ class CacaoConfig(database.Model):  # type: ignore[name-defined]
 class BaseTabla:
     """Columnas estandar para todas las tablas de la base de datos."""
 
+    # La clave primaria ya crea su índice: un index=True adicional solo
+    # duplicaba el índice en los tres motores (#2597).
     id = database.Column(
         database.String(26),
         primary_key=True,
         nullable=False,
-        index=True,
         default=obtiene_texto_unico,
     )
     status = database.Column(database.String(50), nullable=True)
-    created = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    created = database.Column(UTCDateTime(), default=utcnow, nullable=False)
     created_by = database.Column(database.String(26), nullable=True)
     modified = database.Column(
-        database.DateTime(timezone=True),
-        default=database.func.now(),
-        onupdate=database.func.now(),
+        UTCDateTime(),
+        default=utcnow,
+        onupdate=utcnow,
         nullable=True,
     )
     modified_by = database.Column(database.String(26), nullable=True)
@@ -237,10 +238,10 @@ class BaseTransaccion(BaseTabla):
     date = database.Column(database.Date())
     reference = database.Column(database.String(50))
     memo = database.Column(database.String(200), nullable=True)
-    cancelled_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    cancelled_at = database.Column(UTCDateTime(), nullable=True)
     cancelled_by = database.Column(database.String(26), nullable=True)
     cancel_reason = database.Column(database.Text(), nullable=True)
-    applied = database.Column(database.DateTime(timezone=True), nullable=True)
+    applied = database.Column(UTCDateTime(), nullable=True)
     serie = database.Column(database.String(100), nullable=True)
 
 
@@ -300,7 +301,7 @@ class DocBase(BaseTabla):
     voucher_id = database.Column(database.String(26), nullable=True, index=True)
     # Optimistic locking — increment on each save to detect concurrent edits
     version = database.Column(database.Integer(), default=1, nullable=False)
-    cancelled_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    cancelled_at = database.Column(UTCDateTime(), nullable=True)
     cancelled_by = database.Column(database.String(26), nullable=True)
     cancel_reason = database.Column(database.Text(), nullable=True)
 
@@ -367,8 +368,8 @@ class User(UserMixin, database.Model, BaseTabla):  # type: ignore[name-defined]
     language = database.Column(database.String(10), nullable=True)
     timezone = database.Column(database.String(64), nullable=True)
     failed_login_count = database.Column(database.Integer(), nullable=False, default=0)
-    lockout_until = database.Column(database.DateTime(timezone=True), nullable=True)
-    last_failed_login = database.Column(database.DateTime(timezone=True), nullable=True)
+    lockout_until = database.Column(UTCDateTime(), nullable=True)
+    last_failed_login = database.Column(UTCDateTime(), nullable=True)
     party_id = database.Column(
         database.String(26), database.ForeignKey(PARTY_ID, ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True
     )
@@ -1039,7 +1040,7 @@ class GeneratedIdentifierLog(database.Model, BaseTabla):  # type: ignore[name-de
     )
     # Periodo de numeracion consumido: YYYY, YYYY-MM o global.
     sequence_period = database.Column(database.String(20), nullable=True, index=True)
-    generated_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    generated_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
     company = database.Column(
         database.String(10),
         database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -1112,7 +1113,7 @@ class ExternalCounterAuditLog(database.Model, BaseTabla):  # type: ignore[name-d
     # Motivo obligatorio por politica de negocio
     reason = database.Column(database.Text(), nullable=False)
     changed_by = database.Column(database.String(26), nullable=True)
-    changed_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    changed_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
 
 
 class SeriesExternalCounterMap(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -1172,7 +1173,7 @@ class ExternalNumberUsage(database.Model, BaseTabla):  # type: ignore[name-defin
     entity_id = database.Column(database.String(26), nullable=False, index=True)
     # Valor entero del numero para facilitar validaciones de rango
     sequence_value = database.Column(database.Integer(), nullable=True)
-    recorded_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    recorded_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
 
 
 # <---------------------------------------------------------------------------------------------> #
@@ -1825,7 +1826,7 @@ class StockLedgerEntry(database.Model):  # type: ignore[name-defined]
         database.ForeignKey("stock_ledger_entry.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
     )
-    created = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    created = database.Column(UTCDateTime(), default=utcnow, nullable=False)
     created_by = database.Column(database.String(26), nullable=True)
 
 
@@ -1970,7 +1971,7 @@ class StockValuationLayer(database.Model):  # type: ignore[name-defined]
     voucher_id = database.Column(database.String(26), nullable=False, index=True)
     posting_date = database.Column(database.Date(), nullable=False, index=True)
     source_layer_id = database.Column(database.String(26), nullable=True, index=True)
-    created = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    created = database.Column(UTCDateTime(), default=utcnow, nullable=False)
     # El lote es una dimension de primer nivel del almacen: al valorar una
     # salida que selecciona un lote especifico se consumen solo las capas de
     # entrada creadas para ese lote, no la cola FIFO global del articulo.
@@ -2327,7 +2328,7 @@ class PurchaseNegotiationRound(database.Model):  # type: ignore[name-defined]
     round_number = database.Column(database.Integer, nullable=False)
     status = database.Column(database.String(20), nullable=False, default="open", index=True)
     created_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_SET_NULL), nullable=True)
-    created = database.Column(database.DateTime(timezone=True), nullable=False, server_default=database.func.now())
+    created = database.Column(UTCDateTime(), nullable=False, default=utcnow)
 
 
 class SupplierQuotation(database.Model, DocBase):  # type: ignore[name-defined]
@@ -2425,10 +2426,10 @@ class PurchaseRequestComparison(database.Model, BaseTabla):  # type: ignore[name
     )
     authorization_reason = database.Column(database.Text(), nullable=True)
     authorized_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_SET_NULL), nullable=True)
-    authorized_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    authorized_at = database.Column(UTCDateTime(), nullable=True)
     finalized_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_SET_NULL), nullable=True)
-    finalized_at = database.Column(database.DateTime(timezone=True), nullable=True)
-    used_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    finalized_at = database.Column(UTCDateTime(), nullable=True)
+    used_at = database.Column(UTCDateTime(), nullable=True)
 
 
 class PurchaseRequestComparisonOffer(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -2525,7 +2526,7 @@ class PurchaseQuotationAward(database.Model):  # type: ignore[name-defined]
     created_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_SET_NULL), nullable=True)
     authorized_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_SET_NULL), nullable=True)
     authorization_reason = database.Column(database.Text(), nullable=True)
-    created = database.Column(database.DateTime(timezone=True), nullable=False, server_default=database.func.now())
+    created = database.Column(UTCDateTime(), nullable=False, default=utcnow)
 
 
 class PurchaseQuotationAwardItem(database.Model):  # type: ignore[name-defined]
@@ -4172,12 +4173,12 @@ class DocumentRelation(database.Model, BaseTabla):  # type: ignore[name-defined]
     revision = database.Column(database.Integer(), nullable=False, default=1)
     # active, reverted, closed. Reverted/closed relations remain as historical trace.
     status = database.Column(database.String(20), default="active", nullable=False, index=True)
-    reversed_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    reversed_at = database.Column(UTCDateTime(), nullable=True)
     reversed_by = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     reversal_reason = database.Column(database.Text(), nullable=True)
-    cancelled_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    cancelled_at = database.Column(UTCDateTime(), nullable=True)
     cancelled_by = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -4231,8 +4232,8 @@ class DocumentTransition(database.Model, BaseTabla):  # type: ignore[name-define
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=False
     )
     reason = database.Column(database.Text(), nullable=False)
-    requested_at = database.Column(database.DateTime(timezone=True), nullable=True)
-    executed_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    requested_at = database.Column(UTCDateTime(), nullable=True)
+    executed_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
 
 
 class DocumentLineFlowState(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -4270,7 +4271,7 @@ class DocumentLineFlowState(database.Model, BaseTabla):  # type: ignore[name-def
     pending_qty = database.Column(ExactNumeric(precision=20, scale=9), nullable=False, default=0)
     # open, partial, complete, closed, cancelled
     line_status = database.Column(database.String(30), default="open", nullable=False, index=True)
-    closed_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    closed_at = database.Column(UTCDateTime(), nullable=True)
     closed_by = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -4526,11 +4527,11 @@ class RecurringJournalTemplate(database.Model, BaseTabla):  # type: ignore[name-
     approved_by = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    approved_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    approved_at = database.Column(UTCDateTime(), nullable=True)
     cancelled_by = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    cancelled_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    cancelled_at = database.Column(UTCDateTime(), nullable=True)
     cancel_reason = database.Column(database.Text(), nullable=True)
     last_applied_date = database.Column(database.Date(), nullable=True)
     is_completed = database.Column(database.Boolean(), default=False, nullable=False)
@@ -4752,12 +4753,12 @@ class GLEntry(database.Model):  # type: ignore[name-defined]
         database.String(26), database.ForeignKey(GL_ENTRY_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
     is_cancelled = database.Column(database.Boolean(), default=False, nullable=False)
-    created = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    created = database.Column(UTCDateTime(), default=utcnow, nullable=False)
     created_by = database.Column(database.String(26), nullable=True)
     modified = database.Column(
-        database.DateTime(timezone=True),
-        default=database.func.now(),
-        onupdate=database.func.now(),
+        UTCDateTime(),
+        default=utcnow,
+        onupdate=utcnow,
         nullable=True,
     )
     modified_by = database.Column(database.String(26), nullable=True)
@@ -5405,7 +5406,7 @@ class PurchaseEconomicEvent(database.Model, BaseTabla):  # type: ignore[name-def
     idempotency_key = database.Column(database.String(255), nullable=True, unique=True, index=True)
     # pending | processed | failed | skipped
     processing_status = database.Column(database.String(20), default="pending", nullable=False, index=True)
-    processed_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    processed_at = database.Column(UTCDateTime(), nullable=True)
 
 
 class PurchaseReconciliation(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -5642,7 +5643,7 @@ class ExchangeRevaluation(database.Model, DocBase):  # type: ignore[name-defined
     voided_by = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    voided_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    voided_at = database.Column(UTCDateTime(), nullable=True)
     void_reason = database.Column(database.Text(), nullable=True)
     processed_documents_count = database.Column(database.Integer(), default=0, nullable=False)
     affected_documents_count = database.Column(database.Integer(), default=0, nullable=False)
@@ -5732,7 +5733,7 @@ class PeriodCloseRun(database.Model, BaseTabla):  # type: ignore[name-defined]
     # open, in_progress, closed
     run_status = database.Column(database.String(20), nullable=False)
     closed_by = database.Column(database.String(26), nullable=True)
-    closed_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    closed_at = database.Column(UTCDateTime(), nullable=True)
 
 
 class PeriodCloseCheck(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -5810,7 +5811,7 @@ class AuditLog(database.Model):  # type: ignore[name-defined]
     user_id = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True, index=True
     )
-    timestamp = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    timestamp = database.Column(UTCDateTime(), default=utcnow, nullable=False)
 
 
 class AuditTrail(database.Model):  # type: ignore[name-defined]
@@ -5843,8 +5844,8 @@ class AuditTrail(database.Model):  # type: ignore[name-defined]
     )
     actor_name = database.Column(database.String(255), nullable=True)
     timestamp = database.Column(
-        database.DateTime(timezone=True).with_variant(MySQLDateTime(fsp=6), "mysql"),
-        default=database.func.now(),
+        UTCDateTime(),
+        default=utcnow,
         nullable=False,
     )
     before_json = database.Column(database.Text(), nullable=True)
@@ -5880,7 +5881,7 @@ class EmailQueue(database.Model, BaseTabla):  # type: ignore[name-defined]
     status = database.Column(database.String(20), nullable=False, default="pending", index=True)
     error_message = database.Column(database.Text(), nullable=True)
     attempts = database.Column(database.Integer(), nullable=False, default=0)
-    sent_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    sent_at = database.Column(UTCDateTime(), nullable=True)
 
 
 class DocumentTask(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -5913,14 +5914,14 @@ class DocumentTask(database.Model, BaseTabla):  # type: ignore[name-defined]
     status = database.Column(database.String(20), nullable=False, default="open", index=True)
     priority = database.Column(database.String(20), nullable=False, default="normal", index=True)
     due_date = database.Column(database.Date(), nullable=True, index=True)
-    created_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    created_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
     updated_at = database.Column(
-        database.DateTime(timezone=True),
-        default=database.func.now(),
-        onupdate=database.func.now(),
+        UTCDateTime(),
+        default=utcnow,
+        onupdate=utcnow,
         nullable=False,
     )
-    completed_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    completed_at = database.Column(UTCDateTime(), nullable=True)
 
 
 class Budget(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -5957,11 +5958,11 @@ class Budget(database.Model, BaseTabla):  # type: ignore[name-defined]
     approved_by = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    approved_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    approved_at = database.Column(UTCDateTime(), nullable=True)
     closed_by = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
-    closed_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    closed_at = database.Column(UTCDateTime(), nullable=True)
 
 
 class BudgetLine(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -6112,7 +6113,7 @@ class RecognizedDevice(database.Model, BaseTabla):  # type: ignore[name-defined]
     token = database.Column(database.String(36), nullable=False, unique=True, index=True)
     user_agent = database.Column(database.String(255), nullable=True)
     ip_address = database.Column(database.String(45), nullable=True)
-    expires_at = database.Column(database.DateTime(timezone=True), nullable=False)
+    expires_at = database.Column(UTCDateTime(), nullable=False)
 
 
 class OtpVerification(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -6134,7 +6135,7 @@ class OtpVerification(database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     code = database.Column(database.String(6), nullable=False)
     purpose = database.Column(database.String(30), nullable=False, default="device_verification")
-    expires_at = database.Column(database.DateTime(timezone=True), nullable=False)
+    expires_at = database.Column(UTCDateTime(), nullable=False)
     attempts = database.Column(database.Integer(), nullable=False, default=0)
     consumed = database.Column(database.Boolean(), nullable=False, default=False)
 
@@ -6156,7 +6157,7 @@ class PasswordResetToken(database.Model, BaseTabla):  # type: ignore[name-define
         index=True,
     )
     token = database.Column(database.String(64), nullable=False, unique=True, index=True)
-    expires_at = database.Column(database.DateTime(timezone=True), nullable=False)
+    expires_at = database.Column(UTCDateTime(), nullable=False)
     consumed = database.Column(database.Boolean(), nullable=False, default=False)
 
 
@@ -6344,7 +6345,7 @@ class CashForecast(database.Model, BaseTabla):  # type: ignore[name-defined]
         database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
     )
-    approved_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    approved_at = database.Column(UTCDateTime(), nullable=True)
 
 
 class CashForecastEntry(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -6433,7 +6434,7 @@ class ApprovalRequest(database.Model, BaseTabla):  # type: ignore[name-defined]
     current_level = database.Column(database.Integer(), nullable=False, default=1)
     required_level = database.Column(database.Integer(), nullable=False, default=1)
     status = database.Column(database.String(50), nullable=False, default="Pending Approval")
-    created_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    created_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
     cancellation_date = database.Column(database.Date(), nullable=True)
     cancellation_reason = database.Column(database.Text(), nullable=True)
     policy_snapshot = database.Column(database.JSON(), nullable=True)
@@ -6474,7 +6475,7 @@ class ApprovalAction(database.Model, BaseTabla):  # type: ignore[name-defined]
     action = database.Column(database.String(50), nullable=False)  # "approve", "reject"
     comments = database.Column(database.Text(), nullable=True)
     level = database.Column(database.Integer(), nullable=True)
-    created_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    created_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
 
 
 class BalanceConfirmation(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -6500,11 +6501,11 @@ class BalanceConfirmation(database.Model, BaseTabla):  # type: ignore[name-defin
     cutoff_date = database.Column(database.Date(), nullable=False)
     status = database.Column(database.String(50), default="draft", nullable=False, index=True)
 
-    sent_at = database.Column(database.DateTime(timezone=True), nullable=True)
-    viewed_at = database.Column(database.DateTime(timezone=True), nullable=True)
-    responded_at = database.Column(database.DateTime(timezone=True), nullable=True)
-    cancelled_at = database.Column(database.DateTime(timezone=True), nullable=True)
-    expires_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    sent_at = database.Column(UTCDateTime(), nullable=True)
+    viewed_at = database.Column(UTCDateTime(), nullable=True)
+    responded_at = database.Column(UTCDateTime(), nullable=True)
+    cancelled_at = database.Column(UTCDateTime(), nullable=True)
+    expires_at = database.Column(UTCDateTime(), nullable=True)
 
     snapshot_json = database.Column(database.Text(), nullable=True)
     snapshot_hash = database.Column(database.String(64), nullable=True)
@@ -6536,11 +6537,11 @@ class BalanceConfirmationInvitation(database.Model, BaseTabla):  # type: ignore[
     verification_code_hash = database.Column(database.String(64), nullable=False)
     status = database.Column(database.String(50), default="pending", nullable=False)
 
-    sent_at = database.Column(database.DateTime(timezone=True), nullable=True)
-    verified_at = database.Column(database.DateTime(timezone=True), nullable=True)
-    last_access_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    sent_at = database.Column(UTCDateTime(), nullable=True)
+    verified_at = database.Column(UTCDateTime(), nullable=True)
+    last_access_at = database.Column(UTCDateTime(), nullable=True)
     failed_attempts = database.Column(database.Integer(), default=0, nullable=False)
-    expires_at = database.Column(database.DateTime(timezone=True), nullable=True)
+    expires_at = database.Column(UTCDateTime(), nullable=True)
 
 
 # Issue #759: las tablas de evidencia pura que nunca se mutan en los flujos

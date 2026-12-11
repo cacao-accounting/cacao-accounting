@@ -86,6 +86,7 @@ from cacao_accounting.tax_pricing_service import TaxCalculationResult, tax_calcu
 
 from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
+from cacao_accounting.database.utc import utcnow
 
 LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_ = "La moneda de destino requiere precisión decimal configurada."
 
@@ -5682,7 +5683,7 @@ def _cancel_document(
         with database.session.begin_nested():
             _record_cancellation_transition(document, cancellation_context)
             document.docstatus = 2
-            document.cancelled_at = database.func.now()
+            document.cancelled_at = utcnow()
             document.cancelled_by = cancellation_context.actor_user_id
             document.cancel_reason = cancellation_context.reason
             if isinstance(document, PaymentEntry):
@@ -5790,7 +5791,7 @@ def _cancel_fiscal_year_closing_document(
     try:
         with database.session.begin_nested():
             document.docstatus = 2
-            document.cancelled_at = database.func.now()
+            document.cancelled_at = utcnow()
             document.cancelled_by = normalized_actor
             document.cancel_reason = normalized_reason
             _update_validation_service(document)

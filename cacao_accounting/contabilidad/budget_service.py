@@ -29,6 +29,7 @@ from cacao_accounting.database import (
 from cacao_accounting.i18n import _
 from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
 from cacao_accounting.database.decimal import validate_numeric_domain
+from cacao_accounting.database.utc import utcnow
 
 EL_MONTO_EXCEDE_EL_RANGO_PERMITIDO_PARA_EL_PRESU = "El monto excede el rango permitido para el presupuesto."
 
@@ -141,7 +142,7 @@ class BudgetService:
         budget.description = data.get("description", budget.description)
         budget.currency_id = data.get("currency_id", budget.currency_id)
         budget.modified_by = user_id
-        budget.modified = datetime.now()
+        budget.modified = utcnow()
 
         database.session.commit()
         return budget
@@ -196,7 +197,7 @@ class BudgetService:
         line.amount = amount
         line.description = data.get("description", line.description)
         line.modified_by = user_id
-        line.modified = datetime.now()
+        line.modified = utcnow()
 
         database.session.commit()
         return line
@@ -228,7 +229,7 @@ class BudgetService:
 
         budget.status = "approved"
         budget.approved_by = user_id
-        budget.approved_at = datetime.now()
+        budget.approved_at = utcnow()
         database.session.commit()
 
     def close_budget(self, budget_id: str, user_id: str):
@@ -239,7 +240,7 @@ class BudgetService:
 
         budget.status = "closed"
         budget.closed_by = user_id
-        budget.closed_at = datetime.now()
+        budget.closed_at = utcnow()
         database.session.commit()
 
     def _validate_header_data(self, data: Dict[str, Any], exclude_id: Optional[str] = None):

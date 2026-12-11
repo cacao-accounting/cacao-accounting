@@ -461,7 +461,7 @@ class ExchangeRevaluationService:
         run.docstatus = 2
         run.reversal_journal_id = journal.id
         run.voided_by = user_id
-        run.voided_at = datetime.now(UTC).replace(tzinfo=None)
+        run.voided_at = datetime.now(UTC)
         run.void_reason = reason
         log_cancel(run)
         if commit:

@@ -113,6 +113,7 @@ from cacao_accounting.document_flow.service import (
 )
 
 
+from cacao_accounting.database.utc import utcnow
 from cacao_accounting.document_identifiers import IdentifierConfigurationError, assign_document_identifier
 
 from cacao_accounting.fiscal_persistence_service import (
@@ -4542,7 +4543,7 @@ def _log_budget_exceeded(
 ) -> None:
     """Registra un evento de exceso de presupuesto en la auditoria."""
     import json
-    from datetime import datetime
+
     from cacao_accounting.database import AuditTrail
     from flask_login import current_user
 
@@ -4564,7 +4565,7 @@ def _log_budget_exceeded(
         actor_user_id=user_id,
         actor_name=user_name,
         comment=comment_str,
-        timestamp=datetime.now(),
+        timestamp=utcnow(),
         changes_json=json.dumps(
             {
                 "date": str(posting_date),

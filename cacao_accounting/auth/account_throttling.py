@@ -15,11 +15,12 @@ Política de bloqueo:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
 from cacao_accounting.database import User, database
+from cacao_accounting.database.utc import ensure_utc, utcnow
 from cacao_accounting.email_identity import normalize_user_email
 from cacao_accounting.i18n import _
 from cacao_accounting.logs import log
@@ -36,15 +37,13 @@ LOCKOUT_COUNT_RESET = 0
 
 
 def _now_utc() -> datetime:
-    """Retorna la hora UTC actual como datetime naive para compatibilidad con SQLite."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    """Retorna el instante UTC actual usando el reloj común de la aplicación."""
+    return utcnow()
 
 
-def _as_utc_naive(value: datetime) -> datetime:
-    """Normaliza timestamps aware y naive al formato UTC naive del módulo."""
-    if value.tzinfo is None:
-        return value
-    return value.astimezone(timezone.utc).replace(tzinfo=None)
+def _as_utc(value: datetime) -> datetime:
+    """Normaliza un timestamp a UTC aware para comparar instantes."""
+    return ensure_utc(value) or utcnow()
 
 
 def _lockout_minutes(failed_count: int) -> int:
@@ -60,9 +59,7 @@ def esta_bloqueada(usuario: User) -> bool:
     if usuario.lockout_until is None:
         return False
     ahora = _now_utc()
-    # PostgreSQL devuelve la columna con zona; se compara en UTC naive como
-    # el resto del módulo (#1738).
-    bloqueo = _as_utc_naive(usuario.lockout_until)
+    bloqueo = _as_utc(usuario.lockout_until)
     if bloqueo > ahora:
         return True
     _desbloquear_cuenta(usuario)
@@ -133,7 +130,7 @@ def tiempo_restante_bloqueo(usuario: User) -> int | None:
     if usuario.lockout_until is None:
         return None
     ahora = _now_utc()
-    delta = _as_utc_naive(usuario.lockout_until) - ahora
+    delta = _as_utc(usuario.lockout_until) - ahora
     if delta.total_seconds() <= 0:
         _desbloquear_cuenta(usuario)
         return None
@@ -146,8 +143,8 @@ def listar_cuentas_bloqueadas() -> list[tuple[User, int]]:
     usuarios = database.session.scalars(select(User).filter(User.lockout_until.isnot(None))).all()
     ahora = _now_utc()
     for u in usuarios:
-        if u.lockout_until and _as_utc_naive(u.lockout_until) > ahora:
-            segundos = int((_as_utc_naive(u.lockout_until) - ahora).total_seconds())
+        if u.lockout_until and _as_utc(u.lockout_until) > ahora:
+            segundos = int((_as_utc(u.lockout_until) - ahora).total_seconds())
             resultado.append((u, segundos))
     return resultado
 

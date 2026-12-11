@@ -15,6 +15,7 @@ from cacao_accounting.database import (
     FK_CASCADE,
     FK_SET_NULL,
 )
+from cacao_accounting.database.utc import UTCDateTime
 
 
 class ImportBatch(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -47,8 +48,8 @@ class ImportBatch(database.Model, BaseTabla):  # type: ignore[name-defined]
     # 5=completado, 6=completado con errores, 7=fallido, 8=cancelado
     import_status = database.Column(database.Integer(), default=0)
     cancel_requested = database.Column(database.Boolean(), default=False)
-    started_at = database.Column(database.DateTime)
-    completed_at = database.Column(database.DateTime)
+    started_at = database.Column(UTCDateTime())
+    completed_at = database.Column(UTCDateTime())
 
 
 class ImportBatchDocumentCheckpoint(database.Model, BaseTabla):  # type: ignore[name-defined]
