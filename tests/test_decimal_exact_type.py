@@ -419,3 +419,59 @@ def test_esquema_fisico_sqlite_usa_texto_con_collation(motor):
     ddl = str(CreateTable(ledger).compile(dialect=sqlite.dialect()))
     assert "COLLATE" in ddl and DECIMAL_COLLATION in ddl
     assert ledger.c.amount.type.load_dialect_impl(sqlite.dialect()).collation == DECIMAL_COLLATION
+
+
+@pytest.mark.database
+def test_agregados_exactos_en_el_motor_configurado():
+    """El mismo contrato decimal se cumple en SQLite/PG/MySQL reales.
+
+    Verifica suma exacta con cancelacion de magnitudes, agregado superior al
+    rango de una fila y promedio calculado en Python desde la suma exacta con
+    una politica de division explicita e identica en los tres motores.
+    """
+    from sqlalchemy.engine import make_url
+
+    from cacao_accounting import create_app
+    from cacao_accounting.config import configuracion
+    from cacao_accounting.database import database
+    from cacao_accounting.database.decimal import average_decimal
+
+    configured_uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
+    expected_dialect = make_url(configured_uri).get_backend_name()
+    app = create_app(
+        {
+            **configuracion,
+            "SQLALCHEMY_DATABASE_URI": configured_uri,
+            "SQLALCHEMY_TRACK_MODIFICATIONS": False,
+            "TESTING": True,
+            "SECRET_KEY": "decimal-engine-contract",
+        }
+    )
+    valores = [
+        Decimal("9999999999999999.99999999"),
+        Decimal("-9999999999999999.99999998"),
+        Decimal("0.00000001"),
+        Decimal("-2.50000000"),
+        Decimal("10.12345678"),
+    ]
+    with app.app_context():
+        engine = database.engine
+        assert engine.dialect.name == expected_dialect
+        metadata.drop_all(engine)
+        metadata.create_all(engine)
+        try:
+            _insertar(engine, [{"id": index + 1, "amount": valor} for index, valor in enumerate(valores)])
+            esperado = sum(valores, Decimal("0"))
+            assert _importe(engine) == esperado
+            # Suma independiente: 7.62345680; el promedio de 5 es exacto.
+            assert esperado == Decimal("7.62345680")
+            promedio = average_decimal(esperado, len(valores))
+            assert promedio == Decimal("1.52469136")
+            # Division no terminante: politica explicita de 28 digitos.
+            assert average_decimal(Decimal("1"), 3) == Decimal("0.3333333333333333333333333333")
+            with engine.connect() as connection:
+                negado = connection.execute(select(func.sum(decimal_neg(ledger.c.amount)))).scalar_one()
+            assert negado == -esperado
+        finally:
+            metadata.drop_all(engine)
+            engine.dispose()
