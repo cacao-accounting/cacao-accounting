@@ -517,7 +517,29 @@ def _sembrar_entorno(
 ) -> EntornoContable:
     """Semilla mínima para escenarios contables y operativos."""
     with app.app_context():
-        company = database.session.execute(select(Entity).filter_by(code="cacao")).scalar_one()
+        # La comparación por código debe ser exacta: MySQL usa una collation
+        # insensible a mayúsculas y ``code='CACAO'`` (entidad demo) no debe
+        # confundirse con la compañía canónica ``cacao``.
+        company = next(
+            (entidad for entidad in database.session.execute(select(Entity)).scalars() if entidad.code == "cacao"),
+            None,
+        )
+        if company is None:
+            company = Entity(
+                code="cacao",
+                name="Cacao Accounting",
+                company_name="Cacao Accounting SA",
+                tax_id="J0001",
+                currency="NIO",
+                enabled=True,
+                status="default",
+            )
+            database.session.add(company)
+        elif not company.currency:
+            # Otra prueba pudo dejar la compañía canónica sin moneda
+            # funcional; el escenario contable la requiere.
+            company.currency = "NIO"
+        database.session.commit()
         admin_user = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
         book_primary = database.session.execute(select(Book).filter_by(code="DEFAULT_BOOK")).scalars().first()
         if book_primary is None:
