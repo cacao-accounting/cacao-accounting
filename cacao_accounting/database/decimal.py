@@ -550,7 +550,7 @@ class _NumericCollate(ColumnElement):
 
     def __init__(self, expression: Any) -> None:
         """Conserva la expresión cuya comparación debe ser numérica."""
-        self.expression = expression
+        self.wrapped_expression = expression
 
 
 @compiles(_NumericCollate)
@@ -558,13 +558,13 @@ class _NumericCollate(ColumnElement):
 @compiles(_NumericCollate, "mysql")
 def _compile_numeric_collate(element: _NumericCollate, compiler: Any, **keyword: Any) -> str:
     """Fuera de SQLite el tipo NUMERIC ya compara numéricamente."""
-    return compiler.process(element.expression, **keyword)
+    return compiler.process(element.wrapped_expression, **keyword)
 
 
 @compiles(_NumericCollate, "sqlite")
 def _compile_numeric_collate_sqlite(element: _NumericCollate, compiler: Any, **keyword: Any) -> str:
     """Fuerza la collation numérica solo en la comparación, no en el agregado."""
-    return f"{compiler.process(element.expression, **keyword)} COLLATE {DECIMAL_COLLATION}"
+    return f"{compiler.process(element.wrapped_expression, **keyword)} COLLATE {DECIMAL_COLLATION}"
 
 
 @compiles(decimal_add)
