@@ -94,6 +94,7 @@ from cacao_accounting.inventario.service import convert_item_qty
 from cacao_accounting.inventario.service import InsufficientStockError
 
 from cacao_accounting.list_filters import apply_list_filters
+from cacao_accounting.runtime_mode import is_desktop_mode
 
 from cacao_accounting.tax_pricing_service import resolve_item_price_record
 
@@ -822,7 +823,7 @@ def _apply_company_scope(base_query: Any, model: Any, access_modules: tuple[str,
     if company:
         exige_acceso_compania_cualquiera(access_modules, company, "consultar")
         return base_query.filter(model.company == company)
-    if getattr(current_user, "classification", None) == "admin":
+    if getattr(current_user, "classification", None) == "admin" and is_desktop_mode():
         return base_query
     companies = _authorized_companies(access_modules)
     return base_query.where(model.company.in_(companies)) if companies else base_query.where(database.false())
@@ -838,8 +839,10 @@ def _period_company_for_query(access_modules: tuple[str, ...]) -> str | None:
     compañía cuando la unión de concesiones tiene exactamente una.
     """
     period_company = request.args.get("company")
-    if period_company or getattr(current_user, "classification", None) == "admin":
+    if period_company:
         return period_company
+    if getattr(current_user, "classification", None) == "admin" and is_desktop_mode():
+        return None
     authorized_companies: set[str] = set()
     has_read_access = False
     for module in access_modules:
