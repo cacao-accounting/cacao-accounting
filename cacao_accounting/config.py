@@ -203,6 +203,7 @@ if DATABASE_ENGINE_OPTIONS:
     configuracion["SQLALCHEMY_ENGINE_OPTIONS"] = DATABASE_ENGINE_OPTIONS
 configuracion["SECRET_KEY"] = SECRET_KEY or ""
 configuracion["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+configuracion["TRUST_PROXY_HEADERS"] = env_bool("CACAO_TRUST_PROXY_HEADERS", False)
 
 # Printing and validation settings
 configuracion["EXTERNAL_DOCUMENT_VALIDATION_ENABLED"] = env_bool("EXTERNAL_DOCUMENT_VALIDATION_ENABLED", True)

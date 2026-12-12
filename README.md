@@ -122,7 +122,9 @@ por ejemplo `https://contabilidad.example.com`, o establece
 `CACAO_TRUSTED_HOSTS` con los hosts permitidos separados por comas. Sin una de
 estas opciones no se generarán enlaces externos de recuperación o confirmación.
 El proxy debe impedir el acceso directo al servidor WSGI y sustituir las
-cabeceras reenviadas de clientes no confiables.
+cabeceras reenviadas de clientes no confiables. Fuera de la imagen OCI,
+activa `CACAO_TRUST_PROXY_HEADERS=true` solo cuando exista un único proxy
+confiable que cumpla esas condiciones; por defecto se ignoran esas cabeceras.
 
 ## Demo online
 

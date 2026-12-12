@@ -108,6 +108,8 @@ ENV ENV=production
 ENV FLASK_ENV=production
 # Caddy y Waitress comparten el contenedor; el puerto WSGI no es público.
 ENV CACAO_HOST=127.0.0.1
+# Waitress recibe tráfico exclusivamente del Caddy del mismo contenedor.
+ENV CACAO_TRUST_PROXY_HEADERS=true
 
 EXPOSE 80
 
