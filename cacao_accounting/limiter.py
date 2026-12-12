@@ -45,9 +45,12 @@ class DummyLimiter:
 def _crear_limiter() -> Any:
     """Instancia el limitador según la disponibilidad de Flask-Limiter."""
     if _has_limiter:
+        # El storage no se pasa en el constructor: flask-limiter prioriza el
+        # valor del constructor sobre RATELIMIT_STORAGE_URI y un valor literal
+        # "memory://" anularía silenciosamente el Redis del despliegue Cloud.
         return Limiter(
             key_func=get_remote_address,
-            storage_uri="memory://",
+            storage_uri=None,
         )
     return DummyLimiter()
 

@@ -501,8 +501,9 @@ def _exige_acceso_reporte_compania(company_code: str, modulo: str = "accounting"
     """Valida el permiso de reporte y el acceso a la compañía solicitada."""
     user_id = getattr(current_user, "id", None)
     if not getattr(current_user, "is_authenticated", False) or not user_id:
-        # Las rutas de reportes exigen sesión; sin usuario no hay ACL que validar.
-        return
+        # Las rutas de reportes exigen sesión; si alguna futura se expone sin
+        # ``@login_required``, falla cerrada en lugar de conceder acceso.
+        abort(403)
     permisos = Permisos(modulo=obtener_id_modulo_por_nombre(modulo), usuario=user_id)
     if not permisos.reportes or not permisos.tiene_acceso_compania(company_code):
         abort(403)

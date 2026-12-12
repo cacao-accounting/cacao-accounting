@@ -108,6 +108,40 @@ def _malformed_ooxml_bytes() -> bytes:
     return buffer.getvalue()
 
 
+def _oversized_part_ooxml_bytes() -> bytes:
+    """Construye un ZIP OOXML con una parte obligatoria por encima de la cota por entrada."""
+    inflada = b"<Types>" + b"<Default/>" * 900_000 + b"</Types>"  # ~9 MB declarados
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(_xlsx_bytes())) as valido, zipfile.ZipFile(buffer, "w") as archive:
+        for item in valido.infolist():
+            datos = valido.read(item.filename)
+            if item.filename == "[Content_Types].xml":
+                datos = inflada
+            archive.writestr(item.filename, datos)
+    return buffer.getvalue()
+
+
+def test_endpoint_rechaza_parte_unicamente_sobredimensionada(authenticated_client):
+    """Una sola parte bajo el total global pero sobre la cota por entrada se rechaza.
+
+    El límite global de descompresión (64 MB) no impide que una única entrada
+    concentre memoria; la cota por parte lo acota antes de parsear.
+    """
+    client = authenticated_client("admin")
+
+    response = client.post(
+        "/api/line-import/parse-xlsx",
+        data={"doctype": "journal_entry", "file": (io.BytesIO(_oversized_part_ooxml_bytes()), "inflada.xlsx")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert payload["valid"] is False
+    assert payload["errors"][0]["field"] == "file"
+    assert "límites" in payload["errors"][0]["message"]
+
+
 def test_endpoint_rechaza_xml_truncado(authenticated_client):
     """Un OOXML malformado responde 400 y nunca llega al parser del libro."""
     client = authenticated_client("admin")
