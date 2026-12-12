@@ -925,7 +925,9 @@ def _puede_consultar_modulo_compania(modulo: str, company: str | None) -> bool:
     if not permisos.consultar:
         return False
     if company is None:
-        return bool(permisos.obtener_companias_autorizadas())
+        # Sin compañía explícita el alcance posterior puede ser vacío; no se
+        # convierte la ausencia de concesiones en acceso a todos los tenants.
+        return True
     return bool(permisos.tiene_acceso_compania(company))
 
 

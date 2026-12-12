@@ -47,6 +47,7 @@ from cacao_accounting.database import (
     Party,
     UOM,
     User,
+    UserCompanyAccess,
     database,
 )
 
@@ -135,6 +136,10 @@ def attachment_app(tmp_path: Path):
         database.session.flush()
         party = database.session.execute(database.select(Party).filter_by(code="PROV-1")).scalar_one()
         database.session.add(CompanyParty(company="cacao", party_id=party.id, is_active=True))
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        # En Cloud el administrador también requiere la concesión explícita de
+        # la compañía (#1828/#2198); la prueba representa un admin autorizado.
+        database.session.add(UserCompanyAccess(user_id=admin.id, company_code="cacao"))
         database.session.add(
             Item(
                 code="ITEM-1",

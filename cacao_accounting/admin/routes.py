@@ -203,8 +203,10 @@ def _can_access_price_list_company(price_list: PriceList) -> bool:
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("sales"), usuario=current_user.id)
     # #1828: la clasificación admin no sustituye la concesión de compañía en
     # Cloud; Desktop conserva su bypass de compañía única.
-    if current_user.classification == "admin" and is_desktop_mode():
-        return True
+    if current_user.classification == "admin":
+        if is_desktop_mode():
+            return True
+        return bool(permissions.tiene_acceso_compania(price_list.company))
     # #2011: la pertenencia a la compañía no sustituye un rol de ventas
     # vigente; una asignación revocada no conserva la gestión de precios.
     return bool(permissions.consultar and permissions.tiene_acceso_compania(price_list.company))
