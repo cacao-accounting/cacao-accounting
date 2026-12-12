@@ -17,16 +17,19 @@
 | Autorización por ruta (inventario de endpoints) | Revisada | 8 rutas sin guarda directa, todas justificadas |
 | RBAC, roles, permisos por módulo y compañía | Revisada | `auth/permisos.py`, `access-control-matrix.md` |
 | Aislamiento multiempresa en documentos, reportes, imports, adjuntos, impresión y consultas | Revisada por muestreo dirigido | Guardas centrales y suite de alcance |
-| API HTTP, credenciales JWT, adjuntos, flujos documentales | Revisada | `api/__init__.py` |
+| Aislamiento multiempresa: segunda revisión integral (admin, portal, reportes, impresión, confirmaciones de saldo) | Revisada y corregida | SEC-017 |
+| API HTTP, credenciales JWT, adjuntos, flujos documentales | Revisada y re-auditoría completa | `api/__init__.py`, guards de flujo |
 | Herramientas de consulta / MCP (solo lectura) | Revisada | `query_tools/*` |
-| Portal de clientes y proveedores | Revisada | `portal/__init__.py` |
-| Impresión, PDF, validación pública por token | Revisada | `printing/*` |
-| Cargas y descargas de archivos | Revisada y corregida | `attachment_service.py`, `imports/*`, SEC-004/005 |
-| Inyección SQL, XSS, SSTI, SSRF, path traversal, deserialización, comandos | Revisada | Ver controles sin hallazgos |
-| Secretos en código, configuración y CI | Revisada | Sin secretos versionados; SEC-012 |
+| Portal de clientes y proveedores | Revisada y re-auditoría completa | `portal/__init__.py` |
+| Impresión, PDF, validación pública por token | Revisada y re-auditoría completa | `printing/*`, SEC-017 |
+| Cargas y descargas de archivos | Revisada y corregida | `attachment_service.py`, `imports/*`, SEC-004/005/018 |
+| Inyección SQL, XSS, SSTI, SSRF, path traversal, deserialización, comandos | Re-auditoría con 4 exploraciones dirigidas | Sin riesgos reales; SEC-018 |
+| Secretos en código, configuración y CI | Re-auditoría completa | SEC-019/020; SEC-012 vigente |
 | Dependencias y cadena de suministro | Revisada parcialmente | SEC-011; sin herramienta de CVE disponible en el entorno |
 | Desktop: permisos de archivos y exposición de red | Revisada y corregida | SEC-005/006 |
-| Cloud: Host, proxy y enlaces externos | Revisada y mitigada | SEC-007/009 |
+| Cloud: Host, proxy y enlaces externos | Revisada y mitigada | SEC-007/009, SEC-020 |
+| Reportes financieros y operativos (alcance por compañía) | Re-auditoría completa y corregida | `reportes/*`, SEC-021 |
+| Aprobaciones, revocación de credenciales, throttling, rate limiting | Re-auditoría completa | SEC-019; motor revalida por fila |
 
 ## Hallazgos
 
@@ -48,6 +51,11 @@
 | SEC-014 | Informativa | Documentado |
 | SEC-015 | Baja | Residual (CI/CD) |
 | SEC-016 | Alta | Corregido (`85a5bd6c`, `eda31d22`, `8d125a5d`) |
+| SEC-017 | Alta | Corregido (segunda revisión independiente) |
+| SEC-018 | Baja | Corregido (segunda revisión independiente) |
+| SEC-019 | Media | Corregido (segunda revisión independiente) |
+| SEC-020 | Media | Corregido (segunda revisión independiente) |
+| SEC-021 | Baja | Corregido (segunda revisión independiente) |
 
 `SEC-002` y `SEC-004` comparten el commit `10621af6` porque otro proceso del repositorio
 tenía el índice de Git bloqueado y los cambios quedaron agrupados; el título del commit
@@ -69,6 +77,27 @@ menciona solo uno de los dos. El código y las pruebas de ambos sí están inclu
   #1315).
 - Suite completa final: **6060 passed, 89 skipped, 1 xfailed** (`pytest -n auto`, SQLite,
   3940 s), sin fallos.
+
+## Segunda revisión independiente
+
+Tras la primera remediación se ejecutó una re-auditoría desde cero:
+
+- **SHA de partida de la segunda revisión:** `aa7b53e9b92f01818784e4ecea76f2778d09d7d8`.
+
+- Lectura manual de `auth/*`, `decorators.py`, `auth/permisos.py`, `company_context.py`,
+  `admin/routes.py` (completo), `admin/services.py` (guardas, último admin, aprobaciones),
+  `api/__init__.py` (inventario de 45 rutas y guardas de flujo documental), `portal/__init__.py`,
+  `printing/routes.py`, `printing/admin_routes.py`, `imports/routes.py`, `reportes/routes.py`,
+  `reportes/helpers.py`, `query_tools/permissions.py`, `bancos/routes.py` y `bancos/services.py`
+  (pagos), `contabilidad/routes.py` (acciones de comprobantes), `device_verification.py` y
+  `account_throttling.py`.
+- Cuatro exploraciones paralelas de patrón de riesgo sobre `cacao_accounting/`: (1) inyección SQL,
+  SSTI, ejecución de código, deserialización; (2) path traversal, SSRF, open redirect, servido de
+  archivos, descompresión; (3) aislamiento multiempresa e IDOR en admin/portal/reportes/impresión/
+  confirmaciones; (4) secretos, configuración, tokens, JWT, rate limiting, Docker.
+- Inventario AST de todas las rutas de los blueprints operativos y sus decoradores de guardas.
+- Resultado: SEC-017 a SEC-021 (ver `findings.md`), todos corregidos con pruebas de regresión;
+  sin SQLi, SSTI, SSRF, traversal, ejecución de comandos ni secretos versionados.
 
 ## Pendiente / fuera de esta sesión
 

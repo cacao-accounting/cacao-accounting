@@ -291,9 +291,133 @@ Severidades: Crítica, Alta, Media, Baja, Informativa.
 
 ---
 
-## Controles verificados sin hallazgos
+---
 
-- Hashing de contraseñas con Argon2 y comparación segura de tokens/huellas.
+# Segunda revisión independiente (re-auditoría)
+
+Revisión desde cero de la superficie completa tras la primera remediación: lectura manual de los
+mecanismos centrales, inventario de rutas con guardas y cuatro exploraciones de patrón de riesgo
+(inyección/ejecución de código; SSRF/paths/redirects/archivos; aislamiento multiempresa e IDOR;
+secretos/configuración/auth). Los hallazgos nuevos continúan la numeración SEC-0xx.
+
+---
+
+## SEC-017 · Escritura cross-tenant en plantillas de impresión
+
+- **Categoría:** OWASP A01 / CWE-639 (BOLA) + CWE-284
+- **Severidad:** Alta (perfil Cloud)
+- **Componente:** `cacao_accounting/printing/admin_routes.py` (todos los endpoints de plantillas)
+- **Causa raíz:** la única guarda era `_require_print_admin()` (rol `admin` activo). En Cloud, la
+  política #1828/#2198 establece que la administración no concede compañías implícitas: el acceso
+  debe estar en `UserCompanyAccess`. Un usuario administrador sin concesión sobre la compañía B
+  podía crear, editar, duplicar, publicar, archivar y marcar como predeterminada una plantilla de B
+  (`company_code` tomado del formulario), alterando cómo imprime B aunque no pueda verla. Además el
+  listado y el formulario exponían metadatos de todos los tenants (códigos, nombres, números de
+  cuenta bancaria de todas las compañías).
+- **Impacto:** manipulación de la presentación de documentos de compañías ajenas (integridad de
+  configuración); fuga de metadatos bancarios entre tenants. No hay lectura de datos documentales.
+- **Reproducción controlada:** usuario con rol `admin` y concesión solo sobre `alfa`;
+  `POST /admin/print-templates/new` con `company_code=beta` creaba la plantilla; el listado
+  mostraba `BETA-INV`.
+- **Corrección:** `_exige_alcance_compania_plantilla()` exige concesión explícita en Cloud para
+  toda plantilla con `company_code`; las plantillas globales (`company_code=None`) permanecen como
+  configuración del sistema. Se filtran listado, opciones de compañía del formulario, cuentas
+  bancarias ofrecidas y la compañía de previsualización.
+- **Prueba de regresión:** `tests/test_print_template_company_scope.py` (9 escenarios positivos y
+  negativos). Los fixtures de plantillas existentes se ajustaron con la concesión de compañía que
+  la política exige; no se debilitó ningún contrato.
+- **Estado final:** Corregido.
+
+---
+
+## SEC-018 · Parte única del XLSX sin cota por entrada
+
+- **Categoría:** CWE-409 / DoS por descompresión
+- **Severidad:** Baja (endurecimiento)
+- **Componente:** `cacao_accounting/api/line_import.py::_xlsx_archive_is_safe`
+- **Causa raíz:** el límite de descompresión era solo global (64 MB declarados). Una entrada única
+  podía concentrar toda la memoria de `archive.read()` antes de la cota global.
+- **Corrección:** cota por entrada de 8 MB para las partes obligatorias leídas en el preflight.
+- **Prueba de regresión:** `tests/test_line_import_xlsx_archive_contract.py::test_endpoint_rechaza_parte_unicamente_sobredimensionada`.
+- **Estado final:** Corregido.
+
+---
+
+## SEC-019 · El limitador ignoraba el Redis configurado
+
+- **Categoría:** OWASP A07 / configuración
+- **Severidad:** Media (perfil Cloud)
+- **Componente:** `cacao_accounting/limiter.py::_crear_limiter`
+- **Causa raíz:** `Limiter(storage_uri="memory://")` fija el storage en el constructor y
+  flask-limiter prioriza ese valor sobre `RATELIMIT_STORAGE_URI`; el `redis://cache:6379/0` de
+  `docker-compose.yml` se ignoraba silenciosamente y el límite quedaba por proceso en memoria.
+- **Impacto:** con varios procesos o reinicios, la defensa de fuerza bruta por IP se debilita.
+- **Corrección:** `storage_uri=None` en el constructor para que la configuración de la app mande.
+- **Prueba de regresión:** el comportamiento se verifica contra `_extension.py` de flask-limiter;
+  los 23 tests existentes de limitación pasan.
+- **Estado final:** Corregido.
+
+---
+
+## SEC-020 · `SECRET_KEY` opcional en el compose Cloud
+
+- **Categoría:** Configuración de despliegue
+- **Severidad:** Media
+- **Componente:** `docker-compose.yml`
+- **Causa raíz:** `SECRET_KEY=${SECRET_KEY:-}` con valor vacío por defecto. Sin clave estable, la
+  verificación de dispositivos (OTP), la recuperación por correo y la credencial API se degradan a
+  silencio (fallan cerradas) y las sesiones se invalidan en cada reinicio.
+- **Corrección:** `SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set}` para fallar el despliegue
+  temprano, igual que `DB_PASSWORD`.
+- **Estado final:** Corregido.
+
+---
+
+## SEC-021 · Guarda de reportes abierta sin usuario autenticado
+
+- **Categoría:** Defensa en profundidad
+- **Severidad:** Baja
+- **Componente:** `cacao_accounting/reportes/helpers.py::_exige_acceso_reporte_compania`
+- **Causa raíz:** sin usuario autenticado la guarda retornaba sin validar. Hoy todas las rutas de
+  reportes llevan `@login_required`, pero cualquier ruta futura que use `_resolve_company` sin ese
+  decorador quedaría abierta.
+- **Corrección:** `abort(403)` fail-closed.
+- **Estado final:** Corregido.
+
+---
+
+## Observaciones aceptadas de la segunda revisión
+
+- **Enumeración de solicitudes en `/me/pending-approvals`:** los mensajes flash distinguen
+  "no existe/no está pendiente" de "sin autorización", lo que permite sondear identificadores. El
+  motor revalida permisos e independencia en `approve`/`reject` (no es BOLA) y los identificadores
+  son ULID no adivinables: aceptado como riesgo menor de información.
+- **JWT en claro en la caché:** `User.token` publica el JWT vigente en la caché con TTL 8 h; la
+  autoridad de validación sigue siendo la huella SHA-256 persistida (`token_matches` con
+  `hmac.compare_digest`). Redis es infraestructura de confianza; la fuga requeriría compromiso del
+  propio caché. Aceptado; mejora opcional: cachear la huella en lugar del token.
+- **Token público de validación en claro** (`printing/validation.py`): `public_token` se almacena
+  sin digest y se busca por igualdad. No se migra ahora: los códigos QR ya impresos dejarían de
+  validar; requiere plan de coexistencia (digest nuevo + token legado) documentado para una
+  migración futura. El token es `secrets.token_urlsafe(32)` y el endpoint solo expone metadatos
+  de validación.
+- **`docker-entry-point.sh` ejecuta `db init` y `db migrate` en cada arranque:** desvía la política
+  de migraciones de `AGENTS.md` ("el servidor nunca migra al arrancar"). `db init` es idempotente y
+  falla cerrado, pero aplicar migraciones al arrancar exige decisión de producto para no romper el
+  flujo de actualización por contenedor. Pendiente de decisión; no se alteró el contrato de
+  despliegue en esta auditoría.
+- **`_is_print_admin` solo evalúa el rol `admin`** mientras el resto de `/admin` acepta
+  clasificación `admin` O rol. Divergencia fail-closed (un admin por clasificación sin rol recibe
+  403); unificación recomendada como hardening futuro.
+- **CSP con CDN externo** (`cdn.jsdelivr.net` en `script-src`/`style-src`/`connect-src`): además de
+  `unsafe-inline`/`unsafe-eval` (SEC-008), la lista blanca de CDN incorpora confianza en un tercero.
+  Evaluado como endurecimiento pendiente junto a SEC-008.
+- **`allow_unauthenticated=True` en tres guardas de pagos** (`bancos/services.py:3841,4141`,
+  `document_flow/payment.py:2450`): hoy solo alcanzan rutas con `@login_required`/`verifica_permiso`,
+  pero es una vía de escape futura; conservar la regla de que cualquier llamada nueva deba
+  autenticarse por la ruta.
+
+## Controles verificados sin hallazgos- Hashing de contraseñas con Argon2 y comparación segura de tokens/huellas.
 - JWT validado por firma, expiración, huella persistida y `auth_version`; sin algoritmos
   alternativos (`algorithms=["HS256"]`).
 - CSRF global en todas las rutas que mutan estado, sin exenciones en el producto.

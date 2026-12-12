@@ -66,6 +66,11 @@ importar y validar; el *auxiliar* (rango 2) crea y edita sin aprobar ni cerrar; 
   (`exige_acceso_compania`, `exige_acceso_compania_cualquiera`).
 - Los terceros son globales; su visibilidad exige un vínculo `CompanyParty` activo en una
   compañía autorizada.
+- Las plantillas de impresión con `company_code` exigen concesión explícita en Cloud para crear,
+  editar, duplicar, publicar, archivar, marcar predeterminada, ver versiones y previsualizar
+  (SEC-017); las plantillas globales (`company_code=None`) son configuración del sistema y solo
+  requieren el rol de administración de impresión. El listado y los formularios filtran metadatos
+  de compañías no concedidas.
 - Excepción documentada: el listado de cierres fiscales conserva alcance global para el
   administrador (#1315), por ser una operación de cierre del sistema.
 

@@ -36,10 +36,13 @@ despliegue Desktop/Cloud. El detalle está en `progress.md`.
 
 | Severidad | Cantidad | IDs |
 | --- | --- | --- |
-| Alta | 3 | SEC-006, SEC-007, SEC-016 |
-| Media | 6 | SEC-001, SEC-003, SEC-004, SEC-005, SEC-008, SEC-009 |
-| Baja | 5 | SEC-002, SEC-010, SEC-011, SEC-013, SEC-015 |
+| Alta | 4 | SEC-006, SEC-007, SEC-016, SEC-017 |
+| Media | 8 | SEC-001, SEC-003, SEC-004, SEC-005, SEC-008, SEC-009, SEC-019, SEC-020 |
+| Baja | 7 | SEC-002, SEC-010, SEC-011, SEC-013, SEC-015, SEC-018, SEC-021 |
 | Informativa | 2 | SEC-012, SEC-014 |
+
+SEC-017 a SEC-021 provienen de la segunda revisión independiente ejecutada tras la primera
+remediación; su detalle está en `findings.md`.
 
 ## Correcciones implementadas
 
@@ -52,6 +55,12 @@ despliegue Desktop/Cloud. El detalle está en `progress.md`.
 - **SEC-007:** enlaces de correo con base pública configurable y soporte de `TRUSTED_HOSTS`.
 - **SEC-016:** el administrador en Cloud queda limitado a sus compañías asignadas en
   dashboards, búsquedas, adjuntos, importaciones, listados, filtros de período, ventas y precios.
+- **SEC-017:** las plantillas de impresión en Cloud exigen concesión explícita de compañía;
+  el listado y el formulario dejan de exponer metadatos de otros tenants.
+- **SEC-018:** cota por entrada en el preflight XLSX de importación de líneas.
+- **SEC-019:** el limitador honra `RATELIMIT_STORAGE_URI` (Redis del compose Cloud).
+- **SEC-020:** `SECRET_KEY` obligatoria en el despliegue Cloud por compose.
+- **SEC-021:** la guarda de alcance de reportes falla cerrada sin usuario autenticado.
 
 Cada hallazgo incluye su prueba de regresión en `findings.md`.
 
