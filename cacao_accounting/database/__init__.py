@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import hashlib
 import hmac
 import logging
+import os
+import sqlite3
 from typing import Any, cast
 
 # ---------------------------------------------------------------------------------------
@@ -82,6 +84,26 @@ def _enable_sqlite_foreign_keys(dbapi_connection: Any, connection_record: Any) -
         cursor.close()
     finally:
         dbapi_connection.autocommit = previous_autocommit
+
+
+@event.listens_for(Engine, "connect")
+def _restrict_sqlite_file_permissions(dbapi_connection: Any, connection_record: Any) -> None:
+    """Restringe el archivo SQLite al usuario que ejecuta la aplicación.
+
+    La base de escritorio contiene toda la información contable y los hashes
+    de credenciales. SQLite crea el archivo con el umask del proceso (a menudo
+    0644), lo que permitiría a otras cuentas locales leerlo.
+    """
+    del connection_record
+    if dbapi_connection.__class__.__module__ != "sqlite3" or os.name == "nt":
+        return
+    try:
+        rows = dbapi_connection.execute("PRAGMA database_list").fetchall()
+        for _sequence, name, path in rows:
+            if name == "main" and path:
+                os.chmod(path, 0o600)
+    except (OSError, sqlite3.Error) as exc:
+        LOGGER.warning("No se pudieron restringir los permisos de la base SQLite: %s", exc)
 
 
 ENTITY_CODE = "entity.code"
