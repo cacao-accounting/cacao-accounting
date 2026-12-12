@@ -29357,3 +29357,7 @@ msgstr "Payment updated successfully."
 #: cacao_accounting/bancos/services.py
 msgid "La referencia externa no puede modificarse al editar un pago en borrador."
 msgstr "The external reference cannot be changed while editing a draft payment."
+
+#: cacao_accounting/templates/macros.html
+msgid "UTC"
+msgstr "UTC"

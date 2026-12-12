@@ -11,6 +11,7 @@ from datetime import date, datetime
 from dataclasses import is_dataclass, asdict
 from typing import Any, Dict
 from cacao_accounting.accounting_engine.common.context import CalculationContext
+from cacao_accounting.database.utc import utcnow
 
 
 class EngineJSONEncoder(json.JSONEncoder):
@@ -44,7 +45,7 @@ class SnapshotSerializer:
             "metadata": {
                 "version": "1.1",
                 "engine_version": "2.0.0",
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": utcnow().isoformat(),
                 "event_type": context.event_type,
                 "document_type": context.document_type,
             },

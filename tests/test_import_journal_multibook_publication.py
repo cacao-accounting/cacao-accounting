@@ -57,7 +57,7 @@ def _setup_two_books_usd(app):
         niif.currency = "USD"
         for origin, destination, rate in [
             ("USD", "NIO", Decimal("36.50")),
-            ("NIO", "USD", Decimal("1") / Decimal("36.50")),
+            ("NIO", "USD", (Decimal("1") / Decimal("36.50")).quantize(Decimal("0.000000001"))),
         ]:
             exists = database.session.execute(
                 select(ExchangeRate).filter_by(origin=origin, destination=destination)

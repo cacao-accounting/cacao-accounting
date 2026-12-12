@@ -16,10 +16,8 @@ import pytest
 from argon2 import PasswordHasher
 from flask import Flask
 from sqlalchemy import create_engine, inspect, or_, select, text
-from sqlalchemy.dialects import sqlite as sqlite_dialect
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-from sqlalchemy.schema import CreateIndex, CreateTable
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -52,22 +50,25 @@ _sqlite_schema_template: sqlite3.Connection | None = None
 _create_all_original = database.create_all
 
 
-def _sqlite_schema_ddl() -> str:
-    """Compila una sola vez el DDL completo del esquema para el motor SQLite."""
-    dialect = sqlite_dialect.dialect()
-    statements: list[str] = []
-    for table in database.metadata.tables.values():
-        statements.append(str(CreateTable(table).compile(dialect=dialect)))
-        statements.extend(str(CreateIndex(index).compile(dialect=dialect)) for index in table.indexes)
-    return ";\n".join(statements) + ";\n"
+_sqlite_template_engine = None
 
 
 def _schema_template_connection() -> sqlite3.Connection:
-    """Devuelve la base SQLite en memoria con el esquema, construida una sola vez."""
-    global _sqlite_schema_template
+    """Devuelve la base SQLite en memoria con el esquema, construida una sola vez.
+
+    Se usa ``create_all`` sobre un motor SQLAlchemy real (no DDL compilado a
+    mano) para que se disparen los eventos ``before_create``/``after_create``
+    que agregan los CHECK canónicos decimales: el esquema de la suite debe
+    incluir las mismas defensas que el esquema de producción (#2596/#2598).
+    """
+    global _sqlite_schema_template, _sqlite_template_engine
     if _sqlite_schema_template is None:
-        connection = sqlite3.connect(":memory:")
-        connection.executescript(_sqlite_schema_ddl())
+        from sqlalchemy import create_engine
+
+        engine = create_engine("sqlite://")
+        database.metadata.create_all(engine)
+        _sqlite_template_engine = engine
+        connection = engine.raw_connection().driver_connection
         connection.commit()
         _sqlite_schema_template = connection
     return _sqlite_schema_template
@@ -211,7 +212,7 @@ def _seed_worker_base_data(app: Flask) -> None:
             )
 
         dialect = database.session.get_bind().dialect.name
-        primary_book_code = "DEFAULT" if dialect in {"postgresql", "mysql", "mariadb"} else "DEFAULT_BOOK"
+        primary_book_code = "DEFAULT" if dialect == "postgresql" else "DEFAULT_BOOK"
         if database.session.execute(select(Book).filter_by(code=primary_book_code)).scalar_one_or_none() is None:
             database.session.add(
                 Book(
@@ -517,7 +518,29 @@ def _sembrar_entorno(
 ) -> EntornoContable:
     """Semilla mínima para escenarios contables y operativos."""
     with app.app_context():
-        company = database.session.execute(select(Entity).filter_by(code="cacao")).scalar_one()
+        # La comparación por código debe ser exacta: la collation de PostgreSQL
+        # y la comparación binaria de SQLite no deben confundir ``CACAO``
+        # (entidad demo) con la compañía canónica ``cacao``.
+        company = next(
+            (entidad for entidad in database.session.execute(select(Entity)).scalars() if entidad.code == "cacao"),
+            None,
+        )
+        if company is None:
+            company = Entity(
+                code="cacao",
+                name="Cacao Accounting",
+                company_name="Cacao Accounting SA",
+                tax_id="J0001",
+                currency="NIO",
+                enabled=True,
+                status="default",
+            )
+            database.session.add(company)
+        elif not company.currency:
+            # Otra prueba pudo dejar la compañía canónica sin moneda
+            # funcional; el escenario contable la requiere.
+            company.currency = "NIO"
+        database.session.commit()
         admin_user = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
         book_primary = database.session.execute(select(Book).filter_by(code="DEFAULT_BOOK")).scalars().first()
         if book_primary is None:
@@ -699,7 +722,7 @@ def _sembrar_entorno(
                 ExchangeRate(
                     origin="NIO",
                     destination="USD",
-                    rate=Decimal("1") / Decimal("36.50"),
+                    rate=(Decimal("1") / Decimal("36.50")).quantize(Decimal("0.000000001")),
                     date=date(2026, 5, 1),
                 )
             )

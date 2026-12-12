@@ -36,19 +36,6 @@ jobs:
         run: |
           cacaoctl db reset --force
           SECRET_KEY=ASD123kljaAddS python -m pytest -m database --full --slow=True --tb=line --quiet
-      - name: Test with MySQL + pymysql
-        env:
-          CACAO_PRINT_DATABASE_URI: "True"
-          CACAO_TEST: "True"
-          CACAO_USER: "cacao"
-          CACAO_PSWD: "cacao"
-          CHECK_DATABASE: "true"
-          DATABASE_URL: "mysql+pymysql://cacao:cacao@localhost/cacao"
-        run: |
-          sudo systemctl start mysql.service
-          mysql --user=root --password=root < tests/setup_mysql.sql
-          cacaoctl db reset --force
-          SECRET_KEY=ASD123kljaAddS python -m pytest -m database --full --slow=True --tb=line --quiet
       - name: Test with Postgresql + psycopg
         env:
           CACAO_PRINT_DATABASE_URI: "True"

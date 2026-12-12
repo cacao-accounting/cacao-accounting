@@ -12,17 +12,6 @@ from cacao_accounting.imports.models import ImportBatch
 from cacao_accounting.imports.utils import recovery
 
 
-class RelojConDesfase(datetime):
-    """Reloj donde la hora local (UTC-6) y la UTC difieren en seis horas."""
-
-    @classmethod
-    def now(cls, tz=None):
-        """Devuelve un instante fijo en UTC o el mismo instante en hora local."""
-        if tz is None:
-            return cls(2026, 11, 1, 15, 0)
-        return cls(2026, 11, 1, 21, 0, tzinfo=UTC)
-
-
 def _lote(company: str, started_at: datetime) -> ImportBatch:
     """Crea un lote en proceso con la marca de inicio indicada."""
     lote = ImportBatch(
@@ -42,13 +31,14 @@ def test_recupera_lote_vencido_aunque_la_hora_local_este_atrasada(entorno_contab
     """Son las 21:00 UTC (15:00 local): un lote de 16:00 UTC ya excedió 4 horas."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        vencido = _lote("cacao", datetime(2026, 11, 1, 16, 0))
-        activo = _lote("cacao", datetime(2026, 11, 1, 19, 0))
+        vencido = _lote("cacao", datetime(2026, 11, 1, 16, 0, tzinfo=UTC))
+        activo = _lote("cacao", datetime(2026, 11, 1, 19, 0, tzinfo=UTC))
         database.session.commit()
         vencido_id = vencido.id
         activo_id = activo.id
 
-    monkeypatch.setattr(recovery, "datetime", RelojConDesfase)
+    # Reloj fijo en UTC (21:00); la hora local sería 15:00 y daría un corte erróneo.
+    monkeypatch.setattr(recovery, "utcnow", lambda: datetime(2026, 11, 1, 21, 0, tzinfo=UTC))
 
     with app.app_context():
         recuperados = recovery.recover_crashed_batches()

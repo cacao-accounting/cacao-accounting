@@ -278,22 +278,35 @@ def test_post_http_conserva_ocho_decimales_con_tasa_no_unitaria(app, entorno_con
 def test_el_esquema_monetary_conserva_escala_ocho(app, entorno_contable):
     """Las columnas del flujo de caja chica y GL no redondean a cuatro decimales."""
     del entorno_contable
+    from sqlalchemy import Text
+
+    from cacao_accounting.database.decimal import ExactNumeric
+
     with app.app_context():
         inspector = inspect(database.engine)
-        esperado = {
-            PettyCashExpense.__tablename__: {"amount"},
-            PettyCashVoucher.__tablename__: {"amount"},
-            GLEntry.__tablename__: {
+        modelos = {
+            PettyCashExpense: {"amount"},
+            PettyCashVoucher: {"amount"},
+            GLEntry: {
                 "debit",
                 "credit",
                 "debit_in_account_currency",
                 "credit_in_account_currency",
             },
         }
-        for tabla, nombres in esperado.items():
-            columnas = {columna["name"]: columna["type"] for columna in inspector.get_columns(tabla)}
+        es_sqlite = database.engine.dialect.name == "sqlite"
+        for modelo, nombres in modelos.items():
+            columnas = {columna["name"]: columna["type"] for columna in inspector.get_columns(modelo.__tablename__)}
             for nombre in nombres:
-                assert getattr(columnas[nombre], "scale", None) == 8
+                tipo_modelo = modelo.__table__.c[nombre].type
+                assert isinstance(tipo_modelo, ExactNumeric)
+                assert tipo_modelo.scale == 8
+                if es_sqlite:
+                    # SQLite conserva el texto canónico: la afinidad física no
+                    # puede volver a NUMERIC/REAL y perder la escala declarada.
+                    assert isinstance(columnas[nombre], Text)
+                else:
+                    assert getattr(columnas[nombre], "scale", None) == 8
 
 
 def _conteo_gastos(app) -> int:

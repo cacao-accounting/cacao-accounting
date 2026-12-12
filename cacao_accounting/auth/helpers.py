@@ -4,7 +4,7 @@
 """Utilidades de autenticación."""
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Optional
 from uuid import uuid4
 
@@ -17,6 +17,7 @@ from jwt.exceptions import PyJWTError
 from cacao_accounting.database import CacaoConfig as Config, User, database
 from cacao_accounting.logs import log
 from cacao_accounting.runtime_mode import is_desktop_mode
+from cacao_accounting.database.utc import utcnow
 
 ph = PasswordHasher()
 
@@ -85,8 +86,8 @@ def puede_iniciar_en_escritorio(identidad: User) -> bool:
 
 
 def _utcnow() -> datetime:
-    """Devuelve el instante UTC actual para la emisión del token."""
-    return datetime.now(timezone.utc)
+    """Devuelve el instante UTC actual desde el reloj común."""
+    return utcnow()
 
 
 def asignar_token_para_usuario(identidad: User) -> str | None:

@@ -23,9 +23,11 @@ def _limpiar_estado_demo(app) -> None:
     with app.app_context():
         for registro in database.session.execute(database.select(CacaoConfig).filter_by(key=DEMO_SEED_KEY)).scalars().all():
             database.session.delete(registro)
-        entidad = database.session.execute(database.select(Entity).filter_by(code="CACAO")).scalar_one_or_none()
-        if entidad is not None:
-            database.session.delete(entidad)
+        # El filtro por código no basta: una comparación sin distinción de
+        # mayúsculas haría que ``CACAO`` coincidiera con ``cacao``.
+        for entidad in database.session.execute(database.select(Entity).where(Entity.code == "CACAO")).scalars():
+            if entidad.code == "CACAO":
+                database.session.delete(entidad)
         database.session.commit()
 
 

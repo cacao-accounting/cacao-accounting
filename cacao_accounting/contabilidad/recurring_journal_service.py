@@ -27,6 +27,7 @@ from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
 
 from cacao_accounting.i18n import _, _l
+from cacao_accounting.database.utc import utcnow
 
 
 class RecurringJournalError(Exception):
@@ -191,7 +192,7 @@ def approve_recurring_template(template_id: str, user_id: str):
     template.status = "approved"
     template.docstatus = 1
     template.approved_by = user_id
-    template.approved_at = database.func.now()
+    template.approved_at = utcnow()
     log_submit(template)
     database.session.commit()
 
@@ -207,7 +208,7 @@ def cancel_recurring_template(template_id: str, reason: str, user_id: str):
     template.status = "cancelled"
     template.docstatus = 2
     template.cancelled_by = user_id
-    template.cancelled_at = database.func.now()
+    template.cancelled_at = utcnow()
     template.cancel_reason = reason
     database.session.commit()
 

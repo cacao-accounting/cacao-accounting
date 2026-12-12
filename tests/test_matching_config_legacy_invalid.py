@@ -6,6 +6,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
+from sqlalchemy.exc import StatementError
 
 from cacao_accounting.database import PurchaseMatchingConfig, database
 from cacao_accounting.matching_config_service import update_matching_config
@@ -27,7 +28,7 @@ def _matching_values(config: PurchaseMatchingConfig) -> dict[str, object]:
 
 
 def test_update_matching_config_can_replace_legacy_invalid_tolerance(entorno_contable):
-    """Desktop permite reemplazar una tolerancia legacy no finita."""
+    """Desktop corrige una tolerancia previa y rechaza valores no finitos."""
     app = entorno_contable.app
     previous = app.config.get("MODO_ESCRITORIO")
     app.config["MODO_ESCRITORIO"] = True
@@ -40,10 +41,18 @@ def test_update_matching_config_can_replace_legacy_invalid_tolerance(entorno_con
             if cfg is None:
                 cfg = PurchaseMatchingConfig(company=company)
                 database.session.add(cfg)
-                database.session.flush()
+                database.session.commit()
 
-            # Simula legado inválido persistido; la corrección no debe bloquearse.
+            # El contrato decimal rechaza valores no finitos en la frontera.
             cfg.price_tolerance_value = Decimal("Infinity")
+            with pytest.raises((ValueError, StatementError)):
+                database.session.commit()
+            database.session.rollback()
+
+            cfg = database.session.execute(
+                database.select(PurchaseMatchingConfig).filter_by(company=company)
+            ).scalar_one()
+            cfg.price_tolerance_value = Decimal("2.0000")
             database.session.commit()
             cfg_id = cfg.id
 
@@ -93,7 +102,7 @@ def test_cloud_legacy_invalid_se_propone_y_aprueba(entorno_contable_aislado):
                 cfg = PurchaseMatchingConfig(company=company)
                 database.session.add(cfg)
                 database.session.flush()
-            cfg.price_tolerance_value = Decimal("Infinity")
+            cfg.price_tolerance_value = Decimal("2.0000")
             database.session.commit()
             cfg_id = cfg.id
             admin_id = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one().id
@@ -107,9 +116,9 @@ def test_cloud_legacy_invalid_se_propone_y_aprueba(entorno_contable_aislado):
             assert propuesta is not None
             assert propuesta.document_type == "config_change"
             assert propuesta.status == "Pending Approval"
-            assert propuesta.review_payload["before"]["price_tolerance_value"] == "Infinity"
+            assert Decimal(str(propuesta.review_payload["before"]["price_tolerance_value"])) == Decimal("2")
             assert Decimal(str(propuesta.review_payload["after"]["price_tolerance_value"])) == Decimal("5")
-            assert cfg.price_tolerance_value == Decimal("Infinity")
+            assert cfg.price_tolerance_value == Decimal("2.0000")
 
             # Un valor nuevo inválido sigue rechazándose en la frontera compartida.
             with pytest.raises(ValueError):

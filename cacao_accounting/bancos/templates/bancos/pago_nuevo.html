@@ -232,6 +232,9 @@
               line.payment_amount = '0';
             });
             this.calculateTotal();
+            if (this.header.company && this.header.party_id) {
+              this.fetchPendingReferences({ updateExisting: true });
+            }
           }
           this.fetchTaxPreview();
         });
@@ -256,6 +259,7 @@
           this.resetReferenceSelection(this.header.party_id, val);
           if (val && this.header.party_id) this.fetchPendingReferences();
         });
+        this.lines.forEach((line) => this.normalizeReferenceAllocation(line));
         this.fetchTaxPreview();
       },
 
@@ -282,6 +286,7 @@
           this.header.external_counter_label = option.payment_external_counter_label || '';
           this.header.external_number = this.header.bank_default_external_number || '';
         }
+        this.lines.forEach((line) => this.normalizeReferenceAllocation(line));
       },
 
       clearBankAccount: function () {
@@ -493,7 +498,7 @@
         this.calculateTotal();
       },
 
-      fetchPendingReferences: async function () {
+      fetchPendingReferences: async function (options = {}) {
         if (!this.header.company || !this.header.party_id) return;
         const party_type = this.header.party_type;
         const company = this.header.company;
@@ -528,7 +533,20 @@
             const existingKeys = new Set(this.lines.map(l => `${l.flow_source_type || l.reference_type || ''}:${l.reference_id}`));
             data.items.forEach(item => {
               const itemKey = `${item.flow_source_type || item.source_type || item.reference_type || ''}:${item.reference_id || item.source_id}`;
-              if (!existingKeys.has(itemKey)) {
+              if (existingKeys.has(itemKey)) {
+                if (options.updateExisting) {
+                  this.lines.forEach(line => {
+                    const lineKey = `${line.flow_source_type || line.reference_type || ''}:${line.reference_id}`;
+                    if (lineKey !== itemKey) return;
+                    if (item.payment_exchange_rate !== undefined) {
+                      line.payment_exchange_rate = item.payment_exchange_rate;
+                    }
+                    if (item.pending_amount !== undefined) {
+                      line.outstanding_amount = item.pending_amount;
+                    }
+                  });
+                }
+              } else if (!options.updateExisting) {
                 this.lines.push({
                   reference_type: item.reference_type || item.source_type,
                   flow_source_type: item.flow_source_type || item.source_type,

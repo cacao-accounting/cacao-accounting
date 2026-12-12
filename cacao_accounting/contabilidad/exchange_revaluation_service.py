@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Sequence
 
@@ -43,6 +43,7 @@ from cacao_accounting.document_identifiers import (
 from cacao_accounting.audit_trail_service import log_cancel, log_create, log_submit
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 NO_SE_PUEDE_OPERAR_REVALORIZACION_EN_UN_PERIODO_ = "No se puede operar revalorizacion en un periodo cerrado o inexistente."
 
@@ -461,7 +462,7 @@ class ExchangeRevaluationService:
         run.docstatus = 2
         run.reversal_journal_id = journal.id
         run.voided_by = user_id
-        run.voided_at = datetime.now(UTC).replace(tzinfo=None)
+        run.voided_at = utcnow()
         run.void_reason = reason
         log_cancel(run)
         if commit:

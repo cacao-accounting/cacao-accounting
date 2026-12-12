@@ -258,7 +258,7 @@ def test_admin_convierte_colision_fisica_en_mensaje_controlado(app, authenticate
 
 @pytest.mark.database
 def test_unicidad_y_precedencia_en_el_motor_configurado():
-    """PostgreSQL/MySQL validan la restricción física y el resolver portable."""
+    """PostgreSQL valida la restricción física y el resolver portable."""
     configured_uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
     if configured_uri.startswith("sqlite"):
         pytest.skip("SQLite ya está cubierto por las pruebas aisladas de este archivo.")

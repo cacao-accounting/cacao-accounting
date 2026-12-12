@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 
 from typing import Any
 
-from datetime import date, datetime, timezone
+from datetime import date
 import sqlite3
 
 
@@ -71,6 +71,7 @@ from cacao_accounting.default_scope import lock_default_scope
 
 
 from cacao_accounting.i18n import _, _l
+from cacao_accounting.database.utc import utcnow
 
 EL_PERIODO_YA_SE_ENCUENTRA_CERRADO = "El periodo ya se encuentra cerrado."
 
@@ -1185,7 +1186,7 @@ def finalize_monthly_close(close_run_id: str, user_id: str, *, commit: bool = Tr
             return pending
         close_run.run_status = "closed"
         close_run.closed_by = str(user_id)
-        close_run.closed_at = datetime.now(timezone.utc)
+        close_run.closed_at = utcnow()
         period.is_closed = True
         log_task_event(close_run, "closed", f"Cierre mensual completado para el periodo {period.name}.")
         if commit:

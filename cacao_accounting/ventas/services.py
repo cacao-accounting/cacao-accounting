@@ -121,6 +121,7 @@ from cacao_accounting.party_management import (  # noqa: F401
     update_party_address,
     update_party_contact,
 )
+from cacao_accounting.database.utc import utcnow
 
 
 from cacao_accounting.audit_trail_service import log_cancel, log_submit, log_update
@@ -130,7 +131,7 @@ from cacao_accounting.logistics import copy_logistics, logistics_values
 
 from cacao_accounting.i18n import LazyText, _, _l
 
-from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import coerce_decimal, quantize_exchange_rate
 from cacao_accounting.form_lines import form_line_items
 
 
@@ -295,7 +296,7 @@ def _sales_exchange_rate(company: str | None, posting_date: Any, transaction_cur
                 "posting_date": posting_date,
             }
         )
-    return Decimal(str(exchange_rate))
+    return quantize_exchange_rate(Decimal(str(exchange_rate)))
 
 
 def _set_sales_document_totals(document: Any, total: Decimal) -> None:
@@ -312,7 +313,9 @@ def _set_sales_document_totals(document: Any, total: Decimal) -> None:
         raise ValueError(_("La compañía requiere una moneda funcional configurada."))
     document.transaction_currency = transaction_currency
     document.base_currency = base_currency_value
-    document.exchange_rate = _sales_exchange_rate(document.company, document.posting_date, transaction_currency)
+    document.exchange_rate = quantize_exchange_rate(
+        _sales_exchange_rate(document.company, document.posting_date, transaction_currency)
+    )
     total = quantize_currency_amount(coerce_decimal(total, "total"), transaction_currency)
     exchange_rate = coerce_decimal(document.exchange_rate, "tipo_cambio")
     document.total = total
@@ -357,7 +360,7 @@ def _set_sales_invoice_totals(invoice: SalesInvoice, total: Decimal, grand_total
 
     invoice.transaction_currency = transaction_currency
     invoice.base_currency = base_currency
-    invoice.exchange_rate = exchange_rate
+    invoice.exchange_rate = quantize_exchange_rate(exchange_rate)
     invoice.total = quantize_currency_amount(total, transaction_currency)
     invoice.base_total = quantize_currency_amount(invoice.total * exchange_rate, base_currency)
     invoice.grand_total = quantize_currency_amount(grand_total, transaction_currency)
@@ -3052,12 +3055,11 @@ def _persist_sales_reversal_relation(invoice: SalesInvoice) -> None:
             _refresh_sales_reversal_source(invoice)
             return
         if relation.status == "active":
-            from datetime import UTC, datetime
             from cacao_accounting.internal_control_service import flow_evidence_transition
 
             with flow_evidence_transition(relation):
                 relation.status = "reverted"
-                relation.reversed_at = datetime.now(UTC)
+                relation.reversed_at = utcnow()
                 relation.reversal_reason = "reversal_document_revised"
                 database.session.flush()
     if target_type in {"sales_credit_note", "sales_return"}:
@@ -3196,15 +3198,13 @@ def _cancel_linked_delivery_note(
     )
     if not ownership:
         return
-    from datetime import UTC, datetime
-
     from cacao_accounting.approval_engine import approved_child_execution
     from cacao_accounting.internal_control_service import flow_evidence_transition
 
     for relation in ownership:
         with flow_evidence_transition(relation):
             relation.status = "reverted"
-            relation.reversed_at = datetime.now(UTC)
+            relation.reversed_at = utcnow()
             relation.reversal_reason = "invoice_cancelled"
         database.session.flush()
     with approved_child_execution(invoice, dn, "delivery_note"):
@@ -3333,8 +3333,8 @@ def _approved_customer_invoices(company: str, customer_id: str) -> list[SalesInv
         .where(or_(SalesInvoice.document_type != "sales_debit_note", ~linked_reversal))
     )
     if database.session.get_bind().dialect.name != "sqlite":
-        # MySQL REPEATABLE READ puede conservar el snapshot previo al lock de
-        # crédito; la lectura bloqueante ve las facturas recién aprobadas.
+        # La lectura bloqueante del lock de crédito ve las facturas recién
+        # aprobadas por otra transacción.
         query = query.with_for_update()
     return list(database.session.execute(query).scalars().all())
 

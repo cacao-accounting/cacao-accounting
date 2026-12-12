@@ -13,6 +13,7 @@ from sqlalchemy import select
 from cacao_accounting.database import Bank, BankAccount, Entity, ExternalCounter, database
 from cacao_accounting.i18n import _get_locale
 from cacao_accounting.num2words import numero_a_letras
+from cacao_accounting.database.utc import utcnow
 
 MANAGUA_NICARAGUA = "Managua, Nicaragua"
 DOCUMENT_STATUS = "Document status"
@@ -80,7 +81,8 @@ def build_common_context(company_code: str | None, user_name: str) -> dict[str, 
         },
         "audit": {
             "printed_by": user_name,
-            "printed_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            # Instante UTC explícito: la zona local es del usuario y no del servidor.
+            "printed_at": utcnow().strftime("%Y-%m-%d %H:%M UTC"),
             "created_by": "-",
             "created_at": None,
             "approved_by": "-",

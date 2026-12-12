@@ -268,8 +268,8 @@ def test_edicion_y_aprobacion_concurrentes_serializan(approval_edit_app, monkeyp
         assert second_result == 409
 
     with app.app_context():
-        # La verificación final debe abrir una lectura nueva; MySQL REPEATABLE
-        # READ conserva la instantánea de la sesión de verificación anterior.
+        # La verificación final debe abrir una lectura nueva para no reutilizar
+        # la instantánea de la sesión de verificación anterior.
         database.session.rollback()
         database.session.expire_all()
         document = database.session.get(model, document_id)

@@ -21,6 +21,7 @@ from cacao_accounting.database import Entity, database
 from cacao_accounting.printing.models import PublicDocumentValidation
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 VALIDATION_STATUS_VALID = "valid"
 VALIDATION_STATUS_INVALID = "invalid"
@@ -229,7 +230,7 @@ class ValidationService:
             currency=data.get("currency"),
             total=Decimal(str(data.get("grand_total") or 0)),
             document_status=str(data.get("status") or record.document_status),
-            validation_time=datetime.now(),
+            validation_time=utcnow(),
         )
 
     def update_validation_from_document(self, document: Any) -> PublicDocumentValidation | None:

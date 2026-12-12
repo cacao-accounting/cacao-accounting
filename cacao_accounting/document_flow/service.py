@@ -11,13 +11,11 @@ Convencion de naming para referencias de pago:
 
 import hashlib
 import json
-from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Sequence
 
 from flask_login import current_user
 from sqlalchemy import select
-from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -28,6 +26,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.currency_precision import quantize_currency_amount
+from cacao_accounting.numbers import quantize_scale
 from cacao_accounting.document_flow.registry import (
     ALLOWED_FLOWS,
     DOCUMENT_TYPES,
@@ -57,6 +56,7 @@ from cacao_accounting.document_identifiers import (
     parse_posting_date,
 )
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 _MSG_LINEA_ORIGEN = "Línea origen no encontrada."
 
@@ -572,9 +572,6 @@ def _document_flow_lock_statement(dialect: str, lock_table: Any, lock_key: str) 
     elif dialect == "postgresql":
         statement = postgresql_insert(lock_table).values(lock_key=lock_key)
         statement = statement.on_conflict_do_update(index_elements=[lock_table.c.lock_key], set_={"lock_key": lock_key})
-    elif dialect in {"mysql", "mariadb"}:
-        statement = mysql_insert(lock_table).values(lock_key=lock_key)
-        statement = statement.on_duplicate_key_update(lock_key=lock_key)
     else:
         raise DocumentFlowError(_("El bloqueo del flujo documental no está soportado por este motor de base de datos."), 500)
     return statement
@@ -584,7 +581,7 @@ def _lock_document_flow_source(source_key: str, source_id: str, source_item_id: 
     """Serializa el consumo de una línea origen hasta el fin de la transacción.
 
     La escritura condicional sobre la fila de bloqueo se ejecuta antes de leer
-    ``pending_qty``; en SQLite toma el turno de escritura y en PostgreSQL/MySQL
+    ``pending_qty``; en SQLite toma el turno de escritura y en PostgreSQL
     bloquea la fila, de modo que otra transacción espera y recalcula el
     pendiente ya consumido (P6).
 
@@ -679,8 +676,8 @@ def create_document_relation(
         qty=qty_decimal,
         qty_in_base_uom=base_qty,
         uom=presentation_uom,
-        rate=decimal_or_zero(rate),
-        amount=decimal_or_zero(amount),
+        rate=quantize_scale(decimal_or_zero(rate), 8),
+        amount=quantize_scale(decimal_or_zero(amount), 8),
         relation_type=relation_type or flow.relation_type,
         status="active",
     )
@@ -807,7 +804,7 @@ def _revert_relations_for_target(target_type: str, target_id: str, reason: str) 
         .scalars()
         .all()
     )
-    now = datetime.now(UTC)
+    now = utcnow()
     for relation in relations:
         before = {"status": relation.status, "qty": str(relation.qty)}
         relation.status = "reverted"
@@ -941,7 +938,7 @@ def close_line_balance(
         "line_status": state.line_status,
     }
     state.closed_qty = decimal_or_zero(state.closed_qty) + close_qty
-    state.closed_at = datetime.now(UTC)
+    state.closed_at = utcnow()
     state.closed_by = _current_user_id()
     state.close_reason = reason.strip()
     state = recompute_line_flow_state(source_key, source_id, source_item_id, target_key, company)

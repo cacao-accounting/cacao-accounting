@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -31,9 +30,6 @@ def lock_default_scope(category: str, *parts: str | None) -> None:
         statement: Any = sqlite_insert(DefaultScopeLock).values(scope_key=scope_key).on_conflict_do_nothing()
     elif dialect == "postgresql":
         statement = postgresql_insert(DefaultScopeLock).values(scope_key=scope_key).on_conflict_do_nothing()
-    elif dialect == "mysql":
-        mysql_statement = mysql_insert(DefaultScopeLock).values(scope_key=scope_key)
-        statement = mysql_statement.on_duplicate_key_update(scope_key=mysql_statement.inserted.scope_key)
     else:
         raise RuntimeError(f"Motor de base de datos no soportado para locks de configuración: {dialect}")
 

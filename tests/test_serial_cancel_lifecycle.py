@@ -129,62 +129,37 @@ def test_serial_of_other_item_cannot_be_reassigned_on_update(app, serializado):
 
 
 @pytest.mark.parametrize(
-    ("message", "constraint_name", "error_code", "statement", "expected"),
+    ("message", "constraint_name", "statement", "expected"),
     [
         (
             "duplicate key value violates unique constraint",
             "serial_number_serial_no_key",
-            None,
             "INSERT INTO serial_number (serial_no) VALUES (:serial_no)",
             True,
         ),
         (
             "duplicate key value violates unique constraint",
             "serial_number_other_key",
-            None,
             "INSERT INTO serial_number (serial_no) VALUES (:serial_no)",
             False,
         ),
         (
             "UNIQUE constraint failed: serial_number.serial_no",
             None,
-            None,
             "INSERT INTO serial_number (serial_no) VALUES (:serial_no)",
             True,
-        ),
-        (
-            "Duplicate entry 'SN' for key 'serial_number.serial_no'",
-            None,
-            1062,
-            "INSERT INTO serial_number (serial_no) VALUES (:serial_no)",
-            True,
-        ),
-        (
-            "Duplicate entry 'SN' for key 'serial_no'",
-            None,
-            1062,
-            "INSERT INTO serial_number (serial_no) VALUES (:serial_no)",
-            True,
-        ),
-        (
-            "Duplicate entry 'SN' for key 'serial_no'",
-            None,
-            1062,
-            "INSERT INTO another_table (serial_no) VALUES (:serial_no)",
-            False,
         ),
         (
             "NOT NULL constraint failed: serial_number.item_code",
-            None,
             None,
             "INSERT INTO serial_number (serial_no) VALUES (:serial_no)",
             False,
         ),
     ],
 )
-def test_serial_unique_diagnostic_is_constraint_specific(message, constraint_name, error_code, statement, expected):
+def test_serial_unique_diagnostic_is_constraint_specific(message, constraint_name, statement, expected):
     """Los diagnósticos conocidos distinguen serial_no de cualquier otra integridad."""
-    original = Exception(error_code, message) if error_code is not None else Exception(message)
+    original = Exception(message)
     if constraint_name is not None:
         original.diag = SimpleNamespace(constraint_name=constraint_name)
     error = IntegrityError(statement, {}, original)

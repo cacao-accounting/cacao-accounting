@@ -18,7 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm.exc import StaleDataError
 
 from cacao_accounting.exceptions import flash_error
-from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import coerce_decimal, quantize_exchange_rate
 from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.form_lines import form_line_items
@@ -113,6 +113,7 @@ from cacao_accounting.document_flow.service import (
 )
 
 
+from cacao_accounting.database.utc import utcnow
 from cacao_accounting.document_identifiers import IdentifierConfigurationError, assign_document_identifier
 
 from cacao_accounting.fiscal_persistence_service import (
@@ -1697,9 +1698,9 @@ def _lock_and_reload_award(
 ) -> tuple[PurchaseQuotationAward | None, list[PurchaseQuotationAwardItem]]:
     """Serialize the award and read its confirmed header and lines under lock.
 
-    En MySQL ``REPEATABLE READ`` una lectura normal posterior al bloqueo sigue
-    viendo la instantánea anterior al commit rival. La cabecera y las líneas se
-    recargan con ``FOR UPDATE`` y ``populate_existing`` para que la validación
+    Una lectura normal posterior al bloqueo puede seguir viendo la instantánea
+    anterior al commit rival. La cabecera y las líneas se recargan con
+    ``FOR UPDATE`` y ``populate_existing`` para que la validación
     observe el estado realmente confirmado.
     """
     _lock_award_consumption(award, _award_items(award))
@@ -2634,9 +2635,8 @@ def _validate_receipt_quantities_against_po(receipt_id: str) -> None:
         _validate_purchase_source_link(receipt, "purchase_order", receipt.purchase_order_id, receipt_items)
         # #2098: serializar la validación contra la OC y sus líneas: sin
         # bloqueo, dos recepciones concurrentes leen consumo 0 y exceden la
-        # cantidad ordenada del mismo ítem. En MySQL REPEATABLE READ el
-        # consumo además se relee bajo lock para no usar la instantánea
-        # anterior al commit rival.
+        # cantidad ordenada del mismo ítem. El consumo además se relee bajo lock
+        # para no usar la instantánea anterior al commit rival.
         database.session.execute(
             database.select(PurchaseOrder)
             .filter_by(id=receipt.purchase_order_id)
@@ -2955,7 +2955,7 @@ def _purchase_exchange_rate(company: str | None, posting_date: Any, transaction_
             _("El tipo de cambio para %(source)s -> %(target)s debe ser positivo.")
             % {"source": transaction_currency, "target": entity.currency}
         )
-    return exchange_rate
+    return quantize_exchange_rate(exchange_rate)
 
 
 PURCHASE_AUDIT_FIELDS = (
@@ -3436,12 +3436,11 @@ def _update_purchase_reversal_relation(relation: DocumentRelation, invoice: Purc
         _refresh_purchase_reversal_source(invoice)
         return
     if relation.status == "active":
-        from datetime import UTC, datetime
         from cacao_accounting.internal_control_service import flow_evidence_transition
 
         with flow_evidence_transition(relation):
             relation.status = "reverted"
-            relation.reversed_at = datetime.now(UTC)
+            relation.reversed_at = utcnow()
             relation.reversal_reason = "reversal_document_revised"
             database.session.flush()
     replacement = _new_purchase_reversal_relation(invoice, relation.target_type, amount)
@@ -4542,7 +4541,7 @@ def _log_budget_exceeded(
 ) -> None:
     """Registra un evento de exceso de presupuesto en la auditoria."""
     import json
-    from datetime import datetime
+
     from cacao_accounting.database import AuditTrail
     from flask_login import current_user
 
@@ -4564,7 +4563,7 @@ def _log_budget_exceeded(
         actor_user_id=user_id,
         actor_name=user_name,
         comment=comment_str,
-        timestamp=datetime.now(),
+        timestamp=utcnow(),
         changes_json=json.dumps(
             {
                 "date": str(posting_date),

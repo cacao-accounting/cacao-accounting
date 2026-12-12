@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import json
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from typing import Any, cast
 
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for, session
@@ -41,6 +41,7 @@ from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por
 
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import ensure_utc, utcnow
 
 ESTA_SOLICITUD_DE_CONFIRMACION_DE_SALDO_HA_EXPIR = "Esta solicitud de confirmación de saldo ha expirado."
 LA_INVITACION_NO_SE_ENCUENTRA_DISPONIBLE = "La invitación no se encuentra disponible."
@@ -57,8 +58,8 @@ TEMPLATE_CONFIRM_BALANCE_STATUS = "public/confirm_balance_status.html"
 
 
 def _utcnow() -> datetime:
-    """Retorna la fecha/hora actual en UTC con zona horaria explícita."""
-    return datetime.now(timezone.utc)
+    """Retorna el instante UTC actual desde el reloj común de la aplicación."""
+    return utcnow()
 
 
 def _secure_text_equal(left: str, right: str) -> bool:
@@ -67,12 +68,8 @@ def _secure_text_equal(left: str, right: str) -> bool:
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
-    """Normaliza un timestamp a UTC con zona horaria explícita para comparar."""
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+    """Normaliza un timestamp a UTC aware para comparar instantes."""
+    return ensure_utc(value)
 
 
 def _invitation_unexpired(invitation: BalanceConfirmationInvitation) -> bool:

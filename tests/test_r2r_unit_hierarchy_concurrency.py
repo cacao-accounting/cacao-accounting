@@ -23,7 +23,7 @@ from sqlalchemy import create_engine, text
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Entity, Unit, database, helpers
-from cacao_accounting.database.helpers import check_hierarchy_cycle, get_descendant_ids, update_hierarchy_attributes
+from cacao_accounting.database.helpers import check_hierarchy_cycle, get_descendant_ids
 
 pytestmark = pytest.mark.database
 
@@ -32,7 +32,7 @@ def test_concurrent_unit_moves_cannot_form_a_cycle():
     """Solo un traslado prospera; el segundo detecta el ciclo tras el lock."""
     configured_uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
     if configured_uri.startswith("sqlite"):
-        pytest.skip("Este caso requiere locking reads de PostgreSQL o MySQL.")
+        pytest.skip("Este caso requiere locking reads de PostgreSQL.")
     if os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
         pytest.skip("Los motores externos requieren CHECK_DATABASE=true.")
 
@@ -271,122 +271,6 @@ def test_las_anclas_se_bloquean_antes_que_los_nodos(monkeypatch):
         with bootstrap_engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema_name}" CASCADE'))
         bootstrap_engine.dispose()
-
-
-def test_actualizacion_refresca_descendientes_tras_snapshot_mysql():
-    """MySQL REPEATABLE READ: el nombre confirmado por otra sesión refresca level/path."""
-    uri = str(configuracion.get("SQLALCHEMY_DATABASE_URI", ""))
-    if not uri.startswith(("mysql", "mariadb")):
-        pytest.skip("Este caso valida el snapshot REPEATABLE READ de MySQL/MariaDB.")
-    if os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
-        pytest.skip("Los motores externos requieren CHECK_DATABASE=true.")
-
-    app = create_app(
-        {
-            **configuracion,
-            "SQLALCHEMY_DATABASE_URI": uri,
-            "SQLALCHEMY_TRACK_MODIFICATIONS": False,
-            "TESTING": True,
-            "MODO_ESCRITORIO": False,
-        }
-    )
-    sufijo = uuid4().hex[:6].upper()
-    company_code = f"M{sufijo}"
-    currency_code = f"M{sufijo}"
-    root_code = f"R{sufijo}"
-    child_code = f"H{sufijo}"
-    grandchild_code = f"N{sufijo}"
-    snapshot_ready = Event()
-    child_committed = Event()
-    ids: dict[str, str] = {}
-    try:
-        with app.app_context():
-            database.create_all()
-            isolation = str(database.session.execute(text("SELECT @@transaction_isolation")).scalar_one())
-            assert isolation.lower().replace("_", "-") == "repeatable-read"
-            database.session.add(Currency(code=currency_code, name="Moneda snapshot", decimals=2, active=True, default=False))
-            database.session.add(
-                Entity(
-                    code=company_code,
-                    name=f"Empresa snapshot {sufijo}",
-                    company_name=f"Empresa snapshot {sufijo} SA",
-                    tax_id=f"M{sufijo}",
-                    currency=currency_code,
-                    enabled=True,
-                    status="activo",
-                )
-            )
-            database.session.flush()
-            root = Unit(entity=company_code, code=root_code, name="Raíz", enabled=True)
-            database.session.add(root)
-            database.session.flush()
-            child = Unit(entity=company_code, code=child_code, name="Hija", enabled=True, parent_id=root.id)
-            database.session.add(child)
-            database.session.flush()
-            grandchild = Unit(
-                entity=company_code,
-                code=grandchild_code,
-                name="Nieta",
-                enabled=True,
-                parent_id=child.id,
-            )
-            database.session.add(grandchild)
-            update_hierarchy_attributes(root)
-            database.session.commit()
-            ids = {"root": str(root.id), "child": str(child.id), "grandchild": str(grandchild.id)}
-
-        def parent_update() -> None:
-            with app.app_context():
-                try:
-                    root = database.session.get(Unit, ids["root"])
-                    child = database.session.get(Unit, ids["child"])
-                    grandchild = database.session.get(Unit, ids["grandchild"])
-                    assert root is not None and child is not None and grandchild is not None
-                    assert child.name == "Hija"
-                    snapshot_ready.set()
-                    assert child_committed.wait(timeout=20)
-                    update_hierarchy_attributes(root)
-                    database.session.commit()
-                finally:
-                    database.session.remove()
-
-        def child_rename() -> None:
-            assert snapshot_ready.wait(timeout=20)
-            with app.app_context():
-                try:
-                    child = database.session.get(Unit, ids["child"])
-                    assert child is not None
-                    child.name = "Hija Nueva"
-                    database.session.commit()
-                    child_committed.set()
-                finally:
-                    database.session.remove()
-
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            update_future = workers.submit(parent_update)
-            rename_future = workers.submit(child_rename)
-            update_future.result(timeout=30)
-            rename_future.result(timeout=30)
-
-        with app.app_context():
-            child = database.session.execute(database.select(Unit).filter_by(code=child_code)).scalar_one()
-            grandchild = database.session.execute(database.select(Unit).filter_by(code=grandchild_code)).scalar_one()
-            assert child.level == 1
-            assert child.path == "Raíz / Hija Nueva"
-            assert grandchild.level == 2
-            assert grandchild.path == "Raíz / Hija Nueva / Nieta"
-    finally:
-        child_committed.set()
-        with app.app_context():
-            database.session.rollback()
-            database.session.execute(database.delete(Unit).filter_by(code=grandchild_code))
-            database.session.execute(database.delete(Unit).filter_by(code=child_code))
-            database.session.execute(database.delete(Unit).filter_by(code=root_code))
-            database.session.execute(database.delete(Entity).filter_by(code=company_code))
-            database.session.execute(database.delete(Currency).filter_by(code=currency_code))
-            database.session.commit()
-            database.session.remove()
-            database.engine.dispose()
 
 
 def test_la_enumeracion_de_descendientes_usa_lectura_bloqueante(app, monkeypatch):

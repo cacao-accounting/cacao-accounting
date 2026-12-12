@@ -5,7 +5,6 @@
 
 import hashlib
 import threading
-from datetime import UTC, datetime
 from typing import Dict, Type, List, Any
 from flask import current_app
 from sqlalchemy import case, event, func, update
@@ -43,16 +42,18 @@ from cacao_accounting.imports.adapters.transaction_documents import (
 from cacao_accounting.imports.utils.validation import is_period_open
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.i18n import _
+from datetime import datetime
+
+from cacao_accounting.database.utc import utcnow
 
 EL_ARCHIVO_NO_CONTIENE_FILAS_DE_DATOS = "El archivo no contiene filas de datos."
 
 
-# Las columnas de importación son ``DateTime`` sin zona. Guardar siempre UTC
-# ingenuo evita mezclar naive/aware y mantiene comparable el corte de
-# recuperación en cualquier motor (N5).
-def _utc_now_naive() -> datetime:
-    """Devuelve la hora UTC actual sin información de zona."""
-    return datetime.now(UTC).replace(tzinfo=None)
+# Las columnas de importación son instantes UTC (UTCDateTime, #2599): el
+# reloj de aplicación entrega valores aware y no se mezcla naive/aware.
+def _utc_now() -> datetime:
+    """Devuelve el instante UTC actual con zona explícita."""
+    return utcnow()
 
 
 def _source_fingerprint(path: str | None) -> str:
@@ -93,9 +94,7 @@ def _renew_import_batch_lease(session: Session) -> None:
     if not batch_id:
         return
     result = session.connection().execute(
-        update(ImportBatch)
-        .where(ImportBatch.id == batch_id, ImportBatch.import_status == 4)
-        .values(started_at=_utc_now_naive())
+        update(ImportBatch).where(ImportBatch.id == batch_id, ImportBatch.import_status == 4).values(started_at=_utc_now())
     )
     if (getattr(result, "rowcount", 0) or 0) != 1:
         raise ImportBatchOwnershipLost(f"Import batch {batch_id} is no longer owned by this worker.")
@@ -301,7 +300,7 @@ class ImportService:
                     has_checkpoints,
                 ),
             )
-            .values(import_status=4, started_at=_utc_now_naive())
+            .values(import_status=4, started_at=_utc_now())
         )
         if result.rowcount != 1:  # type: ignore[attr-defined]
             database.session.rollback()
@@ -662,7 +661,7 @@ class ImportService:
                 ImportBatch.import_status == 4,
                 ImportBatch.cancel_requested.is_(False),
             )
-            .values(started_at=_utc_now_naive())
+            .values(started_at=_utc_now())
             .execution_options(synchronize_session=False)
         )
         return (getattr(result, "rowcount", 0) or 0) == 1
@@ -709,7 +708,7 @@ class ImportService:
                     ImportBatch.import_status == 4,
                     ImportBatch.cancel_requested.is_(False),
                 )
-                .values(started_at=_utc_now_naive())
+                .values(started_at=_utc_now())
                 .execution_options(synchronize_session=False)
             )
             if (getattr(claimed, "rowcount", 0) or 0) != 1:
@@ -823,7 +822,7 @@ class ImportService:
                     ImportBatch.import_status == 4,
                     ImportBatch.cancel_requested.is_(True),
                 )
-                .values(import_status=8, started_at=None, completed_at=_utc_now_naive())
+                .values(import_status=8, started_at=None, completed_at=_utc_now())
                 .execution_options(synchronize_session=False)
             )
             database.session.commit()
@@ -847,7 +846,7 @@ class ImportService:
                 import_status=case((ImportBatch.cancel_requested.is_(True), 8), else_=target_status),
                 started_at=None,
                 completed_at=case(
-                    (ImportBatch.cancel_requested.is_(True), _utc_now_naive()),
+                    (ImportBatch.cancel_requested.is_(True), _utc_now()),
                     else_=ImportBatch.completed_at,
                 ),
             )
@@ -899,7 +898,7 @@ class ImportService:
         current_batch = database.session.get(ImportBatch, batch_id)
         if current_batch is None:
             return
-        completed_at = _utc_now_naive()
+        completed_at = _utc_now()
         target_status = 5 if error_count == 0 else 6
         # Una sola transición atómica: WHERE import_status = 4 protege contra
         # recovery (7) y el CASE resuelve la cancelación contra el valor
@@ -952,7 +951,7 @@ class ImportService:
                 import_status=case((ImportBatch.cancel_requested.is_(True), 8), else_=7),
                 started_at=None,
                 completed_at=case(
-                    (ImportBatch.cancel_requested.is_(True), _utc_now_naive()),
+                    (ImportBatch.cancel_requested.is_(True), _utc_now()),
                     else_=ImportBatch.completed_at,
                 ),
             )

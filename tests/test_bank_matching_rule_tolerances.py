@@ -157,7 +157,7 @@ def test_rule_creation_rejects_invalid_tolerances_without_persisting(matching_to
     [(-2, Decimal("0")), (7, Decimal("-1")), (7, Decimal("Infinity"))],
 )
 def test_rule_resolution_rejects_invalid_persisted_tolerances(matching_tolerance_app, days_tolerance, amount_tolerance):
-    """An invalid legacy rule cannot become a silent or unlimited matching rule."""
+    """An invalid rule cannot become a silent or unlimited matching rule."""
     app, _user_id, _account_id, transaction_id = matching_tolerance_app
     with app.app_context():
         database.session.add(
@@ -169,6 +169,15 @@ def test_rule_resolution_rejects_invalid_persisted_tolerances(matching_tolerance
                 is_active=True,
             )
         )
+        if not amount_tolerance.is_finite():
+            # El contrato decimal impide persistir un valor no finito: la regla
+            # ilimitada ya no puede existir ni siquiera como dato corrupto.
+            from sqlalchemy.exc import StatementError
+
+            with pytest.raises((ValueError, StatementError)):
+                database.session.commit()
+            database.session.rollback()
+            return
         database.session.commit()
 
         with pytest.raises(BankReconciliationError, match="tolerancias inválidas"):

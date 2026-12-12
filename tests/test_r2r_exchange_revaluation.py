@@ -315,12 +315,35 @@ def _seed_bank_exposure(company: str) -> tuple[str, int, int, str, str, str, dat
             ExchangeRate(origin=moneda_usd, destination=moneda_resumen, rate=Decimal("36.30"), date=period_start),
             ExchangeRate(origin=moneda_usd, destination=moneda_resumen, rate=Decimal("36.60"), date=period_end),
             ExchangeRate(origin=moneda_usd, destination=moneda_resumen, rate=Decimal("36.90"), date=following_end),
-            ExchangeRate(origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.00"), date=prior_start),
-            ExchangeRate(origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.30"), date=prior_end),
-            ExchangeRate(origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.30"), date=period_start),
-            ExchangeRate(origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.60"), date=period_end),
             ExchangeRate(
-                origin=moneda_resumen, destination=moneda_usd, rate=Decimal(1) / Decimal("36.90"), date=following_end
+                origin=moneda_resumen,
+                destination=moneda_usd,
+                rate=(Decimal(1) / Decimal("36.00")).quantize(Decimal("0.000000001")),
+                date=prior_start,
+            ),
+            ExchangeRate(
+                origin=moneda_resumen,
+                destination=moneda_usd,
+                rate=(Decimal(1) / Decimal("36.30")).quantize(Decimal("0.000000001")),
+                date=prior_end,
+            ),
+            ExchangeRate(
+                origin=moneda_resumen,
+                destination=moneda_usd,
+                rate=(Decimal(1) / Decimal("36.30")).quantize(Decimal("0.000000001")),
+                date=period_start,
+            ),
+            ExchangeRate(
+                origin=moneda_resumen,
+                destination=moneda_usd,
+                rate=(Decimal(1) / Decimal("36.60")).quantize(Decimal("0.000000001")),
+                date=period_end,
+            ),
+            ExchangeRate(
+                origin=moneda_resumen,
+                destination=moneda_usd,
+                rate=(Decimal(1) / Decimal("36.90")).quantize(Decimal("0.000000001")),
+                date=following_end,
             ),
             CompanyDefaultAccount(
                 company=company,

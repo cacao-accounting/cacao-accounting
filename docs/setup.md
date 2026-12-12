@@ -8,8 +8,7 @@ you need:
 
 2. A WEB server, [nginx](https://nginx.org/en/) and [Caddy](https://caddyserver.com/) are common options.
 
-3. A database service, [SQLite](https://www.sqlite.org/index.html), [Postgresql](https://www.postgresql.org/), and [MySQL8](https://www.mysql.com/)
-   are supported.
+3. A database service: [SQLite](https://www.sqlite.org/index.html) for Desktop or [Postgresql](https://www.postgresql.org/) for Cloud.
 
 4. A optional [Redis](https://redis.io/) server.
 

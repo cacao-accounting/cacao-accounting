@@ -79,7 +79,6 @@ DEBE_SELECCIONAR_COMPANIA_MSG = "Debe seleccionar una compania."
 def _current_read(statement, *, for_update: bool):
     """Aplica lectura actual bajo lock, conservando el refresco del identity map.
 
-    MySQL REPEATABLE READ mantiene el snapshot de la primera lectura consistente.
     Tras adquirir el lock de compañía hay que releer con ``FOR UPDATE`` para ver
     lo último confirmado y no decidir sobre un estado obsoleto (#2321).
     """
@@ -100,7 +99,7 @@ def _company_has_recoverable_admin(company_code: str, *, exclude_user_id: str | 
 
     Con ``for_update`` la membresía se lee como lectura actual: es la fila de
     ``UserCompanyAccess`` la que cambia en una revocación concurrente y la que
-    no puede decidirse desde un snapshot viejo de MySQL (#2321).
+    no puede decidirse desde un snapshot viejo (#2321).
     """
     admin_ids = _active_system_admin_ids(exclude_user_id=exclude_user_id)
     if not admin_ids:
@@ -142,7 +141,7 @@ def replace_user_company_access(user_id: str, company_codes: set[str]) -> None:
         # así dos transacciones no adquieren scopes en orden cruzado.
         scopes = sorted({*existing, *company_codes})
         lock_default_scopes("company_admin_access", [(company_code,) for company_code in scopes])
-        # La lectura previa pudo establecer un snapshot bajo REPEATABLE READ.
+        # La lectura previa pudo establecer un snapshot obsoleto.
         # Se revalida el estado real del usuario bajo el mismo lock.
         existing = _user_company_assignments(user_id, for_update=True)
         removed = [assignment for code, assignment in existing.items() if code not in company_codes]
@@ -258,8 +257,8 @@ def _lock_last_admin_users(target_user_id: str | None = None) -> None:
     _ensure_write_intent()
     admin_role_id = _active_admin_role_id()
     if admin_role_id:
-        # MySQL REPEATABLE READ puede conservar el snapshot de RolesUser; se
-        # bloquean y releen las asignaciones admin antes de decidir.
+        # Se bloquean y releen las asignaciones admin antes de decidir, para no
+        # usar un snapshot previo de RolesUser.
         database.session.execute(
             database.select(RolesUser.id)
             .where(RolesUser.role_id == admin_role_id, RolesUser.active.is_(True))

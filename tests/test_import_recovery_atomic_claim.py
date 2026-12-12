@@ -65,7 +65,7 @@ def import_recovery_scenario(tmp_path):
             record_type="journal_entry",
             source_format="csv",
             import_status=4,
-            started_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=5),
+            started_at=datetime.now(UTC) - timedelta(hours=5),
         )
         database.session.add(batch)
         database.session.commit()
@@ -164,7 +164,7 @@ def test_recovery_skips_batches_within_the_timeout(import_recovery_scenario):
             record_type="journal_entry",
             source_format="csv",
             import_status=4,
-            started_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1),
+            started_at=datetime.now(UTC) - timedelta(hours=1),
         )
         database.session.add(fresh)
         database.session.commit()

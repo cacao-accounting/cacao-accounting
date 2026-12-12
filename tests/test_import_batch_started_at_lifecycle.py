@@ -173,7 +173,7 @@ def test_recovered_batch_can_be_revalidated_without_losing_timeout_evidence(isol
             source_filename="customers.csv",
             source_path=str(path),
             import_status=4,
-            started_at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=5),
+            started_at=datetime.now(UTC) - timedelta(hours=5),
         )
         database.session.add(batch)
         database.session.commit()

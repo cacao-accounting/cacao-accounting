@@ -3,6 +3,7 @@
 """Modelos para el servicio de impresión y validación de documentos."""
 
 from cacao_accounting.database import database, BANK_ACCOUNT_ID, ENTITY_CODE, USER_ID, FK_RESTRICT, FK_SET_NULL, FK_CASCADE
+from cacao_accounting.database.utc import UTCDateTime, utcnow
 
 
 class PrintTemplate(database.Model):  # type: ignore[name-defined]
@@ -47,11 +48,11 @@ class PrintTemplate(database.Model):  # type: ignore[name-defined]
     created_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))
     updated_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))
 
-    created_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    created_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
     updated_at = database.Column(
-        database.DateTime(timezone=True),
-        default=database.func.now(),
-        onupdate=database.func.now(),
+        UTCDateTime(),
+        default=utcnow,
+        onupdate=utcnow,
         nullable=False,
     )
 
@@ -91,7 +92,7 @@ class PrintTemplateVersion(database.Model):  # type: ignore[name-defined]
     status = database.Column(database.String(20), nullable=False)
 
     changed_by = database.Column(database.String(26), database.ForeignKey(USER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))
-    changed_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    changed_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
 
     change_note = database.Column(database.String(255))
 
@@ -120,7 +121,7 @@ class PrintJobLog(database.Model):  # type: ignore[name-defined]
 
     output_format = database.Column(database.String(20), nullable=False)
 
-    rendered_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    rendered_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
 
     success = database.Column(database.Boolean, default=True, nullable=False)
     error_message = database.Column(database.Text)
@@ -168,10 +169,10 @@ class PublicDocumentValidation(database.Model):  # type: ignore[name-defined]
         nullable=False,
     )
 
-    created_at = database.Column(database.DateTime(timezone=True), default=database.func.now(), nullable=False)
+    created_at = database.Column(UTCDateTime(), default=utcnow, nullable=False)
     updated_at = database.Column(
-        database.DateTime(timezone=True),
-        default=database.func.now(),
-        onupdate=database.func.now(),
+        UTCDateTime(),
+        default=utcnow,
+        onupdate=utcnow,
         nullable=False,
     )

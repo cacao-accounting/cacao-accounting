@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import json
 import secrets
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -33,13 +33,9 @@ from cacao_accounting.audit_trail_service import log_balance_confirmation_event
 
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 # Helper functions for calculations
-
-
-def _utcnow() -> datetime:
-    """Retorna la fecha/hora actual en UTC con zona horaria explícita."""
-    return datetime.now(timezone.utc)
 
 
 def build_cancellation_map(doc_types: tuple[str, ...]) -> dict[tuple[str, str], date]:
@@ -482,7 +478,7 @@ def create_balance_confirmation(
     snapshot_json = json.dumps(snapshot_data, ensure_ascii=False)
     snapshot_hash = compute_snapshot_hash(snapshot_data)
 
-    expires_at = _utcnow() + timedelta(days=expiration_days)
+    expires_at = utcnow() + timedelta(days=expiration_days)
 
     confirmation = BalanceConfirmation(
         company=company_id,

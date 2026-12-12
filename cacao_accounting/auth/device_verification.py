@@ -15,7 +15,6 @@ from typing import Any, cast
 from flask import current_app
 from sqlalchemy import case, or_, select, update
 from sqlalchemy.engine import CursorResult
-from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -31,6 +30,7 @@ from cacao_accounting.email_identity import normalize_user_email
 from cacao_accounting.logs import log
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 OTP_TTL_MINUTES = 5
 OTP_MAX_ATTEMPTS = 5
@@ -41,7 +41,7 @@ OTP_LENGTH = 6
 
 def _now_utc() -> datetime:
     """Return the current UTC time with timezone information preserved."""
-    return datetime.now(timezone.utc)
+    return utcnow()
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -103,9 +103,6 @@ def _secret_issuance_statement(dialect: str, lock_table: Any, user_id: str) -> A
             index_elements=[lock_table.c.user_id],
             set_={"user_id": user_id},
         )
-    elif dialect in {"mysql", "mariadb"}:
-        statement = mysql_insert(lock_table).values(user_id=user_id)
-        statement = statement.on_duplicate_key_update(user_id=user_id)
     else:
         raise RuntimeError(f"Auth secret issuance locking is unsupported for database dialect {dialect}")
     return statement

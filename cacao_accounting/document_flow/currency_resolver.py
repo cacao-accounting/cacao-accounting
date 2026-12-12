@@ -94,6 +94,9 @@ def lookup_conversion_rate_details(origin: str, destination: str, at_date: Any) 
         value = Decimal(str(inverse.rate))
         if value <= 0:
             raise InvalidConversionRateError(_("El tipo de cambio debe ser mayor que cero."))
+        # La tasa inversa conserva toda la precisión de la división: es un
+        # cálculo intermedio. Quien la persista en una columna de escala fija
+        # debe cuantizarla en su propia frontera con quantize_scale().
         return Decimal("1") / value, inverse.date
 
     raise MissingConversionRateError(

@@ -1291,8 +1291,8 @@ def test_concurrent_reconciliation_adjustment_posts_one_journal(replenishment_ap
         from cacao_accounting.bancos import services
 
         dialect = database.engine.dialect.name
-        if dialect not in {"postgresql", "mysql"}:
-            pytest.skip("La carrera de lock requiere PostgreSQL o MySQL.")
+        if dialect != "postgresql":
+            pytest.skip("La carrera de lock requiere PostgreSQL.")
         original_lock = services._lock_row_for_transition
         first_locked = Event()
         release = Event()

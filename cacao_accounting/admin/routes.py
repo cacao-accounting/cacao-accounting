@@ -1267,7 +1267,7 @@ def precios_item():
         if reference_error:
             flash(reference_error, "danger")
             return redirect(url_for(ADMIN_PRECIOS_ITEM))
-        # SQLite reserva el turno de escritura; PostgreSQL/MySQL bloquean la lista.
+        # SQLite reserva el turno de escritura; PostgreSQL bloquea la lista.
         # La consulta de duplicados es corriente para releer tras adquirir el lock.
         _lock_item_price_list(price_list.id)
         duplicate_error = _duplicate_item_price_error(
@@ -1379,8 +1379,8 @@ def actualizar_precio_item(item_price_id: str):
         return redirect(url_for(ADMIN_PRECIOS_ITEM))
     # Transición atómica por versión: en SQLite FOR UPDATE no bloquea la fila y
     # dos POST con el mismo expected_price podrían perder una actualización.
-    # MySQL no informa filas encontradas cuando el UPDATE no cambia el valor,
-    # así que guardar el mismo precio no debe interpretarse como conflicto.
+    # El motor puede no informar filas encontradas cuando el UPDATE no cambia
+    # el valor, así que guardar el mismo precio no debe interpretarse como conflicto.
     if price_value != expected:
         updated = database.session.execute(
             database.update(ItemPrice)

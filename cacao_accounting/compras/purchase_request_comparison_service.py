@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -34,6 +33,7 @@ from cacao_accounting.internal_control_service import sourcing_link_transition
 
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 
 def purchase_quotation_ids_for_request(purchase_request: PurchaseRequest) -> set[str]:
@@ -508,7 +508,7 @@ def _finalize_purchase_request_comparison_impl(
         selected_line_count += 1
     if selected_line_count == 0:
         raise ValueError(_("Debe seleccionar al menos una oferta para cerrar el comparativo."))
-    now = datetime.now(timezone.utc)
+    now = utcnow()
     comparison.status = "finalized"
     comparison.authorized_by = user_id
     comparison.authorized_at = now
@@ -894,7 +894,7 @@ def _create_purchase_orders_from_comparison_impl(
         for group_key, selected_lines in grouped.items()
     ]
     comparison.status = "used"
-    comparison.used_at = datetime.now(timezone.utc)
+    comparison.used_at = utcnow()
     comparison.modified_by = user_id or comparison.finalized_by
     database.session.flush()
     return orders

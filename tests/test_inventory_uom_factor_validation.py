@@ -136,17 +136,27 @@ def test_alta_de_articulo_no_persiste_factor_no_valido(catalogo_uom, factor):
 
 
 def test_conversion_persistida_no_finita_falla_de_forma_controlada(catalogo_uom):
-    """Un factor Infinity ya guardado no produce una cantidad infinita silenciosa."""
+    """Un factor Infinity no puede persistirse; la frontera lo rechaza."""
     application = catalogo_uom
     with application.app_context():
+        from sqlalchemy.exc import StatementError
+
         from cacao_accounting.database import ItemUOMConversion
         from cacao_accounting.inventario.service import InventoryServiceError, convert_item_qty
 
         database.session.add(
             ItemUOMConversion(item_code=ITEM, from_uom=CAJA, to_uom="UND", conversion_factor=Decimal("Infinity"))
         )
-        database.session.commit()
+        with pytest.raises((ValueError, StatementError)):
+            database.session.commit()
+        database.session.rollback()
 
+        assert (
+            database.session.execute(
+                database.select(ItemUOMConversion).filter_by(item_code=ITEM, from_uom=CAJA, to_uom="UND")
+            ).scalar_one_or_none()
+            is None
+        )
         with pytest.raises(InventoryServiceError):
             convert_item_qty(ITEM, Decimal("1"), CAJA, "UND")
 

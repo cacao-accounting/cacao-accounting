@@ -38,6 +38,38 @@ def quantize_money(amount: Decimal, currency_decimals: int) -> Decimal:
     return amount.quantize(money_quantum(currency_decimals), rounding=ROUND_HALF_EVEN)
 
 
+def quantize_scale(amount: Decimal, scale: int) -> Decimal:
+    """Cuantiza al contrato de una columna ``Numeric(p, s)`` con modo explícito.
+
+    Se usa únicamente en fronteras que ya decidieron almacenar con esa escala;
+    no sustituye la cuantización monetaria del servicio de dominio.
+    """
+    if isinstance(scale, bool) or not isinstance(scale, int) or scale < 0:
+        raise ValueError("scale must be a non-negative integer")
+    return amount.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_HALF_EVEN)
+
+
+#: Escala de almacenamiento de las columnas de tasa de cambio ``Numeric(20, 9)``.
+EXCHANGE_RATE_SCALE = 9
+
+
+def quantize_exchange_rate(rate: Decimal) -> Decimal:
+    """Cuantiza una tasa al contrato de almacenamiento ``Numeric(20, 9)``.
+
+    Es la única frontera de cuantización de tasas: los cálculos intermedios
+    conservan la tasa exacta y solo el valor que se persiste se ajusta a la
+    escala de la columna. Una tasa que se colapsa a cero no es representable y
+    se rechaza en lugar de sustituirse por 1.
+    """
+    value = coerce_decimal(rate, "tipo_cambio")
+    if value == 0:
+        raise ValueError("La tasa de cambio no puede ser cero.")
+    quantized = quantize_scale(value, EXCHANGE_RATE_SCALE)
+    if quantized == 0:
+        raise ValueError(f"La tasa de cambio {value} no es representable con escala {EXCHANGE_RATE_SCALE}.")
+    return quantized
+
+
 def coerce_decimal(
     value: Any,
     field_name: str,

@@ -276,7 +276,7 @@ def test_settlement_multireference_uses_independent_oracle(entorno_contable_aisl
                     qty=allocated,
                     qty_in_base_uom=allocated,
                     uom="UND",
-                    rate=document_rate,
+                    rate=document_rate.quantize(Decimal("0.00000001")),
                     amount=allocated,
                     relation_type="payment_allocation",
                     status="active",

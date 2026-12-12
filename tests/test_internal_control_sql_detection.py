@@ -45,8 +45,6 @@ def test_lecturas_no_se_confunden_con_escrituras(statement):
         ("INSERT gl_entry (id) VALUES (1)", "postgresql"),
         ("TRUNCATE TABLE audit_trail", "postgresql"),
         ("WITH x AS (SELECT 1) DELETE FROM gl_entry WHERE 1=1", "postgresql"),
-        ("REPLACE INTO gl_entry (id) VALUES (1)", "mysql"),
-        ("DELETE ra FROM roles_access ra WHERE 1=1", "mysql"),
     ],
 )
 def test_escrituras_siguen_bloqueadas(statement, dialecto):

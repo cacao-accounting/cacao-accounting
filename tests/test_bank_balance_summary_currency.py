@@ -85,7 +85,7 @@ def test_resumen_muestra_saldo_gl_en_moneda_de_cuenta(entorno_contable_aislado):
 
 @pytest.mark.parametrize("rate", [Decimal("36"), Decimal("0"), None])
 @pytest.mark.usefixtures("entorno_contable_aislado")
-def test_resumen_bancario_resuelve_tasa_inversa_y_falla_si_no_es_valida(rate):
+def test_resumen_bancario_resuelve_tasa_inversa_y_falla_si_no_es_valida(rate, monkeypatch):
     """A NIO 360 GL balance converts to USD 10 only with a positive historical quote."""
     account = Accounts(
         entity="cacao",
@@ -124,8 +124,17 @@ def test_resumen_bancario_resuelve_tasa_inversa_y_falla_si_no_es_valida(rate):
             )
         )
     )
-    if rate is not None:
+    if rate is not None and rate > 0:
         database.session.add(ExchangeRate(origin="USD", destination="NIO", date=date(2026, 5, 1), rate=rate))
+    elif rate is not None:
+        # El CHECK del esquema impide persistir tasas no positivas (#2598);
+        # se simula la lectura inválida para cubrir la guarda del servicio.
+        from cacao_accounting.document_flow import currency_resolver
+
+        def _tasa_invalida(*_args, **_kwargs):
+            raise currency_resolver.InvalidConversionRateError("El tipo de cambio debe ser mayor que cero.")
+
+        monkeypatch.setattr(currency_resolver, "resolve_conversion_rate", _tasa_invalida)
     book = database.session.execute(select(Book).filter_by(entity="cacao", is_primary=True)).scalar_one()
     database.session.add(
         GLEntry(

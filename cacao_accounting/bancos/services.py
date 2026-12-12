@@ -4,7 +4,7 @@
 """Modulo de Caja y Bancos."""
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from decimal import Decimal
 
@@ -25,7 +25,7 @@ from cacao_accounting.currency_precision import (
     currency_decimals as configured_currency_decimals,
     quantize_currency_amount,
 )
-from cacao_accounting.numbers import coerce_decimal
+from cacao_accounting.numbers import coerce_decimal, quantize_exchange_rate
 from cacao_accounting.default_scope import lock_default_scope
 
 from cacao_accounting.bancos.reconciliation_service import (
@@ -112,6 +112,7 @@ from cacao_accounting.ledger_queries import primary_ledger_id
 
 
 from cacao_accounting.audit_trail_service import log_create
+from cacao_accounting.database.utc import utcnow
 
 LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_ = "La cuenta bancaria seleccionada no tiene moneda configurada."
 LA_ESTRUCTURA_DEL_PAGO_NO_ES_VALIDA = "La estructura del pago no es válida."
@@ -636,7 +637,9 @@ def petty_cash_open_vouchers_total(petty_cash: PettyCashAccount, as_of_date=None
         PettyCashVoucher.petty_cash_id == petty_cash.id
     )
     if as_of_date is not None:
-        cutoff_start = datetime.combine(as_of_date + timedelta(days=1), time.min)
+        # Frontera UTC explícita del corte de reporte; la fecha civil de
+        # posteo no se convierte (#2599).
+        cutoff_start = datetime.combine(as_of_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
         settled_expense_after_cutoff = database.exists(
             database.select(PettyCashExpense.id).where(
                 PettyCashExpense.id == PettyCashVoucher.expense_id,
@@ -1280,7 +1283,7 @@ def _apply_voucher_status_effects(voucher: PettyCashVoucher, new_status: str, pr
         if previous_status == "entregado":
             voucher.delivered_on = voucher.delivered_on or voucher.posting_date
         voucher.docstatus = 2
-        voucher.cancelled_at = database.func.now()
+        voucher.cancelled_at = utcnow()
     elif new_status == "entregado":
         voucher.docstatus = 1
         voucher.delivered_on = voucher.delivered_on or date.today()
@@ -1924,7 +1927,7 @@ def _lock_row_for_transition(model: Any, record_id: str) -> Any:
     """Bloquea y refresca una fila persistida antes de validar su transicion de estado.
 
     Aplica el mismo patron de ``_lock_document_for_transition`` (posting_service):
-    en PostgreSQL y MySQL ``FOR UPDATE`` serializa escritores concurrentes; SQLite
+    en PostgreSQL ``FOR UPDATE`` serializa escritores concurrentes; SQLite
     ignora la clausula y conserva la semantica de un usuario en modo desktop.
     ``populate_existing`` obliga a reflcar la fila comprometida para que la
     guardia posterior sea una transicion condicional real y no lea el estado
@@ -2211,8 +2214,7 @@ def create_petty_cash_replenishment(
                 PettyCashReplenishmentExpense.petty_cash_expense_id.in_(ids),
                 PettyCashReplenishment.status != "cancelado",
             )
-            # MySQL REPEATABLE READ conserva la instantánea inicial; la lectura
-            # bloqueante vuelve a ver el vínculo confirmado por la otra
+            # La lectura bloqueante vuelve a ver el vínculo confirmado por la otra
             # solicitud que acaba de liberar el lock del gasto.
             .with_for_update()
         ).scalars()
@@ -4085,7 +4087,7 @@ def _resolve_payment_exchange_rate(payload: PaymentPayload, payment_currency: st
     company_currency = company_entity.currency if company_entity else None
     posting_date_raw = payload.get("posting_date")
     if company_currency and payment_currency != company_currency and posting_date_raw:
-        return historical_conversion_rate(payment_currency, company_currency, posting_date_raw)
+        return quantize_exchange_rate(historical_conversion_rate(payment_currency, company_currency, posting_date_raw))
     return Decimal("1")
 
 

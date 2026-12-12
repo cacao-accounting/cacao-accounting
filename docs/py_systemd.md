@@ -14,7 +14,7 @@ to configure a system service.
 !!! tip
 
     You must configure and initialice the database for Cacao Accounting, you can shoose the database
-    server you prefer [PostgreSQL](py_database_psql.md) or [MySQL](py_database_mysql.md), you will need
+    server you prefer [PostgreSQL](py_database_psql.md), you will need
     the connections string to configure your database service as a enviroment variable in the `.unit` file.
 
 ### Example `.unit` file.

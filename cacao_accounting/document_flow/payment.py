@@ -46,6 +46,7 @@ from cacao_accounting.database import (
     SalesOrder,
     database,
 )
+from cacao_accounting.database.utc import utcnow
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amount_exceeds, quantize_currency_amount
 from cacao_accounting.document_flow.registry import normalize_doctype, payment_reference_affects_arap
 from cacao_accounting.document_flow.repository import decimal_or_zero, document_matches_type
@@ -469,7 +470,7 @@ def compute_outstanding_amount(
     El valor predeterminado es positivo para mantener el contrato de los
     flujos de asignación; ``signed=True`` expone como crédito negativo el
     saldo pendiente de una nota de crédito o devolución. ``for_update`` fuerza
-    lecturas bloqueantes en MySQL para que una anulación concurrente observe
+    lecturas bloqueantes para que una anulación concurrente observe
     las aplicaciones ya confirmadas y no escriba cachés sobre una foto previa.
     """
     current_view = as_of_date is None or as_of_date >= date.today()
@@ -484,7 +485,9 @@ def compute_outstanding_amount(
 
     document_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
     is_return = bool(getattr(document, "is_return", False)) or "credit_note" in document_type or "return" in document_type
-    current_read = for_update and database.engine.dialect.name == "mysql"
+    # Ni SQLite ni PostgreSQL (READ COMMITTED) requieren una lectura
+    # adicional FOR UPDATE tras el lock.
+    current_read = False
     ledger_query = _with_current_read(
         select(func.sum(ARAPLedgerEntry.document_amount)).where(
             ARAPLedgerEntry.document_type == document_type,
@@ -599,7 +602,7 @@ def _note_relation_amount_subquery(
             DocumentRelation.source_id == document_id,
             _relation_active_at_cutoff(as_of_date),
             (
-                DocumentRelation.created <= func.current_timestamp()
+                DocumentRelation.created <= utcnow()
                 if current_view
                 else DocumentRelation.created < _cutoff_exclusive_start(as_of_date)
             ),
@@ -709,7 +712,7 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date, *, current_v
                 DocumentRelation.relation_type == "invoice_reversal",
                 _relation_active_at_cutoff(as_of_date),
                 (
-                    DocumentRelation.created <= func.current_timestamp()
+                    DocumentRelation.created <= utcnow()
                     if current_view
                     else DocumentRelation.created < _cutoff_exclusive_start(as_of_date)
                 ),

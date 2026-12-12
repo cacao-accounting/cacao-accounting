@@ -3067,9 +3067,10 @@ def _exchange_rate_is_used_in_accounting(rate: Any) -> bool:
 
     rate_value = Decimal(str(rate.rate))
     tolerance = Decimal("0.000000001")
+    inverse_rate = (Decimal("1") / rate_value).quantize(tolerance)
     for origin, destination, expected_rate in (
         (rate.origin, rate.destination, rate_value),
-        (rate.destination, rate.origin, Decimal("1") / rate_value),
+        (rate.destination, rate.origin, inverse_rate),
     ):
         next_rate_date = database.session.execute(
             database.select(database.func.min(ExchangeRate.date)).where(

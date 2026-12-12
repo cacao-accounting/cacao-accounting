@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from cacao_accounting.accounting_engine.document_builders import _document_carrying_value_in_ledger
@@ -182,7 +182,7 @@ def _pago(
                 amount=allocated,
                 relation_type="payment_allocation",
                 status="active",
-                created=datetime.combine(fecha, datetime.min.time()),
+                created=datetime.combine(fecha, datetime.min.time(), tzinfo=timezone.utc),
             )
         )
         payment_id = str(pago.id)
@@ -298,7 +298,7 @@ def test_ap_ignora_pago_posterior_al_corte(entorno_contable_aislado):
                 amount=Decimal("400"),
                 relation_type="payment_allocation",
                 status="active",
-                created=datetime(2026, 6, 15),
+                created=datetime(2026, 6, 15, tzinfo=timezone.utc),
             )
         )
         database.session.commit()
@@ -386,7 +386,7 @@ def test_anulacion_posterior_no_altera_el_corte(entorno_contable_aislado):
         voucher_type="sales_invoice",
         voucher_id=FACTURA,
         cancelada=True,
-        modified=datetime(2026, 7, 15, 12, 0),
+        modified=datetime(2026, 7, 15, 12, 0, tzinfo=timezone.utc),
     )
     _reversar_par(application, original_ids, date(2026, 7, 15))
 
@@ -410,7 +410,7 @@ def test_reversion_posterior_no_contamina_el_valor_historico(entorno_contable_ai
         voucher_type="sales_invoice",
         voucher_id=FACTURA,
         cancelada=True,
-        modified=datetime(2026, 6, 20, 12, 0),
+        modified=datetime(2026, 6, 20, 12, 0, tzinfo=timezone.utc),
     )
     _reversar_par(application, original_ids, date(2026, 6, 20))
 

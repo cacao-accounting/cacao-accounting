@@ -183,7 +183,7 @@ def _preparar(
                     date=date(2026, 5, 20),
                 )
             ).scalar_one_or_none()
-            inverse_rate_value = Decimal("1") / Decimal("37")
+            inverse_rate_value = (Decimal("1") / Decimal("37")).quantize(Decimal("0.000000001"))
             if inverse_payment_rate is None:
                 database.session.add(
                     ExchangeRate(
@@ -1559,7 +1559,10 @@ def test_cobro_sin_asignacion_se_reporta_como_anticipo_ar(request, environment_f
 
 def _asegurar_tasa_usd(rate_date: date, rate: Decimal) -> None:
     """Garantiza la tasa directa e inversa USD/NIO para la fecha indicada."""
-    for origin, destination, value in (("USD", "NIO", rate), ("NIO", "USD", Decimal("1") / rate)):
+    for origin, destination, value in (
+        ("USD", "NIO", rate),
+        ("NIO", "USD", (Decimal("1") / rate).quantize(Decimal("0.000000001"))),
+    ):
         existing = database.session.execute(
             database.select(ExchangeRate).filter_by(origin=origin, destination=destination, date=rate_date)
         ).scalar_one_or_none()

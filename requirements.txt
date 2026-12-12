@@ -1,7 +1,7 @@
 # Dependencias completas: requirements-base.txt (desktop) + extras Cloud.
 #
 # Este archivo es la suma de `requirements-base.txt` y los paquetes del extra
-# `cloud` de pyproject.toml (PostgreSQL/MySQL, caché y validación de MIME).
+# `cloud` de pyproject.toml (PostgreSQL, caché y validación de MIME).
 # Se mantiene como lista explícita, sin directiva `-r`, porque herramientas de
 # despliegue (por ejemplo `pip install -r` sobre un archivo copiado a otro
 # directorio) resuelven los `-r` relativos al archivo que los incluye.
@@ -42,4 +42,3 @@ flask-caching>=2.4.0
 python-magic>=0.4.27
 redis>=7.4.0
 psycopg>=3.2,<4
-PyMySQL>=1.1.3

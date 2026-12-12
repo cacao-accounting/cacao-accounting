@@ -64,8 +64,7 @@ ENV CACAO_KEY=SECRETKEY
 
 !!! info
 
-    Cacao Accounting is tested with SQLite, Postgresql and MySQL8, the system should work with MariaDB without changes but
-    support for MariaDB must be considered experimental and not fully tested.
+    Cacao Accounting soporta SQLite (Desktop) y PostgreSQL (Cloud).
 
 ### Postgresql :simple-postgresql::
 
@@ -83,23 +82,6 @@ postgresql://usuario:contraseña@servidor:puerto/database
 
 postgresql+psycopg://cacao:cacao@localhost:5432/cacao
 ```
-
-### MySQL :simple-mysql::
-
-Examples:
-
-```
-mysql+pymysql://ususario:contraseña@servidor:puerto/database
-
-mysql+pymysql://cacao:cacao@localhost:3306/cacao
-```
-
-!!! note
-
-    The `pymysql` driver requieres the `pyca/cryptography` library to be available to connect to the database server, the required libraries
-    are incluyed by default in the OCI image, most of the time the `pip` with install the `cryptography` package apropiate for your
-    system you can check the [installation documentarion](https://cryptography.io/en/latest/installation/) for a list of all supported
-    platforms.
 
 ### SQLite :simple-sqlite::
 

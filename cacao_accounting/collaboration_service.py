@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any, NoReturn, Sequence
 
 from flask import abort, url_for
@@ -22,6 +22,7 @@ from cacao_accounting.document_flow.repository import document_matches_type, get
 from cacao_accounting.runtime_mode import is_desktop_mode
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 TASK_STATUSES = {"open", "in_progress", "completed", "cancelled"}
 TASK_PRIORITIES = {"low", "normal", "high"}
@@ -125,7 +126,7 @@ def update_task_status(task_id: str, status: str, user_id: str) -> DocumentTask:
 
     previous_status = task.status
     task.status = normalized_status
-    task.completed_at = datetime.now(UTC) if normalized_status == "completed" else None
+    task.completed_at = utcnow() if normalized_status == "completed" else None
     action = _audit_action_for_status(normalized_status, previous_status)
     log_task_event(document, action, f"Tarea '{task.title}' cambió de {previous_status} a {normalized_status}.")
     database.session.commit()

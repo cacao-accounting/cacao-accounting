@@ -2,6 +2,18 @@
 {# Referencia: https://jinja.palletsprojects.com/en/2.11.x/templates/#macros #}
 
 {% import "detail_view_macros.html" as dv_macros %}
+
+{#- Muestra un instante UTC en la zona local del usuario (#2599).
+    Las fechas civiles/contables no usan este macro. -#}
+{% macro local_datetime(value, formato='%d/%m/%Y %H:%M') -%}
+{#- Solo un datetime aware es un instante. Una fecha civil (date) o un
+    datetime naive se muestran como texto: no se declaran UTC ni se convierten. -#}
+{%- if value and value.tzinfo -%}
+<time datetime="{{ value.isoformat() }}" data-ca-local-time>{{ value.strftime(formato) }} {{ _('UTC') }}</time>
+{%- elif value -%}
+{{ value }}
+{%- else -%}-{%- endif -%}
+{%- endmacro %}
 {% from "smart_select_field.html" import smart_select_field %}
 
 {# Ayuda a agregar a importar los mismos archivos en el header de los archivos .html #}
@@ -47,6 +59,7 @@
 </script>
 
 <script src="{{ url_for('static', filename='js/decimal.js') }}?v=20261129-1"></script>
+<script src="{{ url_for('static', filename='js/local-time.js') }}?v=20261211-1" defer></script>
 <script src="{{ url_for('static', filename='js/smart-select.js') }}?v=20260506-2" defer></script>
 <script src="{{ url_for('static', filename='js/hierarchy-parent-select.js') }}" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
@@ -594,7 +607,7 @@
               </a>
             </td>
             <td>{{ (att.file_size / 1024)|round(1) }} KB</td>
-            <td>{{ att.created }}</td>
+            <td>{{ local_datetime(att.created) }}</td>
             <td>{{ att.remarks or '-' }}</td>
             <td class="text-end">
               <a href="{{ url_for('api.api_download_attachment', file_id=att.file_id) }}" class="btn btn-sm btn-outline-primary py-0 px-2" title="{{ _('Descargar') }}">
@@ -1225,12 +1238,12 @@
 <div class="ca-card mt-3 p-3" data-document-authorship>
   <dl class="row mb-0">
     <dt class="col-sm-3">{{ _('Creado por') }}</dt>
-    <dd class="col-sm-9">{{ evidence.created_by or _('Sin evidencia') }}{% if evidence.created_at %} · <time>{{ evidence.created_at }}</time>{% endif %}</dd>
+    <dd class="col-sm-9">{{ evidence.created_by or _('Sin evidencia') }}{% if evidence.created_at %} · {{ local_datetime(evidence.created_at) }}{% endif %}</dd>
     <dt class="col-sm-3">{{ _('Aprobado por') }}</dt>
-    <dd class="col-sm-9">{{ evidence.approved_by or _('Sin evidencia') }}{% if evidence.approved_at %} · <time>{{ evidence.approved_at }}</time>{% endif %}</dd>
+    <dd class="col-sm-9">{{ evidence.approved_by or _('Sin evidencia') }}{% if evidence.approved_at %} · {{ local_datetime(evidence.approved_at) }}{% endif %}</dd>
     {% if evidence.modified_by %}
     <dt class="col-sm-3">{{ _('Modificado por') }}</dt>
-    <dd class="col-sm-9">{{ evidence.modified_by }}{% if evidence.modified_at %} · <time>{{ evidence.modified_at }}</time>{% endif %}</dd>
+    <dd class="col-sm-9">{{ evidence.modified_by }}{% if evidence.modified_at %} · {{ local_datetime(evidence.modified_at) }}{% endif %}</dd>
     {% endif %}
   </dl>
 </div>
@@ -1312,7 +1325,7 @@
                     <div>
                         <strong>{{ event.actor_name or event.actor_user_id or _('Sistema') }}</strong>
                         {{ action_map.get(event.action, audit_action_label(event.action)) }}
-                        — <small class="text-muted">{{ event.timestamp }}</small>
+                        — <small class="text-muted">{{ local_datetime(event.timestamp) }}</small>
                     </div>
                     {% if row.changes %}
                     <ul class="mt-2 mb-0 small">
@@ -1364,7 +1377,7 @@
                 <div>
                     <strong>{{ event.actor_name or event.actor_user_id or _('Sistema') }}</strong>
                     {{ action_map.get(event.action, audit_action_label(event.action)) }}
-                    — <small class="text-muted">{{ event.timestamp }}</small>
+                    — <small class="text-muted">{{ local_datetime(event.timestamp) }}</small>
                 </div>
                 {% if row.changes %}
                 <ul class="mt-2 mb-0 small">

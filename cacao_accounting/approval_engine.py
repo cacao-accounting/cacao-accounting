@@ -650,8 +650,8 @@ class ApprovalEngine:
                 ApprovalRequest.document_type.in_({doctype, f"cancel_{doctype}"}),
                 ApprovalRequest.status.in_({PENDING_APPROVAL_STATUS, PENDING_CANCELLATION_STATUS}),
             )
-            # MySQL REPEATABLE READ: la lectura corriente posterior al lock
-            # debe ver la solicitud confirmada por la transacción rival.
+            # La lectura corriente posterior al lock debe ver la solicitud
+            # confirmada por la transacción rival.
             .with_for_update()
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()

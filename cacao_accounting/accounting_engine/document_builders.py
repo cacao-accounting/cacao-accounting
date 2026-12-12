@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, cast
 
@@ -1913,8 +1913,13 @@ def _prior_payment_document_net(
 
 
 def _cutoff_timestamp(as_of_date: date) -> datetime:
-    """Primer instante posterior al corte para distinguir bajas posteriores."""
-    return datetime.combine(as_of_date + timedelta(days=1), time.min)
+    """Primer instante posterior al corte para distinguir bajas posteriores.
+
+    El corte de reporte es una fecha civil; su frontera como instante es la
+    medianoche UTC explícita, coherente con los instantes almacenados en UTC
+    (#2599) y sin desplazar la fecha contable.
+    """
+    return datetime.combine(as_of_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
 
 
 def _payment_relation_active_at_cutoff(as_of_date: date | None) -> Any:

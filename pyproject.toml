@@ -34,7 +34,6 @@ cloud = [
     "python-magic>=0.4.27",
     "redis>=7.4.0",
     "psycopg>=3.2,<4",
-    "PyMySQL>=1.1.3",
 ]
 
 [project.scripts]

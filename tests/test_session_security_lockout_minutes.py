@@ -9,7 +9,7 @@ anterior `(segundos // 60) + 1` mostraba dos minutos para un minuto exacto.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -20,7 +20,7 @@ from cacao_accounting.auth import account_throttling
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import Currency, Modules, User, database
 
-FIXED_NOW = datetime(2026, 11, 6, 12, 0, 0)
+FIXED_NOW = datetime(2026, 11, 6, 12, 0, 0, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize(

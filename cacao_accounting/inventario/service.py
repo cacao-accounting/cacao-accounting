@@ -637,20 +637,11 @@ def _is_serial_number_unique_violation(error: IntegrityError) -> bool:
         return True
 
     message = str(original).lower()
-    duplicate_marker = any(marker in message for marker in ("unique constraint failed", "duplicate key", "duplicate entry"))
+    duplicate_marker = any(marker in message for marker in ("unique constraint failed", "duplicate key"))
     if duplicate_marker and "serial_number.serial_no" in message:
         return True
 
-    error_args = getattr(original, "args", ())
-    mariadb_key = any(marker in message for marker in ("for key 'serial_no'", 'for key "serial_no"', "for key `serial_no`"))
-    statement = str(error.statement or "").lower()
-    return bool(
-        error_args
-        and error_args[0] == 1062
-        and "duplicate entry" in message
-        and mariadb_key
-        and "insert into serial_number" in statement
-    )
+    return False
 
 
 def update_serial_state(line: Any, *, outgoing: bool, warehouse: str | None, cancel_entry: bool = False) -> None:

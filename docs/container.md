@@ -79,7 +79,7 @@ The next screenshot shows a Fedora Server host running multiple Cacao Accounting
 To execute de Cacao Accounting OCI image you need to setup the following services:
 
 1. The Cacao Accounting wsgi app.
-2. A database service, you can use Postgresql or MySQL.
+2. A database service: PostgreSQL (Cloud) or SQLite (Desktop).
 3. A web server to handle users request, you can use Nginx, Caddy or any web server with proxy functionality.
 4. A optional Redis service for caching.
 
@@ -123,50 +123,6 @@ Those are the commands required to setup a Cacao Accounting deploymen (chosee yo
 !!! tip
 
     Do not copy and paste these commands directly, you can download a example script above and edit it with your prefered text editor.
-
-=== ":simple-mysql: MySQL"
-
-    ``` bash
-    podman pod create --replace --name cacao-mysql -p 9080:80 -p 9443:443 -p 9443:443/udp
-
-    podman volume create --ignore cacao-mysql-backup
-
-    podman run --pod cacao-mysql --rm --replace --init --name cacao-mysql-db \
-      --volume cacao-mysql-backup:/var/lib/mysql \
-      -e MYSQL_ROOT_PASSWORD=cacaodb \
-      -e MYSQL_DATABASE=cacaodb \
-      -e MYSQL_USER=cacaodb \
-      -e MYSQL_PASSWORD=cacaodb \
-      -d docker.io/library/mysql:8
-
-    podman run --pod cacao-mysql --rm --replace --init --name cacao-mysql-server \
-      -v ./Caddyfile:/etc/caddy/Caddyfile:z \
-      -v caddy_data:/data \
-      -v caddy_config:/config \
-      -d docker.io/library/caddy:alpine
-
-    podman run --pod cacao-mysql --rm --replace --init --name cacao-mysql-app \
-      -e CACAO_KEY=nsjksAAA.ldknsdlkd532445yrVBNyrgfhdyyreys+++++ljdn \
-      -e CACAO_DB=mysql+pymysql://cacaodb:cacaodb@localhost:3306/cacaodb \
-      -e CACAO_USER=cacaouser \
-      -e CACAO_PSWD=cacaopswd \
-      -d quay.io/cacaoaccounting/cacaoaccounting:main
-
-    ```
-
-    Download the base script for MySQL in the same directory of your Caddy file and edit.
-
-    !!! warning
-
-         Review the script before running it, it is adviced to setup a custom `user` and `password` for the
-         Cacao Accounting app.
-
-    ```bash
-    $ curl -O https://raw.githubusercontent.com/cacao-accounting/cacao-accounting/refs/heads/main/docs/oci_files/mysql.sh
-    $ ls
-    mysql.sh  Caddyfile
-    $ bash mysql.sh
-    ```
 
 === ":simple-postgresql: Postgresql"
 
