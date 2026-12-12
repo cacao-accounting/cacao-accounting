@@ -664,7 +664,7 @@ def _compile_case_sqlite(element: Case, compiler: Any, **keyword: Any) -> str:
         parts.append(compiler.process(element.value, **keyword))
     for condition, result in element.whens:
         parts.append(
-            f"WHEN {compiler.process(condition, **keyword)} " f"THEN {_render_decimal_literal(result, compiler, **keyword)}"
+            f"WHEN {compiler.process(condition, **keyword)} THEN {_render_decimal_literal(result, compiler, **keyword)}"
         )
     if element.else_ is not None:
         parts.append(f"ELSE {_render_decimal_literal(element.else_, compiler, **keyword)}")
