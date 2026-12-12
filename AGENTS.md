@@ -365,8 +365,6 @@ desarrollo.
 
 ### Política de base de datos: congelamiento y migraciones aprobadas
 
-La base dogfooding contiene datos reales de un emprendimiento familiar que no deben perderse y queda **congelada** en el esquema de los modelos vigentes al 2026-12-12 (HEAD `ff3c0661`, revisión Alembic `20260809_0001`). Esta política reemplaza el régimen Pre-Alpha anterior de bases descartables y migración *dummy* (no-op): la actualización única ejecutada el 2026-12-12 para alcanzar ese esquema se hizo bajo autorización expresa y no es precedente para saltarse el pipeline siguiente.
-
 - **Las migraciones de esquema son requeridas.** Todo cambio de los modelos que altere el esquema —crear, eliminar o renombrar tablas o columnas; cambiar tipo, precisión, longitud, nulabilidad o valor por defecto; agregar o quitar índices, restricciones únicas, claves foráneas, *checks* o secuencias— debe acompañarse de una migración Alembic explícita y versionada (`upgrade`, y `downgrade` cuando sea seguro), compatible con SQLite y PostgreSQL (Tier 1). Las bases nuevas y de desarrollo sin datos reales (pruebas, SQLite temporal) siguen creándose con `create_all()` desde los modelos y marcándose en `head`; cada migración debe respetar ambos caminos y probarlos.
 - **Ninguna alteración a una base con datos se implementa sin anuncio, discusión, análisis y aprobación previos.** El pipeline obligatorio, antes de ejecutar cualquier DDL o *backfill* contra una base con datos reales, es:
   1. **Anunciar:** registrar en el issue/bitácora el cambio propuesto, su motivo y el diff de esquema (modelo actual vs. propuesto).
