@@ -520,7 +520,8 @@ class AccountingMapper:
             exchange_rate_used=exchange_rate,
             exchange_rate_source=exchange_rate_source,
             description=description,
-            party_id=party_id,
+            # Sin tercero el contexto trae "" y la FK del GL exige NULL.
+            party_id=party_id or None,
             is_internal_fx_difference=is_internal_fx_difference,
             is_rounding_difference=is_rounding_difference,
         )
