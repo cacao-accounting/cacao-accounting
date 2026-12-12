@@ -637,7 +637,7 @@ def _is_serial_number_unique_violation(error: IntegrityError) -> bool:
         return True
 
     message = str(original).lower()
-    duplicate_marker = any(marker in message for marker in ("unique constraint failed", "duplicate key", "duplicate entry"))
+    duplicate_marker = any(marker in message for marker in ("unique constraint failed", "duplicate key"))
     if duplicate_marker and "serial_number.serial_no" in message:
         return True
 
