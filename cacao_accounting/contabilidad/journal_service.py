@@ -72,7 +72,7 @@ from cacao_accounting.auth.permisos import Permisos
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
 from cacao_accounting.i18n import _
-from cacao_accounting.numbers import coerce_boolean
+from cacao_accounting.numbers import coerce_boolean, quantize_exchange_rate
 
 EL_COMPROBANTE_CONTABLE_NO_ESTA_BALANCEADO_POR_L = "El comprobante contable no esta balanceado por libro."
 EL_COMPROBANTE_YA_TIENE_UNA_REVERSION_REGISTRADA = "El comprobante ya tiene una reversión registrada."
@@ -924,6 +924,9 @@ def _normalize_journal_currency_fields(
     exchange_rate = _optional_decimal(payload.get("exchange_rate"))
     if exchange_rate is not None and exchange_rate <= 0:
         raise JournalValidationError(_("El tipo de cambio debe ser mayor que cero."))
+    if exchange_rate is not None:
+        # Se persiste en una columna de escala 9: se cuantiza en la frontera.
+        exchange_rate = quantize_exchange_rate(exchange_rate)
     return transaction_currency, base_currency, exchange_rate, lines
 
 
@@ -1531,7 +1534,7 @@ def _line_model(
         order=line.order,
         value=amount,
         currency_id=line.currency or transaction_currency,
-        exchange_rate=line.exchange_rate,
+        exchange_rate=(quantize_exchange_rate(line.exchange_rate) if line.exchange_rate else line.exchange_rate),
         value_default=amount,
         memo=line.remarks,
         reference=line.reference_name,
@@ -1541,7 +1544,11 @@ def _line_model(
         reference_type=line.reference_type,
         reference_name=line.reference_name,
         reference_open_item_id=line.reference_open_item_id,
-        reference_exchange_rate=line.reference_exchange_rate,
+        reference_exchange_rate=(
+            quantize_exchange_rate(line.reference_exchange_rate)
+            if line.reference_exchange_rate
+            else line.reference_exchange_rate
+        ),
         reference1=line.reference1,
         reference2=line.reference2,
         third_type=_normalize_party_type(line.party_type),

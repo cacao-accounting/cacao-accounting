@@ -666,7 +666,10 @@ def _resolve_gl_amounts(
         and context.transaction_currency != context.company_currency
     )
     if not requires_conversion:
-        return debit, credit, debit_in_ac, credit_in_ac, exchange_rate
+        # Misma escala de columna que en la rama de conversión: la tasa se
+        # persiste en Numeric(20, 9) aunque no haya conversión de importe.
+        stored_rate = quantize_exchange_rate(exchange_rate) if exchange_rate else exchange_rate
+        return debit, credit, debit_in_ac, credit_in_ac, stored_rate
     assert context.transaction_currency is not None
     assert context.company_currency is not None
     exchange_rate = _entry_exchange_rate(context, exchange_rate)
