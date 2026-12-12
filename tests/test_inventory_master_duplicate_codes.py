@@ -209,7 +209,14 @@ def test_warehouse_duplicate_code_returns_controlled_error(
     )
 
     assert response.status_code == 200
-    assert "El código ya está en uso." in response.get_data(as_text=True)
+    html = response.get_data(as_text=True)
+    assert "El código ya está en uso." in html
+    # #2605: el formulario rechazado conserva la selección y su etiqueta legible.
+    with app.app_context():
+        account = database.session.get(Accounts, inventory_account)
+        expected_account_label = f"{account.code} - {account.name}"
+    assert expected_account_label in html
+    assert inventory_account in html
     with app.app_context():
         rows = database.session.execute(database.select(Warehouse).filter_by(code=code)).scalars().all()
         assert len(rows) == 1

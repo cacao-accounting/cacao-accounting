@@ -519,18 +519,26 @@ def _currency_choices() -> list[tuple[str, str]]:
 
 
 def _warehouse_company_rows_for_template(form_data: Any) -> list[dict[str, str]]:
-    """Reconstruye filas de configuracion de bodega por compañia desde el formulario."""
+    """Reconstruye filas de configuracion de bodega por compañia desde el formulario.
+
+    Conserva los valores enviados y resuelve sus etiquetas legibles para que un
+    POST rechazado no degrade los smart-select a codigos o identificadores.
+    """
     companies = form_data.getlist("warehouse_company")
     accounts = form_data.getlist("warehouse_inventory_account_id")
     rows: list[dict[str, str]] = []
     for index, company in enumerate(companies):
         account_id = accounts[index] if index < len(accounts) else ""
+        company_code = str(company or "").strip()
+        account_id = str(account_id or "").strip()
+        entity = database.session.execute(database.select(Entity).filter_by(code=company_code)).scalar_one_or_none()
+        account = database.session.get(Accounts, account_id) if account_id else None
         rows.append(
             {
-                "company": str(company or "").strip(),
-                "company_label": str(company or "").strip(),
-                "inventory_account_id": str(account_id or "").strip(),
-                "inventory_account_label": str(account_id or "").strip(),
+                "company": company_code,
+                "company_label": f"{entity.code} - {entity.name}" if entity else company_code,
+                "inventory_account_id": account_id,
+                "inventory_account_label": f"{account.code} - {account.name}" if account else account_id,
             }
         )
     return rows or [{"company": "", "company_label": "", "inventory_account_id": "", "inventory_account_label": ""}]

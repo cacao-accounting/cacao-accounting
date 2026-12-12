@@ -31,6 +31,8 @@
         name: "bank_id",
         minChars: 1,
         preload: true,
+        initialValue: {{ (form.bank_id.data or '')|tojson }},
+        initialLabel: {{ (dict(form.bank_id.choices).get(form.bank_id.data, ''))|tojson }},
         messages: {
           placeholder: {{ _('Buscar banco')|tojson }},
           loading: {{ _('Cargando...')|tojson }},
@@ -59,6 +61,8 @@
         name: "company",
         minChars: 1,
         preload: true,
+        initialValue: {{ (form.company.data or '')|tojson }},
+        initialLabel: {{ (dict(form.company.choices).get(form.company.data, ''))|tojson }},
         messages: {
           placeholder: {{ _('Buscar compañía')|tojson }},
           loading: {{ _('Cargando...')|tojson }},
@@ -100,6 +104,8 @@
         name: "currency",
         minChars: 1,
         preload: true,
+        initialValue: {{ (form.currency.data or '')|tojson }},
+        initialLabel: {{ (dict(form.currency.choices).get(form.currency.data, ''))|tojson }},
         messages: {
           placeholder: {{ _('Buscar moneda')|tojson }},
           loading: {{ _('Cargando...')|tojson }},
@@ -137,6 +143,8 @@
         doctype: "account",
         name: "gl_account_id",
         minChars: 1,
+        initialValue: {{ (form.gl_account_id.data or '')|tojson }},
+        initialLabel: {{ (dict(form.gl_account_id.choices).get(form.gl_account_id.data, ''))|tojson }},
         filters: {
           company: { selector: "#company" },
           account_type: { selector: "#account_kind" },
@@ -173,6 +181,8 @@
         name: "default_naming_series_id",
         minChars: 1,
         preload: true,
+        initialValue: {{ (form.default_naming_series_id.data or '')|tojson }},
+        initialLabel: {{ (dict(form.default_naming_series_id.choices).get(form.default_naming_series_id.data, ''))|tojson }},
         filters: { company: { selector: "#company" }, entity_type: "payment_entry", is_active: true },
         filterSources: ["#company"],
         messages: {
@@ -203,6 +213,8 @@
         name: "default_external_counter_id",
         minChars: 1,
         preload: true,
+        initialValue: {{ (form.default_external_counter_id.data or '')|tojson }},
+        initialLabel: {{ (dict(form.default_external_counter_id.choices).get(form.default_external_counter_id.data, ''))|tojson }},
         filters: { company: { selector: "#company" }, counter_type: "checkbook", is_active: true },
         filterSources: ["#company"],
         messages: {

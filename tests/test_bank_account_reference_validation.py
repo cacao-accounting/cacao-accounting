@@ -422,6 +422,30 @@ def test_cuentas_sin_numero_no_colisionan():
             database.session.remove()
             database.engine.dispose()
 
+
+def test_rechazo_conserva_selecciones_de_smart_select():
+    """#2605: el formulario rechazado re-renderiza banco y compañía elegidos."""
+    application, ids = _crear_app()
+    try:
+        client = _cliente(application)
+        respuesta = client.post(
+            "/cash_management/bank-account/new",
+            data=_formulario(ids, account_name=""),
+        )
+
+        assert respuesta.status_code == 200
+        html = respuesta.get_data(as_text=True)
+        assert 'initialValue: "cacao"' in html
+        assert 'initialLabel: "Cacao"' in html
+        assert 'initialLabel: "Banco activo"' in html
+        assert ids["bank_active"] in html
+        with application.app_context():
+            assert database.session.execute(database.select(BankAccount)).scalars().all() == []
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()
+
 def test_rechaza_nombre_de_cuenta_fuera_de_limite():
     """#2087: el nombre respeta el VARCHAR(150) del modelo antes de persistir."""
     application, ids = _crear_app()
