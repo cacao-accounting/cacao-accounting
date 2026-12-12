@@ -69,8 +69,9 @@ importar y validar; el *auxiliar* (rango 2) crea y edita sin aprobar ni cerrar; 
 - Las plantillas de impresión con `company_code` exigen concesión explícita en Cloud para crear,
   editar, duplicar, publicar, archivar, marcar predeterminada, ver versiones y previsualizar
   (SEC-017); las plantillas globales (`company_code=None`) son configuración del sistema y solo
-  requieren el rol de administración de impresión. El listado y los formularios filtran metadatos
-  de compañías no concedidas.
+  requieren administración de impresión. Esa administración sigue la política general de
+  `/admin`: clasificación `admin` o rol `admin` activo, siempre con el usuario activo
+  (SEC-023). El listado y los formularios filtran metadatos de compañías no concedidas.
 - Excepción documentada: el listado de cierres fiscales conserva alcance global para el
   administrador (#1315), por ser una operación de cierre del sistema.
 

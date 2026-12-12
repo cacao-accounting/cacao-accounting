@@ -99,6 +99,40 @@ Tras la primera remediación se ejecutó una re-auditoría desde cero:
 - Resultado: SEC-017 a SEC-021 (ver `findings.md`), todos corregidos con pruebas de regresión;
   sin SQLi, SSTI, SSRF, traversal, ejecución de comandos ni secretos versionados.
 
+## Tercera sesión: auditoría independiente propia
+
+A petición expresa de la persona responsable se ejecutó una auditoría de seguridad propia
+desde cero, sin asumir como evidencia los hallazgos de las sesiones anteriores (se usan solo
+como contexto). SHA inicial: `bf6dc12fa159a845d28d82387c8737e1bc637ced` (más el arreglo de
+lint `2a09213f` ya commiteado).
+
+- **Método:** inventario AST de rutas (521 rutas con sus decoradores) y clasificación de las
+  15 sin guarda directa (públicas por token, login/OTP/recuperación con rate-limit,
+  `ping`/`health`/`ready`/`sw.js`); patrones de riesgo sobre todo el árbol (SQL crudo: solo
+  constantes/`PRAGMA` con enteros internos, sin interpolación de usuario; sin
+  `eval`/`exec`/`pickle`/`yaml.load`/`subprocess`; sin clientes HTTP de servidor —sin SSRF—;
+  `x-html` del flujo documental con `escHtml` en cada campo, comillas incluidas; relectura de
+  la fábrica de aplicación: CSRF global, cookies `HttpOnly`/`SameSite=Lax`/`Secure`,
+  cabeceras, sesión permanente de 30 min, `SECRET_KEY` efímera si no se configura).
+- **Hallazgos propios:** SEC-022 (JWT en claro en caché, corregido en `ecd97f2a`),
+  SEC-023 (`_is_print_admin` divergente, corregido en `ecd97f2a`), SEC-024 (endpoints
+  públicos sin rate-limit, corregido en `ecd97f2a`), SEC-025 (npm: overrides
+  `unzipper`/`cross-spawn`; `glob`/`minimatch` residual por saltos major),
+  SEC-026 (lint rojo de la entrega anterior, corregido en `2a09213f`).
+- **Evaluado y aceptado sin cambio:** opt-in `allow_unauthenticated` de llamantes internos
+  de servicios de pago (no alcanzable sin ruta autenticada; retirarlo rompía la arquitectura
+  de servicios internos), `public_token` de impresión en claro (se imprime en el documento),
+  `ProxyFix` (SEC-009).
+- **Pruebas:** `tests/test_own_security_audit_hardening.py` (3 regresiones) + suites de
+  caché de token, plantillas de impresión, confirmación de saldos y pagos de flujo
+  documental en verde en SQLite (69 passed en el subconjunto afectado); `npm ci` +
+  `npm test` en verde (238 passing); flake8/ruff/pydocstyle/black/mypy/complexipy/bandit
+  sobre los archivos editados sin errores.
+- **PostgreSQL:** suite `-m database` contra PostgreSQL local con reset previo, espejo del
+  job `databases/engines` del CI (resultado en el informe final).
+- **CI de GitHub:** condición de cierre de esta sesión — no se declara finalizado hasta ver
+  verde la corrida sobre el commit final (la corrida de `ecd97f2a` es `48984473290`).
+
 ## Pendiente / fuera de esta sesión
 
 - Configurar `CACAO_PUBLIC_BASE_URL` y `CACAO_TRUSTED_HOSTS` en despliegues Cloud

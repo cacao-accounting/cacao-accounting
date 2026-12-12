@@ -417,6 +417,130 @@ secretos/configuración/auth). Los hallazgos nuevos continúan la numeración SE
   pero es una vía de escape futura; conservar la regla de que cualquier llamada nueva deba
   autenticarse por la ruta.
 
+---
+
+# Auditoría independiente propia (tercera sesión)
+
+Auditoría ejecutada desde cero sobre `bf6dc12` sin asumir los hallazgos previos: inventario
+AST de 521 rutas y sus guardas, búsqueda de patrones (SQL crudo, `eval`/`exec`/`pickle`,
+`subprocess`, SSRF, `|safe`/`x-html`, redirects, CORS, secretos) y lectura directa de la
+fábrica de aplicación, `auth/*`, `api/*`, `portal/*`, `printing/*`, `query_tools/*`, `setup/*`
+y los servicios de pago. Los hallazgos propios continúan la numeración.
+
+---
+
+## SEC-022 · JWT vigente persistido en claro en la caché
+
+- **Categoría:** OWASP A07 / CWE-522 (insufficiently protected credentials)
+- **Severidad:** Media (Cloud con caché compartida)
+- **Componente:** `cacao_accounting/database/__init__.py::User.token`
+- **Causa raíz:** el setter publicaba el JWT completo en `jwt_token:<id>` (Redis/SimpleCache,
+  TTL 8 h) y el getter lo devolvía desde ahí. La autoridad real ya era la huella
+  `api_token_hash` (SHA-256), así que el valor en claro en la caché era superficie innecesaria:
+  quien lea la caché obtiene un JWT vigente por usuario. Ningún lector de producción usa el
+  getter; solo la instancia emisora necesita el valor volátil.
+- **Impacto:** divulgación de credenciales de API si la caché se expone o se comparte.
+- **Corrección:** el getter solo devuelve el valor volátil de la instancia; el setter ya no
+  escribe el JWT en la caché y, al revocar (`token=None`), borra la clave legada de forma
+  best-effort. La huella persistida sigue siendo la única autoridad (`token_matches`).
+- **Prueba de regresión:** `tests/test_own_security_audit_hardening.py::test_jwt_no_se_persiste_en_claro_en_la_cache`.
+- **Commit:** `ecd97f2a`.
+- **Estado final:** Corregido.
+
+---
+
+## SEC-023 · Administración de impresión divergente de la política general
+
+- **Categoría:** OWASP A01 (control de acceso inconsistente)
+- **Severidad:** Baja
+- **Componente:** `cacao_accounting/printing/admin_routes.py::_is_print_admin`
+- **Causa raíz:** solo aceptaba el rol `admin` activo, mientras el resto de `/admin`
+  (`admin.services.is_system_admin_user`) acepta también la clasificación `admin` —y exige
+  usuario activo, que impresión no verificaba—. Un administrador por clasificación recibía
+  403 en plantillas pese a administrar el sistema.
+- **Impacto:** denegación legítima inconsistente (fail-closed) y una guarda duplicada
+  propensa a divergir de nuevo.
+- **Corrección:** `_is_print_admin` exige usuario autenticado y activo, y acepta
+  clasificación `admin` o rol `admin` activo, espejo de la política general.
+- **Prueba de regresión:** `tests/test_own_security_audit_hardening.py::test_administrador_por_clasificacion_accede_a_plantillas`
+  (la vía por rol la cubre `tests/test_print_template_company_scope.py`).
+- **Commit:** `ecd97f2a`.
+- **Estado final:** Corregido.
+
+---
+
+## SEC-024 · Endpoints públicos por token sin límite por IP
+
+- **Categoría:** OWASP A07 / API4 (consumo descontrolado)
+- **Severidad:** Baja (endurecimiento)
+- **Componente:** `printing/routes.py::validate_document`,
+  `contabilidad/balance_confirmation_bp.py` (`public_confirm_balance`, `_verify`, `_respond`)
+- **Causa raíz:** las rutas públicas (validación de documentos por QR y confirmación de
+  saldos de terceros) no declaraban `@limiter.limit`, a diferencia del login/OTP/recuperación.
+  Los tokens tienen alta entropía y la verificación de saldos bloquea a los 5 intentos, pero
+  nada acotaba el sondeo automatizado por IP/oráculo de validez.
+- **Impacto:** enumeración y abuso sin cota de los únicos endpoints sin sesión.
+- **Corrección:** `60 per minute` en lecturas públicas y `20 per minute` en `verify`/`respond`.
+  El limitador está deshabilitado en Desktop/test por diseño (`limiter.py`), así que no
+  penaliza el uso local ni la suite.
+- **Prueba de regresión:** suites existentes de confirmación de saldos e impresión en verde
+  (el límite es inerte con `RATELIMIT_ENABLED=False` en pruebas, igual que en login).
+- **Commit:** `ecd97f2a`.
+- **Estado final:** Corregido.
+
+---
+
+## SEC-025 · Dependencias npm vulnerables (Dependabot)
+
+- **Categoría:** OWASP A06 / cadena de suministro
+- **Severidad:** Alta en `unzipper` (runtime vía exceljs); media en el resto (dev/transitivas)
+- **Componente:** `cacao_accounting/static/package.json` + `package-lock.json`
+- **Causa raíz:** alertas abiertas de Dependabot: `unzipper <=0.12.4` (corregido en 0.12.5;
+  exceljs lo usa para leer XLSX), `cross-spawn <7.1.1` (cadena dev de mocha),
+  `glob <=14.0.5` y `minimatch` (ReDoS en transivas de exceljs/mocha).
+- **Corrección:** overrides a `unzipper ^0.12.5` y `cross-spawn ^7.1.1` con lockfile
+  regenerado; verificado con `npm ci --ignore-scripts` y `npm test` (238 passing).
+  `glob`/`minimatch` exigen saltos major (14 / 11) incompatibles con los rangos de
+  archiver/mocha actuales: quedan como residual hasta actualizar exceljs/mocha aguas arriba.
+- **Estado final:** Corregido parcialmente; residual documentado (mismo criterio que SEC-011).
+
+---
+
+## SEC-026 · CI en rojo por lint de los propios arreglos de seguridad
+
+- **Categoría:** Calidad de controles (bandit/pydocstyle sobre el árbol completo)
+- **Severidad:** Media (entrega)
+- **Componente:** `auth/__init__.py::_safe_redirect_target` (D301),
+  `config.py::resolve_host` (bandit B104)
+- **Causa raíz:** las correcciones SEC-001 y SEC-006 quedaron sin pasar la cadena completa
+  de lint del workflow: el docstring con backslashes exigía `r"""` y el bind `0.0.0.0`
+  de Cloud disparaba B104 en `bandit -ll`. Todas las suites de pruebas ya pasaban en CI;
+  solo `lint / python-lint` estaba en rojo.
+- **Corrección:** docstring raw y `# nosec B104` justificado (loopback en Desktop,
+  `0.0.0.0` solo en Cloud/contenedor, `CACAO_HOST` explícito), mismo patrón que `cli.py`.
+- **Commit:** `2a09213f`.
+- **Estado final:** Corregido; la verificación es el CI de GitHub en verde.
+
+---
+
+## Observaciones de la auditoría propia sin cambio de código
+
+- **`allow_unauthenticated=True` en tres guardas de servicios de pago**
+  (`bancos/services.py`, `document_flow/payment.py`): evaluado retirar el opt-in; rompería
+  a llamantes internos de confianza y a la arquitectura de pruebas de servicio sin aportar
+  protección remota (todas las rutas que los alcanzan exigen sesión y permiso). Se conserva
+  el opt-in explícito como mecanismo de llamante interno; por defecto la guarda deniega
+  (403) sin sesión. Riesgo residual de defensa en profundidad, no explotable desde la red.
+- **`public_token` de impresión en claro:** por diseño se imprime en el documento/QR; hashearlo
+  impediría reconstruir la URL en reimpresiones sin invalidar QR ya emitidos. Aceptado.
+- **`ProxyFix` incondicional:** residual de despliegue ya documentado en SEC-009; en Cloud el
+  proceso no debe ser alcanzable sin el proxy inverso.
+- **Inventario de rutas:** de 521 rutas AST, las únicas sin guarda directa son las públicas
+  por token/tokenizado, login/OTP/recuperación (con rate-limit), `ping`/`health`/`ready`
+  y `sw.js`; ninguna ruta operativa mutante carece de guardas de sesión/permiso/compañía.
+
+---
+
 ## Controles verificados sin hallazgos- Hashing de contraseñas con Argon2 y comparación segura de tokens/huellas.
 - JWT validado por firma, expiración, huella persistida y `auth_version`; sin algoritmos
   alternativos (`algorithms=["HS256"]`).

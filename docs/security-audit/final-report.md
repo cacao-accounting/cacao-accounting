@@ -118,6 +118,22 @@ versionados.
 - El análisis de dependencias se hizo por inspección de versiones; no había una herramienta de
   CVEs instalada en el entorno.
 
+## Auditoría independiente propia (tercera sesión)
+
+A petición expresa se ejecutó una auditoría de seguridad propia desde cero sobre `bf6dc12`
+(inventario AST de rutas, patrones de riesgo y lectura directa de los mecanismos centrales;
+ver `progress.md` y SEC-022 a SEC-026 en `findings.md`). Hallazgos corregidos en esta sesión:
+SEC-022 (JWT fuera de la caché en claro, `ecd97f2a`), SEC-023 (administración de impresión
+según la política general de `/admin`, `ecd97f2a`), SEC-024 (rate-limit por IP en endpoints
+públicos por token, `ecd97f2a`), SEC-025 (overrides npm `unzipper`/`cross-spawn`) y SEC-026
+(lint de la entrega anterior, `2a09213f`). Riesgos aceptados sin cambio, con justificación en
+`findings.md`: opt-in de llamantes internos en servicios de pago, `public_token` impreso en
+el documento y `glob`/`minimatch` hasta que exceljs/mocha admitan los majors corregidos.
+
+La condición de cierre de esta sesión es doble y verificable: la suite `-m database` contra
+PostgreSQL y el CI completo de GitHub en verde sobre el HEAD final. Hasta disponer de esa
+evidencia no se declara finalizada la auditoría.
+
 ## Conclusión
 
 El producto queda materialmente más seguro: se corrigieron tres hallazgos de severidad Alta y
