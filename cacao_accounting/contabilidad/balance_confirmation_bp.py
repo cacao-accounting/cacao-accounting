@@ -472,7 +472,13 @@ def enviar_confirmacion(confirmation_id: str):
         # Keep current credentials until the recipient's email is accepted.
         raw_token, raw_code, token_hash, code_hash = generate_invitation_credentials()
 
-        link = external_url(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=raw_token)
+        try:
+            link = external_url(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=raw_token)
+        except RuntimeError:
+            database.session.rollback()
+            current_app.logger.error("No se puede construir la URL pública de confirmación")
+            flash(_("Error al enviar el correo."), "danger")
+            return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
 
         body = _("""Estimado cliente/proveedor,
 
@@ -562,7 +568,13 @@ def reenviar_confirmacion(confirmation_id: str):
         # Keep current credentials until the recipient's email is accepted.
         raw_token, raw_code, token_hash, code_hash = generate_invitation_credentials()
 
-        link = external_url(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=raw_token)
+        try:
+            link = external_url(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=raw_token)
+        except RuntimeError:
+            database.session.rollback()
+            current_app.logger.error("No se puede construir la URL pública de confirmación")
+            flash(_("Error al enviar el correo."), "danger")
+            return redirect(url_for(ENDPOINT_VER_CONFIRMACION, confirmation_id=confirmation_id))
 
         body = _("""Estimado cliente/proveedor,
 

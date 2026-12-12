@@ -19,9 +19,30 @@ def test_la_url_publica_configurada_prevalece_sobre_el_host_de_la_peticion(app):
         assert external_url("login.inicio_sesion") == "https://erp.example.com/login"
 
 
-def test_sin_url_publica_se_conserva_el_host_de_la_peticion(app):
-    """Sin configuración explícita se mantiene el comportamiento histórico."""
+def test_cloud_sin_url_publica_ni_hosts_confiables_rechaza_enlace(app):
+    """Cloud no incluye tokens en enlaces construidos con un Host arbitrario."""
     app.config.pop("PUBLIC_BASE_URL", None)
+    app.config["TRUSTED_HOSTS"] = None
+    app.config["MODO_ESCRITORIO"] = False
+    with app.test_request_context("/", base_url="http://evil.example"):
+        with pytest.raises(RuntimeError):
+            external_url("login.reset_password", token="synthetic-token")
+
+
+def test_cloud_con_host_confiable_puede_construir_enlace(app):
+    """Un Host expresamente permitido puede utilizarse para un enlace."""
+    app.config.pop("PUBLIC_BASE_URL", None)
+    app.config["TRUSTED_HOSTS"] = ["erp.example.com"]
+    app.config["MODO_ESCRITORIO"] = False
+    with app.test_request_context("/", base_url="https://erp.example.com"):
+        assert external_url("login.inicio_sesion") == "https://erp.example.com/login"
+
+
+def test_desktop_sin_url_publica_conserva_host_local(app):
+    """El uso local de escritorio no requiere configuración Cloud."""
+    app.config.pop("PUBLIC_BASE_URL", None)
+    app.config["TRUSTED_HOSTS"] = None
+    app.config["MODO_ESCRITORIO"] = True
     with app.test_request_context("/", base_url="http://localhost"):
         assert external_url("login.inicio_sesion") == "http://localhost/login"
 

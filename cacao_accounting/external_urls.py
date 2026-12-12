@@ -6,14 +6,15 @@
 El host de una petición HTTP lo controla el cliente. Construir enlaces de
 recuperación de contraseña o de confirmación con ``_external=True`` sin más
 permite que un atacante envíe un correo legítimo con un enlace apuntando a su
-propio dominio (envenenamiento por cabecera ``Host``). Cuando el despliegue
-declara ``PUBLIC_BASE_URL`` ese valor es la autoridad; en caso contrario se
-conserva el comportamiento histórico basado en la petición.
+propio dominio (envenenamiento por cabecera ``Host``). En Cloud se exige una
+base pública o una lista explícita de hosts confiables.
 """
 
 from __future__ import annotations
 
 from flask import current_app, has_request_context, url_for
+
+from cacao_accounting.runtime_mode import is_desktop_mode
 
 
 def external_url(endpoint: str, **values: object) -> str:
@@ -32,4 +33,6 @@ def external_url(endpoint: str, **values: object) -> str:
         return f"{base}{path}"
     if not has_request_context():
         raise RuntimeError("Se requiere una petición o PUBLIC_BASE_URL para construir una URL absoluta.")
+    if not is_desktop_mode() and not current_app.config.get("TRUSTED_HOSTS"):
+        raise RuntimeError("Cloud requiere PUBLIC_BASE_URL o TRUSTED_HOSTS para construir enlaces externos.")
     return url_for(endpoint, _external=True, **values)

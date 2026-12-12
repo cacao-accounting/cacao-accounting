@@ -51,6 +51,7 @@ def _crear_app(confirmation_status: str, resend: bool):
             "WTF_CSRF_ENABLED": False,
             "TESTING": True,
             "MODO_ESCRITORIO": False,
+            "PUBLIC_BASE_URL": "https://erp.example.test",
         }
     )
     previous_sent_at = datetime(2026, 11, 1, tzinfo=timezone.utc) if resend else None
@@ -120,6 +121,38 @@ def _crear_app(confirmation_status: str, resend: bool):
         confirmation_id = confirmation.id
 
     return application, confirmation_id, invitation_ids, old_tokens, previous_status, previous_sent_at
+
+
+@pytest.mark.parametrize(
+    ("confirmation_status", "resend"),
+    [("draft", False), ("sent", True)],
+)
+def test_sin_origen_confiable_no_envia_ni_cambia_credenciales(confirmation_status, resend, monkeypatch):
+    """La configuración insegura rechaza ambos envíos sin cambiar invitaciones."""
+    application, confirmation_id, invitation_ids, old_tokens, previous_status, _ = _crear_app(confirmation_status, resend)
+    application.config["PUBLIC_BASE_URL"] = ""
+    application.config["TRUSTED_HOSTS"] = None
+    sent = []
+    route_module = import_module("cacao_accounting.contabilidad.balance_confirmation_bp")
+    monkeypatch.setattr(route_module, "send_email", lambda **kwargs: sent.append(kwargs))
+    client = application.test_client()
+    try:
+        client.post("/login", data={"usuario": "admin", "acceso": CONTRASENA})
+        action = "resend" if resend else "send"
+        response = client.post(f"/accounting/balance-confirmations/{confirmation_id}/{action}")
+        assert response.status_code == 302
+        assert not sent
+        with application.app_context():
+            confirmation = database.session.get(BalanceConfirmation, confirmation_id)
+            assert confirmation.status == confirmation_status
+            for recipient, invitation_id in invitation_ids.items():
+                invitation = database.session.get(BalanceConfirmationInvitation, invitation_id)
+                assert invitation.status == previous_status
+                assert invitation.token_hash == hashlib.sha256(old_tokens[recipient].encode("utf-8")).hexdigest()
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()
 
 
 @pytest.mark.parametrize(
