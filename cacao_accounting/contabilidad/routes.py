@@ -157,22 +157,18 @@ def _accounting_company_scope(
     query,
     company_column,
     action: str = "consultar",
-    *,
-    allow_cloud_admin_global: bool = False,
 ):
     """Limit an accounting master-data query to assigned active companies.
 
     #1828/#2198: en Cloud la clasificación o el rol administrativo no concede
     compañías implícitas; el alcance global del administrador es exclusivo de
-    Desktop. ``allow_cloud_admin_global`` reproduce la excepción de producto
-    documentada para el listado de cierres fiscales (#1315) y no debe usarse
-    en otros listados.
+    Desktop.
     """
     from cacao_accounting.auth.permisos import Permisos
     from cacao_accounting.runtime_mode import is_desktop_mode
 
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("accounting"), usuario=current_user.id)
-    if permissions.administrador and (is_desktop_mode() or allow_cloud_admin_global):
+    if permissions.administrador and is_desktop_mode():
         return query
     permission_name = {"consultar": "consultar", "crear": "crear", "editar": "editar"}.get(action, "consultar")
     companies = permissions.obtener_companias_autorizadas() if getattr(permissions, permission_name, False) else []
@@ -5071,12 +5067,8 @@ def fiscal_year_closing_list():
     from cacao_accounting.database import ComprobanteContable, Entity
 
     company_filter = request.args.get("company", type=str)
-    # #1315: las filas son los comprobantes de cierre, no los años fiscales y
-    # el administrador conserva alcance global documentado como excepción de
-    # producto. El resto de listados contables no hereda ese bypass en Cloud.
-    query = _accounting_company_scope(
-        database.select(ComprobanteContable), ComprobanteContable.entity, allow_cloud_admin_global=True
-    )
+    # #1315: las filas son los comprobantes de cierre, no los años fiscales.
+    query = _accounting_company_scope(database.select(ComprobanteContable), ComprobanteContable.entity)
     query = query.filter(ComprobanteContable.is_fiscal_year_closing.is_(True))
     if company_filter:
         exige_acceso_compania("accounting", company_filter)
