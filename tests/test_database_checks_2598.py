@@ -23,11 +23,13 @@ from sqlalchemy.engine import make_url
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
+    ARAPLedgerEntry,
     AccountingPeriod,
     Currency,
     Entity,
     ExchangeRate,
     ExchangeRevaluation,
+    Party,
     FiscalYear,
     PaymentEntry,
     PurchaseOrder,
@@ -230,3 +232,28 @@ def test_sequence_exige_incremento_positivo(escenario_checks, incremento):
     with app.app_context():
         _rechazado_por_flush(Sequence(name=f"QA-{suffix}-{incremento}", increment=incremento))
         _aceptado_por_flush(Sequence(name=f"QA-{suffix}-ok-{incremento}", increment=1))
+
+
+def test_importes_negativos_legitimos_siguen_admitidos(escenario_checks):
+    """Un importe negativo permitido por el contrato no lo bloquean los CHECK nuevos."""
+    app, suffix = escenario_checks
+    with app.app_context():
+        tercero = Party(code=f"PARTY-{suffix}", name="Tercero de prueba")
+        database.session.add(tercero)
+        database.session.flush()
+        movimiento = ARAPLedgerEntry(
+            company="cacao",
+            ledger_type="AR",
+            party_type="customer",
+            party_id=tercero.id,
+            document_type="sales_invoice",
+            document_id=f"DOC-{suffix}",
+            posting_date=DIA,
+            event_type="invoice",
+            currency="NIO",
+            document_amount=Decimal("-10.00000000"),
+        )
+        database.session.add(movimiento)
+        database.session.flush()
+        assert database.session.get(ARAPLedgerEntry, movimiento.id).document_amount == Decimal("-10.00000000")
+        database.session.rollback()
