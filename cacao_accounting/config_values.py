@@ -15,7 +15,6 @@ from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import inspect
-from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SAWarning
@@ -58,9 +57,6 @@ def set_config_value(key: str, value: str) -> None:
         case "postgresql":
             statement = postgresql_insert(table).values(id=_new_id(), key=key, value=value)
             statement = statement.on_conflict_do_update(index_elements=[table.c.key], set_={"value": value})
-        case "mysql" | "mariadb":
-            statement = mysql_insert(table).values(id=_new_id(), key=key, value=value)
-            statement = statement.on_duplicate_key_update(value=value)
         case _:
             _set_config_value_portable(key, value)
             return
@@ -96,10 +92,6 @@ def get_or_create_config_value(key: str, value_factory: Callable[[], str]) -> st
                     postgresql_insert(table)
                     .values(id=_new_id(), key=key, value=candidate)
                     .on_conflict_do_nothing(index_elements=[table.c.key])
-                )
-            case "mysql" | "mariadb":
-                database.session.execute(
-                    mysql_insert(table).values(id=_new_id(), key=key, value=candidate).on_duplicate_key_update(key=table.c.key)
                 )
             case _:
                 _get_or_create_config_value_portable(key, candidate)

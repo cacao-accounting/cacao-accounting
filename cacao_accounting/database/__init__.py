@@ -252,8 +252,8 @@ class DocBase(BaseTabla):
     """Base para documentos transaccionales con ciclo de vida contable completo."""
 
     # Vocabulario documental vigente (0 borrador, 1 aprobado/contabilizado,
-    # 2 anulado). El nombre del CHECK incluye la tabla porque MySQL exige
-    # nombres de restricción únicos por esquema, no por tabla. Las subclases
+    # 2 anulado). El nombre del CHECK incluye la tabla para que sea único e
+    # identificable por tabla. Las subclases
     # con __table_args__ propio repiten este mismo CHECK porque el de un
     # mixin no se fusiona con el de la subclase.
     @declared_attr.directive
@@ -734,7 +734,7 @@ class AccountingPeriod(database.Model, BaseTabla):  # type: ignore[name-defined]
     end = database.Column(database.Date(), nullable=False)
 
     # Expresión con objetos columna (no texto): «end» es palabra reservada
-    # en PostgreSQL/MySQL y cada dialecto debe citarla a su manera.
+    # en PostgreSQL y cada dialecto debe citarla a su manera.
     __table_args__ = (database.CheckConstraint(start <= end, name="ck_accounting_period_start_le_end"),)
 
 
@@ -4815,9 +4815,7 @@ class DimensionValue(database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     value = database.Column(database.String(100), nullable=False)
     normalized_value = database.Column(
-        database.String(400)
-        .with_variant(database.String(400, collation="C"), "postgresql")
-        .with_variant(database.String(400, collation="utf8mb4_bin"), "mysql"),
+        database.String(400).with_variant(database.String(400, collation="C"), "postgresql"),
         nullable=False,
     )
     company = database.Column(

@@ -1927,7 +1927,7 @@ def _lock_row_for_transition(model: Any, record_id: str) -> Any:
     """Bloquea y refresca una fila persistida antes de validar su transicion de estado.
 
     Aplica el mismo patron de ``_lock_document_for_transition`` (posting_service):
-    en PostgreSQL y MySQL ``FOR UPDATE`` serializa escritores concurrentes; SQLite
+    en PostgreSQL ``FOR UPDATE`` serializa escritores concurrentes; SQLite
     ignora la clausula y conserva la semantica de un usuario en modo desktop.
     ``populate_existing`` obliga a reflcar la fila comprometida para que la
     guardia posterior sea una transicion condicional real y no lea el estado
@@ -2214,8 +2214,7 @@ def create_petty_cash_replenishment(
                 PettyCashReplenishmentExpense.petty_cash_expense_id.in_(ids),
                 PettyCashReplenishment.status != "cancelado",
             )
-            # MySQL REPEATABLE READ conserva la instantánea inicial; la lectura
-            # bloqueante vuelve a ver el vínculo confirmado por la otra
+            # La lectura bloqueante vuelve a ver el vínculo confirmado por la otra
             # solicitud que acaba de liberar el lock del gasto.
             .with_for_update()
         ).scalars()

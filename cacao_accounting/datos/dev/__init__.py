@@ -496,9 +496,8 @@ def _cargar_documentos_demo():
     """Crea documentos transaccionales de demostración.
 
     Los documentos se insertan en tres commits separados para respetar
-    las dependencias de foreign keys. MySQL valida las FK a nivel de
-    statement, no al final de la transacción, por lo que el orden de
-    inserción es crítico:
+    las dependencias de foreign keys: las FK se validan por sentencia, no al
+    final de la transacción, por lo que el orden de inserción es crítico:
 
     - Commit 1: Documentos padre sin dependencias entre sí.
     - Commit 2: Documentos que referencian solo documentos del commit 1.

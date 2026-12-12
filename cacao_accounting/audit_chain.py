@@ -125,8 +125,6 @@ def _legacy_chain_head(connection: Any) -> str | None:
     statement = database.select(AuditTrail.id, AuditTrail.payload_hash, AuditTrail.prev_hash).where(
         AuditTrail.payload_hash.is_not(None)
     )
-    if connection.dialect.name == "mysql":
-        statement = statement.with_for_update()
     rows = connection.execute(statement).all()
     if not rows:
         return None
@@ -156,11 +154,9 @@ def _legacy_chain_head(connection: Any) -> str | None:
 def _current_read(connection: Any, statement: Any) -> Any:
     """Fuerza una lectura del estado confirmado más reciente.
 
-    MySQL usa REPEATABLE READ por defecto: un SELECT normal ve la instantánea
-    abierta al iniciar la transacción y no el puntero que otra transacción
-    acaba de confirmar. La validación de la cabeza debe observar el valor
-    bloqueado actual; de lo contrario un escritor concurrente reportaría una
-    cabeza inexistente y perdería su evidencia.
+    En PostgreSQL la validación de la cabeza usa ``FOR UPDATE`` para observar
+    el valor bloqueado actual y no una instantánea previa; SQLite ya conserva
+    el turno de escritura y no requiere el lock.
     """
     if connection.dialect.name == "sqlite":
         return statement
@@ -187,12 +183,7 @@ def _validate_chain_head(connection: Any, head_hash: str) -> None:
 def _serialize_chain_head(connection: Any) -> None:
     """Create and lock the mutable singleton that tracks the audit-chain head."""
     dialect = getattr(getattr(connection, "dialect", None), "name", "")
-    if dialect == "mysql":
-        connection.exec_driver_sql(
-            "INSERT INTO audit_chain_state (id, head_hash) VALUES (%s, NULL) ON DUPLICATE KEY UPDATE id = VALUES(id)",
-            (_CHAIN_STATE_ID,),
-        )
-    elif dialect == "sqlite":
+    if dialect == "sqlite":
         connection.exec_driver_sql(
             "INSERT OR IGNORE INTO audit_chain_state (id, head_hash) VALUES (?, NULL)", (_CHAIN_STATE_ID,)
         )

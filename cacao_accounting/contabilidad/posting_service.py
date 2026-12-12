@@ -5823,7 +5823,7 @@ def _cancel_fiscal_year_closing_document(
 def _lock_document_for_transition(document: Any) -> Any:
     """Lock and refresh a persistent document before a state transition.
 
-    En PostgreSQL y MySQL serializa escritores concurrentes; SQLite ignora
+    En PostgreSQL serializa escritores concurrentes; SQLite ignora
     ``FOR UPDATE``. ``populate_existing`` evita validar sobre una instancia
     obsoleta del identity map: la guardia ve la fila comprometida viva.
     """

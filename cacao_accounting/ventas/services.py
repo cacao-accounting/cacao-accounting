@@ -3333,8 +3333,8 @@ def _approved_customer_invoices(company: str, customer_id: str) -> list[SalesInv
         .where(or_(SalesInvoice.document_type != "sales_debit_note", ~linked_reversal))
     )
     if database.session.get_bind().dialect.name != "sqlite":
-        # MySQL REPEATABLE READ puede conservar el snapshot previo al lock de
-        # crédito; la lectura bloqueante ve las facturas recién aprobadas.
+        # La lectura bloqueante del lock de crédito ve las facturas recién
+        # aprobadas por otra transacción.
         query = query.with_for_update()
     return list(database.session.execute(query).scalars().all())
 

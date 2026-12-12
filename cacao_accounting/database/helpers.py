@@ -566,9 +566,7 @@ def db_version():  # pragma: no cover
     with current_app.app_context():
         bind = database.session.get_bind()
         dialect = bind.dialect.name if bind is not None else ""
-        if dialect in {"mysql", "mariadb"}:
-            query = text("SELECT version();")
-        elif dialect in {"postgresql", "postgres"}:
+        if dialect in {"postgresql", "postgres"}:
             query = text("SELECT VERSION();")
         else:
             query = text("select sqlite_version();")
@@ -665,11 +663,9 @@ def sequence_period_key(sequence_id: str, posting_date: date, reset_policy: str 
 def _period_counter_id(sequence_id: str, period_key: str) -> str:
     """Devuelve un identificador estable para el contador de una secuencia y periodo.
 
-    MySQL ``INSERT ... ON DUPLICATE KEY UPDATE`` bloquea tanto la clave primaria
-    como la restricción única. Si cada concurrente inserta un ``id`` distinto,
-    los bloqueos se adquieren en órdenes incompatibles y InnoDB aborta con error
-    1213. Derivar el ``id`` de la propia clave garantiza una sola fila y un
-    único orden de bloqueo para todas las reservas del mismo periodo.
+    Derivar el ``id`` de la propia clave garantiza una sola fila por periodo y
+    un único orden de bloqueo para todas las reservas de la misma secuencia,
+    evitando órdenes incompatibles entre transacciones concurrentes.
     """
     return uuid5(NAMESPACE_URL, f"cacao:sequence-period-counter:{sequence_id}:{period_key}").hex[:26]
 
@@ -677,11 +673,11 @@ def _period_counter_id(sequence_id: str, period_key: str) -> str:
 def _period_counter_upsert(sequence_id: str, period_key: str, dialect: Optional[str] = None):
     """Devuelve el insert idempotente del contador de periodo para el motor activo.
 
-    ``ON CONFLICT DO NOTHING`` (SQLite/PostgreSQL) y ``ON DUPLICATE KEY``
-    (MySQL) crean la fila una sola vez incluso bajo concurrencia. Después el
-    incremento se aplica con un ``UPDATE`` atómico, así que SQLite no depende
-    de ``FOR UPDATE`` para serializar. La clave primaria del contador es
-    determinista para evitar deadlocks de InnoDB con índices múltiples.
+    ``ON CONFLICT DO NOTHING`` (SQLite/PostgreSQL) crea la fila una sola vez
+    incluso bajo concurrencia. Después el incremento se aplica con un
+    ``UPDATE`` atómico, así que SQLite no depende de ``FOR UPDATE`` para
+    serializar. La clave primaria del contador es determinista para mantener
+    un único orden de bloqueo.
     """
     from cacao_accounting.database import SequencePeriodCounter
 
@@ -708,11 +704,6 @@ def _period_counter_upsert(sequence_id: str, period_key: str, dialect: Optional[
             .values(**values)
             .on_conflict_do_nothing(index_elements=["sequence_id", "period_key"])
         )
-    if dialect == "mysql":
-        from sqlalchemy.dialects.mysql import insert as mysql_insert
-
-        statement = mysql_insert(SequencePeriodCounter).values(**values)
-        return statement.on_duplicate_key_update(current_value=SequencePeriodCounter.current_value)
     return None
 
 
@@ -967,8 +958,8 @@ def _lock_hierarchy_companies(company_codes: set[str]) -> None:
 
     Las filas de ``Entity`` actúan como el ancla común de la jerarquía: dos
     transacciones que muevan ramas distintas de la misma compañía no pueden
-    validar y escribir simultáneamente, evitando ciclos (#2188). PostgreSQL y
-    MySQL conservan el lock hasta el commit; SQLite lo ignora y mantiene su
+    validar y escribir simultáneamente, evitando ciclos (#2188). PostgreSQL
+    conserva el lock hasta el commit; SQLite lo ignora y mantiene su
     modo Desktop de un solo usuario.
     """
     from cacao_accounting.database import Entity
@@ -985,9 +976,8 @@ def _lock_hierarchy_companies(company_codes: set[str]) -> None:
 def _fetch_hierarchy_node_locked(node_class, node_id):
     """Lee un nodo con bloqueo para no reutilizar un snapshot previo.
 
-    En MySQL ``REPEATABLE READ`` una lectura normal posterior al lock puede
-    seguir viendo el snapshot anterior al commit rival. Las lecturas de la
-    jerarquía usan ``FOR UPDATE`` para observar el estado confirmado.
+    Las lecturas de la jerarquía usan ``FOR UPDATE`` para observar el estado
+    confirmado tras el lock y no reutilizar un snapshot previo.
     """
     return database.session.execute(
         database.select(node_class).where(node_class.id == node_id).with_for_update().execution_options(populate_existing=True)

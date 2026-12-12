@@ -125,11 +125,6 @@ def valida_direccion_base_datos(uri: str) -> bool:
     """Verifica que la URI de la database este en el formato correcto."""
     direccion = str(uri)
     match direccion:
-        case _ if direccion.startswith("mysql+pymysql"):
-            return True
-        case _ if direccion.startswith("mariadb+mariadbconnector"):
-            log.warning("El soporte a MariaDB es expimental.")
-            return True
         case _ if direccion.startswith(POSTGRESQL_URI_PREFIX):
             return True
         case _ if direccion.startswith(POSTGRESQL_PSYCOPG):

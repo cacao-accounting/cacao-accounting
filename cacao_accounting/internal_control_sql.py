@@ -23,8 +23,6 @@ def _quoted_sql_end(statement: str, start: int, dialect_name: str) -> int:
 
 def _backslash_escapes(statement: str, quote_start: int, dialect_name: str) -> bool:
     """Return whether this SQL dialect treats backslash as a quote escape."""
-    if dialect_name in {"mysql", "mariadb"}:
-        return True
     if dialect_name != "postgresql" or statement[quote_start] != "'" or quote_start == 0:
         return False
     return statement[quote_start - 1] in {"e", "E"} and (
@@ -66,31 +64,15 @@ def _line_comment_end(statement: str, start: int) -> int:
     return len(statement) if newline < 0 else newline + 1
 
 
-def _versioned_comment(statement: str, start: int) -> tuple[str, int]:
-    """Return executable SQL and the end of a MySQL versioned comment."""
-    prefix_size = 4 if statement[start : start + 4].lower() == "/*m!" else 3
-    end = statement.find("*/", start + prefix_size)
-    if end < 0:
-        return "", len(statement)
-    body = statement[start + prefix_size : end]
-    body = re.sub(r"^\s*\d+\s*", " ", body, count=1)
-    return body, end + 2
-
-
 def _strip_comments(statement: str, dialect_name: str) -> str:
     """Replace SQL comments with spaces while preserving quoted content."""
     result: list[str] = []
     index = 0
     while index < len(statement):
-        if dialect_name in {"mysql", "mariadb"} and (
-            statement.startswith("/*!", index) or statement[index : index + 4].lower() == "/*m!"
-        ):
-            body, index = _versioned_comment(statement, index)
-            result.append(_strip_comments(body, dialect_name))
-        elif statement.startswith("/*", index):
+        if statement.startswith("/*", index):
             result.append(" ")
             index = _block_comment_end(statement, index)
-        elif statement.startswith("--", index) or (dialect_name in {"mysql", "mariadb"} and statement[index] == "#"):
+        elif statement.startswith("--", index):
             result.append(" ")
             index = _line_comment_end(statement, index)
         elif dialect_name == "postgresql" and statement[index] == "$":
@@ -154,9 +136,6 @@ def _sql_targets(code: str) -> list[str]:
         + qualified_table,
         dml % r"UPDATE(?:(?:\s+OR\s+\w+)|(?:\s+(?:LOW_PRIORITY|IGNORE)))*\s+(?:ONLY\s+)?" + qualified_table,
         dml % r"DELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+FROM\s+(?:ONLY\s+)?" + qualified_table,
-        dml % r"DELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+[\w`\".*]+(?:\s*,\s*[\w`\".*]+)*"
-        + r"\s+FROM\s+(?:ONLY\s+)?"
-        + qualified_table,
         dml % r"TRUNCATE(?:\s+TABLE)?\s+(?:ONLY\s+)?" + qualified_table,
         dml % r"MERGE\s+INTO\s+(?:ONLY\s+)?" + qualified_table,
         dml % r"COPY(?:\s+BINARY)?\s+" + qualified_table + r"\b[^;]*?\bFROM\b",
@@ -177,49 +156,6 @@ def _find_sql_keyword(code: str, keyword: str, start: int = 0) -> int:
             return index
         index = upper.find(keyword.upper(), index + 1)
     return -1
-
-
-def _mysql_multi_delete_references_protected_table(code: str, protected: set[str], dialect_name: str) -> bool:
-    """Detect protected tables anywhere in a MySQL multi-table DELETE source."""
-    prefix = re.search(
-        r"(?<![\w.\"`])DELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+(?!FROM\b)",
-        code,
-        re.I,
-    )
-    if prefix is None:
-        return False
-    from_index = _find_sql_keyword(code, "FROM", prefix.end())
-    if from_index == -1 or not code[from_index - 1].isspace():
-        return False
-    sources = _text_before_top_level_clause(code, from_index + len("FROM"), r"WHERE|ORDER\s+BY|LIMIT", dialect_name)
-    return any(re.search(rf"(?<!\w)[\"`]?{re.escape(table)}[\"`]?(?!\w)", sources, re.I) for table in protected)
-
-
-def _mysql_delete_using_targets_protected_table(code: str, protected: set[str]) -> bool:
-    """Detect protected targets in MySQL's DELETE FROM ... USING form."""
-    prefix = re.search(r"\bDELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*\s+FROM\s+", code, re.I)
-    if prefix is None:
-        return False
-    using_index = _find_sql_keyword(code, "USING", prefix.end())
-    if using_index == -1 or not code[using_index - 1].isspace():
-        return False
-    target_list = code[prefix.end() : using_index]
-    target_names = {name.lower() for name in re.findall(r'["`]?([\w]+)["`]?', target_list)}
-    if protected.intersection(target_names):
-        return True
-
-    sources = _text_before_top_level_clause(code, using_index + len("USING"), "WHERE", "mysql")
-    reserved_words = {"as", "cross", "inner", "join", "left", "natural", "on", "outer", "right"}
-    for table in protected:
-        source_table = (
-            rf"(?<!\w)(?:[\"`]?\w+[\"`]?\.)?[\"`]?{re.escape(table)}[\"`]?"
-            rf"(?:\s+PARTITION\s*\([^)]*\))?(?:\s+(?:AS\s+)?([\"`]?\w+[\"`]?))?"
-        )
-        for alias in re.findall(source_table, sources, re.I):
-            normalized_alias = alias.strip('"`').lower()
-            if normalized_alias and normalized_alias not in reserved_words and normalized_alias in target_names:
-                return True
-    return False
 
 
 def _text_before_top_level_clause(code: str, start: int, clause_pattern: str, dialect_name: str) -> str:
@@ -263,11 +199,8 @@ def raw_sql_mutates_protected_table(statement: str, protected_tables: Collection
     if re.match(r"\s*(?:DO|PREPARE|EXECUTE|EXEC|CALL)\b", code, re.I):
         return True
     targets = _sql_targets(code)
-    if (
-        _mysql_delete_using_targets_protected_table(code, protected)
-        or _mysql_multi_delete_references_protected_table(code, protected, dialect_name)
-        or _multi_table_update_references_protected_table(code, protected, dialect_name)
-        or any(target.lower() in protected for target in targets)
+    if _multi_table_update_references_protected_table(code, protected, dialect_name) or any(
+        target.lower() in protected for target in targets
     ):
         return True
     if targets or not re.match(r"\s*(?:INSERT|UPDATE|DELETE|REPLACE|TRUNCATE|MERGE|COPY|LOAD)\b", code, re.I):

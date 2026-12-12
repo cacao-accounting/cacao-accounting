@@ -88,12 +88,6 @@ def bd_actual():  # pragma: no cover
             return "Sqlite"
         case _ if uri.startswith("postgresql"):
             return "Postgresql"
-        case _ if uri.startswith("mysql"):
-            return "MySQL"
-        case _ if uri.startswith("mssql"):
-            return "MS SQL Server"
-        case _ if uri.startswith("mariadb"):
-            return "Mariadb"
         case _:
             return None
 

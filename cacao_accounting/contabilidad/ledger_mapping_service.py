@@ -49,8 +49,7 @@ def create_ledger_mapping_rule(
         LedgerMappingRule.is_active.is_(True),
     )
     if database.session.get_bind().dialect.name != "sqlite":
-        # MySQL REPEATABLE READ puede conservar el snapshot previo al lock; la
-        # lectura bloqueante observa la regla confirmada por la transacción
+        # La lectura bloqueante observa la regla confirmada por la transacción
         # ganadora antes de decidir si hay duplicado activo.
         duplicate_query = duplicate_query.with_for_update()
     duplicate = database.session.execute(duplicate_query).scalar_one_or_none()

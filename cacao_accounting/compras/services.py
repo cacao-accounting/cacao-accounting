@@ -1698,9 +1698,9 @@ def _lock_and_reload_award(
 ) -> tuple[PurchaseQuotationAward | None, list[PurchaseQuotationAwardItem]]:
     """Serialize the award and read its confirmed header and lines under lock.
 
-    En MySQL ``REPEATABLE READ`` una lectura normal posterior al bloqueo sigue
-    viendo la instantánea anterior al commit rival. La cabecera y las líneas se
-    recargan con ``FOR UPDATE`` y ``populate_existing`` para que la validación
+    Una lectura normal posterior al bloqueo puede seguir viendo la instantánea
+    anterior al commit rival. La cabecera y las líneas se recargan con
+    ``FOR UPDATE`` y ``populate_existing`` para que la validación
     observe el estado realmente confirmado.
     """
     _lock_award_consumption(award, _award_items(award))
@@ -2635,9 +2635,8 @@ def _validate_receipt_quantities_against_po(receipt_id: str) -> None:
         _validate_purchase_source_link(receipt, "purchase_order", receipt.purchase_order_id, receipt_items)
         # #2098: serializar la validación contra la OC y sus líneas: sin
         # bloqueo, dos recepciones concurrentes leen consumo 0 y exceden la
-        # cantidad ordenada del mismo ítem. En MySQL REPEATABLE READ el
-        # consumo además se relee bajo lock para no usar la instantánea
-        # anterior al commit rival.
+        # cantidad ordenada del mismo ítem. El consumo además se relee bajo lock
+        # para no usar la instantánea anterior al commit rival.
         database.session.execute(
             database.select(PurchaseOrder)
             .filter_by(id=receipt.purchase_order_id)

@@ -16,7 +16,6 @@ from typing import Any, Sequence
 
 from flask_login import current_user
 from sqlalchemy import select
-from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -573,9 +572,6 @@ def _document_flow_lock_statement(dialect: str, lock_table: Any, lock_key: str) 
     elif dialect == "postgresql":
         statement = postgresql_insert(lock_table).values(lock_key=lock_key)
         statement = statement.on_conflict_do_update(index_elements=[lock_table.c.lock_key], set_={"lock_key": lock_key})
-    elif dialect in {"mysql", "mariadb"}:
-        statement = mysql_insert(lock_table).values(lock_key=lock_key)
-        statement = statement.on_duplicate_key_update(lock_key=lock_key)
     else:
         raise DocumentFlowError(_("El bloqueo del flujo documental no está soportado por este motor de base de datos."), 500)
     return statement
@@ -585,7 +581,7 @@ def _lock_document_flow_source(source_key: str, source_id: str, source_item_id: 
     """Serializa el consumo de una línea origen hasta el fin de la transacción.
 
     La escritura condicional sobre la fila de bloqueo se ejecuta antes de leer
-    ``pending_qty``; en SQLite toma el turno de escritura y en PostgreSQL/MySQL
+    ``pending_qty``; en SQLite toma el turno de escritura y en PostgreSQL
     bloquea la fila, de modo que otra transacción espera y recalcula el
     pendiente ya consumido (P6).
 

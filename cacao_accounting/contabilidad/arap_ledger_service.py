@@ -2158,9 +2158,9 @@ def _cancellation_originals(
     for book_entry in book_entries:
         book_entries_by_movement[str(book_entry.ledger_entry_id)].append(book_entry)
     for movement in originals:
-        # A prior document lookup may have opened a MySQL REPEATABLE READ
-        # snapshot before a concurrent allocation committed. Locking reads
-        # above fetch current book evidence; install it without marking rows dirty.
+        # A prior document lookup may have opened a snapshot before a concurrent
+        # allocation committed. Locking reads above fetch current book evidence;
+        # install it without marking rows dirty.
         set_committed_value(movement, "book_entries", book_entries_by_movement[str(movement.id)])
     return originals
 

@@ -470,7 +470,7 @@ def compute_outstanding_amount(
     El valor predeterminado es positivo para mantener el contrato de los
     flujos de asignación; ``signed=True`` expone como crédito negativo el
     saldo pendiente de una nota de crédito o devolución. ``for_update`` fuerza
-    lecturas bloqueantes en MySQL para que una anulación concurrente observe
+    lecturas bloqueantes para que una anulación concurrente observe
     las aplicaciones ya confirmadas y no escriba cachés sobre una foto previa.
     """
     current_view = as_of_date is None or as_of_date >= date.today()
@@ -485,7 +485,9 @@ def compute_outstanding_amount(
 
     document_type = normalize_doctype(str(getattr(document, "document_type", None) or getattr(document, "__tablename__", "")))
     is_return = bool(getattr(document, "is_return", False)) or "credit_note" in document_type or "return" in document_type
-    current_read = for_update and database.engine.dialect.name == "mysql"
+    # Ni SQLite ni PostgreSQL (READ COMMITTED) requieren una lectura
+    # adicional FOR UPDATE tras el lock.
+    current_read = False
     ledger_query = _with_current_read(
         select(func.sum(ARAPLedgerEntry.document_amount)).where(
             ARAPLedgerEntry.document_type == document_type,

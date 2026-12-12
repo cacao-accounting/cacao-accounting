@@ -135,10 +135,6 @@ def _is_duplicate_master_code_violation(error: IntegrityError, table_name: str) 
             and sqlite_columns in message
         )
 
-    if dialect in {"mysql", "mariadb"}:
-        error_args = getattr(original, "args", ())
-        return bool(error_args and error_args[0] == 1062 and any(constraint.lower() in message for constraint in constraints))
-
     return False
 
 
