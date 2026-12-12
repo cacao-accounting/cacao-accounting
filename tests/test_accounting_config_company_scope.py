@@ -579,3 +579,13 @@ def test_predeterminar_entidad_requiere_administrador_en_cloud(escenario_configu
 
         despues = database.session.execute(database.select(Entity.default, Entity.status).filter_by(code="cacao")).one()
         assert despues == antes
+
+
+def test_serie_inexistente_retorna_404_sin_acceder_a_sus_atributos(app):
+    """Una serie ausente detiene el flujo antes de consultar su compañía."""
+    from werkzeug.exceptions import NotFound
+    from cacao_accounting.contabilidad.routes import _enforce_counter_series_scope
+
+    with app.test_request_context():
+        with pytest.raises(NotFound):
+            _enforce_counter_series_scope(f"missing-{uuid4().hex}", "cacao")
