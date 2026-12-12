@@ -43,8 +43,8 @@ describe("presentación local de instantes UTC (#2599)", function () {
     localTime.formatLocalTimes(fakeRoot([element]));
 
     // 05:30Z es la noche anterior en Managua (UTC-6); el formato exacto
-    // depende del locale del navegador (12 o 24 horas).
-    assert.match(element.textContent, /11:30:00\s*PM|23:30:00/);
+    // depende del locale del navegador (12 o 24 horas, «PM» o «p. m.»).
+    assert.match(element.textContent, /11:30:00\s*(?:[ap]\.?\s*m\.?)|23:30:00/i);
     assert.match(element.textContent, /11\/01\/2026|01\/11\/2026/);
     assert.strictEqual(element.attributes.title, "2026-11-02T05:30:00.000Z");
   });
