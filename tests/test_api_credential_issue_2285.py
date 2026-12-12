@@ -227,18 +227,18 @@ def test_rotacion_invalida_la_credencial_anterior(credential_app):
     assert _credential_hash(app, "api_owner") == sha256(second.encode("utf-8")).hexdigest()
 
 
-def test_revocacion_invalida_la_credencial_y_conserva_la_sesion(credential_app):
+def test_revocacion_invalida_la_credencial_y_conserva_la_sesion(credential_app, tokens_emitidos):
     """Revocar elimina la huella sin cerrar la sesión del navegador."""
     app = credential_app
     client = _login(app, "api_owner")
     token = _extract_credential(client.post(CREDENTIAL_PATH, data={"accion": "emitir"}))
     browser = app.test_client()
     assert browser.post("/login", data={"usuario": "api_owner", "acceso": PASSWORD}).status_code == 302
+    browser_token = tokens_emitidos[-1]
     with app.app_context():
         user = database.session.get(User, "api_owner")
         assert user is not None
         version_before = user.auth_version
-        browser_token = user.token
     assert browser_token
 
     response = client.post(CREDENTIAL_PATH, data={"accion": "revocar"})
@@ -312,14 +312,14 @@ def test_desktop_no_expone_la_interfaz_cloud(credential_app):
         app.config["MODO_ESCRITORIO"] = previous_mode
 
 
-def test_accion_desconocida_no_emite_credencial(credential_app):
+def test_accion_desconocida_no_emite_credencial(credential_app, tokens_emitidos):
     """Una acción fuera del contrato se rechaza sin emitir ni revocar nada."""
     app = credential_app
     client = _login(app, "api_owner")
+    browser_token = tokens_emitidos[-1]
     with app.app_context():
         user = database.session.get(User, "api_owner")
         assert user is not None
-        browser_token = user.token
         browser_hash = user.api_token_hash
         auth_version = user.auth_version
         assert user.api_credential_hash is None

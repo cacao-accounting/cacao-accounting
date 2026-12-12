@@ -29,11 +29,11 @@ extra-formats = [
     "odfpy>=1.4.1",
 ]
 cloud = [
-    "Flask-Limiter[redis]>=3.8.0",
-    "flask-caching>=2.4.0",
-    "python-magic>=0.4.27",
-    "redis>=7.4.0",
-    "psycopg>=3.2,<4",
+    "Flask-Limiter[redis]==4.1.1",
+    "flask-caching==2.5.1",
+    "python-magic==0.4.27",
+    "redis==7.4.1",
+    "psycopg==3.3.10",
 ]
 
 [project.scripts]

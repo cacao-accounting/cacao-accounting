@@ -92,6 +92,7 @@ def test_seguridad_persistida_bloquea_login_si_smtp_no_esta_configurado(monkeypa
             admin = database.session.get(User, "admin")
             assert admin is not None
             admin.token = "token-previo"
+            previous_hash = admin.api_token_hash
             database.session.commit()
 
         client = application.test_client()
@@ -110,7 +111,10 @@ def test_seguridad_persistida_bloquea_login_si_smtp_no_esta_configurado(monkeypa
         with application.app_context():
             assert database.session.execute(database.select(OtpVerification)).scalars().all() == []
             user = database.session.get(User, "admin")
-            assert user is not None and user.token == "token-previo"
+            assert user is not None
+            # El intento rechazado no revoca ni reemplaza la credencial vigente.
+            assert user.api_token_hash == previous_hash
+            assert user.token_matches("token-previo") is True
     finally:
         with application.app_context():
             database.session.remove()

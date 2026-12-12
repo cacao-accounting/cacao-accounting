@@ -1236,8 +1236,8 @@ def _purchase_action_permissions() -> dict[str, bool]:
 
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("purchases"), usuario=current_user.id)
     return {
-        "can_create": bool(permissions.administrador or permissions.crear),
-        "can_authorize": bool(permissions.administrador or permissions.autorizar),
+        "can_create": bool(permissions.crear),
+        "can_authorize": bool(permissions.autorizar),
     }
 
 
@@ -1249,7 +1249,7 @@ def _can_view_purchase_prices(company: str | None) -> bool:
     from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("purchases"), usuario=current_user.id)
-    return bool(permissions.administrador or (permissions.consultar and permissions.tiene_acceso_compania(company)))
+    return bool(permissions.consultar and permissions.tiene_acceso_compania(company))
 
 
 def _render_request_comparison_view(request_comparison: PurchaseRequestComparison):

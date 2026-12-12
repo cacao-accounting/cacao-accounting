@@ -233,8 +233,6 @@ def _cash_can_edit(company: str | None) -> bool:
         modulo=obtener_id_modulo_por_nombre("cash"),
         usuario=current_user.id,
     )
-    if permissions.administrador:
-        return True
     return bool(permissions.editar and permissions.tiene_acceso_compania(company))
 
 

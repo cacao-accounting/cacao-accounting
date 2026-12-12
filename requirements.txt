@@ -37,8 +37,8 @@ wtforms==3.2.2
 xlrd==2.0.2
 
 # --- Cloud ---
-Flask-Limiter[redis]>=3.8.0
-flask-caching>=2.4.0
-python-magic>=0.4.27
-redis>=7.4.0
-psycopg>=3.2,<4
+Flask-Limiter[redis]==4.1.1
+flask-caching==2.5.1
+python-magic==0.4.27
+redis==7.4.1
+psycopg==3.3.10

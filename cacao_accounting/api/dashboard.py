@@ -109,7 +109,7 @@ def user_can_access_company(user: Any, company: Entity | None) -> bool:
     for module_name in (MODULE_ACCOUNTING, MODULE_BANKS, MODULE_PURCHASES, MODULE_INVENTORY, MODULE_SALES):
         module_id = obtener_id_modulo_por_nombre(module_name)
         permissions = Permisos(modulo=module_id, usuario=user.id)
-        if permissions.administrador or (permissions.consultar and permissions.tiene_acceso_compania(company_code)):
+        if permissions.consultar and permissions.tiene_acceso_compania(company_code):
             return True
     return False
 
@@ -210,9 +210,9 @@ def _has_module_access(module_name: str, company: str | None = None) -> bool:
     permissions = Permisos(modulo=module_id, usuario=current_user.id)
     if not permissions.consultar:
         return False
-    if permissions.administrador:
-        return True
-    return permissions.consultar and permissions.tiene_acceso_compania(company)
+    # #1828: incluso el administrador se limita a sus compañías asignadas en
+    # Cloud; en Desktop ``tiene_acceso_compania`` conserva su acceso único.
+    return permissions.tiene_acceso_compania(company)
 
 
 def _hidden_section(title: str, subtitle: str) -> dict[str, Any]:

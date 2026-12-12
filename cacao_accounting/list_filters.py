@@ -106,19 +106,17 @@ def period_company_from_request(
     period_to = request.args.get("accounting_period_to") or request.args.get("period_to")
     if not (period_from or period_to):
         return None
-    if getattr(current_user, "classification", None) != "admin":
-        from cacao_accounting.auth.permisos import Permisos
-        from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+    from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
-        companies = set()
-        for module in access_modules:
-            permissions = Permisos(modulo=obtener_id_modulo_por_nombre(module), usuario=current_user.id)
-            if permissions.consultar:
-                companies.update(permissions.obtener_companias_autorizadas())
-        if len(companies) == 1:
-            return next(iter(companies))
-        return None
-    return default_company
+    companies = set()
+    for module in access_modules:
+        permissions = Permisos(modulo=obtener_id_modulo_por_nombre(module), usuario=current_user.id)
+        if permissions.consultar:
+            companies.update(permissions.obtener_companias_autorizadas())
+    if len(companies) == 1:
+        return next(iter(companies))
+    return None
 
 
 def require_period_company(

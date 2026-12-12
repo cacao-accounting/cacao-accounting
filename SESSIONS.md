@@ -23,7 +23,9 @@ git show fbef114431e603a89599c3c3c3de7e1a1cf5143e:SESSIONS.md
   compañía ya en operación, pero no garantiza su integridad histórica —carecerán de las valoraciones GL, AR/AP e
   inventario de los movimientos anteriores y el cierre de período lo reportará como inconsistencia— ni existirá un
   proceso para sincronizarlos retroactivamente. Si se requiere la historia completa en el libro nuevo, la vía
-  soportada es rehacer el setup desde cero —en Pre-Alpha la base es descartable—, nunca rellenar evidencia histórica.
+  soportada es rehacer el setup desde cero solo en una base de desarrollo sin datos reales; en la base dogfooding
+  congelada esa vía está prohibida y aplica el pipeline de migraciones aprobadas de `AGENTS.md`. Nunca se rellena
+  evidencia histórica.
 - **Multimoneda**: cada libro conserva su moneda funcional y conversión histórica; el importe base de la entidad no
   se reutiliza en otros libros. Si falta una tasa, se bloquea el registro completo.
 - **Reportes operativos por libro principal**: los reportes operativos se leen y expresan en la moneda del libro
@@ -199,11 +201,17 @@ Esta política fue aprobada por la persona responsable durante la investigación
   importación masiva. El asistente de lotes no es criterio de aceptación para Desktop; los recorridos de ese modo
   deben usar las operaciones individuales disponibles y no afirmar que un adaptador de importación equivale a una
   ruta de captura manual.
-- **Esquema**: las bases de desarrollo se consideran descartables. Los cambios recientes usan `create_all` o
-  suplencia idempotente; cuando existe migración incremental (p. ej. hash v2), es idempotente.
-- **SQLite/FK (#1630)**: antes de Alpha no hay instalaciones que preservar; las bases locales previas a activar
-  `PRAGMA foreign_keys` se consideran descartables y deben recrearse si contienen referencias inválidas. No se
-  migran ni reparan automáticamente bases antiguas en este ciclo.
+- **Esquema (base congelada, 2026-12-12)**: la base dogfooding contiene datos reales de un emprendimiento
+  familiar y queda congelada en los modelos de HEAD `ff3c0661` / Alembic `20260809_0001`, tras la actualización
+  autorizada que la llevó a ese esquema (respaldo previo verificado en `/root/cacao-backups/dogfooding-20261212T031824Z/`,
+  fuera del repo). A partir de ahora las migraciones Alembic explícitas son requeridas para cualquier cambio de
+  esquema, y ninguna alteración a una base con datos se aplica sin anuncio, discusión, análisis y aprobación
+  expresa previa; el pipeline completo y las prohibiciones están en `AGENTS.md`. Nunca se recrea, resetea ni
+  fuerza el borrado de la base congelada como mecanismo de actualización. Las bases de desarrollo sin datos
+  reales y las de prueba siguen creándose con `create_all()` y marcándose en `head`.
+- **SQLite/FK (#1630)**: la advertencia histórica subsiste solo para bases locales de desarrollo sin datos
+  reales previas a activar `PRAGMA foreign_keys`: esas pueden recrearse. Las bases con datos reales no se
+  descartan ni se reparan automáticamente; cualquier reparación o migración sigue el pipeline de aprobación.
 - **Calidad**: black a 127 caracteres, ruff, flake8, mypy, pydocstyle, complexipy ≤ 20 en código nuevo y pytest. El
   runner descubre `test_*.py` de forma recursiva; los utilitarios no son tests.
 - **mypy con PYTHONPATH inyectado**: puede requerir `env -u PYTHONPATH` para evitar un `pathspec` externo que

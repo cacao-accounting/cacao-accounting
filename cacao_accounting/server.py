@@ -13,7 +13,7 @@ from waitress import serve  # type: ignore[import-untyped]
 # Recursos locales
 # ---------------------------------------------------------------------------------------
 from cacao_accounting import create_app
-from cacao_accounting.config import PORT, THREADS, configuracion
+from cacao_accounting.config import HOST, PORT, THREADS, configuracion
 from cacao_accounting.logs import log
 
 # <---------------------------------------------------------------------------------------------> #
@@ -40,8 +40,8 @@ def server() -> None:
         raise SystemExit(1) from exc
 
     try:
-        log.info("Iniciando servidor WSGI en puerto {puerto}.", puerto=PORT)
-        serve(app, port=int(PORT), threads=int(THREADS))
+        log.info("Iniciando servidor WSGI en {host}:{puerto}.", host=HOST, puerto=PORT)
+        serve(app, host=HOST, port=int(PORT), threads=int(THREADS))
     except OSError as exc:
         # Un puerto ocupado no es un arranque exitoso: el servicio no debe
         # reportar éxito con el servidor caído (#1905).

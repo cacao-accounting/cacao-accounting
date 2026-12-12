@@ -13,7 +13,7 @@ services:
       - RATELIMIT_STORAGE_URI=redis://cache:6379/0
       - CACAO_USER=${CACAO_USER:-cacao}
       - CACAO_PSWD=${CACAO_PSWD:-}
-      - SECRET_KEY=${SECRET_KEY:-}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set}
       - ENV=production
       - FLASK_ENV=production
     depends_on:
