@@ -54,10 +54,14 @@ Los 6 UNIQUE parciales ausentes en MySQL son `uq_approval_pending_review`,
 divergencia funcional preexistente entre motores, no una redundancia. No se elimina
 ninguna garantía de SQLite/PostgreSQL por ello; el seguimiento específico es #2608.
 
-## Candidatos por prefijo: conservados hasta medición
+## Candidatos por prefijo: decisión de conservar los 23
+
+**Decisión de la persona responsable (2026-12-12): conservar los 23 índices
+restantes y diferir optimizaciones adicionales hasta disponer de estadísticas
+reales de producción.**
 
 El script enumera 23 índices cuyas columnas son prefijo de otro índice. Ninguno se
-eliminó: un índice corto puede ser más barato o servir otra ordenación/cobertura, y la
+elimina: un índice corto puede ser más barato o servir otra ordenación/cobertura, y la
 política del issue exige plan real antes/después por consulta. Se mantienen también los
 UNIQUE parciales que protegen invariantes (`uq_naming_series_default_*`,
 `uq_document_relation_active_line`, `uq_approval_pending_review`, etc.).
