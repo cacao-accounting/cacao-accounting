@@ -287,7 +287,6 @@ def _commit_delivery(queue_id: str, attempts: int) -> None:
 
 def deliver_email_queue_item(queue_id: str, *, retry: bool) -> tuple[Any, bool]:
     """Serialize initial delivery and admin retries on the same queue row."""
-
     if not _QUEUE_ID_PATTERN.fullmatch(queue_id or ""):
         raise EmailError(_("El identificador del registro de correo no es válido."))
 
