@@ -243,9 +243,7 @@ def _payment_candidate_party(document: Any, flow_source_type: str) -> tuple[str,
     return "customer", getattr(document, "customer_id", None)
 
 
-def payment_reference_outstanding(
-    document: Any, flow_source_type: str, *, for_update: bool = False, exclude_payment_id: str | None = None
-) -> Decimal:
+def payment_reference_outstanding(document: Any, flow_source_type: str, *, exclude_payment_id: str | None = None) -> Decimal:
     """Calcula el saldo disponible de un candidato para referencia de pago."""
     source_key = normalize_doctype(flow_source_type)
     total = decimal_or_zero(getattr(document, "grand_total", None))
@@ -257,7 +255,7 @@ def payment_reference_outstanding(
             exclude_payment_id=exclude_payment_id,
         )
         return pending if pending > 0 else Decimal("0")
-    return compute_outstanding_amount(document, for_update=for_update, exclude_payment_id=exclude_payment_id)
+    return compute_outstanding_amount(document, exclude_payment_id=exclude_payment_id)
 
 
 def payment_discount_limit(payment: PaymentEntry, document: Any, allocated: Decimal) -> Decimal:
@@ -452,26 +450,18 @@ def _document_payment_references(
     return references
 
 
-def _with_current_read(query: Any, enabled: bool) -> Any:
-    """Aplica ``FOR UPDATE`` cuando la lectura debe ver el último commit."""
-    return query.with_for_update() if enabled else query
-
-
 def compute_outstanding_amount(
     document: Any,
     as_of_date: date | None = None,
     *,
     signed: bool = False,
-    for_update: bool = False,
     exclude_payment_id: str | None = None,
 ) -> Decimal:
     """Calcula el saldo vivo de un documento y opcionalmente conserva su signo contable.
 
     El valor predeterminado es positivo para mantener el contrato de los
     flujos de asignación; ``signed=True`` expone como crédito negativo el
-    saldo pendiente de una nota de crédito o devolución. ``for_update`` fuerza
-    lecturas bloqueantes para que una anulación concurrente observe
-    las aplicaciones ya confirmadas y no escriba cachés sobre una foto previa.
+    saldo pendiente de una nota de crédito o devolución.
     """
     current_view = as_of_date is None or as_of_date >= date.today()
     if as_of_date is None:
@@ -487,27 +477,22 @@ def compute_outstanding_amount(
     is_return = bool(getattr(document, "is_return", False)) or "credit_note" in document_type or "return" in document_type
     # Ni SQLite ni PostgreSQL (READ COMMITTED) requieren una lectura
     # adicional FOR UPDATE tras el lock.
-    current_read = False
-    ledger_query = _with_current_read(
-        select(func.sum(ARAPLedgerEntry.document_amount)).where(
-            ARAPLedgerEntry.document_type == document_type,
-            ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
-            ARAPLedgerEntry.posting_date <= as_of_date,
-        ),
-        current_read,
+    ledger_query = select(func.sum(ARAPLedgerEntry.document_amount)).where(
+        ARAPLedgerEntry.document_type == document_type,
+        ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
+        ARAPLedgerEntry.posting_date <= as_of_date,
     )
     grand_total = decimal_or_zero(getattr(document, "grand_total", None))
     ledger_rows = database.session.execute(ledger_query).scalar_one_or_none()
     if ledger_rows is not None:
-        opening_query = _with_current_read(
+        opening_query = (
             select(ARAPLedgerEntry.id)
             .where(
                 ARAPLedgerEntry.document_type == document_type,
                 ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
                 ARAPLedgerEntry.event_type == "opening",
             )
-            .limit(1),
-            current_read,
+            .limit(1)
         )
         opening_exists = database.session.execute(opening_query).scalar_one_or_none()
         balance = decimal_or_zero(ledger_rows) if opening_exists else grand_total + decimal_or_zero(ledger_rows)
@@ -515,14 +500,11 @@ def compute_outstanding_amount(
         # del documento y todavía no tener un evento documental. Se agregan
         # solo las referencias cuyo pago no aparece ya en el ledger, evitando
         # doble descuento de aplicaciones que sí fueron posteadas.
-        represented_query = _with_current_read(
-            select(ARAPLedgerEntry.reference_id).where(
-                ARAPLedgerEntry.document_type == document_type,
-                ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
-                ARAPLedgerEntry.event_type == "allocation",
-                ARAPLedgerEntry.posting_date <= as_of_date,
-            ),
-            current_read,
+        represented_query = select(ARAPLedgerEntry.reference_id).where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == str(getattr(document, "id", "")),
+            ARAPLedgerEntry.event_type == "allocation",
+            ARAPLedgerEntry.posting_date <= as_of_date,
         )
         represented_payment_ids = set(database.session.execute(represented_query).scalars())
         pending_references = [
@@ -934,12 +916,10 @@ def _pending_payment_reference_amount(payment: PaymentEntry, represented_referen
 def refresh_outstanding_amount_cache(
     document: Any,
     as_of_date: date | None = None,
-    *,
-    for_update: bool = False,
 ) -> Decimal:
     """Sincroniza los saldos derivados del documento con su saldo abierto efectivo."""
     outstanding = _quantize_reference_amount(
-        compute_outstanding_amount(document, as_of_date=as_of_date, for_update=for_update),
+        compute_outstanding_amount(document, as_of_date=as_of_date),
         _document_transaction_currency(document),
     )
     if hasattr(document, "outstanding_amount"):
@@ -1168,7 +1148,7 @@ def _validate_posting_reference_amounts(
 ) -> None:
     """Valida saldos y descuentos agregados para un origen bloqueado."""
     currency = _document_transaction_currency(source)
-    outstanding = payment_reference_outstanding(source, source_type, for_update=True, exclude_payment_id=str(payment.id))
+    outstanding = payment_reference_outstanding(source, source_type, exclude_payment_id=str(payment.id))
     if allocated <= 0 or currency_amount_exceeds(allocated, outstanding, currency):
         raise _document_flow_error(_("El monto aplicado excede el saldo pendiente."), 409)
     if discount > 0 and currency_amount_exceeds(discount, payment_discount_limit(payment, source, allocated), currency):
@@ -2655,7 +2635,7 @@ def _apply_payment_target_line(
     allocated = decimal_or_zero(selected.get("qty") or selected.get("allocated_amount"))
     _validate_payment_target_allocation(allocated, projected_balances[reference_key])
     effective_rate = _payment_target_exchange_rate(payment, invoice, selected)
-    outstanding = payment_reference_outstanding(invoice, reference_type, for_update=True)
+    outstanding = payment_reference_outstanding(invoice, reference_type)
     _validate_payment_target_allocation(allocated, outstanding)
     amounts = _calculate_payment_target_reference(payment, invoice, allocated, effective_rate)
     _persist_payment_target_allocation(payment, reference_type, reference_id, invoice, allocated, outstanding, amounts)

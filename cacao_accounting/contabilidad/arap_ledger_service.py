@@ -577,14 +577,14 @@ def _refresh_reversal_document_caches(document: Any) -> None:
 
     from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
 
-    refresh_outstanding_amount_cache(document, for_update=True)
+    refresh_outstanding_amount_cache(document)
     source_id = getattr(document, "reversal_of", None)
     if not source_id:
         return
     source_model = SalesInvoice if document_type.startswith("sales_") else PurchaseInvoice
     source = database.session.get(source_model, str(source_id))
     if source is not None and str(source.company) == str(document.company):
-        refresh_outstanding_amount_cache(source, for_update=True)
+        refresh_outstanding_amount_cache(source)
 
 
 def _populate_existing_payment_opening_books(
@@ -2274,4 +2274,4 @@ def _refresh_reversed_payment_targets(originals: list[ARAPLedgerEntry]) -> None:
             model = PurchaseOrder if document_type == "purchase_order" else PurchaseInvoice
         target = database.session.get(model, document_id)
         if target is not None:
-            refresh_outstanding_amount_cache(target, for_update=True)
+            refresh_outstanding_amount_cache(target)

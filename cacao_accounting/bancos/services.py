@@ -3408,7 +3408,7 @@ def _apply_payment_reference_line(
     _validate_payment_reference_document(payment=payment, document=document, flow_source_type=flow_source_type)
     from cacao_accounting.document_flow.payment import payment_discount_limit, payment_reference_outstanding
 
-    outstanding = payment_reference_outstanding(document, flow_source_type, for_update=True)
+    outstanding = payment_reference_outstanding(document, flow_source_type)
     if outstanding <= 0:
         raise ValueError(
             _("El documento {0} no tiene saldo pendiente (Saldo: {1}).").format(
