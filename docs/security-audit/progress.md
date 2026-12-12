@@ -117,7 +117,8 @@ lint `2a09213f` ya commiteado).
 - **Hallazgos propios:** SEC-022 (JWT en claro en caché, corregido en `ecd97f2a`),
   SEC-023 (`_is_print_admin` divergente, corregido en `ecd97f2a`), SEC-024 (endpoints
   públicos sin rate-limit, corregido en `ecd97f2a`), SEC-025 (npm: overrides
-  `unzipper`/`cross-spawn`; `glob`/`minimatch` residual por saltos major),
+  `unzipper`/`cross-spawn`/`glob`/`minimatch` con `npm audit` en 0; Python: `black`
+  26.10.1 y extras Cloud fijados exactos tras `pip-audit`),
   SEC-026 (lint rojo de la entrega anterior, corregido en `2a09213f`).
 - **Evaluado y aceptado sin cambio:** opt-in `allow_unauthenticated` de llamantes internos
   de servicios de pago (no alcanzable sin ruta autenticada; retirarlo rompía la arquitectura

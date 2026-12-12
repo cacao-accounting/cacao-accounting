@@ -498,11 +498,13 @@ y los servicios de pago. Los hallazgos propios continúan la numeración.
 - **Causa raíz:** alertas abiertas de Dependabot: `unzipper <=0.12.4` (corregido en 0.12.5;
   exceljs lo usa para leer XLSX), `cross-spawn <7.1.1` (cadena dev de mocha),
   `glob <=14.0.5` y `minimatch` (ReDoS en transivas de exceljs/mocha).
-- **Corrección:** overrides a `unzipper ^0.12.5` y `cross-spawn ^7.1.1` con lockfile
-  regenerado; verificado con `npm ci --ignore-scripts` y `npm test` (238 passing).
-  `glob`/`minimatch` exigen saltos major (14 / 11) incompatibles con los rangos de
-  archiver/mocha actuales: quedan como residual hasta actualizar exceljs/mocha aguas arriba.
-- **Estado final:** Corregido parcialmente; residual documentado (mismo criterio que SEC-011).
+- **Corrección:** overrides a `unzipper ^0.12.5` y `cross-spawn ^7.1.1` (`e0199d8d`), y
+  después a `glob ^14.0.6` y `minimatch ^11.0.8`, con lockfile regenerado. Verificado con
+  `npm ci --ignore-scripts`, `npm test` (238 passing), smoke Node de exceljs
+  (writeBuffer + roundtrip a archivo) y `npm audit` en 0 vulnerabilidades. Las alertas se
+  cierran en GitHub al mergear `development` a la rama por defecto, que es donde Dependabot
+  las sigue reportando.
+- **Estado final:** Corregido en `development`.
 
 ---
 
