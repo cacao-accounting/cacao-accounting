@@ -39,7 +39,7 @@ Aplicación contable web y de escritorio para PYMEs que centraliza tesorería, c
 - Proceso de importación masiva de datos y documentos operativos.
 - Revalorización cambiaria auditada y soporte para múltiples libros/ledgers.
 - Cancelaciones y reversas append-only, con reportes que excluyen los movimientos anulados por defecto.
-- Docker con Caddy como proxy, Waitress como servidor WSGI y migraciones Alembic idempotentes.
+- Docker con Caddy como proxy, Waitress como servidor WSGI y migraciones Alembic explícitas.
 
 ## Uso recomendado para desarrolladores
 
@@ -112,8 +112,19 @@ la recuperación de contraseña fallan de forma cerrada. Configúrala también
 antes de ejecutar `cacaoctl db migrate` para transformar los secretos legados.
 
 Para un servidor WSGI usa `cacaoctl serve`. En Docker, el entrypoint ejecuta
-`cacaoctl db init` y `cacaoctl db migrate` de forma idempotente antes de
-arrancar la aplicación.
+`cacaoctl db init` para inicializar una base vacía y verifica el esquema al
+arrancar. Las migraciones de bases existentes se aplican mediante
+`cacaoctl db migrate` como paso explícito, después del proceso de aprobación
+y respaldo descrito en `AGENTS.md`.
+
+En Cloud configura `CACAO_PUBLIC_BASE_URL` con el origen público de confianza,
+por ejemplo `https://contabilidad.example.com`, o establece
+`CACAO_TRUSTED_HOSTS` con los hosts permitidos separados por comas. Sin una de
+estas opciones no se generarán enlaces externos de recuperación o confirmación.
+El proxy debe impedir el acceso directo al servidor WSGI y sustituir las
+cabeceras reenviadas de clientes no confiables. Fuera de la imagen OCI,
+activa `CACAO_TRUST_PROXY_HEADERS=true` solo cuando exista un único proxy
+confiable que cumpla esas condiciones; por defecto se ignoran esas cabeceras.
 
 ## Demo online
 

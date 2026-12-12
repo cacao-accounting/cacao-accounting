@@ -366,8 +366,7 @@ def enviar_otp_por_email(user: User, code: str) -> bool:
 
 def enviar_token_recuperacion_email(user: User, token: str) -> bool:
     """Envía el enlace de recuperación y retorna si la entrega fue aceptada."""
-    from flask import url_for
-
+    from cacao_accounting.external_urls import external_url
     from cacao_accounting.messaging.email import EmailError, send_email
 
     recipient_email = normalize_user_email(user.e_mail)
@@ -375,7 +374,7 @@ def enviar_token_recuperacion_email(user: User, token: str) -> bool:
         log.warning("User %s has no email configured", user.user)
         return False
     try:
-        reset_url = url_for("login.reset_password", token=token, _external=True)
+        reset_url = external_url("login.reset_password", token=token)
     except RuntimeError:
         log.error("Cannot generate external URL without application context")
         return False

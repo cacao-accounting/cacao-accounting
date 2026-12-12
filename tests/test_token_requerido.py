@@ -106,13 +106,10 @@ def _cerrar_sesion(client) -> None:
     client.post("/logout")
 
 
-def _token_persistido(application, usuario: str):
-    """Devuelve el token JWT emitido durante el login del usuario."""
-    with application.app_context():
-        from cacao_accounting.database import User as Usuario
-
-        identidad = database.session.execute(database.select(Usuario).filter_by(user=usuario)).scalar_one()
-        return identidad.token
+def _ultimo_token_emitido(tokens: list[str]) -> str:
+    """Devuelve el JWT emitido en el último login de la prueba."""
+    assert tokens, "el login no emitió un JWT"
+    return tokens[-1]
 
 
 def _llamar_api_test(client, token) -> int:
@@ -120,12 +117,11 @@ def _llamar_api_test(client, token) -> int:
     return response.status_code
 
 
-def test_el_token_del_usuario_activo_autoriza_el_llamado(api_con_usuarios):
+def test_el_token_del_usuario_activo_autoriza_el_llamado(api_con_usuarios, tokens_emitidos):
     """Control positivo: el token emitido en el login consume el API."""
-    application, client = api_con_usuarios
+    _, client = api_con_usuarios
     _iniciar_sesion(client, "vendedor")
-    token = _token_persistido(application, "vendedor")
-    assert token is not None
+    token = _ultimo_token_emitido(tokens_emitidos)
     assert _llamar_api_test(client, token) == 200
 
 
@@ -152,12 +148,11 @@ def test_jwt_malformado_responde_401_sin_detalles_internos(api_con_usuarios, tok
     }
 
 
-def test_token_del_usuario_desactivado_no_autoriza_el_llamado(api_con_usuarios):
+def test_token_del_usuario_desactivado_no_autoriza_el_llamado(api_con_usuarios, tokens_emitidos):
     """Vigente pero deshabilitado: el token no debe autorizar el API."""
     application, client = api_con_usuarios
     _iniciar_sesion(client, "vendedor")
-    token = _token_persistido(application, "vendedor")
-    assert token is not None
+    token = _ultimo_token_emitido(tokens_emitidos)
     assert _llamar_api_test(client, token) == 200
 
     with application.app_context():
@@ -169,12 +164,11 @@ def test_token_del_usuario_desactivado_no_autoriza_el_llamado(api_con_usuarios):
     assert _llamar_api_test(client, token) == 401
 
 
-def test_deshabilitar_por_admin_revoca_el_token_persistido(api_con_usuarios):
+def test_deshabilitar_por_admin_revoca_el_token_persistido(api_con_usuarios, tokens_emitidos):
     """Toggle revokes API and browser credentials across reactivation."""
     application, client = api_con_usuarios
     _iniciar_sesion(client, "vendedor")
-    token = _token_persistido(application, "vendedor")
-    assert token is not None
+    token = _ultimo_token_emitido(tokens_emitidos)
     assert _llamar_api_test(client, token) == 200
 
     _cerrar_sesion(client)
@@ -211,13 +205,12 @@ def test_deshabilitar_por_admin_revoca_el_token_persistido(api_con_usuarios):
     assert _llamar_api_test(client, token) == 401
 
 
-def test_editar_usuario_revoca_jwt_y_sesion_tras_reactivacion(api_con_usuarios):
+def test_editar_usuario_revoca_jwt_y_sesion_tras_reactivacion(api_con_usuarios, tokens_emitidos):
     """The edit form cannot revive a JWT or browser session after reactivation."""
     application, _ = api_con_usuarios
     browser_client = application.test_client()
     _iniciar_sesion(browser_client, "vendedor")
-    token = _token_persistido(application, "vendedor")
-    assert token is not None
+    token = _ultimo_token_emitido(tokens_emitidos)
     assert _llamar_api_test(application.test_client(), token) == 200
 
     admin_client = application.test_client()
@@ -250,8 +243,8 @@ def test_editar_usuario_revoca_jwt_y_sesion_tras_reactivacion(api_con_usuarios):
 
     fresh_client = application.test_client()
     _iniciar_sesion(fresh_client, "vendedor")
-    new_token = _token_persistido(application, "vendedor")
-    assert new_token is not None and new_token != token
+    new_token = _ultimo_token_emitido(tokens_emitidos)
+    assert new_token != token
     assert _llamar_api_test(fresh_client, new_token) == 200
 
 
@@ -285,25 +278,16 @@ class _CacheRedisCaido:
         raise ConnectionError("redis caído")
 
 
-def test_login_y_peticion_api_independiente_sin_redis(api_con_usuarios, monkeypatch):
+def test_login_y_peticion_api_independiente_sin_redis(api_con_usuarios, monkeypatch, tokens_emitidos):
     """#2270: el JWT sigue vigente entre peticiones aunque la caché esté caída."""
     from cacao_accounting import cache as cache_module
-    from cacao_accounting.auth import helpers as auth_helpers
 
     application, client = api_con_usuarios
     cache_original = cache_module.cache
     monkeypatch.setattr(cache_module, "cache", _CacheRedisCaido())
-    emitidos: dict[str, str] = {}
-    asignar_original = auth_helpers.asignar_token_para_usuario
-
-    def asignar_y_capturar(identidad):
-        asignar_original(identidad)
-        emitidos["token"] = identidad.token
-
-    monkeypatch.setattr(auth_helpers, "asignar_token_para_usuario", asignar_y_capturar)
 
     _iniciar_sesion(client, "vendedor")
-    token = emitidos["token"]
+    token = _ultimo_token_emitido(tokens_emitidos)
 
     # Otra petición, otra sesión de navegador y la caché sin responder.
     assert _llamar_api_test(application.test_client(), token) == 200
@@ -316,6 +300,6 @@ def test_login_y_peticion_api_independiente_sin_redis(api_con_usuarios, monkeypa
     assert _llamar_api_test(application.test_client(), token) == 401
 
     _iniciar_sesion(client, "vendedor")
-    nuevo_token = emitidos["token"]
+    nuevo_token = _ultimo_token_emitido(tokens_emitidos)
     assert nuevo_token != token
     assert _llamar_api_test(application.test_client(), nuevo_token) == 200

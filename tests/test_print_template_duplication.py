@@ -11,7 +11,7 @@ import pytest
 
 from sqlalchemy import select
 
-from cacao_accounting.database import Roles, RolesUser, User, database
+from cacao_accounting.database import Roles, RolesUser, User, UserCompanyAccess, database
 from cacao_accounting.printing.models import PrintTemplate
 
 
@@ -39,6 +39,9 @@ def plantillas(app):
         )
         database.session.flush()
         database.session.add(RolesUser(user_id=f"admin-print-{sufijo}", role_id=rol.id, active=True))
+        # #1828: en Cloud el administrador opera compañías solo con concesión
+        # explícita; el alcance de plantillas exige UserCompanyAccess.
+        database.session.add(UserCompanyAccess(user_id=f"admin-print-{sufijo}", company_code="cacao"))
         plantilla = PrintTemplate(
             company_code="cacao",
             document_type="sales_invoice",
@@ -69,6 +72,9 @@ def plantillas(app):
         assignments = database.session.execute(select(RolesUser).filter_by(user_id=user_id)).scalars()
         for assignment in assignments:
             database.session.delete(assignment)
+        concesiones = database.session.execute(select(UserCompanyAccess).filter_by(user_id=user_id)).scalars()
+        for concesion in concesiones:
+            database.session.delete(concesion)
         user = database.session.get(User, user_id)
         if user is not None:
             database.session.delete(user)

@@ -16,10 +16,12 @@ import pytest
 from sqlalchemy import delete
 
 from cacao_accounting.approval_engine import approved_execution
+from cacao_accounting.contabilidad.arap_gl_reconciliation import reconcile_arap_to_gl
 from cacao_accounting.contabilidad.posting_service import submit_document
 from cacao_accounting.database import (
     ARAPLedgerEntry,
     ARAPLedgerBookEntry,
+    ARAPOpenItem,
     Accounts,
     Bank,
     BankAccount,
@@ -2048,6 +2050,227 @@ def test_aislamiento_de_compania_en_subledger_aging_candidatos_y_gl_2595(request
             defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
             defaults.supplier_advance_account_id = ids["previous_advance"]
             defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            database.session.commit()
+        app.config["MODO_ESCRITORIO"] = original_mode
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
+
+
+def _crear_cuenta_anticipo_cliente() -> str:
+    """Garantiza una cuenta de anticipo de clientes para la compañía."""
+    cuenta = (
+        database.session.execute(database.select(Accounts).filter_by(entity="cacao", account_type="customer_advance"))
+        .scalars()
+        .first()
+    )
+    if cuenta is None:
+        cuenta = Accounts(
+            entity="cacao",
+            code="2201",
+            name="Anticipos de clientes",
+            classification="liability",
+            account_type="customer_advance",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(cuenta)
+        database.session.flush()
+    return cuenta.id
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_anticipo_puro_conserva_tercero_y_abre_partida_ap(request, environment_fixture):
+    """Un anticipo a proveedor mantiene el tercero en GL y abre partida AP."""
+    app = request.getfixturevalue(environment_fixture).app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    original_mode = app.config.get("MODO_ESCRITORIO")
+    original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    try:
+        payment_id = _pagar(client, ids, advance=True, amount="50")
+        _aprobar(client, payment_id)
+        with app.app_context():
+            database.session.remove()
+            payment = database.session.get(PaymentEntry, payment_id)
+            assert payment is not None and payment.docstatus == 1
+            advance_gl = database.session.scalars(
+                database.select(GLEntry).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == payment_id,
+                    GLEntry.account_id == ids["advance_account"],
+                    GLEntry.is_cancelled.is_(False),
+                )
+            ).all()
+            assert advance_gl
+            assert {(row.party_type, row.party_id) for row in advance_gl} == {("supplier", ids["proveedor"])}
+            open_item = database.session.execute(
+                database.select(ARAPOpenItem).filter_by(document_type="payment_entry", document_id=payment_id)
+            ).scalar_one()
+            assert open_item.ledger_type == "AP"
+            assert open_item.party_id == ids["proveedor"]
+            assert open_item.account_id == ids["advance_account"]
+            assert open_item.unallocated_amount == Decimal("50")
+            from cacao_accounting.document_flow.payment import payment_reconciliation_candidates
+
+            candidates = payment_reconciliation_candidates(
+                company="cacao", party_type="supplier", party_id=ids["proveedor"], currency="NIO"
+            )
+            assert [(row["payment_id"], row["unallocated_amount"]) for row in candidates["payments"]] == [
+                (payment_id, "50.00000000")
+            ]
+            assert [row["reference_id"] for row in candidates["documents"]] == [ids["factura"]]
+            reconcile_arap_to_gl(
+                company="cacao",
+                as_of_date=date(2026, 5, 15),
+                party_type="supplier",
+                party_id=ids["proveedor"],
+            )
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            defaults.exchange_loss_account_id = ids["previous_exchange_loss"]
+            database.session.commit()
+        app.config["MODO_ESCRITORIO"] = original_mode
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_pago_parcial_posterior_al_anticipo_concilia_y_aprueba(request, environment_fixture):
+    """El anticipo abierto no bloquea la aprobación del pago parcial siguiente."""
+    app = request.getfixturevalue(environment_fixture).app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    original_mode = app.config.get("MODO_ESCRITORIO")
+    original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    try:
+        advance_id = _pagar(client, ids, advance=True, amount="50")
+        _aprobar(client, advance_id)
+        payment_id = _pagar(
+            client,
+            ids,
+            advance=None,
+            amount="25",
+            options={
+                "lines": [
+                    {
+                        "reference_type": "purchase_invoice",
+                        "reference_id": ids["factura"],
+                        "allocated_amount": "25",
+                    }
+                ]
+            },
+        )
+        _aprobar(client, payment_id)
+        with app.app_context():
+            database.session.remove()
+            with client.session_transaction() as session:
+                flashes = session.get("_flashes", [])
+            assert not any(category == "danger" for category, _message in flashes), flashes
+            assert database.session.get(PaymentEntry, payment_id).docstatus == 1
+            assert database.session.get(PurchaseInvoice, ids["factura"]).outstanding_amount == Decimal("0")
+            reconcile_arap_to_gl(
+                company="cacao",
+                as_of_date=date(2026, 5, 15),
+                party_type="supplier",
+                party_id=ids["proveedor"],
+            )
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            defaults.exchange_loss_account_id = ids["previous_exchange_loss"]
+            database.session.commit()
+        app.config["MODO_ESCRITORIO"] = original_mode
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_anticipo_de_cliente_conserva_tercero_y_abre_partida_ar(request, environment_fixture):
+    """Un cobro sin asignación conserva el tercero en GL y abre partida AR."""
+    app = request.getfixturevalue(environment_fixture).app
+    ids = _preparar(app)
+    client = _cliente_autenticado(app)
+    original_mode = app.config.get("MODO_ESCRITORIO")
+    original_controls = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    try:
+        with app.app_context():
+            customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+            customer_id = str(customer.id)
+            customer_advance_id = _crear_cuenta_anticipo_cliente()
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            previous_customer_advance = defaults.customer_advance_account_id
+            defaults.customer_advance_account_id = customer_advance_id
+            database.session.commit()
+        try:
+            payment_id = _pagar(
+                client,
+                ids,
+                advance=None,
+                amount="20",
+                options={"payment_type": "receive", "party_type": "customer", "party_id": customer_id},
+            )
+            _aprobar(client, payment_id)
+            with app.app_context():
+                database.session.remove()
+                payment = database.session.get(PaymentEntry, payment_id)
+                assert payment is not None and payment.docstatus == 1
+                advance_gl = database.session.scalars(
+                    database.select(GLEntry).where(
+                        GLEntry.voucher_type == "payment_entry",
+                        GLEntry.voucher_id == payment_id,
+                        GLEntry.account_id == customer_advance_id,
+                        GLEntry.is_cancelled.is_(False),
+                    )
+                ).all()
+                assert advance_gl
+                assert {(row.party_type, row.party_id) for row in advance_gl} == {("customer", customer_id)}
+                open_item = database.session.execute(
+                    database.select(ARAPOpenItem).filter_by(document_type="payment_entry", document_id=payment_id)
+                ).scalar_one()
+                assert open_item.ledger_type == "AR"
+                assert open_item.party_id == customer_id
+                assert open_item.account_id == customer_advance_id
+                assert open_item.unallocated_amount == Decimal("20")
+                reconcile_arap_to_gl(
+                    company="cacao",
+                    as_of_date=date(2026, 5, 15),
+                    party_type="customer",
+                    party_id=customer_id,
+                )
+        finally:
+            with app.app_context():
+                defaults = database.session.execute(
+                    database.select(CompanyDefaultAccount).filter_by(company="cacao")
+                ).scalar_one()
+                defaults.customer_advance_account_id = previous_customer_advance
+                database.session.commit()
+    finally:
+        with app.app_context():
+            defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+            defaults.supplier_advance_account_id = ids["previous_advance"]
+            defaults.apply_advances_automatically = ids["previous_auto_apply"]
+            defaults.exchange_loss_account_id = ids["previous_exchange_loss"]
             database.session.commit()
         app.config["MODO_ESCRITORIO"] = original_mode
         app.config["INTERNAL_CONTROLS_ENFORCE"] = original_controls

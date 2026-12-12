@@ -31,15 +31,20 @@ def obtener_usuario(usuario: str) -> Optional[User]:
 
 
 def autenticar_usuario(usuario: str, clave: str) -> Optional[User]:
-    """Devuelve el usuario si las credenciales son válidas."""
+    """Devuelve el usuario si las credenciales son válidas.
+
+    El hash Argon2 se verifica siempre, incluso para usuarios inexistentes o
+    deshabilitados: de lo contrario el tiempo de respuesta distinguiría qué
+    nombres de usuario existen (enumeración por temporización).
+    """
     registro = obtener_usuario(usuario)
 
-    if registro is None or not registro.active:
+    if registro is None:
+        _verify_dummy_password(clave)
         return None
 
     try:
         ph.verify(registro.password, clave)
-        return registro
     except InvalidHashError:
         log.warning("Hash de contraseña inválido para el usuario {}", registro.id)
         return None
@@ -50,6 +55,24 @@ def autenticar_usuario(usuario: str, clave: str) -> Optional[User]:
         # una credencial válida: se trata como intento fallido, sin 500 (#1965).
         log.warning("Hash de contraseña ilegible para el usuario {}", registro.id)
         return None
+
+    if not registro.active:
+        return None
+    return registro
+
+
+_dummy_password_hash: str | None = None
+
+
+def _verify_dummy_password(clave: str) -> None:
+    """Consume el costo de una verificación Argon2 aunque el usuario no exista."""
+    global _dummy_password_hash
+    if _dummy_password_hash is None:
+        _dummy_password_hash = ph.hash("cacao-timing-equalizer")
+    try:
+        ph.verify(_dummy_password_hash, clave)
+    except VerificationError:
+        pass
 
 
 def validar_acceso(usuario: str, clave: str) -> bool:

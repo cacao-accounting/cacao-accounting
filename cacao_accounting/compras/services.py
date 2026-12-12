@@ -336,7 +336,7 @@ def _period_company_for_query(access_modules: tuple[str, ...]) -> str | None:
     period_company = request.args.get("company")
     if period_company:
         return period_company
-    if getattr(current_user, "classification", None) == "admin":
+    if getattr(current_user, "classification", None) == "admin" and is_desktop_mode():
         return None
     return period_company_from_request(access_modules, current_user=current_user)
 
@@ -443,7 +443,7 @@ def _can_manage_purchase_receipts() -> bool:
     """Return whether the current user has Inventory write permission."""
     module_id = obtener_id_modulo_por_nombre("inventory")
     permissions = Permisos(modulo=module_id, usuario=current_user.id)
-    return bool(permissions.administrador or permissions.crear)
+    return bool(permissions.crear)
 
 
 def _supplier_quotation_origin_ids() -> tuple[str | None, str | None]:

@@ -5,7 +5,6 @@
 
 from datetime import date
 from decimal import Decimal
-from urllib.parse import unquote, urlsplit
 from flask import abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
@@ -51,15 +50,9 @@ def _normalize_cash_forecast_entry_type(value: str | None) -> str:
 
 def _safe_next_url(value: str | None) -> str | None:
     """Return an internal redirect path and reject external redirect targets."""
-    if not value:
-        return None
-    decoded = unquote(value)
-    if "\\" in decoded:
-        return None
-    parsed = urlsplit(decoded)
-    if parsed.scheme or parsed.netloc or not decoded.startswith("/") or decoded.startswith("//"):
-        return None
-    return decoded
+    from cacao_accounting.redirects import safe_internal_redirect_path
+
+    return safe_internal_redirect_path(value)
 
 
 def _check_desktop_mode():

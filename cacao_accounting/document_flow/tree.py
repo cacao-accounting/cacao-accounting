@@ -87,8 +87,6 @@ def _node_readable(document_type: str, document_id: str) -> bool:
         return True
     if not authenticated:
         return True
-    if getattr(current_user, "classification", None) == "admin":
-        return True
     doctype = normalize_doctype(document_type)
     document = get_document(doctype, document_id)
     if document is None:

@@ -486,6 +486,11 @@ def store_attachment(
                 },
             )
         raise AttachmentError(_("No se pudo almacenar el archivo."), 500) from exc
+    if os.name != "nt":
+        try:
+            os.chmod(file_path, 0o600)
+        except OSError:
+            pass
     file_record: File | None = None
     try:
         file_record = File(
@@ -568,6 +573,13 @@ def _get_upload_folder() -> str:
     else:
         folder = os.path.join(os.getcwd(), "uploads")
     os.makedirs(folder, exist_ok=True)
+    if os.name != "nt":
+        # Los adjuntos contienen documentos financieros: solo el usuario de
+        # la aplicación debe poder listarlos o leerlos.
+        try:
+            os.chmod(folder, 0o700)
+        except OSError:
+            pass
     return folder
 
 

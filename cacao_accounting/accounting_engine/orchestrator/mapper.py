@@ -198,7 +198,6 @@ class AccountingMapper:
         account_id = (
             str(advance_account or "") if use_advance_as_party_balance else context.references.get("party_account", "")
         )
-        has_any_reference = bool(context.references.custom_references.get("has_any_reference"))
         document_currency = context.references.get("settlement_document_currency")
         line_context = replace(context, currency=document_currency) if document_currency else context
         return self._build_line(
@@ -208,10 +207,11 @@ class AccountingMapper:
             side=self._settlement_balance_side(line_context),
             description=f"Settlement - {context.document_type}",
             exchange_rate=self._document_exchange_rate(line_context),
-            # #1140: la contrapartida del excedente de un pago con referencias
-            # conserva el tercero para conciliar AR/AP contra GL. Un anticipo
-            # sin referencias mantiene el contrato previo (sin tercero).
-            party_id=context.party_id if (not use_advance_as_party_balance or has_any_reference) else None,
+            # El tercero se conserva siempre, también en un anticipo sin
+            # referencias: la cuenta de anticipo es una cuenta de control AR/AP
+            # y su saldo debe reconciliar contra el subledger y abrir partida
+            # para el tercero (#2605).
+            party_id=context.party_id,
         )
 
     def _map_cash_line(
@@ -520,7 +520,8 @@ class AccountingMapper:
             exchange_rate_used=exchange_rate,
             exchange_rate_source=exchange_rate_source,
             description=description,
-            party_id=party_id,
+            # Sin tercero el contexto trae "" y la FK del GL exige NULL.
+            party_id=party_id or None,
             is_internal_fx_difference=is_internal_fx_difference,
             is_rounding_difference=is_rounding_difference,
         )
@@ -553,7 +554,7 @@ class AccountingMapper:
                         exchange_rate=advance_rate,
                         transaction_amount=self._company_to_transaction(abs(diff), advance_rate),
                         amount_is_company_currency=True,
-                        party_id=context.party_id if context.references.custom_references.get("has_any_reference") else None,
+                        party_id=context.party_id,
                     )
                 )
                 return JournalEntryProforma(lines=lines, memo=f"Pro-forma for {context.document_type}")

@@ -28,6 +28,7 @@ from cacao_accounting.database import (
     RolesAccess,
     RolesUser,
     User,
+    UserCompanyAccess,
     database,
 )
 
@@ -88,6 +89,9 @@ def escenario_csrf():
         )
         database.session.flush()
         database.session.add(RolesUser(user_id=user_id, role_id=admin_role.id, active=True))
+        # #1828: en Cloud el alcance de la configuración contable exige la
+        # concesión explícita de la compañía del contador.
+        database.session.add(UserCompanyAccess(user_id=user_id, company_code="cacao"))
         fiscal_year = FiscalYear(
             id=f"FY-{suffix}",
             entity="cacao",

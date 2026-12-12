@@ -153,18 +153,115 @@ CONTABILIDAD_ENTIDAD_EDITAR_HTML = "contabilidad/entidad_editar.html"
 CONTABILIDAD_CASH_FLOW_CONFIG = "contabilidad.cash_flow_config"
 
 
-def _accounting_company_scope(query, company_column, action: str = "consultar"):
-    """Limit an accounting master-data query to assigned active companies."""
+def _accounting_company_scope(
+    query,
+    company_column,
+    action: str = "consultar",
+):
+    """Limit an accounting master-data query to assigned active companies.
+
+    #1828/#2198: en Cloud la clasificación o el rol administrativo no concede
+    compañías implícitas; el alcance global del administrador es exclusivo de
+    Desktop.
+    """
     from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.runtime_mode import is_desktop_mode
 
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("accounting"), usuario=current_user.id)
-    if permissions.administrador:
+    if permissions.administrador and is_desktop_mode():
         return query
     permission_name = {"consultar": "consultar", "crear": "crear", "editar": "editar"}.get(action, "consultar")
     companies = permissions.obtener_companias_autorizadas() if getattr(permissions, permission_name, False) else []
     if not companies:
         return query.where(false())
     return query.where(company_column.in_(companies))
+
+
+def _accounting_config_scope(query, company_column, action: str = "consultar"):
+    """Restringe series y contadores a compañías autorizadas.
+
+    Los registros globales (``company IS NULL``) son configuración del sistema
+    y permanecen visibles; los de una compañía se limitan a las concesiones
+    explícitas del usuario en Cloud (y al bypass documentado de Desktop).
+    """
+    from sqlalchemy import or_
+
+    companies = _accounting_scoped_companies(action)
+    return query.where(or_(company_column.is_(None), company_column.in_(companies)))
+
+
+def _accounting_scoped_companies(action: str = "consultar") -> list[str]:
+    """Compañías sobre las que el usuario puede operar en contabilidad."""
+    from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.database import Entity
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
+    if not getattr(current_user, "is_authenticated", False):
+        return []
+    permissions = Permisos(modulo=obtener_id_modulo_por_nombre("accounting"), usuario=current_user.id)
+    if permissions.administrador and is_desktop_mode():
+        return list(database.session.execute(database.select(Entity.code)).scalars())
+    permission_name = {"consultar": "consultar", "crear": "crear", "editar": "editar"}.get(action, "consultar")
+    if not getattr(permissions, permission_name, False):
+        return []
+    return list(permissions.obtener_companias_autorizadas())
+
+
+def _enforce_accounting_config_company(company: str | None, action: str = "consultar") -> None:
+    """Exige acceso explícito a la compañía dueña de una configuración.
+
+    Una serie global (``company`` vacío) es configuración del sistema y no
+    pertenece a ninguna compañía; su lectura se conserva para no romper la
+    selección de series en los formularios.
+    """
+    if company:
+        exige_acceso_compania("accounting", company, action)
+
+
+def _enforce_series_write_scope(company: str | None, action: str = "editar") -> None:
+    """Valida la escritura de una serie, incluida la configuración global.
+
+    Las series globales afectan la numeración de todas las compañías, por lo
+    que solo el administrador del sistema puede crearlas o modificarlas. Una
+    serie de compañía exige la concesión explícita sobre esa compañía.
+    """
+    if company:
+        exige_acceso_compania("accounting", company, action)
+        return
+    from cacao_accounting.admin.services import is_system_admin_user
+
+    if not is_system_admin_user():
+        abort(403)
+
+
+def _enforce_counter_series_scope(naming_series_id: str | None, company: str | None) -> None:
+    """Evita vincular un contador externo con la serie de otra compañía."""
+    if not naming_series_id:
+        return
+    from cacao_accounting.database import NamingSeries
+
+    serie = database.session.get(NamingSeries, naming_series_id)
+    if serie is None:
+        abort(404)
+    if serie.company and serie.company != company:
+        abort(403)
+
+
+def _require_entity_administration_in_cloud() -> None:
+    """Reserva la administración global de entidades al administrador en Cloud.
+
+    Crear una compañía o cambiar la compañía predeterminada afecta a todos los
+    inquilinos y no es una operación de una compañía concreta. Desktop conserva
+    el comportamiento de una sola compañía y su bypass de administrador.
+    """
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
+    if is_desktop_mode():
+        return
+    from cacao_accounting.admin.services import is_system_admin_user
+
+    if not is_system_admin_user():
+        abort(403)
 
 
 def _accounting_entity_choices(action: str = "consultar") -> list[tuple[str, str]]:
@@ -689,7 +786,7 @@ def entidades():
     """Listado de entidades."""
     from cacao_accounting.database import Entity
 
-    query = database.select(Entity)
+    query = _accounting_company_scope(database.select(Entity), Entity.code)
     search = request.args.get("search")
     if search:
         query = query.filter(
@@ -727,6 +824,7 @@ def entidad(entidad_id):
     if registro is None:
         flash(_(ENTIDAD_NO_EXISTE_MSG), "warning")
         return redirect(url_for("contabilidad.entidades"))
+    exige_acceso_compania("accounting", registro.code, "consultar")
 
     return render_template(
         "contabilidad/entidad.html",
@@ -745,6 +843,7 @@ def nueva_entidad():
     from cacao_accounting.database import Entity
     from cacao_accounting.runtime_mode import force_single_entity
 
+    _require_entity_administration_in_cloud()
     if force_single_entity():
         existing = database.session.execute(database.select(database.func.count(Entity.id))).scalar() or 0
         if existing >= 1:
@@ -864,6 +963,7 @@ def editar_entidad(id_entidad):
     ENTIDAD = database.session.execute(database.select(Entity).filter_by(code=id_entidad)).scalar_one_or_none()
     if ENTIDAD is None:
         abort(404)
+    exige_acceso_compania("accounting", ENTIDAD.code, "editar")
     formulario = FormularioEntidad()
     formulario.moneda.choices = obtener_lista_monedas()
 
@@ -960,6 +1060,7 @@ def eliminar_entidad(id_entidad):
     if ENTIDAD is None:
         return LISTA_ENTIDADES
     company = ENTIDAD[0].code
+    exige_acceso_compania("accounting", company, "eliminar")
     if force_single_entity():
         total = database.session.execute(database.select(database.func.count(Entity.id))).scalar() or 0
         if total <= 1 or bool(ENTIDAD[0].enabled):
@@ -1013,6 +1114,7 @@ def inactivar_entidad(id_entidad):
     ENTIDAD = database.session.execute(database.select(Entity).filter_by(id=id_entidad)).first()
     if ENTIDAD is None:
         return LISTA_ENTIDADES
+    exige_acceso_compania("accounting", ENTIDAD[0].code, "editar")
     try:
         _validate_entity_can_be_deactivated(ENTIDAD[0].code)
     except ValueError as error:
@@ -1039,6 +1141,7 @@ def activar_entidad(id_entidad):
     ENTIDAD = database.session.execute(database.select(Entity).filter_by(id=id_entidad)).first()
     if ENTIDAD is None:
         return LISTA_ENTIDADES
+    exige_acceso_compania("accounting", ENTIDAD[0].code, "editar")
     ENTIDAD[0].enabled = True
     if ENTIDAD[0].status != "predeterminado":
         ENTIDAD[0].status = "activo"
@@ -1058,6 +1161,7 @@ def predeterminar_entidad(id_entidad):
     """Establece una entidad como predeterminada."""
     from cacao_accounting.database import Entity
 
+    _require_entity_administration_in_cloud()
     # Serializa la transición entre escritores concurrentes en PostgreSQL;
     # SQLite la ignora y conserva el modo desktop de un solo usuario.
     entidades = database.session.execute(database.select(Entity).with_for_update()).scalars().all()
@@ -3285,18 +3389,23 @@ def listar_comprobantes():
     from cacao_accounting.contabilidad.journal_service import journal_display_document_name
     from cacao_accounting.database import Entity
 
-    query = (
-        database.select(ComprobanteContable)
-        .where(ComprobanteContable.is_fiscal_year_closing.is_(False))
-        .order_by(ComprobanteContable.date.desc(), ComprobanteContable.created.desc())
-    )
-
     period_from = request.args.get("accounting_period_from") or request.args.get("period_from")
     period_to = request.args.get("accounting_period_to") or request.args.get("period_to")
     selected_company = request.args.get("company")
     companies = list(
         database.session.execute(_accounting_company_scope(database.select(Entity.code), Entity.code, "consultar")).scalars()
     )
+    if selected_company and selected_company not in companies:
+        # #1828/#2198: el filtro explícito tampoco revela comprobantes ajenos.
+        abort(403)
+
+    query = (
+        database.select(ComprobanteContable)
+        .where(ComprobanteContable.is_fiscal_year_closing.is_(False))
+        .where(ComprobanteContable.entity.in_(companies))
+        .order_by(ComprobanteContable.date.desc(), ComprobanteContable.created.desc())
+    )
+
     query, company, period_range = _journal_list_scope(query, period_from, period_to, selected_company, companies)
 
     query = apply_list_filters(
@@ -3915,7 +4024,8 @@ def finalizar_cierre_mensual(identifier: str) -> "Any":
 @verifica_acceso("accounting")
 def revalorizaciones_cambiarias():
     """Listado de revalorizaciones cambiarias."""
-    query = database.select(ExchangeRevaluation).order_by(
+    query = _accounting_company_scope(database.select(ExchangeRevaluation), ExchangeRevaluation.company)
+    query = query.order_by(
         ExchangeRevaluation.run_date.desc(), ExchangeRevaluation.created.desc(), ExchangeRevaluation.id.desc()
     )
     query = apply_list_filters(
@@ -4432,10 +4542,11 @@ def naming_series_list():
 
     company_filter = request.args.get("company", type=str)
 
+    query = _accounting_config_scope(database.select(NamingSeries), NamingSeries.company)
     if company_filter:
-        query = database.select(NamingSeries).filter_by(company=company_filter)
-    else:
-        query = database.select(NamingSeries)
+        # #1828/#2198: una compañía fuera de las concesiones no revela sus series.
+        exige_acceso_compania("accounting", company_filter)
+        query = query.where(NamingSeries.company == company_filter)
 
     consulta = database.paginate(
         query.order_by(NamingSeries.entity_type, NamingSeries.name),
@@ -4446,7 +4557,7 @@ def naming_series_list():
 
     from cacao_accounting.database import Entity
 
-    entidades = database.session.execute(database.select(Entity)).scalars().all()
+    entidades = database.session.execute(_accounting_company_scope(database.select(Entity), Entity.code)).scalars().all()
     sequence_rows = database.session.execute(
         database.select(SeriesSequenceMap.naming_series_id, Sequence)
         .join(Sequence, SeriesSequenceMap.sequence_id == Sequence.id)
@@ -4480,13 +4591,11 @@ def naming_series_list():
 def naming_series_new():
     """Nueva serie de numeracion."""
     from cacao_accounting.contabilidad.forms import FormularioNamingSeries
-    from cacao_accounting.database import Entity, NamingSeries, Sequence, SeriesSequenceMap
+    from cacao_accounting.database import NamingSeries, Sequence, SeriesSequenceMap
     from cacao_accounting.document_identifiers import enforce_single_default_series
 
     form = FormularioNamingSeries()
-    entidades = database.session.execute(database.select(Entity)).scalars().all()
-    company_choices = [("", "— Global (sin compania) —")] + [(e.code, e.name) for e in entidades]
-    form.company.choices = company_choices
+    form.company.choices = [("", "— Global (sin compania) —")] + _accounting_entity_choices("crear")
 
     if form.validate_on_submit():
         try:
@@ -4499,6 +4608,7 @@ def naming_series_new():
                 titulo=_("Nueva Serie de Numeracion") + " - " + APPNAME,
             )
         company = form.company.data or None
+        _enforce_series_write_scope(company, "crear")
         is_default = bool(form.is_default.data)
 
         if is_default:
@@ -4559,6 +4669,7 @@ def naming_series_toggle_default(series_id: str):
     serie = database.session.get(NamingSeries, series_id)
     if not serie:
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
+    _enforce_series_write_scope(serie.company, "editar")
 
     if not serie.is_default:
         enforce_single_default_series(
@@ -4582,17 +4693,17 @@ def naming_series_toggle_default(series_id: str):
 def naming_series_edit(series_id: str):
     """Editar una serie de numeracion."""
     from cacao_accounting.contabilidad.forms import FormularioNamingSeries
-    from cacao_accounting.database import Entity, NamingSeries, Sequence, SeriesSequenceMap
+    from cacao_accounting.database import NamingSeries, Sequence, SeriesSequenceMap
     from cacao_accounting.document_identifiers import enforce_single_default_series
     from cacao_accounting.default_scope import lock_default_scopes
 
     serie = database.session.get(NamingSeries, series_id)
     if serie is None:
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
+    _enforce_series_write_scope(serie.company, "editar")
 
     form = FormularioNamingSeries(obj=serie)
-    entidades = database.session.execute(database.select(Entity)).scalars().all()
-    form.company.choices = [("", "— Global (sin compania) —")] + [(e.code, e.name) for e in entidades]
+    form.company.choices = [("", "— Global (sin compania) —")] + _accounting_entity_choices("editar")
     form.company.data = serie.company or ""
     form.current_value.data = (
         database.session.execute(
@@ -4612,6 +4723,7 @@ def naming_series_edit(series_id: str):
         )
 
     company = form.company.data or None
+    _enforce_series_write_scope(company, "editar")
     try:
         validate_monthly_reset_prefix(form.prefix_template.data, form.reset_policy.data)
     except ValueError as exc:
@@ -4657,6 +4769,7 @@ def naming_series_delete(series_id: str):
     serie = database.session.get(NamingSeries, series_id)
     if serie is None:
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
+    _enforce_series_write_scope(serie.company, "eliminar")
 
     has_history = (
         database.session.execute(
@@ -4686,6 +4799,7 @@ def naming_series_toggle_active(series_id: str):
     serie = database.session.get(NamingSeries, series_id)
     if not serie:
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
+    _enforce_series_write_scope(serie.company, "editar")
 
     if serie.is_active:
         # Comprobar si la serie ya genero identificadores (no se puede eliminar, solo desactivar)
@@ -4720,10 +4834,10 @@ def external_counter_list():
 
     company_filter = request.args.get("company", type=str)
 
+    query = _accounting_company_scope(database.select(ExternalCounter), ExternalCounter.company)
     if company_filter:
-        query = database.select(ExternalCounter).filter_by(company=company_filter)
-    else:
-        query = database.select(ExternalCounter)
+        exige_acceso_compania("accounting", company_filter)
+        query = query.where(ExternalCounter.company == company_filter)
 
     consulta = database.paginate(
         query.order_by(ExternalCounter.company, ExternalCounter.name),
@@ -4734,7 +4848,7 @@ def external_counter_list():
 
     from cacao_accounting.database import Entity
 
-    entidades = database.session.execute(database.select(Entity)).scalars().all()
+    entidades = database.session.execute(_accounting_company_scope(database.select(Entity), Entity.code)).scalars().all()
 
     return render_template(
         "contabilidad/external_counter_lista.html",
@@ -4753,21 +4867,26 @@ def external_counter_list():
 def external_counter_new():
     """Nuevo contador externo."""
     from cacao_accounting.contabilidad.forms import FormularioExternalCounter
-    from cacao_accounting.database import Entity, ExternalCounter, NamingSeries, SeriesExternalCounterMap
+    from cacao_accounting.database import ExternalCounter, NamingSeries, SeriesExternalCounterMap
 
     form = FormularioExternalCounter()
-    entidades = database.session.execute(database.select(Entity)).scalars().all()
-    form.company.choices = [(e.code, e.name) for e in entidades]
+    form.company.choices = _accounting_entity_choices("crear")
 
     series_list = (
-        database.session.execute(database.select(NamingSeries).filter_by(is_active=True).order_by(NamingSeries.name))
+        database.session.execute(
+            _accounting_config_scope(database.select(NamingSeries), NamingSeries.company, "crear")
+            .where(NamingSeries.is_active.is_(True))
+            .order_by(NamingSeries.name)
+        )
         .scalars()
         .all()
     )
     form.naming_series_id.choices = [("", "— Sin asociar —")] + [(s.id, f"{s.name} ({s.entity_type})") for s in series_list]
 
     if form.validate_on_submit():
+        exige_acceso_compania("accounting", form.company.data, "crear")
         naming_series_id = form.naming_series_id.data or None
+        _enforce_counter_series_scope(naming_series_id, form.company.data)
         nuevo = ExternalCounter(
             company=form.company.data,
             name=form.nombre.data,
@@ -4816,6 +4935,7 @@ def external_counter_adjust(counter_id: str):
     counter = database.session.get(ExternalCounter, counter_id)
     if not counter:
         return redirect(url_for(CONTABILIDAD_EXTERNAL_COUNTER_LIST))
+    _enforce_accounting_config_company(counter.company, "editar")
 
     form = FormularioAjusteContadorExterno()
 
@@ -4855,6 +4975,7 @@ def external_counter_audit_log(counter_id: str):
     counter = database.session.get(ExternalCounter, counter_id)
     if not counter:
         return redirect(url_for(CONTABILIDAD_EXTERNAL_COUNTER_LIST))
+    _enforce_accounting_config_company(counter.company, "consultar")
 
     registros = (
         database.session.execute(
@@ -4885,6 +5006,7 @@ def external_counter_toggle_active(counter_id: str):
 
     counter = database.session.get(ExternalCounter, counter_id)
     if counter:
+        _enforce_accounting_config_company(counter.company, "editar")
         counter.is_active = not counter.is_active
         database.session.commit()
     return redirect(url_for(CONTABILIDAD_EXTERNAL_COUNTER_LIST))
@@ -4898,24 +5020,30 @@ def external_counter_toggle_active(counter_id: str):
 def external_counter_edit(counter_id: str):
     """Edita los datos de un contador externo."""
     from cacao_accounting.contabilidad.forms import FormularioExternalCounter
-    from cacao_accounting.database import Entity, ExternalCounter, NamingSeries
+    from cacao_accounting.database import ExternalCounter, NamingSeries
 
     counter = database.session.get(ExternalCounter, counter_id)
     if not counter:
         return redirect(url_for(CONTABILIDAD_EXTERNAL_COUNTER_LIST))
+    _enforce_accounting_config_company(counter.company, "editar")
 
     form = FormularioExternalCounter(obj=counter)
-    entidades = database.session.execute(database.select(Entity)).scalars().all()
-    form.company.choices = [(e.code, e.name) for e in entidades]
+    form.company.choices = _accounting_entity_choices("editar")
 
     series_list = (
-        database.session.execute(database.select(NamingSeries).filter_by(is_active=True).order_by(NamingSeries.name))
+        database.session.execute(
+            _accounting_config_scope(database.select(NamingSeries), NamingSeries.company, "editar")
+            .where(NamingSeries.is_active.is_(True))
+            .order_by(NamingSeries.name)
+        )
         .scalars()
         .all()
     )
     form.naming_series_id.choices = [("", "— Sin asociar —")] + [(s.id, f"{s.name} ({s.entity_type})") for s in series_list]
 
     if form.validate_on_submit():
+        exige_acceso_compania("accounting", form.company.data, "editar")
+        _enforce_counter_series_scope(form.naming_series_id.data or None, form.company.data)
         _update_counter_from_form(counter, form)
         _sync_counter_naming_series_map(counter, form.naming_series_id.data or None)
         database.session.commit()
@@ -4939,8 +5067,6 @@ def fiscal_year_closing_list():
     from cacao_accounting.database import ComprobanteContable, Entity
 
     company_filter = request.args.get("company", type=str)
-    # #1169: el listado de cierres usa el mismo alcance de compañía que el
-    # resto del módulo contable, incluido el selector de entidades.
     # #1315: las filas son los comprobantes de cierre, no los años fiscales.
     query = _accounting_company_scope(database.select(ComprobanteContable), ComprobanteContable.entity)
     query = query.filter(ComprobanteContable.is_fiscal_year_closing.is_(True))

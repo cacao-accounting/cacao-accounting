@@ -25,6 +25,7 @@ from cacao_accounting.database import (
     PriceList,
     UOM,
     User,
+    UserCompanyAccess,
     database,
 )
 
@@ -83,6 +84,7 @@ def _crear_app():
             ]
         )
         database.session.flush()
+        database.session.add(UserCompanyAccess(user_id="admin", company_code="CACAO"))
         database.session.add(
             PriceList(
                 name="Venta vigente",

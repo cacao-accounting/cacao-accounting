@@ -15,6 +15,7 @@ from cacao_accounting.printing.service import PrintService
 from cacao_accounting.printing.settings import external_validation_enabled
 from cacao_accounting.printing.validation import ValidationService
 from cacao_accounting.runtime_mode import is_desktop_mode
+from cacao_accounting.limiter import limiter
 
 from cacao_accounting.i18n import _
 
@@ -24,6 +25,7 @@ printing_public = Blueprint("printing_public", __name__)
 
 
 @printing_public.route("/public/validate_doc/<token>")
+@limiter.limit("60 per minute")
 def validate_document(token: str):
     """Validate a public document token without authentication."""
     if not external_validation_enabled():

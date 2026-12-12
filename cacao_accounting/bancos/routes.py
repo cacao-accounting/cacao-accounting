@@ -233,8 +233,6 @@ def _cash_can_edit(company: str | None) -> bool:
         modulo=obtener_id_modulo_por_nombre("cash"),
         usuario=current_user.id,
     )
-    if permissions.administrador:
-        return True
     return bool(permissions.editar and permissions.tiene_acceso_compania(company))
 
 
@@ -2268,8 +2266,12 @@ def bancos_pago_nuevo():
     initial_payment: dict[str, object] = {}
     if request.method == "POST":
         initial_payment = _transfer_draft_payload()
-    if not initial_payment and source_rows:
-        initial_payment = _initial_payment_from_sources(source_rows)
+    if source_rows and "lines" not in initial_payment:
+        # #2605: sin payload reconstruible (p. ej. un reenvío que llegó vacío)
+        # el formulario se rehidrata desde el documento origen. Los campos que
+        # sí llegaron mandan sobre la hidratación para no perder lo capturado.
+        hydrated = _initial_payment_from_sources(source_rows)
+        initial_payment = {**hydrated, **initial_payment}
         initial_payment["company_label"] = dict(companies).get(initial_payment["company"], "")
 
     return render_template(

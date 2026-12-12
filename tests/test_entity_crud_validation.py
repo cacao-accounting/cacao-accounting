@@ -231,28 +231,41 @@ def test_borrado_cloud_se_rechaza_controladamente():
     app, ids = _crear_app(cloud=True)
     try:
         client = _cliente(app)
-        respuesta = client.post(f"/accounting/entity/delete/{ids['C']}", follow_redirects=True)
+        # La entidad con concesión llega al guard interno de Cloud: la
+        # eliminación se rechaza de forma controlada con mensaje.
+        respuesta = client.post(f"/accounting/entity/delete/{ids['A']}", follow_redirects=True)
 
         assert respuesta.status_code == 200
         assert "La eliminación de entidades no está disponible en modo Cloud; utilice Inactivar." in respuesta.get_data(
             as_text=True
         )
         with app.app_context():
-            entidad = database.session.get(Entity, ids["C"])
+            entidad = database.session.get(Entity, ids["A"])
             assert entidad is not None
-            assert (entidad.tax_id, entidad.company_name, entidad.enabled) == ("TAX-C", "Razón C", True)
+            assert (entidad.tax_id, entidad.company_name, entidad.enabled) == ("TAX-A", "Razón A", True)
+
+        # Una entidad sin concesión ni siquiera alcanza el guard interno:
+        # el aislamiento por compañía (#1828) la rechaza antes.
+        sin_concesion = client.post(f"/accounting/entity/delete/{ids['C']}", follow_redirects=True)
+        assert sin_concesion.status_code == 403
+        with app.app_context():
+            assert database.session.get(Entity, ids["C"]) is not None
     finally:
         _cerrar_app(app)
 
 
 def test_el_boton_de_borrado_no_se_muestra_en_cloud():
     """Cloud no ofrece una acción que el guard rechazará."""
-    app, _ids = _crear_app(cloud=True)
+    app, ids = _crear_app(cloud=True)
     try:
         client = _cliente(app)
-        respuesta = client.get("/accounting/entity/C")
+        respuesta = client.get("/accounting/entity/A")
 
         assert respuesta.status_code == 200
         assert "/accounting/entity/delete/" not in respuesta.get_data(as_text=True)
+
+        # El detalle de una entidad sin concesión queda fuera del alcance.
+        sin_concesion = client.get("/accounting/entity/C")
+        assert sin_concesion.status_code == 403
     finally:
         _cerrar_app(app)

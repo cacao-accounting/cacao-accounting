@@ -792,6 +792,13 @@
           })),
           tax_summary: this.taxCharges.summary
         });
+        // El input oculto se sincroniza en el mismo evento: el payload no
+        // puede depender de un flush reactivo posterior al envío del
+        // formulario (#2605).
+        const payloadInput = event && event.target
+          ? event.target.querySelector('input[name="payment_payload"]')
+          : null;
+        if (payloadInput) payloadInput.value = this.payload;
       }
     };
   };

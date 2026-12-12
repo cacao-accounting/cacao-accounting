@@ -50,7 +50,7 @@ from cacao_accounting.database.helpers import get_active_naming_series
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
 from cacao_accounting.auth.permisos import Permisos
-from cacao_accounting.runtime_mode import is_cloud_mode
+from cacao_accounting.runtime_mode import is_cloud_mode, is_desktop_mode
 
 
 from cacao_accounting.document_flow import (
@@ -204,7 +204,7 @@ def _apply_inventory_company_scope(base_query: Any, model: type[Any]) -> Any:
         if explicit_company not in _inventory_authorized_companies():
             abort(403)
         return base_query.filter(model.company == explicit_company)
-    if getattr(current_user, "classification", None) == "admin":
+    if getattr(current_user, "classification", None) == "admin" and is_desktop_mode():
         return base_query
     companies = _inventory_authorized_companies()
     if not companies:
@@ -221,7 +221,7 @@ def _inventory_period_company() -> str | None:
         if period_company not in _inventory_authorized_companies():
             abort(403)
         return period_company
-    if getattr(current_user, "classification", None) == "admin":
+    if getattr(current_user, "classification", None) == "admin" and is_desktop_mode():
         return period_company
     permissions = Permisos(
         modulo=obtener_id_modulo_por_nombre("inventory"),

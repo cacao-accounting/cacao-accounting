@@ -9,7 +9,7 @@ from loguru import logger
 from waitress import serve
 
 from cacao_accounting import create_app
-from cacao_accounting.config import PORT, THREADS, configuracion
+from cacao_accounting.config import HOST, PORT, THREADS, configuracion
 from cacao_accounting.database.helpers import verifica_coneccion_db, verificar_esquema_base_datos
 
 app = create_app(configuracion)
@@ -25,5 +25,5 @@ except Exception as exc:
     logger.critical(str(exc))
     sys.exit(1)
 
-logger.info("Iniciando servidor WSGI en puerto {puerto}.", puerto=PORT)
-serve(app, port=int(PORT), threads=int(THREADS))
+logger.info("Iniciando servidor WSGI en {host}:{puerto}.", host=HOST, puerto=PORT)
+serve(app, host=HOST, port=int(PORT), threads=int(THREADS))

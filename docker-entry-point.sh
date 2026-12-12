@@ -10,7 +10,5 @@ set -e
 # termina con exit 127 y el contenedor no arranca.
 /usr/bin/python3.12 -c "from cacao_accounting import command; command()" db init
 
-# Aplica migraciones pendientes (idempotente).
-/usr/bin/python3.12 -c "from cacao_accounting import command; command()" db migrate
-
+# Las migraciones de bases existentes requieren un paso explícito del operador.
 exec /usr/bin/python3.12 /app/run.py

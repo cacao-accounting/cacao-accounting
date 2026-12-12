@@ -436,6 +436,29 @@ def client(app):
         yield test_client
 
 
+@pytest.fixture
+def tokens_emitidos(monkeypatch):
+    """Captura los JWT de navegador emitidos durante las autenticaciones de la prueba.
+
+    El JWT en claro solo vive en la instancia que lo emitió y nunca se
+    persiste en la caché; las pruebas que necesitan enviarlo a la API deben
+    capturarlo en el momento de la emisión.
+    """
+    from cacao_accounting.auth import helpers as auth_helpers
+
+    emitidos: list[str] = []
+    asignar_original = auth_helpers.asignar_token_para_usuario
+
+    def asignar_y_capturar(identidad):
+        token = asignar_original(identidad)
+        if token is not None:
+            emitidos.append(token)
+        return token
+
+    monkeypatch.setattr(auth_helpers, "asignar_token_para_usuario", asignar_y_capturar)
+    return emitidos
+
+
 @pytest.fixture(scope="session")
 def reference_users(app):
     """Usuarios base reutilizados por perfil para la autenticación de pruebas."""

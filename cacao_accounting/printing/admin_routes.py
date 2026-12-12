@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from cacao_accounting.database import Bank, BankAccount, Entity, Roles, RolesUser, database
 from cacao_accounting.decorators import resolve_required_company, _single_authorized_company
+from cacao_accounting.runtime_mode import is_desktop_mode
 from cacao_accounting.printing.exceptions import PrintableDocumentNotRegisteredError, PrintingError, TemplateValidationError
 from cacao_accounting.printing.models import PrintTemplate, PrintTemplateVersion
 from cacao_accounting.printing.registry import get_printable_document, list_printable_documents
@@ -39,6 +40,11 @@ def list_templates():
         .scalars()
         .all()
     )
+    alcance = _companias_de_plantillas_visibles()
+    if alcance is not None:
+        # En Cloud el listado solo expone plantillas globales y de compañías
+        # concedidas; los metadatos de otros tenants no son visibles.
+        templates = [t for t in templates if not t.company_code or t.company_code in alcance]
     bank_labels = {account["id"]: account["label"] for account in _bank_account_options()}
     return render_template(
         "admin/print_template_list.html",
@@ -87,6 +93,8 @@ def create_template():
             document_type = request.form.get("document_type") or ""
             template_body = request.form.get("template_body") or ""
             stylesheet_body = request.form.get("stylesheet_body")
+            company_code = request.form.get("company_code") or None
+            _exige_alcance_compania_plantilla(company_code)
             PrintService().validate_template(
                 template_body,
                 stylesheet_body,
@@ -96,9 +104,9 @@ def create_template():
                 is_fixed_size=_form_is_fixed_size(),
             )
             template = PrintTemplate(
-                company_code=request.form.get("company_code") or None,
+                company_code=company_code,
                 document_type=document_type,
-                bank_account_id=_form_bank_account_id(),
+                bank_account_id=_form_bank_account_id(company_code=company_code),
                 code=request.form.get("code") or "",
                 name=request.form.get("name") or "",
                 description=request.form.get("description"),
@@ -133,6 +141,7 @@ def edit_template(template_id: int):
     """Edit a non-system print template."""
     _require_print_admin()
     template = _get_template(template_id)
+    _exige_alcance_compania_plantilla(template.company_code)
     if template.is_system:
         flash(_("Las plantillas de sistema no pueden editarse directamente."), "warning")
         return redirect(url_for(_ENDPOINT_LIST_TEMPLATES))
@@ -147,6 +156,7 @@ def duplicate_template(template_id: int):
     """Duplicate a template as editable draft."""
     _require_print_admin()
     source = _get_template(template_id)
+    _exige_alcance_compania_plantilla(source.company_code)
     try:
         PrintService().validate_template(
             source.template_body,
@@ -193,6 +203,7 @@ def publish_template(template_id: int):
     """Validate and publish a print template."""
     _require_print_admin()
     template = _get_template(template_id)
+    _exige_alcance_compania_plantilla(template.company_code)
     try:
         PrintService().validate_template(
             template.template_body,
@@ -219,6 +230,7 @@ def archive_template(template_id: int):
     """Archive a non-system print template."""
     _require_print_admin()
     template = _get_template(template_id)
+    _exige_alcance_compania_plantilla(template.company_code)
     if template.is_system:
         flash(_("Las plantillas de sistema no pueden archivarse."), "warning")
     else:
@@ -236,6 +248,7 @@ def set_default_template(template_id: int):
     """Set one published template as default for its company and document type."""
     _require_print_admin()
     template = _get_template(template_id)
+    _exige_alcance_compania_plantilla(template.company_code)
     if template.status != "published":
         flash(_("Solo las plantillas publicadas pueden ser predeterminadas."), "warning")
         return redirect(url_for(_ENDPOINT_LIST_TEMPLATES))
@@ -253,10 +266,12 @@ def preview_template(template_id: int):
     """Preview a template with sample data inside an iframe."""
     _require_print_admin()
     template = _get_template(template_id)
+    _exige_alcance_compania_plantilla(template.company_code)
     company = request.args.get("company")
     if template.company_code:
         company_code = resolve_required_company(template.company_code, "accounting")
     elif company:
+        _exige_alcance_compania_plantilla(company)
         company_code = company
     else:
         company_code = _single_authorized_company("accounting") or abort(400, description=_("La compañía es obligatoria."))
@@ -281,6 +296,7 @@ def template_versions(template_id: int):
     """Show template version history."""
     _require_print_admin()
     template = _get_template(template_id)
+    _exige_alcance_compania_plantilla(template.company_code)
     versions = (
         database.session.execute(
             select(PrintTemplateVersion).filter_by(template_id=template.id).order_by(PrintTemplateVersion.version.desc())
@@ -331,6 +347,11 @@ def _update_template_from_form(template: PrintTemplate) -> None:
 def _render_form(template: PrintTemplate | None):
     doc_types = list_printable_documents()
     companies = database.session.execute(select(Entity).filter_by(enabled=True)).scalars().all()
+    alcance = _companias_de_plantillas_visibles()
+    if alcance is not None:
+        # En Cloud solo se ofrecen compañías con concesión explícita; una
+        # plantilla global (sin compañía) sigue disponible como opción vacía.
+        companies = [c for c in companies if c.code in alcance]
     bank_accounts = _bank_account_options()
     definition = get_printable_document(template.document_type) if template else None
     return render_template(
@@ -351,6 +372,7 @@ def _bank_account_options() -> list[dict[str, str]]:
         .join(Bank, Bank.id == BankAccount.bank_id)
         .order_by(BankAccount.company, Bank.name, BankAccount.account_name)
     ).all()
+    alcance = _companias_de_plantillas_visibles()
     return [
         {
             "id": account.id,
@@ -358,6 +380,7 @@ def _bank_account_options() -> list[dict[str, str]]:
             "label": f"{bank_name} - {account.account_name} ({account.account_no or ''})",
         }
         for account, bank_name in rows
+        if alcance is None or not account.company or account.company in alcance
     ]
 
 
@@ -390,6 +413,34 @@ def _get_template(template_id: int) -> PrintTemplate:
     if template is None:
         abort(404)
     return template
+
+
+def _exige_alcance_compania_plantilla(company_code: str | None) -> None:
+    """Exige concesión explícita de compañía sobre plantillas en Cloud.
+
+    #1828/#2198: la clasificación o el rol de administración no conceden
+    compañías implícitas en Cloud; el acceso a la configuración de una
+    compañía debe estar en ``UserCompanyAccess``. Las plantillas globales
+    (``company_code=None``) son artefactos de configuración del sistema y
+    conservan la única puerta del administrador de impresión.
+    """
+    if is_desktop_mode():
+        return
+    if not company_code:
+        return
+    from cacao_accounting.company_context import explicit_company_grants
+
+    if company_code not in explicit_company_grants():
+        abort(403)
+
+
+def _companias_de_plantillas_visibles() -> set[str] | None:
+    """Alcance de compañías para listar plantillas en Cloud (``None`` = todas)."""
+    if is_desktop_mode():
+        return None
+    from cacao_accounting.company_context import explicit_company_grants
+
+    return explicit_company_grants()
 
 
 def _clear_default(template: PrintTemplate) -> None:
@@ -437,6 +488,19 @@ def _require_print_admin() -> None:
 
 
 def _is_print_admin() -> bool:
+    """Indica si el usuario actual administra el sistema.
+
+    Aplica la misma política general de ``admin.services.is_system_admin_user``:
+    clasificación ``admin`` o rol ``admin`` vigente, siempre con el usuario
+    activo. Antes solo el rol contaba y un administrador por clasificación
+    recibía 403 en impresión pese a administrar el resto del sistema.
+    """
+    if not current_user or not getattr(current_user, "is_authenticated", False):
+        return False
+    if getattr(current_user, "active", None) is not True:
+        return False
+    if getattr(current_user, "classification", None) == "admin":
+        return True
     user_id = _current_user_id()
     admin_role = database.session.execute(select(Roles).filter_by(name="admin")).scalars().first()
     if admin_role is None:

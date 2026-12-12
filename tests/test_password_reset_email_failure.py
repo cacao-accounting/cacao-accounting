@@ -87,6 +87,26 @@ def test_fallo_de_correo_conserva_el_token_previo(escenario_reset, monkeypatch):
     assert tokens[0].consumed is False
 
 
+def test_host_no_confiable_no_envia_enlace_ni_revoca_token(escenario_reset, monkeypatch):
+    """La recuperación no envía tokens a URLs derivadas de un Host arbitrario."""
+    from cacao_accounting.messaging import email
+
+    app, user_id, previous_token = escenario_reset
+    app.config["PUBLIC_BASE_URL"] = ""
+    app.config["TRUSTED_HOSTS"] = None
+    sent = []
+    monkeypatch.setattr(email, "send_email", lambda **kwargs: sent.append(kwargs))
+
+    response = app.test_client().post("/auth/forgot-password", data={"email": EMAIL}, headers={"Host": "attacker.example"})
+
+    assert response.status_code == 302
+    assert not sent
+    tokens = _tokens(app, user_id)
+    assert len(tokens) == 1
+    assert tokens[0].token == previous_token
+    assert tokens[0].consumed is False
+
+
 def test_falta_clave_estable_presenta_error_danger_en_recuperacion(escenario_reset):
     """La pantalla de recuperación conserva y presenta la categoría de error."""
     app, _user_id, _previous_token = escenario_reset

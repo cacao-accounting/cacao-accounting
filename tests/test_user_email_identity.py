@@ -33,6 +33,7 @@ def _create_app(*, enforce_internal_controls: bool = False):
             "WTF_CSRF_ENABLED": False,
             "TESTING": True,
             "MODO_ESCRITORIO": False,
+            "PUBLIC_BASE_URL": "https://erp.example.test",
             "INTERNAL_CONTROLS_ENFORCE": enforce_internal_controls,
         }
     )

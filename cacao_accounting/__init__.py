@@ -62,7 +62,7 @@ from cacao_accounting.modulos import (
     validar_modulo_activo,
 )
 from cacao_accounting.reportes import reportes
-from cacao_accounting.runtime_mode import force_single_entity, is_cloud_mode, is_desktop_mode
+from cacao_accounting.runtime_mode import force_single_entity, is_cloud_mode, is_desktop_mode, is_truthy
 from cacao_accounting.setup import setup_ as setup_wizard
 from cacao_accounting.ventas import ventas
 from cacao_accounting.portal import portal as portal_blueprint
@@ -591,10 +591,11 @@ def create_app(ajustes: dict | None = None) -> Flask:
     cacao_app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     cacao_app.config["WTF_CSRF_SSL_STRICT"] = _csrf_ssl_strict_default()
 
-    setattr(cacao_app, "wsgi_app", ProxyFix(cacao_app.wsgi_app, x_for=1, x_proto=1, x_host=1))
-
     if ajustes:
         cacao_app.config.from_mapping(ajustes)
+
+    if is_truthy(cacao_app.config.get("TRUST_PROXY_HEADERS")):
+        setattr(cacao_app, "wsgi_app", ProxyFix(cacao_app.wsgi_app, x_for=1, x_proto=1, x_host=1))
 
     _align_attachment_request_limit(cacao_app)
 

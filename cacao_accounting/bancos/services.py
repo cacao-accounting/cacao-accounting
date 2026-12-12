@@ -2142,8 +2142,6 @@ def _petty_cash_fund_in_cash_scope(petty_cash_id: str) -> bool:
     if fund is None:
         return False
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("cash"), usuario=current_user.id)
-    if permissions.administrador:
-        return True
     return bool(permissions.consultar and permissions.tiene_acceso_compania(fund.company))
 
 
@@ -2560,9 +2558,13 @@ def _apply_cash_company_scope(base_query: Any, model: Any) -> Any:
 
 def _cash_period_company() -> str | None:
     """Resolve the sole authorized company used by cash period filters."""
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
     period_company: str | None = request.args.get("company")
-    if period_company or getattr(current_user, "classification", None) == "admin":
+    if period_company:
         return period_company
+    if getattr(current_user, "classification", None) == "admin" and is_desktop_mode():
+        return None
     companies = _cash_authorized_companies()
     return companies[0] if len(companies) == 1 else period_company
 
@@ -3406,7 +3408,7 @@ def _apply_payment_reference_line(
     _validate_payment_reference_document(payment=payment, document=document, flow_source_type=flow_source_type)
     from cacao_accounting.document_flow.payment import payment_discount_limit, payment_reference_outstanding
 
-    outstanding = payment_reference_outstanding(document, flow_source_type, for_update=True)
+    outstanding = payment_reference_outstanding(document, flow_source_type)
     if outstanding <= 0:
         raise ValueError(
             _("El documento {0} no tiene saldo pendiente (Saldo: {1}).").format(
@@ -4404,8 +4406,15 @@ def _payment_withholding_total(payment_id: str) -> Decimal:
 
 
 def _payment_source_rows_from_request() -> list[dict[str, object]]:
-    """Load payment source rows from the current request."""
+    """Carga los orígenes del pago desde el formulario o, en un reenvío, la URL.
+
+    El formulario manda cuando trae sus propios orígenes. Si el reenvío llega
+    sin ellos (p. ej. un payload vacío), se usan los de la URL con la que se
+    abrió el formulario para rehidratar el pago desde su factura (#2605).
+    """
     source_values = request.args if request.method == "GET" else request.form
+    if request.method != "GET" and not any(source_values.getlist(param) for param in PAYMENT_SOURCE_PARAMS):
+        source_values = request.args
     return _payment_source_rows(
         source_values.getlist("from_purchase_invoice"),
         source_values.getlist("from_sales_invoice"),

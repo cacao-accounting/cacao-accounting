@@ -376,10 +376,16 @@ def cerrar_sesion():  # pragma: no cover
 
 
 def _safe_redirect_target(target: str | None) -> str:
-    """Devuelve una URL relativa segura o el inicio del dashboard."""
-    if target and target.startswith("/") and not target.startswith("//"):
-        return target
-    return url_for("cacao_app.pagina_inicio")
+    r"""Devuelve una URL relativa segura o el inicio del dashboard.
+
+    La validación se delega en ``safe_internal_redirect_path``: rechaza rutas
+    relativas a la autoridad (``//host``), esquemas, hosts, barras invertidas y
+    caracteres de control en el valor recibido y en su forma decodificada. Un
+    destino inseguro cae al inicio del dashboard.
+    """
+    from cacao_accounting.redirects import safe_internal_redirect_path
+
+    return safe_internal_redirect_path(target) or url_for("cacao_app.pagina_inicio")
 
 
 @login.route("/auth/company", methods=["GET", "POST"])
@@ -504,6 +510,12 @@ def _handle_password_change(profile_form: Any, password_form: Any) -> ResponseRe
         return _render_profile(profile_form, password_form)
 
     current_user.password = proteger_passwd(password_form.new_password.data)
+    # Cambiar la contraseña revoca las demás sesiones y credenciales API del
+    # usuario; la sesión actual se conserva actualizando su versión.
+    nueva_version = int(current_user.auth_version or 0) + 1
+    current_user.auth_version = nueva_version
+    current_user.token = None
+    session["_auth_version"] = nueva_version
     database.session.commit()
     flash(_("Contraseña actualizada correctamente."), "success")
     return redirect(url_for("login.profile"))

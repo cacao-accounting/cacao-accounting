@@ -29,17 +29,13 @@ COPY requirements.txt .
 # extensiones compiladas (psycopg-c) a `lib64`. Ambos árboles se copian a la
 # imagen final y ambos están en `sys.path`, por eso NO se unifican con symlink.
 RUN /usr/bin/python3.12 -m pip --no-cache-dir install --prefix=/install -r requirements.txt 
-RUN /usr/bin/python3.12 -m pip --no-cache-dir install --prefix=/install \
-        "Flask-Limiter[redis]==3.8.0" "flask-caching==2.4.0" \
-        "python-magic==0.4.27" "redis==7.4.0"
-
 # Paso de compilación explícito del driver PostgreSQL por defecto (psycopg 3).
 # Se instala siempre desde el sdist de `psycopg-c` para compilar la extensión C
 # contra libpq (`pg_config` viene de `libpq-devel`). Se verifica que el backend
 # C queda activo: si la compilación falla o cae al backend Python/binary, el
 # build falla aquí y no en runtime.
 RUN /usr/bin/python3.12 -m pip --no-cache-dir install --prefix=/install \
-        --no-binary psycopg-c "psycopg[c]==3.3.9" \
+        --no-binary psycopg-c "psycopg[c]==3.3.10" \
     && PYTHONPATH=/install/lib/python3.12/site-packages:/install/lib64/python3.12/site-packages \
        /usr/bin/python3.12 -c "from psycopg import pq; assert pq.__impl__ == 'c', pq.__impl__" \
     && find /install -type d \( \
@@ -110,6 +106,10 @@ ENV PYTHON_CPU_COUNT=4
 ENV OCI_CONTAINER=1
 ENV ENV=production
 ENV FLASK_ENV=production
+# Caddy y Waitress comparten el contenedor; el puerto WSGI no es público.
+ENV CACAO_HOST=127.0.0.1
+# Waitress recibe tráfico exclusivamente del Caddy del mismo contenedor.
+ENV CACAO_TRUST_PROXY_HEADERS=true
 
 EXPOSE 80
 

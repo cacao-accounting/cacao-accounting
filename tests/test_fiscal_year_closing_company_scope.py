@@ -233,8 +233,8 @@ def test_closing_list_rejects_foreign_company_filter(closing_scope_scenario):
     assert ids["beta_year"] not in response.get_data(as_text=True)
 
 
-def test_closing_list_admin_keeps_global_scope(closing_scope_scenario):
-    """An administrator keeps both companies."""
+def test_closing_list_admin_only_sees_granted_company(closing_scope_scenario):
+    """Cloud administrators cannot see fiscal years outside their grant."""
     app, ids = closing_scope_scenario
     client = _authenticated_client(app, ids["admin"])
 
@@ -243,7 +243,24 @@ def test_closing_list_admin_keeps_global_scope(closing_scope_scenario):
     assert response.status_code == 200
     body = response.get_data(as_text=True)
     assert ids["alpha_year"] in body
-    assert ids["beta_year"] in body
+    assert ids["beta_year"] not in body
+
+
+def test_closing_list_admin_without_grants_sees_no_closings(closing_scope_scenario):
+    """Removing the only grant revokes visibility of both companies."""
+    app, ids = closing_scope_scenario
+    with app.app_context():
+        grant = database.session.execute(
+            database.select(UserCompanyAccess).filter_by(user_id=ids["admin"], company_code=ids["company_alpha"])
+        ).scalar_one()
+        database.session.delete(grant)
+        database.session.commit()
+    client = _authenticated_client(app, ids["admin"])
+    response = client.get(LIST_PATH)
+    assert response.status_code == 200
+    assert ids["alpha_document"] not in response.get_data(as_text=True)
+    assert ids["beta_document"] not in response.get_data(as_text=True)
+    assert client.get(f"{LIST_PATH}?company={ids['company_beta']}").status_code == 403
 
 
 def test_closing_list_shows_only_closing_vouchers_with_their_real_link(closing_scope_scenario):
@@ -264,8 +281,8 @@ def test_closing_list_shows_only_closing_vouchers_with_their_real_link(closing_s
     assert "2026-12-31" in body
 
 
-def test_closing_list_admin_sees_both_closing_vouchers(closing_scope_scenario):
-    """#1315: an administrator sees both closing vouchers, not ordinary journals."""
+def test_closing_list_admin_only_sees_granted_closing_vouchers(closing_scope_scenario):
+    """Cloud administrators see closing vouchers only for granted companies."""
     app, ids = closing_scope_scenario
     client = _authenticated_client(app, ids["admin"])
 
@@ -274,6 +291,6 @@ def test_closing_list_admin_sees_both_closing_vouchers(closing_scope_scenario):
     assert response.status_code == 200
     body = response.get_data(as_text=True)
     assert ids["alpha_document"] in body
-    assert ids["beta_document"] in body
+    assert ids["beta_document"] not in body
     assert ids["ordinary_document"] not in body
-    assert f"/accounting/journal/{ids['beta_voucher']}" in body
+    assert f"/accounting/journal/{ids['beta_voucher']}" not in body

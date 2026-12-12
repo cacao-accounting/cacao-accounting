@@ -64,6 +64,32 @@ def _eliminar_pronostico(app, forecast_id: str) -> None:
         database.session.commit()
 
 
+@pytest.mark.parametrize("action", ["add", "edit", "delete"])
+@pytest.mark.parametrize("target", ["//evil.example/path", "/\\evil.example", "/\t/evil.example", "/reports?company=cacao"])
+def test_destino_de_las_rutas_de_entrada_es_interno(app, authenticated_client, entorno_contable, action, target):
+    """Las tres rutas solo devuelven destinos internos en Location."""
+    cliente = authenticated_client()
+    forecast_id = _crear_pronostico(cliente)
+    try:
+        cliente.post(f"/cash_management/cash-forecast/{forecast_id}/entry/add", data=_datos_entrada("2026-12-31"))
+        entry_id = _entradas(app, forecast_id)[0].id
+        suffix = "add" if action == "add" else f"{entry_id}/{action}"
+        response = cliente.post(
+            f"/cash_management/cash-forecast/{forecast_id}/entry/{suffix}",
+            query_string={"next": target},
+            data=_datos_entrada("2026-12-31"),
+        )
+        assert response.status_code == 302
+        location = response.headers["Location"]
+        if target.startswith("/reports"):
+            assert location == target
+        else:
+            assert location.endswith(f"/cash-forecast/{forecast_id}")
+            assert "evil.example" not in location
+    finally:
+        _eliminar_pronostico(app, forecast_id)
+
+
 def test_alta_y_edicion_rechazan_fechas_fuera_del_anio_fiscal(app, authenticated_client, entorno_contable):
     """La fecha estimada debe caer dentro del año fiscal; el rechazo no persiste."""
     cliente = authenticated_client()

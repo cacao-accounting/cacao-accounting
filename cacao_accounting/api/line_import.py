@@ -10,9 +10,12 @@ from copy import deepcopy
 import os
 import tempfile
 import unicodedata
-import xml.etree.ElementTree as ElementTree
 import zipfile
 from typing import Any, Iterable, cast
+from xml.etree.ElementTree import ParseError
+
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 
 from flask import Blueprint, jsonify, request
 from flask.typing import ResponseReturnValue
@@ -239,10 +242,16 @@ def _xlsx_archive_is_safe(path: str) -> tuple[bool, str | None]:
             # Solo se valida la forma de dos partes ya acotadas por tamaño,
             # relación de compresión y contenido prohibido; el árbol resultante
             # se descarta y nunca se resuelve contra el sistema.
+            # La cota por entrada impide que una única parte declarada dentro
+            # del total global concentre toda la descompresión en memoria.
+            max_part_size = 8 * 1024 * 1024
             for required_part in ("[Content_Types].xml", "xl/workbook.xml"):
+                info = archive.getinfo(required_part)
+                if info.file_size > max_part_size:
+                    return False, _("El archivo comprimido excede los límites de seguridad.")
                 try:
-                    ElementTree.fromstring(archive.read(required_part))  # nosec B314
-                except ElementTree.ParseError:
+                    ElementTree.fromstring(archive.read(required_part))
+                except (ParseError, DefusedXmlException):
                     return False, _(EL_ARCHIVO_XLSX_ESTA_DANADO_O_NO_ES_VALIDO)
     except (OSError, zipfile.BadZipFile):
         return False, _(EL_ARCHIVO_XLSX_ESTA_DANADO_O_NO_ES_VALIDO)
@@ -448,7 +457,7 @@ def parse_xlsx_lines() -> ResponseReturnValue:
         if errors:
             return jsonify({"valid": False, "rows": [], "errors": errors})
         return jsonify({"valid": True, "rows": rows, "errors": []})
-    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError):
+    except (zipfile.BadZipFile, KeyError, ParseError, DefusedXmlException):
         # #1400/#2389: openpyxl lanza KeyError cuando el OOXML no contiene las
         # partes obligatorias y ParseError cuando el XML está malformado; la
         # ruta responde 400 accionable en lugar de 500.
@@ -487,9 +496,7 @@ def validate_lines() -> ResponseReturnValue:
         return permission_error
     module_name = DOCTYPES_MODULES.get(str(payload.doctype), "general")
     granular_permission = Permisos(modulo=obtener_id_modulo_por_nombre(module_name), usuario=current_user.id)
-    if not granular_permission.administrador and not (
-        granular_permission.crear and granular_permission.tiene_acceso_compania(company_id)
-    ):
+    if not (granular_permission.crear and granular_permission.tiene_acceso_compania(company_id)):
         return _error_response(_("No tiene acceso a la compañía seleccionada."), 403)
 
     rows_error = _validate_rows_limit(payload.rows)

@@ -131,11 +131,8 @@ def index():
     """Listado de lotes de importación."""
     check_permission("consultar")
     permission = Permisos(modulo=obtener_id_modulo_por_nombre("imports"), usuario=current_user.id)
-    if permission.administrador:
-        batches = ImportBatch.query.order_by(ImportBatch.created.desc()).all()
-    else:
-        companies = permission.obtener_companias_autorizadas() if permission.consultar else []
-        batches = ImportBatch.query.filter(ImportBatch.company_id.in_(companies)).order_by(ImportBatch.created.desc()).all()
+    companies = permission.obtener_companias_autorizadas() if permission.consultar else []
+    batches = ImportBatch.query.filter(ImportBatch.company_id.in_(companies)).order_by(ImportBatch.created.desc()).all()
     return render_template("imports/index.html", batches=batches)
 
 
