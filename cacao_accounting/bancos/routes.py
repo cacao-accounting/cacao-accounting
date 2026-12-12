@@ -98,6 +98,7 @@ from cacao_accounting.audit_trail_service import format_document_timeline, log_c
 
 from cacao_accounting.bancos.services import (
     PettyCashExpenseDetails,
+    _optional_text,
     _safe_bank_reconciliation_candidates,
     _validate_bank_account_numbering_defaults,
     _validate_bank_account_references,
@@ -1141,7 +1142,10 @@ def bancos_cuenta_bancaria_nuevo():
             company=company,
             account_kind=account_kind,
             account_name=request.form.get("account_name"),
-            account_no=request.form.get("account_no"),
+            # Un número vacío es ausencia de número, no una cadena repetible:
+            # la restricción única (compañía, account_no) solo debe comparar
+            # números realmente informados.
+            account_no=_optional_text(request.form.get("account_no")),
             iban=request.form.get("iban"),
             currency=request.form.get("currency") or None,
             gl_account_id=gl_account_id,

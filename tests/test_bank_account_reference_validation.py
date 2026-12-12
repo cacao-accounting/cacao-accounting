@@ -400,6 +400,28 @@ def test_duplicado_de_cuenta_devuelve_error_controlado():
             database.engine.dispose()
 
 
+def test_cuentas_sin_numero_no_colisionan():
+    """#2605: un número vacío es ausencia de número y no bloquea otra cuenta."""
+    application, ids = _crear_app()
+    try:
+        client = _cliente(application)
+        primera = client.post("/cash_management/bank-account/new", data=_formulario(ids, account_no=""))
+        segunda = client.post(
+            "/cash_management/bank-account/new",
+            data=_formulario(ids, account_name="Otra cuenta", account_no="   "),
+        )
+
+        assert primera.status_code == 302
+        assert segunda.status_code == 302
+        with application.app_context():
+            cuentas = database.session.execute(database.select(BankAccount)).scalars().all()
+            assert len(cuentas) == 2
+            assert {cuenta.account_no for cuenta in cuentas} == {None}
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()
+
 def test_rechaza_nombre_de_cuenta_fuera_de_limite():
     """#2087: el nombre respeta el VARCHAR(150) del modelo antes de persistir."""
     application, ids = _crear_app()

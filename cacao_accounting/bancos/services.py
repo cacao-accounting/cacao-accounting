@@ -458,6 +458,12 @@ def _validate_bank_account_gl_reference(
         )
 
 
+def _optional_text(value: str | None) -> str | None:
+    """Normaliza un campo opcional: vacío o solo espacios equivale a ausente."""
+    cleaned = (value or "").strip()
+    return cleaned or None
+
+
 def _validate_bank_account_references(
     *,
     company: str | None,
