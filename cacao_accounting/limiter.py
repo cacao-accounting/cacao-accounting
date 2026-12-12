@@ -51,6 +51,9 @@ def _crear_limiter() -> Any:
         return Limiter(
             key_func=get_remote_address,
             storage_uri=None,
+            # Conserva los límites de cada ruta si Redis deja de estar disponible.
+            # Los contadores de respaldo son locales a cada proceso.
+            in_memory_fallback_enabled=True,
         )
     return DummyLimiter()
 
@@ -60,9 +63,6 @@ limiter = _crear_limiter()
 
 def init_limiter(app: Flask) -> None:
     """Configura e inicializa el limitador de peticiones en la aplicación."""
-    if not _has_limiter:
-        return
-
     from cacao_accounting.config import TESTING_MODE
     from cacao_accounting.runtime_mode import is_truthy
 
@@ -70,6 +70,11 @@ def init_limiter(app: Flask) -> None:
         desktop = is_truthy(app.config.get("MODO_ESCRITORIO"))
     else:
         desktop = is_desktop_mode()
+
+    if not _has_limiter:
+        if not desktop:
+            raise RuntimeError("Flask-Limiter es obligatorio en modo Cloud")
+        return
 
     enabled = not desktop and not TESTING_MODE
 
