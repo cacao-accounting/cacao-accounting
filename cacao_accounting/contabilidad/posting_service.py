@@ -2442,6 +2442,11 @@ def _upsert_stock_bin(
         bin_row.reserved_qty = max(Decimal("0"), reserved_qty)
 
     if bin_row.actual_qty > 0:
+        # Contrato: valuation_rate es un snapshot a la escala 9 de la columna,
+        # no el cociente con precisión completa. El invariante verificable es
+        # valuation_rate == quantize_scale(stock_value / actual_qty, 9); el
+        # value_change conserva precisión completa porque el importe es la
+        # fuente de verdad y la tasa es derivada.
         bin_row.valuation_rate = quantize_scale(bin_row.stock_value / bin_row.actual_qty, 9)
     else:
         bin_row.valuation_rate = Decimal("0")

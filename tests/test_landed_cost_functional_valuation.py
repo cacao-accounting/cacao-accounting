@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.contabilidad.posting_service import _persist_single_allocation
+from cacao_accounting.numbers import quantize_scale
 from cacao_accounting.database import (
     Item,
     LandedCostAllocation,
@@ -90,6 +91,11 @@ def test_landed_cost_en_usd_ajusta_el_stock_en_nio(app):
 
         assert bin_actualizado.stock_value == Decimal("1360")
         assert bin_actualizado.valuation_rate == Decimal("136")
+        # Consistencia capa <-> bin <-> movimiento: la tasa persistida es el
+        # cociente cuantizado a la escala de la columna, no un valor divergente.
+        assert bin_actualizado.valuation_rate == quantize_scale(bin_actualizado.stock_value / bin_actualizado.actual_qty, 9)
+        assert movimiento.valuation_rate == bin_actualizado.valuation_rate
+        assert capa.rate == bin_actualizado.valuation_rate
         assert capa.stock_value_difference == Decimal("360")
         assert capa.rate == Decimal("136")
         assert (movimiento.qty_change, movimiento.qty_after_transaction) == (Decimal("0"), Decimal("10"))
