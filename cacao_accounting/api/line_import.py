@@ -10,9 +10,12 @@ from copy import deepcopy
 import os
 import tempfile
 import unicodedata
-import xml.etree.ElementTree as ElementTree
 import zipfile
 from typing import Any, Iterable, cast
+from xml.etree.ElementTree import ParseError
+
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 
 from flask import Blueprint, jsonify, request
 from flask.typing import ResponseReturnValue
@@ -241,8 +244,8 @@ def _xlsx_archive_is_safe(path: str) -> tuple[bool, str | None]:
             # se descarta y nunca se resuelve contra el sistema.
             for required_part in ("[Content_Types].xml", "xl/workbook.xml"):
                 try:
-                    ElementTree.fromstring(archive.read(required_part))  # nosec B314
-                except ElementTree.ParseError:
+                    ElementTree.fromstring(archive.read(required_part))
+                except (ParseError, DefusedXmlException):
                     return False, _(EL_ARCHIVO_XLSX_ESTA_DANADO_O_NO_ES_VALIDO)
     except (OSError, zipfile.BadZipFile):
         return False, _(EL_ARCHIVO_XLSX_ESTA_DANADO_O_NO_ES_VALIDO)
@@ -448,7 +451,7 @@ def parse_xlsx_lines() -> ResponseReturnValue:
         if errors:
             return jsonify({"valid": False, "rows": [], "errors": errors})
         return jsonify({"valid": True, "rows": rows, "errors": []})
-    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError):
+    except (zipfile.BadZipFile, KeyError, ParseError, DefusedXmlException):
         # #1400/#2389: openpyxl lanza KeyError cuando el OOXML no contiene las
         # partes obligatorias y ParseError cuando el XML está malformado; la
         # ruta responde 400 accionable en lugar de 500.

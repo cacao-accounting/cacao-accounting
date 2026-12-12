@@ -59,6 +59,43 @@ def test_endpoint_rechaza_zip_que_no_es_ooxml(authenticated_client):
     assert "dañado" in payload["errors"][0]["message"]
 
 
+def _entity_expansion_ooxml_bytes() -> bytes:
+    """Construye un ZIP OOXML cuyo XML obligatorio declara entidades."""
+    payload = (
+        b'<?xml version="1.0"?>\n'
+        b"<!DOCTYPE Types [\n"
+        b'  <!ENTITY lol "lol">\n'
+        b'  <!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">\n'
+        b"]>\n"
+        b"<Types>&lol2;</Types>"
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(_xlsx_bytes())) as valido, zipfile.ZipFile(buffer, "w") as archive:
+        for item in valido.infolist():
+            datos = valido.read(item.filename)
+            if item.filename == "[Content_Types].xml":
+                datos = payload
+            archive.writestr(item.filename, datos)
+    return buffer.getvalue()
+
+
+def test_endpoint_rechaza_xml_con_entidades(authenticated_client):
+    """La expansión de entidades XML se rechaza antes de llegar a openpyxl."""
+    client = authenticated_client("admin")
+
+    response = client.post(
+        "/api/line-import/parse-xlsx",
+        data={"doctype": "journal_entry", "file": (io.BytesIO(_entity_expansion_ooxml_bytes()), "entidades.xlsx")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    payload = response.get_json()
+    assert payload["valid"] is False
+    assert payload["errors"][0]["field"] == "file"
+    assert "dañado" in payload["errors"][0]["message"]
+
+
 def _malformed_ooxml_bytes() -> bytes:
     """Construye un ZIP con las partes obligatorias pero XML truncado."""
     buffer = io.BytesIO()
