@@ -426,35 +426,27 @@ class User(UserMixin, database.Model, BaseTabla):  # type: ignore[name-defined]
 
     @property
     def token(self) -> str | None:
-        """Obtiene el token de autenticación del usuario desde la caché si está disponible."""
-        if self.id:
-            try:
-                from cacao_accounting.cache import cache
+        """Obtiene el token volátil de esta instancia, sin leerlo de la caché.
 
-                cached_token = cache.get(f"jwt_token:{self.id}")
-                if cached_token:
-                    return str(cached_token)
-            except Exception as exc:
-                # The optional cache must not prevent authentication checks from using their fallback.
-                LOGGER.warning("JWT token cache read failed (%s)", type(exc).__name__)
+        El JWT vigente nunca se persiste en claro en la caché: la huella
+        ``api_token_hash`` es la autoridad de validación y el valor volátil
+        solo vive en la instancia que lo emitió durante la solicitud.
+        """
         return getattr(self, "_token_volatile", None)
 
     @token.setter
     def token(self, value: str | None) -> None:
-        """Guarda la huella del JWT vigente y lo publica en la caché si está disponible."""
+        """Guarda la huella del JWT vigente; al revocarlo purga legados de la caché."""
         self._token_volatile = value
         self.api_token_hash = hashlib.sha256(value.encode("utf-8")).hexdigest() if value else None
-        if self.id:
+        if value is None and self.id:
             try:
                 from cacao_accounting.cache import cache
 
-                if value is None:
-                    cache.delete(f"jwt_token:{self.id}")
-                else:
-                    cache.set(f"jwt_token:{self.id}", value, timeout=8 * 3600)
+                cache.delete(f"jwt_token:{self.id}")
             except Exception as exc:
                 # Credential-version checks revoke stale JWTs even when cache cleanup is unavailable.
-                LOGGER.warning("JWT token cache update failed (%s)", type(exc).__name__)
+                LOGGER.warning("JWT token cache cleanup failed (%s)", type(exc).__name__)
 
     def token_matches(self, candidate: str | None) -> bool:
         """Compara un JWT con la huella persistida, sin depender de la caché.

@@ -26,6 +26,7 @@ from cacao_accounting.database import (
 )
 from cacao_accounting.runtime_mode import is_desktop_mode
 from cacao_accounting.external_urls import external_url
+from cacao_accounting.limiter import limiter
 from cacao_accounting.decorators import verifica_permiso, modulo_activo, exige_acceso_compania
 from cacao_accounting.contabilidad.balance_confirmation import (
     create_balance_confirmation,
@@ -651,6 +652,7 @@ def cancelar_confirmacion(confirmation_id: str):
 
 
 @balance_confirmations_bp.route("/confirm-balance/<token>", methods=["GET"])
+@limiter.limit("60 per minute")
 def public_confirm_balance(token: str):
     """Página segura de acceso externo para ver e interactuar con la confirmación."""
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -793,6 +795,7 @@ def _validate_public_credentials(invitation: Any, email_input: str, code_input: 
 
 
 @balance_confirmations_bp.route("/confirm-balance/<token>/verify", methods=["POST"])
+@limiter.limit("20 per minute")
 def public_confirm_balance_verify(token: str):
     """Procesa el formulario de verificación de identidad externa."""
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -942,6 +945,7 @@ def _validated_public_response() -> tuple[str, str] | None:
 
 
 @balance_confirmations_bp.route("/confirm-balance/<token>/respond", methods=["POST"])
+@limiter.limit("20 per minute")
 def public_confirm_balance_respond(token: str):
     """Procesa el formulario definitivo de respuesta (convalidación o discrepancia)."""
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()

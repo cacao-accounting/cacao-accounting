@@ -488,6 +488,19 @@ def _require_print_admin() -> None:
 
 
 def _is_print_admin() -> bool:
+    """Indica si el usuario actual administra el sistema.
+
+    Aplica la misma política general de ``admin.services.is_system_admin_user``:
+    clasificación ``admin`` o rol ``admin`` vigente, siempre con el usuario
+    activo. Antes solo el rol contaba y un administrador por clasificación
+    recibía 403 en impresión pese a administrar el resto del sistema.
+    """
+    if not current_user or not getattr(current_user, "is_authenticated", False):
+        return False
+    if getattr(current_user, "active", None) is not True:
+        return False
+    if getattr(current_user, "classification", None) == "admin":
+        return True
     user_id = _current_user_id()
     admin_role = database.session.execute(select(Roles).filter_by(name="admin")).scalars().first()
     if admin_role is None:
