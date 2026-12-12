@@ -130,9 +130,14 @@ públicos por token, `ecd97f2a`), SEC-025 (overrides npm `unzipper`/`cross-spawn
 `findings.md`: opt-in de llamantes internos en servicios de pago, `public_token` impreso en
 el documento y `glob`/`minimatch` hasta que exceljs/mocha admitan los majors corregidos.
 
-La condición de cierre de esta sesión es doble y verificable: la suite `-m database` contra
-PostgreSQL y el CI completo de GitHub en verde sobre el HEAD final. Hasta disponer de esa
-evidencia no se declara finalizada la auditoría.
+Evidencia de cierre de esta sesión (2026-12-12): suite `-m database` contra PostgreSQL local
+con reset limpio, **321 passed y 7 skipped**; y corrida de CI de GitHub `48989855645` sobre
+`b0cb8c4c` en éxito completo (lint de Python y JavaScript, `databases/engines`,
+`cache-isolation`, pytest 3.13 completo, 3.13 Desktop y 3.14 completo). Las corridas
+canceladas por concurrencia entre push y PR no se cuentan como evidencia. Con posterioridad
+a esa corrida, la sesión paralela que comparte el repositorio siguió incorporando commits
+(entre ellos el aislamiento de configuración contable por compañía, `0313a7f9`), cuyas
+propias corridas de CI les corresponden.
 
 ## Conclusión
 

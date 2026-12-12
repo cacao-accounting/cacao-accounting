@@ -137,10 +137,13 @@ lint `2a09213f` ya commiteado).
   documental en verde en SQLite (69 passed en el subconjunto afectado); `npm ci` +
   `npm test` en verde (238 passing); flake8/ruff/pydocstyle/black/mypy/complexipy/bandit
   sobre los archivos editados sin errores.
-- **PostgreSQL:** suite `-m database` contra PostgreSQL local con reset previo, espejo del
-  job `databases/engines` del CI (resultado en el informe final).
-- **CI de GitHub:** condición de cierre de esta sesión — no se declara finalizado hasta ver
-  verde la corrida sobre el commit final (la corrida de `ecd97f2a` es `48984473290`).
+- **PostgreSQL:** suite `-m database` contra PostgreSQL local con reset limpio (base creada
+  desde cero), espejo del job `databases/engines` del CI: **321 passed, 7 skipped**.
+- **CI de GitHub:** corrida `48989855645` sobre `b0cb8c4c` en **verde completo** (lint de
+  Python y JavaScript, `databases/engines`, `cache-isolation`, y pytest en 3.13 completo,
+  3.13 Desktop y 3.14 completo). Las corridas previas canceladas por concurrencia push/PR
+  no se cuentan como evidencia; la sesión paralela que comparte el árbol siguió commiteando
+  después (`0313a7f9`), con sus propias corridas.
 
 ## Pendiente / fuera de esta sesión
 
