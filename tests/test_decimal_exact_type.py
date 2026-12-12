@@ -475,3 +475,16 @@ def test_agregados_exactos_en_el_motor_configurado():
         finally:
             metadata.drop_all(engine)
             engine.dispose()
+
+
+def test_el_esquema_de_pruebas_incluye_los_check_canonicos(app):
+    """El esquema que usa la suite no omite la defensa canónica de SQLite."""
+    from cacao_accounting.database import database
+
+    with app.app_context():
+        ddl = database.session.execute(
+            database.select(database.text("sql"))
+            .select_from(database.text("sqlite_master"))
+            .where(database.text("name = 'gl_entry'"))
+        ).scalar_one()
+    assert "decimal_is_canonical" in ddl

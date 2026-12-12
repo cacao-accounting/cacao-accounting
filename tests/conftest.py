@@ -16,10 +16,8 @@ import pytest
 from argon2 import PasswordHasher
 from flask import Flask
 from sqlalchemy import create_engine, inspect, or_, select, text
-from sqlalchemy.dialects import sqlite as sqlite_dialect
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-from sqlalchemy.schema import CreateIndex, CreateTable
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
@@ -52,22 +50,25 @@ _sqlite_schema_template: sqlite3.Connection | None = None
 _create_all_original = database.create_all
 
 
-def _sqlite_schema_ddl() -> str:
-    """Compila una sola vez el DDL completo del esquema para el motor SQLite."""
-    dialect = sqlite_dialect.dialect()
-    statements: list[str] = []
-    for table in database.metadata.tables.values():
-        statements.append(str(CreateTable(table).compile(dialect=dialect)))
-        statements.extend(str(CreateIndex(index).compile(dialect=dialect)) for index in table.indexes)
-    return ";\n".join(statements) + ";\n"
+_sqlite_template_engine = None
 
 
 def _schema_template_connection() -> sqlite3.Connection:
-    """Devuelve la base SQLite en memoria con el esquema, construida una sola vez."""
-    global _sqlite_schema_template
+    """Devuelve la base SQLite en memoria con el esquema, construida una sola vez.
+
+    Se usa ``create_all`` sobre un motor SQLAlchemy real (no DDL compilado a
+    mano) para que se disparen los eventos ``before_create``/``after_create``
+    que agregan los CHECK canónicos decimales: el esquema de la suite debe
+    incluir las mismas defensas que el esquema de producción (#2596/#2598).
+    """
+    global _sqlite_schema_template, _sqlite_template_engine
     if _sqlite_schema_template is None:
-        connection = sqlite3.connect(":memory:")
-        connection.executescript(_sqlite_schema_ddl())
+        from sqlalchemy import create_engine
+
+        engine = create_engine("sqlite://")
+        database.metadata.create_all(engine)
+        _sqlite_template_engine = engine
+        connection = engine.raw_connection().driver_connection
         connection.commit()
         _sqlite_schema_template = connection
     return _sqlite_schema_template
