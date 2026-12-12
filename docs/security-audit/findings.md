@@ -392,10 +392,11 @@ secretos/configuración/auth). Los hallazgos nuevos continúan la numeración SE
   "no existe/no está pendiente" de "sin autorización", lo que permite sondear identificadores. El
   motor revalida permisos e independencia en `approve`/`reject` (no es BOLA) y los identificadores
   son ULID no adivinables: aceptado como riesgo menor de información.
-- **JWT en claro en la caché:** `User.token` publica el JWT vigente en la caché con TTL 8 h; la
-  autoridad de validación sigue siendo la huella SHA-256 persistida (`token_matches` con
-  `hmac.compare_digest`). Redis es infraestructura de confianza; la fuga requeriría compromiso del
-  propio caché. Aceptado; mejora opcional: cachear la huella en lugar del token.
+- **JWT en claro en la caché:** `User.token` publicaba el JWT vigente en la caché con TTL 8 h; la
+  autoridad de validación es la huella SHA-256 persistida (`token_matches` con
+  `hmac.compare_digest`). Durante esta auditoría la remediación SEC-022 eliminó el JWT en claro de
+  la caché; el valor volátil vive solo en la instancia que lo emitió y la huella sigue siendo la
+  autoridad. Resuelto por SEC-022 (ver abajo).
 - **Token público de validación en claro** (`printing/validation.py`): `public_token` se almacena
   sin digest y se busca por igualdad. No se migra ahora: los códigos QR ya impresos dejarían de
   validar; requiere plan de coexistencia (digest nuevo + token legado) documentado para una
@@ -408,7 +409,8 @@ secretos/configuración/auth). Los hallazgos nuevos continúan la numeración SE
   despliegue en esta auditoría.
 - **`_is_print_admin` solo evalúa el rol `admin`** mientras el resto de `/admin` acepta
   clasificación `admin` O rol. Divergencia fail-closed (un admin por clasificación sin rol recibe
-  403); unificación recomendada como hardening futuro.
+  403); unificación recomendada como hardening futuro. Resuelto por SEC-023 durante esta misma
+  auditoría.
 - **CSP con CDN externo** (`cdn.jsdelivr.net` en `script-src`/`style-src`/`connect-src`): además de
   `unsafe-inline`/`unsafe-eval` (SEC-008), la lista blanca de CDN incorpora confianza en un tercero.
   Evaluado como endurecimiento pendiente junto a SEC-008.
