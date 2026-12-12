@@ -14,13 +14,13 @@ services:
       - CACAO_USER=${CACAO_USER:-cacao}
       - CACAO_PSWD=${CACAO_PSWD:-}
       - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set}
+      - CACAO_PUBLIC_BASE_URL=${CACAO_PUBLIC_BASE_URL:-}
+      - CACAO_TRUSTED_HOSTS=${CACAO_TRUSTED_HOSTS:-}
       - ENV=production
       - FLASK_ENV=production
     depends_on:
       db:
         condition: service_healthy
-      cache:
-        condition: service_started
 
   db:
     image: postgres:16-alpine
