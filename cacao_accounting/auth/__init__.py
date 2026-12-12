@@ -6,6 +6,7 @@
 # Libreria estandar
 # --------------------------------------------------------------------------------------
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 # ---------------------------------------------------------------------------------------
 # Librerias de terceros
@@ -375,11 +376,26 @@ def cerrar_sesion():  # pragma: no cover
     return resp
 
 
+_UNSAFE_REDIRECT_CHARS = ("\n", "\r", "\t", "\\")
+
+
 def _safe_redirect_target(target: str | None) -> str:
-    """Devuelve una URL relativa segura o el inicio del dashboard."""
-    if target and target.startswith("/") and not target.startswith("//"):
-        return target
-    return url_for("cacao_app.pagina_inicio")
+    """Devuelve una URL relativa segura o el inicio del dashboard.
+
+    Rechaza rutas relativas a la autoridad (``//host``), backslashes y
+    caracteres de control: los navegadores normalizan ``/\\host`` como
+    ``//host`` y convertirían el destino en una redirección abierta.
+    """
+    value = str(target or "")
+    for candidate in (value, unquote(value)):
+        if not candidate.startswith("/") or candidate.startswith("//"):
+            return url_for("cacao_app.pagina_inicio")
+        if any(character in candidate for character in _UNSAFE_REDIRECT_CHARS):
+            return url_for("cacao_app.pagina_inicio")
+        parsed = urlsplit(candidate)
+        if parsed.scheme or parsed.netloc:
+            return url_for("cacao_app.pagina_inicio")
+    return value
 
 
 @login.route("/auth/company", methods=["GET", "POST"])
@@ -504,6 +520,12 @@ def _handle_password_change(profile_form: Any, password_form: Any) -> ResponseRe
         return _render_profile(profile_form, password_form)
 
     current_user.password = proteger_passwd(password_form.new_password.data)
+    # Cambiar la contraseña revoca las demás sesiones y credenciales API del
+    # usuario; la sesión actual se conserva actualizando su versión.
+    nueva_version = int(current_user.auth_version or 0) + 1
+    current_user.auth_version = nueva_version
+    current_user.token = None
+    session["_auth_version"] = nueva_version
     database.session.commit()
     flash(_("Contraseña actualizada correctamente."), "success")
     return redirect(url_for("login.profile"))
