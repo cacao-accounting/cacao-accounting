@@ -23,12 +23,17 @@ def obtener_lista_entidades_por_id_razonsocial():
     from flask_login import current_user
     from cacao_accounting.auth.permisos import Permisos
     from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+    from cacao_accounting.runtime_mode import is_desktop_mode
 
     if not getattr(current_user, "is_authenticated", False):
         return [("", "")]
 
     permisos = Permisos(modulo=obtener_id_modulo_por_nombre("accounting"), usuario=current_user.id)
-    authorized_companies = None if permisos.administrador else tuple(permisos.obtener_companias_autorizadas())
+    # #1828: el bypass de administrador es exclusivo de Desktop. En Cloud el
+    # alcance se limita a las compañías otorgadas explícitamente.
+    authorized_companies = (
+        None if (permisos.administrador and is_desktop_mode()) else tuple(permisos.obtener_companias_autorizadas())
+    )
     return _lista_entidades_cacheada(authorized_companies)
 
 

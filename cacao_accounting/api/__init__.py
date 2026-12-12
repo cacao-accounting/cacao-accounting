@@ -527,8 +527,6 @@ def _require_attachment_master_access(normalized_type: str, reference_id: str, a
     )
     if not companies:
         abort(403)
-    if getattr(current_user, "classification", None) == "admin":
-        return True
     for company in companies:
         try:
             exige_acceso_compania(master_module, company, action)
@@ -556,9 +554,6 @@ def _require_attachment_reference_access(reference_type: str, reference_id: str,
 
     if action == "editar" and not document_allows_attachment_edit(document):
         abort(403)
-
-    if getattr(current_user, "classification", None) == "admin":
-        return
 
     module = _module_for_document_type(normalized_type)
     if not module:
@@ -664,8 +659,6 @@ def _require_inventory_image_access(action: str = "consultar") -> None:
     Inventario; la lectura requiere ``consultar``, igual que la vista de
     detalle del artículo.
     """
-    if getattr(current_user, "classification", None) == "admin":
-        return
     module_id = obtener_id_modulo_por_nombre("inventory")
     permisos = Permisos(modulo=module_id, usuario=current_user.id)
     permission = {"consultar": "consultar", "editar": "editar"}[action]
@@ -837,7 +830,7 @@ def _search_select_company_scope(doctype: str, filters: dict[str, list[str]]) ->
     company_scope: set[str] = {
         str(company.code)
         for company in database.session.execute(scope_entities).scalars()
-        if getattr(current_user, "classification", None) == "admin" or user_can_access_company(current_user, company)
+        if user_can_access_company(current_user, company)
     }
     return _filter_company_scope_for_catalog(company_scope, doctype, filters)
 
@@ -929,8 +922,6 @@ def _puede_consultar_modulo_compania(modulo: str, company: str | None) -> bool:
     if not autenticado:
         return False
     permisos = Permisos(modulo=obtener_id_modulo_por_nombre(modulo), usuario=current_user.id)
-    if permisos.administrador:
-        return True
     if not permisos.consultar:
         return False
     if company is None:

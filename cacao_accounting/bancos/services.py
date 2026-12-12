@@ -2142,8 +2142,6 @@ def _petty_cash_fund_in_cash_scope(petty_cash_id: str) -> bool:
     if fund is None:
         return False
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("cash"), usuario=current_user.id)
-    if permissions.administrador:
-        return True
     return bool(permissions.consultar and permissions.tiene_acceso_compania(fund.company))
 
 
@@ -2560,9 +2558,13 @@ def _apply_cash_company_scope(base_query: Any, model: Any) -> Any:
 
 def _cash_period_company() -> str | None:
     """Resolve the sole authorized company used by cash period filters."""
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
     period_company: str | None = request.args.get("company")
-    if period_company or getattr(current_user, "classification", None) == "admin":
+    if period_company:
         return period_company
+    if getattr(current_user, "classification", None) == "admin" and is_desktop_mode():
+        return None
     companies = _cash_authorized_companies()
     return companies[0] if len(companies) == 1 else period_company
 

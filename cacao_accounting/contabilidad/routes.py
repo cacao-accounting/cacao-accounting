@@ -158,8 +158,6 @@ def _accounting_company_scope(query, company_column, action: str = "consultar"):
     from cacao_accounting.auth.permisos import Permisos
 
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("accounting"), usuario=current_user.id)
-    if permissions.administrador:
-        return query
     permission_name = {"consultar": "consultar", "crear": "crear", "editar": "editar"}.get(action, "consultar")
     companies = permissions.obtener_companias_autorizadas() if getattr(permissions, permission_name, False) else []
     if not companies:

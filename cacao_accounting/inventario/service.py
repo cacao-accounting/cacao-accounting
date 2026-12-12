@@ -58,6 +58,7 @@ from cacao_accounting.database import (
     obtiene_texto_unico,
 )
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+from cacao_accounting.runtime_mode import is_desktop_mode
 
 from cacao_accounting.decorators import exige_acceso_compania
 
@@ -717,7 +718,7 @@ def _inventory_editable_companies() -> set[str] | None:
     if not autenticado:
         return None
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("inventory"), usuario=current_user.id)
-    if permissions.administrador:
+    if permissions.administrador and is_desktop_mode():
         return None
     if not permissions.editar:
         return set()
@@ -1173,7 +1174,7 @@ def _item_accounts_para(alcanze_editable: bool, item_code: str) -> list[ItemAcco
     if not autenticado:
         return []
     permissions = Permisos(modulo=obtener_id_modulo_por_nombre("inventory"), usuario=current_user.id)
-    if permissions.administrador:
+    if permissions.administrador and is_desktop_mode():
         return list_item_account_rows(item_code)
     if alcanze_editable and not permissions.editar:
         return []
