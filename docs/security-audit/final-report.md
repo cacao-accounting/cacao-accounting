@@ -1,5 +1,12 @@
 # Informe final de la auditoría de seguridad
 
+> **Auditoría independiente posterior en curso:** el informe histórico que sigue no es el
+> dictamen del árbol actual. La revisión iniciada en `3817318f` identificó SEC-029 a
+> SEC-033 y remediaciones adicionales de SEC-007/009; sus resultados y limitaciones se
+> registran en `progress.md` y `findings.md`. Se integró el remoto hasta `751af3aa`.
+> La suite completa del candidato, las verificaciones del contenedor y PostgreSQL y el CI
+> del candidato final aún no se han confirmado. No se ha aprobado la liberación.
+
 ## Alcance efectivo
 
 Auditoría integral de seguridad del código fuente de Cacao Accounting (Flask, SQLite/PostgreSQL,

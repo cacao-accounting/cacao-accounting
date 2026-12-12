@@ -1,5 +1,39 @@
 # Progreso de la auditoría de seguridad
 
+## Auditoría independiente en curso — 2026-12-12
+
+- **SHA inicial:** `3817318f65c890b58b8fcf0fafb4c24b8ad6da6a`.
+- Durante la auditoría se incorporaron por fast-forward los commits remotos `3eb0a10a`,
+  `1a8e9b73` y `9ca7c593`, sin incluir ni revertir el trabajo paralelo local.
+- El CI de `9ca7c593` falló en cinco casos de conciliación/cancelación por claves
+  foráneas del tercero vacío en GL. Se incorporó después `751af3aa` y los cinco casos
+  pasaron localmente; el CI de ese commit seguía en curso al consultar sus resultados.
+- Las revisiones previas se usan como referencia, no como evidencia de esta revisión.
+- Se reprodujo la exposición del listado de cierres a administradores Cloud sin concesión
+  sobre la compañía (SEC-029). Las pruebas negativas fallaron antes de aplicar el filtro.
+- Se reprodujo la generación de enlaces de recuperación con un Host arbitrario cuando Cloud
+  no tiene base pública ni hosts confiables (SEC-007, remediación adicional).
+- El entrypoint invocaba `db migrate` al arrancar, sin el paso explícito exigido (SEC-030).
+- Redis inaccesible producía HTTP 500 en una ruta limitada; se está verificando el respaldo
+  local de Flask-Limiter (SEC-031).
+- El Dockerfile reinstalaba versiones Cloud anteriores a los pins de `requirements.txt`
+  (SEC-032). `npm audit --audit-level=moderate` informó cero vulnerabilidades; `pip-audit`
+  no está instalado en este entorno. No se ha compilado la imagen.
+- Se interrumpieron dos suites iniciadas antes de finalizar los cambios o integrar el
+  remoto: no representaban un único árbol. Se inició otra sobre `751af3aa` y los cambios
+  locales, con cuatro workers y temporales aislados; su resultado está pendiente.
+- Tras integrar el remoto, las suites dirigidas a sus cambios dieron 56 passed, 10 skipped.
+- Pylint predeterminado falla con observaciones preexistentes en los módulos editados. Se
+  comparó `balance_confirmation_bp.py` con el SHA inicial y las mismas nueve observaciones
+  ya estaban presentes. Pylint `--errors-only`, flake8, ruff, mypy, black, pydocstyle,
+  complexipy y Bandit pasaron en los alcances verificados; no equivale a un pylint limpio.
+- La suite JavaScript fuera del sandbox dio 237 passed y un fallo de formato de fecha: el
+  locale Windows produce `p. m.` y la expresión de la prueba solo admite `PM` o formato de
+  24 horas. La ejecución en sandbox además impedía crear un proceso Node.
+- El trabajo paralelo en pruebas de inventario se conserva y queda fuera de esta auditoría.
+- Commits de seguridad: `46427dae`, `d2b3817d`, `6be14db5`, `938be1a5` y
+  `bcb3adb5`. La versión preliminar se actualizó en `bfd0fd14`.
+
 - **SHA inicial:** `ff3c0661c53f543b10b7c3a6c44932e2279493d6`
 - **HEAD durante la auditoría:** `0ebbd747` (trabajo paralelo de otra sesión sobre
   `AGENTS.md`, `SESSIONS.md` y la migración base; no se revirtió ni se alteró).

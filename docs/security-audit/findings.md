@@ -666,3 +666,99 @@ numeración.
   pruebas. La marca de Sonar puede persistir mientras el analizador no modele
   el saneador; no se añadió una supresión `NOSONAR` porque ocultaría la
   validación real.
+
+## SEC-029 · Cierres fiscales de compañías no concedidas
+
+- **Categoría y severidad:** aislamiento multiempresa, alta en Cloud.
+- **Componente:** `fiscal_year_closing_list`, `contabilidad/routes.py`.
+- **Causa e impacto:** excepción de alcance global para administradores; se exponen fechas,
+  números, referencias, estados y montos de cierres de otras compañías.
+- **Reproducción:** dos compañías y administrador con concesión solo en una; las pruebas
+  negativas en `test_fiscal_year_closing_company_scope.py` fallaron antes del cambio.
+- **Corrección:** aplicar el alcance contable por compañía también al listado de cierres;
+  Desktop conserva el comportamiento de administrador para su compañía única.
+- **Pruebas:** dos pruebas negativas y las pruebas existentes de lectura legítima y filtro.
+- **Estado:** corrección `46427dae`; suite completa y CI final pendientes.
+
+## SEC-030 · Migración automática al arrancar el contenedor
+
+- **Categoría y severidad:** integridad y despliegue, alta.
+- **Componente:** `docker-entry-point.sh`.
+- **Causa e impacto:** `db migrate` se ejecutaba al iniciar, incluso con bases existentes,
+  sin el proceso de aprobación y respaldo exigido por la política de esquema.
+- **Reproducción:** inspección del entrypoint y prueba del contrato de arranque que falló
+  antes de retirar el comando. No se ejecutó DDL ni se utilizó una base real.
+- **Corrección:** retirar la migración implícita; el servidor verifica el esquema y el
+  operador aplica migraciones por separado tras el procedimiento aprobado.
+- **Prueba:** `tests/test_container_schema_startup_contract.py`.
+- **Estado:** corrección `938be1a5`; verificación de imagen pendiente.
+
+## SEC-031 · Redis indisponible interrumpe las rutas limitadas
+
+- **Categoría y severidad:** disponibilidad, media.
+- **Componente:** `limiter.py` y Compose.
+- **Causa e impacto:** el almacenamiento remoto del limitador no tenía respaldo y Compose
+  exigía el arranque de Redis. Una ruta con límite devolvió 500 con Redis inaccesible.
+- **Corrección:** respaldo del limitador en memoria y eliminación de la dependencia de
+  arranque de Redis. En una caída, los contadores de respaldo son por proceso.
+- **Prueba:** `tests/test_limiter_redis_outage.py`, que verifica servicio y HTTP 429.
+- **Estado:** corrección `6be14db5`; suite completa y CI final pendientes.
+
+## SEC-007 · Remediación adicional en Cloud
+
+- **Reproducción propia:** sin base pública ni hosts confiables se generaba un enlace de
+  recuperación con el Host controlado por la petición.
+- **Corrección local:** rechazar la construcción del enlace en Cloud si no existe base pública
+  ni lista de hosts confiables; Desktop conserva su comportamiento local.
+- **Prueba:** `tests/test_external_urls_and_host.py`; corrección `d2b3817d`.
+
+## SEC-032 · Imagen instala versiones distintas de las declaradas
+
+- **Categoría y severidad:** cadena de suministro, media (desviación de versión, sin CVE
+  específico confirmado para esas versiones).
+- **Componente:** `Dockerfile`.
+- **Causa e impacto:** tras instalar `requirements.txt`, el build reinstalaba versiones
+  anteriores de Flask-Limiter, Flask-Caching, Redis y psycopg, sin respetar el conjunto
+  fijado y auditado por el proyecto.
+- **Reproducción:** `tests/test_container_dependency_contract.py` falló al comparar el
+  pin de psycopg y el Dockerfile antes del cambio.
+- **Corrección:** instalar las dependencias Cloud desde `requirements.txt` y compilar
+  `psycopg[c]` con el mismo pin. La compilación real de la imagen queda pendiente si
+  Docker no está disponible.
+- **Estado:** corrección `938be1a5`; compilación de imagen pendiente.
+
+## SEC-009 · Defensa adicional en la imagen OCI
+
+- El proxy y Waitress comparten contenedor, pero Waitress escuchaba por defecto en todas
+  las interfaces de la red del contenedor. El Dockerfile ahora configura loopback por
+  defecto; `CACAO_HOST` continúa permitiendo una configuración explícita del operador.
+- La exposición directa del servidor en otras topologías sigue siendo un riesgo de
+  despliegue: `ProxyFix` solo es seguro detrás de un proxy confiable que sanee cabeceras.
+- **Prueba de configuración:** `tests/test_container_dependency_contract.py`. Corrección
+  `938be1a5`; falta verificar la imagen construida.
+
+## Alertas Sonar recibidas durante la auditoría
+
+- **Open redirect en `cash_forecast_entry_add`, `entry_delete` y `entry_edit`:** las tres
+  rutas pasan `next` por `_safe_next_url` y `safe_internal_redirect_path` antes de llamar
+  `redirect`. Una prueba HTTP parametrizada ejerció cada ruta con `//evil.example`,
+  barra invertida y tabulador, verificó el destino interno de respaldo y comprobó que
+  una ruta interna legítima se conserva. **12 casos pasaron.** La alerta es un falso
+  positivo en el código evaluado; no se suprimió la regla del analizador.
+- **Posible `None` en `contabilidad/routes.py` (línea 250 del SHA inicial):**
+  `_enforce_counter_series_scope` llama `abort(404)` si la serie no existe, antes de
+  acceder a `serie.company`. Una prueba con base SQLite real confirmó que se lanza
+  `NotFound`. La alerta es un falso positivo; no se modificó la guarda para silenciarla.
+
+## SEC-033 · Cloud omite el limitador si falta la dependencia
+
+- **Categoría y severidad:** autenticación y control de abuso, alta en Cloud.
+- **Componente:** `limiter.init_limiter`.
+- **Causa e impacto:** el fallback `DummyLimiter` permitía arrancar Cloud sin
+  Flask-Limiter, por lo que las rutas protegidas perdían sus límites sin aviso.
+- **Reproducción:** la prueba `test_cloud_does_not_start_without_the_rate_limiter`
+  falló antes de la corrección simulando la ausencia del paquete.
+- **Corrección:** Cloud rechaza el arranque sin Flask-Limiter; Desktop conserva su
+  operación sin ese paquete. La falla de Redis con el paquete instalado se aborda en
+  SEC-031 con límites locales.
+- **Pruebas:** `tests/test_limiter_redis_outage.py`; corrección `6be14db5`.
