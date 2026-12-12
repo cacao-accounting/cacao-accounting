@@ -88,9 +88,14 @@ class UTCDateTime(TypeDecorator):
         """Valida el instante de dominio y lo convierte a UTC antes de persistir."""
         if value is None:
             return None
+        if isinstance(value, str):
+            texto = value[:-1] + "+00:00" if value.endswith("Z") else value
+            try:
+                value = datetime.fromisoformat(texto)
+            except ValueError as error:
+                raise ValueError(f"Valor de instante no reconocido: {value!r}") from error
         if not isinstance(value, datetime):
-            # Literales de texto usados en filtros se envían tal cual.
-            return value
+            raise TypeError(f"Tipo no admitido para un instante: {type(value).__name__}")
         instante = as_utc(value)
         if dialect.name in {"sqlite", "mysql"}:
             # Ambos motores almacenan UTC sin offset; se repone al leer.
