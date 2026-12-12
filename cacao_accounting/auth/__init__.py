@@ -380,10 +380,10 @@ _UNSAFE_REDIRECT_CHARS = ("\n", "\r", "\t", "\\")
 
 
 def _safe_redirect_target(target: str | None) -> str:
-    """Devuelve una URL relativa segura o el inicio del dashboard.
+    r"""Devuelve una URL relativa segura o el inicio del dashboard.
 
     Rechaza rutas relativas a la autoridad (``//host``), backslashes y
-    caracteres de control: los navegadores normalizan ``/\\host`` como
+    caracteres de control: los navegadores normalizan ``/\host`` como
     ``//host`` y convertirían el destino en una redirección abierta.
     """
     value = str(target or "")

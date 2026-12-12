@@ -69,7 +69,9 @@ def resolve_host(configured: str | None = None, *, desktop: bool | None = None) 
         return configured
     if desktop is None:
         desktop = detect_desktop_mode()
-    return "127.0.0.1" if desktop else "0.0.0.0"
+    # En Cloud el proceso debe ser alcanzable por el proxy/contenedor (0.0.0.0);
+    # en Desktop solo loopback. ``CACAO_HOST`` permite fijar otra interfaz.
+    return "127.0.0.1" if desktop else "0.0.0.0"  # nosec B104
 
 
 HOST = resolve_host(environ.get("CACAO_HOST"))
