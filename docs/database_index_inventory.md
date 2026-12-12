@@ -52,8 +52,7 @@ Los 6 UNIQUE parciales ausentes en MySQL son `uq_approval_pending_review`,
 `uq_naming_series_default_company`, `uq_naming_series_default_global` y
 `uq_petty_cash_account_default_company`. MySQL no soporta índices parciales: es una
 divergencia funcional preexistente entre motores, no una redundancia. No se elimina
-ninguna garantía de SQLite/PostgreSQL por ello; queda como seguimiento específico para
-decidir si MySQL requiere un mecanismo alternativo.
+ninguna garantía de SQLite/PostgreSQL por ello; el seguimiento específico es #2608.
 
 ## Candidatos por prefijo: conservados hasta medición
 
