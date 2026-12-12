@@ -31,7 +31,7 @@ COPY requirements.txt .
 RUN /usr/bin/python3.12 -m pip --no-cache-dir install --prefix=/install -r requirements.txt 
 RUN /usr/bin/python3.12 -m pip --no-cache-dir install --prefix=/install \
         "Flask-Limiter[redis]==3.8.0" "flask-caching==2.4.0" \
-        "python-magic==0.4.27" "redis==7.4.0" "PyMySQL==1.1.3"
+        "python-magic==0.4.27" "redis==7.4.0"
 
 # Paso de compilación explícito del driver PostgreSQL por defecto (psycopg 3).
 # Se instala siempre desde el sdist de `psycopg-c` para compilar la extensión C

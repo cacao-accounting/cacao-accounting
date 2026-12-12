@@ -57,7 +57,7 @@ cada columna:
   que convertiría importes fraccionarios a `REAL`. Cada conexión registra las
   funciones `decimal_add`, `decimal_sub`, `decimal_mul`, `decimal_neg` y
   `decimal_is_canonical`, y el agregado/ventana `decimal_sum`.
-- **PostgreSQL y MySQL:** se conserva `NUMERIC`/`DECIMAL(precision, scale)` con
+- **PostgreSQL:** se conserva `NUMERIC`/`DECIMAL(precision, scale)` con
   lectura y escritura como `Decimal`.
 - **Validación común:** los tres motores rechazan `NaN`, infinito, `float`,
   valores fuera de rango y valores con dígitos significativos fuera de la

@@ -258,18 +258,7 @@ bash run_test.sh
 
 ##### Configurar Base de datos para pruebas
 
-El proyecto se prueba con SQLite, MySQL 8, Postgresql 13 y MS SQL Server.
-
-###### MySQL
-
-Para crear una base de datos de pruebas ejecutar los siguientes queries en MySQL:
-
-```sql
-CREATE DATABASE IF NOT EXISTS cacao;
-CREATE USER IF NOT EXISTS 'cacao' IDENTIFIED BY 'cacao';
-GRANT ALL PRIVILEGES ON cacao.* TO 'cacao';
-FLUSH PRIVILEGES;
-```
+El proyecto se prueba con SQLite (Desktop) y PostgreSQL (Cloud).
 
 ###### Postgresql
 

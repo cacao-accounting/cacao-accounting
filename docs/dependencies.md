@@ -20,7 +20,6 @@
 | loguru               |          MIT License          |                                                               Python logging made (stupidly) simple |
 | psycopg              |          LGPL-3.0 License     |                                                                        PostgreSQL interface library |
 | pyjwt                |          MIT License          |                                                             JSON Web Token implementation in Python |
-| PyMySQL              |          MIT License          |                                                                            Pure Python MySQL Driver |
 | python-ulid          |          MIT License          |                                            Universally unique lexicographically sortable identifier |
 | redis                |          MIT License          |                                                Python client for Redis database and key-value store |
 | sqlalchemy           |          MIT License          |                                                                        Database Abstraction Library |

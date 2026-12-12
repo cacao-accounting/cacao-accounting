@@ -60,24 +60,3 @@ or explicitly:
 postgresql+psycopg://user:password@host:port/dbname
 ```
 
-### MySQL:
-
-Once installed [MySQL](https://docs.sqlalchemy.org/en/20/dialects/mysql.html) you can setup a database for your Cacao Accounting
-setup with
-
-```sql
-CREATE DATABASE IF NOT EXISTS cacaoaccounting;
-CREATE USER IF NOT EXISTS 'cacaodbuser' IDENTIFIED BY 'cacaopswd';
-GRANT ALL PRIVILEGES ON cacaoaccounting.* TO 'cacaodbuser';
-FLUSH PRIVILEGES;
-```
-
-MySQL Connection string example:
-
-```
-mysql+pymysql://<username>:<password>@<host>/<dbname>
-```
-
-!!! info
-
-    Cacao Accounting is tested with MySQL version 8.

@@ -63,4 +63,4 @@ cacaoctl version
 ```
 
 Once Cacao Accounting is installed and the `cacaoctl` tool is available in `/opt/cacao-accounting/venv/bin/cacaoctl` you can continue to setup your database service, you can
-choose [PostgreSQL](py_database_psql.md) and [MySQL](py_database_mysql.md).
+choose [PostgreSQL](py_database_psql.md) for Cloud or SQLite for Desktop.

@@ -15,7 +15,7 @@ You can install Cacao Accounting in a dedicated server as a Python Package hoste
 
 You can install Cacao Accounting in any Linux OS that supports:
 
-- A compatible database server: PostgreSQL or MySQL.
+- A compatible database server: PostgreSQL, or SQLite for Desktop.
 - A web server like nginx
 - A supported version of Python (>=3.8)
 
@@ -61,4 +61,4 @@ cacaoctl version
 ```
 
 Once Cacao Accounting is installed and the `cacaoctl` tool is available in `/opt/cacao-accounting/venv/bin/cacaoctl` you can continue to setup your database server, you can choose 
-[PostgreSQL](py_database_psql.md) or [MySQL](py_database_mysql.md).
+[PostgreSQL](py_database_psql.md) for Cloud (SQLite is bundled for Desktop).

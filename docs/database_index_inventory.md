@@ -45,14 +45,15 @@ Con `--database-url` sobre esquemas creados con `create_all()` (175 tablas en ca
 | --- | --- |
 | SQLite | 175 tablas, sin índices declarados ausentes |
 | PostgreSQL 18 | 175 tablas, sin índices declarados ausentes (los nombres largos se truncan con hash a 63 caracteres) |
-| MySQL 8.4 | 175 tablas; 6 UNIQUE parciales no existen físicamente |
+| MySQL 8.4 (retirado) | 175 tablas; 6 UNIQUE parciales no existen físicamente |
 
 Los 6 UNIQUE parciales ausentes en MySQL son `uq_approval_pending_review`,
 `uq_document_relation_active_line`, `uq_generated_identifier_log_global_identifier`,
 `uq_naming_series_default_company`, `uq_naming_series_default_global` y
-`uq_petty_cash_account_default_company`. MySQL no soporta índices parciales: es una
-divergencia funcional preexistente entre motores, no una redundancia. No se elimina
-ninguna garantía de SQLite/PostgreSQL por ello; el seguimiento específico es #2608.
+`uq_petty_cash_account_default_company`. MySQL no soporta índices parciales: era una
+divergencia funcional entre motores, no una redundancia. El 2026-12-12 se aprobó retirar
+MySQL del soporte del proyecto (SQLite Desktop y PostgreSQL Cloud), por lo que la
+divergencia deja de aplicar; #2608 se cierra con esa decisión.
 
 ## Candidatos por prefijo: decisión de conservar los 23
 

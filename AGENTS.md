@@ -60,8 +60,9 @@ El sistema es:
 
 - Tier 1: SQLite (Desktop) y PostgreSQL (Cloud). El soporte completo es obligatorio; los errores son bloqueantes, si no esta disponible
   PostgreSQL en el entorno se detalla la limitación de entorno para pruebas futuras cuando este disponible sin bloquear el avance.
-- Tier 2: MySQL. Se prueba en CI, pero no bloquea el lanzamiento.
-- Tier 3: MariaDB y MS SQL Server. No se prueban en CI.
+- MySQL, MariaDB y MS SQL Server no estan soportados (decision de la persona responsable, 2026-12-12, antes del release
+  Alpha). No se agregan drivers, servicios de CI, documentacion de despliegue ni ramas de dialecto para ellos; el codigo
+  especifico de esos motores se retira progresivamente.
 
 # Uso de caché
 

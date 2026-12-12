@@ -15,7 +15,6 @@ columna de instante:
 | Motor | Tipo físico | Representación |
 | --- | --- | --- |
 | PostgreSQL | `TIMESTAMP WITH TIME ZONE` | instante aware, microsegundos |
-| MySQL | `DATETIME(6)` | UTC sin offset, microsegundos |
 | SQLite | texto | UTC uniforme sin offset, seis dígitos fraccionarios |
 
 Reglas de escritura y lectura:
@@ -24,7 +23,7 @@ Reglas de escritura y lectura:
   infiere la zona del servidor.
 - La conversión usa `astimezone(UTC)`; nunca `replace(tzinfo=UTC)`, que reinterpretaría
   la hora de otra zona.
-- Al leer, un valor sin offset (SQLite/MySQL) se interpreta como UTC y se devuelve aware;
+- Al leer, un valor sin offset (SQLite) se interpreta como UTC y se devuelve aware;
   un valor con offset se normaliza al mismo instante en UTC.
 - Los defaults y `onupdate` usan el reloj de aplicación `utcnow()` (evaluado por
   operación), no el reloj del servidor de base de datos.
