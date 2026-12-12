@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from cacao_accounting.database import PaymentEntry, PaymentReference, PurchaseOrder, PurchaseOrderItem, database
 from cacao_accounting.printing.context import (
+    build_check_print_context,
     build_payment_entry_print_context,
     build_purchase_order_print_context,
 )
@@ -58,6 +59,29 @@ def test_payment_references_are_ordered_by_creation(app, entorno_contable):
     context = build_payment_entry_print_context(entry_id, user, "cacao")
 
     assert [ref["reference_number"] for ref in context["payment"]["references"]] == ["EARLY", "LATE"]
+
+
+def test_comprobante_de_cobro_imprime_el_importe_recibido(app, entorno_contable):
+    """#2605: un cobro imprime su importe recibido y no el pagado en cero."""
+    with app.app_context():
+        user = SimpleNamespace(user="admin", name="Admin")
+        entry = PaymentEntry(
+            company="cacao",
+            payment_type="receive",
+            posting_date=date(2026, 5, 15),
+            paid_amount=Decimal("0"),
+            received_amount=Decimal("50"),
+            currency="NIO",
+        )
+        database.session.add(entry)
+        database.session.commit()
+        entry_id = entry.id
+
+    payment_context = build_payment_entry_print_context(entry_id, user, "cacao")
+    check_context = build_check_print_context(entry_id, user, "cacao")
+
+    assert payment_context["payment"]["paid_amount"] == Decimal("50")
+    assert check_context["check"]["amount"] == Decimal("50")
 
 
 def test_purchase_order_lines_are_ordered_by_creation(app, entorno_contable):

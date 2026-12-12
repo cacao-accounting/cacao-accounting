@@ -452,7 +452,7 @@ def build_check_print_context(
         day_str, month_str, month_name, year_str = "", "", "", ""
         date_formatted = str(dt or "")
 
-    paid_amount = _number(_first_attr(document, "paid_amount", "received_amount"))
+    paid_amount = _number(_payment_effective_amount(document))
     curr = _text(document, "currency", context["company"]["default_currency"])
     amount_words = numero_a_letras(paid_amount, curr, lang=target_lang)
 
@@ -570,7 +570,7 @@ def build_payment_entry_print_context(
         "status": _document_status(document),
         "party_name": _text(document, "party_name", ""),
         "currency": _text(document, "currency", context["company"]["default_currency"]),
-        "paid_amount": _number(_first_attr(document, "paid_amount", "received_amount")),
+        "paid_amount": _number(_payment_effective_amount(document)),
         "references": [
             {
                 "reference_type": _text(ref, "reference_type", ""),
@@ -1302,6 +1302,17 @@ def _first_attr(obj: Any, *names: str) -> Any:
             if value not in (None, ""):
                 return value
     return None
+
+
+def _payment_effective_amount(document: Any) -> Any:
+    """Devuelve el importe del pago según su dirección.
+
+    Un cobro guarda el importe en ``received_amount`` y deja ``paid_amount`` en
+    cero; tomar el primer atributo existente imprimía el comprobante en 0.00.
+    """
+    if _text(document, "payment_type", "") in {"receive", "credit_note"}:
+        return _first_attr(document, "received_amount", "paid_amount")
+    return _first_attr(document, "paid_amount", "received_amount")
 
 
 def _text(obj: Any, attr: str, default: Any = "") -> str:
