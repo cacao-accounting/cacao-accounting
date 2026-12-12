@@ -144,6 +144,62 @@ def test_rejected_payment_from_invoice_preserves_the_submitted_draft(entorno_con
     assert initial["lines"][0]["allocated_amount"] == "35.00"
 
 
+def test_rejected_payment_without_payload_rehydrates_from_the_invoice(entorno_contable_aislado):
+    """Un reenvío sin payload reconstruye el pago desde la factura de la URL."""
+    invoice = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-EMPTY",
+        currency="NIO",
+        total=Decimal("100.00"),
+        party=_party("PRV001"),
+    )
+    client = entorno_contable_aislado.app.test_client()
+    _login(client)
+
+    response = client.post(f"/cash_management/payment/new?from_purchase_invoice={invoice.id}", data={})
+
+    assert response.status_code == 200
+    initial = _payment_initial(response.get_data(as_text=True))
+    assert initial["company"] == "cacao"
+    assert initial["party_id"] == invoice.supplier_id
+    assert initial["party_name"] == invoice.supplier_name
+    assert initial["currency"] == "NIO"
+    assert initial["paid_amount"] == "100.00"
+    assert [line["reference_id"] for line in initial["lines"]] == [invoice.id]
+
+
+def test_rejected_payment_without_payload_keeps_submitted_header_fields(entorno_contable_aislado):
+    """La rehidratación conserva los campos que sí llegaron en el reenvío."""
+    party = _party("PRV001")
+    invoice = _posted_invoice(
+        entorno_contable_aislado,
+        number="PI-HYD-PARTIAL",
+        currency="NIO",
+        total=Decimal("100.00"),
+        party=party,
+    )
+    client = entorno_contable_aislado.app.test_client()
+    _login(client)
+
+    response = client.post(
+        f"/cash_management/payment/new?from_purchase_invoice={invoice.id}",
+        data={
+            "company": "cacao",
+            "mode_of_payment": "transfer",
+            "currency": "NIO",
+            "party_type": "supplier",
+            "party_id": party.id,
+        },
+    )
+
+    assert response.status_code == 200
+    initial = _payment_initial(response.get_data(as_text=True))
+    assert initial["party_id"] == party.id
+    assert initial["mode_of_payment"] == "transfer"
+    assert initial["paid_amount"] == "100.00"
+    assert [line["reference_id"] for line in initial["lines"]] == [invoice.id]
+
+
 def test_payment_hydration_and_candidates_share_reference_projection(entorno_contable_aislado):
     """Los puntos de entrada devuelven el mismo saldo sin persistir un pago."""
     invoice = _posted_invoice(

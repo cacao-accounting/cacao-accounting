@@ -4406,8 +4406,15 @@ def _payment_withholding_total(payment_id: str) -> Decimal:
 
 
 def _payment_source_rows_from_request() -> list[dict[str, object]]:
-    """Load payment source rows from the current request."""
+    """Carga los orígenes del pago desde el formulario o, en un reenvío, la URL.
+
+    El formulario manda cuando trae sus propios orígenes. Si el reenvío llega
+    sin ellos (p. ej. un payload vacío), se usan los de la URL con la que se
+    abrió el formulario para rehidratar el pago desde su factura (#2605).
+    """
     source_values = request.args if request.method == "GET" else request.form
+    if request.method != "GET" and not any(source_values.getlist(param) for param in PAYMENT_SOURCE_PARAMS):
+        source_values = request.args
     return _payment_source_rows(
         source_values.getlist("from_purchase_invoice"),
         source_values.getlist("from_sales_invoice"),

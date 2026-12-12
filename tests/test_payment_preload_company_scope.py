@@ -166,6 +166,19 @@ def test_payment_preload_rejects_foreign_invoice(payment_preload_scenario):
     assert "1234.56" not in body
 
 
+def test_payment_preload_rejects_foreign_invoice_on_resubmit(payment_preload_scenario):
+    """Un reenvío tampoco puede rehidratar una factura de otra compañía."""
+    app, ids = payment_preload_scenario
+    client = _authenticated_client(app, ids["alpha"])
+
+    response = client.post(f"/cash_management/payment/new?from_purchase_invoice={ids['invoice']}", data={})
+
+    assert response.status_code == 403
+    body = response.get_data(as_text=True)
+    assert "SECRET-INV-007" not in body
+    assert "1234.56" not in body
+
+
 def test_payment_preload_rejects_user_without_cash_permission(payment_preload_scenario):
     """A user without cash permission receives 403 even for its own company."""
     app, ids = payment_preload_scenario
