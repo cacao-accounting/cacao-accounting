@@ -49,6 +49,32 @@ THREADS = environ.get("CACAO_THREADS") or environ.get("THREADS") or 4
 PORT = environ.get("CACAO_PORT") or environ.get("PORT") or 8080
 
 # < --------------------------------------------------------------------------------------------- >
+# Dirección de escucha del servidor WSGI. En escritorio el servicio es local y no debe quedar
+# expuesto a la red; en la nube se mantiene el comportamiento histórico de todas las interfaces
+# (contenedores y proxies necesitan alcanzar el proceso). CACAO_HOST permite ajustarlo.
+
+
+def resolve_host(configured: str | None = None, *, desktop: bool | None = None) -> str:
+    """Resuelve la dirección de escucha del servidor WSGI.
+
+    Args:
+        configured: Valor explícito de ``CACAO_HOST``, si existe.
+        desktop: Fuerza el modo escritorio; por defecto se detecta del entorno.
+
+    Returns:
+        La dirección de escucha: solo loopback en escritorio, todas las
+        interfaces en la nube salvo configuración explícita.
+    """
+    if configured:
+        return configured
+    if desktop is None:
+        desktop = detect_desktop_mode()
+    return "127.0.0.1" if desktop else "0.0.0.0"
+
+
+HOST = resolve_host(environ.get("CACAO_HOST"))
+
+# < --------------------------------------------------------------------------------------------- >
 # En entornos de web y de contenedores es un patron recomendado utlizar variables del entorno para
 # configurar la aplicacion.
 
@@ -163,7 +189,7 @@ def resuelve_direccion_base_datos_entorno() -> tuple[str, EngineOptions] | None:
     return None
 
 
-configuracion: dict[str, bool | str | int | EngineOptions] = {}
+configuracion: dict[str, bool | str | int | EngineOptions | list[str]] = {}
 
 _resuelta = resuelve_direccion_base_datos_entorno()
 if _resuelta is None:
@@ -198,6 +224,19 @@ else:
 
 if environ.get("RATELIMIT_STORAGE_URI"):
     configuracion["RATELIMIT_STORAGE_URI"] = environ.get("RATELIMIT_STORAGE_URI") or ""
+
+# Enlaces absolutos enviados por correo (recuperación de contraseña,
+# confirmación de saldos). Sin una URL pública explícita se usa el host de la
+# petición, que es controlable por el cliente y permite envenenar el enlace.
+PUBLIC_BASE_URL = (environ.get("CACAO_PUBLIC_BASE_URL") or "").strip().rstrip("/")
+configuracion["PUBLIC_BASE_URL"] = PUBLIC_BASE_URL
+_trusted_hosts = [host.strip() for host in (environ.get("CACAO_TRUSTED_HOSTS") or "").split(",") if host.strip()]
+if not _trusted_hosts and PUBLIC_BASE_URL:
+    _public_host = urlsplit(PUBLIC_BASE_URL).hostname
+    if _public_host:
+        _trusted_hosts = [_public_host]
+if _trusted_hosts:
+    configuracion["TRUSTED_HOSTS"] = _trusted_hosts
 
 
 MODO_ESCRITORIO = detect_desktop_mode()

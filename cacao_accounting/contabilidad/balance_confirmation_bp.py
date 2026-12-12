@@ -25,6 +25,7 @@ from cacao_accounting.database import (
     PartyContact,
 )
 from cacao_accounting.runtime_mode import is_desktop_mode
+from cacao_accounting.external_urls import external_url
 from cacao_accounting.decorators import verifica_permiso, modulo_activo, exige_acceso_compania
 from cacao_accounting.contabilidad.balance_confirmation import (
     create_balance_confirmation,
@@ -470,7 +471,7 @@ def enviar_confirmacion(confirmation_id: str):
         # Keep current credentials until the recipient's email is accepted.
         raw_token, raw_code, token_hash, code_hash = generate_invitation_credentials()
 
-        link = url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=raw_token, _external=True)
+        link = external_url(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=raw_token)
 
         body = _("""Estimado cliente/proveedor,
 
@@ -560,7 +561,7 @@ def reenviar_confirmacion(confirmation_id: str):
         # Keep current credentials until the recipient's email is accepted.
         raw_token, raw_code, token_hash, code_hash = generate_invitation_credentials()
 
-        link = url_for(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=raw_token, _external=True)
+        link = external_url(ENDPOINT_PUBLIC_CONFIRM_BALANCE, token=raw_token)
 
         body = _("""Estimado cliente/proveedor,
 
