@@ -106,6 +106,7 @@
         onClear: config.onClear || null,
         _positionHandler: null,
         _filterSourceListeners: [],
+        _optionPointerHandler: null,
         _defaultTimer: null,
         _closeSoonTimer: null,
         _requestId: 0,
@@ -113,6 +114,7 @@
 
         init() {
           this.bindKeyboardNavigation();
+          this.bindOptionPointerSelection();
           this.lastFilterSignature = this.filterSignature();
           this.bindFilterSources();
           this.invalid = false;
@@ -169,6 +171,10 @@
             registration.element.removeEventListener('input', registration.handler);
           }
           this._filterSourceListeners = [];
+          if (this._optionPointerHandler && this.$el?.removeEventListener) {
+            this.$el.removeEventListener('mousedown', this._optionPointerHandler);
+          }
+          this._optionPointerHandler = null;
           this._invalidatePendingRequest();
           if (this._defaultTimer !== null) {
             clearTimeout(this._defaultTimer);
@@ -540,6 +546,21 @@
             typeof active.classList.contains === 'function' &&
             active.classList.contains('ca-smart-select-option')
           );
+        },
+
+        bindOptionPointerSelection() {
+          // Un clic lento sobre una opción no debe perder la selección: al
+          // prevenir el mousedown el input conserva el foco y el blur con
+          // retraso no oculta el menú antes de que llegue el evento click.
+          const root = this.$el;
+          if (!root || typeof root.addEventListener !== 'function' || this._optionPointerHandler) return;
+          this._optionPointerHandler = (event) => {
+            const target = event.target;
+            if (target?.closest && target.closest('.ca-smart-select-option')) {
+              event.preventDefault();
+            }
+          };
+          root.addEventListener('mousedown', this._optionPointerHandler);
         },
 
         bindKeyboardNavigation() {
