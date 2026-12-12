@@ -155,13 +155,31 @@ def test_round_trip_en_el_motor_configurado():
         assert engine.dialect.name == expected_dialect
         metadata.drop_all(engine)
         metadata.create_all(engine)
+        # Zona de sesión distinta de UTC: el instante devuelto no debe cambiar.
+        session_zone = {
+            "postgresql": "SET TIME ZONE 'America/Managua'",
+            "mysql": "SET time_zone = '-06:00'",
+        }.get(engine.dialect.name)
         try:
             with engine.begin() as connection:
+                if session_zone:
+                    connection.exec_driver_sql(session_zone)
                 connection.execute(tabla.insert(), [{"id": 1, "ocurrio": INSTANTE}])
-            with engine.connect() as connection:
                 leido = connection.execute(select(tabla.c.ocurrio)).scalar_one()
             assert leido == INSTANTE
             assert leido.tzinfo is not None
+            # Un DST cercano tampoco desplaza el instante almacenado.
+            con_dst = datetime(2026, 3, 8, 7, 30, tzinfo=UTC)
+            with engine.begin() as connection:
+                if session_zone:
+                    connection.exec_driver_sql(session_zone)
+                connection.execute(tabla.insert(), [{"id": 2, "ocurrio": con_dst}])
+                leido_dst = connection.execute(select(tabla.c.ocurrio).where(tabla.c.id == 2)).scalar_one()
+            assert leido_dst == con_dst
+            # El hash de auditoría es igual antes y después de persistir.
+            payload = {"id": "01", "document_type": "invoice", "timestamp": INSTANTE}
+            payload_leido = {"id": "01", "document_type": "invoice", "timestamp": leido}
+            assert compute_payload_hash(payload, version=2) == compute_payload_hash(payload_leido, version=2)
         finally:
             metadata.drop_all(engine)
             engine.dispose()
