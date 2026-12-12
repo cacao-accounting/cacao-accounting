@@ -141,3 +141,27 @@ cuatro de severidad Media con pruebas de regresión, y se documentaron con mitig
 aceptación explícita los riesgos restantes. No se identificaron inyecciones SQL, XSS explotables,
 SSTI, SSRF, traversal ni secretos versionados. Los riesgos residuales son de configuración de
 despliegue, endurecimiento de CSP y cadena de suministro, no defectos abiertos del núcleo.
+
+## Cuarta revisión independiente (HEAD `6def1e3d`)
+
+Se reejecutó una auditoría propia sobre la superficie de configuración
+contable, el motor documental y el saneador de redirecciones. Resultado:
+
+- **SEC-027 (Alta, Cloud):** listados y escrituras de series de numeración,
+  contadores externos, entidades, revalorizaciones y comprobantes carecían de
+  aislamiento por compañía; el bypass administrativo de `_accounting_company_scope`
+  también aplicaba en Cloud. Corregido con 23 escenarios en
+  `tests/test_accounting_config_company_scope.py`.
+- **SEC-028 (Informativa, S5146):** la redirección del cambio de compañía es
+  segura; se verificaron vectores de barra invertida, tabulador, controles,
+  NUL, C1 y codificaciones múltiples. Se concentró el saneador en
+  `cacao_accounting/redirects.py` y se amplió la cobertura a 81 casos. La marca
+  de Sonar es un falso positivo por no modelar el saneador; no se suprimió.
+- **Pruebas dirigidas:** 160 passed en las suites relacionadas; 104 passed en
+  las dos suites nuevas/ampliadas de esta revisión.
+- **Linters:** black, ruff, flake8, mypy, pydocstyle y complexipy (≤ 20) sin
+  errores en los archivos modificados.
+- **Riesgo compartido aceptado:** bancos (`Bank`), monedas y UOM son catálogos
+  globales editables por perfiles con permiso de edición del módulo; no son
+  datos de una compañía, pero su edición afecta a todos los inquilinos. Se deja
+  documentado como decisión de configuración compartida.

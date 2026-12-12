@@ -6,7 +6,6 @@
 # Libreria estandar
 # --------------------------------------------------------------------------------------
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 # ---------------------------------------------------------------------------------------
 # Librerias de terceros
@@ -376,26 +375,17 @@ def cerrar_sesion():  # pragma: no cover
     return resp
 
 
-_UNSAFE_REDIRECT_CHARS = ("\n", "\r", "\t", "\\")
-
-
 def _safe_redirect_target(target: str | None) -> str:
     r"""Devuelve una URL relativa segura o el inicio del dashboard.
 
-    Rechaza rutas relativas a la autoridad (``//host``), backslashes y
-    caracteres de control: los navegadores normalizan ``/\host`` como
-    ``//host`` y convertirían el destino en una redirección abierta.
+    La validación se delega en ``safe_internal_redirect_path``: rechaza rutas
+    relativas a la autoridad (``//host``), esquemas, hosts, barras invertidas y
+    caracteres de control en el valor recibido y en su forma decodificada. Un
+    destino inseguro cae al inicio del dashboard.
     """
-    value = str(target or "")
-    for candidate in (value, unquote(value)):
-        if not candidate.startswith("/") or candidate.startswith("//"):
-            return url_for("cacao_app.pagina_inicio")
-        if any(character in candidate for character in _UNSAFE_REDIRECT_CHARS):
-            return url_for("cacao_app.pagina_inicio")
-        parsed = urlsplit(candidate)
-        if parsed.scheme or parsed.netloc:
-            return url_for("cacao_app.pagina_inicio")
-    return value
+    from cacao_accounting.redirects import safe_internal_redirect_path
+
+    return safe_internal_redirect_path(target) or url_for("cacao_app.pagina_inicio")
 
 
 @login.route("/auth/company", methods=["GET", "POST"])

@@ -100,3 +100,29 @@ La suite incluye, entre otras: `test_accounting_action_permission.py`,
 Estas pruebas ejercen los mecanismos reales de sesión y permisos, no sustitutos simulados,
 y verifican tanto la operación legítima como el rechazo cuando falta compañía, módulo,
 permiso o vínculo con el tercero.
+
+## Configuración contable (cuarta revisión)
+
+- `_accounting_company_scope` mantiene el bypass administrativo solo en Desktop.
+  En Cloud, administradores y usuarios operan únicamente compañías concedidas;
+  la excepción global del listado de cierres fiscales (#1315) es explícita y no
+  se aplica a otros listados.
+- Series de numeración y contadores externos se listan y editan solo en
+  compañías autorizadas. Las series globales (`company=None`) siguen visibles,
+  pero su escritura exige administración del sistema. Un contador no puede
+  vincularse a una serie de otra compañía.
+- Crear compañías y cambiar la compañía predeterminada global exige
+  administración del sistema en Cloud. El detalle, la edición, la activación,
+  la inactivación y la eliminación de una entidad validan la compañía del
+  registro.
+- Los listados de comprobantes y revalorizaciones aplican el alcance de la
+  compañía y rechazan con 403 un filtro explícito no concedido.
+- Evidencia: `tests/test_accounting_config_company_scope.py`.
+
+## Redirecciones internas
+
+- `safe_internal_redirect_path` (`cacao_accounting/redirects.py`) es el único
+  saneador para parámetros `next`: exige una única barra inicial, rechaza
+  esquema, autoridad, barras invertidas y controles C0/C1 en el valor y en su
+  forma decodificada. Lo usan el cambio de compañía y el flujo de caja.
+- Evidencia: `tests/test_auth_open_redirect.py`.

@@ -562,3 +562,107 @@ y los servicios de pago. Los hallazgos propios continúan la numeración.
 - Plantillas de impresión con `SandboxedEnvironment`, autoescape y recuperación de recursos
   restringida al propio origen.
 - Sin secretos versionados en el repositorio.
+
+---
+
+# Cuarta revisión independiente (auditoría propia sobre HEAD `6def1e3d`)
+
+Revisión desde cero de las superficies de configuración contable y de la
+observación estática S5146 (redirección abierta). Los hallazgos continúan la
+numeración.
+
+---
+
+## SEC-027 · Configuración contable y entidades sin aislamiento por compañía
+
+- **Categoría:** OWASP A01 / CWE-639 (Authorization Bypass Through User-Controlled Key)
+- **Severidad:** Alta (perfil Cloud)
+- **Componentes:**
+  `cacao_accounting/contabilidad/routes.py` — `entidades`, `entidad`,
+  `editar_entidad`, `activar_entidad`, `inactivar_entidad`,
+  `predeterminar_entidad`, `eliminar_entidad`, `nueva_entidad`,
+  `naming_series_list`, `naming_series_new`, `naming_series_edit`,
+  `naming_series_toggle_default`, `naming_series_toggle_active`,
+  `naming_series_delete`, `external_counter_list`, `external_counter_new`,
+  `external_counter_edit`, `external_counter_adjust`,
+  `external_counter_toggle_active`, `external_counter_audit_log`,
+  `revalorizaciones_cambiarias`, `listar_comprobantes`, `_accounting_company_scope`.
+- **Causa raíz:** varias rutas contables solo exigían el permiso de módulo. El
+  helper `_accounting_company_scope` cortocircuitaba con
+  `permissions.administrador` antes de evaluar concesiones, de modo que también
+  en Cloud un administrador sin `UserCompanyAccess` veía y operaba datos de
+  otros inquilinos. Además:
+  - el listado de entidades, el detalle y las transiciones de estado
+    (`activar`, `inactivar`, `predeterminar`, `eliminar`) no validaban la
+    compañía del registro;
+  - crear una compañía no era una operación administrativa en Cloud;
+  - las series de numeración y los contadores externos se listaban y editaban
+    sin validar su compañía, incluyendo el cambio de compañía de una serie o el
+    vínculo de un contador con la serie de otro inquilino;
+  - el listado de revalorizaciones y el de comprobantes no aplicaban alcance de
+    compañía cuando no se filtraba por período.
+- **Impacto:** lectura de metadatos y documentos contables de otras compañías y
+  escritura de su configuración de numeración fiscal, contadores, datos de
+  entidad y revalorizaciones. En Cloud esto rompe el aislamiento multiempresa y
+  la integridad de la numeración de otro inquilino.
+- **Reproducción controlada:** con `MODO_ESCRITORIO=False`, dos compañías
+  (`cacao` y `alpha`) y un administrador con concesión solo sobre `cacao`:
+  `GET /accounting/naming-series/list` incluía series de `alpha`;
+  `POST /accounting/naming-series/<id_ajena>/edit` modificaba su nombre;
+  `GET /accounting/entity/<codigo_ajeno>` y
+  `POST /accounting/entity/edit/<codigo_ajeno>` operaban la compañía ajena;
+  `GET /accounting/journal/list` y `/accounting/exchange-revaluation` exponían
+  documentos de `alpha`.
+- **Corrección:**
+  - `_accounting_company_scope` conserva el bypass administrativo solo en
+    Desktop; la excepción global documentada del listado de cierres fiscales
+    (#1315) se declara explícitamente con `allow_cloud_admin_global=True` y no
+    se hereda a otros listados.
+  - `_accounting_config_scope`, `_accounting_scoped_companies` y
+    `_enforce_accounting_config_company` limitan series y contadores a las
+    compañías concedidas; las series globales siguen visibles como
+    configuración del sistema.
+  - La escritura de series globales exige administración del sistema; una serie
+    de compañía exige concesión explícita.
+  - Crear compañías y cambiar la compañía predeterminada global se restringen
+    al administrador del sistema en Cloud.
+  - `entidades`, detalle, edición, activación, inactivación y eliminación
+    validan la compañía del registro; los listados de revalorizaciones y
+    comprobantes aplican alcance de compañía y rechazan un filtro explícito
+    ajeno con 403.
+  - Los selectores de compañía y de series de los formularios usan el mismo
+    alcance; un contador no puede vincularse a una serie de otra compañía.
+- **Prueba de regresión:** `tests/test_accounting_config_company_scope.py`
+  (23 escenarios positivos y negativos: listados, detalle, edición, estados,
+  borrado, creación de compañía, series globales/propias/ajenas y contadores).
+- **Estado final:** Corregido.
+
+---
+
+## SEC-028 · S5146 en el cambio de compañía: falso positivo verificado y saneador único
+
+- **Categoría:** OWASP A01 / CWE-601 (Open Redirect), observación estática
+- **Severidad:** Informativa (no se confirmó una redirección abierta)
+- **Componente:** `cacao_accounting/auth/__init__.py::cambiar_compania` y
+  `_safe_redirect_target`; `cacao_accounting/bancos/cash_forecast.py::_safe_next_url`.
+- **Observación:** Sonar S5146 marca `redirect(_safe_redirect_target(request.values.get("next")))`
+  porque el analizador no reconoce el saneador propio.
+- **Verificación:** se probaron barras invertidas, `//`, `///`, esquemas y hosts,
+  tabulador, salto de línea, retorno de carro, NUL, C0/C1, DEL, variantes
+  codificadas una y dos veces, y rutas con `..`. El helper rechaza todas las
+  variantes que el navegador normaliza hacia otro host (`/\host`, `/<TAB>/host`,
+  `%2F%2Fhost`, `%5C%5Chost`) y conserva solo rutas internas de una única barra
+  inicial. La comprobación se hace sobre el valor recibido y sobre su forma
+  decodificada; `urlsplit` aporta una segunda validación de esquema y autoridad.
+- **Corrección de endurecimiento:** la lógica se concentró en
+  `cacao_accounting/redirects.py::safe_internal_redirect_path`, con rechazo
+  explícito de controles C0/C1 y barras invertidas. El login y el flujo de caja
+  usan el mismo saneador, eliminando la copia que solo revisaba barras
+  invertidas. No se detectó un bypass explotable antes del cambio.
+- **Prueba de regresión:** `tests/test_auth_open_redirect.py` (81 casos:
+  unitarios del saneador compartido, del login y del flujo de caja, más dos
+  pruebas HTTP que verifican el encabezado `Location`).
+- **Estado final:** Verificado como falso positivo; endurecido y cubierto por
+  pruebas. La marca de Sonar puede persistir mientras el analizador no modele
+  el saneador; no se añadió una supresión `NOSONAR` porque ocultaría la
+  validación real.

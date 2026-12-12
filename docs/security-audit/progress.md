@@ -151,3 +151,26 @@ lint `2a09213f` ya commiteado).
 - Verificación con PostgreSQL depende de que el servicio esté disponible en el entorno.
 - La auditoría no revisó manualmente cada una de las 267 fuentes Python; se priorizaron
   las superficies de entrada, autorización, sesión, compañía, archivos y secretos.
+
+## Cuarta revisión independiente — configuración contable y S5146
+
+- **SHA base:** `6def1e3da0b28c3926f4bc4f36086cf4ace8212e` (rama `development`).
+- **Método:** inventario AST de rutas y guardas, revisión directa de
+  `contabilidad/routes.py`, servicios de flujo documental y pagos, fábrica de
+  aplicación, autenticación y flujos de caja; pruebas HTTP con dos compañías y
+  usuarios con y sin concesión; `bandit` sobre todo el paquete sin hallazgos.
+- **Hallazgo propio:** SEC-027 (configuración contable y entidades sin
+  aislamiento por compañía en Cloud), corregido con
+  `tests/test_accounting_config_company_scope.py` (23 escenarios).
+- **Observación estática S5146:** verificada como falso positivo; se concentró
+  el saneador de redirecciones en `cacao_accounting/redirects.py` y se amplió
+  `tests/test_auth_open_redirect.py` a 81 casos (SEC-028).
+- **Pruebas dirigidas:** 160 passed en las suites relacionadas
+  (configuración contable, entidades, cierres fiscales, catálogo contable,
+  guardas contables, redirecciones y acciones de escritura).
+- **Linters:** black, ruff, flake8, mypy, pydocstyle y complexipy (≤ 20) sin
+  errores en los archivos modificados.
+- **Pendiente de decisión de producto:** las entidades bancarias (`Bank`) y los
+  catálogos globales de moneda/UOM siguen siendo configuración compartida
+  editable por cualquier perfil con permiso de edición del módulo; se evaluó
+  como riesgo de configuración compartida, no como fuga entre inquilinos.
