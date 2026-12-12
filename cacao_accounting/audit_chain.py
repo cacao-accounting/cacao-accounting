@@ -31,6 +31,7 @@ from typing import Any
 from sqlalchemy import update
 
 from cacao_accounting.database import AuditChainState, AuditTrail, database, obtiene_texto_unico
+from cacao_accounting.database.utc import utcnow
 
 _HASH_LENGTH = 64
 _CHAIN_STATE_ID = "main"
@@ -242,7 +243,7 @@ def stamp_audit_values(connection: Any, values: dict[str, Any]) -> dict[str, Any
     """
     values.setdefault("id", obtiene_texto_unico())
     if values.get("timestamp") is None:
-        values["timestamp"] = datetime.now(timezone.utc)
+        values["timestamp"] = utcnow()
     values["hash_version"] = CHAIN_HASH_VERSION
     values["prev_hash"] = _pending_chain_tail(connection)
     values["payload_hash"] = compute_payload_hash(values)
@@ -264,7 +265,7 @@ def stamp_audit_entry(connection: Any, entry: Any) -> None:
     if entry.id is None:
         entry.id = obtiene_texto_unico()
     if entry.timestamp is None:
-        entry.timestamp = datetime.now(timezone.utc)
+        entry.timestamp = utcnow()
     entry.hash_version = CHAIN_HASH_VERSION
     entry.prev_hash = _pending_chain_tail(connection)
     entry.payload_hash = compute_payload_hash(entry)
@@ -292,7 +293,7 @@ def chain_pending_rows(session: Any) -> None:
         if row.id is None:
             row.id = obtiene_texto_unico()
         if row.timestamp is None:
-            row.timestamp = datetime.now(timezone.utc)
+            row.timestamp = utcnow()
     tail = connection.info[_CHAIN_TAIL_INFO_KEY][1]
     for row in sorted(pending, key=lambda target: str(target.id)):
         row.prev_hash = tail
