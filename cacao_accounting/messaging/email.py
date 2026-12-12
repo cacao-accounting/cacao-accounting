@@ -26,6 +26,7 @@ from cacao_accounting.runtime_mode import is_desktop_mode
 
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 
 class EmailError(Exception):
@@ -286,7 +287,6 @@ def _commit_delivery(queue_id: str, attempts: int) -> None:
 
 def deliver_email_queue_item(queue_id: str, *, retry: bool) -> tuple[Any, bool]:
     """Serialize initial delivery and admin retries on the same queue row."""
-    from datetime import datetime, timezone
 
     if not _QUEUE_ID_PATTERN.fullmatch(queue_id or ""):
         raise EmailError(_("El identificador del registro de correo no es válido."))
@@ -313,7 +313,7 @@ def deliver_email_queue_item(queue_id: str, *, retry: bool) -> tuple[Any, bool]:
 
     item.status = "sent"
     item.error_message = None
-    item.sent_at = datetime.now(timezone.utc)
+    item.sent_at = utcnow()
     if retry:
         _audit_retry_success(item)
     _commit_delivery(queue_id, attempts)

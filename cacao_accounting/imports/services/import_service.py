@@ -5,7 +5,6 @@
 
 import hashlib
 import threading
-from datetime import UTC, datetime
 from typing import Dict, Type, List, Any
 from flask import current_app
 from sqlalchemy import case, event, func, update
@@ -43,6 +42,9 @@ from cacao_accounting.imports.adapters.transaction_documents import (
 from cacao_accounting.imports.utils.validation import is_period_open
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.i18n import _
+from datetime import datetime
+
+from cacao_accounting.database.utc import utcnow
 
 EL_ARCHIVO_NO_CONTIENE_FILAS_DE_DATOS = "El archivo no contiene filas de datos."
 
@@ -51,7 +53,7 @@ EL_ARCHIVO_NO_CONTIENE_FILAS_DE_DATOS = "El archivo no contiene filas de datos."
 # reloj de aplicación entrega valores aware y no se mezcla naive/aware.
 def _utc_now() -> datetime:
     """Devuelve el instante UTC actual con zona explícita."""
-    return datetime.now(UTC)
+    return utcnow()
 
 
 def _source_fingerprint(path: str | None) -> str:

@@ -3,7 +3,7 @@
 
 """Utilidades para el servicio de importación."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import cast
 
 from sqlalchemy import inspect, select, update
@@ -11,6 +11,7 @@ from sqlalchemy.engine import CursorResult
 
 from cacao_accounting.database import database
 from cacao_accounting.imports.models import ImportBatch, ImportBatchError
+from cacao_accounting.database.utc import utcnow
 
 
 def _import_tables_exist() -> bool:
@@ -58,7 +59,7 @@ def recover_crashed_batches() -> int:
     if not _import_tables_exist():
         return 0
 
-    timeout_limit = datetime.now(UTC) - timedelta(hours=4)
+    timeout_limit = utcnow() - timedelta(hours=4)
     recovered = 0
     for batch_id in _expired_batch_ids(timeout_limit):
         if not _claim_expired_batch(batch_id, timeout_limit):

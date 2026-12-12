@@ -31,6 +31,7 @@ from cacao_accounting.email_identity import normalize_user_email
 from cacao_accounting.logs import log
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 OTP_TTL_MINUTES = 5
 OTP_MAX_ATTEMPTS = 5
@@ -41,7 +42,7 @@ OTP_LENGTH = 6
 
 def _now_utc() -> datetime:
     """Return the current UTC time with timezone information preserved."""
-    return datetime.now(timezone.utc)
+    return utcnow()
 
 
 def _as_utc(value: datetime) -> datetime:

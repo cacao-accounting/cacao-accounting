@@ -3437,12 +3437,11 @@ def _update_purchase_reversal_relation(relation: DocumentRelation, invoice: Purc
         _refresh_purchase_reversal_source(invoice)
         return
     if relation.status == "active":
-        from datetime import UTC, datetime
         from cacao_accounting.internal_control_service import flow_evidence_transition
 
         with flow_evidence_transition(relation):
             relation.status = "reverted"
-            relation.reversed_at = datetime.now(UTC)
+            relation.reversed_at = utcnow()
             relation.reversal_reason = "reversal_document_revised"
             database.session.flush()
     replacement = _new_purchase_reversal_relation(invoice, relation.target_type, amount)

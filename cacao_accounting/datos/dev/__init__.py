@@ -15,7 +15,7 @@
 # Recursos locales
 # ---------------------------------------------------------------------------------------
 import json
-from datetime import date, datetime, timezone
+from datetime import date
 
 from cacao_accounting.auth.roles import asigna_rol_a_usuario
 from cacao_accounting.database import (
@@ -57,6 +57,7 @@ from cacao_accounting.logs import log
 
 
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 
 def asignar_usuario_a_roles():
@@ -545,9 +546,9 @@ def marcar_seed_demo_completo() -> None:
 
     registro = database.session.execute(database.select(CacaoConfig).filter_by(key=DEMO_SEED_KEY)).scalar_one_or_none()
     if registro is None:
-        database.session.add(CacaoConfig(key=DEMO_SEED_KEY, value=datetime.now(timezone.utc).isoformat()))
+        database.session.add(CacaoConfig(key=DEMO_SEED_KEY, value=utcnow().isoformat()))
     else:
-        registro.value = datetime.now(timezone.utc).isoformat()
+        registro.value = utcnow().isoformat()
     database.session.commit()
 
 

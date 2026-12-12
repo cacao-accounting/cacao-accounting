@@ -11,7 +11,6 @@ Convencion de naming para referencias de pago:
 
 import hashlib
 import json
-from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Sequence
 
@@ -58,6 +57,7 @@ from cacao_accounting.document_identifiers import (
     parse_posting_date,
 )
 from cacao_accounting.i18n import _
+from cacao_accounting.database.utc import utcnow
 
 _MSG_LINEA_ORIGEN = "Línea origen no encontrada."
 
@@ -808,7 +808,7 @@ def _revert_relations_for_target(target_type: str, target_id: str, reason: str) 
         .scalars()
         .all()
     )
-    now = datetime.now(UTC)
+    now = utcnow()
     for relation in relations:
         before = {"status": relation.status, "qty": str(relation.qty)}
         relation.status = "reverted"
@@ -942,7 +942,7 @@ def close_line_balance(
         "line_status": state.line_status,
     }
     state.closed_qty = decimal_or_zero(state.closed_qty) + close_qty
-    state.closed_at = datetime.now(UTC)
+    state.closed_at = utcnow()
     state.closed_by = _current_user_id()
     state.close_reason = reason.strip()
     state = recompute_line_flow_state(source_key, source_id, source_item_id, target_key, company)
