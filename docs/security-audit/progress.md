@@ -98,6 +98,14 @@ Tras la primera remediación se ejecutó una re-auditoría desde cero:
 - Inventario AST de todas las rutas de los blueprints operativos y sus decoradores de guardas.
 - Resultado: SEC-017 a SEC-021 (ver `findings.md`), todos corregidos con pruebas de regresión;
   sin SQLi, SSTI, SSRF, traversal, ejecución de comandos ni secretos versionados.
+- Controles de la segunda revisión: suites dirigidas de impresión/adjuntos/reportes/imports/
+  alcance Cloud y catálogo (1321 passed, 9 skipped), prueba del XLSX (8 passed), reportes de
+  compañía (11 passed) y limitación (23 passed). Linters sobre el paquete completo: flake8, ruff,
+  pydocstyle, mypy (268 archivos), black, complexipy (≤ 20) y bandit sin errores.
+- Suite completa de la segunda revisión (`pytest -n auto`, SQLite): 6069 passed, 89 skipped,
+  1 xfailed. El único fallo fue un worker eliminado por el OOM killer del entorno
+  (`Out of memory: Killed process`, `dmesg`); el archivo afectado pasa completo de forma aislada
+  (8 passed), no es un defecto de código.
 
 ## Tercera sesión: auditoría independiente propia
 
