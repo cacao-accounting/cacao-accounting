@@ -13,7 +13,7 @@ La estrategia central es:
 * SQLite: almacenar el valor como texto decimal canónico con escala fija,
   comparar con la collation ``cacao_decimal`` y ejecutar aritmética/agregados
   mediante funciones de Python registradas en cada conexión.
-* PostgreSQL y MySQL: conservar ``NUMERIC``/``DECIMAL`` nativos.
+* PostgreSQL: conservar ``NUMERIC``/``DECIMAL`` nativos.
 
 El código de negocio no distingue dialectos: usa :class:`ExactNumeric` en los
 modelos y las expresiones :func:`decimal_sum`, :func:`decimal_sub`,
@@ -341,7 +341,7 @@ class ExactNumeric(TypeDecorator):
     """Tipo decimal exacto y portable para valores financieros.
 
     En SQLite el valor se persiste como ``TEXT`` canónico con la collation
-    numérica ``cacao_decimal``; en PostgreSQL y MySQL se conserva
+    numérica ``cacao_decimal``; en PostgreSQL se conserva
     ``NUMERIC(precision, scale)``. La escala de almacenamiento no es la
     precisión monetaria del libro: ``Currency.decimals`` sigue definiendo la
     cuantización del importe en su servicio de dominio.
@@ -555,7 +555,6 @@ class _NumericCollate(ColumnElement):
 
 @compiles(_NumericCollate)
 @compiles(_NumericCollate, "postgresql")
-@compiles(_NumericCollate, "mysql")
 def _compile_numeric_collate(element: _NumericCollate, compiler: Any, **keyword: Any) -> str:
     """Fuera de SQLite el tipo NUMERIC ya compara numéricamente."""
     return compiler.process(element.wrapped_expression, **keyword)
@@ -569,7 +568,6 @@ def _compile_numeric_collate_sqlite(element: _NumericCollate, compiler: Any, **k
 
 @compiles(decimal_add)
 @compiles(decimal_add, "postgresql")
-@compiles(decimal_add, "mysql")
 def _compile_decimal_add(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
     left, right = list(element.clauses)
     return f"({compiler.process(left, **keyword)} + {compiler.process(right, **keyword)})"
@@ -582,7 +580,6 @@ def _compile_decimal_add_sqlite(element: FunctionElement, compiler: Any, **keywo
 
 @compiles(decimal_sub)
 @compiles(decimal_sub, "postgresql")
-@compiles(decimal_sub, "mysql")
 def _compile_decimal_sub(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
     left, right = list(element.clauses)
     return f"({compiler.process(left, **keyword)} - {compiler.process(right, **keyword)})"
@@ -595,7 +592,6 @@ def _compile_decimal_sub_sqlite(element: FunctionElement, compiler: Any, **keywo
 
 @compiles(decimal_mul)
 @compiles(decimal_mul, "postgresql")
-@compiles(decimal_mul, "mysql")
 def _compile_decimal_mul(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
     left, right = list(element.clauses)
     return f"({compiler.process(left, **keyword)} * {compiler.process(right, **keyword)})"
@@ -608,7 +604,6 @@ def _compile_decimal_mul_sqlite(element: FunctionElement, compiler: Any, **keywo
 
 @compiles(decimal_neg)
 @compiles(decimal_neg, "postgresql")
-@compiles(decimal_neg, "mysql")
 def _compile_decimal_neg(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
     (operand,) = list(element.clauses)
     return f"(-{compiler.process(operand, **keyword)})"
@@ -621,7 +616,6 @@ def _compile_decimal_neg_sqlite(element: FunctionElement, compiler: Any, **keywo
 
 @compiles(decimal_sum)
 @compiles(decimal_sum, "postgresql")
-@compiles(decimal_sum, "mysql")
 def _compile_decimal_sum(element: FunctionElement, compiler: Any, **keyword: Any) -> str:
     return f"sum({compiler.process(element.clauses, **keyword)})"
 
@@ -721,7 +715,6 @@ class CanonicalDecimalCheck(ColumnElement):
 
 @compiles(CanonicalDecimalCheck)
 @compiles(CanonicalDecimalCheck, "postgresql")
-@compiles(CanonicalDecimalCheck, "mysql")
 def _compile_canonical_decimal_check(element: CanonicalDecimalCheck, compiler: Any, **keyword: Any) -> str:
     """Fuera de SQLite el tipo nativo ya garantiza el contrato de la columna."""
     del element, compiler, keyword
@@ -756,7 +749,7 @@ def _append_sqlite_canonical_checks(target: Table, connection: Any, **keyword: A
     """Agrega CHECKs de representación canónica solo al crear esquema SQLite.
 
     No se persisten en la metadata compartida: se retiran al terminar la
-    creación para no incorporarlos al DDL de PostgreSQL o MySQL.
+    creación para no incorporarlos al DDL de PostgreSQL.
     """
     del keyword
     if connection.dialect.name != "sqlite":

@@ -9,7 +9,7 @@ from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 
 import pytest
 from sqlalchemy import Column, Integer, MetaData, Table, create_engine, func, inspect, literal, select, text
-from sqlalchemy.dialects import mysql, postgresql
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.orm import Session, registry
 
@@ -374,12 +374,12 @@ def test_negacion_conserva_mas_de_28_digitos(motor):
     assert str(cero) == "0"
 
 
-def test_compilacion_postgresql_y_mysql_conserva_numeric_nativo(motor):
-    """Los motores Cloud conservan NUMERIC/DECIMAL y los operadores nativos."""
+def test_compilacion_postgresql_conserva_numeric_nativo(motor):
+    """PostgreSQL conserva NUMERIC/DECIMAL y los operadores nativos."""
     del motor
     from sqlalchemy.schema import CreateTable
 
-    for dialecto in (postgresql.dialect(), mysql.dialect()):
+    for dialecto in (postgresql.dialect(),):
         ddl = str(CreateTable(ledger).compile(dialect=dialecto))
         assert "NUMERIC(24, 8)" in ddl.upper() or "DECIMAL(24, 8)" in ddl.upper()
         consulta = str(select(func.sum(ledger.c.amount)).compile(dialect=dialecto))
@@ -388,9 +388,9 @@ def test_compilacion_postgresql_y_mysql_conserva_numeric_nativo(motor):
 
 
 def test_validacion_de_escala_tambien_aplica_en_motores_cloud(motor):
-    """PostgreSQL y MySQL rechazan valores fuera de escala antes de escribir."""
+    """PostgreSQL rechaza valores fuera de escala antes de escribir."""
     del motor
-    for dialecto in (postgresql.dialect(), mysql.dialect()):
+    for dialecto in (postgresql.dialect(),):
         tipo = ExactNumeric(24, 8)
         with pytest.raises(ValueError):
             tipo.process_bind_param(Decimal("1.000000001"), dialecto)
@@ -423,7 +423,7 @@ def test_esquema_fisico_sqlite_usa_texto_con_collation(motor):
 
 @pytest.mark.database
 def test_agregados_exactos_en_el_motor_configurado():
-    """El mismo contrato decimal se cumple en SQLite/PG/MySQL reales.
+    """El mismo contrato decimal se cumple en SQLite/PostgreSQL reales.
 
     Verifica suma exacta con cancelacion de magnitudes, agregado superior al
     rango de una fila y promedio calculado en Python desde la suma exacta con

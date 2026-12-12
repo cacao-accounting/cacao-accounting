@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import Column, Integer, MetaData, Table, create_engine, select
-from sqlalchemy.dialects import mysql, postgresql, sqlite
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import make_url
 
 from cacao_accounting import create_app
@@ -55,16 +55,16 @@ def test_ensure_utc_repone_zona_solo_al_leer():
     assert ensure_utc(None) is None
 
 
-@pytest.mark.parametrize("dialecto", [sqlite.dialect(), mysql.dialect(), postgresql.dialect()])
+@pytest.mark.parametrize("dialecto", [sqlite.dialect(), postgresql.dialect()])
 def test_bind_rechaza_naive_en_todos_los_motores(dialecto):
     """La validación de dominio es común, no depende del motor."""
     with pytest.raises(ValueError):
         UTCDateTime().process_bind_param(datetime(2026, 11, 2, 5, 30), dialecto)
 
 
-@pytest.mark.parametrize("dialecto", [sqlite.dialect(), mysql.dialect()])
-def test_bind_almacena_utc_sin_offset_en_sqlite_y_mysql(dialecto):
-    """SQLite y MySQL guardan UTC sin offset; la zona se repone al leer."""
+@pytest.mark.parametrize("dialecto", [sqlite.dialect()])
+def test_bind_almacena_utc_sin_offset_en_sqlite(dialecto):
+    """SQLite guarda UTC sin offset; la zona se repone al leer."""
     valor = UTCDateTime().process_bind_param(INSTANTE, dialecto)
     assert valor == datetime(2026, 11, 2, 5, 30, 0, 123456)
     assert valor.tzinfo is None
@@ -75,13 +75,6 @@ def test_bind_conserva_timestamptz_en_postgresql():
     valor = UTCDateTime().process_bind_param(INSTANTE, postgresql.dialect())
     assert valor.tzinfo is not None
     assert valor == INSTANTE
-
-
-def test_mysql_usa_datetime_6():
-    """MySQL no debe perder microsegundos por un fsp implícito de cero."""
-    tipo = UTCDateTime().load_dialect_impl(mysql.dialect())
-    assert tipo.__class__.__name__ == "DATETIME"
-    assert tipo.fsp == 6
 
 
 def test_result_acepta_texto_iso_de_escritores_externos():
@@ -131,7 +124,7 @@ def test_hash_de_auditoria_estable_entre_naive_y_aware():
 
 @pytest.mark.database
 def test_round_trip_en_el_motor_configurado():
-    """El mismo contrato se cumple en el motor real de CI (SQLite/PG/MySQL)."""
+    """El mismo contrato se cumple en el motor real de CI (SQLite/PostgreSQL)."""
     configured_uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
     expected_dialect = make_url(configured_uri).get_backend_name()
     app = create_app(
@@ -158,7 +151,6 @@ def test_round_trip_en_el_motor_configurado():
         # Zona de sesión distinta de UTC: el instante devuelto no debe cambiar.
         session_zone = {
             "postgresql": "SET TIME ZONE 'America/Managua'",
-            "mysql": "SET time_zone = '-06:00'",
         }.get(engine.dialect.name)
         try:
             with engine.begin() as connection:

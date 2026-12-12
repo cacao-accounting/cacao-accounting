@@ -7,7 +7,7 @@ Cada CHECK nuevo se prueba con persistencia directa contra la base: los
 valores válidos se guardan y los inválidos son rechazados por la propia
 base de datos (no por validación de servicios), incluyendo actualizaciones.
 El marcador ``database`` permite ejecutar la misma prueba sobre SQLite,
-PostgreSQL y MySQL reales en el job de motores de CI.
+PostgreSQL reales en el job de motores de CI.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import make_url
 
 from cacao_accounting import create_app
@@ -87,17 +87,10 @@ def escenario_checks(tmp_path):
 
 
 def _rechazado_por_flush(objeto) -> None:
-    """Agrega el objeto y exige que la base rechace la escritura.
-
-    MySQL informa la violación de un CHECK como ``OperationalError``
-    (errno 3819) en lugar de ``IntegrityError``; en ambos casos el mensaje
-    identifica la restricción y la fila no queda persistida.
-    """
+    """Agrega el objeto y exige que la base rechace la escritura."""
     database.session.add(objeto)
-    with pytest.raises((IntegrityError, OperationalError)) as error:
+    with pytest.raises(IntegrityError):
         database.session.flush()
-    if not isinstance(error.value, IntegrityError):
-        assert "Check constraint" in str(error.value)
     database.session.rollback()
 
 
@@ -109,11 +102,7 @@ def _aceptado_por_flush(objeto) -> None:
 
 
 def test_todas_las_tablas_docbase_declaran_el_check_de_vocabulario(escenario_checks):
-    """Las 20 tablas DocBase llevan su CHECK de vocabulario; la plantilla no.
-
-    El nombre es único por tabla porque MySQL exige nombres de CHECK únicos
-    por esquema.
-    """
+    """Las 20 tablas DocBase llevan su CHECK de vocabulario; la plantilla no."""
     tablas_docbase = {
         table.name
         for table in database.metadata.tables.values()
@@ -163,7 +152,7 @@ def test_docstatus_valido_persiste_y_la_actualizacion_invalida_falla(escenario_c
         factura.docstatus = 2
         database.session.flush()
         factura.docstatus = 7
-        with pytest.raises((IntegrityError, OperationalError)):
+        with pytest.raises(IntegrityError):
             database.session.flush()
         database.session.rollback()
 
@@ -196,7 +185,7 @@ def test_accounting_period_exige_inicio_menor_o_igual_que_fin(escenario_checks):
         database.session.add(periodo)
         database.session.flush()
         periodo.end = DIA - timedelta(days=1)
-        with pytest.raises((IntegrityError, OperationalError)):
+        with pytest.raises(IntegrityError):
             database.session.flush()
         database.session.rollback()
 

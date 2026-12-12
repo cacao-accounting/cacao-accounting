@@ -4,14 +4,14 @@
 
 La base de datos almacena instantes en UTC y la interfaz los muestra en la
 zona local del usuario. Este módulo centraliza el tipo SQLAlchemy, el reloj de
-aplicación y la normalización, de modo que SQLite, PostgreSQL y MySQL
+aplicación y la normalización, de modo que SQLite y PostgreSQL
 compartan la misma semántica:
 
 * Al escribir se exige un ``datetime`` aware; uno naive se rechaza porque no
   representa un instante inequívoco.
 * Antes de persistir se convierte con ``astimezone(UTC)`` (nunca
   ``replace(tzinfo=UTC)``, que reinterpretaría la hora de otra zona).
-* Al leer, un valor sin offset (SQLite y MySQL guardan UTC sin zona) se
+* Al leer, un valor sin offset (SQLite guarda UTC sin zona) se
   interpreta como UTC; un valor con offset se normaliza a UTC.
 
 Las fechas civiles o contables (``Date``, ``posting_date``, períodos) no usan
@@ -28,7 +28,6 @@ from typing import Any, Optional
 # Librerias de terceros
 # ---------------------------------------------------------------------------------------
 from sqlalchemy import DateTime
-from sqlalchemy.dialects.mysql import DATETIME as MySQLDateTime
 from sqlalchemy.types import TypeDecorator
 
 
@@ -56,8 +55,8 @@ def as_utc(value: datetime) -> datetime:
 def ensure_utc(value: Optional[datetime]) -> Optional[datetime]:
     """Normaliza un valor leído de la base a UTC aware.
 
-    SQLite y MySQL almacenan UTC sin offset: un valor naive se interpreta como
-    UTC. Un valor aware se convierte al mismo instante en UTC.
+    SQLite almacena UTC sin offset: un valor naive se interpreta como UTC. Un
+    valor aware se convierte al mismo instante en UTC.
     """
     if value is None:
         return None
@@ -67,21 +66,18 @@ def ensure_utc(value: Optional[datetime]) -> Optional[datetime]:
 
 
 class UTCDateTime(TypeDecorator):
-    """Tipo de instante UTC portable entre SQLite, PostgreSQL y MySQL.
+    """Tipo de instante UTC portable entre SQLite y PostgreSQL.
 
-    PostgreSQL conserva ``TIMESTAMP WITH TIME ZONE``; MySQL usa
-    ``DATETIME(6)`` para no perder microsegundos y SQLite guarda el texto UTC
-    uniforme con seis dígitos fraccionarios. La escritura y la lectura se
-    normalizan a UTC en todos los motores.
+    PostgreSQL conserva ``TIMESTAMP WITH TIME ZONE`` y SQLite guarda el texto
+    UTC uniforme con seis dígitos fraccionarios. La escritura y la lectura se
+    normalizan a UTC en ambos motores.
     """
 
     impl = DateTime(timezone=True)
     cache_ok = True
 
     def load_dialect_impl(self, dialect: Any) -> Any:
-        """Usa DATETIME(6) en MySQL y timestamp con zona en el resto."""
-        if dialect.name == "mysql":
-            return dialect.type_descriptor(MySQLDateTime(fsp=6))
+        """Usa timestamp con zona horaria en los motores soportados."""
         return dialect.type_descriptor(DateTime(timezone=True))
 
     def process_bind_param(self, value: Any, dialect: Any) -> Any:
@@ -97,8 +93,8 @@ class UTCDateTime(TypeDecorator):
         if not isinstance(value, datetime):
             raise TypeError(f"Tipo no admitido para un instante: {type(value).__name__}")
         instante = as_utc(value)
-        if dialect.name in {"sqlite", "mysql"}:
-            # Ambos motores almacenan UTC sin offset; se repone al leer.
+        if dialect.name == "sqlite":
+            # SQLite almacena UTC sin offset; se repone al leer.
             return instante.replace(tzinfo=None)
         return instante
 
@@ -106,8 +102,8 @@ class UTCDateTime(TypeDecorator):
         """Devuelve siempre un datetime aware en UTC.
 
         Un texto ISO (escritura externa o dato heredado) se interpreta como
-        instante: con offset se respeta; sin offset se asume UTC, igual que
-        SQLite y MySQL almacenan las columnas.
+        instante: con offset se respeta; sin offset se asume UTC, como SQLite
+        almacena las columnas.
         """
         del dialect
         if value is None:
