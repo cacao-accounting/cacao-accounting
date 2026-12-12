@@ -73,7 +73,7 @@ _TRUNCATED_NAME = re.compile(r"^(.*)_[0-9a-f]{4}$")
 
 
 def _same_index_name(declared: str, physical: str) -> bool:
-    """Compara nombres tolerando el truncado con hash de PostgreSQL/MySQL."""
+    """Compara nombres tolerando el truncado con hash de PostgreSQL."""
     if declared == physical:
         return True
     match = _TRUNCATED_NAME.match(physical)
@@ -141,8 +141,8 @@ def main() -> int:
         print(f"\nmotor: {arguments.database_url}")
         print(f"tablas fisicas: {len(physical)}")
         for table in sorted(set(metadata_names) & set(physical)):
-            # PostgreSQL (63) y MySQL (64) truncan identificadores largos
-            # agregando un sufijo de hash: el nombre físico no es idéntico.
+            # PostgreSQL (63) trunca identificadores largos agregando un
+            # sufijo de hash: el nombre físico no es idéntico.
             only_metadata = {
                 name
                 for name in metadata_names[table]

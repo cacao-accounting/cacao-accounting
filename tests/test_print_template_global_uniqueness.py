@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from flask import Flask
 from sqlalchemy import select
-from sqlalchemy.dialects import mysql, postgresql, sqlite
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateIndex
@@ -244,7 +244,7 @@ def test_dos_sesiones_siembran_una_sola_plantilla_global(printing_app, monkeypat
         assert templates[0].version == seed.SEED_TEMPLATE_VERSION
 
 
-@pytest.mark.parametrize("dialect", [sqlite.dialect(), postgresql.dialect(), mysql.dialect()])
+@pytest.mark.parametrize("dialect", [sqlite.dialect(), postgresql.dialect()])
 def test_indice_global_compila_en_los_motores_soportados(dialect):
     """La expresión de unicidad no depende de índices parciales privativos."""
     index = next(index for index in PrintTemplate.__table__.indexes if index.name == "uq_print_template_company_document_code")

@@ -177,7 +177,7 @@ def test_requirements_separa_base_y_cloud():
     }
     # requirements.txt es la base + los extras cloud.
     assert paquetes_base.issubset(paquetes_completos)
-    for extra in ("psycopg", "PyMySQL", "Flask-Limiter", "flask-caching", "redis"):
+    for extra in ("psycopg", "Flask-Limiter", "flask-caching", "redis"):
         assert extra in paquetes_completos, f"falta {extra} en requirements.txt"
 
 

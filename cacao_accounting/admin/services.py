@@ -141,7 +141,7 @@ def replace_user_company_access(user_id: str, company_codes: set[str]) -> None:
         # así dos transacciones no adquieren scopes en orden cruzado.
         scopes = sorted({*existing, *company_codes})
         lock_default_scopes("company_admin_access", [(company_code,) for company_code in scopes])
-        # La lectura previa pudo establecer un snapshot bajo REPEATABLE READ.
+        # La lectura previa pudo establecer un snapshot obsoleto.
         # Se revalida el estado real del usuario bajo el mismo lock.
         existing = _user_company_assignments(user_id, for_update=True)
         removed = [assignment for code, assignment in existing.items() if code not in company_codes]

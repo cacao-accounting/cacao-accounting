@@ -26,7 +26,7 @@ Se eliminaron 174 índices que no aportaban ninguna garantía adicional:
 - **162 duplicados de PK**: el patrón `index=True` junto a `primary_key=True`, heredado
   de `BaseTabla`, `GLBase`, `CacaoConfig`, `AuditTrail`, `StockLedgerEntry`,
   `StockValuationLayer`, `GLEntry` y `AuditLog`. La PK ya crea su índice en SQLite,
-  PostgreSQL y MySQL; un segundo índice sobre las mismas columnas solo amplifica la
+  PostgreSQL; un segundo índice sobre las mismas columnas solo amplifica la
   escritura.
 - **12 duplicados de UNIQUE global**: índices no únicos sobre exactamente las mismas
   columnas y orden que un `UniqueConstraint` global (sin predicado ni cláusula por

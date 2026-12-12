@@ -16,7 +16,7 @@ from tempfile import gettempdir
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
 
 
@@ -449,8 +449,8 @@ def test_rejected_pending_manual_journal_returns_to_editable_draft(request):
 def test_concurrent_fiscal_year_close_submissions_share_one_approval_request(cloud_app):
     """Database row locks serialize concurrent requests for the same fiscal year."""
     with cloud_app.app_context():
-        if database.engine.dialect.name not in {"postgresql", "mysql"}:
-            pytest.skip("La serialización por SELECT FOR UPDATE requiere PostgreSQL o MySQL.")
+        if database.engine.dialect.name != "postgresql":
+            pytest.skip("La serialización por SELECT FOR UPDATE requiere PostgreSQL.")
         case = _create_fiscal_year_closing_case(f"E{uuid4().hex[:8]}")
 
     barrier = Barrier(2, timeout=30)
@@ -487,8 +487,8 @@ def test_concurrent_fiscal_year_close_submissions_share_one_approval_request(clo
 def test_reversal_submission_waits_for_fiscal_year_close_lock(cloud_app):
     """Submitting a reversal waits for the source fiscal-year row lock."""
     with cloud_app.app_context():
-        if database.engine.dialect.name not in {"postgresql", "mysql"}:
-            pytest.skip("La serialización por SELECT FOR UPDATE requiere PostgreSQL o MySQL.")
+        if database.engine.dialect.name != "postgresql":
+            pytest.skip("La serialización por SELECT FOR UPDATE requiere PostgreSQL.")
         case = _create_fiscal_year_closing_case(f"E{uuid4().hex[:8]}")
         fiscal_year = database.session.get(FiscalYear, case["fiscal_year_id"])
         source_period = database.session.execute(
@@ -587,73 +587,6 @@ def test_reversal_submission_waits_for_fiscal_year_close_lock(cloud_app):
                 assert future.result(timeout=1) == reversal.id
         finally:
             event.remove(database.engine, "before_cursor_execute", mark_fiscal_year_lock)
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="La prueba de concurrencia no es fiable en Windows.")
-def test_mysql_repeatable_read_close_sees_reversal_committed_after_snapshot(cloud_app):
-    """A close waiting on its year lock reads reversals committed after its MySQL snapshot."""
-    with cloud_app.app_context():
-        if database.engine.dialect.name != "mysql":
-            pytest.skip("La regresión de snapshot requiere MySQL.")
-        isolation = database.session.execute(text("SELECT @@transaction_isolation")).scalar_one()
-        if str(isolation).replace("_", "-").upper() != "REPEATABLE-READ":
-            pytest.skip("La regresión requiere el aislamiento MySQL REPEATABLE READ.")
-        case = _create_fiscal_year_closing_case(f"E{uuid4().hex[:8]}")
-        original = database.session.execute(
-            database.select(GLEntry).where(GLEntry.voucher_id == f"source-{case['company']}")
-        ).scalar_one()
-        database.session.execute(
-            database.select(FiscalYear.id).where(FiscalYear.id == case["fiscal_year_id"]).with_for_update()
-        ).scalar_one()
-        snapshot_started = Event()
-        waiting_for_year_lock = Event()
-
-        def observe_close_lock(_conn, _cursor, statement, _parameters, _context, _executemany) -> None:
-            normalized = statement.lower()
-            if "fiscal_year" in normalized and "for update" in normalized:
-                waiting_for_year_lock.set()
-
-        def request_close_after_snapshot() -> str:
-            with cloud_app.app_context():
-                database.session.execute(
-                    database.select(GLEntry.id).where(GLEntry.company == case["company"]).limit(1)
-                ).first()
-                snapshot_started.set()
-                try:
-                    create_fiscal_year_closing_voucher(case["company"], case["fiscal_year_id"], case["requester_id"])
-                except FiscalYearClosingError as exc:
-                    return str(exc)
-                return "close created"
-
-        event.listen(database.engine, "before_cursor_execute", observe_close_lock)
-        try:
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(request_close_after_snapshot)
-                assert snapshot_started.wait(timeout=10)
-                assert waiting_for_year_lock.wait(timeout=10)
-                database.session.add(
-                    GLEntry(
-                        posting_date=date(2026, 1, 15),
-                        company=case["company"],
-                        ledger_id=original.ledger_id,
-                        account_id=original.account_id,
-                        account_code=original.account_code,
-                        debit=Decimal("100"),
-                        credit=Decimal("0"),
-                        account_currency=original.account_currency,
-                        company_currency=original.company_currency,
-                        exchange_rate=Decimal("1"),
-                        voucher_type="journal_entry",
-                        voucher_id=f"rr-reversal-{case['company']}",
-                        reversal_of=original.id,
-                        is_reversal=True,
-                        is_cancelled=False,
-                    )
-                )
-                database.session.commit()
-                assert "reversas publicadas posteriormente" in future.result(timeout=10)
-        finally:
-            event.remove(database.engine, "before_cursor_execute", observe_close_lock)
 
 
 def test_late_cross_year_reversal_rolls_back_fiscal_close_approval(cloud_app):

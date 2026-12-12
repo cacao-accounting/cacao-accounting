@@ -212,7 +212,7 @@ def _seed_worker_base_data(app: Flask) -> None:
             )
 
         dialect = database.session.get_bind().dialect.name
-        primary_book_code = "DEFAULT" if dialect in {"postgresql", "mysql", "mariadb"} else "DEFAULT_BOOK"
+        primary_book_code = "DEFAULT" if dialect == "postgresql" else "DEFAULT_BOOK"
         if database.session.execute(select(Book).filter_by(code=primary_book_code)).scalar_one_or_none() is None:
             database.session.add(
                 Book(
@@ -518,9 +518,9 @@ def _sembrar_entorno(
 ) -> EntornoContable:
     """Semilla mínima para escenarios contables y operativos."""
     with app.app_context():
-        # La comparación por código debe ser exacta: MySQL usa una collation
-        # insensible a mayúsculas y ``code='CACAO'`` (entidad demo) no debe
-        # confundirse con la compañía canónica ``cacao``.
+        # La comparación por código debe ser exacta: la collation de PostgreSQL
+        # y la comparación binaria de SQLite no deben confundir ``CACAO``
+        # (entidad demo) con la compañía canónica ``cacao``.
         company = next(
             (entidad for entidad in database.session.execute(select(Entity)).scalars() if entidad.code == "cacao"),
             None,

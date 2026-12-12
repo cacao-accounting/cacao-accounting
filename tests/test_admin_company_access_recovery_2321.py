@@ -302,7 +302,7 @@ def _motor_externo_2321() -> str:
 
     uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
     if uri.startswith("sqlite"):
-        pytest.skip("El snapshot REPEATABLE READ solo se reproduce en MySQL o PostgreSQL.")
+        pytest.skip("El snapshot REPEATABLE READ solo se reproduce en PostgreSQL.")
     if os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
         pytest.skip("Los motores externos requieren CHECK_DATABASE=true y una base dedicada.")
     return uri
@@ -310,7 +310,7 @@ def _motor_externo_2321() -> str:
 
 @pytest.mark.database
 def test_revocaciones_concurrentes_bajo_repeatable_read(monkeypatch):
-    """#2321: la revalidación bajo lock no decide con el snapshot MySQL viejo."""
+    """#2321: la revalidación bajo lock no decide con un snapshot obsoleto."""
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 

@@ -1295,8 +1295,6 @@ def test_payment_cancellation_waits_for_application_and_reverses_both_ledgers(ar
             cancellation_lock_attempted.set()
         locked_document = original_document_lock(document)
         if locked_document.id == payment_id:
-            # MySQL REPEATABLE READ can retain the snapshot from the earlier
-            # document lookup while waiting for the application transaction.
             # Use locking reads to capture the committed allocation after the
             # cancellation acquired the payment lock.
             originals = (

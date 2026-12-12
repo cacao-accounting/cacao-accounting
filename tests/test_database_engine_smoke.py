@@ -34,7 +34,7 @@ def test_configured_database_engine_persists_a_currency(tmp_path):
 
     with app.app_context():
         assert database.engine.dialect.name == expected_dialect
-        assert expected_dialect in {"sqlite", "postgresql", "mysql"}
+        assert expected_dialect in {"sqlite", "postgresql"}
         database.create_all()
         currency = Currency(code=currency_code, name="Moneda de verificación", decimals=2, active=True, default=False)
         try:

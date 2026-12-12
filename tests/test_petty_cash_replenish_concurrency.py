@@ -324,15 +324,15 @@ def _evidencia_bloqueo_reembolso(monitor, dialecto: str, pid_primero: int, pid_s
     return "Lock"
 
 
-@pytest.mark.skipif(ES_SQLITE, reason="La exclusión FOR UPDATE se verifica en PostgreSQL/MySQL.")
+@pytest.mark.skipif(ES_SQLITE, reason="La exclusión FOR UPDATE se verifica en PostgreSQL.")
 def test_el_segundo_reembolso_espera_mientras_el_primero_tiene_el_lock(caja_chica_app, monkeypatch):
     """La segunda transacción solo avanza cuando el motor confirma que espera la fila."""
     from cacao_accounting.bancos import services
 
     app, ids = caja_chica_app
     dialecto = database.engine.dialect.name
-    if dialecto not in {"postgresql", "mysql"}:
-        pytest.skip("La prueba requiere SELECT FOR UPDATE de PostgreSQL o MySQL.")
+    if dialecto != "postgresql":
+        pytest.skip("La prueba requiere SELECT FOR UPDATE de PostgreSQL.")
 
     original = services._lock_row_for_transition
     first_locked = Event()

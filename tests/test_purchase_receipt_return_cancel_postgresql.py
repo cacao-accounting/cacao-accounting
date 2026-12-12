@@ -3,8 +3,8 @@
 
 """#2311: devolución concurrente con cancelación de la recepción confirmada.
 
-La carrera se ejerce en PostgreSQL (Tier 1) sobre una base desechable y en MySQL
-(Tier 2) sobre la base de pruebas configurada, con compañía y códigos únicos.
+La carrera se ejerce en PostgreSQL (Tier 1) sobre una base desechable, con
+compañía y códigos únicos.
 
 Este módulo además expone los helpers de aislamiento y siembra que reutilizan los
 demás casos de lock sobre motor real (#2306, #2353, #2355): ``_isolated_url``
@@ -61,27 +61,19 @@ from cacao_accounting.internal_control_service import audit_actor
 pytestmark = pytest.mark.database
 
 
-def _preparar(motor: str) -> tuple[object, str | None, str]:
-    """Resuelve la URI del motor y un sufijo único para el escenario."""
+def _preparar() -> tuple[object, str | None, str]:
+    """Resuelve la URI PostgreSQL y un sufijo único para el escenario."""
     url = make_url(str(configuracion["SQLALCHEMY_DATABASE_URI"]))
     if os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
         pytest.skip("Los motores externos requieren CHECK_DATABASE=true.")
-    if motor == "postgresql":
-        if not url.drivername.startswith("postgresql"):
-            pytest.skip("Esta variante requiere PostgreSQL.")
-        name = f"return_{uuid4().hex[:10]}"
-        admin = create_engine(url.set(database="postgres"))
-        with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.execute(text(f'CREATE DATABASE "{name}"'))
-        admin.dispose()
-        return url.set(database=name), name, uuid4().hex[:6].upper()
-    if motor == "mysql":
-        if not url.drivername.startswith("mysql"):
-            pytest.skip("Esta variante requiere MySQL.")
-        # El usuario de CI solo tiene privilegios sobre la base configurada:
-        # el aislamiento se logra con compañía y códigos únicos por ejecución.
-        return url, None, uuid4().hex[:6].upper()
-    raise ValueError(f"Motor no soportado: {motor}")
+    if not url.drivername.startswith("postgresql"):
+        pytest.skip("Esta variante requiere PostgreSQL.")
+    name = f"return_{uuid4().hex[:10]}"
+    admin = create_engine(url.set(database="postgres"))
+    with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    admin.dispose()
+    return url.set(database=name), name, uuid4().hex[:6].upper()
 
 
 def _isolated_url():
@@ -91,7 +83,7 @@ def _isolated_url():
     que cada uno necesita su propia base; se apoya en ``_preparar`` para no
     duplicar las comprobaciones del motor.
     """
-    url, name, _ = _preparar("postgresql")
+    url, name, _ = _preparar()
     return url, name
 
 
@@ -118,9 +110,8 @@ def _drop(url, name: str) -> None:
 def _identificadores(sufijo: str | None = None) -> dict[str, str]:
     """Códigos de la compañía que siembra ``_seed``.
 
-    Con sufijo los códigos son exclusivos de la ejecución, requisito para
-    compartir la base de pruebas de MySQL, donde el usuario de CI no puede
-    crear esquemas. Sin sufijo se conservan los códigos históricos (compañía
+    Con sufijo los códigos son exclusivos de la ejecución; sin sufijo se
+    conservan los códigos históricos (compañía
     ``cacao``, moneda NIO, libro FISCAL, almacén BOD01) que los casos de lock
     de #2306, #2353 y #2355 dan por sentados; cada uno corre sobre su propia
     base desechable, así que no necesita nombres únicos.
@@ -309,10 +300,9 @@ def _seed(app, sufijo: str | None = None) -> dict[str, str]:
     return resultado
 
 
-@pytest.mark.parametrize("motor", ["postgresql", "mysql"])
-def test_devolucion_y_cancelacion_no_confirmar_ambas(motor: str) -> None:
+def test_devolucion_y_cancelacion_no_confirmar_ambas() -> None:
     """La devolución y la cancelación compiten por la recepción posteada."""
-    url, name, sufijo = _preparar(motor)
+    url, name, sufijo = _preparar()
     try:
         app = create_app(
             {

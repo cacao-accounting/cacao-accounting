@@ -5,8 +5,8 @@
 
 SQLite tolera que ``JOIN document_relation`` declare un predicado que menciona
 ``payment_entry`` aunque ese ``JOIN`` aparezca antes del enlace de
-``payment_entry``; PostgreSQL y MySQL rechazan la sentencia con
-``missing FROM-clause entry`` y ``Unknown column ... in 'on clause'``. Como la
+``payment_entry``; PostgreSQL rechaza la sentencia con
+``missing FROM-clause entry``. Como la
 suite desktop corre en SQLite, ese error escapa a la corrida local. Aquí se
 captura la sentencia que SQLAlchemy envía al motor y se verifica el orden de
 los enlaces, a la vez que se comprueba que las dos consultas siguen resolviendo

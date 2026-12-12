@@ -167,7 +167,7 @@ def test_concurrent_cross_reparenting_cannot_create_a_cycle():
     """Concurrent moves of separate branches cannot create a cyclic cost center tree."""
     configured_uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
     if configured_uri.startswith("sqlite"):
-        pytest.skip("Este caso requiere locking reads de PostgreSQL o MySQL.")
+        pytest.skip("Este caso requiere locking reads de PostgreSQL.")
     if os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
         pytest.skip("Los motores externos requieren CHECK_DATABASE=true.")
 

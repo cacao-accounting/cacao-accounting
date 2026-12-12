@@ -391,7 +391,7 @@ def test_dos_listas_predeterminadas_concurrentes_dejan_una_sola(tmp_path):
 
 
 def test_guardar_el_mismo_precio_no_reporta_conflicto(tmp_path):
-    """MySQL no informa filas encontradas; el mismo precio debe guardarse sin error."""
+    """Guardar el mismo precio no debe reportar un falso conflicto."""
     app = _app(tmp_path)
     suffix = uuid4().hex[:6]
     user_id = f"user-{suffix}"

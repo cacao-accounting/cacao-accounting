@@ -50,7 +50,7 @@ def _file_app(path):
 def test_commit_interno_del_adapter_renueva_el_lease(app, entorno_contable, monkeypatch):
     """Un commit interno durante un documento largo evita una recuperación prematura."""
     del entorno_contable
-    # MySQL DATETIME stores second precision; align fixed times across supported backends.
+    # Align fixed times to whole seconds so the lease is portable across backends.
     now = datetime.now(UTC).replace(microsecond=0)
     advanced_time = now + timedelta(hours=5)
 
@@ -115,7 +115,7 @@ def test_recovery_en_sesion_separada_espera_commit_del_documento(tmp_path, monke
     company = ""
     batch_id = ""
     currency_created = False
-    # MySQL DATETIME stores second precision; keep the exact expected lease portable.
+    # Keep the exact expected lease portable across backends.
     lease_time = datetime.now(UTC).replace(microsecond=0)
 
     with application.app_context():

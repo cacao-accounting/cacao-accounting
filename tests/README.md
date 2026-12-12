@@ -30,7 +30,6 @@ coherentes con el caso). Nada de filas sueltas creadas solo para que el test
 ```text
 tests/
 ├── conftest.py              # app real y sesión aislada por test
-├── setup_mysql.sql          # infraestructura CI (no borrar)
 ├── test_o2c_*.py            # ciclo de venta
 ├── test_s2p_*.py            # ciclo de abastecimiento
 ├── test_i2f_*.py            # inventario
@@ -61,9 +60,8 @@ corre contra base de datos real y falla si la regla de negocio se rompe.
 |---|---|---|
 | SQLite | 1 (Desktop) | corrida normal de desarrollo |
 | PostgreSQL | 1 (Cloud) | validación obligatoria |
-| MySQL | 2 | validación en CI |
 
-Las pruebas de los tres motores deben ejecutarse contra bases desechables
+Las pruebas de ambos motores deben ejecutarse contra bases desechables
 reservadas exclusivamente para pruebas. No restablezcas una base compartida ni
 una base con datos de usuario.
 
@@ -75,9 +73,9 @@ CHECK_DATABASE=true DATABASE_URL="$CACAO_TEST_DATABASE_URL" \
   .venv/bin/python -m pytest tests/test_o2c_credit_sale.py -q
 ```
 
-- Define `CACAO_TEST_DATABASE_URL` con la URI de SQLite, PostgreSQL o MySQL
-  apuntando a una base exclusiva para pruebas; no incluyas credenciales reales
-  en el repositorio.
+- Define `CACAO_TEST_DATABASE_URL` con la URI de SQLite o PostgreSQL apuntando
+  a una base exclusiva para pruebas; no incluyas credenciales reales en el
+  repositorio.
 
 ## Cobertura
 

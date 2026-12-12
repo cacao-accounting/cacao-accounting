@@ -387,11 +387,6 @@ def test_identity_conflict_detection_ignores_other_integrity_errors():
         {},
         SimpleNamespace(diag=SimpleNamespace(constraint_name="uq_bank_transaction_identity")),
     )
-    mysql_error = IntegrityError(
-        "INSERT INTO bank_transaction",
-        {},
-        Exception("(1062, \"Duplicate entry 'abc' for key 'bank_transaction.uq_bank_transaction_identity'\")"),
-    )
     unrelated_error = IntegrityError(
         "INSERT INTO party",
         {},
@@ -400,7 +395,6 @@ def test_identity_conflict_detection_ignores_other_integrity_errors():
 
     assert _is_bank_identity_conflict(sqlite_error)
     assert _is_bank_identity_conflict(postgres_error)
-    assert _is_bank_identity_conflict(mysql_error)
     assert not _is_bank_identity_conflict(unrelated_error)
 
 
@@ -433,7 +427,7 @@ def test_identity_stays_stable_after_the_row_is_updated(bank_identity_scenario):
 
 @pytest.mark.database
 def test_identity_uniqueness_on_the_configured_engine():
-    """La misma garantía se cumple en el motor configurado (PostgreSQL/MySQL)."""
+    """La misma garantía se cumple en el motor PostgreSQL configurado."""
     configured_uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
     if configured_uri.startswith("sqlite"):
         pytest.skip("El motor configurado es SQLite; la cobertura por defecto ya lo valida.")
@@ -460,8 +454,7 @@ def test_identity_uniqueness_on_the_configured_engine():
             database.session.add(BankTransaction(**_movement(account_id, reference="REF-ENGINE")))
             with pytest.raises(IntegrityError) as error:
                 database.session.flush()
-            # Cada motor nombra la restricción de forma distinta: SQLite y
-            # PostgreSQL exponen la columna, MySQL el índice único.
+            # SQLite expone la columna y PostgreSQL el nombre de restricción.
             assert _is_bank_identity_conflict(error.value)
             database.session.rollback()
 
