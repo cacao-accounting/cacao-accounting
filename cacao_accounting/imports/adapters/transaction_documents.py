@@ -716,7 +716,9 @@ class TransactionDocumentAdapter(BaseImportAdapter):
             raise ValueError(_("Tipo de Cambio debe ser finito."))
         if rate <= 0:
             raise ValueError(_("El tipo de cambio debe ser positivo."))
-        return transaction_currency, base_currency, rate
+        from cacao_accounting.numbers import quantize_exchange_rate
+
+        return transaction_currency, base_currency, quantize_exchange_rate(rate)
 
     @staticmethod
     def _validate_transaction_currency(transaction_currency: str) -> None:
@@ -739,7 +741,9 @@ class TransactionDocumentAdapter(BaseImportAdapter):
         total = quantize_currency_amount(total, transaction_currency)
         base_total = quantize_currency_amount(total * exchange_rate, base_currency)
         if hasattr(header, "total_qty"):
-            header.total_qty = total_qty
+            from cacao_accounting.numbers import quantize_scale
+
+            header.total_qty = quantize_scale(total_qty, 9)
         for field in ("total", "base_total", "net_total", "grand_total", "base_grand_total"):
             if hasattr(header, field):
                 value = base_total if field.startswith("base_") else total
@@ -763,9 +767,13 @@ class TransactionDocumentAdapter(BaseImportAdapter):
             item.base_amount = amount
 
     def _apply_item_rate_fields(self, item: Any, exchange_rate: Decimal = Decimal("1")) -> None:
+        from cacao_accounting.numbers import quantize_base_rate, quantize_scale
+
         for field in ("base_rate", "valuation_rate"):
             if hasattr(item, field):
-                setattr(item, field, item.rate * exchange_rate)
+                value = item.rate * exchange_rate
+                # base_rate es Numeric(24, 8); valuation_rate es Numeric(20, 9).
+                setattr(item, field, quantize_base_rate(value) if field == "base_rate" else quantize_scale(value, 9))
 
     def _apply_item_zero_fields(self, item: Any, fields: tuple[str, ...]) -> None:
         for field in fields:
