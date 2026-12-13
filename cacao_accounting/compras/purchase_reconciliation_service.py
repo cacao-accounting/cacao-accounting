@@ -1618,11 +1618,7 @@ def _reconcile_three_way(
     )
     _apply_config_snapshot(reconciliation, config)
     totals = _calculate_three_way_totals(receipt_groups, invoice_groups, config)
-    import sys
-
-    print("DBG before add", reconciliation.matched_amount, file=sys.stderr)
     database.session.add(reconciliation)
-    print("DBG after add", reconciliation.matched_amount, file=sys.stderr)
     result = _finalize_reconciliation(
         reconciliation,
         invoice,
@@ -1981,9 +1977,6 @@ def _finalize_reconciliation(
     price_tolerance_failed: bool = False,
 ) -> PurchaseReconciliationResult:
     """Evalua el resultado del matching y emite el evento economico correspondiente."""
-    import sys
-
-    print("DBG finalize entry", reconciliation.matched_amount, reconciliation.status, file=sys.stderr)
     matching_result = _evaluate_matching_result(
         total_invoiced_qty,
         total_reference_qty,
@@ -1997,7 +1990,6 @@ def _finalize_reconciliation(
     reconciliation.status = _derive_reconciliation_status(matching_result, total_invoiced_qty, total_reference_qty)
     event_type = EventType.MATCH_FAILED if matching_result == MatchingResult.MATCH_FAILED else EventType.MATCH_COMPLETED
     reconciliation.matched_amount = _detail_amount(total_amount, getattr(invoice, "transaction_currency", None))
-    print("DBG finalize set", reconciliation.matched_amount, reconciliation.status, file=sys.stderr)
     # Sin conciliacion aceptada no se persisten asignaciones a lineas fuente:
     # publicar la cantidad teorica haria que el encabezado no reconciliara con
     # el detalle almacenado (ni con el replay de idempotencia).
