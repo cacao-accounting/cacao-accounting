@@ -1150,6 +1150,13 @@ def _validate_target_supplier(target_type: str, company: str, payload: dict[str,
         raise DocumentFlowError(_("El tercero no está habilitado para la compañía seleccionada."), 400)
 
 
+def _quantized_rate(value: Any) -> Any:
+    """Ajusta una tasa opcional a la escala 9 de su columna."""
+    if value in (None, ""):
+        return value
+    return quantize_exchange_rate(value)
+
+
 def _create_target_header(
     target_spec: Any,
     target_type: str,
@@ -1201,11 +1208,7 @@ def _create_target_header(
         or payload.get("transaction_currency")
         or payload.get("currency"),
         "base_currency": context.get("base_currency") or payload.get("base_currency"),
-        "exchange_rate": (
-            quantize_exchange_rate(context.get("exchange_rate") or payload.get("exchange_rate"))
-            if (context.get("exchange_rate") or payload.get("exchange_rate"))
-            else None
-        ),
+        "exchange_rate": _quantized_rate(context.get("exchange_rate") or payload.get("exchange_rate")),
         "from_warehouse": context.get("from_warehouse") or payload.get("from_warehouse"),
         "to_warehouse": context.get("to_warehouse") or payload.get("to_warehouse"),
         "remarks": payload.get("remarks"),
