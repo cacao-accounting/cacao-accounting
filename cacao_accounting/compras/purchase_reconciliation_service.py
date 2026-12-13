@@ -234,9 +234,13 @@ def _line_amount(line: Any) -> Decimal:
 
 
 def _quantize_allocation_amount(amount: Decimal, currency: str | None) -> Decimal:
-    """Cuantiza un importe de asignación a la escala configurada de su moneda."""
+    """Cuantiza un importe de asignación a la escala configurada de su moneda.
+
+    Fail-closed: sin moneda no hay contrato de precisión y el importe no debe
+    persistirse sin cuantizar.
+    """
     if not currency:
-        return amount
+        raise PurchaseReconciliationError(_("La asignación requiere una moneda para cuantizar su importe."))
     return quantize_currency_amount(amount, str(currency))
 
 
