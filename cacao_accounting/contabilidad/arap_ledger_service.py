@@ -1404,6 +1404,12 @@ def post_payment_application_ar_ap(
     document_currency = str(_currency(document) or payment_currency)
     if not payment_currency or not document_currency:
         raise ValueError(_("La aplicación AP/AR requiere monedas explícitas."))
+    # La frontera del subledger recibe importes de flujos con tasas de 9
+    # decimales: se ajustan a la precisión de su moneda antes de persistirse.
+    amount = amount.quantize(_book_quantum(document_currency), rounding=ROUND_HALF_EVEN)
+    consumed = consumed.quantize(_book_quantum(payment_currency), rounding=ROUND_HALF_EVEN)
+    if amount <= 0 or consumed <= 0:
+        raise ValueError(_("La aplicación AP/AR requiere importes positivos."))
 
     target_ledger_type = "AR" if party_type == "customer" else "AP"
     target_party_id = str(_party_id(document) or party_id)
