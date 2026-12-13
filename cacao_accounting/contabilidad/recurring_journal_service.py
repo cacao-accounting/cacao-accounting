@@ -130,7 +130,13 @@ def _template_amount(value: Any) -> Any:
         raise RecurringJournalError(_("Los importes de la plantilla deben ser números válidos.")) from exc
     if not amount.is_finite():
         raise RecurringJournalError(_("Los importes de la plantilla deben ser números finitos."))
-    return amount
+    from cacao_accounting.numbers import coerce_decimal
+
+    try:
+        # Las columnas de importe de la plantilla son Numeric(24, 8).
+        return coerce_decimal(amount, _("importe"), max_fractional_digits=8)
+    except ValueError as exc:
+        raise RecurringJournalError(str(exc)) from exc
 
 
 def validate_template_balance(items: List[Dict[str, Any]]):
