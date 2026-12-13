@@ -882,16 +882,20 @@ def _create_purchase_orders_from_award(award: PurchaseQuotationAward) -> list[Pu
     return orders
 
 
-def _form_decimal(field_name: str, default: str = "0") -> Decimal:
-    """Convierte un valor de formulario a Decimal finito."""
+def _form_decimal(field_name: str, default: str = "0", *, max_fractional_digits: int = 9) -> Decimal:
+    """Convierte un valor de formulario a Decimal finito acotado a la escala de columna.
+
+    Por defecto se usa la escala 9 de cantidades y tasas de cambio; los campos
+    que se persisten en columnas de escala 8 (tarifas e importes) pasan su tope.
+    """
     value = request.form.get(field_name)
     raw_value = value if value not in (None, "") else default
-    return coerce_decimal(raw_value, field_name)
+    return coerce_decimal(raw_value, field_name, max_fractional_digits=max_fractional_digits)
 
 
 def _line_amount(index: int) -> Decimal:
     """Calcula el monto de una línea con datos confiables del servidor."""
-    return _form_decimal(f"qty_{index}", "1") * _form_decimal(f"rate_{index}", "0")
+    return _form_decimal(f"qty_{index}", "1") * _form_decimal(f"rate_{index}", "0", max_fractional_digits=8)
 
 
 def _create_line_relation(
@@ -1199,7 +1203,7 @@ def _save_supplier_quotation_items(quotation_id: str) -> tuple[Decimal, Decimal]
                 raise DocumentFlowError(_msg_item_inexistente(item_code), 400)
             if not item_obj.is_active or not item_obj.is_purchase_item:
                 raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
-            rate = _form_decimal(f"rate_{i}", "0")
+            rate = _form_decimal(f"rate_{i}", "0", max_fractional_digits=8)
             amount = quantize_currency_amount(_line_amount(i), currency) if currency else _line_amount(i)
             uom = request.form.get(f"uom_{i}") or None
             linea = SupplierQuotationItem(
@@ -1342,7 +1346,7 @@ def _save_purchase_receipt_items(receipt_id: str) -> tuple[Decimal, Decimal]:
             )
             linea.qty_in_base_uom = _relation_qty_in_base_uom(linea, qty, uom)
             source_rate = _purchase_receipt_source_rate(i, receipt, item_code, qty, linea.qty_in_base_uom)
-            rate = source_rate if source_rate is not None else _form_decimal(f"rate_{i}", "0")
+            rate = source_rate if source_rate is not None else _form_decimal(f"rate_{i}", "0", max_fractional_digits=8)
             amount = qty * rate
             linea.rate = rate
             linea.amount = amount
@@ -1407,7 +1411,7 @@ def _save_purchase_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
                 raise DocumentFlowError(_msg_item_inexistente(item_code), 400)
             if not item_obj.is_active or not item_obj.is_purchase_item:
                 raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
-            rate = _form_decimal(f"rate_{i}", "0")
+            rate = _form_decimal(f"rate_{i}", "0", max_fractional_digits=8)
             amount = _line_amount(i)
             uom = request.form.get(f"uom_{i}") or None
             linea = PurchaseInvoiceItem(
