@@ -1728,7 +1728,9 @@ def sales_invoice_stock_shortages(
 
     Solo considera facturas positivas: notas de crédito, débito y devoluciones
     no despachan inventario. Los servicios no participan y las unidades ya
-    entregadas por una nota válida no vuelven a exigir existencias.
+    entregadas por una nota válida no vuelven a exigir existencias. Una línea
+    sin bodega resoluble se reporta como faltante con bodega vacía: sin bodega
+    no se puede confirmar disponibilidad y la política debe fallar cerrada.
     """
     if invoice.document_type not in (None, "sales_invoice") or getattr(invoice, "is_return", False):
         return []
@@ -1744,15 +1746,15 @@ def sales_invoice_stock_shortages(
         pending = _pending_delivery_base_qty(item, relations)
         if pending <= 0:
             continue
-        warehouse = _invoice_item_warehouse(item)
-        if not warehouse:
-            continue
+        # Sin bodega no se puede confirmar disponibilidad; la línea se conserva
+        # con bodega vacía para que la política falle de forma segura.
+        warehouse = _invoice_item_warehouse(item) or ""
         key = (item.item_code, warehouse)
         pending_by_key[key] = pending_by_key.get(key, Decimal("0")) + pending
 
     shortages: list[SalesStockRequirement] = []
     for (item_code, warehouse), required in sorted(pending_by_key.items()):
-        available = _invoice_available_stock(invoice, item_code, warehouse)
+        available = _invoice_available_stock(invoice, item_code, warehouse) if warehouse else Decimal("0")
         if required > available:
             shortages.append(
                 SalesStockRequirement(
@@ -1800,7 +1802,12 @@ def sales_invoice_stock_warning_messages(
     """Advertencias de existencias para el borrador, sin bloquearlo."""
     messages: list[str] = []
     for shortage in sales_invoice_stock_shortages(invoice, items):
-        if shortage.available <= 0:
+        if not shortage.warehouse:
+            messages.append(
+                _("El ítem %(item)s no tiene bodega asignada; no se pueden confirmar existencias.")
+                % {"item": shortage.item_code}
+            )
+        elif shortage.available <= 0:
             messages.append(
                 _("No hay unidades disponibles en esta bodega: %(item)s en %(warehouse)s.")
                 % {"item": shortage.item_code, "warehouse": shortage.warehouse}

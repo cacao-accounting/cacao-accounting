@@ -379,6 +379,30 @@ def test_borrador_con_faltante_se_guarda_y_advierte(entorno_contable_aislado):
         assert delivery.docstatus == 1
 
 
+def test_factura_sin_bodega_no_omite_la_politica(entorno_contable_aislado):
+    """Una línea inventariable sin bodega no elude la política de existencias."""
+    app = entorno_contable_aislado.app
+    item_code, _warehouse_code = _crear_item_y_bodega(app)
+    invoice_id = _crear_factura(app, item_code, None, update_inventory=False)
+    _permitir_facturar_sin_existencias(app, False)
+    cliente = _cliente(entorno_contable_aislado)
+
+    respuesta = cliente.post(RUTA_ENVIO.format(invoice_id=invoice_id), follow_redirects=True)
+
+    assert _tiene_mensaje(respuesta, "No se contabilizó la factura por falta de existencias"), _mensajes(respuesta)
+    with app.app_context():
+        assert database.session.get(SalesInvoice, invoice_id).docstatus == 0
+        assert _contar_gl(app, invoice_id) == 0
+        assert database.session.execute(select(ARAPOpenItem).filter_by(document_id=invoice_id)).scalars().all() == []
+
+    _permitir_facturar_sin_existencias(app, True)
+    respuesta = cliente.post(RUTA_ENVIO.format(invoice_id=invoice_id), follow_redirects=True)
+
+    assert respuesta.status_code == 200
+    with app.app_context():
+        assert database.session.get(SalesInvoice, invoice_id).docstatus == 1
+
+
 def test_allow_negative_stock_no_omite_la_politica(entorno_contable_aislado):
     """La regla de stock negativo del artículo no desactiva la política #2610."""
     app = entorno_contable_aislado.app

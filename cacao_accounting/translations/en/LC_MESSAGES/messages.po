@@ -29387,6 +29387,10 @@ msgid "No hay unidades disponibles en esta bodega: %(item)s en %(warehouse)s."
 msgstr "No units are available in this warehouse: %(item)s at %(warehouse)s."
 
 #: cacao_accounting/ventas/services.py
+msgid "El ítem %(item)s no tiene bodega asignada; no se pueden confirmar existencias."
+msgstr "Item %(item)s has no assigned warehouse; stock cannot be confirmed."
+
+#: cacao_accounting/ventas/services.py
 msgid "Existencias insuficientes: solicitado %(required)s, disponible %(available)s (%(item)s en %(warehouse)s)."
 msgstr "Insufficient stock: requested %(required)s, available %(available)s (%(item)s at %(warehouse)s)."
 
