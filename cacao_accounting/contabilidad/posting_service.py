@@ -4172,14 +4172,12 @@ def _process_line_stock_ledger(
         return []
     qty = _line_qty_generic(line)
     rate = _line_rate_generic(line)
-    amount = _decimal_value(getattr(line, "amount", None)) or _quantize_gl_amount(
-        qty * rate, getattr(document, "transaction_currency", None)
-    )
+    amount = _decimal_value(getattr(line, "amount", None)) or _quantize_gl_amount(qty * rate)
     allocation = allocations_by_line_id.get(str(getattr(line, "id", "")))
     if allocation is not None and sign > 0:
         amount = _decimal_value(getattr(allocation, "final_inventory_cost", None))
     qty_change = _signed_amount(document, sign * qty)
-    value_change = _signed_amount(document, sign * amount)
+    value_change = _signed_amount(document, sign * (amount or Decimal("0")))
     if qty_change > 0:
         value_change = _inventory_value_in_functional_currency(document, value_change)
     warehouse = getattr(line, "warehouse", None)
@@ -4809,9 +4807,7 @@ def _get_delivery_note_line_value(document: DeliveryNote, line: Any) -> Decimal:
     """Get the value for a delivery note line."""
     qty = _line_qty_generic(line)
     rate = _line_rate_generic(line)
-    amount = _decimal_value(getattr(line, "amount", None)) or _quantize_gl_amount(
-        qty * rate, getattr(document, "transaction_currency", None)
-    )
+    amount = _decimal_value(getattr(line, "amount", None)) or _quantize_gl_amount(qty * rate)
     cost_amount = getattr(line, "_inventory_cost_amount", None)
     if cost_amount is None:
         cost_amount = _persisted_outbound_cost(document, line)
