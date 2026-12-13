@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,7 @@ from cacao_accounting.compras.services import (
     _save_purchase_invoice_items,
     _save_purchase_order_items,
     _save_purchase_receipt_items,
+    _sourced_line_rate,
 )
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
@@ -339,3 +341,11 @@ def test_factura_guarda_base_rate_a_la_escala_de_su_columna(compras_tasa_nio_usd
         ).scalar_one()
         assert linea.base_rate == Decimal("0.02730428")
         assert linea.base_amount == Decimal("28.67")
+
+
+def test_tarifa_derivada_del_origen_respeta_la_escala_de_la_columna():
+    """Un cociente repetido entre importe y cantidad base no desborda la escala 8."""
+    origen = SimpleNamespace(rate=Decimal("100"), qty=Decimal("3"), qty_in_base_uom=Decimal("7"), amount=None)
+    tarifa = _sourced_line_rate(origen, Decimal("1"), Decimal("1"))
+    assert tarifa == Decimal("42.85714286")
+    assert tarifa.as_tuple().exponent >= -8

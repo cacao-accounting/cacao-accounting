@@ -18,7 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm.exc import StaleDataError
 
 from cacao_accounting.exceptions import flash_error
-from cacao_accounting.numbers import coerce_decimal, quantize_base_rate, quantize_exchange_rate
+from cacao_accounting.numbers import coerce_decimal, quantize_base_rate, quantize_exchange_rate, quantize_scale
 from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.form_lines import form_line_items
@@ -806,7 +806,7 @@ def _add_award_order_lines(order: PurchaseOrder, lines: list[PurchaseQuotationAw
             uom=source.uom if source else None,
             rate=award_line.rate,
             amount=amount,
-            base_rate=Decimal(str(award_line.rate or 0)) * exchange_rate,
+            base_rate=quantize_base_rate(Decimal(str(award_line.rate or 0)) * exchange_rate),
             base_amount=quantize_currency_amount(amount * exchange_rate, order.base_currency),
         )
         line.qty_in_base_uom = _award_line_base_quantity(award_line, source, _award_decimal(award_line.qty))
@@ -1297,7 +1297,10 @@ def _sourced_line_rate(source_item: Any, qty: Decimal, line_base_qty: Decimal) -
     # La línea origen fija el valor por unidad base; la tarifa destino se deriva
     # de esa misma unidad para que amount = qty * rate no mezcle presentaciones.
     base_rate = source_amount / source_base_qty
-    return base_rate * line_base_qty / qty
+    # La tarifa se persiste en columnas Numeric(24, 8): el cociente se ajusta a
+    # la escala de la columna en esta frontera; el importe de la línea se
+    # recalcula y cuantiza por moneda aguas abajo.
+    return quantize_scale(base_rate * line_base_qty / qty, 8)
 
 
 def _save_purchase_receipt_items(receipt_id: str) -> tuple[Decimal, Decimal]:
