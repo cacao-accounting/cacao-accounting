@@ -112,6 +112,14 @@ def _persistence_context(context: CalculationContext, ledger_context: LedgerCont
     return ledger_context
 
 
+def _quantized_exchange_rate(rate: Decimal) -> Decimal:
+    """Ajusta una tasa a la escala 9 de su columna como error de dominio."""
+    try:
+        return quantize_exchange_rate(rate)
+    except ValueError as exc:
+        raise PostingError(str(exc)) from exc
+
+
 def _single_sided_book_amounts(line: Any, book_decimals: int) -> tuple[Decimal, Decimal]:
     """Resuelve una línea del proforma a un único lado en moneda del libro.
 
@@ -181,7 +189,7 @@ def _gl_entry_from_line(
             debit_in_account_currency=transaction_amount if debit > 0 else None,
             credit_in_account_currency=transaction_amount if credit > 0 else None,
             exchange_rate=(
-                quantize_exchange_rate(Decimal(line.exchange_rate_used)) if line.exchange_rate_used else Decimal("1")
+                _quantized_exchange_rate(Decimal(line.exchange_rate_used)) if line.exchange_rate_used else Decimal("1")
             ),
             party_type=context.party_type if line.party_id else None,
             party_id=line.party_id,
