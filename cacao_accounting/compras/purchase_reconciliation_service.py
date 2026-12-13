@@ -248,7 +248,9 @@ def _line_rate(line: Any) -> Decimal:
     qty = _line_qty(line)
     if qty <= 0:
         raise PurchaseReconciliationError(_("La linea de conciliación requiere cantidad positiva."))
-    return quantize_scale(_line_amount(line) / qty, 8)
+    # La tasa es un valor de cálculo: se conserva exacta para no acumular
+    # error al recomponer (10.00 / 3 x 3). La cuantización ocurre al persistir.
+    return _line_amount(line) / qty
 
 
 def _pending_line_totals(lines: list[Any], *, order_mode: bool) -> tuple[Decimal, Decimal]:
@@ -1865,7 +1867,7 @@ def _two_way_reconciliation_item(
         received_amount=quantize_scale(matched_qty * order_rate, 8),
         invoiced_amount=invoiced_amount,
         matched_amount=matched_amount,
-        price_difference=price_difference,
+        price_difference=quantize_scale(price_difference, 8),
         status=status,
     )
 
@@ -1902,7 +1904,7 @@ def _three_way_reconciliation_item(
         received_amount=quantize_scale(matched_qty * receipt_rate, 8),
         invoiced_amount=invoiced_amount,
         matched_amount=matched_amount,
-        price_difference=price_difference,
+        price_difference=quantize_scale(price_difference, 8),
         status=status,
     )
 
