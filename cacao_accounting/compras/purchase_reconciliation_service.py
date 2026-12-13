@@ -1839,6 +1839,16 @@ def _lock_purchase_order_items(purchase_order_id: str) -> list[Any]:
     )
 
 
+def _matched_amount_total(items: Sequence[Any]) -> Decimal:
+    """Total de cabecera: suma de los importes ya cuantizados del detalle.
+
+    Garantiza el invariante cabecera == suma de detalles: redondear los
+    detalles por separado y la cabecera por otro lado puede divergir en un
+    centavo (3 x 3.33 frente a 10.00).
+    """
+    return sum((_decimal_value(item.matched_amount) for item in items), Decimal("0"))
+
+
 def _detail_amount(value: Decimal, currency: str | None) -> Decimal:
     """Cuantiza un importe de detalle a la precisión de su moneda.
 
@@ -1953,7 +1963,15 @@ def _finalize_reconciliation(
 
     reconciliation.status = _derive_reconciliation_status(matching_result, total_invoiced_qty, total_reference_qty)
     event_type = EventType.MATCH_FAILED if matching_result == MatchingResult.MATCH_FAILED else EventType.MATCH_COMPLETED
-    reconciliation.matched_amount = _detail_amount(total_amount, getattr(invoice, "transaction_currency", None))
+    reconciliation.matched_amount = _matched_amount_total(
+        database.session.execute(
+            select(PurchaseReconciliationItem).where(
+                PurchaseReconciliationItem.purchase_reconciliation_id == reconciliation.id
+            )
+        )
+        .scalars()
+        .all()
+    )
     # Sin conciliacion aceptada no se persisten asignaciones a lineas fuente:
     # publicar la cantidad teorica haria que el encabezado no reconciliara con
     # el detalle almacenado (ni con el replay de idempotencia).
