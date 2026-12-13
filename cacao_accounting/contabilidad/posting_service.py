@@ -2778,7 +2778,7 @@ def _create_stock_movement(
             source_layer_id = consumed_source_layer
             valuation_rate = quantize_scale(cost_rate, 9)
             value_change = -cost_amount
-            line._inventory_cost_amount = cost_amount
+            line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
             line._consumed_layers = consumed_layers
         except PostingError:
             if not item.allow_negative_stock:
@@ -2793,7 +2793,7 @@ def _create_stock_movement(
                 as_of_date=getattr(document, "posting_date", None),
             )
             cost_amount = cost_rate * abs(qty_change)
-            line._inventory_cost_amount = cost_amount
+            line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
             valuation_rate = quantize_scale(cost_rate, 9)
             value_change = -cost_amount
             consumed_layers = []
