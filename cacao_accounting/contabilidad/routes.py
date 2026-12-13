@@ -106,9 +106,8 @@ from cacao_accounting.contabilidad.auxiliares import (
 from cacao_accounting.contabilidad.currency_guard import CurrencyGuard, CurrencyGuardError
 from cacao_accounting.contabilidad.unique_code import (
     commit_unique_code,
-    duplicate_code_message,
     ensure_unique_code,
-    is_code_taken,
+    find_code_conflict,
     resolve_unique_code_model,
 )
 
@@ -439,6 +438,24 @@ def _get_project_by_id(project_id: str):
     if registro.entity not in companias:
         abort(403)
     return registro
+
+
+def _commit_conflict_message(model_key: str, entity: str | None, code: str | None) -> str:
+    """Explica por que la base rechazo el alta de un catalogo por codigo.
+
+    Se usa despues de un commit revertido por conflicto de integridad: el servicio
+    decide si el motivo fue el codigo (duplicado en la propia compania o tomado
+    por otra) y, cuando no lo es, conserva el aviso generico de conflicto.
+
+    Args:
+        model_key: Identificador del catalogo que se intento guardar.
+        entity: Codigo de la compania propietaria del registro.
+        code: Codigo que se intento registrar.
+
+    Returns:
+        El mensaje traduzado listo para mostrar.
+    """
+    return find_code_conflict(model_key, entity, code) or _(CONFLICTO_AL_GUARDAR)
 
 
 def _journal_list_scope(
@@ -1331,7 +1348,7 @@ def nueva_unidad():
         database.session.add(DATA)
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(DATA)):
             flash(
-                _(CONFLICTO_AL_GUARDAR),
+                _commit_conflict_message("unit", formulario.entidad.data, formulario.id.data),
                 "danger",
             )
             return render_template(_TPL_UNIDAD_CREAR, titulo=TITULO, form=formulario)
@@ -1761,12 +1778,15 @@ def journal_books():
 @modulo_activo("accounting")
 @verifica_acceso("accounting")
 def unique_code_status():
-    """Indica si un codigo unico ya existe para una compania.
+    """Indica si un codigo unico ya existe y por que motivo se rechaza.
 
     La consulta alimenta la validacion previa al POST de los formularios que
     comparten el componente Alpine ``uniqueCodeCheck``. No sustituye la
     validacion del servidor: solo evita enviar un formulario que ya se sabe
     invalido y muestra el motivo sin exponer detalles de la base de datos.
+
+    El aviso nunca identifica la compañía que tomó el código: el solicitante
+    puede no tener acceso a esa entidad (#2619).
     """
     model_key = (request.args.get("model") or "").strip()
     entity = (request.args.get("entity") or "").strip()
@@ -1782,11 +1802,11 @@ def unique_code_status():
         return jsonify({"error": str(error)}), 400
 
     exige_acceso_compania("accounting", entity)
-    exists = is_code_taken(model_key, entity, code, exclude_id=exclude_id)
+    message = find_code_conflict(model_key, entity, code, exclude_id=exclude_id) or ""
     return jsonify(
         {
-            "exists": exists,
-            "message": duplicate_code_message(code) if exists else "",
+            "exists": bool(message),
+            "message": message,
         }
     )
 
@@ -2543,7 +2563,7 @@ def nuevo_proyecto():
         database.session.add(DATA)
         if not commit_hierarchy_change(lambda: update_hierarchy_attributes(DATA)):
             flash(
-                _(CONFLICTO_AL_GUARDAR),
+                _commit_conflict_message("project", formulario.entidad.data, request.form.get("id")),
                 "danger",
             )
             return render_template(

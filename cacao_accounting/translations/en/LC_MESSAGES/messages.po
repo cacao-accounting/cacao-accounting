@@ -29443,6 +29443,10 @@ msgid "El código %(code)s ya existe para esta compañía."
 msgstr "The code %(code)s already exists for this company."
 
 #: cacao_accounting/contabilidad/unique_code.py
+msgid "El código %(code)s está en uso en otra compañía."
+msgstr "The code %(code)s is already in use by another company."
+
+#: cacao_accounting/contabilidad/unique_code.py
 msgid "El tipo de registro no es válido para validar el código."
 msgstr "The record type is not valid for code validation."
 

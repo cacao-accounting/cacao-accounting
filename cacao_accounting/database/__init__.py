@@ -593,7 +593,11 @@ class Unit(database.Model, BaseTabla):  # type: ignore[name-defined]
             onupdate=FK_RESTRICT,
         ),
     )
-    code = database.Column(database.String(10), unique=True, index=True)
+    code = database.Column(database.String(10), index=True, unique=True)
+    # unique=True se conserva a proposito: gl_entry.unit_code, stock_entry.unit_code y
+    # petty_cash_voucher/expense.unit_code referencian esta columna por codigo, y una
+    # clave ajena solo puede apuntar a una fila. La regla de negocio sigue siendo por
+    # compania (unidad_unica); el indice global protege las referencias del ledger (#2619).
     name = database.Column(database.String(50), nullable=False)
     entity = database.Column(
         database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=False
@@ -657,6 +661,10 @@ class Book(database.Model, BaseTabla):  # type: ignore[name-defined]
     """
 
     __table_args__ = (database.UniqueConstraint("entity", "code", name="libro_unico"),)
+    # unique=True es la identidad que usan comprobante_contable.book, import_batch y
+    # ledger_mapping_rule al referenciar el libro por codigo. La unicidad real de
+    # negocio la define libro_unico (entity, code); el indice global protege las
+    # referencias y por eso no se retira sin redisenar esas claves ajenas (#2619).
     code = database.Column(database.String(10), unique=True, index=True, nullable=False)
     name = database.Column(database.String(100), nullable=False)
     entity = database.Column(database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))
@@ -759,6 +767,9 @@ class Accounts(database.Model, BaseTabla):  # type: ignore[name-defined]
     active = database.Column(database.Boolean(), index=True)
     enabled = database.Column(database.Boolean(), index=True)
     entity = database.Column(database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))
+    # Sin indice unico global: varias companias pueden operar sobre el mismo plan de
+    # cuentas y repetir el codigo es valido. La unicidad la exige solo cta_unica,
+    # dentro de la compania (#2619).
     code = database.Column(database.String(50), index=True)
     name = database.Column(database.String(100))
     group = database.Column(database.Boolean())
@@ -782,6 +793,8 @@ class CostCenter(database.Model, BaseTabla):  # type: ignore[name-defined]
     default = database.Column(database.Boolean())
     enabled = database.Column(database.Boolean(), index=True)
     entity = database.Column(database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE))
+    # Mismo criterio que Accounts: cc_unico reserva el codigo dentro de la compania y
+    # distintas companias pueden usar el mismo (#2619).
     code = database.Column(database.String(10), index=True)
     name = database.Column(database.String(100))
     group = database.Column(database.Boolean())
@@ -853,7 +866,10 @@ class Project(database.Model, BaseTabla):  # type: ignore[name-defined]
     entity = database.Column(
         database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=False
     )
-    code = database.Column(database.String(10), unique=True, index=True)
+    code = database.Column(database.String(10), index=True, unique=True)
+    # Mismo criterio que Unit: gl_entry.project_code y stock_entry_item.project_code
+    # apuntan a este codigo, asi que la unicidad global sostiene esas claves ajenas
+    # mientras py_unico mantiene la regla de negocio por compania (#2619).
     name = database.Column(database.String(100))
     start = database.Column(database.Date())
     end = database.Column(database.Date())
