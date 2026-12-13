@@ -978,7 +978,7 @@ def _persist_stock_book_valuations(document: Any, movements: Sequence[StockLedge
                     book_amount=_to_company_currency(
                         _decimal_value(movement.stock_value_difference), rate, context.company_currency
                     ),
-                    exchange_rate=rate,
+                    exchange_rate=quantize_exchange_rate(rate),
                 )
             )
 

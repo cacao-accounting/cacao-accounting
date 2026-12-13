@@ -1184,6 +1184,8 @@ def _save_purchase_request_items(request_id: str) -> tuple[Decimal, Decimal]:
 
 def _save_supplier_quotation_items(quotation_id: str) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una cotización de proveedor desde el formulario."""
+    quotation = database.session.get(SupplierQuotation, quotation_id)
+    currency = getattr(quotation, "transaction_currency", None)
     total_qty = Decimal("0")
     total = Decimal("0")
     line_count = 0
@@ -1198,7 +1200,7 @@ def _save_supplier_quotation_items(quotation_id: str) -> tuple[Decimal, Decimal]
             if not item_obj.is_active or not item_obj.is_purchase_item:
                 raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
             rate = _form_decimal(f"rate_{i}", "0")
-            amount = _line_amount(i)
+            amount = quantize_currency_amount(_line_amount(i), currency) if currency else _line_amount(i)
             uom = request.form.get(f"uom_{i}") or None
             linea = SupplierQuotationItem(
                 supplier_quotation_id=quotation_id,

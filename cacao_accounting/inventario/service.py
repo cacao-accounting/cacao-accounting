@@ -65,7 +65,7 @@ from cacao_accounting.decorators import exige_acceso_compania
 
 from cacao_accounting.i18n import _
 from cacao_accounting.auth.permisos import Permisos
-from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal
+from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal, quantize_scale
 
 EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_ = "El número de serie ya está registrado para otro artículo."
 
@@ -347,10 +347,10 @@ def convert_item_qty(item_code: str, qty: Decimal, from_uom: str, to_uom: str) -
 
 
 def _finite_conversion_result(value: Decimal) -> Decimal:
-    """Rechaza un resultado de conversión que no sea un decimal finito."""
+    """Rechaza un resultado no finito y lo ajusta a la escala 9 de la cantidad."""
     if not value.is_finite():
         raise InventoryServiceError(_("La cantidad convertida debe ser finita."))
-    return value
+    return quantize_scale(value, 9)
 
 
 def item_qty_in_base_uom(item_code: str | None, quantity: Any, uom: str | None) -> Decimal:
