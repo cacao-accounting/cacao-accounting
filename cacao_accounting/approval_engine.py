@@ -1245,10 +1245,19 @@ class ApprovalEngine:
 
         if doctype in _SALES_POSTED_SUBMIT_DOCTYPES:
             from cacao_accounting.ventas import _create_delivery_note_from_invoice, _persist_sales_reversal_relation
+            from cacao_accounting.ventas.services import (
+                sales_invoice_pending_delivery_lines,
+                validate_sales_invoice_stock_policy,
+            )
 
+            validate_sales_invoice_stock_policy(document)
             _submit_document_and_refresh_flow(doctype, document)
             _persist_sales_reversal_relation(document)
-            if document.update_inventory and not document.delivery_note_id:
+            if (
+                document.update_inventory
+                and not getattr(document, "defer_delivery", False)
+                and sales_invoice_pending_delivery_lines(document)
+            ):
                 _create_delivery_note_from_invoice(document)
             log_submit(document)
             return

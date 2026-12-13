@@ -1603,6 +1603,7 @@ def config_conciliacion_ventas():
                     "price_tolerance_value": _decimal_form("price_tolerance_value"),
                     "require_sales_order": request.form.get("require_sales_order") == "on",
                     "allow_price_difference": request.form.get("allow_price_difference") == "on",
+                    "allow_invoice_without_stock": request.form.get("allow_invoice_without_stock") == "on",
                 },
             )
         except ValueError as exc:

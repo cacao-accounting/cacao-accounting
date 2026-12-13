@@ -3209,6 +3209,9 @@ class SalesInvoice(database.Model, DocBase):  # type: ignore[name-defined]
         index=True,
     )
     update_inventory = database.Column(database.Boolean(), default=False, nullable=False)
+    # Eleccion explicita de contabilizar ahora y generar la Nota de Entrega
+    # despues. Solo aplica cuando la politica de la compania lo permite.
+    defer_delivery = database.Column(database.Boolean(), default=False, nullable=False)
     tax_template_id = database.Column(
         database.String(26),
         database.ForeignKey(TAX_TEMPLATE_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -5403,6 +5406,10 @@ class SalesMatchingConfig(database.Model, BaseTabla):  # type: ignore[name-defin
     require_sales_order = database.Column(database.Boolean(), default=True, nullable=False)
     # Si False, diferencias de precio fuera de tolerancia rechazan; True -> permiten con warning
     allow_price_difference = database.Column(database.Boolean(), default=False, nullable=False)
+    # Si True, la compania acepta contabilizar facturas con articulos inventariables
+    # pendientes de entrega aunque no haya existencias suficientes. Desactivada por
+    # defecto: la bandera nunca autoriza despachar con inventario negativo.
+    allow_invoice_without_stock = database.Column(database.Boolean(), default=False, nullable=False)
 
 
 class PurchaseEconomicEvent(database.Model, BaseTabla):  # type: ignore[name-defined]

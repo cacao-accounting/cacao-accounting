@@ -78,6 +78,7 @@ def _config_values(model: str) -> dict[str, object]:
         )
     else:
         values["require_sales_order"] = True
+        values["allow_invoice_without_stock"] = False
     return values
 
 

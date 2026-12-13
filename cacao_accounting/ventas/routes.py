@@ -134,6 +134,11 @@ from cacao_accounting.ventas.services import (
     _validate_sales_invoice_quantities,
     _validate_sales_invoice_line_amounts,
     _validate_sales_items_eligible,
+    company_allows_invoice_without_stock,
+    sales_invoice_pending_delivery_lines,
+    sales_invoice_stock_shortages,
+    sales_invoice_stock_warning_messages,
+    validate_sales_invoice_stock_policy,
     _validated_delivery_customer,
     _validate_delivery_customer_source,
     _validate_delivery_note_submit_source,
@@ -2464,6 +2469,8 @@ def ventas_factura_venta_nuevo():
         transaction_config=transaction_config,
         bodegas_disponibles=bodegas_disponibles,
         update_inventory_checked=formulario.update_inventory.data,
+        allow_invoice_without_stock=company_allows_invoice_without_stock(company_id),
+        defer_delivery_checked=False,
     )
 
 
@@ -2493,6 +2500,9 @@ def ventas_factura_venta(invoice_id):
     titulo = (registro.document_no or invoice_id) + " - " + APPNAME
     audit_timeline = format_document_timeline(registro.document_type or "sales_invoice", registro.id)
     permisos = _sales_detail_permissions()
+    pending_delivery = (
+        sales_invoice_pending_delivery_lines(registro) if registro.docstatus == 1 and registro.update_inventory else []
+    )
     return render_template(
         "ventas/factura_venta.html",
         registro=registro,
@@ -2504,6 +2514,8 @@ def ventas_factura_venta(invoice_id):
         can_create=permisos["crear"],
         can_approve=permisos["autorizar"],
         can_cancel=permisos["anular"],
+        pending_delivery=pending_delivery,
+        delivery_pending=bool(pending_delivery),
     )
 
 
@@ -2626,6 +2638,8 @@ def ventas_factura_venta_editar(invoice_id: str):
         transaction_config=transaction_config,
         bodegas_disponibles=bodegas_disponibles,
         update_inventory_checked=registro.update_inventory,
+        allow_invoice_without_stock=company_allows_invoice_without_stock(selected_company),
+        defer_delivery_checked=registro.defer_delivery,
     )
 
 
@@ -2748,6 +2762,43 @@ def ventas_factura_venta_duplicar(invoice_id: str):
     return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=duplicado.id))
 
 
+def _invoice_defer_delivery_choice(registro: SalesInvoice) -> bool:
+    """Normaliza la elección explícita de facturar ahora y entregar después.
+
+    El detalle de la factura envía el documento sin este campo: en ese caso se
+    conserva la elección ya persistida en el borrador.
+    """
+    if "defer_delivery" not in request.form:
+        return bool(registro.defer_delivery)
+    return (
+        request.form.get("defer_delivery") == "1"
+        and bool(registro.update_inventory)
+        and not registro.is_return
+        and registro.document_type not in ("sales_credit_note", "sales_debit_note", "sales_return")
+    )
+
+
+def _complete_invoice_delivery(registro: SalesInvoice) -> None:
+    """Completa la entrega automática o deja constancia de la pendiente."""
+    if not registro.update_inventory or registro.is_return or registro.document_type == "sales_debit_note":
+        return
+    if not sales_invoice_pending_delivery_lines(registro):
+        return
+    if registro.defer_delivery:
+        flash(
+            _("Pendiente de entrega: la factura se contabilizó y puede generar la Nota de Entrega desde el detalle."),
+            "warning",
+        )
+        return
+    dn = _create_delivery_note_from_invoice(registro)
+    if dn is not None:
+        flash(
+            _("Se ha creado y aprobado la Nota de Entrega %(document)s asociada a esta factura.")
+            % {"document": dn.document_no or dn.id},
+            "info",
+        )
+
+
 @ventas.route("/sales-invoice/<invoice_id>/submit", methods=["POST"])
 @modulo_activo("sales")
 @login_required
@@ -2760,12 +2811,15 @@ def ventas_factura_venta_submit(invoice_id: str):
     exige_acceso_compania("sales", registro.company, "autorizar")
     if registro.docstatus != 0:
         abort(400)
+    warnings: list[str] = []
+    stock_warnings: list[str] = []
     try:
         validate_sales_invoice_document_type(registro.document_type)
         items = (
             database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=registro.id)).scalars().all()
         )
         _validate_sales_items_eligible(registro, items)
+        registro.defer_delivery = _invoice_defer_delivery_choice(registro)
         validate_submit_prerequisites(
             registro,
             items=items,
@@ -2787,27 +2841,19 @@ def ventas_factura_venta_submit(invoice_id: str):
         from cacao_accounting.inventario.service import validate_batch_serial_draft
 
         validate_batch_serial_draft(items)
+        stock_warnings = sales_invoice_stock_warning_messages(registro, items)
+        validate_sales_invoice_stock_policy(registro, items)
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.handle_submission(registro, current_user, "Factura de venta"):
+            for warning in stock_warnings:
+                flash(_(warning), "warning")
             return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
 
         submit_document(registro)  # type: ignore[misc]
         _persist_sales_reversal_relation(registro)
         refresh_source_caches_for_target(registro.document_type or "sales_invoice", registro.id)
-        if (
-            registro.update_inventory
-            and registro.document_type != "sales_debit_note"
-            and not registro.is_return
-            and not registro.delivery_note_id
-        ):
-            dn = _create_delivery_note_from_invoice(registro)
-            if dn is not None:
-                flash(
-                    _("Se ha creado y aprobado la Nota de Entrega %(document)s asociada a esta factura.")
-                    % {"document": dn.document_no or dn.id},
-                    "info",
-                )
+        _complete_invoice_delivery(registro)
         log_submit(registro)
         database.session.commit()
     except ValueError as exc:
@@ -2816,7 +2862,50 @@ def ventas_factura_venta_submit(invoice_id: str):
         return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
     for w in warnings:
         flash(_(w), "warning")
+    for warning in stock_warnings:
+        flash(_(warning), "warning")
     flash(_("Factura de venta aprobada y contabilizada."), "success")
+    return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+
+
+@ventas.route("/sales-invoice/<invoice_id>/delivery-note", methods=["POST"])
+@modulo_activo("sales")
+@login_required
+@verifica_permiso("sales", "autorizar")
+def ventas_factura_venta_generar_entrega(invoice_id: str):
+    """Genera o reintenta la Nota de Entrega del saldo pendiente de la factura."""
+    registro = database.session.get(SalesInvoice, invoice_id)
+    if not registro:
+        abort(404)
+    exige_acceso_compania("sales", registro.company, "autorizar")
+    if registro.docstatus != 1 or not registro.update_inventory or registro.is_return:
+        abort(400)
+    try:
+        locked = database.session.execute(
+            database.select(SalesInvoice)
+            .where(SalesInvoice.id == invoice_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one()
+        if not sales_invoice_pending_delivery_lines(locked):
+            database.session.rollback()
+            flash(_("No hay saldo pendiente de entrega."), "info")
+            return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+        if sales_invoice_stock_shortages(locked):
+            raise PostingError(_("No se generó la Nota de Entrega por falta de existencias."))
+        dn = _create_delivery_note_from_invoice(locked)
+        database.session.commit()
+    except (PostingError, ValueError, SQLAlchemyError) as exc:  # type: ignore[misc]
+        database.session.rollback()
+        flash(_(str(exc)), "danger")
+        return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+    if dn is None:
+        flash(_("No hay saldo pendiente de entrega."), "info")
+    else:
+        flash(
+            _("Se ha creado y aprobado la Nota de Entrega %(document)s.") % {"document": dn.document_no or dn.id},
+            "success",
+        )
     return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
 
 

@@ -29361,3 +29361,63 @@ msgstr "The external reference cannot be changed while editing a draft payment."
 #: cacao_accounting/templates/macros.html
 msgid "UTC"
 msgstr "UTC"
+
+#: cacao_accounting/admin/templates/admin/sales_matching_config.html
+msgid "Permitir facturar sin existencias"
+msgstr "Allow invoicing without stock"
+
+#: cacao_accounting/admin/templates/admin/sales_matching_config.html
+msgid "Permite contabilizar facturas con artículos inventariables pendientes de entrega cuando no hay existencias suficientes. Nunca autoriza despachar con inventario negativo."
+msgstr "Allows posting invoices with stock items pending delivery when there is not enough stock. It never authorizes dispatching with negative inventory."
+
+#: cacao_accounting/ventas/templates/ventas/factura_venta_nuevo.html
+msgid "Facturar ahora y entregar después"
+msgstr "Invoice now and deliver later"
+
+#: cacao_accounting/ventas/templates/ventas/factura_venta_nuevo.html
+msgid "Requiere Actualizar inventario. La factura se contabiliza y la Nota de Entrega queda pendiente de generar desde el detalle."
+msgstr "Requires Update inventory. The invoice is posted and the Delivery Note remains pending generation from the detail view."
+
+#: cacao_accounting/ventas/services.py
+msgid "No se contabilizó la factura por falta de existencias"
+msgstr "The invoice was not posted due to insufficient stock"
+
+#: cacao_accounting/ventas/services.py
+msgid "No hay unidades disponibles en esta bodega: %(item)s en %(warehouse)s."
+msgstr "No units are available in this warehouse: %(item)s at %(warehouse)s."
+
+#: cacao_accounting/ventas/services.py
+msgid "Existencias insuficientes: solicitado %(required)s, disponible %(available)s (%(item)s en %(warehouse)s)."
+msgstr "Insufficient stock: requested %(required)s, available %(available)s (%(item)s at %(warehouse)s)."
+
+#: cacao_accounting/ventas/templates/ventas/factura_venta.html
+msgid "Pendiente de entrega"
+msgstr "Pending delivery"
+
+#: cacao_accounting/ventas/templates/ventas/factura_venta.html
+msgid "Entregada"
+msgstr "Delivered"
+
+#: cacao_accounting/ventas/templates/ventas/factura_venta.html
+msgid "Estado de entrega"
+msgstr "Delivery status"
+
+#: cacao_accounting/ventas/templates/ventas/factura_venta.html
+msgid "Generar Nota de Entrega"
+msgstr "Generate Delivery Note"
+
+#: cacao_accounting/ventas/routes.py
+msgid "No hay saldo pendiente de entrega."
+msgstr "There is no pending balance to deliver."
+
+#: cacao_accounting/ventas/routes.py
+msgid "Se ha creado y aprobado la Nota de Entrega %(document)s."
+msgstr "Delivery Note %(document)s has been created and approved."
+
+#: cacao_accounting/ventas/routes.py
+msgid "No se generó la Nota de Entrega por falta de existencias."
+msgstr "The Delivery Note was not generated due to insufficient stock."
+
+#: cacao_accounting/ventas/routes.py
+msgid "Pendiente de entrega: la factura se contabilizó y puede generar la Nota de Entrega desde el detalle."
+msgstr "Pending delivery: the invoice was posted and the Delivery Note can be generated from the detail view."

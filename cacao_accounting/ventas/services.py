@@ -774,6 +774,7 @@ def _capture_sales_state(registro: Any) -> dict[str, Any]:
         "total": str(getattr(registro, "total", "")),
         "remarks": getattr(registro, "remarks", None),
         "update_inventory": getattr(registro, "update_inventory", None),
+        "defer_delivery": getattr(registro, "defer_delivery", None),
     }
 
     from cacao_accounting.database import (
@@ -1560,7 +1561,12 @@ def _link_delivery_note_to_invoice(
     dn: DeliveryNote,
     delivery_links: list[tuple[SalesInvoiceItem, DeliveryNoteItem]],
 ) -> None:
-    """Marca la DN como hija automática de la factura mediante sus líneas."""
+    """Marca la DN como hija automática de la factura mediante sus líneas.
+
+    La relación conserva la cantidad realmente despachada por la DN, no la
+    cantidad total de la línea, para que el saldo pendiente de una entrega
+    parcial siga siendo recuperable.
+    """
     for si_item, dn_item in delivery_links:
         create_document_relation(
             source_type="delivery_note",
@@ -1569,10 +1575,11 @@ def _link_delivery_note_to_invoice(
             target_type="sales_invoice",
             target_id=invoice.id,
             target_item_id=si_item.id,
-            qty=si_item.qty,
-            uom=si_item.uom,
-            rate=si_item.rate or Decimal("0"),
-            amount=si_item.amount or Decimal("0"),
+            qty=dn_item.qty,
+            uom=dn_item.uom,
+            qty_in_base_uom=dn_item.qty_in_base_uom,
+            rate=dn_item.rate or Decimal("0"),
+            amount=dn_item.amount or Decimal("0"),
             relation_type="invoice_delivery_note",
         )
 
@@ -1607,26 +1614,280 @@ def _is_stock_invoice_line(si_item: SalesInvoiceItem) -> bool:
     return bool(getattr(item_obj, "is_stock_item", True))
 
 
+@dataclass(frozen=True)
+class SalesStockRequirement:
+    """Faltante de inventario detectado en una factura pendiente de entrega."""
+
+    item_code: str
+    warehouse: str
+    required: Decimal
+    available: Decimal
+
+
+def _quantity_text(value: Decimal) -> str:
+    """Presenta una cantidad decimal sin ceros fraccionarios innecesarios."""
+    normalized = value.normalize()
+    if normalized == normalized.to_integral():
+        return str(normalized.quantize(Decimal("1")))
+    return format(normalized, "f")
+
+
+def _invoice_item_base_qty(item: SalesInvoiceItem) -> Decimal:
+    """Cantidad de la línea en la UOM base del artículo."""
+    raw = item.qty_in_base_uom if item.qty_in_base_uom is not None else item.qty
+    return Decimal(str(raw or 0))
+
+
+def _invoice_item_warehouse(item: SalesInvoiceItem) -> str | None:
+    """Resuelve la bodega de la línea con la misma regla usada al entregar."""
+    if item.warehouse:
+        return item.warehouse
+    item_obj = _item_by_code(item.item_code)
+    return item_obj.default_warehouse_id if item_obj else None
+
+
+def _posted_delivery_relations(invoice: SalesInvoice) -> list[DocumentRelation]:
+    """Relaciones DN→factura cuyo documento de entrega ya está aprobado."""
+    return list(
+        database.session.execute(
+            database.select(DocumentRelation)
+            .join(DeliveryNote, DeliveryNote.id == DocumentRelation.source_id)
+            .where(
+                DocumentRelation.source_type == "delivery_note",
+                DocumentRelation.target_type == "sales_invoice",
+                DocumentRelation.target_id == invoice.id,
+                DocumentRelation.status == "active",
+                DeliveryNote.docstatus == 1,
+                or_(DocumentRelation.company.is_(None), DocumentRelation.company == invoice.company),
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _relation_base_qty(relation: DocumentRelation) -> Decimal:
+    """Cantidad consumida por una relación en UOM base, tolerando legado."""
+    raw = relation.qty_in_base_uom if relation.qty_in_base_uom is not None else relation.qty
+    return Decimal(str(raw or 0))
+
+
+def _delivered_base_qty_for_line(
+    item: SalesInvoiceItem,
+    relations: Sequence[DocumentRelation],
+) -> Decimal:
+    """Cantidad ya entregada de una línea por notas de entrega aprobadas."""
+    line_relations = [relation for relation in relations if relation.target_item_id == item.id]
+    if line_relations:
+        return sum((_relation_base_qty(relation) for relation in line_relations), Decimal("0"))
+    # Una relación heredada sin línea destino cubre la factura completa; se
+    # considera entregada para no volver a mover el mismo inventario.
+    if any(not relation.target_item_id for relation in relations):
+        return _invoice_item_base_qty(item)
+    return Decimal("0")
+
+
+def _pending_delivery_base_qty(
+    item: SalesInvoiceItem,
+    relations: Sequence[DocumentRelation],
+) -> Decimal:
+    """Cantidad de la línea que aún falta despachar."""
+    pending = _invoice_item_base_qty(item) - _delivered_base_qty_for_line(item, relations)
+    return pending if pending > 0 else Decimal("0")
+
+
+def _invoice_order_has_reservation(invoice: SalesInvoice) -> bool:
+    """Indica si la orden origen ya reservó el inventario de esta factura."""
+    if not invoice.sales_order_id:
+        return False
+    status = database.session.execute(
+        database.select(SalesOrder.stock_reservation_status).where(SalesOrder.id == invoice.sales_order_id)
+    ).scalar_one_or_none()
+    return str(status or "not_reserved") == "reserved"
+
+
+def _invoice_available_stock(invoice: SalesInvoice, item_code: str, warehouse: str) -> Decimal:
+    """Disponibilidad efectiva con la misma regla que aplica el posteo de salida."""
+    bin_row = database.session.execute(
+        database.select(StockBin).filter_by(company=invoice.company, item_code=item_code, warehouse=warehouse)
+    ).scalar_one_or_none()
+    if bin_row is None:
+        return Decimal("0")
+    actual = Decimal(str(bin_row.actual_qty or 0))
+    if _invoice_order_has_reservation(invoice):
+        return actual
+    available = actual - Decimal(str(bin_row.reserved_qty or 0))
+    return available if available > 0 else Decimal("0")
+
+
+def sales_invoice_stock_shortages(
+    invoice: SalesInvoice,
+    items: Sequence[SalesInvoiceItem] | None = None,
+) -> list[SalesStockRequirement]:
+    """Faltantes de existencias para las unidades inventariables pendientes de entrega.
+
+    Solo considera facturas positivas: notas de crédito, débito y devoluciones
+    no despachan inventario. Los servicios no participan y las unidades ya
+    entregadas por una nota válida no vuelven a exigir existencias.
+    """
+    if invoice.document_type not in (None, "sales_invoice") or getattr(invoice, "is_return", False):
+        return []
+    if items is None:
+        items = (
+            database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice.id)).scalars().all()
+        )
+    relations = _posted_delivery_relations(invoice)
+    pending_by_key: dict[tuple[str, str], Decimal] = {}
+    for item in items:
+        if not _is_stock_invoice_line(item):
+            continue
+        pending = _pending_delivery_base_qty(item, relations)
+        if pending <= 0:
+            continue
+        warehouse = _invoice_item_warehouse(item)
+        if not warehouse:
+            continue
+        key = (item.item_code, warehouse)
+        pending_by_key[key] = pending_by_key.get(key, Decimal("0")) + pending
+
+    shortages: list[SalesStockRequirement] = []
+    for (item_code, warehouse), required in sorted(pending_by_key.items()):
+        item_obj = _item_by_code(item_code)
+        if item_obj is not None and item_obj.allow_negative_stock:
+            continue
+        available = _invoice_available_stock(invoice, item_code, warehouse)
+        if required > available:
+            shortages.append(
+                SalesStockRequirement(
+                    item_code=item_code,
+                    warehouse=warehouse,
+                    required=required,
+                    available=available,
+                )
+            )
+    return shortages
+
+
+def company_allows_invoice_without_stock(company: str | None) -> bool:
+    """Lee la bandera por compañía; ausencia de configuración equivale a prohibido."""
+    if not company:
+        return False
+    config = database.session.execute(database.select(SalesMatchingConfig).filter_by(company=company)).scalar_one_or_none()
+    return bool(config and config.allow_invoice_without_stock)
+
+
+def validate_sales_invoice_stock_policy(
+    invoice: SalesInvoice,
+    items: Sequence[SalesInvoiceItem] | None = None,
+) -> list[SalesStockRequirement]:
+    """Rechaza la contabilización cuando el faltante no está autorizado.
+
+    Con ``update_inventory`` la factura y la entrega automática son una sola
+    operación: si falta stock se rechaza salvo que se haya elegido
+    explícitamente la entrega diferida y la compañía lo permita.
+    """
+    shortages = sales_invoice_stock_shortages(invoice, items)
+    if not shortages:
+        return []
+    allowed = company_allows_invoice_without_stock(invoice.company)
+    deferred = bool(invoice.update_inventory and getattr(invoice, "defer_delivery", False))
+    if not allowed or (invoice.update_inventory and not deferred):
+        raise PostingError(_("No se contabilizó la factura por falta de existencias"))
+    return shortages
+
+
+def sales_invoice_stock_warning_messages(
+    invoice: SalesInvoice,
+    items: Sequence[SalesInvoiceItem] | None = None,
+) -> list[str]:
+    """Advertencias de existencias para el borrador, sin bloquearlo."""
+    messages: list[str] = []
+    for shortage in sales_invoice_stock_shortages(invoice, items):
+        if shortage.available <= 0:
+            messages.append(
+                _("No hay unidades disponibles en esta bodega: %(item)s en %(warehouse)s.")
+                % {"item": shortage.item_code, "warehouse": shortage.warehouse}
+            )
+        else:
+            messages.append(
+                _("Existencias insuficientes: solicitado %(required)s, disponible %(available)s (%(item)s en %(warehouse)s).")
+                % {
+                    "required": _quantity_text(shortage.required),
+                    "available": _quantity_text(shortage.available),
+                    "item": shortage.item_code,
+                    "warehouse": shortage.warehouse,
+                }
+            )
+    return messages
+
+
+def _delivery_line_qty(si_item: SalesInvoiceItem, pending_base_qty: Decimal) -> Decimal:
+    """Convierte el pendiente en UOM base a la UOM comercial de la línea."""
+    line_qty = Decimal(str(si_item.qty or 0))
+    line_base_qty = _invoice_item_base_qty(si_item)
+    if line_qty <= 0 or line_base_qty <= 0:
+        return pending_base_qty
+    return (pending_base_qty * line_qty / line_base_qty).quantize(Decimal("0.000000001"))
+
+
+def _delivery_line_amount(si_item: SalesInvoiceItem, line_qty: Decimal) -> Decimal:
+    """Distribuye el importe de la línea en proporción a la cantidad despachada."""
+    original_qty = Decimal(str(si_item.qty or 0))
+    original_amount = Decimal(str(si_item.amount or 0))
+    if original_qty <= 0:
+        return original_amount
+    return (original_amount * line_qty / original_qty).quantize(Decimal("0.00000001"))
+
+
+def _pending_delivery_lines(
+    invoice: SalesInvoice,
+    stock_items: Sequence[SalesInvoiceItem],
+) -> list[tuple[SalesInvoiceItem, Decimal]]:
+    """Devuelve las líneas inventariables con saldo pendiente de entrega."""
+    relations = _posted_delivery_relations(invoice)
+    pending_lines: list[tuple[SalesInvoiceItem, Decimal]] = []
+    for item in stock_items:
+        pending = _pending_delivery_base_qty(item, relations)
+        if pending > 0:
+            pending_lines.append((item, pending))
+    return pending_lines
+
+
+def sales_invoice_pending_delivery_lines(
+    invoice: SalesInvoice,
+) -> list[tuple[SalesInvoiceItem, Decimal]]:
+    """Saldo pendiente de entrega de una factura para estado y reintentos."""
+    if invoice.document_type not in (None, "sales_invoice") or getattr(invoice, "is_return", False):
+        return []
+    items = database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice.id)).scalars().all()
+    stock_items = [item for item in items if _is_stock_invoice_line(item)]
+    return _pending_delivery_lines(invoice, stock_items)
+
+
 def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote | None:
     """Crea y aprueba una Nota de Entrega desde una factura de venta.
 
-    Se utiliza cuando ``update_inventory=True`` y la factura no tiene una
-    Nota de Entrega previa vinculada. La DN se crea solo con los ítems
-    inventariables de la factura; los servicios permanecen en la factura y no
-    exigen bodega ni movimiento de existencias (#1226).
+    Se utiliza cuando ``update_inventory=True`` y la factura tiene unidades
+    inventariables pendientes de entrega. La DN se crea solo con el saldo
+    pendiente de los ítems inventariables; los servicios permanecen en la
+    factura y no exigen bodega ni movimiento de existencias (#1226). Las
+    unidades ya entregadas por una nota aprobada no se despachan de nuevo.
 
     Devuelve ``None`` cuando la factura no tiene líneas inventariables.
     """
     items = database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice.id)).scalars().all()
     if not items:
         raise PostingError(_("La factura no tiene ítems para crear la Nota de Entrega."))
-    items = [si_item for si_item in items if _is_stock_invoice_line(si_item)]
-    if not items:
+    stock_items = [si_item for si_item in items if _is_stock_invoice_line(si_item)]
+    if not stock_items:
         return None
-    if _invoice_has_active_delivery_source(invoice):
-        raise PostingError(
-            _("El documento %(document_id)s está duplicado.") % {"document_id": invoice.document_no or invoice.id}
-        )
+    pending_lines = _pending_delivery_lines(invoice, stock_items)
+    if not pending_lines:
+        if _invoice_has_active_delivery_source(invoice):
+            raise PostingError(
+                _("El documento %(document_id)s está duplicado.") % {"document_id": invoice.document_no or invoice.id}
+            )
+        return None
 
     base_currency_value = _delivery_note_currency(invoice)
     dn = DeliveryNote(
@@ -1653,9 +1914,8 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote | 
 
     total = Decimal("0")
     delivery_links: list[tuple[SalesInvoiceItem, DeliveryNoteItem]] = []
-    for si_item in items:
-        item_obj = _item_by_code(si_item.item_code)
-        warehouse = si_item.warehouse or (item_obj.default_warehouse_id if item_obj else None)
+    for si_item, pending_base_qty in pending_lines:
+        warehouse = _invoice_item_warehouse(si_item)
         if not warehouse:
             raise PostingError(
                 _(
@@ -1665,16 +1925,18 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote | 
                 % {"item_code": si_item.item_code}
             )
         _require_sales_warehouse(invoice.company, warehouse)
+        line_qty = _delivery_line_qty(si_item, pending_base_qty)
+        line_amount = _delivery_line_amount(si_item, line_qty)
         dn_item = DeliveryNoteItem(
             delivery_note_id=dn.id,
             item_code=si_item.item_code,
             item_name=si_item.item_name,
             description=getattr(si_item, "description", None),
-            qty=si_item.qty,
+            qty=line_qty,
             uom=si_item.uom,
-            qty_in_base_uom=si_item.qty_in_base_uom,
+            qty_in_base_uom=pending_base_qty,
             rate=si_item.rate,
-            amount=si_item.amount,
+            amount=line_amount,
             warehouse=warehouse,
             batch_id=si_item.batch_id,
             serial_no=si_item.serial_no,
@@ -1695,12 +1957,12 @@ def _create_delivery_note_from_invoice(invoice: SalesInvoice) -> DeliveryNote | 
                 target_type="delivery_note",
                 target_id=dn.id,
                 target_item_id=dn_item.id,
-                qty=si_item.qty,
+                qty=line_qty,
                 uom=si_item.uom,
                 rate=si_item.rate or Decimal("0"),
-                amount=si_item.amount or Decimal("0"),
+                amount=line_amount,
             )
-        total += si_item.amount or Decimal("0")
+        total += line_amount
 
     dn.total = total
     dn.grand_total = total
@@ -2959,6 +3221,9 @@ def _build_sales_invoice_from_context(context: dict[str, Any]) -> SalesInvoice:
         transaction_currency=transaction_currency,
         update_inventory=bool(request.form.get("update_inventory"))
         and document_type not in ("sales_credit_note", "sales_debit_note", "sales_return"),
+        defer_delivery=request.form.get("defer_delivery") == "1"
+        and bool(request.form.get("update_inventory"))
+        and document_type not in ("sales_credit_note", "sales_debit_note", "sales_return"),
         is_return=document_type in ("sales_credit_note", "sales_return"),
         reversal_of=context["reversal_of"],
         remarks=request.form.get("remarks"),
@@ -3013,8 +3278,11 @@ def _create_sales_invoice_from_form():
         _set_sales_invoice_totals(factura, total, grand_total, currency_source)
         _validate_sales_reversal_submission(factura)
         _persist_sales_invoice_fiscal_snapshot(factura)
+        stock_warnings = sales_invoice_stock_warning_messages(factura, items)
         database.session.commit()
         flash(_("Factura de venta creada correctamente."), "success")
+        for warning in stock_warnings:
+            flash(_(warning), "warning")
         return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=factura.id))
     except ValueError as exc:
         database.session.rollback()
@@ -3129,6 +3397,11 @@ def _handle_sales_invoice_edit_post(registro):
             and not registro.is_return
             and registro.document_type != "sales_debit_note"
         )
+        registro.defer_delivery = (
+            request.form.get("defer_delivery") == "1" and bool(registro.update_inventory)
+            if "defer_delivery" in request.form
+            else bool(registro.defer_delivery)
+        )
         if registro.reversal_of and (
             before_state.get("customer_id") != registro.customer_id or before_state.get("company") != registro.company
         ):
@@ -3158,6 +3431,7 @@ def _handle_sales_invoice_edit_post(registro):
         if registro.reversal_of:
             _validate_sales_reversal_submission(registro)
         warnings = _validate_invoice_prices_against_source(registro, raise_on_violation=False)
+        stock_warnings = sales_invoice_stock_warning_messages(registro, items)
         _persist_sales_invoice_fiscal_snapshot(registro)
         after_state = _capture_sales_state(registro)
         log_update(registro, before=before_state, after=after_state)
@@ -3165,6 +3439,8 @@ def _handle_sales_invoice_edit_post(registro):
             return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=registro.id))
         for w in warnings:
             flash(_(w), "warning")
+        for warning in stock_warnings:
+            flash(_(warning), "warning")
         flash(_("Factura de venta actualizada correctamente."), "success")
         return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=registro.id))
     except ValueError as exc:

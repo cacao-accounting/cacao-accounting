@@ -41,6 +41,7 @@ CONFIG_FIELDS = {
         "price_tolerance_value",
         "require_sales_order",
         "allow_price_difference",
+        "allow_invoice_without_stock",
     ),
 }
 _DECIMAL_FIELDS = frozenset({"price_tolerance_value", "qty_tolerance_value"})

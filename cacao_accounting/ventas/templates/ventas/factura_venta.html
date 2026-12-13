@@ -29,6 +29,15 @@
   </button>
 </form>
 {% endif %}
+{% if can_approve and delivery_pending %}
+<form method="post" action="{{ url_for('ventas.ventas_factura_venta_generar_entrega', invoice_id=registro.id) }}"
+  class="d-inline">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit" class="btn btn-sm btn-outline-primary">
+    <i class="bi bi-box-arrow-up me-1"></i>{{ _('Generar Nota de Entrega') }}
+  </button>
+</form>
+{% endif %}
 {% set estado_documento = document_status_info(registro.document_type or 'sales_invoice', registro) %}
 {% if (registro.docstatus == 0 and can_approve) or (registro.docstatus == 1 and can_cancel and estado_documento.code != 'pending_cancellation') %}
 {{ macros.workflow_buttons(
@@ -59,7 +68,7 @@
       (_('Moneda'), currency_code),
       (_('Actualizar inventario'), _('Sí') if registro.update_inventory else _('No')),
       (_('Observaciones'), registro.remarks)
-    ],
+    ] + ([(_('Estado de entrega'), _('Pendiente de entrega') if delivery_pending else _('Entregada'))] if registro.update_inventory and registro.docstatus == 1 else []),
     'bi-receipt'
 ) }}
 {{ macros.lineas_tabla_lectura(items, currency_code) }}
