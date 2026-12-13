@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from cacao_accounting.database import Accounts, Book, CostCenter, Project, Unit, database
-from cacao_accounting.i18n import _
+from cacao_accounting.i18n import _l
 
 UNIQUE_CODE_MODELS: dict[str, Any] = {
     "account": Accounts,
@@ -24,8 +24,10 @@ UNIQUE_CODE_MODELS: dict[str, Any] = {
     "project": Project,
 }
 
-DUPLICATE_CODE_MESSAGE = _("El código %(code)s ya existe para esta compañía.")
-INVALID_MODEL_MESSAGE = _("El tipo de registro no es válido para validar el código.")
+# Traducción diferida: el módulo se importa una sola vez, antes de conocer el
+# idioma de cada petición; un gettext eager fijaría el mensaje al locale de arranque.
+DUPLICATE_CODE_MESSAGE = _l("El código %(code)s ya existe para esta compañía.")
+INVALID_MODEL_MESSAGE = _l("El tipo de registro no es válido para validar el código.")
 
 
 def duplicate_code_message(code: str) -> str:

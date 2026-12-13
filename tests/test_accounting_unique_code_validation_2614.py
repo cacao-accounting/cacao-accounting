@@ -212,7 +212,7 @@ def test_unique_code_service_rejects_duplicate_and_honors_exclude(app, creados: 
             ensure_unique_code("account", "cacao", codigo)
         ensure_unique_code("account", "cacao", codigo, exclude_id=cuenta.id)
         ensure_unique_code("account", "cacao", f"{codigo}X")
-        with pytest.raises(ValueError, match=INVALID_MODEL_MESSAGE):
+        with pytest.raises(ValueError, match=str(INVALID_MODEL_MESSAGE)):
             ensure_unique_code("desconocido", "cacao", codigo)
 
 
