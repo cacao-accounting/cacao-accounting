@@ -52,6 +52,20 @@ def quantize_scale(amount: Decimal, scale: int) -> Decimal:
 #: Escala de almacenamiento de las columnas de tasa de cambio ``Numeric(20, 9)``.
 EXCHANGE_RATE_SCALE = 9
 
+#: Escala de las columnas derivadas ``base_rate`` de línea ``Numeric(24, 8)``.
+BASE_RATE_SCALE = 8
+
+
+def quantize_base_rate(rate: Decimal) -> Decimal:
+    """Cuantiza una tasa efectiva al contrato de las columnas ``base_rate``.
+
+    Las tasas de cambio se almacenan con ``EXCHANGE_RATE_SCALE`` decimales,
+    pero las columnas derivadas ``base_rate`` de las líneas de documentos usan
+    ``Numeric(24, 8)``. Los importes base se calculan con la tasa exacta; solo
+    el valor persistido se ajusta a la escala de su columna.
+    """
+    return quantize_scale(coerce_decimal(rate, "tasa_base"), BASE_RATE_SCALE)
+
 
 def quantize_exchange_rate(rate: Decimal) -> Decimal:
     """Cuantiza una tasa al contrato de almacenamiento ``Numeric(20, 9)``.

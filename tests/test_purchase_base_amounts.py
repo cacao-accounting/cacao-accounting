@@ -226,3 +226,116 @@ def test_factura_guarda_lineas_despues_de_fila_vacia(compras_usd):  # pylint: di
         assert len(lineas) == 2
         assert sum((linea.qty for linea in lineas), Decimal("0")) == total_qty
         assert sum((linea.amount for linea in lineas), Decimal("0")) == total
+
+
+@pytest.fixture
+def compras_tasa_nio_usd():
+    """App aislada con moneda base USD y una tasa NIO→USD de nueve decimales."""
+    application = create_app(
+        {
+            **configuracion,
+            "SQLALCHEMY_DATABASE_URI": "sqlite://",
+            "SQLALCHEMY_TRACK_MODIFICATIONS": False,
+            "WTF_CSRF_ENABLED": False,
+            "TESTING": True,
+            "MODO_ESCRITORIO": True,
+        }
+    )
+    with application.app_context():
+        database.create_all()
+        database.session.add_all(
+            [
+                Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True),
+                Currency(code="USD", name="Dólar", decimals=2, active=True, default=False),
+                Entity(
+                    code="cacao",
+                    name="Cacao",
+                    company_name="Cacao SA",
+                    tax_id="J0002",
+                    currency="USD",
+                    enabled=True,
+                    status="default",
+                ),
+                UOM(code="UND", name="Unidad"),
+            ]
+        )
+        database.session.flush()
+        database.session.add_all(
+            [
+                Item(
+                    code="ART-NIO",
+                    name="Artículo en córdobas",
+                    item_type="goods",
+                    is_stock_item=False,
+                    is_purchase_item=True,
+                    default_uom="UND",
+                ),
+                ExchangeRate(origin="NIO", destination="USD", rate=Decimal("0.027304276"), date=FECHA),
+            ]
+        )
+        database.session.commit()
+    yield application
+    with application.app_context():
+        database.session.remove()
+        database.engine.dispose()
+
+
+def _formulario_nio() -> dict[str, str]:
+    return {
+        "item_code_0": "ART-NIO",
+        "item_name_0": "Artículo en córdobas",
+        "qty_0": "3",
+        "rate_0": "350",
+        "uom_0": "UND",
+    }
+
+
+def test_orden_guarda_base_rate_a_la_escala_de_su_columna(compras_tasa_nio_usd):
+    """Una tasa de nueve decimales no rompe el guardado y se persiste a escala 8."""
+    application = compras_tasa_nio_usd
+    with application.app_context():
+        order = PurchaseOrder(
+            company="cacao",
+            posting_date=FECHA,
+            transaction_currency="NIO",
+            base_currency="USD",
+            docstatus=0,
+        )
+        database.session.add(order)
+        database.session.commit()
+        order_id = order.id
+
+        with application.test_request_context("/", method="POST", data=_formulario_nio()):
+            _save_purchase_order_items(order_id)
+            database.session.commit()
+
+        linea = database.session.execute(database.select(PurchaseOrderItem).filter_by(purchase_order_id=order_id)).scalar_one()
+        assert linea.base_rate == Decimal("0.02730428")
+        assert linea.base_amount == Decimal("28.67")
+
+
+def test_factura_guarda_base_rate_a_la_escala_de_su_columna(compras_tasa_nio_usd):
+    """La factura de compra también persiste la tasa base a escala 8."""
+    application = compras_tasa_nio_usd
+    with application.app_context():
+        invoice = PurchaseInvoice(
+            company="cacao",
+            posting_date=FECHA,
+            transaction_currency="NIO",
+            base_currency="USD",
+            docstatus=0,
+            document_type="purchase_invoice",
+        )
+        database.session.add(invoice)
+        database.session.commit()
+        invoice_id = invoice.id
+
+        with application.test_request_context("/", method="POST", data=_formulario_nio()):
+            _save_purchase_invoice_items(invoice_id)
+            database.session.commit()
+
+        linea = database.session.execute(
+            database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice_id)
+        ).scalar_one()
+        assert linea.base_rate == Decimal("0.02730428")
+        assert linea.base_amount == Decimal("28.67")

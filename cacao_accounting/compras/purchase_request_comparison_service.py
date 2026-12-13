@@ -30,6 +30,7 @@ from cacao_accounting.document_flow.service import pending_qty
 from cacao_accounting.document_flow.context import company_currency
 from cacao_accounting.document_identifiers import assign_document_identifier
 from cacao_accounting.internal_control_service import sourcing_link_transition
+from cacao_accounting.numbers import quantize_base_rate
 
 
 from cacao_accounting.i18n import _
@@ -858,7 +859,7 @@ def _create_purchase_order_for_group(
     order.base_total = quantize_currency_amount(total * exchange_rate, order.base_currency)
     order.base_grand_total = quantize_currency_amount(order.grand_total * exchange_rate, order.base_currency)
     for order_item in order.items:  # type: ignore[attr-defined]
-        order_item.base_rate = Decimal(str(order_item.rate or 0)) * exchange_rate
+        order_item.base_rate = quantize_base_rate(Decimal(str(order_item.rate or 0)) * exchange_rate)
         order_item.base_amount = quantize_currency_amount(
             Decimal(str(order_item.amount or 0)) * exchange_rate, order.base_currency
         )

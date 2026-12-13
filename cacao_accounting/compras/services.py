@@ -18,7 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm.exc import StaleDataError
 
 from cacao_accounting.exceptions import flash_error
-from cacao_accounting.numbers import coerce_decimal, quantize_exchange_rate
+from cacao_accounting.numbers import coerce_decimal, quantize_base_rate, quantize_exchange_rate
 from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.form_lines import form_line_items
@@ -2924,7 +2924,7 @@ def _purchase_invoice_transaction_config(
 def _compute_base_amounts(amount: Decimal, exchange_rate: Decimal | None, base_currency: str) -> tuple[Decimal, Decimal]:
     """S2P-09: Calcula monto base aplicando tipo de cambio. Retorna (base_amount, effective_rate)."""
     rate = exchange_rate if exchange_rate and exchange_rate > 0 else Decimal("1")
-    return quantize_currency_amount(amount * rate, base_currency), rate
+    return quantize_currency_amount(amount * rate, base_currency), quantize_base_rate(rate)
 
 
 def _purchase_exchange_rate(company: str | None, posting_date: Any, transaction_currency: str | None) -> Decimal:
@@ -4102,7 +4102,7 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
             volume_uoms.add(volume_uom)
         amount = quantize_currency_amount(qty * rate, registro.transaction_currency)
         exchange_rate = Decimal(str(registro.exchange_rate or "1"))
-        base_rate = rate * exchange_rate
+        base_rate = quantize_base_rate(rate * exchange_rate)
         base_amount = quantize_currency_amount(amount * exchange_rate, registro.base_currency)
         total += amount
         database.session.add(
