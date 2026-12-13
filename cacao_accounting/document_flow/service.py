@@ -638,7 +638,9 @@ def create_document_relation(
     _assert_same_sales_party(source_key, source_id, target_key, target_id)
     assert_relation_same_party(source_key, source_id, target_key, target_id)
     _validate_relation_status(source_key, source_id, target_key, target_id)
-    qty_decimal = decimal_or_zero(qty)
+    # Columnas Numeric(20, 9): la cantidad de relación se ajusta en la frontera
+    # igual que rate/amount de la misma fila.
+    qty_decimal = quantize_scale(decimal_or_zero(qty), 9)
     if qty_decimal <= 0:
         raise DocumentFlowError(_("La cantidad relacionada debe ser mayor que cero."), 409)
 
@@ -648,6 +650,7 @@ def create_document_relation(
         if qty_in_base_uom is not None
         else _relation_qty_in_base_uom(source_item, qty_decimal, presentation_uom)
     )
+    base_qty = quantize_scale(base_qty, 9)
     if base_qty <= 0:
         raise DocumentFlowError(_("La cantidad en UOM base debe ser mayor que cero."), 409)
 
