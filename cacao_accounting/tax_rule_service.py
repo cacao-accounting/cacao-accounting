@@ -325,7 +325,13 @@ def _decimal_value(value: object, *, default: str) -> Decimal:
             raise TaxRuleServiceError(_("La tasa o monto de la regla fiscal es inválido.")) from exc
     if not amount.is_finite():
         raise TaxRuleServiceError(_("La tasa o monto de la regla fiscal debe ser finito."))
-    return amount
+    from cacao_accounting.numbers import coerce_decimal
+
+    try:
+        # Las columnas de tasa y monto de la regla son Numeric(..., 8).
+        return coerce_decimal(amount, _("tasa o monto"), max_fractional_digits=8)
+    except ValueError as exc:
+        raise TaxRuleServiceError(str(exc)) from exc
 
 
 def _date_value(value: str | None) -> date | None:
