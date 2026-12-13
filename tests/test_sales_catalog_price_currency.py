@@ -12,6 +12,7 @@ from uuid import uuid4
 from cacao_accounting.database import (
     CompanyParty,
     Currency,
+    ExchangeRate,
     Item,
     ItemPrice,
     Party,
@@ -27,6 +28,7 @@ from cacao_accounting.ventas.services import resolve_sales_catalog_price
 
 FECHA = date(2026, 5, 15)
 SIN_TASA = date(2026, 4, 30)
+FECHA_TASA_LARGA = date(2026, 5, 20)
 URL_API = "/api/sales/catalog-price"
 
 
@@ -105,6 +107,21 @@ def test_resolver_convierte_con_tasa_historica_y_respeta_misma_moneda(entorno_co
     assert directo is not None
     assert directo.price == Decimal("100.00000000")
     assert directo.exchange_rate == Decimal("1")
+
+
+def test_resolver_cuantiza_precio_convertido_a_la_escala_de_la_columna(entorno_contable_aislado):
+    """Una tasa con nueve decimales no produce un precio con más de ocho decimales."""
+    customer_id, item_code = _sembrar_lista(entorno_contable_aislado, currency="USD", price=Decimal("1"))
+    with entorno_contable_aislado.app.app_context():
+        database.session.add(
+            ExchangeRate(origin="USD", destination="NIO", rate=Decimal("36.123456789"), date=FECHA_TASA_LARGA)
+        )
+        database.session.commit()
+        resuelto = resolve_sales_catalog_price("cacao", customer_id, item_code, Decimal("1"), "UND", FECHA_TASA_LARGA, "NIO")
+
+    assert resuelto is not None
+    assert resuelto.price == Decimal("36.12345679")
+    assert resuelto.price.as_tuple().exponent >= -8
 
 
 def test_api_expone_precio_convertido_y_referencia_monetaria(entorno_contable_aislado):

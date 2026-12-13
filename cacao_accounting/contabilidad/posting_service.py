@@ -4323,6 +4323,17 @@ def _add_multi_layer_restoration(
         value = remaining_value if is_last else min(qty * Decimal(str(part["rate"])), remaining_value)
         if qty <= 0:
             continue
+        # El valor de la capa se persiste en Numeric(24, 8): la composición
+        # (cantidad x tasa exacta) se cuantiza a la moneda funcional.
+        from cacao_accounting.document_flow.context import company_currency
+
+        functional_currency = company_currency(str(movement.company))
+        if not functional_currency:
+            raise PostingError(_("El movimiento de inventario requiere una moneda funcional configurada."))
+        try:
+            value = quantize_money(value, currency_decimals(functional_currency))
+        except CurrencyPrecisionError as exc:
+            raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
         rate = quantize_scale(value / qty, 9) if qty else Decimal("0")
         database.session.add(
             StockValuationLayer(

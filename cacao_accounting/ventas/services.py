@@ -132,7 +132,7 @@ from cacao_accounting.logistics import copy_logistics, logistics_values
 
 from cacao_accounting.i18n import LazyText, _, _l
 
-from cacao_accounting.numbers import coerce_decimal, quantize_exchange_rate
+from cacao_accounting.numbers import coerce_decimal, quantize_exchange_rate, quantize_scale
 from cacao_accounting.form_lines import form_line_items
 
 
@@ -2162,7 +2162,7 @@ def resolve_sales_catalog_price(
             rate = _lookup_exchange_rate(list_currency, transaction_currency, pricing_date)
         except PostingError as error:
             raise ValueError(str(error)) from error
-        price = source_price * rate
+        price = quantize_scale(source_price * rate, 8)
     return SalesCatalogPrice(price, price_list, list_currency, transaction_currency, rate)
 
 

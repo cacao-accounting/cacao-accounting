@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Iterable, cast
 
 from sqlalchemy import and_, or_, select
@@ -158,12 +158,15 @@ def _add_book_entry(
         return
     document_amount = _decimal(movement.document_amount)
     exchange_rate = quantize_exchange_rate(abs(amount / document_amount)) if document_amount else Decimal("1")
+    # book_amount/debit/credit son importes monetarios del libro: se ajustan a
+    # la precisión de la moneda del libro antes de persistirse.
+    book_amount = amount.quantize(_book_quantum(str(book.currency)), rounding=ROUND_HALF_EVEN)
     if movement.ledger_type == "AR":
-        debit = amount if amount > 0 else Decimal("0")
-        credit = -amount if amount < 0 else Decimal("0")
+        debit = book_amount if book_amount > 0 else Decimal("0")
+        credit = -book_amount if book_amount < 0 else Decimal("0")
     else:
-        debit = -amount if amount < 0 else Decimal("0")
-        credit = amount if amount > 0 else Decimal("0")
+        debit = -book_amount if book_amount < 0 else Decimal("0")
+        credit = book_amount if book_amount > 0 else Decimal("0")
     row = ARAPLedgerBookEntry(
         ledger_entry_id=movement.id,
         ledger_id=book.id,
@@ -171,7 +174,7 @@ def _add_book_entry(
         document_currency=movement.currency,
         book_currency=book.currency,
         document_amount=document_amount,
-        book_amount=amount,
+        book_amount=book_amount,
         exchange_rate=exchange_rate,
         debit=debit,
         credit=credit,
@@ -1951,7 +1954,8 @@ def _process_journal_line_reference(
         if rate <= 0:
             raise ValueError(_("La referencia AP/AR requiere una tasa positiva entre monedas."))
     amount = min(_decimal(target.unallocated_amount), source_amount / rate)
-    source_consumed = amount * rate
+    amount = amount.quantize(_book_quantum(str(target.currency)), rounding=ROUND_HALF_EVEN)
+    source_consumed = (amount * rate).quantize(_book_quantum(str(source.currency)), rounding=ROUND_HALF_EVEN)
     if amount <= 0 or source_consumed <= 0:
         raise ValueError(_("El documento de referencia AP/AR no tiene saldo disponible."))
     return _apply_journal_open_item(
