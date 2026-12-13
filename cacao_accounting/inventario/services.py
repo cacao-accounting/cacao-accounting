@@ -800,6 +800,9 @@ def _save_stock_reconciliation_item(entry: StockEntry, index: int, item_code: st
                 _("No se pudo convertir %(qty)s %(uom)s a %(default_uom)s para el item %(item_code)s.")
                 % {"qty": counted_qty, "uom": uom, "default_uom": default_uom, "item_code": item_code}
             ) from exc
+    # Columnas Numeric(20, 9): el conteo (crudo o convertido) se ajusta a la
+    # escala de la columna antes de derivar diferencias y persistirse.
+    counted_qty = quantize_scale(counted_qty, 9)
     batch_id = (request.form.get(f"batch_id_{index}") or "").strip() or None
     serial_no = (request.form.get(f"serial_no_{index}") or "").strip() or None
     target_rate = quantize_scale(_form_decimal(f"target_valuation_rate_{index}", str(current_rate), non_negative=True), 8)
@@ -817,7 +820,7 @@ def _save_stock_reconciliation_item(entry: StockEntry, index: int, item_code: st
         item_code=item_code,
         source_warehouse=warehouse,
         target_warehouse=warehouse,
-        qty=abs(raw_qty_difference),
+        qty=abs(quantize_scale(raw_qty_difference, 9)),
         uom=uom,
         qty_in_base_uom=base_qty,
         basic_rate=target_rate,
