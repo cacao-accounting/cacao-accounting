@@ -104,6 +104,12 @@ from cacao_accounting.contabilidad.auxiliares import (
 )
 
 from cacao_accounting.contabilidad.currency_guard import CurrencyGuard, CurrencyGuardError
+from cacao_accounting.contabilidad.unique_code import (
+    duplicate_code_message,
+    ensure_unique_code,
+    is_code_taken,
+    resolve_unique_code_model,
+)
 
 from cacao_accounting.setup.service import (
     available_catalog_files,
@@ -1303,6 +1309,7 @@ def nueva_unidad():
     if formulario.validate_on_submit():
         try:
             _validate_active_entity_submission(formulario.entidad.data or "")
+            ensure_unique_code("unit", formulario.entidad.data, formulario.id.data)
             parent_id = formulario.parent_id.data or None
             check_hierarchy_cycle(Unit, None, parent_id, entity=formulario.entidad.data or "")
         except ValueError as error:
@@ -1551,6 +1558,7 @@ def editar_libro(id_libro):
                 form=formulario,
                 edit=True,
                 entity_initial_label=entity_initial_label,
+                exclude_id=libro.id,
             )
         try:
             if formulario.estado.data == "activo":
@@ -1568,6 +1576,7 @@ def editar_libro(id_libro):
                 form=formulario,
                 edit=True,
                 entity_initial_label=entity_initial_label,
+                exclude_id=libro.id,
             )
         from cacao_accounting.database import (
             Budget,
@@ -1620,6 +1629,7 @@ def editar_libro(id_libro):
                 form=formulario,
                 edit=True,
                 entity_initial_label=entity_initial_label,
+                exclude_id=libro.id,
             )
         libro.name = formulario.nombre.data
         libro.entity = formulario.entidad.data
@@ -1634,6 +1644,7 @@ def editar_libro(id_libro):
         form=formulario,
         edit=True,
         entity_initial_label=entity_initial_label,
+        exclude_id=libro.id,
     )
 
 
@@ -1653,6 +1664,7 @@ def nuevo_libro():
     if formulario.validate_on_submit():
         try:
             _validate_active_entity_submission(formulario.entidad.data)
+            ensure_unique_code("book", formulario.entidad.data, formulario.id.data)
         except ValueError as error:
             flash_error(error)
             return render_template(
@@ -1731,6 +1743,41 @@ def journal_books():
                 }
                 for book in books
             ]
+        }
+    )
+
+
+@contabilidad.route("/unique-code", methods=["GET"])
+@login_required
+@modulo_activo("accounting")
+@verifica_acceso("accounting")
+def unique_code_status():
+    """Indica si un codigo unico ya existe para una compania.
+
+    La consulta alimenta la validacion previa al POST de los formularios que
+    comparten el componente Alpine ``uniqueCodeCheck``. No sustituye la
+    validacion del servidor: solo evita enviar un formulario que ya se sabe
+    invalido y muestra el motivo sin exponer detalles de la base de datos.
+    """
+    model_key = (request.args.get("model") or "").strip()
+    entity = (request.args.get("entity") or "").strip()
+    code = (request.args.get("code") or "").strip()
+    exclude_id = (request.args.get("exclude_id") or "").strip() or None
+
+    if not model_key or not entity or not code:
+        return jsonify({"error": _("Faltan datos para validar el código.")}), 400
+
+    try:
+        resolve_unique_code_model(model_key)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    exige_acceso_compania("accounting", entity)
+    exists = is_code_taken(model_key, entity, code, exclude_id=exclude_id)
+    return jsonify(
+        {
+            "exists": exists,
+            "message": duplicate_code_message(code) if exists else "",
         }
     )
 
@@ -1841,6 +1888,7 @@ def nueva_cuenta():
     if formulario.validate_on_submit():
         try:
             _validate_active_entity_submission(formulario.entidad.data)
+            ensure_unique_code("account", formulario.entidad.data, formulario.code.data)
             currency_code = formulario.currency.data or None
             if currency_code:
                 CurrencyGuard().validate_active_currency(currency_code)
@@ -1917,6 +1965,7 @@ def editar_cuenta(id_cta):
             edit=True,
             entity_initial_label=entity_initial_label,
             parent_initial_label=parent_initial_label,
+            exclude_id=registro.id,
         )
 
     try:
@@ -1930,6 +1979,7 @@ def editar_cuenta(id_cta):
             edit=True,
             entity_initial_label=entity_initial_label,
             parent_initial_label=parent_initial_label,
+            exclude_id=registro.id,
         )
     from cacao_accounting.default_scope import lock_default_scope
 
@@ -1953,6 +2003,7 @@ def editar_cuenta(id_cta):
             edit=True,
             entity_initial_label=entity_initial_label,
             parent_initial_label=parent_initial_label,
+            exclude_id=registro.id,
         )
     try:
         parent_code = _validate_account_parent(
@@ -1970,6 +2021,7 @@ def editar_cuenta(id_cta):
             edit=True,
             entity_initial_label=entity_initial_label,
             parent_initial_label=parent_initial_label,
+            exclude_id=registro.id,
         )
     from cacao_accounting.contabilidad.services import _account_descendant_codes
 
@@ -1986,6 +2038,7 @@ def editar_cuenta(id_cta):
             edit=True,
             entity_initial_label=entity_initial_label,
             parent_initial_label=parent_initial_label,
+            exclude_id=registro.id,
         )
     registro.name = formulario.name.data
     registro.group = bool(formulario.grupo.data)
@@ -2056,6 +2109,7 @@ def nuevo_centro_costo():
         entity = request.form.get("entidad", formulario.entidad.data)
         try:
             _validate_active_entity_submission(entity)
+            ensure_unique_code("cost_center", entity, request.form.get("id"))
         except ValueError as error:
             flash_error(error)
             return render_template(
@@ -2114,6 +2168,7 @@ def _render_cost_center_edit(
     titulo: str,
     entity_initial_label: str,
     parent_initial_label: str,
+    exclude_id: str | None = None,
 ):
     """Renderiza el formulario de edición conservando los valores enviados."""
     return render_template(
@@ -2123,6 +2178,7 @@ def _render_cost_center_edit(
         edit=True,
         entity_initial_label=entity_initial_label,
         parent_initial_label=parent_initial_label,
+        exclude_id=exclude_id,
     )
 
 
@@ -2269,13 +2325,13 @@ def editar_centro_costo(id_cc):
     titulo = _("Contabilidad | Editar Centro de Costos") + " - " + APPNAME
 
     if not formulario.validate_on_submit():
-        return _render_cost_center_edit(formulario, titulo, entity_initial_label, parent_initial_label)
+        return _render_cost_center_edit(formulario, titulo, entity_initial_label, parent_initial_label, registro.id)
 
     entity = request.form.get("entidad", registro.entity)
     parent_code, error = _cost_center_edit_error(registro, formulario, entity)
     if error is not None:
         flash_error(error)
-        return _render_cost_center_edit(formulario, titulo, entity_initial_label, parent_initial_label)
+        return _render_cost_center_edit(formulario, titulo, entity_initial_label, parent_initial_label, registro.id)
 
     previous_entity = registro.entity
     wants_default = bool(formulario.predeterminado.data)
@@ -2419,6 +2475,7 @@ def nuevo_proyecto():
     if formulario.validate_on_submit():
         try:
             parent_id, capitalization_account_id, capitalizable = _validate_project_creation_form(formulario)
+            ensure_unique_code("project", formulario.entidad.data, request.form.get("id"))
         except ValueError as error:
             flash_error(error)
             return render_template(

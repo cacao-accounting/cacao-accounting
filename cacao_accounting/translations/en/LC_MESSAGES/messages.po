@@ -29425,3 +29425,31 @@ msgstr "The Delivery Note was not generated due to insufficient stock."
 #: cacao_accounting/ventas/routes.py
 msgid "Pendiente de entrega: la factura se contabilizó y puede generar la Nota de Entrega desde el detalle."
 msgstr "Pending delivery: the invoice was posted and the Delivery Note can be generated from the detail view."
+
+#: cacao_accounting/contabilidad/unique_code.py
+msgid "El código %(code)s ya existe para esta compañía."
+msgstr "The code %(code)s already exists for this company."
+
+#: cacao_accounting/contabilidad/unique_code.py
+msgid "El tipo de registro no es válido para validar el código."
+msgstr "The record type is not valid for code validation."
+
+#: cacao_accounting/contabilidad/routes.py
+msgid "Faltan datos para validar el código."
+msgstr "Data is missing to validate the code."
+
+#: cacao_accounting/contabilidad/templates/contabilidad/cuenta_crear.html
+#: cacao_accounting/contabilidad/templates/contabilidad/centro-costo_crear.html
+#: cacao_accounting/contabilidad/templates/contabilidad/unidad_crear.html
+#: cacao_accounting/contabilidad/templates/contabilidad/book_crear.html
+#: cacao_accounting/contabilidad/templates/contabilidad/proyecto_crear.html
+msgid "Verificando código..."
+msgstr "Checking code..."
+
+#: cacao_accounting/contabilidad/templates/contabilidad/cuenta_crear.html
+#: cacao_accounting/contabilidad/templates/contabilidad/centro-costo_crear.html
+#: cacao_accounting/contabilidad/templates/contabilidad/unidad_crear.html
+#: cacao_accounting/contabilidad/templates/contabilidad/book_crear.html
+#: cacao_accounting/contabilidad/templates/contabilidad/proyecto_crear.html
+msgid "No se pudo verificar el código. Se validará al guardar."
+msgstr "The code could not be verified. It will be validated when saving."

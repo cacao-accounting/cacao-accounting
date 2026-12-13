@@ -11,12 +11,23 @@
   </ol>
 </nav>
 
-<div class="ca-card">
+<div class="ca-card" x-data='uniqueCodeCheck({
+    model: "project",
+    endpoint: {{ url_for("contabilidad.unique_code_status")|tojson }},
+    codeSelector: "#id-proyecto",
+    entitySelector: "#entidad_hidden",
+    formSelector: "#form-proyecto",
+    excludeId: {{ (parent_exclude_id|default(""))|tojson }},
+    messages: {
+      checking: {{ _("Verificando código...")|tojson }},
+      error: {{ _("No se pudo verificar el código. Se validará al guardar.")|tojson }}
+    }
+  })'>
   <div class="ca-card-header d-flex justify-content-between align-items-center">
     <h5 class="ca-card-title mb-0"><i class="bi bi-kanban me-2"></i> {% if edit %}{{ _('Editar Proyecto') }}{% else %}{{ _('Nuevo Proyecto') }}{% endif %}</h5>
     <div class="d-flex gap-2">
       <a href="{{ url_for('contabilidad.proyectos') }}" class="btn btn-outline-danger btn-sm">{{ _('Cancelar') }}</a>
-      <button class="btn btn-primary btn-sm" form="form-proyecto" type="submit">
+      <button class="btn btn-primary btn-sm" form="form-proyecto" type="submit" :disabled="exists || checking">
         <i class="bi bi-save me-1"></i>{{ _('Guardar Proyecto') }}
       </button>
     </div>
@@ -38,6 +49,7 @@
       <div class="col-md-4">
         <label class="form-label" for="id-proyecto">{{ _('Código') }} <span class="text-danger">*</span></label>
         {{ form.id(class="form-control form-control-sm", id="id-proyecto", required=True) }}
+        <div class="form-text" :class="exists ? 'text-danger' : 'text-muted'" role="alert" x-cloak x-show="message" x-text="message"></div>
       </div>
       <div class="col-md-8">
         <label class="form-label" for="nombre">{{ _('Nombre') }} <span class="text-danger">*</span></label>

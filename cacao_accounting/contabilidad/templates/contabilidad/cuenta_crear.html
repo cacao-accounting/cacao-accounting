@@ -11,12 +11,23 @@
   </ol>
 </nav>
 
-<div class="ca-card">
+<div class="ca-card" x-data='uniqueCodeCheck({
+    model: "account",
+    endpoint: {{ url_for("contabilidad.unique_code_status")|tojson }},
+    codeSelector: "#code",
+    entitySelector: "#entidad_hidden",
+    formSelector: "#form-cuenta",
+    excludeId: {{ (exclude_id|default(""))|tojson }},
+    messages: {
+      checking: {{ _("Verificando código...")|tojson }},
+      error: {{ _("No se pudo verificar el código. Se validará al guardar.")|tojson }}
+    }
+  })'>
   <div class="ca-card-header d-flex justify-content-between align-items-center">
     <h5 class="ca-card-title mb-0"><i class="bi bi-journal-text me-2"></i> {{ _('Nueva Cuenta Contable') }}</h5>
     <div class="d-flex gap-2">
       <a href="{{ url_for('contabilidad.cuentas') }}" class="btn btn-outline-danger btn-sm">{{ _('Cancelar') }}</a>
-      <button class="btn btn-primary btn-sm" form="form-cuenta" type="submit">
+      <button class="btn btn-primary btn-sm" form="form-cuenta" type="submit" :disabled="exists || checking">
         <i class="bi bi-save me-1"></i>{{ _('Guardar Cuenta') }}
       </button>
     </div>
@@ -57,6 +68,7 @@
       <div class="col-md-6">
         <label class="form-label" for="code">{{ _('Código') }} <span class="text-danger">*</span></label>
         {{ form.code(class="form-control form-control-sm", id="code", required=True) }}
+        <div class="form-text" :class="exists ? 'text-danger' : 'text-muted'" role="alert" x-cloak x-show="message" x-text="message"></div>
       </div>
 
       <div class="col-12">
