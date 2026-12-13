@@ -11,12 +11,12 @@ def test_formulario_recurrente_limpia_los_valores_derivados_del_selector(authent
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     for callback in (
-        "onClear: function() { header.company = ''; loadBooks(''); }",
-        "onClear: function() { header.currency = ''; }",
-        "onClear: function() { line.account_code = ''; line.account_label = ''; }",
-        "onClear: function() { modalLine.cost_center = ''; }",
-        "onClear: function() { modalLine.unit = ''; }",
-        "onClear: function() { modalLine.project = ''; }",
-        "onClear: function() { modalLine.party_id = ''; }",
+        'onClear: function() { header.company = ""; loadBooks(""); }',
+        'onClear: function() { header.currency = ""; }',
+        'onClear: function() { line.account_code = ""; line.account_label = ""; }',
+        'onClear: function() { modalLine.cost_center = ""; }',
+        'onClear: function() { modalLine.unit = ""; }',
+        'onClear: function() { modalLine.project = ""; }',
+        'onClear: function() { modalLine.party_id = ""; }',
     ):
         assert callback in html

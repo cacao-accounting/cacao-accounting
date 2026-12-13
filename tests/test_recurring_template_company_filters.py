@@ -20,8 +20,8 @@ def test_recurring_journal_company_filters_clear_copied_values():
     source = TEMPLATE.read_text(encoding="utf-8")
 
     assert source.count('filterSources: ["#company"]') == 6
-    assert "onClear: function() { line.account_code = ''; line.account_label = ''; }" in source
-    assert "onClear: function() { modalLine.cost_center = ''; }" in source
-    assert "onClear: function() { modalLine.unit = ''; }" in source
-    assert "onClear: function() { modalLine.project = ''; }" in source
-    assert "onClear: function() { modalLine.party_id = ''; }" in source
+    assert 'onClear: function() { line.account_code = ""; line.account_label = ""; }' in source
+    assert 'onClear: function() { modalLine.cost_center = ""; }' in source
+    assert 'onClear: function() { modalLine.unit = ""; }' in source
+    assert 'onClear: function() { modalLine.project = ""; }' in source
+    assert 'onClear: function() { modalLine.party_id = ""; }' in source
