@@ -6128,7 +6128,17 @@ def _prepare_landed_cost_valuation_reversals(
         if original <= 0:
             raise _landed_cost_reversal_not_reconstructible()
         consumed, consumers = _landed_cost_consumption(layer)
-        remaining = original - consumed
+        # `remaining` se persiste en columnas Numeric(24, 8): la diferencia de
+        # importes con la atribución consumida se cuantiza a la moneda funcional.
+        from cacao_accounting.document_flow.context import company_currency
+
+        functional_currency = company_currency(str(allocation.company))
+        if not functional_currency:
+            raise PostingError(_("La reversa de costo capitalizado requiere una moneda funcional configurada."))
+        try:
+            remaining = quantize_money(original - consumed, currency_decimals(functional_currency))
+        except CurrencyPrecisionError as exc:
+            raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
         bin_row = _stock_bin_for(allocation.company, allocation.item_code, allocation.warehouse, lock=True)
         if remaining > 0 and bin_row is None:
             raise _landed_cost_reversal_not_reconstructible()
@@ -6331,6 +6341,13 @@ def _landed_adjustment_entries(
             continue
         inventory_template = ledger_templates[(ledger_id, inventory_account)]
         destination = destination_templates[(ledger_id, inventory_account, _destination_account)]
+        try:
+            amount = quantize_money(amount, currency_decimals(str(inventory_template.company_currency)))
+            account_amount = quantize_money(
+                amount, currency_decimals(str(inventory_template.account_currency or inventory_template.company_currency))
+            )
+        except CurrencyPrecisionError as exc:
+            raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
         entries.append(
             GLEntry(
                 posting_date=posting_date,
@@ -6340,7 +6357,7 @@ def _landed_adjustment_entries(
                 account_code=inventory_template.account_code,
                 debit=amount,
                 credit=Decimal("0"),
-                debit_in_account_currency=amount,
+                debit_in_account_currency=account_amount,
                 credit_in_account_currency=Decimal("0"),
                 account_currency=inventory_template.account_currency,
                 company_currency=inventory_template.company_currency,
@@ -6360,7 +6377,7 @@ def _landed_adjustment_entries(
                 debit=Decimal("0"),
                 credit=amount,
                 debit_in_account_currency=Decimal("0"),
-                credit_in_account_currency=amount,
+                credit_in_account_currency=account_amount,
                 account_currency=destination.account_currency,
                 company_currency=destination.company_currency,
                 exchange_rate=destination.exchange_rate,
