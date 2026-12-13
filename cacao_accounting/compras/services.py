@@ -4099,8 +4099,8 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
         item_code = data.get("item_code", "").strip()
         if not item_code:
             continue
-        qty = coerce_decimal(data.get("qty", "1"), field_name=_("cantidad"), non_negative=True)
-        rate = coerce_decimal(data.get("rate", "0"), field_name=_("tarifa"), non_negative=True)
+        qty = coerce_decimal(data.get("qty", "1"), field_name=_("cantidad"), non_negative=True, max_fractional_digits=9)
+        rate = coerce_decimal(data.get("rate", "0"), field_name=_("tarifa"), non_negative=True, max_fractional_digits=8)
         item = _validate_import_landed_cost_item(item_code, qty, rate)
         uom = _validated_landed_cost_item_uom(data.get("uom"))
         weight, weight_uom = _landed_cost_dimension(data, item, "weight")
@@ -4152,6 +4152,7 @@ def _landed_cost_dimension(
         raw_value if raw_value not in (None, "") else getattr(item, field, 0) or 0,
         field_name=_("peso") if field == "weight" else _("volumen"),
         non_negative=True,
+        max_fractional_digits=9,
     )
     uom = str(raw_uom or getattr(item, f"{field}_uom", "") or "").strip()
     if value > 0 and not uom:
