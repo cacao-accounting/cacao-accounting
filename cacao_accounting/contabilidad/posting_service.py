@@ -235,6 +235,22 @@ def _resolve_currency_amount(specific_amount: Decimal | None, fallback_amount: D
     return None
 
 
+def _quantize_gl_amount(amount: Decimal | None, currency: str | None) -> Decimal | None:
+    """Ajusta un importe GL al contrato decimal de su moneda.
+
+    Es la red de seguridad de la frontera GL: los servicios de dominio
+    cuantizan en su propio límite, pero los constructores directos y los
+    llamadores externos (API, CSV) pueden entregar más decimales de los que
+    admite la columna.
+    """
+    if amount is None or not currency:
+        return amount
+    try:
+        return quantize_money(amount, currency_decimals(currency))
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_("La moneda del asiento requiere precisión decimal configurada.")) from exc
+
+
 def _get_voucher_type(document: Any) -> str:
     if isinstance(document, ComprobanteContable):
         return JOURNAL_TRANSACTION_TYPE
@@ -669,7 +685,13 @@ def _resolve_gl_amounts(
         # Misma escala de columna que en la rama de conversión: la tasa se
         # persiste en Numeric(20, 9) aunque no haya conversión de importe.
         stored_rate = quantize_exchange_rate(exchange_rate) if exchange_rate else exchange_rate
-        return debit, credit, debit_in_ac, credit_in_ac, stored_rate
+        return (
+            _quantize_gl_amount(debit, context.company_currency),
+            _quantize_gl_amount(credit, context.company_currency),
+            _quantize_gl_amount(debit_in_ac, context.transaction_currency),
+            _quantize_gl_amount(credit_in_ac, context.transaction_currency),
+            stored_rate,
+        )
     assert context.transaction_currency is not None
     assert context.company_currency is not None
     exchange_rate = _entry_exchange_rate(context, exchange_rate)
@@ -683,8 +705,8 @@ def _resolve_gl_amounts(
     return (
         _ledger_amount(context, debit, debit_in_ac, exchange_rate),
         _ledger_amount(context, credit, credit_in_ac, exchange_rate),
-        debit_in_ac,
-        credit_in_ac,
+        _quantize_gl_amount(debit_in_ac, context.transaction_currency),
+        _quantize_gl_amount(credit_in_ac, context.transaction_currency),
         stored_rate,
     )
 
