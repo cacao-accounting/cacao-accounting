@@ -32,8 +32,11 @@ def _limpiar_estado_demo(app) -> None:
 
 
 @pytest.fixture
-def semilla_limpia(app):
+def semilla_limpia(app, monkeypatch):
     """Aísla el estado demo (entidad CACAO y señal) por prueba."""
+    # El seed demo no aplica en modo escritorio (#2617); estas pruebas validan
+    # la carga en modo nube incluso cuando el CI corre con desktop activo.
+    monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
     _limpiar_estado_demo(app)
     yield app
     _limpiar_estado_demo(app)

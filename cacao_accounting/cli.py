@@ -219,6 +219,22 @@ db.group = "Database"  # type: ignore[attr-defined,method-assign,assignment]
 linea_comandos.add_command(db)
 
 
+def _rechazar_seed_en_modo_escritorio() -> None:
+    """Rechaza la carga de datos de ejemplo en modo escritorio (#2617).
+
+    El seed demo está diseñado para instalaciones en la nube con múltiples
+    entidades; el modo escritorio opera con una sola entidad. Se valida antes
+    de tocar la base de datos para no dejar un esquema o datos parciales.
+    """
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
+    if is_desktop_mode():
+        _mensaje_error(
+            _("La carga de datos de ejemplo no está disponible en modo escritorio; use una instalación en modo nube.")
+        )
+        raise click.exceptions.Exit(1)
+
+
 @db.command(name="init", help=_("Crea o verifica la base de datos (idempotente)."))
 @click.option("--force", is_flag=True, help=_("Elimina una base existente antes de crear la nueva."))
 @click.option("--seed", is_flag=True, help=_("Inserta datos de ejemplo después de crear la base."))
@@ -229,6 +245,9 @@ def db_init(force: bool, seed: bool) -> None:
     ya está inicializada o parcialmente inicializada, falla de forma cerrada
     salvo `--force` explícito.
     """
+    if seed:
+        _rechazar_seed_en_modo_escritorio()
+
     from cacao_accounting.database import database
     from cacao_accounting.database.helpers import (
         estado_esquema_base_datos,
@@ -327,6 +346,9 @@ def db_migrate(head: str, revision: str | None) -> None:
 @click.option("--seed", is_flag=True, help=_("Inserta datos de ejemplo después de recrear la base."))
 def db_reset(force: bool, seed: bool) -> None:
     """Elimina y vuelve a crear toda la base de datos."""
+    if seed:
+        _rechazar_seed_en_modo_escritorio()
+
     from cacao_accounting.database import database
     from cacao_accounting.database.helpers import (
         entidades_creadas,
@@ -411,6 +433,8 @@ def _entidad_demo_existente() -> bool:
 @click.option("--force", is_flag=True, help=_("Omite la confirmación y permite ejecutarlo fuera de desarrollo."))
 def db_seed(force: bool) -> None:
     """Carga datos de ejemplo en una base de datos existente."""
+    _rechazar_seed_en_modo_escritorio()
+
     from cacao_accounting.config import TESTING_MODE
     from cacao_accounting.datos.dev import dev_data
 

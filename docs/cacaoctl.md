@@ -83,7 +83,8 @@ cacaoctl db init --force --seed
 Opciones:
 
 - `--force`: Elimina una base existente antes de crear la nueva.
-- `--seed`: Inserta datos de ejemplo después de crear la base.
+- `--seed`: Inserta datos de ejemplo después de crear la base. No disponible en
+  modo escritorio.
 
 #### `db migrate`
 
@@ -122,7 +123,8 @@ cacaoctl db reset --seed
 Opciones:
 
 - `--force`: Omite la confirmación de la operación destructiva.
-- `--seed`: Inserta datos de ejemplo después de recrear la base.
+- `--seed`: Inserta datos de ejemplo después de recrear la base. No disponible
+  en modo escritorio.
 
 #### `db clean`
 
@@ -140,7 +142,8 @@ Opciones:
 
 #### `db seed`
 
-Carga datos de ejemplo en una base de datos existente.
+Carga datos de ejemplo en una base de datos existente. No disponible en modo
+escritorio.
 
 ```bash
 cacaoctl db seed

@@ -879,6 +879,12 @@ msgid ""
 "La verificación produjo %(total)s hallazgos; revise el rastro de auditoría."
 msgstr "The verification produced %(total)s findings; review the audit trail."
 
+#: cacao_accounting/cli.py:233
+msgid ""
+"La carga de datos de ejemplo no está disponible en modo escritorio; use una "
+"instalación en modo nube."
+msgstr "Loading sample data is not available in desktop mode; use a cloud-mode installation."
+
 #: cacao_accounting/collaboration_service.py:120
 msgid "Tarea no encontrado."
 msgstr "Task not found."
@@ -12098,6 +12104,12 @@ msgstr "There is no compatible PO line for the invoice line."
 #: cacao_accounting/compras/purchase_reconciliation_service.py:1378
 msgid "No queda cantidad pendiente en la orden de compra para la factura."
 msgstr "There is no quantity pending on the purchase order for the invoice."
+
+msgid "No se pudo distribuir el residuo de redondeo sin cambiar el signo de una línea."
+msgstr "The rounding residual could not be distributed without changing a line's sign."
+
+msgid "La conciliación no produjo líneas de detalle."
+msgstr "The reconciliation did not produce detail lines."
 
 #: cacao_accounting/compras/purchase_reconciliation_service.py:1402
 msgid "La conciliación 2-way requiere lineas de OC y factura."
