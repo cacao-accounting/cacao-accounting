@@ -453,7 +453,7 @@ def _commit_conflict_message(model_key: str, entity: str | None, code: str | Non
         code: Codigo que se intento registrar.
 
     Returns:
-        El mensaje traduzado listo para mostrar.
+        El mensaje traducido listo para mostrar.
     """
     return find_code_conflict(model_key, entity, code) or _(CONFLICTO_AL_GUARDAR)
 

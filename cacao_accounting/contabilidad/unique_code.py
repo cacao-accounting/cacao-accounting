@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import UniqueConstraint, or_
 
 from cacao_accounting.database import Accounts, Book, CostCenter, Project, Unit, database
 from cacao_accounting.i18n import _l
@@ -171,7 +171,13 @@ def is_code_used_by_other_company(
     if not entity or not normalized_code:
         return False
 
-    query = database.select(model.id).where(model.code == normalized_code, model.entity != entity)
+    # ``NULL <> entity`` no es verdadero en SQL, pero una fila sin compania sigue
+    # reservando el codigo en el indice unico global; se cuenta como ocupado para
+    # no dejar pasar un alta que moriria en IntegrityError.
+    query = database.select(model.id).where(
+        model.code == normalized_code,
+        or_(model.entity != entity, model.entity.is_(None)),
+    )
     if exclude_id:
         query = query.where(model.id != exclude_id)
     return database.session.execute(query.limit(1)).scalar_one_or_none() is not None

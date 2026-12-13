@@ -226,6 +226,59 @@ def test_commit_race_on_a_reserved_code_becomes_validation(app):
         assert _filas("book", "cacao", codigo) == []
 
 
+def test_book_without_company_still_reserves_the_code(app):
+    """Una fila sin compania ocupa el codigo en el indice unico global (#2619).
+
+    ``NULL <> 'cacao'`` no es verdadero en SQL, pero el indice global no distingue
+    filas sin compania: el alta moriria en IntegrityError si el servicio la ignorara.
+    """
+    codigo = f"QA{uuid4().hex[:8].upper()}"
+    with app.app_context():
+        _sembrar("book", None, codigo)
+
+        assert is_code_used_by_other_company("book", "cacao", codigo) is True
+        assert find_code_conflict("book", "cacao", codigo) == MENSAJE_OTRA_COMPANIA.format(code=codigo)
+
+
+@pytest.mark.parametrize("model_key", ("unit", "project"))
+def test_hierarchy_commit_race_is_explained(app, authenticated_client, monkeypatch, model_key: str):
+    """Una carrera que rompe el indice global no expone la excepcion de integridad.
+
+    Se desactiva solo la consulta previa para abrir la ventana de carrera: el alta,
+    el indice unico y el commit siguen siendo reales, como en la carrera del libro.
+    """
+    sufijo = uuid4().hex[:8].upper()
+    codigo = f"QA{sufijo}"
+    with app.app_context():
+        otra = _crear_compania(sufijo)
+        _sembrar(model_key, otra, codigo)
+
+    import importlib
+
+    routes_module = importlib.import_module("cacao_accounting.contabilidad.routes")
+    monkeypatch.setattr(routes_module, "ensure_unique_code", lambda *args, **kwargs: None)
+    response = authenticated_client().post(ALTA[model_key]["ruta"], data=ALTA[model_key]["payload"](codigo))
+
+    cuerpo = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert MENSAJE_OTRA_COMPANIA.format(code=codigo) in cuerpo
+    assert "IntegrityError" not in cuerpo
+    assert "UNIQUE constraint failed" not in cuerpo
+    with app.app_context():
+        assert _filas(model_key, "cacao", codigo) == []
+
+
+@pytest.mark.parametrize("model_key", ("unit", "project"))
+def test_commit_conflict_message_falls_back_to_the_generic_notice(app, model_key: str):
+    """Sin conflicto de codigo, el aviso del commit conserva el mensaje generico."""
+    from cacao_accounting.contabilidad.routes import _commit_conflict_message
+
+    with app.app_context():
+        assert _commit_conflict_message(model_key, "cacao", f"QA{uuid4().hex[:8].upper()}") == (
+            "No se pudo guardar porque los datos entran en conflicto con otro registro. " "Revise el código y las referencias."
+        )
+
+
 def test_ledger_catalogs_reserve_the_code_in_the_schema(app):
     """Unit/Book/Project mantienen el indice unico global y Accounts/CostCenter no.
 
