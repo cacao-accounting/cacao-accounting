@@ -235,20 +235,21 @@ def _resolve_currency_amount(specific_amount: Decimal | None, fallback_amount: D
     return None
 
 
-def _quantize_gl_amount(amount: Decimal | None, currency: str | None) -> Decimal | None:
-    """Ajusta un importe GL al contrato decimal de su moneda.
+def _quantize_gl_amount(amount: Decimal | None) -> Decimal | None:
+    """Ajusta un importe GL al contrato de sus columnas ``Numeric(..., 8)``.
 
     Es la red de seguridad de la frontera GL: los servicios de dominio
     cuantizan en su propio límite, pero los constructores directos y los
     llamadores externos (API, CSV) pueden entregar más decimales de los que
-    admite la columna.
+    admite la columna. Un importe distinto de cero que no es representable
+    se rechaza de forma controlada en lugar de persistir una línea vacía.
     """
-    if amount is None or not currency:
+    if amount is None:
         return amount
-    try:
-        return quantize_money(amount, currency_decimals(currency))
-    except CurrencyPrecisionError as exc:
-        raise PostingError(_("La moneda del asiento requiere precisión decimal configurada.")) from exc
+    quantized = quantize_scale(amount, 8)
+    if quantized == 0 and amount != 0:
+        raise PostingError(_("El importe del asiento no es representable en la escala de su columna."))
+    return quantized
 
 
 def _get_voucher_type(document: Any) -> str:
@@ -686,10 +687,10 @@ def _resolve_gl_amounts(
         # persiste en Numeric(20, 9) aunque no haya conversión de importe.
         stored_rate = quantize_exchange_rate(exchange_rate) if exchange_rate else exchange_rate
         return (
-            _quantize_gl_amount(debit, context.company_currency),
-            _quantize_gl_amount(credit, context.company_currency),
-            _quantize_gl_amount(debit_in_ac, context.transaction_currency),
-            _quantize_gl_amount(credit_in_ac, context.transaction_currency),
+            _quantize_gl_amount(debit),
+            _quantize_gl_amount(credit),
+            _quantize_gl_amount(debit_in_ac),
+            _quantize_gl_amount(credit_in_ac),
             stored_rate,
         )
     assert context.transaction_currency is not None
@@ -705,8 +706,8 @@ def _resolve_gl_amounts(
     return (
         _ledger_amount(context, debit, debit_in_ac, exchange_rate),
         _ledger_amount(context, credit, credit_in_ac, exchange_rate),
-        _quantize_gl_amount(debit_in_ac, context.transaction_currency),
-        _quantize_gl_amount(credit_in_ac, context.transaction_currency),
+        _quantize_gl_amount(debit_in_ac),
+        _quantize_gl_amount(credit_in_ac),
         stored_rate,
     )
 
@@ -2201,6 +2202,28 @@ def _layer_batch_id(
     return str(sle_batch) if sle_batch is not None else None
 
 
+def _quantized_shares(shares: dict[str, Decimal]) -> dict[str, str]:
+    """Serializa participaciones cuantizadas preservando su suma exacta.
+
+    Cada share se ajusta a la escala 8 de las columnas de importe y el último
+    absorbe el residuo del redondeo, de modo que la suma de los valores
+    persistidos coincide con la suma original cuantizada y la reversión puede
+    reconciliar cabecera, detalle y evento.
+    """
+    if not shares:
+        return {}
+    total = quantize_scale(sum(shares.values(), Decimal("0")), 8)
+    keys = sorted(shares)
+    serialized: dict[str, str] = {}
+    accumulated = Decimal("0")
+    for key in keys[:-1]:
+        value = quantize_scale(shares[key], 8)
+        serialized[key] = str(value)
+        accumulated += value
+    serialized[keys[-1]] = str(total - accumulated)
+    return serialized
+
+
 def _moving_average_valuation(
     available: list, total_available: Decimal, quantity: Decimal
 ) -> tuple[Decimal, Decimal, list[dict[str, Any]]]:
@@ -2220,7 +2243,7 @@ def _moving_average_valuation(
                 "qty": str(quantity),
                 "rate": str(average_rate),
                 "landed_attributed": True,
-                "landed_costs": {layer_id: str(amount * share) for layer_id, amount in landed_totals.items()},
+                "landed_costs": _quantized_shares({layer_id: amount * share for layer_id, amount in landed_totals.items()}),
             }
         )
     return quantity * average_rate, average_rate, consumed_layers
@@ -2250,7 +2273,7 @@ def _fifo_valuation(available: list, quantity: Decimal) -> tuple[Decimal, Decima
                 "landed_attributed": True,
             }
             if landed_costs:
-                composition["landed_costs"] = {key: str(value) for key, value in landed_costs.items()}
+                composition["landed_costs"] = _quantized_shares(landed_costs)
             consumed_layers.append(composition)
         if entry[1] > 0:
             continue
