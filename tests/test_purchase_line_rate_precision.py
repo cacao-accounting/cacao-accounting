@@ -44,3 +44,25 @@ def test_el_ultimo_detalle_absorbe_la_diferencia_de_redondeo():
     assert sum(aligned, Decimal("0")) == Decimal("10.00")
     # Sin diferencia no se altera nada.
     assert _aligned_detail_amounts(amounts, Decimal("9.99")) == amounts
+
+
+def test_residuo_negativo_no_vuelve_negativo_un_detalle_cero():
+    """Una diferencia negativa se absorbe en líneas positivas disponibles."""
+    amounts = [Decimal("3.34"), Decimal("3.34"), Decimal("0.00")]
+
+    aligned = _aligned_detail_amounts(amounts, Decimal("6.67"))
+
+    assert aligned == [Decimal("3.34"), Decimal("3.33"), Decimal("0.00")]
+    assert all(amount >= 0 for amount in aligned)
+    assert sum(aligned, Decimal("0")) == Decimal("6.67")
+
+
+def test_residuo_en_credito_conserva_signo_negativo():
+    """Los importes de crédito permanecen negativos tras distribuir el residuo."""
+    amounts = [Decimal("-3.34"), Decimal("-3.34"), Decimal("0.00")]
+
+    aligned = _aligned_detail_amounts(amounts, Decimal("-6.67"))
+
+    assert aligned == [Decimal("-3.34"), Decimal("-3.33"), Decimal("0.00")]
+    assert all(amount <= 0 for amount in aligned)
+    assert sum(aligned, Decimal("0")) == Decimal("-6.67")

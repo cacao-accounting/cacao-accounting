@@ -11,11 +11,13 @@ disponible. El total debe usar la tarifa de las líneas aún asignables.
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event as sqlalchemy_event
 
 from cacao_accounting import create_app
 from cacao_accounting.compras.purchase_reconciliation_service import (
@@ -31,6 +33,7 @@ from cacao_accounting.database import (
     Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
+    PurchaseEconomicEvent,
     PurchaseMatchingConfig,
     PurchaseOrder,
     PurchaseOrderItem,
@@ -164,8 +167,16 @@ def matching_scenario_fixture():
         database.engine.dispose()
 
 
-def _factura(ids: dict, *, receipt_id: str | None, tarifa: Decimal, marca: str) -> str:
-    """Crea una factura aprobada de 10 unidades a la tarifa indicada."""
+def _factura(
+    ids: dict,
+    *,
+    receipt_id: str | None,
+    tarifa: Decimal,
+    marca: str,
+    qty: Decimal = Decimal("10"),
+    amount: Decimal | None = None,
+) -> str:
+    """Crea una factura aprobada con cantidad e importe controlables."""
     factura = PurchaseInvoice(
         company="alpha",
         document_type="purchase_invoice",
@@ -188,11 +199,11 @@ def _factura(ids: dict, *, receipt_id: str | None, tarifa: Decimal, marca: str) 
             purchase_invoice_id=factura.id,
             item_code=ids["item_code"],
             item_name="Artículo",
-            qty=Decimal("10"),
-            qty_in_base_uom=Decimal("10"),
+            qty=qty,
+            qty_in_base_uom=qty,
             uom="EA",
             rate=tarifa,
-            amount=Decimal("10") * tarifa,
+            amount=amount if amount is not None else qty * tarifa,
         )
     )
     database.session.commit()
@@ -277,8 +288,182 @@ def test_dos_vias_mantiene_la_diferencia_cuando_la_tarifa_no_coincide(matching_s
         factura_id = _factura(ids, receipt_id=None, tarifa=Decimal("25"), marca=f"2WX-{uuid4().hex[:6]}")
 
         resultado = reconcile_purchase_invoice(factura_id)
+        reconciliation = database.session.execute(
+            database.select(PurchaseReconciliation).filter_by(purchase_invoice_id=factura_id)
+        ).scalar_one()
+        event = database.session.execute(
+            database.select(PurchaseEconomicEvent).filter_by(
+                document_type="purchase_reconciliation", document_id=reconciliation.id
+            )
+        ).scalar_one()
 
         assert resultado.matching_result == "MATCH_FAILED"
+        assert Decimal(str(resultado.matched_amount)) == Decimal("0")
+        assert Decimal(str(reconciliation.matched_amount)) == Decimal("0")
+        assert json.loads(event.payload)["matched_amount"] == "0"
+        assert (
+            not database.session.execute(
+                database.select(PurchaseReconciliationItem).filter_by(purchase_reconciliation_id=reconciliation.id)
+            )
+            .scalars()
+            .all()
+        )
+
+
+def test_dos_vias_alinea_cabecera_evento_y_detalles_sin_actualizar_evidencia(matching_scenario):
+    """El split 10/3 queda cuantizado por moneda y append-only en el detalle."""
+    app, ids = matching_scenario
+    with app.app_context():
+        config = database.session.execute(database.select(PurchaseMatchingConfig).filter_by(company="alpha")).scalar_one()
+        config.price_tolerance_type = "absolute"
+        config.price_tolerance_value = Decimal("0.01")
+        for line in database.session.execute(
+            database.select(PurchaseOrderItem).filter_by(purchase_order_id=ids["order_id"])
+        ).scalars():
+            database.session.delete(line)
+        database.session.flush()
+        source_amount = Decimal("3.33333333")
+        source_lines = [
+            PurchaseOrderItem(
+                purchase_order_id=ids["order_id"],
+                item_code=ids["item_code"],
+                item_name="ArtÃ­culo",
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom="EA",
+                rate=source_amount,
+                amount=source_amount,
+            )
+            for _ in range(3)
+        ]
+        database.session.add_all(source_lines)
+        database.session.commit()
+        invoice_id = _factura(
+            ids,
+            receipt_id=None,
+            tarifa=Decimal("3.33333333"),
+            marca=f"ROUND-{uuid4().hex[:6]}",
+            qty=Decimal("3"),
+            amount=Decimal("10.00"),
+        )
+        item_updates: list[str] = []
+
+        def capture_item_updates(connection, cursor, statement, parameters, context, executemany):
+            del connection, cursor, parameters, context, executemany
+            if statement.lstrip().upper().startswith("UPDATE PURCHASE_RECONCILIATION_ITEM"):
+                item_updates.append(statement)
+
+        sqlalchemy_event.listen(database.engine, "before_cursor_execute", capture_item_updates)
+        try:
+            result = reconcile_purchase_invoice(invoice_id)
+        finally:
+            sqlalchemy_event.remove(database.engine, "before_cursor_execute", capture_item_updates)
+
+        reconciliation = database.session.execute(
+            database.select(PurchaseReconciliation).filter_by(purchase_invoice_id=invoice_id)
+        ).scalar_one()
+        details = (
+            database.session.execute(
+                database.select(PurchaseReconciliationItem)
+                .filter_by(purchase_reconciliation_id=reconciliation.id)
+                .order_by(PurchaseReconciliationItem.id)
+            )
+            .scalars()
+            .all()
+        )
+        event = database.session.execute(
+            database.select(PurchaseEconomicEvent).filter_by(
+                document_type="purchase_reconciliation", document_id=reconciliation.id
+            )
+        ).scalar_one()
+
+    amounts = [Decimal(str(detail.matched_amount)) for detail in details]
+    assert result.matching_result == "MATCH_OK"
+    assert Decimal(str(result.matched_amount)) == Decimal("10.00")
+    assert Decimal(str(reconciliation.matched_amount)) == Decimal("10.00")
+    assert sorted(amounts) == [Decimal("3.33"), Decimal("3.33"), Decimal("3.34")]
+    assert sum(amounts, Decimal("0")) == Decimal(str(reconciliation.matched_amount))
+    assert Decimal(json.loads(event.payload)["matched_amount"]) == Decimal("10.00")
+    assert item_updates == []
+
+
+def test_tres_vias_alinea_cabecera_evento_y_detalles_sin_actualizar_evidencia(matching_scenario):
+    """El split 10/3 del recibo queda alineado sin actualizar evidencia insertada."""
+    app, ids = matching_scenario
+    with app.app_context():
+        config = database.session.execute(database.select(PurchaseMatchingConfig).filter_by(company="alpha")).scalar_one()
+        config.matching_type = "3-way"
+        config.price_tolerance_type = "absolute"
+        config.price_tolerance_value = Decimal("0.01")
+        for line in database.session.execute(
+            database.select(PurchaseReceiptItem).filter_by(purchase_receipt_id=ids["receipt_id"])
+        ).scalars():
+            database.session.delete(line)
+        database.session.flush()
+        source_amount = Decimal("3.33333333")
+        database.session.add_all(
+            [
+                PurchaseReceiptItem(
+                    purchase_receipt_id=ids["receipt_id"],
+                    item_code=ids["item_code"],
+                    item_name="Rounding item",
+                    qty=Decimal("1"),
+                    qty_in_base_uom=Decimal("1"),
+                    uom="EA",
+                    rate=source_amount,
+                    amount=source_amount,
+                )
+                for _ in range(3)
+            ]
+        )
+        database.session.commit()
+        invoice_id = _factura(
+            ids,
+            receipt_id=ids["receipt_id"],
+            tarifa=Decimal("3.33333333"),
+            marca=f"ROUND-3W-{uuid4().hex[:6]}",
+            qty=Decimal("3"),
+            amount=Decimal("10.00"),
+        )
+        item_updates: list[str] = []
+
+        def capture_item_updates(connection, cursor, statement, parameters, context, executemany):
+            del connection, cursor, parameters, context, executemany
+            if statement.lstrip().upper().startswith("UPDATE PURCHASE_RECONCILIATION_ITEM"):
+                item_updates.append(statement)
+
+        sqlalchemy_event.listen(database.engine, "before_cursor_execute", capture_item_updates)
+        try:
+            result = reconcile_purchase_invoice(invoice_id)
+        finally:
+            sqlalchemy_event.remove(database.engine, "before_cursor_execute", capture_item_updates)
+
+        reconciliation = database.session.execute(
+            database.select(PurchaseReconciliation).filter_by(purchase_invoice_id=invoice_id)
+        ).scalar_one()
+        details = (
+            database.session.execute(
+                database.select(PurchaseReconciliationItem)
+                .filter_by(purchase_reconciliation_id=reconciliation.id)
+                .order_by(PurchaseReconciliationItem.id)
+            )
+            .scalars()
+            .all()
+        )
+        event = database.session.execute(
+            database.select(PurchaseEconomicEvent).filter_by(
+                document_type="purchase_reconciliation", document_id=reconciliation.id
+            )
+        ).scalar_one()
+
+    amounts = [Decimal(str(detail.matched_amount)) for detail in details]
+    assert result.matching_result == "MATCH_OK"
+    assert Decimal(str(result.matched_amount)) == Decimal("10.00")
+    assert Decimal(str(reconciliation.matched_amount)) == Decimal("10.00")
+    assert sorted(amounts) == [Decimal("3.33"), Decimal("3.33"), Decimal("3.34")]
+    assert sum(amounts, Decimal("0")) == Decimal(str(reconciliation.matched_amount))
+    assert Decimal(json.loads(event.payload)["matched_amount"]) == Decimal("10.00")
+    assert item_updates == []
 
 
 def test_tres_vias_usa_la_tarifa_de_la_linea_pendiente(matching_scenario):

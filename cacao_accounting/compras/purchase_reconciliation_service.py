@@ -1560,6 +1560,7 @@ def _persist_three_way_items(
 ) -> None:
     """Persist source-line allocations after a successful or partial 3-way match."""
     currency = database.session.get(PurchaseInvoice, invoice_items[0].purchase_invoice_id).transaction_currency
+    items: list[PurchaseReconciliationItem] = []
     for invoice_item in invoice_items:
         receipt_group = _compatible_group(receipt_groups, invoice_item)
         if receipt_group is None:
@@ -1568,17 +1569,17 @@ def _persist_three_way_items(
         if not slices:
             raise PurchaseReconciliationError(_("No queda cantidad pendiente en la recepción para la factura."))
         for receipt_item, matched_qty in slices:
-            database.session.add(
-                _three_way_reconciliation_item(
-                    reconciliation.id,
-                    receipt_item,
-                    invoice_item,
-                    matched_qty=matched_qty,
-                    status=str(reconciliation.status),
-                    currency=currency,
-                )
+            item = _three_way_reconciliation_item(
+                reconciliation.id,
+                receipt_item,
+                invoice_item,
+                matched_qty=matched_qty,
+                currency=currency,
             )
-    _align_detail_total(reconciliation)
+            item.status = str(reconciliation.status)
+            items.append(item)
+    _align_detail_total(items, _decimal_value(reconciliation.matched_amount))
+    database.session.add_all(items)
 
 
 def _reconcile_three_way(
@@ -1631,10 +1632,8 @@ def _reconcile_three_way(
         receipt_id=receipt.id,
         price_tolerance_failed=totals.price_tolerance_failed,
     )
-    # El encabezado se agrega una vez finalizadas sus cifras: agregarlo antes
-    # deja que un autoflush intermedio (p.ej. la consulta de precisión de la
-    # moneda) inserte un encabezado provisional con matched_amount 0 y la
-    # corrección posterior se bloquearía como reescritura de evidencia (#2616).
+    # Inserta el encabezado con sus cifras finales, evitando un autoflush
+    # durante la resolución de precisión monetaria y cualquier reescritura.
     database.session.add(reconciliation)
     if result.matching_result != MatchingResult.MATCH_FAILED.value:
         _persist_three_way_items(reconciliation, invoice_items, receipt_groups)
@@ -1709,6 +1708,7 @@ def _persist_two_way_items(
 ) -> None:
     """Persist matched slices between invoice lines and order lines."""
     currency = database.session.get(PurchaseInvoice, invoice_items[0].purchase_invoice_id).transaction_currency
+    items: list[PurchaseReconciliationItem] = []
     for invoice_item in invoice_items:
         order_group = _compatible_group(order_groups, invoice_item)
         if order_group is None:
@@ -1717,17 +1717,17 @@ def _persist_two_way_items(
         if not slices:
             raise PurchaseReconciliationError(_("No queda cantidad pendiente en la orden de compra para la factura."))
         for order_item, matched_qty in slices:
-            database.session.add(
-                _two_way_reconciliation_item(
-                    reconciliation.id,
-                    order_item,
-                    invoice_item,
-                    matched_qty=matched_qty,
-                    status=str(reconciliation.status),
-                    currency=currency,
-                )
+            item = _two_way_reconciliation_item(
+                reconciliation.id,
+                order_item,
+                invoice_item,
+                matched_qty=matched_qty,
+                currency=currency,
             )
-    _align_detail_total(reconciliation)
+            item.status = str(reconciliation.status)
+            items.append(item)
+    _align_detail_total(items, _decimal_value(reconciliation.matched_amount))
+    database.session.add_all(items)
 
 
 def _reconcile_two_way(
@@ -1772,8 +1772,7 @@ def _reconcile_two_way(
         receipt_id=None,
         price_tolerance_failed=totals.price_tolerance_failed,
     )
-    # Igual que en 3-way: el encabezado se inserta con sus cifras finales
-    # para no reescribir evidencia de conciliación (#2616).
+    # Inserta el encabezado con sus cifras finales, evitando autoflush parcial.
     database.session.add(reconciliation)
     if result.matching_result != MatchingResult.MATCH_FAILED.value:
         _persist_two_way_items(reconciliation, invoice_items, order_groups)
@@ -1848,34 +1847,53 @@ def _lock_purchase_order_items(purchase_order_id: str) -> list[Any]:
 
 
 def _aligned_detail_amounts(amounts: list[Decimal], header: Decimal) -> list[Decimal]:
-    """Reparte la diferencia de redondeo en el ultimo detalle.
+    """Reparte la diferencia sin invertir el signo de un detalle.
 
     Redondear cada detalle por separado puede sumar un centavo menos que la
-    cabecera (3 x 3.33 frente a 10.00); el ultimo absorbe la diferencia para
-    que cabecera, detalles y evento cuadren sin ocultar el residuo.
+    cabecera (3 x 3.33 frente a 10.00). La diferencia se distribuye desde el
+    final de forma que ninguna fila cambia de signo.
     """
     if not amounts:
         return amounts
     difference = header - sum(amounts, Decimal("0"))
     if difference == 0:
         return amounts
-    return [*amounts[:-1], amounts[-1] + difference]
-
-
-def _align_detail_total(reconciliation: PurchaseReconciliation) -> None:
-    """Ajusta la suma del detalle a la cabecera ya cuantizada."""
-    items = (
-        database.session.execute(
-            select(PurchaseReconciliationItem)
-            .where(PurchaseReconciliationItem.purchase_reconciliation_id == reconciliation.id)
-            .order_by(PurchaseReconciliationItem.id)
+    aligned = list(amounts)
+    current_total = sum(aligned, Decimal("0"))
+    sign = Decimal("1") if header > 0 or (header == 0 and current_total >= 0) else Decimal("-1")
+    if difference * sign > 0:
+        candidate = next(
+            (index for index in range(len(aligned) - 1, -1, -1) if aligned[index] == 0 or aligned[index] * sign > 0),
+            None,
         )
-        .scalars()
-        .all()
-    )
+        if candidate is None:
+            raise PurchaseReconciliationError(
+                _("No se pudo distribuir el residuo de redondeo sin cambiar el signo de una línea.")
+            )
+        aligned[candidate] += difference
+        return aligned
+
+    remaining = -difference * sign
+    for index in range(len(aligned) - 1, -1, -1):
+        amount = aligned[index]
+        if amount * sign <= 0:
+            continue
+        adjustment = min(abs(amount), remaining)
+        aligned[index] -= sign * adjustment
+        remaining -= adjustment
+        if remaining == 0:
+            break
+    if remaining > 0:
+        raise PurchaseReconciliationError(_("No se pudo distribuir el residuo de redondeo sin cambiar el signo de una línea."))
+    return aligned
+
+
+def _align_detail_total(items: list[PurchaseReconciliationItem], header: Decimal) -> None:
+    """Alinea objetos nuevos antes del INSERT para conservar evidencia append-only."""
     if not items:
+        if header != 0:
+            raise PurchaseReconciliationError(_("La conciliación no produjo líneas de detalle."))
         return
-    header = _decimal_value(reconciliation.matched_amount)
     amounts = [_decimal_value(item.matched_amount) for item in items]
     for item, amount in zip(items, _aligned_detail_amounts(amounts, header)):
         item.matched_amount = amount
@@ -1899,7 +1917,6 @@ def _two_way_reconciliation_item(
     invoice_item: PurchaseInvoiceItem,
     *,
     matched_qty: Decimal | None = None,
-    status: str = "reconciled",
     currency: str | None = None,
 ) -> PurchaseReconciliationItem:
     """Construye el detalle de conciliacion para una linea 2-way."""
@@ -1927,7 +1944,7 @@ def _two_way_reconciliation_item(
         invoiced_amount=invoiced_amount,
         matched_amount=matched_amount,
         price_difference=quantize_scale(price_difference, 8),
-        status=status,
+        status="reconciled",
     )
 
 
@@ -1937,7 +1954,6 @@ def _three_way_reconciliation_item(
     invoice_item: PurchaseInvoiceItem,
     *,
     matched_qty: Decimal | None = None,
-    status: str = "reconciled",
     currency: str | None = None,
 ) -> PurchaseReconciliationItem:
     """Construye el detalle de conciliacion para una linea 3-way."""
@@ -1965,7 +1981,7 @@ def _three_way_reconciliation_item(
         invoiced_amount=invoiced_amount,
         matched_amount=matched_amount,
         price_difference=quantize_scale(price_difference, 8),
-        status=status,
+        status="reconciled",
     )
 
 
@@ -1995,7 +2011,12 @@ def _finalize_reconciliation(
 
     reconciliation.status = _derive_reconciliation_status(matching_result, total_invoiced_qty, total_reference_qty)
     event_type = EventType.MATCH_FAILED if matching_result == MatchingResult.MATCH_FAILED else EventType.MATCH_COMPLETED
-    reconciliation.matched_amount = _detail_amount(total_amount, getattr(invoice, "transaction_currency", None))
+    matched_amount = (
+        Decimal("0")
+        if matching_result == MatchingResult.MATCH_FAILED
+        else _detail_amount(total_amount, getattr(invoice, "transaction_currency", None))
+    )
+    reconciliation.matched_amount = matched_amount
     # Sin conciliacion aceptada no se persisten asignaciones a lineas fuente:
     # publicar la cantidad teorica haria que el encabezado no reconciliara con
     # el detalle almacenado (ni con el replay de idempotencia).
@@ -2011,7 +2032,7 @@ def _finalize_reconciliation(
             "purchase_receipt_id": receipt_id,
             "purchase_order_id": reconciliation.purchase_order_id,
             "matched_qty": str(matched_qty),
-            "matched_amount": str(total_amount),
+            "matched_amount": str(matched_amount),
             "price_difference": str(total_price_difference),
             "amount_difference": str(total_amount_difference),
             "matching_result": matching_result.value,
@@ -2026,7 +2047,7 @@ def _finalize_reconciliation(
     return PurchaseReconciliationResult(
         reconciliation_id=reconciliation.id,
         matched_qty=matched_qty,
-        matched_amount=total_amount,
+        matched_amount=matched_amount,
         price_difference=total_price_difference,
         status=str(reconciliation.status),
         matching_result=matching_result.value,
