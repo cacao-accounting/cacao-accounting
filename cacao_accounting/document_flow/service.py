@@ -26,7 +26,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.currency_precision import quantize_currency_amount
-from cacao_accounting.numbers import quantize_scale
+from cacao_accounting.numbers import quantize_exchange_rate, quantize_scale
 from cacao_accounting.document_flow.registry import (
     ALLOWED_FLOWS,
     DOCUMENT_TYPES,
@@ -1198,7 +1198,11 @@ def _create_target_header(
         or payload.get("transaction_currency")
         or payload.get("currency"),
         "base_currency": context.get("base_currency") or payload.get("base_currency"),
-        "exchange_rate": context.get("exchange_rate") or payload.get("exchange_rate"),
+        "exchange_rate": (
+            quantize_exchange_rate(context.get("exchange_rate") or payload.get("exchange_rate"))
+            if (context.get("exchange_rate") or payload.get("exchange_rate"))
+            else None
+        ),
         "from_warehouse": context.get("from_warehouse") or payload.get("from_warehouse"),
         "to_warehouse": context.get("to_warehouse") or payload.get("to_warehouse"),
         "remarks": payload.get("remarks"),

@@ -2411,7 +2411,7 @@ def replenish_petty_cash(
         currency=bank.currency,
         transaction_currency=bank.currency,
         base_currency=base_currency,
-        exchange_rate=exchange_rate,
+        exchange_rate=quantize_exchange_rate(exchange_rate) if exchange_rate else exchange_rate,
         paid_amount=bank_amount,
         unallocated_amount=bank_amount,
         paid_to_account_id=fund.account_id,
