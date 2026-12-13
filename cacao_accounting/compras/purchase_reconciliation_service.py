@@ -1559,6 +1559,7 @@ def _persist_three_way_items(
     receipt_groups: dict[Any, _AggregatedLines],
 ) -> None:
     """Persist source-line allocations after a successful or partial 3-way match."""
+    currency = database.session.get(PurchaseInvoice, invoice_items[0].purchase_invoice_id).transaction_currency
     for invoice_item in invoice_items:
         receipt_group = _compatible_group(receipt_groups, invoice_item)
         if receipt_group is None:
@@ -1574,6 +1575,7 @@ def _persist_three_way_items(
                     invoice_item,
                     matched_qty=matched_qty,
                     status=str(reconciliation.status),
+                    currency=currency,
                 )
             )
 
@@ -1701,6 +1703,7 @@ def _persist_two_way_items(
     order_groups: dict[Any, Any],
 ) -> None:
     """Persist matched slices between invoice lines and order lines."""
+    currency = database.session.get(PurchaseInvoice, invoice_items[0].purchase_invoice_id).transaction_currency
     for invoice_item in invoice_items:
         order_group = _compatible_group(order_groups, invoice_item)
         if order_group is None:
@@ -1716,6 +1719,7 @@ def _persist_two_way_items(
                     invoice_item,
                     matched_qty=matched_qty,
                     status=str(reconciliation.status),
+                    currency=currency,
                 )
             )
 
@@ -1835,6 +1839,18 @@ def _lock_purchase_order_items(purchase_order_id: str) -> list[Any]:
     )
 
 
+def _detail_amount(value: Decimal, currency: str | None) -> Decimal:
+    """Cuantiza un importe de detalle a la precisión de su moneda.
+
+    La escala 8 de la columna queda como respaldo cuando no se conoce la
+    moneda; con moneda, el importe recomuesto no conserva residuos como
+    9.99999999 para 10.00 / 3 por tres unidades.
+    """
+    if currency:
+        return _quantize_allocation_amount(value, currency)
+    return quantize_scale(value, 8)
+
+
 def _two_way_reconciliation_item(
     reconciliation_id: str,
     order_item: Any,
@@ -1842,6 +1858,7 @@ def _two_way_reconciliation_item(
     *,
     matched_qty: Decimal | None = None,
     status: str = "reconciled",
+    currency: str | None = None,
 ) -> PurchaseReconciliationItem:
     """Construye el detalle de conciliacion para una linea 2-way."""
     invoice_qty = _line_qty(invoice_item)
@@ -1850,8 +1867,8 @@ def _two_way_reconciliation_item(
     invoice_rate = _line_rate(invoice_item)
     pending_qty = max(Decimal("0"), ordered_qty - _matched_qty_for_order_item(order_item.id))
     matched_qty = min(invoice_qty, pending_qty) if matched_qty is None else min(matched_qty, pending_qty)
-    matched_amount = quantize_scale(matched_qty * order_rate, 8)
-    invoiced_amount = quantize_scale(matched_qty * invoice_rate, 8)
+    matched_amount = _detail_amount(matched_qty * order_rate, currency)
+    invoiced_amount = _detail_amount(matched_qty * invoice_rate, currency)
     price_difference = invoice_rate - order_rate
     return PurchaseReconciliationItem(
         purchase_reconciliation_id=reconciliation_id,
@@ -1864,7 +1881,7 @@ def _two_way_reconciliation_item(
         received_qty=ordered_qty,  # "received" = ordered in 2-way context
         invoiced_qty=matched_qty,
         matched_qty=matched_qty,
-        received_amount=quantize_scale(matched_qty * order_rate, 8),
+        received_amount=_detail_amount(matched_qty * order_rate, currency),
         invoiced_amount=invoiced_amount,
         matched_amount=matched_amount,
         price_difference=quantize_scale(price_difference, 8),
@@ -1879,6 +1896,7 @@ def _three_way_reconciliation_item(
     *,
     matched_qty: Decimal | None = None,
     status: str = "reconciled",
+    currency: str | None = None,
 ) -> PurchaseReconciliationItem:
     """Construye el detalle de conciliacion para una linea 3-way."""
     invoice_qty = _line_qty(invoice_item)
@@ -1887,8 +1905,8 @@ def _three_way_reconciliation_item(
     invoice_rate = _line_rate(invoice_item)
     pending_qty = max(Decimal("0"), receipt_qty - _matched_qty_for_receipt_item(receipt_item.id))
     matched_qty = min(invoice_qty, pending_qty) if matched_qty is None else min(matched_qty, pending_qty)
-    matched_amount = quantize_scale(matched_qty * receipt_rate, 8)
-    invoiced_amount = quantize_scale(matched_qty * invoice_rate, 8)
+    matched_amount = _detail_amount(matched_qty * receipt_rate, currency)
+    invoiced_amount = _detail_amount(matched_qty * invoice_rate, currency)
     price_difference = invoice_rate - receipt_rate
     return PurchaseReconciliationItem(
         purchase_reconciliation_id=reconciliation_id,
@@ -1901,7 +1919,7 @@ def _three_way_reconciliation_item(
         received_qty=receipt_qty,
         invoiced_qty=matched_qty,
         matched_qty=matched_qty,
-        received_amount=quantize_scale(matched_qty * receipt_rate, 8),
+        received_amount=_detail_amount(matched_qty * receipt_rate, currency),
         invoiced_amount=invoiced_amount,
         matched_amount=matched_amount,
         price_difference=quantize_scale(price_difference, 8),
@@ -1935,7 +1953,7 @@ def _finalize_reconciliation(
 
     reconciliation.status = _derive_reconciliation_status(matching_result, total_invoiced_qty, total_reference_qty)
     event_type = EventType.MATCH_FAILED if matching_result == MatchingResult.MATCH_FAILED else EventType.MATCH_COMPLETED
-    reconciliation.matched_amount = total_amount
+    reconciliation.matched_amount = _detail_amount(total_amount, getattr(invoice, "transaction_currency", None))
     # Sin conciliacion aceptada no se persisten asignaciones a lineas fuente:
     # publicar la cantidad teorica haria que el encabezado no reconciliara con
     # el detalle almacenado (ni con el replay de idempotencia).
