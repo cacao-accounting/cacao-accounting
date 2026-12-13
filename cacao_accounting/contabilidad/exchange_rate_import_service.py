@@ -65,6 +65,12 @@ def _rate_range_error(rate: Decimal) -> str | None:
         return _("Tipo de Cambio debe ser al menos 0.000000001.")
     if rate > _MAX_EXCHANGE_RATE:
         return _(TIPO_DE_CAMBIO_EXCEDE_EL_RANGO_PERMITIDO)
+    from cacao_accounting.numbers import coerce_decimal
+
+    try:
+        coerce_decimal(rate, _("Tipo de Cambio"), max_fractional_digits=9)
+    except ValueError as exc:
+        return str(exc)
     return None
 
 
