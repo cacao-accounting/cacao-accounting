@@ -1848,7 +1848,11 @@ def create_petty_cash_reconciliation(
     derived = _petty_cash_reconciliation_derived_values(fund, reconciliation_date)
     open_vouchers = derived["open_vouchers"]
     expected_cash = derived["expected_cash"]
-    explained_amount = counted_cash + open_vouchers
+    currency = fund.currency or _company_currency(company)
+    # Los importes del conteo manual se persisten en Numeric(20, 8): se ajustan
+    # a la precisión de la moneda del fondo antes de derivar explicado/diferencia.
+    counted_cash = quantize_currency_amount(counted_cash, currency)
+    explained_amount = quantize_currency_amount(counted_cash + open_vouchers, currency)
     reconciliation = PettyCashReconciliation(
         company=company,
         petty_cash_id=petty_cash_id,
@@ -1859,11 +1863,11 @@ def create_petty_cash_reconciliation(
         expected_cash=expected_cash,
         counted_cash=counted_cash,
         explained_amount=explained_amount,
-        difference=counted_cash - expected_cash,
+        difference=quantize_currency_amount(counted_cash - expected_cash, currency),
         explanation=explanation or None,
         status="borrador",
         docstatus=0,
-        transaction_currency=fund.currency or _company_currency(company),
+        transaction_currency=currency,
     )
     try:
         database.session.add(reconciliation)
