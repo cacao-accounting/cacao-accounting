@@ -802,8 +802,10 @@ def _save_stock_reconciliation_item(entry: StockEntry, index: int, item_code: st
             ) from exc
     batch_id = (request.form.get(f"batch_id_{index}") or "").strip() or None
     serial_no = (request.form.get(f"serial_no_{index}") or "").strip() or None
-    target_rate = _form_decimal(f"target_valuation_rate_{index}", str(current_rate), non_negative=True)
-    target_value = _form_decimal(f"target_stock_value_{index}", str(counted_qty * target_rate), non_negative=True)
+    target_rate = quantize_scale(_form_decimal(f"target_valuation_rate_{index}", str(current_rate), non_negative=True), 8)
+    target_value = quantize_scale(
+        _form_decimal(f"target_stock_value_{index}", str(counted_qty * target_rate), non_negative=True), 8
+    )
     qty_difference = counted_qty - current_qty
     raw_qty_difference = (
         entered_counted_qty if raw_counted_qty not in (None, "") else current_qty_in_uom

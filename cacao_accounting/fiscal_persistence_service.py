@@ -9,6 +9,7 @@ import json
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from decimal import Decimal
+
 from typing import Any
 
 from sqlalchemy import select
@@ -23,6 +24,7 @@ from cacao_accounting.accounting_engine.common.fiscal import (
 from cacao_accounting.database import Accounts, DocumentTaxLine, DocumentTaxSummary, TaxRule, database
 from cacao_accounting.fiscal_resolution_service import fiscal_document_payable_delta, manual_tax_rules_from_payload
 from cacao_accounting.i18n import _
+from cacao_accounting.numbers import quantize_scale
 
 
 def calculate_document_total_with_taxes(
@@ -636,6 +638,10 @@ def _build_document_tax_line(
         raise ValueError(_("La línea fiscal del motor debe contener importes finitos."))
     if base_amount < 0 or amount < 0:
         raise ValueError(_("La línea fiscal del motor no puede tener importes negativos."))
+    # Contrato de las columnas: base y tasa Numeric(20, 9), importe Numeric(24, 8).
+    base_amount = quantize_scale(base_amount, 9)
+    rate = quantize_scale(rate, 9)
+    amount = quantize_scale(amount, 8)
     return DocumentTaxLine(
         document_tax_summary_id=summary_id,
         line_index=index,
