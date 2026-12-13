@@ -211,3 +211,53 @@ def test_entrega_con_tasa_de_valuacion_repetida_no_falla(entorno_contable_aislad
             select(StockBin).filter_by(company="cacao", item_code=item_code, warehouse=warehouse_code)
         ).scalar_one()
         assert bin_row.actual_qty == Decimal("2")
+
+
+def _postear_salida_material(app, item_code: str, warehouse_code: str, qty: Decimal) -> None:
+    """Registra y postea una salida de material valorizada."""
+    with app.app_context():
+        issue = StockEntry(
+            purpose="material_issue",
+            company="cacao",
+            posting_date=FECHA,
+            from_warehouse=warehouse_code,
+            document_no=f"OUT-{uuid4().hex[:8]}",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            docstatus=1,
+        )
+        database.session.add(issue)
+        database.session.flush()
+        database.session.add(
+            StockEntryItem(
+                stock_entry_id=issue.id,
+                item_code=item_code,
+                source_warehouse=warehouse_code,
+                target_warehouse=warehouse_code,
+                qty=qty,
+                uom="UND",
+                qty_in_base_uom=qty,
+            )
+        )
+        database.session.commit()
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with app.test_request_context(f"/inventory/stock-entry/{issue.id}"):
+            login_user(actor)
+            with audit_actor(actor.id, actor.name), approved_execution(issue, actor.id):
+                post_stock_entry(issue)
+        database.session.commit()
+
+
+def test_salida_de_material_cuantiza_el_costo_para_el_gl(entorno_contable_aislado):
+    """El costo promedio repetido no rompe el asiento GL de una salida de material."""
+    app = entorno_contable_aislado.app
+    item_code, warehouse_code = _crear_item_y_bodega(app)
+    _aperturar_stock(app, item_code, warehouse_code, Decimal("3"), Decimal("10.005"))
+
+    _postear_salida_material(app, item_code, warehouse_code, Decimal("1"))
+
+    with app.app_context():
+        bin_row = database.session.execute(
+            select(StockBin).filter_by(company="cacao", item_code=item_code, warehouse=warehouse_code)
+        ).scalar_one()
+        assert bin_row.actual_qty == Decimal("2")

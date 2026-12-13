@@ -3291,7 +3291,9 @@ def _consume_outflow_stock_valuation(
         source_layer_id = None
         consumed_layers = []
     _validate_stock_batch_reduction(batch_id, batch_available, cost_amount)
-    line._inventory_cost_amount = cost_amount
+    # El importe viaja al GL como moneda de cuenta (escala 8): se cuantiza en
+    # esta frontera; el valor de stock ya se cuantiza en _create_stock_movement.
+    line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
     line._consumed_layers = consumed_layers
     return cost_amount, cost_rate, source_layer_id, consumed_layers
 
