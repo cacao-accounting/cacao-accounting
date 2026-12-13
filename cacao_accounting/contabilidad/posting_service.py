@@ -3159,7 +3159,7 @@ def _consume_reconciliation_stock(document, line, warehouse, qty_change, target_
             raise PostingError(_("La conciliación no puede reducir inventario sin un valor funcional mayor que cero."))
         line._inventory_source_layer_id = None
         line._consumed_layers = []
-    line._inventory_cost_amount = cost_amount
+    line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
     return rate, -cost_amount
 
 
