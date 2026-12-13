@@ -1792,6 +1792,12 @@ def _save_arap_reconciliation_policy(company: str):
         return jsonify({"error": _("La tolerancia debe ser decimal.")}), 400
     if not tolerance.is_finite() or tolerance < 0:
         return jsonify({"error": _("La tolerancia debe ser finita y no negativa.")}), 400
+    from cacao_accounting.numbers import coerce_decimal
+
+    try:
+        tolerance = coerce_decimal(tolerance, _("tolerancia"), non_negative=True, max_fractional_digits=9)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     row = database.session.execute(
         database.select(ArApReconciliationPolicy).where(ArApReconciliationPolicy.company == company)
     ).scalar_one_or_none()
