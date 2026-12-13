@@ -1578,6 +1578,7 @@ def _persist_three_way_items(
                     currency=currency,
                 )
             )
+    _align_detail_total(reconciliation)
 
 
 def _reconcile_three_way(
@@ -1617,7 +1618,11 @@ def _reconcile_three_way(
     )
     _apply_config_snapshot(reconciliation, config)
     totals = _calculate_three_way_totals(receipt_groups, invoice_groups, config)
+    import sys
+
+    print("DBG before add", reconciliation.matched_amount, file=sys.stderr)
     database.session.add(reconciliation)
+    print("DBG after add", reconciliation.matched_amount, file=sys.stderr)
     result = _finalize_reconciliation(
         reconciliation,
         invoice,
@@ -1722,6 +1727,7 @@ def _persist_two_way_items(
                     currency=currency,
                 )
             )
+    _align_detail_total(reconciliation)
 
 
 def _reconcile_two_way(
@@ -1839,14 +1845,38 @@ def _lock_purchase_order_items(purchase_order_id: str) -> list[Any]:
     )
 
 
-def _matched_amount_total(items: Sequence[Any]) -> Decimal:
-    """Total de cabecera: suma de los importes ya cuantizados del detalle.
+def _aligned_detail_amounts(amounts: list[Decimal], header: Decimal) -> list[Decimal]:
+    """Reparte la diferencia de redondeo en el ultimo detalle.
 
-    Garantiza el invariante cabecera == suma de detalles: redondear los
-    detalles por separado y la cabecera por otro lado puede divergir en un
-    centavo (3 x 3.33 frente a 10.00).
+    Redondear cada detalle por separado puede sumar un centavo menos que la
+    cabecera (3 x 3.33 frente a 10.00); el ultimo absorbe la diferencia para
+    que cabecera, detalles y evento cuadren sin ocultar el residuo.
     """
-    return sum((_decimal_value(item.matched_amount) for item in items), Decimal("0"))
+    if not amounts:
+        return amounts
+    difference = header - sum(amounts, Decimal("0"))
+    if difference == 0:
+        return amounts
+    return [*amounts[:-1], amounts[-1] + difference]
+
+
+def _align_detail_total(reconciliation: PurchaseReconciliation) -> None:
+    """Ajusta la suma del detalle a la cabecera ya cuantizada."""
+    items = (
+        database.session.execute(
+            select(PurchaseReconciliationItem)
+            .where(PurchaseReconciliationItem.purchase_reconciliation_id == reconciliation.id)
+            .order_by(PurchaseReconciliationItem.id)
+        )
+        .scalars()
+        .all()
+    )
+    if not items:
+        return
+    header = _decimal_value(reconciliation.matched_amount)
+    amounts = [_decimal_value(item.matched_amount) for item in items]
+    for item, amount in zip(items, _aligned_detail_amounts(amounts, header)):
+        item.matched_amount = amount
 
 
 def _detail_amount(value: Decimal, currency: str | None) -> Decimal:
@@ -1951,6 +1981,9 @@ def _finalize_reconciliation(
     price_tolerance_failed: bool = False,
 ) -> PurchaseReconciliationResult:
     """Evalua el resultado del matching y emite el evento economico correspondiente."""
+    import sys
+
+    print("DBG finalize entry", reconciliation.matched_amount, reconciliation.status, file=sys.stderr)
     matching_result = _evaluate_matching_result(
         total_invoiced_qty,
         total_reference_qty,
@@ -1963,15 +1996,8 @@ def _finalize_reconciliation(
 
     reconciliation.status = _derive_reconciliation_status(matching_result, total_invoiced_qty, total_reference_qty)
     event_type = EventType.MATCH_FAILED if matching_result == MatchingResult.MATCH_FAILED else EventType.MATCH_COMPLETED
-    reconciliation.matched_amount = _matched_amount_total(
-        database.session.execute(
-            select(PurchaseReconciliationItem).where(
-                PurchaseReconciliationItem.purchase_reconciliation_id == reconciliation.id
-            )
-        )
-        .scalars()
-        .all()
-    )
+    reconciliation.matched_amount = _detail_amount(total_amount, getattr(invoice, "transaction_currency", None))
+    print("DBG finalize set", reconciliation.matched_amount, reconciliation.status, file=sys.stderr)
     # Sin conciliacion aceptada no se persisten asignaciones a lineas fuente:
     # publicar la cantidad teorica haria que el encabezado no reconciliara con
     # el detalle almacenado (ni con el replay de idempotencia).

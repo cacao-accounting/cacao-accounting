@@ -9,11 +9,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 from cacao_accounting.compras.purchase_reconciliation_service import (
+    _aligned_detail_amounts,
     _detail_amount,
     _line_rate,
-    _matched_amount_total,
 )
-from cacao_accounting.database import PurchaseReconciliationItem
 
 
 def test_line_rate_no_acumula_residuo_al_recomponer():
@@ -35,8 +34,13 @@ def test_detalle_cuantiza_a_la_precision_de_la_moneda_persistida():
     assert _detail_amount(Decimal("9.999999999999999999999999999"), None) == Decimal("10.00000000")
 
 
-def test_cabecera_es_la_suma_de_los_detalles_cuantizados():
-    """Tres detalles de 3.33 dan cabecera 9.99: nunca una cabecera desalineada."""
-    items = [PurchaseReconciliationItem(matched_amount=Decimal("3.33")) for _ in range(3)]
+def test_el_ultimo_detalle_absorbe_la_diferencia_de_redondeo():
+    """Tres detalles de 3.33 se ajustan a 3.34 en el último para cuadrar con 10.00."""
+    amounts = [Decimal("3.33"), Decimal("3.33"), Decimal("3.33")]
 
-    assert _matched_amount_total(items) == Decimal("9.99")
+    aligned = _aligned_detail_amounts(amounts, Decimal("10.00"))
+
+    assert aligned == [Decimal("3.33"), Decimal("3.33"), Decimal("3.34")]
+    assert sum(aligned, Decimal("0")) == Decimal("10.00")
+    # Sin diferencia no se altera nada.
+    assert _aligned_detail_amounts(amounts, Decimal("9.99")) == amounts
