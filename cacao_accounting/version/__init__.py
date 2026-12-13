@@ -12,7 +12,7 @@ APPAUTHOR = "William Moreno Reyes"
 MAYOR = "0"
 MENOR = "0"
 PATCH = "1"
-DATE = "20261212"
+DATE = "20261213"
 PRERELEASE = "dev" + DATE
 POSTRELESE = None
 
