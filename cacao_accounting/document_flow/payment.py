@@ -52,6 +52,7 @@ from cacao_accounting.document_flow.registry import normalize_doctype, payment_r
 from cacao_accounting.document_flow.repository import decimal_or_zero, document_matches_type
 
 from cacao_accounting.i18n import LazyText, _, _l
+from cacao_accounting.numbers import quantize_exchange_rate
 
 if TYPE_CHECKING:
     from cacao_accounting.accounting_engine.settlement.engine import PaymentReferenceAmounts
@@ -1855,10 +1856,16 @@ def _create_payment_reference_and_relation(
             decimal_or_zero(raw_line.get("payment_amount")),
             payment_currency_code or None,
         ),
-        payment_exchange_rate=decimal_or_zero(raw_line.get("payment_exchange_rate")),
-        exchange_rate=decimal_or_zero(raw_line.get("exchange_rate"))
-        or decimal_or_zero(getattr(document, "exchange_rate", None))
-        or Decimal("1"),
+        payment_exchange_rate=(
+            quantize_exchange_rate(decimal_or_zero(raw_line.get("payment_exchange_rate")))
+            if raw_line.get("payment_exchange_rate")
+            else decimal_or_zero(raw_line.get("payment_exchange_rate"))
+        ),
+        exchange_rate=quantize_exchange_rate(
+            decimal_or_zero(raw_line.get("exchange_rate"))
+            or decimal_or_zero(getattr(document, "exchange_rate", None))
+            or Decimal("1")
+        ),
         difference_amount=_quantize_reference_amount(allocation_ctx.difference, reference_currency),
         allocation_date=allocation_ctx.allocation_date,
         discount_amount=_quantize_reference_amount(allocation_ctx.discount, reference_currency),
@@ -2055,7 +2062,7 @@ def apply_advance_to_invoice(
         allocated_amount=amount,
         payment_currency=getattr(payment, "currency", None),
         payment_amount=payment_amount,
-        payment_exchange_rate=effective_rate,
+        payment_exchange_rate=quantize_exchange_rate(effective_rate),
         allocation_date=allocation_date,
     )
     database.session.add(reference)
@@ -2484,7 +2491,11 @@ def _build_payment_target_payment(company: str | None, posting_date: Any, payloa
         currency=payload.get("currency"),
         transaction_currency=payload.get("currency"),
         base_currency=payload.get("base_currency"),
-        exchange_rate=payload.get("exchange_rate"),
+        exchange_rate=(
+            quantize_exchange_rate(payload.get("exchange_rate"))
+            if payload.get("exchange_rate")
+            else payload.get("exchange_rate")
+        ),
         paid_from_account_id=paid_from_account_id,
         paid_to_account_id=paid_to_account_id,
         remarks=payload.get("remarks"),
@@ -2698,7 +2709,7 @@ def _persist_payment_target_allocation(
         allocated_amount=allocated,
         payment_currency=payment_currency,
         payment_amount=amounts.payment_amount,
-        payment_exchange_rate=amounts.cross_rate,
+        payment_exchange_rate=quantize_exchange_rate(amounts.cross_rate),
         base_allocated_amount=amounts.base.allocated,
         base_payment_amount=amounts.base.payment,
         fx_difference_amount=amounts.base.exchange_difference,
