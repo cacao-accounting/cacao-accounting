@@ -40,10 +40,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.internal_control_service import audit_actor
-from cacao_accounting.ventas.services import (
-    company_allows_invoice_without_stock,
-    sales_invoice_stock_warning_messages,
-)
+from cacao_accounting.ventas.services import company_allows_invoice_without_stock
 
 FECHA = date(2026, 5, 15)
 RUTA_ENVIO = "/sales/sales-invoice/{invoice_id}/submit"
@@ -321,25 +318,58 @@ def test_bandera_aislada_por_compania(entorno_contable_aislado):
 
 
 def test_borrador_con_faltante_se_guarda_y_advierte(entorno_contable_aislado):
-    """El borrador vive con faltante, la advertencia detalla el faltante y el
+    """El borrador HTTP se guarda con advertencia, se reabre intacto y el
     backend revalida al contabilizar cuando el stock cambió entre acciones."""
     app = entorno_contable_aislado.app
     item_code, warehouse_code = _crear_item_y_bodega(app)
-    invoice_id = _crear_factura(app, item_code, warehouse_code, qty=Decimal("2"), update_inventory=True)
     _permitir_facturar_sin_existencias(app, False)
-
     with app.app_context():
-        invoice = database.session.get(SalesInvoice, invoice_id)
-        items = database.session.execute(select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice_id)).scalars().all()
+        customer_id = str(database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one().id)
+    cliente = _cliente(entorno_contable_aislado)
+    marca = f"BORRADOR-2610-{uuid4().hex[:8]}"
+    payload = {
+        "company": "cacao",
+        "customer_id": customer_id,
+        "posting_date": FECHA.isoformat(),
+        "transaction_currency": "NIO",
+        "document_type": "sales_invoice",
+        "remarks": marca,
+        "update_inventory": "1",
+        "item_code_0": item_code,
+        "item_name_0": "Artículo política",
+        "qty_0": "2",
+        "uom_0": "UND",
+        "rate_0": "100",
+        "warehouse_0": warehouse_code,
+    }
+
+    guardado = cliente.post("/sales/sales-invoice/new", data=payload, follow_redirects=True)
+
+    assert guardado.status_code == 200
+    assert "Factura de venta creada correctamente." in guardado.get_data(as_text=True)
+    assert "No hay unidades disponibles en esta bodega" in guardado.get_data(as_text=True)
+    with app.app_context():
+        invoice = database.session.execute(select(SalesInvoice).filter_by(remarks=marca)).scalar_one()
+        invoice_id = str(invoice.id)
+        line = database.session.execute(select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice_id)).scalar_one()
         assert invoice.docstatus == 0
-        advertencias = sales_invoice_stock_warning_messages(invoice, items)
-        assert any(
-            "Existencias insuficientes" in message or "No hay unidades disponibles" in message for message in advertencias
-        )
+        assert invoice.customer_id == customer_id
+        assert invoice.posting_date == FECHA
+        assert invoice.update_inventory is True
+        assert line.item_code == item_code
+        assert line.qty == Decimal("2.000000000")
+        assert line.warehouse == warehouse_code
+
+    reapertura = cliente.get(f"/sales/sales-invoice/{invoice_id}/edit")
+    assert reapertura.status_code == 200
+    html = reapertura.get_data(as_text=True)
+    assert marca in html
+    assert item_code in html
+    assert warehouse_code in html
 
     _aperturar_stock(app, item_code, warehouse_code, Decimal("2"))
 
-    respuesta = _cliente(entorno_contable_aislado).post(RUTA_ENVIO.format(invoice_id=invoice_id), follow_redirects=True)
+    respuesta = cliente.post(RUTA_ENVIO.format(invoice_id=invoice_id), follow_redirects=True)
 
     assert respuesta.status_code == 200
     with app.app_context():
@@ -347,6 +377,38 @@ def test_borrador_con_faltante_se_guarda_y_advierte(entorno_contable_aislado):
         assert invoice.docstatus == 1
         delivery = database.session.execute(select(DeliveryNote)).scalar_one()
         assert delivery.docstatus == 1
+
+
+def test_allow_negative_stock_no_omite_la_politica(entorno_contable_aislado):
+    """La regla de stock negativo del artículo no desactiva la política #2610."""
+    app = entorno_contable_aislado.app
+    item_code, warehouse_code = _crear_item_y_bodega(app)
+    with app.app_context():
+        item = database.session.execute(select(Item).filter_by(code=item_code)).scalar_one()
+        item.allow_negative_stock = True
+        database.session.commit()
+    invoice_id = _crear_factura(app, item_code, warehouse_code, update_inventory=True)
+    _permitir_facturar_sin_existencias(app, False)
+    cliente = _cliente(entorno_contable_aislado)
+
+    respuesta = cliente.post(RUTA_ENVIO.format(invoice_id=invoice_id), follow_redirects=True)
+
+    assert _tiene_mensaje(respuesta, "No se contabilizó la factura por falta de existencias"), _mensajes(respuesta)
+    with app.app_context():
+        assert database.session.get(SalesInvoice, invoice_id).docstatus == 0
+        assert database.session.execute(select(DeliveryNote)).scalars().all() == []
+        assert database.session.execute(select(StockLedgerEntry)).scalars().all() == []
+
+    _permitir_facturar_sin_existencias(app, True)
+    respuesta = cliente.post(RUTA_ENVIO.format(invoice_id=invoice_id), data={"defer_delivery": "1"}, follow_redirects=True)
+    assert _tiene_mensaje(respuesta, "Pendiente de entrega"), _mensajes(respuesta)
+
+    respuesta = cliente.post(RUTA_ENTREGA.format(invoice_id=invoice_id), follow_redirects=True)
+
+    assert _tiene_mensaje(respuesta, "No se generó la Nota de Entrega por falta de existencias."), _mensajes(respuesta)
+    with app.app_context():
+        assert database.session.execute(select(DeliveryNote)).scalars().all() == []
+        assert database.session.execute(select(StockLedgerEntry)).scalars().all() == []
 
 
 def test_stock_agotado_despues_del_borrador_rechaza_al_contabilizar(entorno_contable_aislado):

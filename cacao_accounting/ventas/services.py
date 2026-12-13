@@ -1752,9 +1752,6 @@ def sales_invoice_stock_shortages(
 
     shortages: list[SalesStockRequirement] = []
     for (item_code, warehouse), required in sorted(pending_by_key.items()):
-        item_obj = _item_by_code(item_code)
-        if item_obj is not None and item_obj.allow_negative_stock:
-            continue
         available = _invoice_available_stock(invoice, item_code, warehouse)
         if required > available:
             shortages.append(
