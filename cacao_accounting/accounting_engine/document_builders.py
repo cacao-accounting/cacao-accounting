@@ -51,7 +51,7 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amount_exceeds, quantize_currency_amount
-from cacao_accounting.numbers import money_quantum, quantize_money
+from cacao_accounting.numbers import money_quantum, quantize_exchange_rate, quantize_money
 from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
 from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line
 from cacao_accounting.tax_pricing_service import TaxCalculationResult
@@ -1224,7 +1224,10 @@ def _payment_document_exchange_rate(
 ) -> Decimal:
     """Resolve the exchange rate for the referenced balance."""
     if has_any_reference and document_total > 0 and company_open_balance > 0:
-        return (company_open_balance / document_total).quantize(Decimal("0.000000001"))
+        try:
+            return quantize_exchange_rate(company_open_balance / document_total)
+        except ValueError as exc:
+            raise CalculationContextBuilderError(str(exc)) from exc
     return _document_exchange_rate(document)
 
 
@@ -2104,7 +2107,10 @@ def _settlement_exchange_rate(
 ) -> Decimal:
     """Resolve the effective settlement rate used by the cash movement."""
     if transaction_amount > 0 and company_amount > 0:
-        return (company_amount / transaction_amount).quantize(Decimal("0.000000001"))
+        try:
+            return quantize_exchange_rate(company_amount / transaction_amount)
+        except ValueError as exc:
+            raise CalculationContextBuilderError(str(exc)) from exc
     return _document_exchange_rate(document)
 
 
