@@ -1618,7 +1618,6 @@ def _reconcile_three_way(
     )
     _apply_config_snapshot(reconciliation, config)
     totals = _calculate_three_way_totals(receipt_groups, invoice_groups, config)
-    database.session.add(reconciliation)
     result = _finalize_reconciliation(
         reconciliation,
         invoice,
@@ -1632,6 +1631,11 @@ def _reconcile_three_way(
         receipt_id=receipt.id,
         price_tolerance_failed=totals.price_tolerance_failed,
     )
+    # El encabezado se agrega una vez finalizadas sus cifras: agregarlo antes
+    # deja que un autoflush intermedio (p.ej. la consulta de precisión de la
+    # moneda) inserte un encabezado provisional con matched_amount 0 y la
+    # corrección posterior se bloquearía como reescritura de evidencia (#2616).
+    database.session.add(reconciliation)
     if result.matching_result != MatchingResult.MATCH_FAILED.value:
         _persist_three_way_items(reconciliation, invoice_items, receipt_groups)
     return result
@@ -1755,7 +1759,6 @@ def _reconcile_two_way(
     )
     _apply_config_snapshot(reconciliation, config)
     totals = _two_way_totals(invoice_groups, order_groups, config)
-    database.session.add(reconciliation)
     result = _finalize_reconciliation(
         reconciliation,
         invoice,
@@ -1769,6 +1772,9 @@ def _reconcile_two_way(
         receipt_id=None,
         price_tolerance_failed=totals.price_tolerance_failed,
     )
+    # Igual que en 3-way: el encabezado se inserta con sus cifras finales
+    # para no reescribir evidencia de conciliación (#2616).
+    database.session.add(reconciliation)
     if result.matching_result != MatchingResult.MATCH_FAILED.value:
         _persist_two_way_items(reconciliation, invoice_items, order_groups)
     return result
