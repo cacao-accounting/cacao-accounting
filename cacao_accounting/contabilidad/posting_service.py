@@ -3941,7 +3941,7 @@ def _outgoing_stock_values(
         cost_amount = cost_rate * abs(qty_change)
         source_layer_id = None
         consumed_layers = []
-    line._inventory_cost_amount = cost_amount
+    line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
     line._consumed_layers = consumed_layers
     return cost_amount, cost_rate, source_layer_id, consumed_layers
 
@@ -3964,7 +3964,7 @@ def _incoming_stock_values(
     except InventoryServiceError as exc:
         raise PostingError(str(exc)) from exc
     if isinstance(document, DeliveryNote) and bool(document.is_return):
-        value_change = _delivery_return_cost(document, line, warehouse, qty_change)
+        value_change = _quantize_inventory_value(document, _delivery_return_cost(document, line, warehouse, qty_change))
         line._inventory_cost_amount = value_change
     valuation_rate = (
         quantize_scale(value_change / qty_change, 9)
@@ -4011,6 +4011,11 @@ def _create_stock_ledger_for_document(
     else:
         value_change, valuation_rate = _incoming_stock_values(document, line, warehouse, qty_change, value_change)
         valuation_rate = quantize_scale(valuation_rate, 9)
+
+    # El importe de inventario se persiste en columnas Numeric(24, 8) (stock bin,
+    # capas de valoración y libro de stock): se cuantiza a la moneda funcional en
+    # esta única frontera, con la tasa conservada para el cálculo.
+    value_change = _quantize_inventory_value(document, value_change)
 
     update_serial_state(line, outgoing=qty_change < 0, warehouse=warehouse)
     delivery_order_id = document.sales_order_id if isinstance(document, (DeliveryNote, SalesInvoice)) else None
