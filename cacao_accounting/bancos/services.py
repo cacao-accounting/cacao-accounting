@@ -4139,7 +4139,7 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     payment_type = _validated_payment_type(payload.get("payment_type"))
     company = cast(str | None, payload.get("company"))
     bank_account_id = cast(str | None, payload.get("bank_account_id"))
-    amount = Decimal(str(payload.get("paid_amount") or "0"))
+    amount = coerce_decimal(payload.get("paid_amount") or "0", _("monto del pago"), non_negative=True, max_fractional_digits=8)
     target_bank_account_id = cast(str | None, payload.get("target_bank_account_id"))
     mode_of_payment = str(payload.get("mode_of_payment") or "transfer").strip().lower()
     if mode_of_payment == "transferencia":

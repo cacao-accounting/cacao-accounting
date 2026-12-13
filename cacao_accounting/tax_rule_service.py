@@ -229,8 +229,14 @@ def _apply_tax_rule_values(rule: TaxRule, values: Mapping[str, str | None]) -> N
     rule.concept = concept
     rule.tax_type = tax_type
     rule.calculation_method = calculation_method
-    rule.rate = _decimal_value(values.get("rate"), default="0")
-    rule.amount = _decimal_value(values.get("amount"), default="0")
+    from cacao_accounting.numbers import coerce_decimal
+
+    try:
+        # rate es Numeric(20, 9) y amount Numeric(24, 8).
+        rule.rate = coerce_decimal(_decimal_value(values.get("rate"), default="0"), _("tasa"), max_fractional_digits=9)
+        rule.amount = coerce_decimal(_decimal_value(values.get("amount"), default="0"), _("monto"), max_fractional_digits=8)
+    except ValueError as exc:
+        raise TaxRuleServiceError(str(exc)) from exc
     rule.base_mode = base_mode
     rule.include_concepts = _normalized_csv(values.get("include_concepts"))
     rule.exclude_concepts = _normalized_csv(values.get("exclude_concepts"))
@@ -325,13 +331,7 @@ def _decimal_value(value: object, *, default: str) -> Decimal:
             raise TaxRuleServiceError(_("La tasa o monto de la regla fiscal es inválido.")) from exc
     if not amount.is_finite():
         raise TaxRuleServiceError(_("La tasa o monto de la regla fiscal debe ser finito."))
-    from cacao_accounting.numbers import coerce_decimal
-
-    try:
-        # Las columnas de tasa y monto de la regla son Numeric(..., 8).
-        return coerce_decimal(amount, _("tasa o monto"), max_fractional_digits=8)
-    except ValueError as exc:
-        raise TaxRuleServiceError(str(exc)) from exc
+    return amount
 
 
 def _date_value(value: str | None) -> date | None:
