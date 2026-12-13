@@ -107,3 +107,36 @@ def ensure_unique_code(
     """
     if is_code_taken(model_key, entity, code, exclude_id=exclude_id):
         raise ValueError(duplicate_code_message((code or "").strip()))
+
+
+def commit_unique_code(
+    model_key: str,
+    entity: str | None,
+    code: str | None,
+    exclude_id: str | None = None,
+) -> None:
+    """Confirma un alta y traduce una carrera de codigo unico a ``ValueError``.
+
+    La consulta previa y la restriccion unica de la base cubren el caso normal.
+    Si otra transaccion registra el mismo codigo entre la consulta y el commit,
+    este helper revierte y devuelve el mismo mensaje de validacion en lugar de
+    exponer la excepcion cruda de integridad.
+
+    Args:
+        model_key: Identificador del catalogo que se esta guardando.
+        entity: Codigo de la compania propietaria del registro.
+        code: Codigo que se intento registrar.
+        exclude_id: Identificador que debe ignorarse durante una edicion.
+
+    Raises:
+        ValueError: Si el fallo de integridad corresponde a un codigo duplicado.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    try:
+        database.session.commit()
+    except IntegrityError:
+        database.session.rollback()
+        if is_code_taken(model_key, entity, code, exclude_id=exclude_id):
+            raise ValueError(duplicate_code_message((code or "").strip())) from None
+        raise

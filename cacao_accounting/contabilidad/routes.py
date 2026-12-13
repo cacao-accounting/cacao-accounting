@@ -105,6 +105,7 @@ from cacao_accounting.contabilidad.auxiliares import (
 
 from cacao_accounting.contabilidad.currency_guard import CurrencyGuard, CurrencyGuardError
 from cacao_accounting.contabilidad.unique_code import (
+    commit_unique_code,
     duplicate_code_message,
     ensure_unique_code,
     is_code_taken,
@@ -1695,7 +1696,15 @@ def nuevo_libro():
             status=formulario.estado.data,
         )
         database.session.add(DATA)
-        database.session.commit()
+        try:
+            commit_unique_code("book", formulario.entidad.data, formulario.id.data)
+        except ValueError as error:
+            flash_error(error)
+            return render_template(
+                _TPL_BOOK_CREAR,
+                titulo=TITULO,
+                form=formulario,
+            )
 
         return redirect(url_for(CONTABILIDAD_LIBROS))
     return render_template(
@@ -1929,7 +1938,17 @@ def nueva_cuenta():
             enabled=bool(formulario.activo.data),
         )
         database.session.add(DATA)
-        database.session.commit()
+        try:
+            commit_unique_code("account", formulario.entidad.data, formulario.code.data)
+        except ValueError as error:
+            flash_error(error)
+            return render_template(
+                _TPL_CUENTA_CREAR,
+                titulo=TITULO,
+                form=formulario,
+                entity_initial_label=entity_initial_label,
+                parent_initial_label=parent_initial_label,
+            )
         invalidate_cache("smart-select-master-data")
         return redirect(url_for(CONTABILIDAD_CUENTAS_ENDPOINT))
 
@@ -2150,7 +2169,17 @@ def nuevo_centro_costo():
             _ensure_single_default_cost_center(entity, preferred_id=DATA.id)
         else:
             _ensure_single_default_cost_center(entity)
-        database.session.commit()
+        try:
+            commit_unique_code("cost_center", entity, request.form.get("id"))
+        except ValueError as error:
+            flash_error(error)
+            return render_template(
+                _TPL_CENTRO_COSTO_CREAR,
+                titulo=TITULO,
+                form=formulario,
+                entity_initial_label=entity_initial_label,
+                parent_initial_label=parent_initial_label,
+            )
         invalidate_cache("smart-select-master-data")
         return redirect(url_for(CONTABILIDAD_CCOSTOS))
 

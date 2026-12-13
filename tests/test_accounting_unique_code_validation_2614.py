@@ -11,9 +11,11 @@ from uuid import uuid4
 
 import pytest
 from babel.messages.pofile import read_po
+from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.contabilidad.unique_code import (
     INVALID_MODEL_MESSAGE,
+    commit_unique_code,
     ensure_unique_code,
     is_code_taken,
 )
@@ -212,6 +214,26 @@ def test_unique_code_service_rejects_duplicate_and_honors_exclude(app, creados: 
         ensure_unique_code("account", "cacao", f"{codigo}X")
         with pytest.raises(ValueError, match=INVALID_MODEL_MESSAGE):
             ensure_unique_code("desconocido", "cacao", codigo)
+
+
+def test_commit_guard_converts_a_concurrent_duplicate_into_validation(app, monkeypatch, creados: list[tuple[Any, str]]):
+    """Una carrera entre la consulta y el commit no expone el IntegrityError."""
+    codigo = f"QA{uuid4().hex[:8].upper()}"
+    with app.app_context():
+        database.session.add(Accounts(**_factory_account(codigo)))
+        database.session.commit()
+        creados.append((Accounts, codigo))
+
+    with app.app_context():
+        database.session.add(Accounts(**_factory_account(codigo)))
+
+        def commit_conflict() -> None:
+            raise IntegrityError("INSERT", {}, Exception("UNIQUE constraint failed"))
+
+        monkeypatch.setattr(database.session, "commit", commit_conflict)
+        with pytest.raises(ValueError, match=codigo):
+            commit_unique_code("account", "cacao", codigo)
+        monkeypatch.undo()
 
 
 def test_unique_code_endpoint_reports_existing_code(app, authenticated_client, creados: list[tuple[Any, str]]):
