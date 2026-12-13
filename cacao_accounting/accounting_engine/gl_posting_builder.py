@@ -35,7 +35,7 @@ from cacao_accounting.database import (
     SalesInvoice,
     database,
 )
-from cacao_accounting.numbers import quantize_money
+from cacao_accounting.numbers import quantize_exchange_rate, quantize_money
 
 
 from cacao_accounting.i18n import _
@@ -180,7 +180,9 @@ def _gl_entry_from_line(
             credit=credit,
             debit_in_account_currency=transaction_amount if debit > 0 else None,
             credit_in_account_currency=transaction_amount if credit > 0 else None,
-            exchange_rate=Decimal(line.exchange_rate_used or Decimal("1")),
+            exchange_rate=(
+                quantize_exchange_rate(Decimal(line.exchange_rate_used)) if line.exchange_rate_used else Decimal("1")
+            ),
             party_type=context.party_type if line.party_id else None,
             party_id=line.party_id,
             bank_account_id=line.bank_account_id or _bank_account_id_for_line(document, account_id),

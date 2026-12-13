@@ -45,6 +45,7 @@ from cacao_accounting.database import (
 )
 
 from cacao_accounting.currency_precision import quantize_currency_amount
+from cacao_accounting.numbers import quantize_scale
 from cacao_accounting.i18n import _
 
 RECEIPT_LINE_NOT_FOUND_ERROR = "No existe linea de recepcion compatible para la linea de factura."
@@ -243,7 +244,7 @@ def _line_rate(line: Any) -> Decimal:
     qty = _line_qty(line)
     if qty <= 0:
         raise PurchaseReconciliationError(_("La linea de conciliación requiere cantidad positiva."))
-    return _line_amount(line) / qty
+    return quantize_scale(_line_amount(line) / qty, 8)
 
 
 def _pending_line_totals(lines: list[Any], *, order_mode: bool) -> tuple[Decimal, Decimal]:
@@ -1524,10 +1525,10 @@ def _calculate_three_way_totals(
         pending_qty, _pending_amount, pending_rate = _pending_line_rate(receipt_group.lines, order_mode=False)
         reference_qty = min(invoice_group.qty, pending_qty)
         reference_amount = reference_qty * pending_rate
-        matched_amount = min(invoice_group.qty, reference_qty) * pending_rate
+        matched_amount = quantize_scale(min(invoice_group.qty, reference_qty) * pending_rate, 8)
         price_difference = invoice_group.rate - pending_rate
         amount_difference = invoice_group.amount - reference_amount
-        line_price_difference = price_difference * min(invoice_group.qty, reference_qty)
+        line_price_difference = quantize_scale(price_difference * min(invoice_group.qty, reference_qty), 8)
         tolerance_failed = reference_qty > 0 and not _within_tolerance(
             line_price_difference,
             reference_amount,
@@ -1669,8 +1670,8 @@ def _two_way_totals(invoice_groups: dict[Any, Any], order_groups: dict[Any, Any]
         pending_qty, _pending_amount, pending_rate = _pending_line_rate(order_group.lines, order_mode=True)
         reference_qty = min(invoice_group.qty, pending_qty)
         reference_amount = reference_qty * pending_rate
-        matched_amount = min(invoice_group.qty, reference_qty) * pending_rate
-        line_price_difference = (invoice_group.rate - pending_rate) * min(invoice_group.qty, reference_qty)
+        matched_amount = quantize_scale(min(invoice_group.qty, reference_qty) * pending_rate, 8)
+        line_price_difference = quantize_scale((invoice_group.rate - pending_rate) * min(invoice_group.qty, reference_qty), 8)
         if reference_qty > 0 and not _within_tolerance(
             line_price_difference,
             reference_amount,
@@ -1843,8 +1844,8 @@ def _two_way_reconciliation_item(
     invoice_rate = _line_rate(invoice_item)
     pending_qty = max(Decimal("0"), ordered_qty - _matched_qty_for_order_item(order_item.id))
     matched_qty = min(invoice_qty, pending_qty) if matched_qty is None else min(matched_qty, pending_qty)
-    matched_amount = matched_qty * order_rate
-    invoiced_amount = matched_qty * invoice_rate
+    matched_amount = quantize_scale(matched_qty * order_rate, 8)
+    invoiced_amount = quantize_scale(matched_qty * invoice_rate, 8)
     price_difference = invoice_rate - order_rate
     return PurchaseReconciliationItem(
         purchase_reconciliation_id=reconciliation_id,
@@ -1857,7 +1858,7 @@ def _two_way_reconciliation_item(
         received_qty=ordered_qty,  # "received" = ordered in 2-way context
         invoiced_qty=matched_qty,
         matched_qty=matched_qty,
-        received_amount=matched_qty * order_rate,
+        received_amount=quantize_scale(matched_qty * order_rate, 8),
         invoiced_amount=invoiced_amount,
         matched_amount=matched_amount,
         price_difference=price_difference,
@@ -1880,8 +1881,8 @@ def _three_way_reconciliation_item(
     invoice_rate = _line_rate(invoice_item)
     pending_qty = max(Decimal("0"), receipt_qty - _matched_qty_for_receipt_item(receipt_item.id))
     matched_qty = min(invoice_qty, pending_qty) if matched_qty is None else min(matched_qty, pending_qty)
-    matched_amount = matched_qty * receipt_rate
-    invoiced_amount = matched_qty * invoice_rate
+    matched_amount = quantize_scale(matched_qty * receipt_rate, 8)
+    invoiced_amount = quantize_scale(matched_qty * invoice_rate, 8)
     price_difference = invoice_rate - receipt_rate
     return PurchaseReconciliationItem(
         purchase_reconciliation_id=reconciliation_id,
@@ -1894,7 +1895,7 @@ def _three_way_reconciliation_item(
         received_qty=receipt_qty,
         invoiced_qty=matched_qty,
         matched_qty=matched_qty,
-        received_amount=matched_qty * receipt_rate,
+        received_amount=quantize_scale(matched_qty * receipt_rate, 8),
         invoiced_amount=invoiced_amount,
         matched_amount=matched_amount,
         price_difference=price_difference,

@@ -657,7 +657,7 @@ def _save_stock_entry_item(entry: StockEntry, index: int, item_code: str) -> Dec
     rate = quantize_scale(_form_decimal(f"rate_{index}", "0", non_negative=True), 8)
     amount = quantize_scale(_line_amount(index), 8)
     if qty == 0 and entry.purpose in {"adjustment_positive", "adjustment_negative"}:
-        amount = _form_decimal(f"amount_{index}", "0", non_negative=True)
+        amount = quantize_scale(_form_decimal(f"amount_{index}", "0", non_negative=True), 8)
     default_uom = _item_default_uom(item_code)
     uom = request.form.get(f"uom_{index}") or default_uom
     if not uom:

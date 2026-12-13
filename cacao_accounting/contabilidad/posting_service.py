@@ -2942,6 +2942,10 @@ def _reconciliation_valuation(
         valuation_rate, fifo_value_change = _consume_reconciliation_stock(
             document, line, warehouse, qty_change, target_value, counted_qty
         )
+        # La tasa y el costo FIFO se persisten en columnas de escala 9 y 8
+        # respectivamente: se ajustan en esta frontera antes de exponerlos.
+        valuation_rate = quantize_scale(valuation_rate, 9)
+        fifo_value_change = _quantize_inventory_value(document, fifo_value_change)
         line._inventory_cost_amount = abs(fifo_value_change)
     else:
         valuation_rate = quantize_scale(value_change / qty_change, 9) if qty_change != 0 else Decimal("0")

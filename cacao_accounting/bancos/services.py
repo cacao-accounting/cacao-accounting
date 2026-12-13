@@ -3458,8 +3458,10 @@ def _apply_payment_reference_line(
     )
     if flow_source_type not in {"purchase_order", "sales_order"} and getattr(payment, "docstatus", 0) == 1:
         document.outstanding_amount = reference.outstanding_amount_after
-        document.base_outstanding_amount = document.outstanding_amount * (
-            Decimal(str(getattr(document, "exchange_rate", None) or 1))
+        base_outstanding = document.outstanding_amount * (Decimal(str(getattr(document, "exchange_rate", None) or 1)))
+        base_currency = getattr(document, "base_currency", None) or getattr(document, "currency", None)
+        document.base_outstanding_amount = (
+            quantize_currency_amount(base_outstanding, str(base_currency)) if base_currency else base_outstanding
         )
     totals["allocated"] += allocated
     totals["payment_amount"] += Decimal(str(reference.payment_amount or "0"))
