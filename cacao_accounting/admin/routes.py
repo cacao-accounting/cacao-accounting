@@ -516,7 +516,7 @@ def lista_impuestos():
     _require_system_admin()
     if request.method == "POST":
         try:
-            rate = _decimal_form("rate")
+            rate = _decimal_form("rate", max_fractional_digits=MAX_CURRENCY_DECIMALS)
         except ValueError as exc:
             flash(_(str(exc)), "danger")
             return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
@@ -1256,7 +1256,7 @@ def precios_item():
         _require_price_list_company_access(price_list)
         try:
             price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
-            min_qty = _decimal_form("min_qty", "0")
+            min_qty = _decimal_form("min_qty", "0", max_fractional_digits=9)
             valid_from = _date_form("valid_from")
             valid_upto = _date_form("valid_upto")
         except ValueError as exc:
