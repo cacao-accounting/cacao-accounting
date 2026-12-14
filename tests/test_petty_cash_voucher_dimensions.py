@@ -468,6 +468,52 @@ def test_liquidacion_acepta_dimensiones_propias(caja_dimensiones):
         )
 
 
+@pytest.mark.parametrize("desktop", [False, True])
+def test_liquidacion_admite_gasto_mayor_al_vale_y_autoriza_solo_su_transicion(caja_dimensiones, desktop):
+    """La liquidación permite un gasto mayor y limita la excepción al servicio autorizado."""
+    application, ids = caja_dimensiones
+    propias = ids["dimensiones"]["cacao"]
+
+    with application.app_context():
+        fondo = database.session.get(PettyCashAccount, ids["fondo"])
+        assert fondo is not None
+        fondo.overdraft_limit = Decimal("100")
+        database.session.commit()
+        vale = _crear_vale(ids, propias)
+        vale = set_petty_cash_voucher_status(vale, "entregado")
+
+        application.config["MODO_ESCRITORIO"] = desktop
+        application.config["INTERNAL_CONTROLS_ENFORCE"] = True
+        gasto = create_petty_cash_expense(
+            company="cacao",
+            petty_cash_id=ids["fondo"],
+            expense_account_code=ids["cuenta_gasto"],
+            concept="Gasto superior al vale",
+            amount=Decimal("75"),
+            cost_center_code=propias["centro"],
+            details=PettyCashExpenseDetails(
+                posted_date=FECHA,
+                voucher_id=vale.id,
+                actor_id="admin",
+                overdraft_reason="Diferencia autorizada contra el efectivo disponible",
+            ),
+        )
+
+        assert gasto.amount == Decimal("75")
+        assert gasto.overdraft_authorized_by == "admin"
+        assert vale.voucher_status == "liquidado"
+        assert vale.expense_id == gasto.id
+        entries = database.session.execute(database.select(GLEntry).filter_by(voucher_id=gasto.journal_id)).scalars().all()
+        assert len(entries) == 2
+        assert sum((entry.debit for entry in entries), Decimal("0")) == Decimal("75.0000")
+        assert sum((entry.credit for entry in entries), Decimal("0")) == Decimal("75.0000")
+
+        vale.voucher_status = "entregado"
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.flush()
+        database.session.rollback()
+
+
 def test_vale_entregado_se_liquida_con_fondo_inactivo(caja_dimensiones):
     """El vale existente se cierra sin reactivar el fondo para nuevas operaciones."""
     application, ids = caja_dimensiones

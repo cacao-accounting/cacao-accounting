@@ -18,7 +18,7 @@ from sqlalchemy.sql.dml import Delete, Insert, Update
 from sqlalchemy.sql import operators
 
 from cacao_accounting.audit_trail_service import _current_actor, _json_default
-from cacao_accounting.database import AuditTrail, DocBase, UserCompanyAccess, database, obtiene_texto_unico
+from cacao_accounting.database import AuditTrail, DocBase, PettyCashVoucher, UserCompanyAccess, database, obtiene_texto_unico
 from cacao_accounting.internal_control_sql import raw_sql_mutates_protected_table
 from cacao_accounting.i18n import _
 from cacao_accounting.runtime_mode import is_cloud_mode, is_desktop_mode
@@ -43,6 +43,9 @@ _APPROVAL_TRANSITION: ContextVar[frozenset[int]] = ContextVar("icfr_approval_tra
 _FLOW_TRANSITION: ContextVar[frozenset[int]] = ContextVar("icfr_flow_transition", default=frozenset())
 _PETTY_CASH_REPLENISHMENT_ASSOCIATION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_petty_cash_replenishment_association", default=frozenset()
+)
+_PETTY_CASH_VOUCHER_LIQUIDATION: ContextVar[frozenset[int]] = ContextVar(
+    "icfr_petty_cash_voucher_liquidation", default=frozenset()
 )
 _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_bank_reconciliation_transition", default=frozenset()
@@ -262,6 +265,32 @@ def user_company_access_transition(*assignments: UserCompanyAccess) -> Iterator[
         yield
     finally:
         _USER_COMPANY_ACCESS_TRANSITION.reset(token)
+
+
+@contextmanager
+def petty_cash_voucher_liquidation(voucher: Any) -> Iterator[None]:
+    """Authorize the exact link and state update that settles one delivered voucher."""
+    if not isinstance(voucher, PettyCashVoucher) or not inspect(voucher).persistent:
+        raise ValueError("A voucher liquidation transition requires a persisted voucher")
+    if voucher.voucher_status != "entregado" or voucher.expense_id:
+        raise ValueError("Only an unliquidated delivered voucher can be settled")
+    allowed = _PETTY_CASH_VOUCHER_LIQUIDATION.get().union({id(voucher)})
+    token = _PETTY_CASH_VOUCHER_LIQUIDATION.set(frozenset(allowed))
+    try:
+        yield
+    finally:
+        _PETTY_CASH_VOUCHER_LIQUIDATION.reset(token)
+
+
+def _is_authorized_petty_cash_voucher_liquidation(target: Any, changed: set[str]) -> bool:
+    """Match only the state and expense link written by voucher settlement."""
+    return (
+        isinstance(target, PettyCashVoucher)
+        and id(target) in _PETTY_CASH_VOUCHER_LIQUIDATION.get()
+        and changed == {"voucher_status", "expense_id"}
+        and target.voucher_status == "liquidado"
+        and bool(target.expense_id)
+    )
 
 
 def current_audit_actor() -> tuple[str | None, str | None]:
@@ -955,6 +984,7 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
             _posted(target)
             and (target in session.deleted or changed.difference(MUTABLE_STATE))
             and not (target not in session.deleted and _is_authorized_sales_delivery_link(target, changed))
+            and not (target not in session.deleted and _is_authorized_petty_cash_voucher_liquidation(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
@@ -971,6 +1001,7 @@ def _guard_desktop_financial_flush(session: Session) -> None:
             _posted(target)
             and (deleted or changed.difference(MUTABLE_STATE))
             and not (not deleted and _is_authorized_sales_delivery_link(target, changed))
+            and not (not deleted and _is_authorized_petty_cash_voucher_liquidation(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)

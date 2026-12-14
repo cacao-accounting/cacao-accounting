@@ -1495,7 +1495,7 @@ def create_petty_cash_expense(
         unit_code=details.unit_code,
         project_code=details.project_code,
     )
-    voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id, amount)
+    voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
     overdraft_authorized_by = _validate_petty_cash_overdraft(
         fund=fund,
         company=company,
@@ -1566,9 +1566,14 @@ def create_petty_cash_expense(
         # document posted only after its numbering fields are finalized.
         expense.docstatus = 1
         if voucher is not None:
-            voucher.voucher_status = "liquidado"
-            voucher.expense_id = expense.id
-        database.session.commit()
+            from cacao_accounting.internal_control_service import petty_cash_voucher_liquidation
+
+            with petty_cash_voucher_liquidation(voucher):
+                voucher.voucher_status = "liquidado"
+                voucher.expense_id = expense.id
+                database.session.commit()
+        else:
+            database.session.commit()
     except Exception:
         database.session.rollback()
         raise
@@ -1596,10 +1601,8 @@ def _validate_petty_cash_expense_request(
     _validate_petty_cash_expense_account(company, expense_account_code)
 
 
-def _lock_and_validate_petty_cash_voucher(
-    voucher_id: str | None, company: str, petty_cash_id: str, amount: Decimal
-) -> PettyCashVoucher | None:
-    """Lock a voucher and ensure it can settle exactly this petty cash expense."""
+def _lock_and_validate_petty_cash_voucher(voucher_id: str | None, company: str, petty_cash_id: str) -> PettyCashVoucher | None:
+    """Lock a delivered voucher and ensure it belongs to the selected fund."""
     if not voucher_id:
         return None
     try:
@@ -1609,8 +1612,6 @@ def _lock_and_validate_petty_cash_voucher(
             raise ValueError(_("El vale origen no pertenece a la caja chica seleccionada."))
         if voucher.voucher_status != "entregado" or voucher.expense_id:
             raise ValueError(_("El vale origen no esta disponible para liquidarse."))
-        if amount != voucher.amount:
-            raise ValueError(_("El importe del gasto debe coincidir con el importe del vale."))
         return voucher
     except Exception:
         database.session.rollback()
