@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.database import Modules, Tax, TaxTemplate, database
+from cacao_accounting.database import Accounts, Modules, Tax, TaxTemplate, database
 
 
 @pytest.fixture
@@ -69,6 +69,23 @@ def test_impuesto_respeta_la_casilla_de_estado(app, admin_tax_cleanup, authentic
     with app.app_context():
         impuesto = database.session.execute(database.select(Tax).filter_by(name=nombre)).scalar_one()
         assert impuesto.is_active is esperado
+
+
+def test_tax_account_field_uses_account_selector_with_internal_id(app, entorno_contable, authenticated_client, admin_modulo):
+    """The tax form exposes account labels while posting the selected account ID."""
+    del entorno_contable
+    client = authenticated_client("admin")
+    response = client.get("/settings/taxes")
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert 'doctype: "account"' in body
+    assert 'name: "account_id"' in body
+    assert 'id="account_id" name="account_id"' in body
+    results = client.get("/api/search-select?doctype=account&q=1101&company=cacao").get_json()["results"]
+    assert results
+    assert results[0]["value"]
+    assert "1101" in results[0]["display_name"]
 
 
 @pytest.mark.parametrize(("casilla", "esperado"), [(None, False), ("on", True)])

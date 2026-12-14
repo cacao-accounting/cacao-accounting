@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "transaction_form_macros.html" as tf_macros with context %}
 {% block contenido %}
 <div class="ca-page-header">
   <h4>{{ _("Impuestos y Cargos") }}</h4>
@@ -21,7 +22,14 @@
         <option value="sales">{{ _("Venta") }}</option>
       </select>
     </div>
-    <div class="col-md-3"><input class="form-control" name="account_id" placeholder="{{ _('Cuenta contable') }}"></div>
+    <div class="col-md-3">
+      {{ tf_macros.smart_select(
+          doctype="account",
+          name="account_id",
+          label=_("Cuenta contable"),
+          filters={"is_active": True, "is_group": False}
+      ) }}
+    </div>
     <div class="col-md-3 form-check ms-2"><input class="form-check-input" type="checkbox" name="is_charge" id="is_charge"><label class="form-check-label" for="is_charge">{{ _("Es cargo") }}</label></div>
     <div class="col-md-3 form-check"><input class="form-check-input" type="checkbox" name="is_capitalizable" id="is_capitalizable"><label class="form-check-label" for="is_capitalizable">{{ _("Capitalizable") }}</label></div>
     <div class="col-md-2 form-check"><input class="form-check-input" type="checkbox" name="is_active" id="is_active" checked><label class="form-check-label" for="is_active">{{ _("Activo") }}</label></div>
