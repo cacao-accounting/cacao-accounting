@@ -14996,6 +14996,9 @@ msgstr "Currency is required."
 msgid "La moneda indicada no existe."
 msgstr "The specified currency does not exist."
 
+msgid "El código de moneda ya existe."
+msgstr "The currency code already exists."
+
 #: cacao_accounting/contabilidad/currency_guard.py:50
 msgid "No se puede deshabilitar la moneda predeterminada del sistema."
 msgstr "The system default currency cannot be disabled."

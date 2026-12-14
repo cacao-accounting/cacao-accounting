@@ -195,6 +195,29 @@ def test_crear_sin_predeterminada_conserva_la_actual(application):
         assert nueva.default is False
 
 
+def test_codigo_duplicado_muestra_validacion_y_conserva_el_formulario(application):
+    """Un código ya registrado se presenta como error de formulario, sin fila parcial."""
+    client = _cliente(application)
+    respuesta = client.post(
+        "/accounting/currency/new",
+        data={"code": "NIO", "name": "Duplicada QA", "decimals": "3", "active": "y"},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.get_data(as_text=True)
+    assert "El código de moneda ya existe." in cuerpo
+    assert 'value="NIO"' in cuerpo
+    assert 'value="Duplicada QA"' in cuerpo
+    with application.app_context():
+        monedas = database.session.execute(database.select(Currency).where(Currency.code == "NIO")).scalars().all()
+        assert len(monedas) == 1
+        assert monedas[0].name == "Córdoba"
+        assert (
+            database.session.execute(database.select(Currency).where(Currency.name == "Duplicada QA")).scalar_one_or_none()
+            is None
+        )
+
+
 def test_no_crea_predeterminada_inactiva(application):
     """Una moneda predeterminada debe permanecer activa desde su alta."""
     client = _cliente(application)
@@ -288,9 +311,7 @@ def test_currency_database_default_and_domain_guard_validate_precision(applicati
     from cacao_accounting.contabilidad.currency_guard import CurrencyGuard, CurrencyGuardError
 
     with application.app_context():
-        database.session.execute(
-            Currency.__table__.insert().values(code="ZZZ", name="Moneda Z", active=True, default=False)
-        )
+        database.session.execute(Currency.__table__.insert().values(code="ZZZ", name="Moneda Z", active=True, default=False))
         database.session.commit()
         currency = database.session.execute(database.select(Currency).filter_by(code="ZZZ")).scalar_one()
         assert currency.decimals == 2

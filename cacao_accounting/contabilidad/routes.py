@@ -679,8 +679,18 @@ def nueva_moneda():
             flash_error(error)
         else:
             database.session.add(DATA)
-            database.session.commit()
-            return redirect(url_for(CONTABILIDAD_MONEDAS))
+            try:
+                database.session.commit()
+            except IntegrityError:
+                database.session.rollback()
+                duplicate = database.session.execute(
+                    database.select(Currency.id).where(Currency.code == DATA.code)
+                ).scalar_one_or_none()
+                if duplicate is None:
+                    raise
+                flash(_("El código de moneda ya existe."), "danger")
+            else:
+                return redirect(url_for(CONTABILIDAD_MONEDAS))
 
     return render_template(
         CONTABILIDAD_MONEDA_CREAR_TEMPLATE,
