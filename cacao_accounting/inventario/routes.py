@@ -46,7 +46,7 @@ from cacao_accounting.document_flow import (
 from cacao_accounting.document_identifiers import assign_document_identifier
 
 from cacao_accounting.decorators import exige_acceso_compania, modulo_activo, verifica_acceso, verifica_permiso
-from cacao_accounting.runtime_mode import is_cloud_mode
+from cacao_accounting.runtime_mode import is_cloud_mode, is_desktop_mode
 
 from cacao_accounting.list_filters import apply_list_filters
 
@@ -860,7 +860,7 @@ def inventario_lote(batch_id):
         )
         .limit(1)
     ).scalar_one_or_none()
-    if has_authorized_activity is None:
+    if has_authorized_activity is None and not is_desktop_mode():
         abort(404)
     item = database.session.execute(database.select(Item).filter_by(code=registro.item_code)).scalars().first()
     balances = batch_balance_rows(registro.id, companies=companies)

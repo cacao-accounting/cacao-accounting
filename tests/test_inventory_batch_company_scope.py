@@ -132,6 +132,7 @@ def batch_company_scope_scenario():
                     name="Shared lot item",
                     item_type="goods",
                     is_stock_item=True,
+                    has_batch=True,
                     default_uom="EA",
                 ),
             ]
@@ -140,9 +141,10 @@ def batch_company_scope_scenario():
         item_code = f"ITEM-{suffix}"
         shared_batch = Batch(item_code=item_code, batch_no=f"SHARED-{suffix}")
         beta_batch = Batch(item_code=item_code, batch_no=f"BETA-ONLY-{suffix}")
+        no_evidence_batch = Batch(item_code=item_code, batch_no=f"NO-EVIDENCE-{suffix}")
         warehouse_alpha = Warehouse(code=f"A-{suffix}", name="Alpha warehouse", company=company_alpha)
         warehouse_beta = Warehouse(code=f"B-{suffix}", name="Beta warehouse", company=company_beta)
-        database.session.add_all([shared_batch, beta_batch, warehouse_alpha, warehouse_beta])
+        database.session.add_all([shared_batch, beta_batch, no_evidence_batch, warehouse_alpha, warehouse_beta])
         database.session.flush()
         database.session.add_all(
             [
@@ -194,6 +196,8 @@ def batch_company_scope_scenario():
         ids = {
             "shared_batch": shared_batch.id,
             "beta_batch": beta_batch.id,
+            "no_evidence_batch": no_evidence_batch.id,
+            "item_code": item_code,
             "shared_batch_no": shared_batch.batch_no,
             "beta_batch_no": beta_batch.batch_no,
             "user_id": user_id,
@@ -258,3 +262,36 @@ def test_batch_routes_limit_lists_balances_and_movements_to_authorized_companies
     assert Decimal(movement_row[3]) == Decimal("5")
 
     assert client.get(f"/inventory/batch/{ids['beta_batch']}").status_code == 404
+    assert client.get(f"/inventory/batch/{ids['no_evidence_batch']}").status_code == 404
+
+
+def test_desktop_batch_creation_redirects_to_accessible_detail(batch_company_scope_scenario):
+    """A newly created Desktop batch opens before its first stock movement."""
+    app, ids = batch_company_scope_scenario
+    app.config["MODO_ESCRITORIO"] = True
+    with app.app_context():
+        access = database.session.execute(
+            database.select(RolesAccess)
+            .join(RolesUser, RolesUser.role_id == RolesAccess.rol_id)
+            .join(Modules, Modules.id == RolesAccess.module_id)
+            .where(RolesUser.user_id == ids["user_id"], Modules.module == "inventory")
+        ).scalar_one()
+        access.create = True
+        database.session.commit()
+    client = _authenticated_client(app, ids["user_id"])
+
+    response = client.post(
+        "/inventory/batch/new",
+        data={"item_code": ids["item_code"], "batch_no": "LOTE-DESKTOP-NEW", "is_active": "y"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert "LOTE-DESKTOP-NEW" in body
+    assert "Lote creado correctamente." in body
+    with app.app_context():
+        created = database.session.execute(database.select(Batch).filter_by(batch_no="LOTE-DESKTOP-NEW")).scalar_one()
+        assert not database.session.execute(
+            database.select(StockLedgerEntry.id).filter_by(batch_id=created.id)
+        ).first()
