@@ -292,6 +292,4 @@ def test_desktop_batch_creation_redirects_to_accessible_detail(batch_company_sco
     assert "Lote creado correctamente." in body
     with app.app_context():
         created = database.session.execute(database.select(Batch).filter_by(batch_no="LOTE-DESKTOP-NEW")).scalar_one()
-        assert not database.session.execute(
-            database.select(StockLedgerEntry.id).filter_by(batch_id=created.id)
-        ).first()
+        assert not database.session.execute(database.select(StockLedgerEntry.id).filter_by(batch_id=created.id)).first()
