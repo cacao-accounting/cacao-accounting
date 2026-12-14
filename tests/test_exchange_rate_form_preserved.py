@@ -16,6 +16,25 @@ from cacao_accounting.database import ExchangeRate, database
 pytestmark = pytest.mark.usefixtures("entorno_contable")
 
 
+def test_exchange_rate_currency_fields_use_search_select(authenticated_client):
+    """Currency pickers load real choices on focus and submit currency codes."""
+    client = authenticated_client("admin")
+    response = client.get("/accounting/exchange/new")
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert 'doctype: "currency"' in html
+    assert html.count("preloadOnFocus: true") == 2
+    assert 'name: "origin"' in html
+    assert 'name: "destination"' in html
+    assert 'id="origin" name="origin"' in html
+    assert 'id="destination" name="destination"' in html
+    assert '<datalist id="monedas">' not in html
+
+    options = client.get("/api/search-select?doctype=currency").get_json()["results"]
+    assert {option["value"] for option in options} >= {"NIO", "USD"}
+
+
 def test_alta_rechazada_conserva_origen_y_destino(authenticated_client):
     """El rechazo conserva campos enviados y no agrega evidencia de tasa."""
     with database.session() as session:
@@ -33,8 +52,8 @@ def test_alta_rechazada_conserva_origen_y_destino(authenticated_client):
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert "La moneda origen y destino deben ser diferentes." in html
-    assert re.search(r'id="origin"[^>]*value="NIO"', html)
-    assert re.search(r'id="destination"[^>]*value="NIO"', html)
+    assert 'initialValue: "NIO"' in html
+    assert html.count('initialValue: "NIO"') == 2
     with database.session() as session:
         despues = session.execute(
             database.select(
@@ -57,8 +76,8 @@ def test_edicion_rechazada_conserva_post_y_get_muestra_tasa_actual(app, authenti
     initial = client.get(f"/accounting/exchange/{rate_id}/edit")
     assert initial.status_code == 200
     initial_html = initial.get_data(as_text=True)
-    assert re.search(r'id="origin"[^>]*value="USD"', initial_html)
-    assert re.search(r'id="destination"[^>]*value="NIO"', initial_html)
+    assert 'initialValue: "USD"' in initial_html
+    assert 'initialValue: "NIO"' in initial_html
     assert re.search(r'id="rate"[^>]*value="36(?:\.0+)?"', initial_html)
     assert re.search(r'id="date"[^>]*value="2099-01-01"', initial_html)
 
@@ -70,8 +89,8 @@ def test_edicion_rechazada_conserva_post_y_get_muestra_tasa_actual(app, authenti
     assert rejected.status_code == 200
     html = rejected.get_data(as_text=True)
     assert "La moneda origen y destino deben ser diferentes." in html
-    assert re.search(r'id="origin"[^>]*value="NIO"', html)
-    assert re.search(r'id="destination"[^>]*value="NIO"', html)
+    assert 'initialValue: "NIO"' in html
+    assert html.count('initialValue: "NIO"') == 2
     assert re.search(r'id="rate"[^>]*value="37(?:\.0+)?"', html)
     assert re.search(r'id="date"[^>]*value="2099-01-01"', html)
     with app.app_context():

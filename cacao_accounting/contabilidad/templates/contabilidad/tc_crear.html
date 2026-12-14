@@ -1,27 +1,42 @@
 {% set acceso = permisos(modulo=id_modulo("accounting"), usuario=usuario.id)%}
-{% extends "base.html" %}
-{% block contenido %}
-
-<datalist id="monedas">
-  {% for valor, etiqueta in monedas %}
-  <option value="{{ valor }}">{{ etiqueta }}</option>
-  {% endfor %}
-</datalist>
+{% extends "base.html" %} {% import "transaction_form_macros.html" as tf_macros
+with context %} {% block contenido %}
 
 <nav aria-label="{{ _('Ruta de navegación') }}">
   <ol class="breadcrumb lh-sm">
-    <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark"><i class="bi bi-house"></i> {{ _("Inicio") }}</a></li>
-    <li class="breadcrumb-item"><a href="{{ url_for('contabilidad.conta') }}" class="link-dark">{{ _("Contabilidad") }}</a></li>
-    <li class="breadcrumb-item"><a href="{{ url_for('contabilidad.tasa_cambio') }}" class="link-dark">{{ _("Tasas de Cambio") }}</a></li>
-    <li class="breadcrumb-item active" aria-current="page">{{ _("Nueva Tasa de Cambio") }}</li>
+    <li class="breadcrumb-item">
+      <a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark"
+        ><i class="bi bi-house"></i> {{ _("Inicio") }}</a
+      >
+    </li>
+    <li class="breadcrumb-item">
+      <a href="{{ url_for('contabilidad.conta') }}" class="link-dark"
+        >{{ _("Contabilidad") }}</a
+      >
+    </li>
+    <li class="breadcrumb-item">
+      <a href="{{ url_for('contabilidad.tasa_cambio') }}" class="link-dark"
+        >{{ _("Tasas de Cambio") }}</a
+      >
+    </li>
+    <li class="breadcrumb-item active" aria-current="page">
+      {{ _("Nueva Tasa de Cambio") }}
+    </li>
   </ol>
 </nav>
 
 <div class="ca-card">
   <div class="ca-card-header d-flex justify-content-between align-items-center">
-    <h5 class="ca-card-title mb-0"><i class="bi bi-arrow-left-right me-2"></i> {{ _('Nueva Tasa de Cambio') }}</h5>
+    <h5 class="ca-card-title mb-0">
+      <i class="bi bi-arrow-left-right me-2"></i> {{ _('Nueva Tasa de Cambio')
+      }}
+    </h5>
     <div class="d-flex gap-2">
-      <a href="{{ url_for('contabilidad.tasa_cambio') }}" class="btn btn-outline-danger btn-sm">{{ _('Cancelar') }}</a>
+      <a
+        href="{{ url_for('contabilidad.tasa_cambio') }}"
+        class="btn btn-outline-danger btn-sm"
+        >{{ _('Cancelar') }}</a
+      >
       <button class="btn btn-primary btn-sm" form="form-tc" type="submit">
         <i class="bi bi-save me-1"></i>{{ _('Guardar Tasa') }}
       </button>
@@ -31,20 +46,58 @@
     <form method="post" id="form-tc" class="row g-3">
       {{ form.csrf_token }}
       <div class="col-12 col-md-6">
-        <label class="form-label" for="origin">{{ _('Moneda de origen') }} <span class="text-danger">*</span></label>
-        <input class="form-control form-control-sm" id="origin" name="origin" list="monedas" value="{{ request.form.get('origin', form.origin.data or '') }}" required autocomplete="off">
-        <div class="form-text">{{ _('Moneda cuya unidad se está convirtiendo.') }}</div>
+        <label class="form-label" for="origin"
+          >{{ _('Moneda de origen') }} <span class="text-danger">*</span></label
+        >
+        {{ tf_macros.smart_select( doctype="currency", name="origin",
+        label=_("Moneda de origen"), initial_value=request.form.get("origin",
+        form.origin.data or ""), initial_label=request.form.get("origin",
+        form.origin.data or ""), preload_on_focus=True, required=True,
+        on_select='function(option){ var field =
+        document.getElementById("origin"); if (field) { field.value =
+        option.value; field.dispatchEvent(new Event("input", { bubbles: true
+        })); } }', on_clear='function(){ var field =
+        document.getElementById("origin"); if (field) { field.value = "";
+        field.dispatchEvent(new Event("input", { bubbles: true })); } }' ) }}
+        <div class="form-text">
+          {{ _('Moneda cuya unidad se está convirtiendo.') }}
+        </div>
       </div>
       <div class="col-12 col-md-6">
-        <label class="form-label" for="destination">{{ _('Moneda de destino') }} <span class="text-danger">*</span></label>
-        <input class="form-control form-control-sm" id="destination" name="destination" list="monedas" value="{{ request.form.get('destination', form.destination.data or '') }}" required autocomplete="off">
-        <div class="form-text">{{ _('Moneda en la cual se expresa la equivalencia.') }}</div>
+        <label class="form-label" for="destination"
+          >{{ _('Moneda de destino') }}
+          <span class="text-danger">*</span></label
+        >
+        {{ tf_macros.smart_select( doctype="currency", name="destination",
+        label=_("Moneda de destino"),
+        initial_value=request.form.get("destination", form.destination.data or
+        ""), initial_label=request.form.get("destination", form.destination.data
+        or ""), preload_on_focus=True, required=True,
+        on_select='function(option){ var field =
+        document.getElementById("destination"); if (field) { field.value =
+        option.value; field.dispatchEvent(new Event("input", { bubbles: true
+        })); } }', on_clear='function(){ var field =
+        document.getElementById("destination"); if (field) { field.value = "";
+        field.dispatchEvent(new Event("input", { bubbles: true })); } }' ) }}
+        <div class="form-text">
+          {{ _('Moneda en la cual se expresa la equivalencia.') }}
+        </div>
       </div>
       <div class="col-12 col-md-6">
-        <label class="form-label" for="rate">{{ _('Tasa de cambio') }} <span class="text-danger">*</span></label>
-        {{ form.rate(class="form-control form-control-sm" + (" is-invalid" if form.rate.errors else ""), id="rate", type="number", step="0.000000001", required=True) }}
-        <div class="form-text">{{ _('Cantidad de unidades de la moneda destino por cada unidad de la moneda origen.') }}</div>
-        <div class="form-text">{{ _('Indique cuántas unidades de la moneda destino equivalen a 1 unidad de la moneda origen.') }}</div>
+        <label class="form-label" for="rate"
+          >{{ _('Tasa de cambio') }} <span class="text-danger">*</span></label
+        >
+        {{ form.rate(class="form-control form-control-sm" + (" is-invalid" if
+        form.rate.errors else ""), id="rate", type="number", step="0.000000001",
+        required=True) }}
+        <div class="form-text">
+          {{ _('Cantidad de unidades de la moneda destino por cada unidad de la
+          moneda origen.') }}
+        </div>
+        <div class="form-text">
+          {{ _('Indique cuántas unidades de la moneda destino equivalen a 1
+          unidad de la moneda origen.') }}
+        </div>
         {% if form.rate.errors %}
         <div class="invalid-feedback d-block" role="alert">
           {% for error in form.rate.errors %}
@@ -54,13 +107,25 @@
         {% endif %}
       </div>
       <div class="col-12 col-md-6">
-        <label class="form-label" for="date">{{ _('Fecha') }} <span class="text-danger">*</span></label>
-        {{ form.date(class="form-control form-control-sm", id="date", type="date", required=True) }}
+        <label class="form-label" for="date"
+          >{{ _('Fecha') }} <span class="text-danger">*</span></label
+        >
+        {{ form.date(class="form-control form-control-sm", id="date",
+        type="date", required=True) }}
       </div>
       <div class="col-12">
-        <div id="tc-preview" class="ca-card p-3 bg-light border" role="status" aria-live="polite">
-          <div class="small text-muted mb-1">{{ _('Equivalencia de la tasa') }}</div>
-          <div id="tc-preview-main" class="fw-semibold fs-5 text-dark">{{ _('Complete los campos para ver la equivalencia.') }}</div>
+        <div
+          id="tc-preview"
+          class="ca-card p-3 bg-light border"
+          role="status"
+          aria-live="polite"
+        >
+          <div class="small text-muted mb-1">
+            {{ _('Equivalencia de la tasa') }}
+          </div>
+          <div id="tc-preview-main" class="fw-semibold fs-5 text-dark">
+            {{ _('Complete los campos para ver la equivalencia.') }}
+          </div>
           <div id="tc-preview-detail" class="small text-muted mt-1"></div>
         </div>
       </div>
@@ -69,71 +134,71 @@
 </div>
 
 <script>
-(function () {
-  var origin = document.getElementById('origin');
-  var destination = document.getElementById('destination');
-  var rate = document.getElementById('rate');
-  var previewMain = document.getElementById('tc-preview-main');
-  var previewDetail = document.getElementById('tc-preview-detail');
-  if (!origin || !destination || !rate || !previewMain || !previewDetail) return;
+  (function () {
+    var origin = document.getElementById('origin');
+    var destination = document.getElementById('destination');
+    var rate = document.getElementById('rate');
+    var previewMain = document.getElementById('tc-preview-main');
+    var previewDetail = document.getElementById('tc-preview-detail');
+    if (!origin || !destination || !rate || !previewMain || !previewDetail) return;
 
-  var MSG_COMPLETE = {{ _('Complete los campos para ver la equivalencia.')|tojson }};
-  var MSG_INVALID = {{ _('Ingrese una tasa válida mayor que cero y monedas diferentes.')|tojson }};
-  var MSG_TEMPLATE = {{ _('Cada %(origin)s equivale a %(rate)s %(destination)s.', origin='%(origin)s', rate='%(rate)s', destination='%(destination)s')|tojson }};
+    var MSG_COMPLETE = {{ _('Complete los campos para ver la equivalencia.')|tojson }};
+    var MSG_INVALID = {{ _('Ingrese una tasa válida mayor que cero y monedas diferentes.')|tojson }};
+    var MSG_TEMPLATE = {{ _('Cada %(origin)s equivale a %(rate)s %(destination)s.', origin='%(origin)s', rate='%(rate)s', destination='%(destination)s')|tojson }};
 
-  function normalizeCode(value) {
-    return (value || '').trim().toUpperCase();
-  }
-
-  function formatRate(rawValue) {
-    var raw = (rawValue || '').trim().replace(',', '.');
-    if (!raw) return '';
-    var normalized = raw.replace(/[^0-9.]/g, '');
-    var parts = normalized.split('.');
-    var integerPart = parts[0] || '0';
-    var decimalPart = (parts[1] || '').slice(0, 9).replace(/0+$/, '');
-    return decimalPart ? integerPart + '.' + decimalPart : integerPart;
-  }
-
-  function setPreview(mainText, detailText) {
-    previewMain.textContent = mainText;
-    previewDetail.textContent = detailText || '';
-  }
-
-  function update() {
-    var o = normalizeCode(origin.value);
-    var d = normalizeCode(destination.value);
-    var rawRate = (rate.value || '').trim();
-    var numericRate = Number(rawRate.replace(',', '.'));
-
-    if (!o || !d || !rawRate) {
-      setPreview(MSG_COMPLETE, '');
-      return;
-    }
-    if (o === d || !Number.isFinite(numericRate) || numericRate <= 0) {
-      setPreview(MSG_INVALID, '');
-      return;
+    function normalizeCode(value) {
+      return (value || '').trim().toUpperCase();
     }
 
-    var rateText = formatRate(rawRate);
-    if (!rateText) {
-      setPreview(MSG_INVALID, '');
-      return;
+    function formatRate(rawValue) {
+      var raw = (rawValue || '').trim().replace(',', '.');
+      if (!raw) return '';
+      var normalized = raw.replace(/[^0-9.]/g, '');
+      var parts = normalized.split('.');
+      var integerPart = parts[0] || '0';
+      var decimalPart = (parts[1] || '').slice(0, 9).replace(/0+$/, '');
+      return decimalPart ? integerPart + '.' + decimalPart : integerPart;
     }
 
-    setPreview(
-      '1 ' + o + ' = ' + rateText + ' ' + d,
-      MSG_TEMPLATE.replace('%(origin)s', o).replace('%(rate)s', rateText).replace('%(destination)s', d)
-    );
-  }
+    function setPreview(mainText, detailText) {
+      previewMain.textContent = mainText;
+      previewDetail.textContent = detailText || '';
+    }
 
-  ['input', 'change'].forEach(function (evt) {
-    origin.addEventListener(evt, update);
-    destination.addEventListener(evt, update);
-    rate.addEventListener(evt, update);
-  });
-  update();
-})();
+    function update() {
+      var o = normalizeCode(origin.value);
+      var d = normalizeCode(destination.value);
+      var rawRate = (rate.value || '').trim();
+      var numericRate = Number(rawRate.replace(',', '.'));
+
+      if (!o || !d || !rawRate) {
+        setPreview(MSG_COMPLETE, '');
+        return;
+      }
+      if (o === d || !Number.isFinite(numericRate) || numericRate <= 0) {
+        setPreview(MSG_INVALID, '');
+        return;
+      }
+
+      var rateText = formatRate(rawRate);
+      if (!rateText) {
+        setPreview(MSG_INVALID, '');
+        return;
+      }
+
+      setPreview(
+        '1 ' + o + ' = ' + rateText + ' ' + d,
+        MSG_TEMPLATE.replace('%(origin)s', o).replace('%(rate)s', rateText).replace('%(destination)s', d)
+      );
+    }
+
+    ['input', 'change'].forEach(function (evt) {
+      origin.addEventListener(evt, update);
+      destination.addEventListener(evt, update);
+      rate.addEventListener(evt, update);
+    });
+    update();
+  })();
 </script>
 
 {% endblock %}
