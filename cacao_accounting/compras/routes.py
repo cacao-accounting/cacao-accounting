@@ -61,6 +61,7 @@ from cacao_accounting.compras.purchase_sourcing_service import (
 )
 
 from cacao_accounting.database import (
+    CompanyParty,
     DocumentRelation,
     ImportLandedCost,
     Item,
@@ -1687,11 +1688,19 @@ def compras_proveedor_lista():
         filtrar_parties_por_companias(
             database.select(Party).filter(Party.is_supplier.is_(True)),
             authorized,
+            include_inactive=True,
         ),
         include_status=False,
     )
+    membership_rows = database.session.execute(
+        database.select(CompanyParty.party_id, CompanyParty.is_active).where(CompanyParty.company.in_(authorized))
+    ).all()
+    active_party_ids = {party_id for party_id, active in membership_rows if active}
+    inactive_party_ids = {party_id for party_id, _active in membership_rows} - active_party_ids
     titulo = _("Listado de Proveedores") + " - " + APPNAME
-    return render_template("compras/proveedor_lista.html", consulta=consulta, titulo=titulo)
+    return render_template(
+        "compras/proveedor_lista.html", consulta=consulta, titulo=titulo, inactive_party_ids=inactive_party_ids
+    )
 
 
 @compras.route("/purchase-reconciliation")
@@ -1786,7 +1795,7 @@ def compras_proveedor(supplier_id):
     # #1525: el detalle solo se muestra si el usuario consulta compras en una
     # de las compañías vinculadas al tercero.
     authorized_companies = _authorized_companies(("purchases",))
-    if not tercero_tiene_vinculo_autorizado(registro[0].id, authorized_companies):
+    if not tercero_tiene_vinculo_autorizado(registro[0].id, authorized_companies, include_inactive=True):
         abort(403)
     titulo = registro[0].name + " - " + APPNAME
     detail = build_party_detail_context(registro[0], authorized_companies)

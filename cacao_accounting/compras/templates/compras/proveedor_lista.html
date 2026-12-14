@@ -30,6 +30,7 @@
         <th scope="col">{{ _("Nombre") }}</th>
         <th scope="col">{{ _('Nombre Comercial') }}</th>
         <th scope="col">{{ _('RUC / ID Fiscal') }}</th>
+        <th scope="col">{{ _('Estado') }}</th>
       </tr>
     </thead>
     <tbody>
@@ -39,6 +40,7 @@
         <td>{{ item.name }}</td>
         <td>{{ item.comercial_name or "-" }}</td>
         <td>{{ item.tax_id or "-" }}</td>
+        <td>{% if item.id in inactive_party_ids %}{{ _('Inactivo') }}{% else %}{{ _('Activo') }}{% endif %}</td>
       </tr>
       {%- endfor %}
     </tbody>

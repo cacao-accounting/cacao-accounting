@@ -35,7 +35,7 @@ NATIONALITY_LABELS: dict[str, LazyText] = {"national": _l("Nacional"), "foreign"
 PERSON_TYPE_LABELS: dict[str, LazyText] = {"natural": _l("Natural"), "juridical": _l("Jurídica")}
 
 
-def filtrar_parties_por_companias(query: Any, companies: Iterable[str]) -> Any:
+def filtrar_parties_por_companias(query: Any, companies: Iterable[str], *, include_inactive: bool = False) -> Any:
     """Limita una consulta de Party a los tercero vinculados a compañías concretas.
 
     Los terceros son registros globales; su aislamiento comercial vive en los
@@ -46,31 +46,24 @@ def filtrar_parties_por_companias(query: Any, companies: Iterable[str]) -> Any:
     autorizadas = [str(company) for company in companies if str(company).strip()]
     if not autorizadas:
         return query.where(database.false())
-    return query.where(
-        Party.id.in_(
-            database.select(CompanyParty.party_id).where(
-                CompanyParty.company.in_(autorizadas),
-                CompanyParty.is_active.is_(True),
-            )
-        )
-    )
+    membership = database.select(CompanyParty.party_id).where(CompanyParty.company.in_(autorizadas))
+    if not include_inactive:
+        membership = membership.where(CompanyParty.is_active.is_(True))
+    return query.where(Party.id.in_(membership))
 
 
-def tercero_tiene_vinculo_autorizado(party_id: str, companies: Iterable[str]) -> bool:
-    """Indica si un tercero tiene un vínculo activo en alguna compañía autorizada."""
+def tercero_tiene_vinculo_autorizado(party_id: str, companies: Iterable[str], *, include_inactive: bool = False) -> bool:
+    """Indica si un tercero tiene vínculo en alguna compañía autorizada."""
     autorizadas = [str(company) for company in companies]
     if not autorizadas:
         return False
-    return (
-        database.session.execute(
-            database.select(CompanyParty.id).where(
-                CompanyParty.party_id == party_id,
-                CompanyParty.company.in_(autorizadas),
-                CompanyParty.is_active.is_(True),
-            )
-        ).first()
-        is not None
+    membership = database.select(CompanyParty.id).where(
+        CompanyParty.party_id == party_id,
+        CompanyParty.company.in_(autorizadas),
     )
+    if not include_inactive:
+        membership = membership.where(CompanyParty.is_active.is_(True))
+    return database.session.execute(membership).first() is not None
 
 
 def companias_autorizadas_por_accion(module: str, action: str) -> list[str]:

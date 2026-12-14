@@ -302,6 +302,48 @@ def test_party_detail_context_omits_other_company_settings(
 
 
 @pytest.mark.parametrize(
+    ("user_id", "list_path", "detail_path", "party_id_key", "name"),
+    [
+        (
+            "party_purchase_reader",
+            "/buying/supplier/list",
+            "/buying/supplier/{party_id}",
+            "supplier_shared",
+            "Proveedor Compartido",
+        ),
+        ("party_sales_reader", "/sales/customer/list", "/sales/customer/{party_id}", "customer_shared", "Cliente Compartido"),
+    ],
+)
+def test_inactive_party_remains_visible_and_detail_can_reactivate(
+    party_read_scope_app, user_id: str, list_path: str, detail_path: str, party_id_key: str, name: str
+):
+    """Inactive company membership remains visible within grant scope for reactivation."""
+    app, ids = party_read_scope_app
+    with app.app_context():
+        membership = database.session.execute(
+            database.select(CompanyParty).where(CompanyParty.company == "cacao", CompanyParty.party_id == ids[party_id_key])
+        ).scalar_one()
+        membership.is_active = False
+        database.session.commit()
+
+    client = _authenticated_client(app, user_id)
+    listing = client.get(list_path)
+    assert listing.status_code == 200
+    assert name in listing.get_data(as_text=True)
+    assert "Inactivo" in listing.get_data(as_text=True)
+
+    detail = client.get(detail_path.format(party_id=ids[party_id_key]))
+    assert detail.status_code == 200
+    assert '"is_active": false' in detail.get_data(as_text=True)
+    with app.app_context():
+        membership = database.session.execute(
+            database.select(CompanyParty).where(CompanyParty.company == "cacao", CompanyParty.party_id == ids[party_id_key])
+        ).scalar_one()
+        membership.is_active = True
+        database.session.commit()
+
+
+@pytest.mark.parametrize(
     "case",
     [
         pytest.param(

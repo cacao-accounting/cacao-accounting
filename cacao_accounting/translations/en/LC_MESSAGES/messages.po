@@ -29487,3 +29487,12 @@ msgstr "Checking code..."
 #: cacao_accounting/contabilidad/templates/contabilidad/proyecto_crear.html
 msgid "No se pudo verificar el código. Se validará al guardar."
 msgstr "The code could not be verified. It will be validated when saving."
+
+msgid "Estado"
+msgstr "Status"
+
+msgid "Inactivo"
+msgstr "Inactive"
+
+msgid "Activo"
+msgstr "Active"
