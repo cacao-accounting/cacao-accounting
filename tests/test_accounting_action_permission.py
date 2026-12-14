@@ -188,3 +188,20 @@ def test_currency_creation_works_with_create_permission(accounting_action_scenar
             database.session.execute(database.select(Currency).filter_by(code=ids["currency_code"])).scalar_one_or_none()
             is not None
         )
+
+
+def test_duplicate_currency_code_keeps_form_and_reports_validation(accounting_action_scenario):
+    """A duplicate currency code is a correctable form error and creates no row."""
+    app, ids = accounting_action_scenario
+    client = _authenticated_client(app, ids["creator"])
+    response = client.post(
+        CURRENCY_NEW_PATH,
+        data={"code": "NIO", "name": "Moneda duplicada", "decimals": "2"},
+    )
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert "El código de moneda ya existe." in body
+    assert "Moneda duplicada" in body
+    with app.app_context():
+        assert database.session.query(Currency).filter_by(code="NIO").count() == 1

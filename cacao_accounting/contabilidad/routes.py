@@ -4300,13 +4300,20 @@ def nuevo_comprobante():
             flash(_("Comprobante contable guardado como borrador."), "success")
             return redirect(url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=journal.id))
 
+    from cacao_accounting.company_context import get_active_company
+
     TITULO = _("Nuevo Comprobante Contable") + " - " + APPNAME
     is_closing = request.args.get("isclosing", "").lower() in {"1", "true", "yes", "on"}
-    initial_journal = {"is_closing": True} if is_closing else None
+    selected_company = get_active_company(request.form.get("company") if request.method == "POST" else None)
+    initial_journal: dict[str, object] = {}
+    if selected_company:
+        initial_journal.update(company=selected_company, company_label=_company_label(selected_company))
+    if is_closing:
+        initial_journal["is_closing"] = True
     return render_template(
         "contabilidad/journal_nuevo.html",
         titulo=TITULO,
-        initial_journal=initial_journal,
+        initial_journal=initial_journal or None,
         submit_url=url_for("contabilidad.nuevo_comprobante"),
         cancel_url=url_for("contabilidad.conta"),
         currencies=obtener_lista_monedas_activas(),
