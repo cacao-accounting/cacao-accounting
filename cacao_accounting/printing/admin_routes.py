@@ -209,7 +209,7 @@ def publish_template(template_id: int):
             template.template_body,
             template.stylesheet_body,
             template.document_type,
-            validate_pdf=template.is_fixed_size,
+            validate_pdf=template.is_fixed_size and not is_desktop_mode(),
             paper_size=template.paper_size,
             orientation=template.orientation,
             is_fixed_size=template.is_fixed_size,
