@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.database import Accounts, Modules, Tax, TaxTemplate, database
+from cacao_accounting.database import Modules, Tax, TaxTemplate, database
 
 
 @pytest.fixture
