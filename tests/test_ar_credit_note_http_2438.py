@@ -503,8 +503,8 @@ def _create_ap_credit_note(client, seed: dict[str, str], invoice_id: str, marker
     return note_id
 
 
-def _create_ap_debit_note(client, seed: dict[str, str], invoice_id: str, marker: str, posting_date: str) -> str:
-    """Create and post a debit note linked to the original payable invoice."""
+def _post_ap_debit_note(client, seed: dict[str, str], invoice_id: str, marker: str, posting_date: str):
+    """Submit the debit-note form linked to the original payable invoice."""
     response = client.post(
         f"/buying/purchase-invoice/new?document_type=purchase_debit_note&from_invoice={invoice_id}",
         data={
@@ -524,6 +524,12 @@ def _create_ap_debit_note(client, seed: dict[str, str], invoice_id: str, marker:
         follow_redirects=True,
     )
     assert response.status_code == 200
+    return response
+
+
+def _create_ap_debit_note(client, seed: dict[str, str], invoice_id: str, marker: str, posting_date: str) -> str:
+    """Create and post a debit note linked to the original payable invoice."""
+    _post_ap_debit_note(client, seed, invoice_id, marker, posting_date)
     with client.application.app_context():
         note = database.session.execute(select(PurchaseInvoice).filter_by(supplier_invoice_no=marker)).scalar_one()
         note_id = str(note.id)
@@ -536,6 +542,19 @@ def _create_ap_debit_note(client, seed: dict[str, str], invoice_id: str, marker:
         assert note.reversal_of == invoice_id
         assert note.grand_total == Decimal("1000")
     return note_id
+
+
+def test_nota_debito_ap_confirma_su_tipo_documental(entorno_contable_sqlite_persistente):
+    """Una nota de débito de compra confirma el documento creado y no una factura."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    seed = _prepare_ap(app, uuid4().hex[:8].upper())
+    client = _client(app, seed)
+    invoice_id = _create_ap_invoice(client, seed, f"AP-DN-{uuid4().hex[:8]}", Decimal("1000"))
+
+    response = _post_ap_debit_note(client, seed, invoice_id, f"AP-DN-{uuid4().hex[:8]}", "2026-05-20")
+
+    assert "Nota de débito de compra creada correctamente." in response.get_data(as_text=True)
 
 
 @pytest.mark.parametrize(
