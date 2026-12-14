@@ -172,6 +172,8 @@ def _create_note(client, ids: dict[str, str]) -> str | None:
         follow_redirects=False,
     )
     assert response.status_code == 302, response.get_data(as_text=True)
+    created_page = client.get(response.headers["Location"])
+    assert "Nota de crédito de compra creada correctamente." in created_page.get_data(as_text=True)
     location = response.headers["Location"].rstrip("/")
     return location.rsplit("/", 1)[-1] if location else None
 

@@ -307,7 +307,7 @@ def _crear_nota_por_http(app, datos: dict[str, object]) -> str:
         cuerpo = html.unescape(respuesta.get_data(as_text=True))
         raise AssertionError(f"el POST de creación no redirige ({respuesta.status_code}): {cuerpo[:4000]}")
     cuerpo = html.unescape(client.get(respuesta.headers["Location"]).get_data(as_text=True))
-    assert "Factura de compra creada correctamente." in cuerpo, cuerpo[:4000]
+    assert "Nota de crédito de compra creada correctamente." in cuerpo, cuerpo[:4000]
     with app.app_context():
         nota = (
             database.session.execute(

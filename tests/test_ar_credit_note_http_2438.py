@@ -144,6 +144,8 @@ def _create_credit_note(client, seed: dict[str, str], invoice_id: str, marker: s
         },
     )
     assert response.status_code == 302
+    created_page = client.get(response.headers["Location"])
+    assert "Nota de crédito de venta creada correctamente." in created_page.get_data(as_text=True)
     with client.application.app_context():
         note = database.session.execute(select(SalesInvoice).filter_by(remarks=marker)).scalar_one()
         note_id = str(note.id)

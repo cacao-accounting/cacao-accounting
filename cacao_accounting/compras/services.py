@@ -3879,7 +3879,11 @@ def _create_purchase_invoice_from_request():
         _validate_purchase_invoice_source(factura, invoice_items)
         _finalize_purchase_invoice(factura, total, context)
         database.session.commit()
-        flash(_("Factura de compra creada correctamente."), "success")
+        success_message = {
+            PURCHASE_DEBIT_NOTE: _("Nota de débito de compra creada correctamente."),
+            PURCHASE_CREDIT_NOTE: _("Nota de crédito de compra creada correctamente."),
+        }.get(factura.document_type, _("Factura de compra creada correctamente."))
+        flash(success_message, "success")
         return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=factura.id))
     except (ValueError, DocumentFlowError) as exc:
         database.session.rollback()

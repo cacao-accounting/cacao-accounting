@@ -13150,6 +13150,12 @@ msgstr "The physical return note requires a receipt return."
 msgid "Factura de compra creada correctamente."
 msgstr "Purchase invoice created successfully."
 
+msgid "Nota de débito de compra creada correctamente."
+msgstr "Purchase debit note created successfully."
+
+msgid "Nota de crédito de compra creada correctamente."
+msgstr "Purchase credit note created successfully."
+
 #: cacao_accounting/compras/services.py:2945
 msgid "Factura de compra actualizada correctamente."
 msgstr "Purchase Invoice updated successfully."
@@ -26282,6 +26288,15 @@ msgstr "Delivery Note updated successfully."
 #: cacao_accounting/ventas/services.py:2261
 msgid "Factura de venta creada correctamente."
 msgstr "Sales invoice created successfully."
+
+msgid "Nota de crédito de venta creada correctamente."
+msgstr "Sales credit note created successfully."
+
+msgid "Nota de débito de venta creada correctamente."
+msgstr "Sales debit note created successfully."
+
+msgid "Devolución de venta creada correctamente."
+msgstr "Sales return created successfully."
 
 #: cacao_accounting/ventas/services.py:2401
 msgid "Factura de venta actualizada correctamente."

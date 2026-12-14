@@ -3284,7 +3284,12 @@ def _create_sales_invoice_from_form():
         _persist_sales_invoice_fiscal_snapshot(factura)
         stock_warnings = sales_invoice_stock_warning_messages(factura, items)
         database.session.commit()
-        flash(_("Factura de venta creada correctamente."), "success")
+        success_message = {
+            "sales_credit_note": _("Nota de crédito de venta creada correctamente."),
+            "sales_debit_note": _("Nota de débito de venta creada correctamente."),
+            "sales_return": _("Devolución de venta creada correctamente."),
+        }.get(factura.document_type, _("Factura de venta creada correctamente."))
+        flash(success_message, "success")
         for warning in stock_warnings:
             flash(_(warning), "warning")
         return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=factura.id))
