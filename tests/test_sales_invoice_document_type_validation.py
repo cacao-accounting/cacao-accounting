@@ -34,7 +34,8 @@ def test_post_de_creacion_rechaza_subtipo_desconocido_sin_persistir(entorno_cont
         data={"document_type": "unknown_type", "remarks": marker},
     )
 
-    assert response.status_code == 302
+    assert response.status_code == 200
+    assert "El tipo de documento de venta no es válido." in response.get_data(as_text=True)
     with app.app_context():
         documents = database.session.execute(select(SalesInvoice.id).where(SalesInvoice.remarks == marker)).all()
     assert documents == []

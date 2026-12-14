@@ -3296,7 +3296,7 @@ def _create_sales_invoice_from_form():
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
-        return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=factura.id if factura else ""))
+        return None
 
 
 def _sales_reversal_source(document_type: str) -> str | None:

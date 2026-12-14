@@ -101,3 +101,26 @@ def test_factura_creada_y_editada_actualiza_nombre_del_cliente(entorno_contable_
         assert invoice.customer_id == second_id
         assert invoice.customer_name == f"Cliente 1805B-{suffix}"
         assert invoice.grand_total == Decimal("10")
+
+
+def test_alta_sin_lineas_validas_retorna_formulario_y_conserva_datos(entorno_contable_aislado):
+    """Un POST rechazado muestra el error en el formulario sin perder lo capturado."""
+    app = entorno_contable_aislado.app
+    customer_id = _customer(app, f"1805-ERR-{uuid4().hex[:8]}")
+    remarks = f"FACTURA-RECHAZADA-{uuid4().hex[:8]}"
+    payload = {
+        **_form(customer_id, remarks),
+        "item_code_0": "",
+        "item_name_0": "Linea incompleta",
+        "qty_0": "3",
+    }
+
+    response = _cliente(app).post("/sales/sales-invoice/new", data=payload, follow_redirects=True)
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert "El documento requiere al menos una línea." in body
+    assert remarks in body
+    assert "Linea incompleta" in body
+    with app.app_context():
+        assert database.session.execute(select(SalesInvoice).filter_by(remarks=remarks)).scalar_one_or_none() is None

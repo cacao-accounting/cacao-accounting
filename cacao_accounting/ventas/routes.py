@@ -2461,7 +2461,49 @@ def ventas_factura_venta_nuevo():
         header["posting_date"] = str(date.today())
         transaction_config["initialHeader"] = header
     if request.method == "POST":
-        return _create_sales_invoice_from_form()
+        response = _create_sales_invoice_from_form()
+        if response is not None:
+            return response
+        transaction_config["initialHeader"] = {
+            **transaction_config.get("initialHeader", {}),
+            **{
+                key: request.form[key]
+                for key in ("company", "customer_id", "transaction_currency", "posting_date", "warehouse", "remarks")
+                if request.form.get(key) is not None
+            },
+        }
+        line_fields = (
+            "item_code",
+            "item_name",
+            "description",
+            "uom",
+            "qty",
+            "rate",
+            "discount_percentage",
+            "amount",
+            "batch_id",
+            "serial_no",
+            "warehouse",
+            "cost_center",
+            "unit",
+            "project",
+            "remarks",
+            "source_type",
+            "source_id",
+            "source_item_id",
+        )
+        line_indexes = sorted(
+            {
+                key.rsplit("_", 1)[1]
+                for key in request.form
+                if "_" in key and key.rsplit("_", 1)[1].isdigit() and key.rsplit("_", 1)[0] in line_fields
+            },
+            key=int,
+        )
+        if line_indexes:
+            transaction_config["initialLines"] = [
+                {field: request.form.get(f"{field}_{index}", "") for field in line_fields} for index in line_indexes
+            ]
     return render_template(
         "ventas/factura_venta_nuevo.html",
         form=formulario,
