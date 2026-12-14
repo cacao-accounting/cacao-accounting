@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block contenido %}
 {% import "transaction_form_macros.html" as tf_macros with context %}
+{% set reposicion_url = url_for("bancos.caja_chica_reposicion_nueva") %}
 <div class="ca-card">
   <div class="ca-card-header"><h5 class="ca-card-title">{{ _('Nueva reposición de Caja Chica') }}</h5></div>
   <form method="post" class="row g-3 p-3">
@@ -48,7 +49,7 @@
           initial_value=selected_fund,
           initial_label=selected_fund_label,
           locked_expr="false",
-          on_select='function(opt){ var el = document.getElementById("pc_currency"); if (el) el.value = opt.currency || ""; var company = document.getElementById("company"); var c = company ? company.value : ""; if (opt.value) { window.location = "{{ url_for("bancos.caja_chica_reposicion_nueva") }}?petty_cash_id=" + encodeURIComponent(opt.value) + (c ? "&company=" + encodeURIComponent(c) : ""); } }'
+          on_select='function(opt){ var el = document.getElementById("pc_currency"); if (el) el.value = opt.currency || ""; var company = document.getElementById("company"); var c = company ? company.value : ""; if (opt.value) { window.location = "' ~ reposicion_url ~ '?petty_cash_id=" + encodeURIComponent(opt.value) + (c ? "&company=" + encodeURIComponent(c) : ""); } }'
       ) }}
     </div>
     <div class="col-md-4">

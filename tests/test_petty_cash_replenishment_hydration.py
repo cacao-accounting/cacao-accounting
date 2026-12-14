@@ -208,6 +208,8 @@ def test_selector_fondo_mantiene_su_callback_alpine_completo(caja_reposicion_hid
     assert parser.callback is not None
     assert 'document.getElementById("pc_currency")' in parser.callback
     assert "window.location" in parser.callback
+    assert "{{" not in parser.callback
+    assert "/cash_management/petty-cash-replenishment/new?petty_cash_id=" in parser.callback
 
 
 def test_reposicion_nueva_sin_query_params_deja_controles_vacios(caja_reposicion_hidratacion):
