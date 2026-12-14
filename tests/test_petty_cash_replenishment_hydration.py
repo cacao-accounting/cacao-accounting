@@ -11,6 +11,7 @@ pendientes de ese fondo; sin query params los controles deben quedar vacíos.
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
 import re
 from datetime import date
 from decimal import Decimal
@@ -176,6 +177,37 @@ def test_reposicion_nueva_hidrata_compania_fondo_y_gastos(caja_reposicion_hidrat
     assert re.search(r'id="pc_currency"[^>]*value="NIO"', cuerpo)
     assert "Taxi aeropuerto cliente" in cuerpo
     assert "45.50" in cuerpo
+
+
+def test_selector_fondo_mantiene_su_callback_alpine_completo(caja_reposicion_hidratacion):
+    """El callback de selección conserva su destino dentro del atributo x-data."""
+
+    class SmartSelectParser(HTMLParser):
+        """Capture x-data from the petty-cash smart select root element."""
+
+        def __init__(self):
+            super().__init__()
+            self.callback = None
+
+        def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
+            if "ca-smart-select" not in attributes.get("class", ""):
+                return
+            data = attributes.get("x-data", "")
+            if 'name: "petty_cash_id"' in data:
+                self.callback = data
+
+    application, _ids = caja_reposicion_hidratacion
+    client = application.test_client()
+    _iniciar(client)
+    response = client.get("/cash_management/petty-cash-replenishment/new?company=cacao")
+    parser = SmartSelectParser()
+    parser.feed(response.get_data(as_text=True))
+
+    assert response.status_code == 200
+    assert parser.callback is not None
+    assert 'document.getElementById("pc_currency")' in parser.callback
+    assert "window.location" in parser.callback
 
 
 def test_reposicion_nueva_sin_query_params_deja_controles_vacios(caja_reposicion_hidratacion):
