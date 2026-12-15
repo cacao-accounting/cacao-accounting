@@ -2381,6 +2381,78 @@ def ventas_entrega_cancel(note_id: str):
     return redirect(url_for(_ENDPOINT_ENTREGA, note_id=note_id))
 
 
+_SALES_INVOICE_FORM_HEADER_FIELDS: dict[str, tuple[str, ...]] = {
+    "company": ("company",),
+    "naming_series": ("naming_series",),
+    "posting_date": ("posting_date",),
+    "party": ("customer_id",),
+    "warehouse": ("warehouse",),
+    "remarks": ("remarks",),
+}
+
+_SALES_INVOICE_FORM_LINE_FIELDS = (
+    "item_code",
+    "item_name",
+    "description",
+    "uom",
+    "qty",
+    "rate",
+    "discount_percentage",
+    "amount",
+    "batch_id",
+    "serial_no",
+    "warehouse",
+    "cost_center",
+    "unit",
+    "project",
+    "remarks",
+    "source_type",
+    "source_id",
+    "source_item_id",
+)
+
+
+def _sales_invoice_rejected_header(formulario) -> dict[str, str]:
+    """Restaura el encabezado enviado con las claves que consume transactionForm.
+
+    El formulario publica ``currency`` y ``customer_id``, pero ``transaction-form.js``
+    mantiene el estado en ``header.currency`` y ``header.party``. Sin esta traducción
+    un rechazo de validación vacía ambos campos aunque el usuario los haya capturado.
+    """
+    header: dict[str, str] = {}
+    for target, names in _SALES_INVOICE_FORM_HEADER_FIELDS.items():
+        value = next((request.form[name] for name in names if name in request.form), "")
+        if value:
+            header[target] = value
+    currency = request.form.get("transaction_currency") or request.form.get("currency") or ""
+    if currency:
+        header["currency"] = currency
+    customer_id = header.get("party")
+    if customer_id:
+        customer = database.session.get(Party, customer_id)
+        header["party_type"] = "customer"
+        header["party_label"] = customer.name if customer else ""
+    series = header.get("naming_series")
+    if series:
+        header["naming_series_label"] = dict(formulario.naming_series.choices).get(series, "")
+    return header
+
+
+def _sales_invoice_rejected_lines() -> list[dict[str, str]]:
+    """Reconstruye las líneas enviadas para volver a mostrarlas tras un rechazo."""
+    indexes = sorted(
+        {
+            key.rsplit("_", 1)[1]
+            for key in request.form
+            if "_" in key and key.rsplit("_", 1)[1].isdigit() and key.rsplit("_", 1)[0] in _SALES_INVOICE_FORM_LINE_FIELDS
+        },
+        key=int,
+    )
+    return [
+        {field: request.form.get(f"{field}_{index}", "") for field in _SALES_INVOICE_FORM_LINE_FIELDS} for index in indexes
+    ]
+
+
 @ventas.route("/sales-invoice/new", methods=["GET", "POST"])
 @modulo_activo("sales")
 @login_required
@@ -2466,44 +2538,11 @@ def ventas_factura_venta_nuevo():
             return response
         transaction_config["initialHeader"] = {
             **transaction_config.get("initialHeader", {}),
-            **{
-                key: request.form[key]
-                for key in ("company", "customer_id", "transaction_currency", "posting_date", "warehouse", "remarks")
-                if request.form.get(key) is not None
-            },
+            **_sales_invoice_rejected_header(formulario),
         }
-        line_fields = (
-            "item_code",
-            "item_name",
-            "description",
-            "uom",
-            "qty",
-            "rate",
-            "discount_percentage",
-            "amount",
-            "batch_id",
-            "serial_no",
-            "warehouse",
-            "cost_center",
-            "unit",
-            "project",
-            "remarks",
-            "source_type",
-            "source_id",
-            "source_item_id",
-        )
-        line_indexes = sorted(
-            {
-                key.rsplit("_", 1)[1]
-                for key in request.form
-                if "_" in key and key.rsplit("_", 1)[1].isdigit() and key.rsplit("_", 1)[0] in line_fields
-            },
-            key=int,
-        )
-        if line_indexes:
-            transaction_config["initialLines"] = [
-                {field: request.form.get(f"{field}_{index}", "") for field in line_fields} for index in line_indexes
-            ]
+        rejected_lines = _sales_invoice_rejected_lines()
+        if rejected_lines:
+            transaction_config["initialLines"] = rejected_lines
     return render_template(
         "ventas/factura_venta_nuevo.html",
         form=formulario,

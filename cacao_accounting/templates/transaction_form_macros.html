@@ -199,6 +199,8 @@
           load_on_filter_change=True,
           default_after_ms=1500,
           required=True,
+          initial_value_expr="header.naming_series",
+          initial_label_expr="header.naming_series_label",
           x_model="header.naming_series"
       ) }}
     </div>
