@@ -279,10 +279,9 @@ def _assert_excess_credit_rejected(app, client, seed: dict[str, str], invoice_id
             "source_item_id_0": source_line_id,
         },
     )
-    assert excessive.status_code == 302
-    with client.session_transaction() as session:
-        flashes = session.get("_flashes", [])
-    assert any("pendiente disponible" in message.lower() for _category, message in flashes), flashes
+    # El alta rechazada re-renderiza el formulario con el error en el cuerpo (#2631): no redirige a un detalle inexistente.
+    assert excessive.status_code == 200
+    assert "excede el pendiente disponible" in excessive.get_data(as_text=True)
     with app.app_context():
         assert (
             database.session.scalar(select(func.count(SalesInvoice.id)).where(SalesInvoice.reversal_of == invoice_id))
@@ -765,10 +764,9 @@ def test_nota_credito_no_puede_exceder_el_saldo_de_la_factura(entorno_contable_s
             "source_item_id_0": source_line_id,
         },
     )
-    assert response.status_code == 302
-    with client.session_transaction() as session:
-        flashes = session.get("_flashes", [])
-    assert any("excede el pendiente disponible" in message for _category, message in flashes)
+    # El alta rechazada re-renderiza el formulario con el error en el cuerpo (#2631): la nota no se persiste.
+    assert response.status_code == 200
+    assert "excede el pendiente disponible" in response.get_data(as_text=True)
     with app.app_context():
         assert database.session.execute(select(SalesInvoice).filter_by(remarks=marker)).scalar_one_or_none() is None
 

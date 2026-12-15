@@ -51,11 +51,6 @@ class EspecificacionAlta:
     cabecera: type
     datos_extra: dict[str, str]
 
-    @property
-    def redirige_al_fallar(self) -> bool:
-        """La factura redirige al detalle revertido en lugar de re-renderizar el formulario."""
-        return self.documento == "factura de venta"
-
 
 ESPECIFICACIONES = [
     pytest.param(
@@ -153,14 +148,6 @@ def _crear_item_no_vendible(entorno_contable, *, activo: bool, vendible: bool) -
         return item.code
 
 
-def _flash_del_cliente(cliente) -> str:
-    """Devuelve los mensajes flash pendientes en la sesión del cliente indicado."""
-    with cliente.session_transaction() as sesion:
-        mensajes = " ".join(str(mensaje) for _, mensaje in sesion.get("_flashes", []))
-        sesion["_flashes"] = []
-    return mensajes
-
-
 def _reparar_estado_compartido(entorno_contable) -> None:
     """Restaura el estado compartido del worker que otras pruebas pueden alterar.
 
@@ -252,14 +239,10 @@ def test_alta_manual_rechaza_articulo_no_vendible(entorno_contable, authenticate
     cliente = authenticated_client()
     respuesta = cliente.post(especificacion.ruta, data=formulario)
 
-    if especificacion.redirige_al_fallar:
-        assert respuesta.status_code == 302, "La factura debe responder con una redirección controlada, nunca 500."
-        # El flash queda pendiente porque el destino redirigido ya no existe; se lee de la sesión.
-        mensaje_flash = _flash_del_cliente(cliente)
-    else:
-        assert respuesta.status_code == 200, "El alta manual debe responder con el formulario y un error controlado."
-        # El re-render consume el flash y lo pinta en el cuerpo de la respuesta.
-        mensaje_flash = respuesta.get_data(as_text=True)
+    # Todo rechazo de alta re-renderiza el formulario con el error (#2631): nunca redirige ni devuelve 500.
+    assert respuesta.status_code == 200, "El alta manual debe responder con el formulario y un error controlado."
+    # El re-render consume el flash y lo pinta en el cuerpo de la respuesta.
+    mensaje_flash = respuesta.get_data(as_text=True)
     assert MENSAJE_NO_VENDIBLE in mensaje_flash, "El error debe informar que el artículo no está habilitado para venta."
 
     with app.app_context():

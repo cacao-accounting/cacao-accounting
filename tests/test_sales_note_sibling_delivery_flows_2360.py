@@ -403,8 +403,9 @@ def test_creacion_rechaza_entrega_hermana_sin_mutar_evidencia(flujo_entregas_her
 
     response = client.post(RUTA_NUEVA, data=_formulario_nota(sources, sources["delivery_b_id"]))
 
-    assert response.status_code == 302
-    assert any("no pertenece al flujo de la factura origen" in message for message in _mensajes_flash(client))
+    # El alta rechazada re-renderiza el formulario y pinta el error en el cuerpo (#2631).
+    assert response.status_code == 200
+    assert "no pertenece al flujo de la factura origen" in response.get_data(as_text=True)
     with app.app_context():
         despues_facturas = database.session.execute(database.select(SalesInvoice.id)).scalars().all()
         assert despues_facturas == antes["facturas"]

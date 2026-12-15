@@ -47,8 +47,6 @@ class EspecificacionWriter:
     ruta_edicion: str
     ruta_duplicacion: str
     con_bodega: bool = False
-    estado_alta_rechazada: int = 200
-    mensaje_alta_en_flash: bool = False
 
 
 ESPECIFICACIONES = [
@@ -98,8 +96,6 @@ ESPECIFICACIONES = [
             ruta_alta="/sales/sales-invoice/new",
             ruta_edicion="/sales/sales-invoice/{id}/edit",
             ruta_duplicacion="/sales/sales-invoice/{id}/duplicate",
-            estado_alta_rechazada=302,
-            mensaje_alta_en_flash=True,
         ),
         id="sales_invoice",
     ),
@@ -227,8 +223,9 @@ def test_alta_rechaza_proveedor(entorno_contable_aislado, terceros, especificaci
 
     respuesta = cliente.post(especificacion.ruta_alta, data=datos)
 
-    assert respuesta.status_code == especificacion.estado_alta_rechazada
-    cuerpo = _mensajes(cliente) if especificacion.mensaje_alta_en_flash else respuesta.get_data(as_text=True)
+    # El alta rechazada re-renderiza el formulario con el error en el cuerpo (#2631).
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.get_data(as_text=True)
     assert MENSAJE_ROL in cuerpo
     with entorno_contable_aislado.app.app_context():
         assert (
