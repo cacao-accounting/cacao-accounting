@@ -200,8 +200,14 @@ def test_manual_projection_reports_missing_exchange_rate_without_losing_entry(mo
 
 
 @pytest.mark.usefixtures("entorno_contable")
-def test_cash_forecast_detail_marks_and_lists_projection_without_exchange_rate(app, authenticated_client):
-    """The forecast detail warns that balances are partial and preserves original amount details."""
+def test_cash_forecast_detail_marks_and_lists_projection_without_exchange_rate(app, authenticated_client, reloj_pronostico):
+    """The forecast detail warns that balances are partial and preserves original amount details.
+
+    ``reloj_pronostico`` is required: the detail route builds its matrix with
+    the server's current date, and a projection dated on or before today inside
+    the current period is dropped before conversion, so the incomplete-matrix
+    warning would disappear as the calendar reaches the projection date.
+    """
     client = authenticated_client()
     forecast_id = _create_forecast(client)
     with app.app_context():

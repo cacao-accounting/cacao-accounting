@@ -21,6 +21,11 @@ from sqlalchemy import inspect
 
 ETIQUETAS_ZONA_TRADUCIDAS = {"Real", "Actual", "Proyectado"}
 
+# Proyección manual del escenario base y del comparado. Debe quedar después de
+# ``PRONOSTICO_HOY`` (conftest), el «hoy» que instala ``reloj_pronostico``, para
+# que la entrada caiga en un período proyectado y no se descarte como devengada.
+FECHA_PROYECCION = "2026-12-15"
+
 
 class _ComparisonContentParser(HTMLParser):
     """Read visible page text and table cells without relying on CSS classes."""
@@ -87,14 +92,19 @@ def _agregar_entrada(cliente, forecast_id: str, monto: str) -> None:
             "concept": f"Ingreso {monto}",
             "currency": "NIO",
             "amount": monto,
-            "estimated_date": "2026-12-15",
+            "estimated_date": FECHA_PROYECCION,
         },
     )
     assert respuesta.status_code in (302, 303), respuesta.get_data(as_text=True)
 
 
-def test_comparativo_muestra_estados_y_zonas_traducidos(entorno_contable_aislado):
-    """El comparativo usa Borrador/Aprobado y zonas traducidas, nunca códigos crudos."""
+def test_comparativo_muestra_estados_y_zonas_traducidos(entorno_contable_aislado, reloj_pronostico):
+    """El comparativo usa Borrador/Aprobado y zonas traducidas, nunca códigos crudos.
+
+    ``reloj_pronostico`` fija el «hoy» del cálculo: sin él, al acercarse la
+    fecha de proyección el período pasa a la zona actual y la regla que excluye
+    las proyecciones manuales devengadas deja la comparación en ceros.
+    """
     if os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}:
         pytest.skip("El comparativo de pronósticos no aplica en modo escritorio.")
     app = entorno_contable_aislado.app

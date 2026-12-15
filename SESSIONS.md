@@ -214,6 +214,15 @@ Esta política fue aprobada por la persona responsable durante la investigación
   descartan ni se reparan automáticamente; cualquier reparación o migración sigue el pipeline de aprobación.
 - **Calidad**: black a 127 caracteres, ruff, flake8, mypy, pydocstyle, complexipy ≤ 20 en código nuevo y pytest. El
   runner descubre `test_*.py` de forma recursiva; los utilitarios no son tests.
+- **Reloj en las pruebas del pronóstico de caja (2026-12-15)**: `get_cash_forecast_matrix` resuelve «hoy» con
+  `date.today()` cuando la vista no le pasa fecha, y la regla del módulo excluye del saldo proyectado las
+  proyecciones manuales del período en curso con fecha ≤ hoy. Las pruebas HTTP que proyectan al 2026-12-15
+  (`test_cash_forecast_compare_labels.py`, `test_cash_forecast_non_finite_amount.py`) dejaron de pasar al llegar esa
+  fecha: el comparativo mostraba ceros y el detalle perdía el aviso «Matriz incompleta». Se corrigió la prueba, no la
+  regla: el fixture `reloj_pronostico` (con `PRONOSTICO_HOY = 2026-11-30`) congela el reloj del servicio y deja intacta
+  la ruta productiva. La fecha congelada debe quedar dentro de FY2026 y antes de las fechas de proyección. Pendiente
+  de decidir (no se cambió el core): exponer un punto de inyección de «hoy» en las vistas del pronóstico para que la
+  fecha de corte sea verificable desde HTTP y consultable en reportes.
 - **mypy con PYTHONPATH inyectado**: puede requerir `env -u PYTHONPATH` para evitar un `pathspec` externo que
   sombrea el del `.venv`.
 

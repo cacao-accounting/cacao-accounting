@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, Self
 from uuid import uuid4
 
 import pytest
@@ -897,3 +897,34 @@ def entorno_contable_postgresql(request: pytest.FixtureRequest) -> Generator[Ent
         with bootstrap_engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema_name}" CASCADE'))
         bootstrap_engine.dispose()
+
+
+# «Hoy» de referencia para las pruebas del pronóstico de caja. Debe caer dentro
+# del año fiscal sembrado (FY2026) y antes de las fechas de proyección que usan
+# esas pruebas, para que los períodos proyectados sigan siendo proyectados.
+PRONOSTICO_HOY = date(2026, 11, 30)
+
+
+@pytest.fixture
+def reloj_pronostico(monkeypatch: pytest.MonkeyPatch) -> date:
+    """Congela ``date.today()`` del servicio de pronóstico en ``PRONOSTICO_HOY``.
+
+    Las vistas del pronóstico calculan su matriz sin fecha explícita y el
+    servicio recurre a la fecha real del servidor. Como la regla de negocio
+    excluye del saldo proyectado las proyecciones manuales del período en curso
+    anteriores o iguales a hoy, esas vistas quedan ancladas al día en que se
+    ejecuta la prueba y dejan de pasar cuando el calendario alcanza sus fechas.
+    Congelar el reloj conserva intacta la ruta de producción: se ejecuta el
+    mismo ``date.today()`` del servicio, solo que con un valor estable.
+    """
+    from cacao_accounting.bancos import cash_forecast_service
+
+    class _FechaCongelada(date):
+        """Tipo ``date`` cuyo ``today()`` devuelve la referencia fija."""
+
+        @classmethod
+        def today(cls) -> Self:
+            return cls(PRONOSTICO_HOY.year, PRONOSTICO_HOY.month, PRONOSTICO_HOY.day)
+
+    monkeypatch.setattr(cash_forecast_service, "date", _FechaCongelada)
+    return PRONOSTICO_HOY
