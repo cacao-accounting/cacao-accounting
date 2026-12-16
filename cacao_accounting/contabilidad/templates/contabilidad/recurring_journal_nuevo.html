@@ -45,6 +45,20 @@
   </ol>
 </nav>
 
+{# #2639: los errores de validación deben ser visibles; antes el formulario
+   se re-renderizaba en silencio y la persona no sabía qué corregir. #}
+{% if form.errors %}
+<div class="alert alert-danger" role="alert">
+  <ul class="mb-0">
+    {% for field_name, field_errors in form.errors.items() %}
+      {% for error in field_errors %}
+      <li>{% if field_name in form %}{{ form[field_name].label.text }}: {% endif %}{{ error }}</li>
+      {% endfor %}
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
 <script>
   globalThis.recurringJournalForm = function (config) {
     return {

@@ -3603,20 +3603,52 @@ def _recurring_template_form_state(formulario, form_data) -> dict[str, object]:
         lineas = []
     if not isinstance(lineas, list):
         lineas = []
+    company = formulario.company.data or ""
+    naming_series_id = form_data.get("naming_series_id") or ""
+    currency = formulario.currency.data or ""
     return {
         "code": formulario.code.data or "",
         "name": formulario.name.data or "",
-        "company": formulario.company.data or "",
-        "naming_series_id": form_data.get("naming_series_id") or "",
+        "company": company,
+        "company_label": _recurring_company_label(company),
+        "naming_series_id": naming_series_id,
+        "naming_series_label": _recurring_naming_series_label(naming_series_id),
         "ledger_id": form_data.get("ledger_id") or formulario.ledger_id.data or "",
         "start_date": formulario.start_date.data.isoformat() if formulario.start_date.data else "",
         "end_date": formulario.end_date.data.isoformat() if formulario.end_date.data else "",
         "frequency": formulario.frequency.data or "monthly",
-        "currency": formulario.currency.data or "",
+        "currency": currency,
+        "currency_label": _recurring_currency_label(currency),
         "description": formulario.description.data or "",
         "books": form_data.getlist("books"),
         "lines": lineas,
     }
+
+
+def _recurring_company_label(company: str) -> str:
+    """Etiqueta visible de la compañía enviada, con el mismo formato del selector."""
+    from cacao_accounting.database import Entity
+
+    entidad = database.session.execute(database.select(Entity).filter_by(code=company)).scalars().first() if company else None
+    return f"{entidad.code} - {entidad.company_name}" if entidad else company
+
+
+def _recurring_naming_series_label(naming_series_id: str) -> str:
+    """Etiqueta visible de la secuencia enviada."""
+    from cacao_accounting.database import NamingSeries
+
+    serie = database.session.get(NamingSeries, naming_series_id) if naming_series_id else None
+    return f"{serie.name} ({serie.entity_type})" if serie else naming_series_id
+
+
+def _recurring_currency_label(currency: str) -> str:
+    """Etiqueta visible de la moneda enviada."""
+    from cacao_accounting.database import Currency
+
+    moneda = (
+        database.session.execute(database.select(Currency).filter_by(code=currency)).scalars().first() if currency else None
+    )
+    return f"{moneda.code} - {moneda.name}" if moneda else currency
 
 
 @contabilidad.route("/journal/recurring/new", methods=["GET", "POST"])
@@ -3639,37 +3671,42 @@ def nuevo_comprobante_recurrente():
     formulario.ledger_id.choices = [("", "— Seleccione libro —")]
     initial_journal: dict[str, object] | None = None
 
-    if formulario.validate_on_submit():
-        try:
-            items_json = request.form.get("items_json")
-            if not items_json:
-                raise RecurringJournalError(_("Debe incluir al menos dos líneas contables."))
+    if request.method == "POST":
+        if formulario.validate_on_submit():
+            try:
+                items_json = request.form.get("items_json")
+                if not items_json:
+                    raise RecurringJournalError(_("Debe incluir al menos dos líneas contables."))
 
-            items = json.loads(items_json)
-            selected_books = request.form.getlist("books")
-            ledger_id = selected_books[0] if selected_books else formulario.ledger_id.data
-            create_recurring_template(
-                data={
-                    "code": formulario.code.data,
-                    "name": formulario.name.data,
-                    "company": formulario.company.data,
-                    "ledger_id": ledger_id or None,
-                    "books": selected_books,
-                    "naming_series_id": request.form.get("naming_series_id") or None,
-                    "description": formulario.description.data,
-                    "start_date": formulario.start_date.data,
-                    "end_date": formulario.end_date.data,
-                    "frequency": formulario.frequency.data,
-                    "currency": formulario.currency.data or None,
-                },
-                items=items,
-                user_id=str(current_user.id),
-            )
-            flash(_("Plantilla de comprobante recurrente creada."), "success")
-            return redirect(url_for("contabilidad.comprobantes_recurrentes"))
-        except (RecurringJournalError, json.JSONDecodeError) as exc:
-            flash_error(exc)
-            initial_journal = _recurring_template_form_state(formulario, request.form)
+                items = json.loads(items_json)
+                selected_books = request.form.getlist("books")
+                ledger_id = selected_books[0] if selected_books else formulario.ledger_id.data
+                create_recurring_template(
+                    data={
+                        "code": formulario.code.data,
+                        "name": formulario.name.data,
+                        "company": formulario.company.data,
+                        "ledger_id": ledger_id or None,
+                        "books": selected_books,
+                        "naming_series_id": request.form.get("naming_series_id") or None,
+                        "description": formulario.description.data,
+                        "start_date": formulario.start_date.data,
+                        "end_date": formulario.end_date.data,
+                        "frequency": formulario.frequency.data,
+                        "currency": formulario.currency.data or None,
+                    },
+                    items=items,
+                    user_id=str(current_user.id),
+                )
+                flash(_("Plantilla de comprobante recurrente creada."), "success")
+                return redirect(url_for("contabilidad.comprobantes_recurrentes"))
+            except (RecurringJournalError, json.JSONDecodeError) as exc:
+                flash_error(exc)
+        else:
+            flash(_("Revise los datos del formulario de la plantilla recurrente."), "danger")
+        # #2639: un rechazo no puede perder lo capturado ni dejar el formulario
+        # mudo: el estado enviado se reinyecta en el componente Alpine.
+        initial_journal = _recurring_template_form_state(formulario, request.form)
 
     return render_template(
         "contabilidad/recurring_journal_nuevo.html",
