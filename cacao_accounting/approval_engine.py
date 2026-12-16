@@ -474,6 +474,11 @@ class ApprovalEngine:
         serialized = json.dumps(payload, default=_deterministic_default, ensure_ascii=False, sort_keys=True)
         return payload, hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
+    @classmethod
+    def approval_snapshot_hash(cls, document: Any) -> str:
+        """Return the canonical hash used to bind approval to current content."""
+        return cls._approval_snapshot(document)[1]
+
     @staticmethod
     def _get_user_rules(user_id: str, company_id: str, document_type: str) -> list[ApprovalMatrix]:
         """Obtiene las reglas de matriz aplicables al usuario con su prioridad."""

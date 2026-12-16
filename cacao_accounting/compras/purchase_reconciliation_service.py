@@ -140,6 +140,12 @@ class PurchasePendingRow:
     pending_amount: Decimal
     status: str
     transaction_currency: str | None
+    purchase_order_id: str | None
+    purchase_order_document_no: str | None
+    purchase_receipt_document_no: str | None
+    supplier_id: str | None
+    supplier_name: str | None
+    posting_date: date | None
 
 
 @dataclass
@@ -2099,12 +2105,15 @@ def cancel_purchase_reconciliation(purchase_invoice_id: str) -> None:
 
 def get_purchase_reconciliation_pending(company: str, as_of_date: date | None = None) -> list[PurchasePendingRow]:
     """Devuelve saldos pendientes de conciliacion por linea de recepcion."""
+    from cacao_accounting.database import PurchaseOrder
+
     query = (
-        select(PurchaseReceipt, PurchaseReceiptItem)
+        select(PurchaseReceipt, PurchaseReceiptItem, PurchaseOrder.document_no)
         .join(
             PurchaseReceiptItem,
             PurchaseReceiptItem.purchase_receipt_id == PurchaseReceipt.id,
         )
+        .outerjoin(PurchaseOrder, PurchaseOrder.id == PurchaseReceipt.purchase_order_id)
         .filter(
             PurchaseReceipt.company == company,
             PurchaseReceipt.docstatus == 1,
@@ -2116,7 +2125,7 @@ def get_purchase_reconciliation_pending(company: str, as_of_date: date | None = 
         query = query.where(PurchaseReceipt.posting_date <= as_of_date)
 
     rows: list[PurchasePendingRow] = []
-    for receipt, item in database.session.execute(query).all():
+    for receipt, item, order_document_no in database.session.execute(query).all():
         item_qty = _line_qty(item)
         item_amount = _line_amount(item)
         matched_qty = _matched_qty_for_receipt_item(item.id, as_of_date)
@@ -2136,9 +2145,369 @@ def get_purchase_reconciliation_pending(company: str, as_of_date: date | None = 
                 pending_amount=pending_amount,
                 status="partial" if pending_qty < item_qty else "open",
                 transaction_currency=receipt.transaction_currency,
+                purchase_order_id=receipt.purchase_order_id,
+                purchase_order_document_no=order_document_no or receipt.purchase_order_id,
+                purchase_receipt_document_no=receipt.document_no,
+                supplier_id=receipt.supplier_id,
+                supplier_name=receipt.supplier_name,
+                posting_date=receipt.posting_date,
             )
         )
     return rows
+
+
+def get_purchase_invoice_review_evidence(invoice_id: str, expected_company: str) -> dict[str, Any]:
+    """Read invoice, order and receipt line evidence without persisting a match.
+
+    The result is suitable for an LLM review or an approval page. It reports
+    source values as stored by Cacao and identifies missing links separately
+    from mismatches; it does not run the matching policy or approve a document.
+    """
+    from cacao_accounting.database import PurchaseOrder, PurchaseOrderItem
+
+    invoice = database.session.get(PurchaseInvoice, invoice_id)
+    if invoice is None or str(invoice.company) != str(expected_company):
+        raise ValueError(_("La factura de compra no existe en la compañía indicada."))
+    receipt = database.session.get(PurchaseReceipt, invoice.purchase_receipt_id) if invoice.purchase_receipt_id else None
+    order_id = invoice.purchase_order_id or (receipt.purchase_order_id if receipt else None)
+    order = database.session.get(PurchaseOrder, order_id) if order_id else None
+    if receipt and (str(receipt.company) != str(expected_company) or receipt.is_return):
+        raise ValueError(_("La recepción de la factura no es válida para la compañía indicada."))
+    if order and str(order.company) != str(expected_company):
+        raise ValueError(_("La orden de compra no pertenece a la compañía indicada."))
+
+    invoice_lines = _invoice_items(invoice_id)
+    receipt_lines = _receipt_items(str(receipt.id)) if receipt else []
+    order_lines = (
+        database.session.execute(select(PurchaseOrderItem).filter_by(purchase_order_id=order.id)).scalars().all()
+        if order
+        else []
+    )
+    invoice_receipt_links = (
+        _purchase_evidence_links(
+            source_type="purchase_receipt", source_id=str(receipt.id), target_type="purchase_invoice", target_id=invoice_id
+        )
+        if receipt
+        else {}
+    )
+    receipt_order_links = (
+        _purchase_evidence_links(
+            source_type="purchase_order", source_id=str(order.id), target_type="purchase_receipt", target_id=str(receipt.id)
+        )
+        if order and receipt
+        else {}
+    )
+    by_receipt_id = {str(line.id): line for line in receipt_lines}
+    by_order_id = {str(line.id): line for line in order_lines}
+    rows = [
+        _purchase_invoice_review_line(line, invoice_receipt_links, receipt_order_links, by_receipt_id, by_order_id)
+        for line in invoice_lines
+    ]
+    return {
+        "invoice_id": str(invoice.id),
+        "invoice_number": str(invoice.supplier_invoice_no or invoice.document_no or invoice.id),
+        "company_id": str(invoice.company),
+        "currency": invoice.transaction_currency,
+        "purchase_order_id": str(order.id) if order else None,
+        "purchase_receipt_id": str(receipt.id) if receipt else None,
+        "status": _purchase_evidence_status(rows),
+        "informational_only": True,
+        "lines": rows,
+    }
+
+
+def _purchase_evidence_status(rows: list[dict[str, Any]]) -> str:
+    """Summarize line evidence while preserving missing-source information."""
+    if any(row["status"] == "missing" for row in rows):
+        return "missing"
+    if rows and all(row["status"] == "match" for row in rows):
+        return "match"
+    return "difference"
+
+
+def _purchase_evidence_links(
+    *, source_type: str, source_id: str, target_type: str, target_id: str
+) -> dict[str, DocumentRelation]:
+    """Load active source-to-target line links for one document pair."""
+    links = database.session.execute(
+        select(DocumentRelation).where(
+            DocumentRelation.source_type == source_type,
+            DocumentRelation.source_id == source_id,
+            DocumentRelation.target_type == target_type,
+            DocumentRelation.target_id == target_id,
+            DocumentRelation.status == "active",
+        )
+    ).scalars()
+    return {str(link.target_item_id): link for link in links}
+
+
+def _purchase_invoice_review_line(
+    invoice_line: PurchaseInvoiceItem,
+    invoice_receipt_links: dict[str, DocumentRelation],
+    receipt_order_links: dict[str, DocumentRelation],
+    receipt_lines: dict[str, PurchaseReceiptItem],
+    order_lines: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare one invoice line with its explicitly linked source lines."""
+    receipt_line, order_line = _purchase_invoice_review_sources(
+        invoice_line, invoice_receipt_links, receipt_order_links, receipt_lines, order_lines
+    )
+    values = _purchase_invoice_review_values(invoice_line, receipt_line, order_line)
+    statuses = _purchase_invoice_review_status(receipt_line, order_line, values)
+    item = database.session.get(Item, str(invoice_line.item_code))
+    return {
+        "invoice_line_id": str(invoice_line.id),
+        "item_code": str(invoice_line.item_code),
+        "description": invoice_line.description or invoice_line.item_name,
+        "quantity_uom": str(item.default_uom) if item and item.default_uom else None,
+        **{key: value for key, value in values.items() if not key.startswith("_")},
+        **statuses,
+    }
+
+
+def _purchase_invoice_review_sources(
+    invoice_line: PurchaseInvoiceItem,
+    invoice_receipt_links: dict[str, DocumentRelation],
+    receipt_order_links: dict[str, DocumentRelation],
+    receipt_lines: dict[str, PurchaseReceiptItem],
+    order_lines: dict[str, Any],
+) -> tuple[PurchaseReceiptItem | None, Any | None]:
+    """Resolve the receipt and order lines linked to one invoice line."""
+    receipt_link = invoice_receipt_links.get(str(invoice_line.id))
+    receipt_line = receipt_lines.get(str(receipt_link.source_item_id)) if receipt_link else None
+    order_link = receipt_order_links.get(str(receipt_line.id)) if receipt_line else None
+    order_line = order_lines.get(str(order_link.source_item_id)) if order_link else None
+    return receipt_line, order_line
+
+
+def _purchase_invoice_review_values(
+    invoice_line: PurchaseInvoiceItem, receipt_line: PurchaseReceiptItem | None, order_line: Any | None
+) -> dict[str, Any]:
+    """Serialize invoice, receipt and order quantities and unit prices."""
+    return {
+        **_purchase_review_quantities(invoice_line, receipt_line, order_line),
+        **_purchase_review_amounts(invoice_line, receipt_line, order_line),
+    }
+
+
+def _purchase_review_quantities(
+    invoice_line: PurchaseInvoiceItem, receipt_line: PurchaseReceiptItem | None, order_line: Any | None
+) -> dict[str, Any]:
+    """Return invoice, receipt and order quantities in base units."""
+    invoice_qty = _decimal_value(invoice_line.qty_in_base_uom or invoice_line.qty)
+    receipt_qty = _decimal_value(receipt_line.qty_in_base_uom or receipt_line.qty) if receipt_line else None
+    order_qty = _decimal_value(order_line.qty_in_base_uom or order_line.qty) if order_line else None
+    quantity_matches = receipt_qty is not None and invoice_qty <= receipt_qty
+    return {
+        "invoice_qty": str(invoice_qty),
+        "received_qty": str(receipt_qty) if receipt_qty is not None else None,
+        "ordered_qty": str(order_qty) if order_qty is not None else None,
+        "_quantity_matches": quantity_matches,
+    }
+
+
+def _purchase_review_amounts(
+    invoice_line: PurchaseInvoiceItem, receipt_line: PurchaseReceiptItem | None, order_line: Any | None
+) -> dict[str, Any]:
+    """Return invoice, receipt and order amounts and unit price comparisons."""
+    invoice_qty = _decimal_value(invoice_line.qty_in_base_uom or invoice_line.qty)
+    return {
+        **_purchase_review_price_values(invoice_line, receipt_line, order_line),
+        **_purchase_review_amount_values(invoice_line, receipt_line, order_line, invoice_qty),
+    }
+
+
+def _purchase_review_price_values(
+    invoice_line: PurchaseInvoiceItem, receipt_line: PurchaseReceiptItem | None, order_line: Any | None
+) -> dict[str, Any]:
+    """Compare effective unit prices across source lines in base quantities."""
+    invoice_rate = _effective_base_unit_rate(invoice_line)
+    receipt_rate = _effective_base_unit_rate(receipt_line)
+    order_rate = _effective_base_unit_rate(order_line)
+    return {
+        "invoice_rate": str(invoice_rate) if invoice_rate is not None else None,
+        "received_rate": str(receipt_rate) if receipt_rate is not None else None,
+        "ordered_rate": str(order_rate) if order_rate is not None else None,
+        "_price_matches": _same_base_unit_price(invoice_line, receipt_line),
+        "_price_missing": not _has_comparable_amount(invoice_line, receipt_line),
+        "_order_price_matches": _same_base_unit_price(invoice_line, order_line),
+        "_order_price_missing": not _has_comparable_amount(invoice_line, order_line),
+    }
+
+
+def _purchase_review_amount_values(
+    invoice_line: PurchaseInvoiceItem,
+    receipt_line: PurchaseReceiptItem | None,
+    order_line: Any | None,
+    invoice_qty: Decimal,
+) -> dict[str, Any]:
+    """Compare invoice amount with source amounts scaled to invoiced quantity."""
+    invoice_amount = _decimal_value(invoice_line.amount) if invoice_line.amount is not None else None
+    receipt_amount = _purchase_source_amount_for_qty(receipt_line, invoice_qty)
+    order_amount = _purchase_source_amount_for_qty(order_line, invoice_qty)
+    amount_matches = invoice_amount is not None and receipt_amount is not None and invoice_amount == receipt_amount
+    order_amount_matches = invoice_amount is not None and order_amount is not None and invoice_amount == order_amount
+    return {
+        "invoice_amount": str(invoice_amount) if invoice_amount is not None else None,
+        "received_amount": str(receipt_amount) if receipt_amount is not None else None,
+        "ordered_amount": str(order_amount) if order_amount is not None else None,
+        "_amount_matches": amount_matches,
+        "_amount_missing": invoice_amount is None or receipt_amount is None,
+        "_order_amount_matches": order_amount_matches,
+        "_order_amount_missing": invoice_amount is None or order_amount is None,
+    }
+
+
+def _has_comparable_amount(invoice_line: Any, source_line: Any | None) -> bool:
+    """Check that both source lines have positive quantities and amounts."""
+    if source_line is None or invoice_line.amount is None or source_line.amount is None:
+        return False
+    invoice_qty = invoice_line.qty_in_base_uom if invoice_line.qty_in_base_uom is not None else invoice_line.qty
+    source_qty = source_line.qty_in_base_uom if source_line.qty_in_base_uom is not None else source_line.qty
+    return _decimal_value(invoice_qty) > 0 and _decimal_value(source_qty) > 0
+
+
+def _effective_base_unit_rate(line: Any | None) -> Decimal | None:
+    """Return the stored line amount divided by its base quantity, when known."""
+    if line is None or line.amount is None:
+        return None
+    qty = line.qty_in_base_uom if line.qty_in_base_uom is not None else line.qty
+    base_qty = _decimal_value(qty)
+    if base_qty <= 0:
+        return None
+    return _decimal_value(line.amount) / base_qty
+
+
+def _same_base_unit_price(invoice_line: Any, source_line: Any | None) -> bool:
+    """Compare exact base-unit price using stored line amounts and quantities."""
+    if not _has_comparable_amount(invoice_line, source_line):
+        return False
+    invoice_qty = _decimal_value(invoice_line.qty_in_base_uom or invoice_line.qty)
+    source_qty = _decimal_value(source_line.qty_in_base_uom or source_line.qty)
+    return _decimal_value(invoice_line.amount) * source_qty == _decimal_value(source_line.amount) * invoice_qty
+
+
+def _purchase_source_amount_for_qty(source_line: Any | None, invoice_qty: Decimal) -> Decimal | None:
+    """Scale a source line amount to the invoice's base quantity for comparison."""
+    if source_line is None or source_line.amount is None:
+        return None
+    source_qty = source_line.qty_in_base_uom if source_line.qty_in_base_uom is not None else source_line.qty
+    source_qty = _decimal_value(source_qty)
+    if source_qty <= 0:
+        return None
+    return _decimal_value(source_line.amount) * invoice_qty / source_qty
+
+
+def _purchase_invoice_review_status(
+    receipt_line: PurchaseReceiptItem | None, order_line: Any | None, values: dict[str, Any]
+) -> dict[str, str]:
+    """Label missing links and quantity or price differences for one line."""
+    statuses = {
+        "quantity_status": _quantity_review_status(receipt_line, values),
+        "price_status": _comparison_status(values, "_price"),
+        "order_price_status": _comparison_status(values, "_order_price"),
+        "amount_status": _comparison_status(values, "_amount"),
+        "order_amount_status": _comparison_status(values, "_order_amount"),
+    }
+    return {**statuses, "status": _purchase_review_overall_status(order_line, statuses)}
+
+
+def _quantity_review_status(receipt_line: PurchaseReceiptItem | None, values: dict[str, Any]) -> str:
+    """Label the invoice quantity against its linked receipt quantity."""
+    if receipt_line is None:
+        return "missing"
+    return "match" if values["_quantity_matches"] else "difference"
+
+
+def _comparison_status(values: dict[str, Any], prefix: str) -> str:
+    """Resolve match, difference or missing for one evidence comparison."""
+    if values[f"{prefix}_missing"]:
+        return "missing"
+    return "match" if values[f"{prefix}_matches"] else "difference"
+
+
+def _purchase_review_overall_status(order_line: Any | None, statuses: dict[str, str]) -> str:
+    """Summarize all line checks, preserving missing evidence over an inferred match."""
+    values = list(statuses.values())
+    if order_line is None or "missing" in values:
+        return "missing"
+    return "difference" if "difference" in values else "match"
+
+
+def get_purchase_source_document_details(document_type: str, document_id: str, expected_company: str) -> dict[str, Any]:
+    """Read an approved purchase order or receipt and its source line values."""
+    if document_type == "purchase_order":
+        return _purchase_order_source_details(document_id, expected_company)
+    if document_type == "purchase_receipt":
+        return _purchase_receipt_source_details(document_id, expected_company)
+    raise ValueError(_("El tipo de documento debe ser orden de compra o recepción."))
+
+
+def _purchase_order_source_details(document_id: str, expected_company: str) -> dict[str, Any]:
+    """Return a company-bound approved purchase order with its lines."""
+    from cacao_accounting.database import PurchaseOrder, PurchaseOrderItem
+
+    document = database.session.get(PurchaseOrder, document_id)
+    document = _validate_purchase_source_document(document, expected_company, "orden de compra")
+    lines = database.session.execute(select(PurchaseOrderItem).filter_by(purchase_order_id=document_id)).scalars().all()
+    return _serialize_purchase_source_document(document, lines, "purchase_order")
+
+
+def _purchase_receipt_source_details(document_id: str, expected_company: str) -> dict[str, Any]:
+    """Return a company-bound approved purchase receipt with its lines."""
+    document = database.session.get(PurchaseReceipt, document_id)
+    document = _validate_purchase_source_document(document, expected_company, "recepción")
+    if document.is_return:
+        raise ValueError(_("No se exponen devoluciones como recepciones de compra."))
+    lines = _receipt_items(document_id)
+    return _serialize_purchase_source_document(document, lines, "purchase_receipt")
+
+
+def _validate_purchase_source_document(document: Any, expected_company: str, label: str) -> Any:
+    """Reject source documents that are missing, unapproved or outside company scope."""
+    if document is None or str(document.company) != str(expected_company):
+        raise ValueError(_("El %(document)s no existe en la compañía indicada.") % {"document": label})
+    if int(document.docstatus or 0) != 1:
+        raise ValueError(_("El %(document)s debe estar aprobado.") % {"document": label})
+    return document
+
+
+def _serialize_purchase_source_document(document: Any, lines: Sequence[Any], document_type: str) -> dict[str, Any]:
+    """Serialize the approved source header and item lines for MCP review."""
+    from cacao_accounting.database import Item
+
+    item_codes = {str(line.item_code) for line in lines if line.item_code}
+    items = database.session.execute(select(Item).where(Item.code.in_(item_codes))).scalars().all() if item_codes else []
+    item_uoms = {str(item.code): item.default_uom for item in items}
+    source_order = getattr(document, "purchase_order_id", None)
+    return {
+        "document_type": document_type,
+        "document_id": str(document.id),
+        "document_no": str(document.document_no or document.id),
+        "company_id": str(document.company),
+        "supplier_id": str(document.supplier_id or ""),
+        "supplier_name": str(document.supplier_name or ""),
+        "posting_date": document.posting_date.isoformat() if document.posting_date else None,
+        "transaction_currency": document.transaction_currency,
+        "purchase_order_id": str(source_order) if source_order else None,
+        "lines": [_serialize_purchase_source_line(line, item_uoms.get(str(line.item_code))) for line in lines],
+    }
+
+
+def _serialize_purchase_source_line(line: Any, base_uom: str | None) -> dict[str, Any]:
+    """Serialize order or receipt line quantities in their known base unit."""
+    qty = line.qty_in_base_uom if line.qty_in_base_uom is not None else line.qty
+    return {
+        "line_id": str(line.id),
+        "item_code": str(line.item_code),
+        "description": line.description or line.item_name,
+        "quantity": str(_decimal_value(qty)),
+        "quantity_uom": base_uom,
+        "document_uom": line.uom,
+        "unit_rate": str(_decimal_value(line.rate)) if line.rate is not None else None,
+        "amount": str(_decimal_value(line.amount)) if line.amount is not None else None,
+        "warehouse": getattr(line, "warehouse", None),
+    }
 
 
 def get_purchase_reconciliation_panel_groups(company: str) -> list[PurchaseReconciliationPanelGroup]:

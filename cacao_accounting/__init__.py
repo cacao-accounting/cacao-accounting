@@ -484,6 +484,7 @@ def audit_action_label(action: str) -> str:
         "task_completed": _("completó una tarea"),
         "task_cancelled": _("canceló una tarea"),
         "approval_requested": _("solicitó aprobación"),
+        "approval_review_link_prepared": _("preparó revisión de aprobación vía MCP"),
         "cancellation_requested": _("solicitó anulación"),
         "balance_confirmation_created": _("creó una confirmación de saldos"),
         "balance_confirmation_sent": _("envió una confirmación de saldos"),

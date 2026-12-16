@@ -4127,6 +4127,63 @@ msgstr "E.g. Segment, Region"
 msgid "Activo"
 msgstr "Active"
 
+msgid "Los datos de la factura deben ser un objeto."
+msgstr "Invoice data must be an object."
+
+msgid "La clave de idempotencia debe contener entre 1 y 128 caracteres."
+msgstr "The idempotency key must contain between 1 and 128 characters."
+
+msgid "La factura debe tener entre 1 y 500 líneas."
+msgstr "The invoice must contain between 1 and 500 lines."
+
+msgid "La clave de idempotencia ya se usó con datos distintos."
+msgstr "The idempotency key was already used with different data."
+
+msgid "Cada línea de factura debe ser un objeto."
+msgstr "Each invoice line must be an object."
+
+msgid "MCP solo puede crear facturas de compra estándar como borrador."
+msgstr "MCP can only create standard purchase invoices as drafts."
+
+msgid "El campo %(field)s debe ser texto de hasta %(maximum)s caracteres."
+msgstr "Field %(field)s must be text of at most %(maximum)s characters."
+
+msgid "La orden y la recepción deben existir y estar aprobadas."
+msgstr "The purchase order and receipt must exist and be approved."
+
+msgid "La orden y la recepción no pertenecen al flujo indicado de la compañía."
+msgstr "The purchase order and receipt do not belong to the specified company flow."
+
+msgid "La orden, la recepción y la factura deben corresponder al mismo proveedor."
+msgstr "The purchase order, receipt, and invoice must belong to the same supplier."
+
+msgid "La cantidad de cada línea debe ser numérica."
+msgstr "Each line quantity must be numeric."
+
+msgid "La tarifa de cada línea debe ser numérica."
+msgstr "Each line rate must be numeric."
+
+msgid "La solicitud de creación ya fue consumida; contacte a un administrador."
+msgstr "The creation request was already consumed; contact an administrator."
+
+msgid "Los datos de la recepción deben ser un objeto."
+msgstr "Receipt data must be an object."
+
+msgid "La recepción debe tener entre 1 y 500 líneas."
+msgstr "The receipt must contain between 1 and 500 lines."
+
+msgid "La orden de compra debe existir, estar aprobada y pertenecer a la compañía indicada."
+msgstr "The purchase order must exist, be approved, and belong to the specified company."
+
+msgid "Cada línea de recepción debe ser un objeto."
+msgstr "Each receipt line must be an object."
+
+msgid "La línea indicada no pertenece a la orden de compra."
+msgstr "The specified line does not belong to the purchase order."
+
+msgid "La cantidad de cada línea debe ser mayor que cero."
+msgstr "Each line quantity must be greater than zero."
+
 #: cacao_accounting/admin/templates/admin/dimension_values.html:21
 msgid "Crear tipo"
 msgstr "Create Type"
@@ -27397,6 +27454,21 @@ msgstr "cleanup resolved"
 msgid "solicitó aprobación"
 msgstr "requested approval"
 
+msgid "preparó revisión de aprobación vía MCP"
+msgstr "prepared an approval review via MCP"
+
+msgid "Los datos de la orden de venta deben ser un objeto."
+msgstr "Sales order data must be an object."
+
+msgid "La moneda de la orden de venta debe contener tres caracteres."
+msgstr "The sales order currency must contain three characters."
+
+msgid "La orden de venta debe tener entre 1 y 500 líneas."
+msgstr "The sales order must have between 1 and 500 lines."
+
+msgid "La fecha de la orden de venta debe ser válida."
+msgstr "The sales order date must be valid."
+
 #: cacao_accounting/__init__.py
 msgid "solicitó anulación"
 msgstr "requested cancellation"
@@ -29496,3 +29568,72 @@ msgstr "Inactive"
 
 msgid "Activo"
 msgstr "Active"
+
+msgid "Los datos de despacho deben ser un objeto."
+msgstr "Dispatch data must be an object."
+
+msgid "El despacho debe tener entre 1 y 500 líneas."
+msgstr "Dispatch must contain between 1 and 500 lines."
+
+msgid "La orden de venta debe estar aprobada, abierta y pertenecer a la compañía indicada."
+msgstr "The sales order must be approved, open, and belong to the specified company."
+
+msgid "Cada línea de despacho debe ser un objeto."
+msgstr "Each dispatch line must be an object."
+
+msgid "La línea indicada no pertenece a la orden de venta."
+msgstr "The specified line does not belong to the sales order."
+
+msgid "La cantidad de cada línea debe ser numérica y mayor que cero."
+msgstr "Each line quantity must be numeric and greater than zero."
+
+msgid "La fecha de despacho debe ser válida."
+msgstr "The dispatch date must be valid."
+
+msgid "El campo %(field)s debe ser texto de 1 a %(maximum)s caracteres."
+msgstr "The %(field)s field must contain 1 to %(maximum)s characters."
+
+msgid "Los datos de la factura de venta deben ser un objeto."
+msgstr "Sales invoice data must be an object."
+
+msgid "La factura de venta debe tener entre 1 y 500 líneas."
+msgstr "The sales invoice must contain between 1 and 500 lines."
+
+msgid "La nota de entrega debe estar aprobada, no ser una devolución y pertenecer a la compañía indicada."
+msgstr "The delivery note must be approved, not a return, and belong to the specified company."
+
+msgid "La fecha de facturación debe ser válida."
+msgstr "The invoice date must be valid."
+
+msgid "Cada línea de factura de venta debe ser un objeto."
+msgstr "Each sales invoice line must be an object."
+
+msgid "La línea indicada no pertenece a la nota de entrega."
+msgstr "The specified line does not belong to the delivery note."
+
+msgid "Los datos de la orden de compra deben ser un objeto."
+msgstr "The purchase order data must be an object."
+
+msgid "La orden de compra debe tener entre 1 y 500 líneas."
+msgstr "The purchase order must contain between 1 and 500 lines."
+
+msgid "La fecha de la orden de compra debe ser válida."
+msgstr "The purchase order date must be valid."
+
+msgid "La política de Compras exige una adjudicación; no se puede crear una orden sin comparativo."
+msgstr "The Purchasing policy requires an award; an order cannot be created without a comparison."
+
+msgid "Cada línea de la orden de compra debe ser un objeto."
+msgstr "Each purchase-order line must be an object."
+
+msgid "El artículo %(item)s no está habilitado para Compras."
+msgstr "Item %(item)s is not enabled for Purchasing."
+
+msgid "La bodega %(warehouse)s no pertenece a la compañía."
+msgstr "Warehouse %(warehouse)s does not belong to the company."
+
+msgid "La orden de compra asociada a la clave de idempotencia ya no existe."
+msgstr "The purchase order associated with the idempotency key no longer exists."
+
+msgid "La compañía y la moneda de la orden de compra son obligatorias."
+msgstr "The purchase-order company and currency are required."

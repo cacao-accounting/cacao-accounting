@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from logging import getLogger
 
-from typing import Any, Sequence, cast
+from typing import Any, Mapping, Sequence, cast
 
 from sqlalchemy import and_, or_, update
 from sqlalchemy.exc import DBAPIError
@@ -882,20 +882,28 @@ def _create_purchase_orders_from_award(award: PurchaseQuotationAward) -> list[Pu
     return orders
 
 
-def _form_decimal(field_name: str, default: str = "0", *, max_fractional_digits: int = 9) -> Decimal:
+def _form_decimal(
+    field_name: str,
+    default: str = "0",
+    *,
+    max_fractional_digits: int = 9,
+    values: Mapping[str, Any] | None = None,
+) -> Decimal:
     """Convierte un valor de formulario a Decimal finito acotado a la escala de columna.
 
     Por defecto se usa la escala 9 de cantidades y tasas de cambio; los campos
     que se persisten en columnas de escala 8 (tarifas e importes) pasan su tope.
     """
-    value = request.form.get(field_name)
+    value = _purchase_form(values).get(field_name)
     raw_value = value if value not in (None, "") else default
     return coerce_decimal(raw_value, field_name, max_fractional_digits=max_fractional_digits)
 
 
-def _line_amount(index: int) -> Decimal:
+def _line_amount(index: int, values: Mapping[str, Any] | None = None) -> Decimal:
     """Calcula el monto de una línea con datos confiables del servidor."""
-    return _form_decimal(f"qty_{index}", "1") * _form_decimal(f"rate_{index}", "0", max_fractional_digits=8)
+    return _form_decimal(f"qty_{index}", "1", values=values) * _form_decimal(
+        f"rate_{index}", "0", max_fractional_digits=8, values=values
+    )
 
 
 def _create_line_relation(
@@ -908,11 +916,13 @@ def _create_line_relation(
     rate: Decimal,
     amount: Decimal,
     qty_in_base_uom: Decimal | None = None,
+    values: Mapping[str, Any] | None = None,
 ) -> None:
     """Crea relacion documental para una linea importada desde un origen."""
-    source_type = request.form.get(f"source_type_{index}")
-    source_id = request.form.get(f"source_id_{index}")
-    source_item_id = request.form.get(f"source_item_id_{index}")
+    form = _purchase_form(values)
+    source_type = form.get(f"source_type_{index}")
+    source_id = form.get(f"source_id_{index}")
+    source_item_id = form.get(f"source_item_id_{index}")
     if not (source_type and source_id and source_item_id):
         return
     allowed_source_types = {
@@ -1256,11 +1266,13 @@ def _purchase_receipt_source_rate(
     item_code: str,
     qty: Decimal,
     line_base_qty: Decimal,
+    values: Mapping[str, Any] | None = None,
 ) -> Decimal | None:
     """Resolve a sourced line's rate in the presentation UOM of the new line."""
-    source_type = request.form.get(f"source_type_{index}")
-    source_id = request.form.get(f"source_id_{index}")
-    source_item_id = request.form.get(f"source_item_id_{index}")
+    form = _purchase_form(values)
+    source_type = form.get(f"source_type_{index}")
+    source_id = form.get(f"source_id_{index}")
+    source_item_id = form.get(f"source_item_id_{index}")
     is_return = bool(receipt and receipt.is_return)
     if is_return:
         if source_type != "purchase_receipt" or source_id != receipt.reversal_of:
@@ -1309,7 +1321,7 @@ def _sourced_line_rate(source_item: Any, qty: Decimal, line_base_qty: Decimal) -
     return quantize_scale(base_rate * line_base_qty / qty, 8)
 
 
-def _save_purchase_receipt_items(receipt_id: str) -> tuple[Decimal, Decimal]:
+def _save_purchase_receipt_items(receipt_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una recepción de compra desde el formulario."""
     receipt = database.session.get(PurchaseReceipt, receipt_id)
     company = receipt.company if receipt is not None else None
@@ -1321,32 +1333,35 @@ def _save_purchase_receipt_items(receipt_id: str) -> tuple[Decimal, Decimal]:
     total_qty = Decimal("0")
     total = Decimal("0")
     line_count = 0
-    for i, item_code in form_line_items(request.form, "item_code"):
+    form = _purchase_form(values)
+    for i, item_code in form_line_items(form, "item_code"):
         if item_code.strip():
-            qty = _form_decimal(f"qty_{i}", "1")
+            qty = _form_decimal(f"qty_{i}", "1", values=form)
             if qty <= 0:
                 raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
-            uom = request.form.get(f"uom_{i}") or None
-            warehouse_code = (
-                request.form.get("to_warehouse") or request.form.get("warehouse") or request.form.get(f"warehouse_{i}") or None
-            )
+            uom = form.get(f"uom_{i}") or None
+            warehouse_code = form.get("to_warehouse") or form.get("warehouse") or form.get(f"warehouse_{i}") or None
             _validate_receipt_warehouse(warehouse_code, item_code, company)
             linea = PurchaseReceiptItem(
                 purchase_receipt_id=receipt_id,
                 item_code=item_code,
-                item_name=request.form.get(f"item_name_{i}", ""),
-                description=request.form.get(f"description_{i}"),
+                item_name=form.get(f"item_name_{i}", ""),
+                description=form.get(f"description_{i}"),
                 qty=qty,
                 uom=uom,
                 rate=Decimal("0"),
                 amount=Decimal("0"),
                 warehouse=warehouse_code,
-                batch_id=request.form.get(f"batch_id_{i}") or None,
-                serial_no=request.form.get(f"serial_no_{i}") or None,
+                batch_id=form.get(f"batch_id_{i}") or None,
+                serial_no=form.get(f"serial_no_{i}") or None,
             )
             linea.qty_in_base_uom = _relation_qty_in_base_uom(linea, qty, uom)
-            source_rate = _purchase_receipt_source_rate(i, receipt, item_code, qty, linea.qty_in_base_uom)
-            rate = source_rate if source_rate is not None else _form_decimal(f"rate_{i}", "0", max_fractional_digits=8)
+            source_rate = _purchase_receipt_source_rate(i, receipt, item_code, qty, linea.qty_in_base_uom, values=form)
+            rate = (
+                source_rate
+                if source_rate is not None
+                else _form_decimal(f"rate_{i}", "0", max_fractional_digits=8, values=form)
+            )
             amount = qty * rate
             linea.rate = rate
             linea.amount = amount
@@ -1355,7 +1370,7 @@ def _save_purchase_receipt_items(receipt_id: str) -> tuple[Decimal, Decimal]:
             linea.base_amount, _base_rate = _compute_base_amounts(linea.amount, exchange_rate, receipt.base_currency)
             database.session.add(linea)
             database.session.flush()
-            _create_line_relation(i, "purchase_receipt", receipt_id, linea.id, qty, uom, rate, amount)
+            _create_line_relation(i, "purchase_receipt", receipt_id, linea.id, qty, uom, rate, amount, values=form)
             total_qty += qty
             total += amount
             line_count += 1
@@ -1389,7 +1404,7 @@ def _validate_receipt_warehouse(warehouse_code: str | None, item_code: str | Non
         )
 
 
-def _save_purchase_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
+def _save_purchase_invoice_items(invoice_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una factura de compra desde el formulario."""
     invoice = database.session.get(PurchaseInvoice, invoice_id)
     exchange_rate = _purchase_exchange_rate(
@@ -1401,9 +1416,10 @@ def _save_purchase_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
     total_qty = Decimal("0")
     total = Decimal("0")
     line_count = 0
-    for i, item_code in form_line_items(request.form, "item_code"):
+    form = _purchase_form(values)
+    for i, item_code in form_line_items(form, "item_code"):
         if item_code.strip():
-            qty = _form_decimal(f"qty_{i}", "1")
+            qty = _form_decimal(f"qty_{i}", "1", values=form)
             if qty <= 0:
                 raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
             item_obj = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
@@ -1411,20 +1427,20 @@ def _save_purchase_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
                 raise DocumentFlowError(_msg_item_inexistente(item_code), 400)
             if not item_obj.is_active or not item_obj.is_purchase_item:
                 raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
-            rate = _form_decimal(f"rate_{i}", "0", max_fractional_digits=8)
-            amount = _line_amount(i)
-            uom = request.form.get(f"uom_{i}") or None
+            rate = _form_decimal(f"rate_{i}", "0", max_fractional_digits=8, values=form)
+            amount = _line_amount(i, form)
+            uom = form.get(f"uom_{i}") or None
             linea = PurchaseInvoiceItem(
                 purchase_invoice_id=invoice_id,
                 item_code=item_code,
-                item_name=request.form.get(f"item_name_{i}", ""),
-                description=request.form.get(f"description_{i}"),
+                item_name=form.get(f"item_name_{i}", ""),
+                description=form.get(f"description_{i}"),
                 qty=qty,
                 uom=uom,
                 rate=rate,
                 amount=amount,
-                batch_id=request.form.get(f"batch_id_{i}") or None,
-                serial_no=request.form.get(f"serial_no_{i}") or None,
+                batch_id=form.get(f"batch_id_{i}") or None,
+                serial_no=form.get(f"serial_no_{i}") or None,
             )
             linea.qty_in_base_uom = _relation_qty_in_base_uom(linea, qty, uom)
             amount = quantize_currency_amount(amount, invoice.transaction_currency)
@@ -1432,7 +1448,7 @@ def _save_purchase_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
             linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, invoice.base_currency)
             database.session.add(linea)
             database.session.flush()
-            _create_line_relation(i, target_type, invoice_id, linea.id, qty, uom, rate, amount)
+            _create_line_relation(i, target_type, invoice_id, linea.id, qty, uom, rate, amount, values=form)
             total_qty += qty
             total += amount
             line_count += 1
@@ -1441,7 +1457,7 @@ def _save_purchase_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
     return total_qty, total
 
 
-def _persist_purchase_invoice_fiscal_snapshot(invoice: PurchaseInvoice) -> None:
+def _persist_purchase_invoice_fiscal_snapshot(invoice: PurchaseInvoice, values: Mapping[str, Any] | None = None) -> None:
     """Persist the editable fiscal snapshot captured in the form."""
     items = list(
         database.session.execute(
@@ -1449,13 +1465,14 @@ def _persist_purchase_invoice_fiscal_snapshot(invoice: PurchaseInvoice) -> None:
         ).scalars()
     )
     subtotal = sum((Decimal(str(item.amount or "0")) for item in items), Decimal("0"))
+    form = _purchase_form(values)
     persist_document_fiscal_snapshot(
         company=str(invoice.company or ""),
         document_type=invoice.document_type or PURCHASE_INVOICE,
         document_id=invoice.id,
         currency=effective_currency(invoice),
-        tax_lines=request.form.get("tax_lines_payload"),
-        tax_summary=request.form.get("tax_summary_payload"),
+        tax_lines=form.get("tax_lines_payload"),
+        tax_summary=form.get("tax_summary_payload"),
         server_subtotal=subtotal,
         server_total=Decimal(str(invoice.grand_total or "0")),
         category_subtotals=document_item_category_subtotals(items),
@@ -2380,53 +2397,7 @@ def _validate_purchase_return_supplier(
 def _create_purchase_receipt_from_form():
     """Crea una recepción de compra desde el formulario."""
     try:
-        posting_date = _parse_date(request.form.get("posting_date"))
-        supplier_id = request.form.get("supplier_id") or None
-        from_receipt = request.form.get("from_receipt") or None
-        from_order = request.form.get("from_order") or None
-        source, from_order = _resolve_receipt_creation_source(from_receipt, from_order)
-        company, transaction_currency = _validate_purchase_flow_header(source)
-        from cacao_accounting.document_flow.currency_resolver import company_functional_currency
-
-        base_currency = company_functional_currency(company)
-        if not base_currency:
-            raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
-        supplier_id = supplier_id or getattr(source, "supplier_id", None)
-        if from_receipt:
-            _validate_purchase_return_supplier(source, supplier_id, company)
-        supplier = database.session.get(Party, supplier_id) if supplier_id else None
-        # #1332: el alta de recepción es una operación de Inventario; la ruta
-        # autoriza `inventory.crear` y el servicio debe exigir el mismo módulo.
-        exige_acceso_compania("inventory", company, "crear")
-        _validate_supplier_company_membership(supplier_id, company)
-        receipt = PurchaseReceipt(
-            supplier_id=supplier_id,
-            supplier_name=supplier.name if supplier else None,
-            company=company,
-            posting_date=posting_date,
-            purchase_order_id=getattr(source, "purchase_order_id", None) if from_receipt else from_order,
-            remarks=request.form.get("remarks"),
-            transaction_currency=transaction_currency,
-            base_currency=base_currency,
-            is_return=bool(from_receipt),
-            reversal_of=source.id if from_receipt else None,
-            docstatus=0,
-        )
-        _copy_logistics(receipt, source, request.form)
-        receipt.landed_cost_estimates_json = _landed_cost_snapshot(source=source, form=request.form)
-        database.session.add(receipt)
-        database.session.flush()
-        assign_document_identifier(
-            document=receipt,
-            entity_type="purchase_receipt",
-            posting_date_raw=posting_date,
-            naming_series_id=request.form.get("naming_series") or None,
-        )
-        _total_qty, total = _save_purchase_receipt_items(receipt.id)
-        if receipt.purchase_order_id and not receipt.is_return:
-            receipt_items = _active_receipt_items(receipt.id)
-            _validate_purchase_source_link(receipt, "purchase_order", receipt.purchase_order_id, receipt_items)
-        _set_purchase_receipt_totals(receipt, total)
+        receipt = _build_purchase_receipt_from_values(request.form)
         log_create(receipt)
         database.session.commit()
         flash(_("Recepción de compra creada correctamente."), "success")
@@ -2435,6 +2406,58 @@ def _create_purchase_receipt_from_form():
         database.session.rollback()
         flash_error(exc)
         return None
+
+
+def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseReceipt:
+    """Build a receipt draft through the same S2P validations as the web flow."""
+    form = _purchase_form(values)
+    posting_date = _parse_date(form.get("posting_date"))
+    supplier_id = form.get("supplier_id") or None
+    from_receipt = form.get("from_receipt") or None
+    from_order = form.get("from_order") or None
+    source, from_order = _resolve_receipt_creation_source(from_receipt, from_order)
+    company, transaction_currency = _validate_purchase_flow_header(source, form_data=form)
+    from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+
+    base_currency = company_functional_currency(company)
+    if not base_currency:
+        raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
+    supplier_id = supplier_id or getattr(source, "supplier_id", None)
+    if from_receipt:
+        _validate_purchase_return_supplier(source, supplier_id, company)
+    supplier = database.session.get(Party, supplier_id) if supplier_id else None
+    # The S2P receipt remains an Inventory operation and enforces inventory.create.
+    exige_acceso_compania("inventory", company, "crear")
+    _validate_supplier_company_membership(supplier_id, company)
+    receipt = PurchaseReceipt(
+        supplier_id=supplier_id,
+        supplier_name=supplier.name if supplier else None,
+        company=company,
+        posting_date=posting_date,
+        purchase_order_id=getattr(source, "purchase_order_id", None) if from_receipt else from_order,
+        remarks=form.get("remarks"),
+        transaction_currency=transaction_currency,
+        base_currency=base_currency,
+        is_return=bool(from_receipt),
+        reversal_of=source.id if from_receipt else None,
+        docstatus=0,
+    )
+    _copy_logistics(receipt, source, form)
+    receipt.landed_cost_estimates_json = _landed_cost_snapshot(source=source, form=form)
+    database.session.add(receipt)
+    database.session.flush()
+    assign_document_identifier(
+        document=receipt,
+        entity_type="purchase_receipt",
+        posting_date_raw=posting_date,
+        naming_series_id=form.get("naming_series") or None,
+    )
+    _total_qty, total = _save_purchase_receipt_items(receipt.id, form)
+    if receipt.purchase_order_id and not receipt.is_return:
+        receipt_items = _active_receipt_items(receipt.id)
+        _validate_purchase_source_link(receipt, "purchase_order", receipt.purchase_order_id, receipt_items)
+    _set_purchase_receipt_totals(receipt, total)
+    return receipt
 
 
 def _handle_purchase_receipt_edit_post(registro):
@@ -3536,16 +3559,19 @@ def _invoice_for_physical_return(receipt_id: str) -> str | None:
     return str(invoice_ids[0]) if invoice_ids else None
 
 
-def _read_source_request() -> tuple[Any, Any, Any, Any]:
+def _read_source_request(values: Mapping[str, Any] | None = None) -> tuple[Any, Any, Any, Any]:
     """Read the source document ids from the request, inferring the order from the receipt."""
-    from_order = request.form.get("from_order") or None
-    from_receipt = request.form.get("from_receipt") or None
+    form = _purchase_form(values)
+    from_order = form.get("from_order") or None
+    from_receipt = form.get("from_receipt") or None
     if from_receipt and not from_order:
         receipt = database.session.get(PurchaseReceipt, from_receipt)
         if receipt:
             from_order = receipt.purchase_order_id
-    from_invoice = request.form.get("from_invoice") or request.form.get("from_return") or None
-    requested_type = request.form.get("document_type") or request.args.get("document_type")
+    from_invoice = form.get("from_invoice") or form.get("from_return") or None
+    requested_type = form.get("document_type")
+    if requested_type is None and values is None:
+        requested_type = request.args.get("document_type")
     if from_invoice and not requested_type:
         requested_type = PURCHASE_CREDIT_NOTE
     return from_order, from_receipt, from_invoice, requested_type
@@ -3693,11 +3719,17 @@ def _apply_note_source_defaults(
     return {"from_order": from_order, "from_receipt": from_receipt}
 
 
-def _purchase_invoice_source_context() -> dict[str, Any]:
+def _purchase_form(values: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
+    """Return supplied service values or the current browser form."""
+    return values if values is not None else request.form
+
+
+def _purchase_invoice_source_context(values: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Resolve source documents and document type for a purchase invoice."""
-    posting_date = _parse_date(request.form.get("posting_date"))
-    supplier_id = request.form.get("supplier_id") or None
-    from_order, from_receipt, from_invoice, requested_type = _read_source_request()
+    form = _purchase_form(values)
+    posting_date = _parse_date(form.get("posting_date"))
+    supplier_id = form.get("supplier_id") or None
+    from_order, from_receipt, from_invoice, requested_type = _read_source_request(values)
     source_ids = {"from_order_id": from_order, "from_receipt_id": from_receipt, "from_invoice_id": from_invoice}
     document_type = _purchase_invoice_document_type(source_ids, requested_type)
     source_order, source_receipt, source_invoice = _purchase_invoice_sources(source_ids)
@@ -3726,11 +3758,12 @@ def _purchase_invoice_source_context() -> dict[str, Any]:
     }
 
 
-def _purchase_invoice_creation_context() -> dict[str, Any]:
+def _purchase_invoice_creation_context(values: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Validate source, supplier and reversal data for a purchase invoice."""
-    context = _purchase_invoice_source_context()
+    form = _purchase_form(values)
+    context = _purchase_invoice_source_context(values)
     if context["document_type"] == PURCHASE_CREDIT_NOTE:
-        credit_note_type = request.form.get("credit_note_type") or "commercial_adjustment"
+        credit_note_type = form.get("credit_note_type") or "commercial_adjustment"
         if credit_note_type not in {"commercial_adjustment", "physical_return"}:
             raise ValueError(_("El tipo de nota de crédito no es válido."))
         if credit_note_type == "physical_return":
@@ -3741,18 +3774,18 @@ def _purchase_invoice_creation_context() -> dict[str, Any]:
     else:
         context["credit_note_type"] = None
     source = context["source"]
-    company, transaction_currency = _validate_purchase_flow_header(source)
+    company, transaction_currency = _validate_purchase_flow_header(source, form_data=form)
     company = cast(str, company)
     exige_acceso_compania("purchases", company, "crear")
     supplier_id = context["supplier_id"] or getattr(source, "supplier_id", None)
     tax_template_id = _resolve_purchase_tax_template(
         company=company,
         supplier_id=supplier_id,
-        explicit_template_id=request.form.get("tax_template_id") or getattr(source, "tax_template_id", None),
+        explicit_template_id=form.get("tax_template_id") or getattr(source, "tax_template_id", None),
         transaction_currency=transaction_currency,
     )
     supplier = database.session.get(Party, supplier_id) if supplier_id else None
-    transaction_currency = transaction_currency or request.form.get("transaction_currency") or None
+    transaction_currency = transaction_currency or form.get("transaction_currency") or None
     _validate_supplier_company_membership(supplier_id, company)
     _validate_supplier_invoice_flags(
         supplier_id,
@@ -3761,7 +3794,7 @@ def _purchase_invoice_creation_context() -> dict[str, Any]:
         context["from_receipt"],
         context["document_type"],
     )
-    _validate_duplicate_supplier_invoice(supplier_id, request.form.get("supplier_invoice_no"))
+    _validate_duplicate_supplier_invoice(supplier_id, form.get("supplier_invoice_no"))
     reversal_of = context["from_invoice"] if context["document_type"] in (PURCHASE_CREDIT_NOTE, PURCHASE_DEBIT_NOTE) else None
     if reversal_of:
         _validate_purchase_reversal_of(
@@ -3783,14 +3816,15 @@ def _purchase_invoice_creation_context() -> dict[str, Any]:
     return context
 
 
-def _build_purchase_invoice(context: dict[str, Any]) -> PurchaseInvoice:
+def _build_purchase_invoice(context: dict[str, Any], values: Mapping[str, Any] | None = None) -> PurchaseInvoice:
     """Materialize a draft purchase invoice from its validated context."""
+    form = _purchase_form(values)
     factura = PurchaseInvoice(
         supplier_id=context["supplier_id"],
         supplier_name=(context["supplier"].name if context["supplier"] else getattr(context["source"], "supplier_name", None)),
         company=context["company"],
         posting_date=context["posting_date"],
-        supplier_invoice_no=request.form.get("supplier_invoice_no"),
+        supplier_invoice_no=form.get("supplier_invoice_no"),
         document_type=context["document_type"],
         purchase_order_id=context["from_order"],
         purchase_receipt_id=context["from_receipt"],
@@ -3798,20 +3832,20 @@ def _build_purchase_invoice(context: dict[str, Any]) -> PurchaseInvoice:
         is_return=context["document_type"] == PURCHASE_CREDIT_NOTE,
         credit_note_type=context["credit_note_type"],
         reversal_of=context["reversal_of"],
-        remarks=request.form.get("remarks"),
+        remarks=form.get("remarks"),
         transaction_currency=context["transaction_currency"],
         base_currency=company_currency(context["company"]),
         docstatus=0,
     )
-    _copy_logistics(factura, context["source"], request.form)
-    factura.landed_cost_estimates_json = _landed_cost_snapshot(source=context["source"], form=request.form)
+    _copy_logistics(factura, context["source"], form)
+    factura.landed_cost_estimates_json = _landed_cost_snapshot(source=context["source"], form=form)
     database.session.add(factura)
     database.session.flush()
     assign_document_identifier(
         document=factura,
         entity_type="purchase_invoice",
         posting_date_raw=context["posting_date"],
-        naming_series_id=request.form.get("naming_series") or None,
+        naming_series_id=form.get("naming_series") or None,
     )
     return factura
 
@@ -3826,7 +3860,13 @@ def _validate_purchase_invoice_source(factura: PurchaseInvoice, items: Sequence[
         _validate_purchase_source_link(factura, "purchase_order", factura.purchase_order_id, items)
 
 
-def _finalize_purchase_invoice(factura: PurchaseInvoice, total: Decimal, context: dict[str, Any]) -> None:
+def _finalize_purchase_invoice(
+    factura: PurchaseInvoice,
+    total: Decimal,
+    context: dict[str, Any],
+    values: Mapping[str, Any] | None = None,
+    audit_comment: str | None = None,
+) -> None:
     """Calculate totals, validate reversal limits and persist invoice evidence."""
     from cacao_accounting.currency_precision import quantize_currency_amount
 
@@ -3837,12 +3877,13 @@ def _finalize_purchase_invoice(factura: PurchaseInvoice, total: Decimal, context
     base_total, _base = _compute_base_amounts(total, fx_rate, factura.base_currency)
     base_total = quantize_currency_amount(base_total, factura.base_currency)
     items = _active_invoice_items(factura.id)
+    form = _purchase_form(values)
     grand_total = calculate_document_total_with_taxes(
         factura,
         total,
         items,
-        request.form.get("tax_summary_payload"),
-        request.form.get("tax_lines_payload"),
+        form.get("tax_summary_payload"),
+        form.get("tax_lines_payload"),
     )
     grand_total = quantize_currency_amount(grand_total, factura.transaction_currency)
     base_grand_total, _base2 = _compute_base_amounts(grand_total, fx_rate, factura.base_currency)
@@ -3865,8 +3906,8 @@ def _finalize_purchase_invoice(factura: PurchaseInvoice, total: Decimal, context
             order_id=factura.purchase_order_id,
             receipt_id=factura.purchase_receipt_id,
         )
-    _persist_purchase_invoice_fiscal_snapshot(factura)
-    log_create(factura)
+    _persist_purchase_invoice_fiscal_snapshot(factura, form)
+    log_create(factura, comment=audit_comment)
 
 
 def _create_purchase_invoice_from_request():
@@ -3889,6 +3930,316 @@ def _create_purchase_invoice_from_request():
         database.session.rollback()
         flash_error(exc)
     return None
+
+
+def create_purchase_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create an S2P supplier invoice draft from structured MCP input.
+
+    The caller must establish the authenticated Cacao user as ``current_user``
+    and enforce the company's MCP feature flag before invoking this service.
+    Existing purchase validation, source relations, fiscal calculation,
+    document identifiers, and audit trail remain authoritative.
+    """
+    try:
+        return _create_purchase_invoice_draft_via_mcp(payload, idempotency_key=idempotency_key)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _create_purchase_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Perform the MCP invoice draft transaction after its rollback guard."""
+    from hashlib import sha256
+
+    from cacao_accounting.internal_control_service import audit_actor
+    from cacao_accounting.config_values import get_or_create_config_value, set_config_value
+
+    if not isinstance(payload, Mapping):
+        raise ValueError(_("Los datos de la factura deben ser un objeto."))
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+
+    user_id = str(getattr(current_user, "id", "") or "")
+    if not user_id or not getattr(current_user, "is_authenticated", False):
+        abort(403)
+    company = _required_mcp_text(payload.get("company_id"), "company_id", maximum=10)
+    supplier_id = _required_mcp_text(payload.get("supplier_id"), "supplier_id", maximum=26)
+    supplier_invoice_no = _required_mcp_text(payload.get("supplier_invoice_no"), "supplier_invoice_no", maximum=140)
+    posting_date = _required_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
+    order_id = _required_mcp_text(payload.get("purchase_order_id"), "purchase_order_id", maximum=26)
+    receipt_id = _required_mcp_text(payload.get("purchase_receipt_id"), "purchase_receipt_id", maximum=26)
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or not lines or len(lines) > 500:
+        raise ValueError(_("La factura debe tener entre 1 y 500 líneas."))
+
+    safe_payload: dict[str, Any] = {
+        "company_id": company,
+        "supplier_id": supplier_id,
+        "supplier_invoice_no": supplier_invoice_no,
+        "posting_date": posting_date,
+        "purchase_order_id": order_id,
+        "purchase_receipt_id": receipt_id,
+        "transaction_currency": payload.get("transaction_currency"),
+        "remarks": payload.get("remarks"),
+        "tax_lines": payload.get("tax_lines"),
+        "tax_summary": payload.get("tax_summary"),
+        "lines": lines,
+    }
+    fingerprint = sha256(json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    idempotency_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:41]
+    config_key = f"mcp_i_{idempotency_digest}"
+    reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
+    if reservation.startswith("created|"):
+        return _existing_mcp_purchase_invoice(reservation, fingerprint)
+    if reservation != f"pending|{fingerprint}":
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+
+    values: dict[str, Any] = {
+        "company": company,
+        "supplier_id": supplier_id,
+        "supplier_invoice_no": supplier_invoice_no,
+        "posting_date": posting_date,
+        "from_order": order_id,
+        "from_receipt": receipt_id,
+        "transaction_currency": payload.get("transaction_currency"),
+        "remarks": payload.get("remarks"),
+        "tax_lines_payload": (
+            json.dumps(payload.get("tax_lines"), separators=(",", ":")) if payload.get("tax_lines") is not None else None
+        ),
+        "tax_summary_payload": (
+            json.dumps(payload.get("tax_summary"), separators=(",", ":")) if payload.get("tax_summary") is not None else None
+        ),
+    }
+    _validate_mcp_purchase_sources(company, supplier_id, order_id, receipt_id)
+    for index, line in enumerate(lines):
+        if not isinstance(line, Mapping):
+            raise ValueError(_("Cada línea de factura debe ser un objeto."))
+        _validate_mcp_invoice_line(line, index, receipt_id, values)
+
+    try:
+        context = _purchase_invoice_creation_context(values)
+        if context["document_type"] != PURCHASE_INVOICE:
+            raise ValueError(_("MCP solo puede crear facturas de compra estándar como borrador."))
+        factura = _build_purchase_invoice(context, values)
+        _total_qty, total = _save_purchase_invoice_items(factura.id, values)
+        _validate_purchase_invoice_source(factura, _active_invoice_items(factura.id))
+        set_config_value(config_key, f"created|{factura.id}|{fingerprint}")
+        with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+            _finalize_purchase_invoice(
+                factura,
+                total,
+                context,
+                values,
+                audit_comment=f"source=mcp; operation=create_draft; idempotency_sha256={idempotency_digest}",
+            )
+            database.session.flush()
+            database.session.commit()
+        return _mcp_purchase_invoice_result(factura)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _required_mcp_text(value: Any, field: str, *, maximum: int) -> str:
+    """Validate a required MCP string without coercing arbitrary JSON values."""
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise ValueError(
+            _("El campo %(field)s debe ser texto de hasta %(maximum)s caracteres.") % {"field": field, "maximum": maximum}
+        )
+    return value.strip()
+
+
+def _validate_mcp_purchase_sources(company: str, supplier_id: str, order_id: str, receipt_id: str) -> None:
+    """Require the receipt and order to form one valid three-way match source."""
+    order = database.session.get(PurchaseOrder, order_id)
+    receipt = database.session.get(PurchaseReceipt, receipt_id)
+    if not order or not receipt or order.docstatus != 1 or receipt.docstatus != 1:
+        raise ValueError(_("La orden y la recepción deben existir y estar aprobadas."))
+    if order.company != company or receipt.company != company or receipt.purchase_order_id != order.id:
+        raise ValueError(_("La orden y la recepción no pertenecen al flujo indicado de la compañía."))
+    if order.supplier_id != supplier_id or receipt.supplier_id != supplier_id or receipt.is_return:
+        raise ValueError(_("La orden, la recepción y la factura deben corresponder al mismo proveedor."))
+
+
+def _validate_mcp_invoice_line(line: Mapping[str, Any], index: int, receipt_id: str, values: dict[str, Any]) -> None:
+    """Validate and flatten one invoice line for the existing S2P creation flow."""
+    item_code = _required_mcp_text(line.get("item_code"), "item_code", maximum=26)
+    receipt_item_id = _required_mcp_text(line.get("receipt_item_id"), "receipt_item_id", maximum=26)
+    qty = line.get("qty")
+    rate = line.get("rate")
+    if isinstance(qty, bool) or not isinstance(qty, (str, int, float, Decimal)):
+        raise ValueError(_("La cantidad de cada línea debe ser numérica."))
+    if isinstance(rate, bool) or not isinstance(rate, (str, int, float, Decimal)):
+        raise ValueError(_("La tarifa de cada línea debe ser numérica."))
+    values.update(
+        {
+            f"item_code_{index}": item_code,
+            f"qty_{index}": str(qty),
+            f"rate_{index}": str(rate),
+            f"uom_{index}": line.get("uom"),
+            f"description_{index}": line.get("description"),
+            f"source_type_{index}": "purchase_receipt",
+            f"source_id_{index}": receipt_id,
+            f"source_item_id_{index}": receipt_item_id,
+        }
+    )
+
+
+def _mcp_purchase_invoice_result(invoice: PurchaseInvoice) -> dict[str, Any]:
+    """Return the stable result shape for a created MCP invoice draft."""
+    return {
+        "id": str(invoice.id),
+        "document_no": invoice.document_no,
+        "company_id": invoice.company,
+        "supplier_id": invoice.supplier_id,
+        "supplier_invoice_no": invoice.supplier_invoice_no,
+        "purchase_order_id": invoice.purchase_order_id,
+        "purchase_receipt_id": invoice.purchase_receipt_id,
+        "posting_date": invoice.posting_date.isoformat() if invoice.posting_date else None,
+        "transaction_currency": invoice.transaction_currency,
+        "grand_total": str(invoice.grand_total or 0),
+        "docstatus": int(invoice.docstatus or 0),
+        "status": "draft" if int(invoice.docstatus or 0) == 0 else str(invoice.status or ""),
+    }
+
+
+def _existing_mcp_purchase_invoice(reservation: str, fingerprint: str) -> dict[str, Any]:
+    """Return a prior invoice only for the same idempotent request payload."""
+    parts = reservation.split("|", 2)
+    if len(parts) != 3 or parts[2] != fingerprint:
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    invoice = database.session.get(PurchaseInvoice, parts[1])
+    if invoice is None:
+        raise ValueError(_("La solicitud de creación ya fue consumida; contacte a un administrador."))
+    return _mcp_purchase_invoice_result(invoice)
+
+
+def create_purchase_receipt_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create a draft receipt for an approved PO through the S2P service."""
+    try:
+        return _create_purchase_receipt_draft_via_mcp(payload, idempotency_key=idempotency_key)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _create_purchase_receipt_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Validate, reserve, build, audit and commit one idempotent receipt draft."""
+    from hashlib import sha256
+
+    from cacao_accounting.config_values import get_or_create_config_value, set_config_value
+    from cacao_accounting.internal_control_service import audit_actor
+
+    if not isinstance(payload, Mapping):
+        raise ValueError(_("Los datos de la recepción deben ser un objeto."))
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+    user_id = str(getattr(current_user, "id", "") or "")
+    if not user_id or not getattr(current_user, "is_authenticated", False):
+        abort(403)
+    company = _required_mcp_text(payload.get("company_id"), "company_id", maximum=10)
+    order_id = _required_mcp_text(payload.get("purchase_order_id"), "purchase_order_id", maximum=26)
+    posting_date = _required_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or not lines or len(lines) > 500:
+        raise ValueError(_("La recepción debe tener entre 1 y 500 líneas."))
+
+    safe_payload = {
+        "company_id": company,
+        "purchase_order_id": order_id,
+        "posting_date": posting_date,
+        "remarks": payload.get("remarks"),
+        "lines": lines,
+    }
+    fingerprint = sha256(json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
+    config_key = f"mcp_r_i_{key_digest}"
+    reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
+    if reservation.startswith("created|"):
+        return _existing_mcp_purchase_receipt(reservation, fingerprint)
+    if reservation != f"pending|{fingerprint}":
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+
+    values: dict[str, Any] = {
+        "company": company,
+        "from_order": order_id,
+        "posting_date": posting_date,
+        "remarks": payload.get("remarks"),
+    }
+    order = database.session.get(PurchaseOrder, order_id)
+    if not order or order.docstatus != 1 or order.company != company:
+        raise ValueError(_("La orden de compra debe existir, estar aprobada y pertenecer a la compañía indicada."))
+    for index, line in enumerate(lines):
+        if not isinstance(line, Mapping):
+            raise ValueError(_("Cada línea de recepción debe ser un objeto."))
+        _validate_mcp_receipt_line(line, index, order, values)
+
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+        receipt = _build_purchase_receipt_from_values(values)
+        log_create(
+            receipt,
+            comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}",
+        )
+        set_config_value(config_key, f"created|{receipt.id}|{fingerprint}")
+        database.session.flush()
+        database.session.commit()
+    return _mcp_purchase_receipt_result(receipt)
+
+
+def _validate_mcp_receipt_line(line: Mapping[str, Any], index: int, order: PurchaseOrder, values: dict[str, Any]) -> None:
+    """Map a PO line reference to the existing receipt-form input contract."""
+    item_id = _required_mcp_text(line.get("purchase_order_item_id"), "purchase_order_item_id", maximum=26)
+    quantity = line.get("qty")
+    if isinstance(quantity, bool) or not isinstance(quantity, (int, float, str, Decimal)):
+        raise ValueError(_("La cantidad de cada línea debe ser numérica."))
+    source_item = database.session.get(PurchaseOrderItem, item_id)
+    if source_item is None or source_item.purchase_order_id != order.id:
+        raise ValueError(_("La línea indicada no pertenece a la orden de compra."))
+    warehouse = _required_mcp_text(line.get("warehouse"), "warehouse", maximum=26)
+    values.update(
+        {
+            f"item_code_{index}": source_item.item_code,
+            f"item_name_{index}": source_item.item_name or "",
+            f"qty_{index}": str(quantity),
+            f"uom_{index}": line.get("uom") or source_item.uom,
+            f"warehouse_{index}": warehouse,
+            f"description_{index}": line.get("description") or source_item.description,
+            f"source_type_{index}": "purchase_order",
+            f"source_id_{index}": order.id,
+            f"source_item_id_{index}": source_item.id,
+        }
+    )
+    if _form_decimal(f"qty_{index}", values=values) <= 0:
+        raise ValueError(_("La cantidad de cada línea debe ser mayor que cero."))
+
+
+def _mcp_purchase_receipt_result(receipt: PurchaseReceipt) -> dict[str, Any]:
+    """Return the stable result shape for one draft receipt."""
+    lines = database.session.execute(database.select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt.id)).scalars()
+    total_qty = sum((Decimal(str(line.qty or 0)) for line in lines), Decimal("0"))
+    return {
+        "id": str(receipt.id),
+        "document_no": receipt.document_no,
+        "company_id": receipt.company,
+        "supplier_id": receipt.supplier_id,
+        "purchase_order_id": receipt.purchase_order_id,
+        "posting_date": receipt.posting_date.isoformat() if receipt.posting_date else None,
+        "transaction_currency": receipt.transaction_currency,
+        "total_qty": str(total_qty),
+        "docstatus": int(receipt.docstatus or 0),
+        "status": "draft" if int(receipt.docstatus or 0) == 0 else str(receipt.status or ""),
+    }
+
+
+def _existing_mcp_purchase_receipt(reservation: str, fingerprint: str) -> dict[str, Any]:
+    """Return the prior receipt only when request payload and actor match."""
+    parts = reservation.split("|", 2)
+    if len(parts) != 3 or parts[2] != fingerprint:
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    receipt = database.session.get(PurchaseReceipt, parts[1])
+    if receipt is None:
+        raise ValueError(_("La solicitud de creación ya fue consumida; contacte a un administrador."))
+    return _mcp_purchase_receipt_result(receipt)
 
 
 def _validated_purchase_invoice_currency(current_currency: str | None) -> str | None:
@@ -4604,6 +4955,163 @@ def _execute_budget_policy(action_policy: str, message: str) -> None:
         raise ValueError(message)
     if action_policy == "notify":
         flash(message, "warning")
+
+
+def create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create an idempotent S2P purchase-order draft through Cacao validations."""
+    try:
+        return _create_purchase_order_draft_via_mcp(payload, idempotency_key=idempotency_key)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Validate, save, and audit a purchase-order draft without submitting it."""
+    from hashlib import sha256
+
+    from cacao_accounting.config_values import get_or_create_config_value, set_config_value
+    from cacao_accounting.database import Warehouse
+    from cacao_accounting.internal_control_service import audit_actor
+
+    if not isinstance(payload, Mapping):
+        raise ValueError(_("Los datos de la orden de compra deben ser un objeto."))
+    user_id = str(getattr(current_user, "id", "") or "")
+    if not user_id or not getattr(current_user, "is_authenticated", False):
+        abort(403)
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+    company = _required_mcp_text(payload.get("company_id"), "company_id", maximum=10)
+    supplier_id = _required_mcp_text(payload.get("supplier_id"), "supplier_id", maximum=26)
+    posting_date_text = _required_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
+    currency = _required_mcp_text(payload.get("transaction_currency"), "transaction_currency", maximum=3)
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or not lines or len(lines) > 500:
+        raise ValueError(_("La orden de compra debe tener entre 1 y 500 líneas."))
+    safe_payload = {
+        "company_id": company,
+        "supplier_id": supplier_id,
+        "posting_date": posting_date_text,
+        "transaction_currency": currency,
+        "remarks": payload.get("remarks"),
+        "lines": lines,
+    }
+    fingerprint = sha256(json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
+    config_key = f"mcp_po_{key_digest}"
+    reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
+    if reservation.startswith("created|"):
+        return _existing_mcp_purchase_order(reservation, fingerprint)
+    if reservation != f"pending|{fingerprint}":
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+
+    posting_date = _parse_date(posting_date_text)
+    if posting_date is None:
+        raise ValueError(_("La fecha de la orden de compra debe ser válida."))
+    if get_purchase_sourcing_config().require_comparison:
+        raise ValueError(_("La política de Compras exige una adjudicación; no se puede crear una orden sin comparativo."))
+    exige_acceso_compania("purchases", company, "crear")
+    supplier = _validated_purchase_supplier(supplier_id, company)
+    resolved_company, resolved_currency = validate_immutable_header(None, company, currency)
+    if not resolved_company or not resolved_currency:
+        raise ValueError(_("La compañía y la moneda de la orden de compra son obligatorias."))
+    company, currency = resolved_company, resolved_currency
+    base_currency = company_currency(company)
+    exchange_rate = _purchase_exchange_rate(company, posting_date, currency)
+    order = PurchaseOrder(
+        supplier_id=supplier_id,
+        supplier_name=supplier.name if supplier else None,
+        company=company,
+        posting_date=posting_date,
+        remarks=payload.get("remarks"),
+        transaction_currency=currency,
+        base_currency=base_currency,
+        docstatus=0,
+    )
+    total_qty = Decimal("0")
+    total = Decimal("0")
+    database.session.add(order)
+    database.session.flush()
+    assign_document_identifier(
+        document=order, entity_type="purchase_order", posting_date_raw=posting_date, naming_series_id=None
+    )
+    for line in lines:
+        if not isinstance(line, Mapping):
+            raise ValueError(_("Cada línea de la orden de compra debe ser un objeto."))
+        item_code = _required_mcp_text(line.get("item_code"), "item_code", maximum=50)
+        item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+        if item is None or not item.is_active or not item.is_purchase_item:
+            raise ValueError(_("El artículo %(item)s no está habilitado para Compras.") % {"item": item_code})
+        qty = coerce_decimal(line.get("qty"), _("cantidad"), positive=True)
+        rate = coerce_decimal(line.get("rate"), _("precio"), non_negative=True, max_fractional_digits=8)
+        uom = str(line.get("uom") or item.default_uom or "").strip() or None
+        qty_in_base_uom = _relation_qty_in_base_uom(item, qty, uom)
+        amount = quantize_currency_amount(qty * rate, currency)
+        base_amount, base_rate = _compute_base_amounts(amount, exchange_rate, base_currency)
+        warehouse = str(line.get("warehouse") or "").strip() or None
+        if warehouse:
+            selected_warehouse = database.session.execute(
+                database.select(Warehouse).filter_by(code=warehouse, company=company)
+            ).scalar_one_or_none()
+            if selected_warehouse is None:
+                raise ValueError(_("La bodega %(warehouse)s no pertenece a la compañía.") % {"warehouse": warehouse})
+        order_item = PurchaseOrderItem(
+            purchase_order_id=order.id,
+            item_code=item_code,
+            item_name=item.name,
+            description=line.get("description"),
+            qty=qty,
+            uom=uom,
+            qty_in_base_uom=qty_in_base_uom,
+            rate=rate,
+            amount=amount,
+            base_rate=base_rate,
+            base_amount=base_amount,
+            warehouse=warehouse,
+        )
+        database.session.add(order_item)
+        total_qty += qty
+        total += amount
+    order.total_qty = total_qty
+    order.total = total
+    order.net_total = total
+    order.grand_total = total
+    order.exchange_rate = exchange_rate
+    order.base_total = quantize_currency_amount(total * exchange_rate, base_currency)
+    order.base_grand_total = order.base_total
+    set_config_value(config_key, f"created|{order.id}|{fingerprint}")
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+        log_create(order, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
+    database.session.flush()
+    database.session.commit()
+    return _mcp_purchase_order_result(order)
+
+
+def _mcp_purchase_order_result(order: PurchaseOrder) -> dict[str, Any]:
+    """Return a stable summary for one purchase-order draft."""
+    return {
+        "id": str(order.id),
+        "document_no": order.document_no,
+        "company_id": order.company,
+        "supplier_id": order.supplier_id,
+        "posting_date": order.posting_date.isoformat() if order.posting_date else None,
+        "transaction_currency": order.transaction_currency,
+        "total_qty": str(order.total_qty or 0),
+        "grand_total": str(order.grand_total or 0),
+        "docstatus": int(order.docstatus or 0),
+        "status": "draft" if int(order.docstatus or 0) == 0 else str(order.status or ""),
+    }
+
+
+def _existing_mcp_purchase_order(reservation: str, fingerprint: str) -> dict[str, Any]:
+    """Return an earlier purchase order only for the same idempotent payload."""
+    parts = reservation.split("|", 2)
+    if len(parts) != 3 or parts[2] != fingerprint:
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    order = database.session.get(PurchaseOrder, parts[1])
+    if order is None:
+        raise ValueError(_("La orden de compra asociada a la clave de idempotencia ya no existe."))
+    return _mcp_purchase_order_result(order)
 
 
 def check_budget_control(

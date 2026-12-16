@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from decimal import Decimal
+from decimal import InvalidOperation
 
 from typing import Any, Mapping, NoReturn, Sequence, cast
 
@@ -1115,9 +1116,9 @@ def _handle_sales_order_update(registro: SalesOrder, form: dict, endpoint: str, 
     return redirect(url_for(endpoint, order_id=order_id))
 
 
-def _form_decimal(field_name: str, default: str = "0") -> Decimal:
+def _form_decimal(field_name: str, default: str = "0", values: Mapping[str, Any] | None = None) -> Decimal:
     """Convierte un valor de formulario a Decimal finito."""
-    value = request.form.get(field_name)
+    value = (values if values is not None else request.form).get(field_name)
     raw_value = value if value not in (None, "") else default
     return coerce_decimal(raw_value, field_name)
 
@@ -1127,12 +1128,13 @@ def _line_amount(index: int) -> Decimal:
     return _form_decimal(f"qty_{index}", "1") * _form_decimal(f"rate_{index}", "0")
 
 
-def _sales_source_line_reference(index: int) -> tuple[str, str, str] | None:
+def _sales_source_line_reference(index: int, values: Mapping[str, Any] | None = None) -> tuple[str, str, str] | None:
     """Read and validate the optional source-line reference from the form."""
+    form = values if values is not None else request.form
     source_values = (
-        request.form.get(f"source_type_{index}"),
-        request.form.get(f"source_id_{index}"),
-        request.form.get(f"source_item_id_{index}"),
+        form.get(f"source_type_{index}"),
+        form.get(f"source_id_{index}"),
+        form.get(f"source_item_id_{index}"),
     )
     if not any(source_values):
         return None
@@ -1156,9 +1158,9 @@ def _sales_source_line_model(source_type: str) -> tuple[type[Any], str]:
     return model_data
 
 
-def _source_line_rate(index: int, submitted_rate: Decimal) -> Decimal:
+def _source_line_rate(index: int, submitted_rate: Decimal, values: Mapping[str, Any] | None = None) -> Decimal:
     """Return the immutable source-line rate instead of trusting form data."""
-    source_reference = _sales_source_line_reference(index)
+    source_reference = _sales_source_line_reference(index, values)
     if source_reference is None:
         return submitted_rate
     source_type, source_id, source_item_id = source_reference
@@ -1170,12 +1172,13 @@ def _source_line_rate(index: int, submitted_rate: Decimal) -> Decimal:
 
 
 def _source_line_discount(
-    index: int, gross_amount: Decimal, currency: str
+    index: int, gross_amount: Decimal, currency: str, values: Mapping[str, Any] | None = None
 ) -> tuple[Decimal | None, Decimal | None, Decimal] | None:
     """Resolve a discount inherited from a sales source line, when available."""
-    source_type = request.form.get(f"source_type_{index}")
-    source_id = request.form.get(f"source_id_{index}")
-    source_item_id = request.form.get(f"source_item_id_{index}")
+    form = values if values is not None else request.form
+    source_type = form.get(f"source_type_{index}")
+    source_id = form.get(f"source_id_{index}")
+    source_item_id = form.get(f"source_item_id_{index}")
     if not source_type or not source_id or not source_item_id:
         return None
     try:
@@ -1203,10 +1206,12 @@ def _source_line_discount(
     return percentage or None, amount or None, gross_amount - amount
 
 
-def _form_line_discount(index: int, gross_amount: Decimal, currency: str) -> tuple[Decimal | None, Decimal | None, Decimal]:
+def _form_line_discount(
+    index: int, gross_amount: Decimal, currency: str, values: Mapping[str, Any] | None = None
+) -> tuple[Decimal | None, Decimal | None, Decimal]:
     """Validate and calculate a discount entered directly in the form."""
-    percentage = _form_decimal(f"discount_percentage_{index}", "0")
-    amount = _form_decimal(f"discount_amount_{index}", "0")
+    percentage = _form_decimal(f"discount_percentage_{index}", "0", values)
+    amount = _form_decimal(f"discount_amount_{index}", "0", values)
     if percentage < 0 or percentage > 100 or amount < 0:
         raise ValueError(_("El descuento de línea debe estar entre 0% y 100% y no puede ser negativo."))
     if percentage and amount:
@@ -1220,12 +1225,16 @@ def _form_line_discount(index: int, gross_amount: Decimal, currency: str) -> tup
     return percentage or None, amount or None, gross_amount - amount
 
 
-def _line_discount(index: int, gross_amount: Decimal, currency: str) -> tuple[Decimal | None, Decimal | None, Decimal]:
+def _line_discount(
+    index: int, gross_amount: Decimal, currency: str, values: Mapping[str, Any] | None = None
+) -> tuple[Decimal | None, Decimal | None, Decimal]:
     """Resolve a valid line discount and return percentage, amount and net amount."""
     from cacao_accounting.currency_precision import quantize_currency_amount
 
     gross_amount = quantize_currency_amount(gross_amount, currency)
-    discount = _source_line_discount(index, gross_amount, currency) or _form_line_discount(index, gross_amount, currency)
+    discount = _source_line_discount(index, gross_amount, currency, values) or _form_line_discount(
+        index, gross_amount, currency, values
+    )
     percentage, amount, net = discount
     if amount is not None:
         amount = quantize_currency_amount(amount, currency)
@@ -1250,11 +1259,13 @@ def _create_line_relation(
     uom: str | None,
     rate: Decimal,
     amount: Decimal,
+    values: Mapping[str, Any] | None = None,
 ) -> None:
     """Crea relacion documental para una linea importada desde un origen."""
-    source_type = request.form.get(f"source_type_{index}")
-    source_id = request.form.get(f"source_id_{index}")
-    source_item_id = request.form.get(f"source_item_id_{index}")
+    form = values if values is not None else request.form
+    source_type = form.get(f"source_type_{index}")
+    source_id = form.get(f"source_id_{index}")
+    source_item_id = form.get(f"source_item_id_{index}")
     if not (source_type and source_id and source_item_id):
         return
     create_document_relation(
@@ -1422,7 +1433,7 @@ def _save_sales_quotation_items(quotation_id: str) -> tuple[Decimal, Decimal]:
     return total_qty, total
 
 
-def _save_delivery_note_items(note_id: str) -> tuple[Decimal, Decimal]:
+def _save_delivery_note_items(note_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una nota de entrega desde el formulario."""
     delivery_note = database.session.get(DeliveryNote, note_id)
     if delivery_note is None:
@@ -1431,24 +1442,22 @@ def _save_delivery_note_items(note_id: str) -> tuple[Decimal, Decimal]:
     total = Decimal("0")
     line_count = 0
     seen_item_codes: set[str] = set()
-    for i, item_code in form_line_items(request.form, "item_code"):
+    form = values if values is not None else request.form
+    for i, item_code in form_line_items(form, "item_code"):
         if item_code.strip():
             if item_code in seen_item_codes:
                 raise DocumentFlowError(_msg_item_repetido(item_code), 400)
             seen_item_codes.add(item_code)
-            qty = _form_decimal(f"qty_{i}", "1")
+            qty = _form_decimal(f"qty_{i}", "1", form)
             _require_positive_qty(item_code, qty)
             _require_sale_item(item_code)
-            rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0"))
-            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate, delivery_note.transaction_currency)
-            uom = request.form.get(f"uom_{i}") or None
-            _validate_sales_catalog_rate(delivery_note, i, item_code, qty, uom, rate)
-            warehouse = (
-                request.form.get("from_warehouse")
-                or request.form.get("warehouse")
-                or request.form.get(f"warehouse_{i}")
-                or None
+            rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0", form), form)
+            discount_percentage, discount_amount, amount = _line_discount(
+                i, qty * rate, delivery_note.transaction_currency, form
             )
+            uom = form.get(f"uom_{i}") or None
+            _validate_sales_catalog_rate(delivery_note, i, item_code, qty, uom, rate, form)
+            warehouse = form.get("from_warehouse") or form.get("warehouse") or form.get(f"warehouse_{i}") or None
             if not warehouse:
                 raise DocumentFlowError(
                     _("El item %(item_code)s requiere un almacén de origen.") % {"item_code": item_code}, 400
@@ -1456,8 +1465,8 @@ def _save_delivery_note_items(note_id: str) -> tuple[Decimal, Decimal]:
             linea = DeliveryNoteItem(
                 delivery_note_id=note_id,
                 item_code=item_code,
-                item_name=request.form.get(f"item_name_{i}", ""),
-                description=request.form.get(f"description_{i}"),
+                item_name=form.get(f"item_name_{i}", ""),
+                description=form.get(f"description_{i}"),
                 qty=qty,
                 uom=uom,
                 rate=rate,
@@ -1465,13 +1474,13 @@ def _save_delivery_note_items(note_id: str) -> tuple[Decimal, Decimal]:
                 discount_percentage=discount_percentage,
                 discount_amount=discount_amount,
                 warehouse=warehouse,
-                batch_id=request.form.get(f"batch_id_{i}") or None,
-                serial_no=request.form.get(f"serial_no_{i}") or None,
+                batch_id=form.get(f"batch_id_{i}") or None,
+                serial_no=form.get(f"serial_no_{i}") or None,
             )
             linea.qty_in_base_uom = qty_in_base_uom(item_code, qty, uom)
             database.session.add(linea)
             database.session.flush()
-            _create_line_relation(i, "delivery_note", note_id, linea.id, qty, uom, rate, amount)
+            _create_line_relation(i, "delivery_note", note_id, linea.id, qty, uom, rate, amount, values=form)
             total_qty += qty
             total += amount
             line_count += 1
@@ -1480,7 +1489,7 @@ def _save_delivery_note_items(note_id: str) -> tuple[Decimal, Decimal]:
     return total_qty, total
 
 
-def _save_sales_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
+def _save_sales_invoice_items(invoice_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una factura de venta desde el formulario."""
     invoice = database.session.get(SalesInvoice, invoice_id)
     if invoice is None:
@@ -1489,30 +1498,31 @@ def _save_sales_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
     total = Decimal("0")
     line_count = 0
     seen_item_codes: set[str] = set()
-    for i, item_code in form_line_items(request.form, "item_code"):
+    form = values if values is not None else request.form
+    for i, item_code in form_line_items(form, "item_code"):
         if item_code.strip():
             if item_code in seen_item_codes:
                 raise DocumentFlowError(_msg_item_repetido(item_code), 400)
             seen_item_codes.add(item_code)
-            qty = _form_decimal(f"qty_{i}", "1")
+            qty = _form_decimal(f"qty_{i}", "1", form)
             _require_positive_qty(item_code, qty)
             _require_sale_item(item_code)
-            rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0"))
-            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate, invoice.transaction_currency)
-            uom = request.form.get(f"uom_{i}") or None
-            _validate_sales_catalog_rate(invoice, i, item_code, qty, uom, rate)
+            rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0", form), form)
+            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate, invoice.transaction_currency, form)
+            uom = form.get(f"uom_{i}") or None
+            _validate_sales_catalog_rate(invoice, i, item_code, qty, uom, rate, form)
             warehouse = (
-                request.form.get("warehouse")
-                or request.form.get("from_warehouse")
-                or request.form.get("to_warehouse")
-                or request.form.get(f"warehouse_{i}")
+                form.get("warehouse")
+                or form.get("from_warehouse")
+                or form.get("to_warehouse")
+                or form.get(f"warehouse_{i}")
                 or None
             )
             linea = SalesInvoiceItem(
                 sales_invoice_id=invoice_id,
                 item_code=item_code,
-                item_name=request.form.get(f"item_name_{i}", ""),
-                description=request.form.get(f"description_{i}"),
+                item_name=form.get(f"item_name_{i}", ""),
+                description=form.get(f"description_{i}"),
                 qty=qty,
                 uom=uom,
                 rate=rate,
@@ -1520,13 +1530,13 @@ def _save_sales_invoice_items(invoice_id: str) -> tuple[Decimal, Decimal]:
                 discount_percentage=discount_percentage,
                 discount_amount=discount_amount,
                 warehouse=warehouse,
-                batch_id=request.form.get(f"batch_id_{i}") or None,
-                serial_no=request.form.get(f"serial_no_{i}") or None,
+                batch_id=form.get(f"batch_id_{i}") or None,
+                serial_no=form.get(f"serial_no_{i}") or None,
             )
             linea.qty_in_base_uom = qty_in_base_uom(item_code, qty, uom)
             database.session.add(linea)
             database.session.flush()
-            _create_line_relation(i, "sales_invoice", invoice_id, linea.id, qty, uom, rate, amount)
+            _create_line_relation(i, "sales_invoice", invoice_id, linea.id, qty, uom, rate, amount, values=form)
             total_qty += qty
             total += amount
             line_count += 1
@@ -2195,9 +2205,11 @@ def _validate_sales_catalog_rate(
     qty: Decimal,
     uom: str | None,
     rate: Decimal,
+    values: Mapping[str, Any] | None = None,
 ) -> None:
     """Reject unauthorized manual rates on catalog-backed sales lines."""
-    if request.form.get(f"source_item_id_{index}") or is_sales_price_editor(str(getattr(current_user, "id", "") or "")):
+    form = values if values is not None else request.form
+    if form.get(f"source_item_id_{index}") or is_sales_price_editor(str(getattr(current_user, "id", "") or "")):
         return
     resolved = resolve_sales_catalog_price(
         str(document.company),
@@ -2216,6 +2228,362 @@ def _validate_sales_catalog_rate(
     expected_rate = resolved.price
     if rate != expected_rate:
         raise ValueError(_("Solo el Administrador del Sistema o el Gerente de Ventas puede modificar un precio de venta."))
+
+
+def create_delivery_note_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create an idempotent O2C delivery draft from an approved sales order."""
+    try:
+        return _create_delivery_note_draft_via_mcp(payload, idempotency_key=idempotency_key)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _create_delivery_note_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Validate and persist one delivery draft using Cacao's document-flow services."""
+    from hashlib import sha256
+    import json
+
+    from cacao_accounting.config_values import get_or_create_config_value, set_config_value
+    from cacao_accounting.internal_control_service import audit_actor
+    from cacao_accounting.audit_trail_service import log_create
+
+    if not isinstance(payload, Mapping):
+        raise ValueError(_("Los datos de despacho deben ser un objeto."))
+    user_id = str(getattr(current_user, "id", "") or "")
+    if not user_id or not getattr(current_user, "is_authenticated", False):
+        abort(403)
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+    company = _required_delivery_mcp_text(payload.get("company_id"), "company_id", maximum=10)
+    order_id = _required_delivery_mcp_text(payload.get("sales_order_id"), "sales_order_id", maximum=26)
+    posting_date = _required_delivery_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or not lines or len(lines) > 500:
+        raise ValueError(_("El despacho debe tener entre 1 y 500 líneas."))
+    safe_payload = {
+        "company_id": company,
+        "sales_order_id": order_id,
+        "posting_date": posting_date,
+        "remarks": payload.get("remarks"),
+        "lines": lines,
+    }
+    fingerprint = sha256(json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
+    config_key = f"mcp_d_n_{key_digest}"
+    reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
+    if reservation.startswith("created|"):
+        return _existing_mcp_delivery_note(reservation, fingerprint)
+    if reservation != f"pending|{fingerprint}":
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    values: dict[str, Any] = {
+        "company": company,
+        "from_order": order_id,
+        "posting_date": posting_date,
+        "remarks": payload.get("remarks"),
+    }
+    order = database.session.get(SalesOrder, order_id)
+    if not order or order.docstatus != 1 or order.company != company or order.status == "closed":
+        raise ValueError(_("La orden de venta debe estar aprobada, abierta y pertenecer a la compañía indicada."))
+    for index, line in enumerate(lines):
+        _validate_mcp_delivery_line(line, index, order, values)
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+        note = _build_delivery_note_from_values(values)
+        log_create(note, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
+        set_config_value(config_key, f"created|{note.id}|{fingerprint}")
+        database.session.flush()
+        database.session.commit()
+    return _mcp_delivery_note_result(note)
+
+
+def _validate_mcp_delivery_line(line: Any, index: int, order: SalesOrder, values: dict[str, Any]) -> None:
+    """Map an approved sales-order line into the existing delivery form contract."""
+    if not isinstance(line, Mapping):
+        raise ValueError(_("Cada línea de despacho debe ser un objeto."))
+    source_id = _required_delivery_mcp_text(line.get("sales_order_item_id"), "sales_order_item_id", maximum=26)
+    source = database.session.get(SalesOrderItem, source_id)
+    if source is None or source.sales_order_id != order.id:
+        raise ValueError(_("La línea indicada no pertenece a la orden de venta."))
+    qty = line.get("qty")
+    try:
+        quantity = Decimal(str(qty))
+    except (InvalidOperation, ValueError):
+        quantity = Decimal("0")
+    if isinstance(qty, bool) or not isinstance(qty, (int, float, str, Decimal)) or not quantity.is_finite() or quantity <= 0:
+        raise ValueError(_("La cantidad de cada línea debe ser numérica y mayor que cero."))
+    warehouse = _required_delivery_mcp_text(line.get("warehouse") or source.warehouse, "warehouse", maximum=26)
+    values.update(
+        {
+            f"item_code_{index}": source.item_code,
+            f"item_name_{index}": source.item_name or "",
+            f"qty_{index}": str(quantity),
+            f"uom_{index}": line.get("uom") or source.uom,
+            f"warehouse_{index}": warehouse,
+            f"description_{index}": line.get("description") or source.description,
+            f"source_type_{index}": "sales_order",
+            f"source_id_{index}": order.id,
+            f"source_item_id_{index}": source.id,
+        }
+    )
+
+
+def _build_delivery_note_from_values(values: Mapping[str, Any]) -> DeliveryNote:
+    """Build a delivery note draft using the same validators as the web route."""
+    from cacao_accounting.document_flow.context import validate_immutable_header
+
+    posting_date = _parse_date(str(values.get("posting_date") or ""))
+    if posting_date is None:
+        raise ValueError(_("La fecha de despacho debe ser válida."))
+    order_id = str(values.get("from_order") or "")
+    source = database.session.get(SalesOrder, order_id)
+    company, source_currency = validate_immutable_header(source, values.get("company"), values.get("currency"))
+    exige_acceso_compania("inventory", company, "crear")
+    customer_id = getattr(source, "customer_id", None)
+    customer = _validated_delivery_customer(customer_id, company)
+    note = DeliveryNote(
+        customer_id=customer_id,
+        customer_name=customer.name if customer else None,
+        company=company,
+        transaction_currency=source_currency,
+        base_currency=company_currency(company),
+        posting_date=posting_date,
+        sales_order_id=order_id,
+        is_return=False,
+        remarks=values.get("remarks"),
+        docstatus=0,
+    )
+    _copy_sales_logistics(note, source, values)
+    database.session.add(note)
+    database.session.flush()
+    assign_document_identifier(
+        document=note,
+        entity_type="delivery_note",
+        posting_date_raw=posting_date,
+        naming_series_id=None,
+    )
+    _total_qty, total = _save_delivery_note_items(note.id, values)
+    _validate_sales_source_link(
+        note,
+        "sales_order",
+        order_id,
+        database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=note.id)).scalars().all(),
+    )
+    _set_sales_document_totals(note, total)
+    return note
+
+
+def _mcp_delivery_note_result(note: DeliveryNote) -> dict[str, Any]:
+    """Serialize a stable result for a delivery draft."""
+    lines = database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=note.id)).scalars()
+    total_qty = sum((Decimal(str(line.qty or 0)) for line in lines), Decimal("0"))
+    return {
+        "id": str(note.id),
+        "document_no": note.document_no,
+        "company_id": note.company,
+        "customer_id": note.customer_id,
+        "sales_order_id": note.sales_order_id,
+        "posting_date": note.posting_date.isoformat() if note.posting_date else None,
+        "transaction_currency": note.transaction_currency,
+        "total_qty": str(total_qty),
+        "docstatus": int(note.docstatus or 0),
+        "status": "draft" if int(note.docstatus or 0) == 0 else str(note.status or ""),
+    }
+
+
+def _required_delivery_mcp_text(value: Any, field: str, *, maximum: int) -> str:
+    """Validate a bounded non-empty string from an O2C MCP payload."""
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise ValueError(
+            _("El campo %(field)s debe ser texto de 1 a %(maximum)s caracteres.") % {"field": field, "maximum": maximum}
+        )
+    return value.strip()
+
+
+def _existing_mcp_delivery_note(reservation: str, fingerprint: str) -> dict[str, Any]:
+    """Return an earlier delivery draft only for an identical request."""
+    parts = reservation.split("|", 2)
+    if len(parts) != 3 or parts[2] != fingerprint:
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    note = database.session.get(DeliveryNote, parts[1])
+    if note is None:
+        raise ValueError(_("La solicitud de creación ya fue consumida; contacte a un administrador."))
+    return _mcp_delivery_note_result(note)
+
+
+def create_sales_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create an O2C sales invoice draft from an approved delivery note."""
+    try:
+        return _create_sales_invoice_draft_via_mcp(payload, idempotency_key=idempotency_key)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _create_sales_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Validate, reserve, build, audit and commit one idempotent sales invoice."""
+    import json
+    from hashlib import sha256
+
+    from cacao_accounting.audit_trail_service import log_create
+    from cacao_accounting.config_values import get_or_create_config_value, set_config_value
+    from cacao_accounting.internal_control_service import audit_actor
+
+    if not isinstance(payload, Mapping):
+        raise ValueError(_("Los datos de la factura de venta deben ser un objeto."))
+    user_id = str(getattr(current_user, "id", "") or "")
+    if not user_id or not getattr(current_user, "is_authenticated", False):
+        abort(403)
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+    company = _required_delivery_mcp_text(payload.get("company_id"), "company_id", maximum=10)
+    delivery_id = _required_delivery_mcp_text(payload.get("delivery_note_id"), "delivery_note_id", maximum=26)
+    posting_date = _required_delivery_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or not lines or len(lines) > 500:
+        raise ValueError(_("La factura de venta debe tener entre 1 y 500 líneas."))
+    safe_payload = {
+        "company_id": company,
+        "delivery_note_id": delivery_id,
+        "posting_date": posting_date,
+        "remarks": payload.get("remarks"),
+        "lines": lines,
+    }
+    fingerprint = sha256(json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
+    config_key = f"mcp_s_i_{key_digest}"
+    reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
+    if reservation.startswith("created|"):
+        return _existing_mcp_sales_invoice(reservation, fingerprint)
+    if reservation != f"pending|{fingerprint}":
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    source = database.session.get(DeliveryNote, delivery_id)
+    if source is None or source.docstatus != 1 or source.is_return or source.company != company:
+        raise ValueError(
+            _("La nota de entrega debe estar aprobada, no ser una devolución y pertenecer a la compañía indicada.")
+        )
+    if _parse_date(posting_date) is None:
+        raise ValueError(_("La fecha de facturación debe ser válida."))
+    exige_acceso_compania("sales", company, "crear")
+    values: dict[str, Any] = {
+        "company": company,
+        "from_note": delivery_id,
+        "posting_date": posting_date,
+        "remarks": payload.get("remarks"),
+    }
+    for index, line in enumerate(lines):
+        _validate_mcp_sales_invoice_line(line, index, source, values)
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+        invoice = _build_sales_invoice_draft_from_values(source, values)
+        log_create(invoice, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
+        set_config_value(config_key, f"created|{invoice.id}|{fingerprint}")
+        database.session.flush()
+        database.session.commit()
+    return _mcp_sales_invoice_result(invoice)
+
+
+def _validate_mcp_sales_invoice_line(line: Any, index: int, source: DeliveryNote, values: dict[str, Any]) -> None:
+    """Map a delivery-note item reference into the existing invoice form contract."""
+    if not isinstance(line, Mapping):
+        raise ValueError(_("Cada línea de factura de venta debe ser un objeto."))
+    source_item_id = _required_delivery_mcp_text(line.get("delivery_note_item_id"), "delivery_note_item_id", maximum=26)
+    source_item = database.session.get(DeliveryNoteItem, source_item_id)
+    if source_item is None or source_item.delivery_note_id != source.id:
+        raise ValueError(_("La línea indicada no pertenece a la nota de entrega."))
+    qty = line.get("qty")
+    try:
+        quantity = Decimal(str(qty))
+    except (InvalidOperation, ValueError):
+        quantity = Decimal("0")
+    if isinstance(qty, bool) or not quantity.is_finite() or quantity <= 0:
+        raise ValueError(_("La cantidad de cada línea debe ser numérica y mayor que cero."))
+    values.update(
+        {
+            f"item_code_{index}": source_item.item_code,
+            f"item_name_{index}": source_item.item_name or "",
+            f"qty_{index}": str(quantity),
+            f"uom_{index}": source_item.uom,
+            f"warehouse_{index}": source_item.warehouse,
+            f"description_{index}": source_item.description,
+            f"source_type_{index}": "delivery_note",
+            f"source_id_{index}": source.id,
+            f"source_item_id_{index}": source_item.id,
+        }
+    )
+
+
+def _build_sales_invoice_draft_from_values(source: DeliveryNote, values: Mapping[str, Any]) -> SalesInvoice:
+    """Create an unposted invoice with the official delivery and tax services."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    posting_date = _parse_date(str(values.get("posting_date") or ""))
+    if posting_date is None:
+        raise ValueError(_("La fecha de facturación debe ser válida."))
+    order = database.session.get(SalesOrder, source.sales_order_id) if source.sales_order_id else None
+    tax_template_id = _resolve_sales_tax_template(
+        company=source.company,
+        customer_id=source.customer_id,
+        explicit_template_id=getattr(order, "tax_template_id", None),
+        transaction_currency=source.transaction_currency,
+    )
+    invoice = SalesInvoice(
+        customer_id=source.customer_id,
+        customer_name=source.customer_name,
+        company=source.company,
+        posting_date=posting_date,
+        document_type="sales_invoice",
+        delivery_note_id=source.id,
+        tax_template_id=tax_template_id,
+        transaction_currency=source.transaction_currency,
+        base_currency=company_currency(source.company),
+        update_inventory=False,
+        defer_delivery=False,
+        remarks=values.get("remarks"),
+        docstatus=0,
+    )
+    _copy_sales_logistics(invoice, source, values)
+    database.session.add(invoice)
+    database.session.flush()
+    assign_document_identifier(
+        document=invoice,
+        entity_type="sales_invoice",
+        posting_date_raw=posting_date,
+        naming_series_id=None,
+    )
+    _total_qty, total = _save_sales_invoice_items(invoice.id, values)
+    items = database.session.execute(database.select(SalesInvoiceItem).filter_by(sales_invoice_id=invoice.id)).scalars().all()
+    source = _validate_sales_invoice_source_links(invoice, items) or source
+    grand_total = calculate_document_total_with_taxes(invoice, total, items, None, None)
+    grand_total = quantize_currency_amount(grand_total, invoice.transaction_currency)
+    _set_sales_invoice_totals(invoice, total, grand_total, source)
+    _persist_sales_invoice_fiscal_snapshot(invoice)
+    return invoice
+
+
+def _mcp_sales_invoice_result(invoice: SalesInvoice) -> dict[str, Any]:
+    """Serialize a stable result for a draft sales invoice."""
+    return {
+        "id": str(invoice.id),
+        "document_no": invoice.document_no,
+        "company_id": invoice.company,
+        "customer_id": invoice.customer_id,
+        "delivery_note_id": invoice.delivery_note_id,
+        "posting_date": invoice.posting_date.isoformat() if invoice.posting_date else None,
+        "transaction_currency": invoice.transaction_currency,
+        "grand_total": str(invoice.grand_total or 0),
+        "docstatus": int(invoice.docstatus or 0),
+        "status": "draft" if int(invoice.docstatus or 0) == 0 else str(invoice.status or ""),
+    }
+
+
+def _existing_mcp_sales_invoice(reservation: str, fingerprint: str) -> dict[str, Any]:
+    """Return a prior sales invoice only when actor and request match."""
+    parts = reservation.split("|", 2)
+    if len(parts) != 3 or parts[2] != fingerprint:
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    invoice = database.session.get(SalesInvoice, parts[1])
+    if invoice is None:
+        raise ValueError(_("La solicitud de creación ya fue consumida; contacte a un administrador."))
+    return _mcp_sales_invoice_result(invoice)
 
 
 def _resolve_catalog_sales_rate(invoice: SalesInvoice, item: SalesInvoiceItem) -> Decimal | None:
@@ -2734,6 +3102,106 @@ def create_sales_order_from_lines(
             _validate_and_reserve_stock_for_sales_order(order)
         database.session.flush()
     return order
+
+
+def create_sales_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create an idempotent O2C sales-order draft through the official service."""
+    try:
+        return _create_sales_order_draft_via_mcp(payload, idempotency_key=idempotency_key)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _create_sales_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Validate and persist one sales-order draft without reserving stock."""
+    import json
+    from hashlib import sha256
+
+    from cacao_accounting.audit_trail_service import log_create
+    from cacao_accounting.config_values import get_or_create_config_value, set_config_value
+    from cacao_accounting.internal_control_service import audit_actor
+
+    if not isinstance(payload, Mapping):
+        raise ValueError(_("Los datos de la orden de venta deben ser un objeto."))
+    user_id = str(getattr(current_user, "id", "") or "")
+    if not user_id or not getattr(current_user, "is_authenticated", False):
+        abort(403)
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+    company = _required_delivery_mcp_text(payload.get("company_id"), "company_id", maximum=10)
+    customer_id = _required_delivery_mcp_text(payload.get("customer_id"), "customer_id", maximum=26)
+    posting_date = _required_delivery_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
+    transaction_currency = payload.get("transaction_currency")
+    lines = payload.get("lines")
+    if not isinstance(transaction_currency, str) or len(transaction_currency) != 3:
+        raise ValueError(_("La moneda de la orden de venta debe contener tres caracteres."))
+    if not isinstance(lines, list) or not lines or len(lines) > 500:
+        raise ValueError(_("La orden de venta debe tener entre 1 y 500 líneas."))
+    safe_payload = {
+        "company_id": company,
+        "customer_id": customer_id,
+        "posting_date": posting_date,
+        "transaction_currency": transaction_currency,
+        "remarks": payload.get("remarks"),
+        "lines": lines,
+    }
+    fingerprint = sha256(json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+    key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
+    config_key = f"mcp_s_o_{key_digest}"
+    reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
+    if reservation.startswith("created|"):
+        return _existing_mcp_sales_order(reservation, fingerprint)
+    if reservation != f"pending|{fingerprint}":
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    parsed_date = _parse_date(posting_date)
+    if parsed_date is None:
+        raise ValueError(_("La fecha de la orden de venta debe ser válida."))
+    exige_acceso_compania("sales", company, "crear")
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+        order = create_sales_order_from_lines(
+            company=company,
+            customer_id=customer_id,
+            posting_date=parsed_date,
+            transaction_currency=transaction_currency,
+            lines=lines,
+            remarks=payload.get("remarks"),
+            reserve_stock=False,
+        )
+        log_create(order, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
+        set_config_value(config_key, f"created|{order.id}|{fingerprint}")
+        database.session.flush()
+        database.session.commit()
+    return _mcp_sales_order_result(order)
+
+
+def _mcp_sales_order_result(order: SalesOrder) -> dict[str, Any]:
+    """Return a stable summary for one draft sales order."""
+    lines = database.session.execute(database.select(SalesOrderItem).filter_by(sales_order_id=order.id)).scalars().all()
+    qty = sum((Decimal(str(line.qty or 0)) for line in lines), Decimal("0"))
+    return {
+        "id": order.id,
+        "document_no": getattr(order, "document_no", None),
+        "company_id": order.company,
+        "customer_id": order.customer_id,
+        "posting_date": order.posting_date.isoformat() if order.posting_date else None,
+        "transaction_currency": order.transaction_currency,
+        "total_qty": str(qty),
+        "grand_total": str(getattr(order, "grand_total", None) or getattr(order, "total", 0)),
+        "docstatus": int(order.docstatus or 0),
+        "status": str(order.status or ""),
+    }
+
+
+def _existing_mcp_sales_order(reservation: str, fingerprint: str) -> dict[str, Any]:
+    """Return a prior order draft for an identical idempotent retry."""
+    parts = reservation.split("|", 2)
+    if len(parts) != 3 or parts[2] != fingerprint:
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    order = database.session.get(SalesOrder, parts[1])
+    if order is None:
+        raise ValueError(_("La orden de venta asociada a la clave de idempotencia ya no existe."))
+    return _mcp_sales_order_result(order)
 
 
 def _create_sales_order_line_from_mapping(

@@ -49,6 +49,7 @@ ALLOWED_ACTIONS = {
     "task_cancelled",
     "task_status_changed",
     "approval_requested",
+    "approval_review_link_prepared",
     "cancellation_requested",
     "balance_confirmation_created",
     "balance_confirmation_sent",
