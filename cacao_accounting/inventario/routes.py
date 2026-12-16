@@ -435,6 +435,16 @@ def _upload_item_image_if_available(item: Item) -> None:
         flash(_("Imagen no subida: %(error)s") % {"error": exc}, "warning")
 
 
+def _uom_smart_select_labels(uom_choices: list[tuple[str, str]]) -> dict[str, str]:
+    """Etiquetas de UOM con el mismo formato que devuelve el selector inteligente.
+
+    El campo visible del smart select se hidrata desde ``initialLabel``; sin él
+    un artículo editado mostraba la UOM vacía aunque el valor oculto existiera
+    (#2636).
+    """
+    return {code: f"{code} - {name}" for code, name in uom_choices}
+
+
 @inventario.route("/item/new", methods=["GET", "POST"])
 @modulo_activo("inventory")
 @login_required
@@ -482,6 +492,7 @@ def inventario_articulo_nuevo():
         uom_rows=uom_rows,
         account_rows=account_rows,
         uom_choices=_uom_choices(),
+        uom_labels=_uom_smart_select_labels(_uom_choices()),
         company_choices=_company_choices(),
         account_choices=_account_choices(),
         cost_center_choices=_cost_center_choices(),
@@ -561,6 +572,7 @@ def inventario_articulo_editar(item_id):
         uom_rows=uom_rows,
         account_rows=account_rows,
         uom_choices=uom_choices,
+        uom_labels=_uom_smart_select_labels(uom_choices),
         company_choices=_company_choices(),
         account_choices=_account_choices(),
         cost_center_choices=_cost_center_choices(),

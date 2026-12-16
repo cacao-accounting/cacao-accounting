@@ -155,6 +155,7 @@
                 minChars: 1,
                 preload: true,
                 initialValue: {{ (form.default_uom.data or '')|tojson }},
+                initialLabel: {{ uom_labels.get(form.default_uom.data, '')|tojson }},
                 messages: {
                   placeholder: {{ _('Buscar UOM')|tojson }},
                   loading: {{ _('Cargando...')|tojson }},
