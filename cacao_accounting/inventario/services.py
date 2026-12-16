@@ -24,6 +24,7 @@ from flask_login import current_user
 
 from cacao_accounting.database import (
     Accounts,
+    Batch,
     CostCenter,
     DeliveryNote,
     DocumentRelation,
@@ -650,6 +651,27 @@ def _stock_entry_line_detail(entry: StockEntry, index: int) -> tuple[str | None,
     return cost_center, project, request.form.get(f"remarks_{index}", "").strip() or None
 
 
+def _stock_entry_line_batch_id(item_code: str, index: int) -> str | None:
+    """Resuelve el lote de la línea por el ID seleccionado o por su número.
+
+    El selector del detalle de línea envía ``batch_id``; el campo visible de la
+    grilla captura el número de lote legible (#2642). Se valida que el lote
+    exista para el artículo y que no contradiga una selección previa.
+    """
+    batch_id = (request.form.get(f"batch_id_{index}") or "").strip() or None
+    batch_no = (request.form.get(f"batch_no_{index}") or "").strip() or None
+    if not batch_no:
+        return batch_id
+    batch = (
+        database.session.execute(database.select(Batch).filter_by(item_code=item_code, batch_no=batch_no)).scalars().first()
+    )
+    if batch is None:
+        raise ValueError(_("El lote %(batch)s no existe para el item %(item)s.") % {"batch": batch_no, "item": item_code})
+    if batch_id and batch.id != batch_id:
+        raise ValueError(_("El lote capturado no coincide con el lote seleccionado."))
+    return str(batch.id)
+
+
 def _save_stock_entry_item(entry: StockEntry, index: int, item_code: str) -> Decimal:
     """Create one stock movement line and its source relation."""
     line_cost_center, line_project, line_remarks = _stock_entry_line_detail(entry, index)
@@ -685,7 +707,7 @@ def _save_stock_entry_item(entry: StockEntry, index: int, item_code: str) -> Dec
         qty_in_base_uom=qty_in_base_uom,
         basic_rate=rate,
         amount=amount,
-        batch_id=request.form.get(f"batch_id_{index}") or None,
+        batch_id=_stock_entry_line_batch_id(item_code, index),
         serial_no=request.form.get(f"serial_no_{index}") or None,
         cost_center_code=line_cost_center,
         project_code=line_project,
@@ -1183,6 +1205,7 @@ def _submitted_stock_entry_lines() -> list[dict[str, str]]:
         ("rate", "rate"),
         ("amount", "amount"),
         ("batch_id", "batch_id"),
+        ("batch_no", "batch_no"),
         ("serial_no", "serial_no"),
         ("source_warehouse", "source_warehouse"),
         ("target_warehouse", "target_warehouse"),
@@ -1525,6 +1548,7 @@ def _stock_entry_line_form_data(
 ) -> dict[str, str]:
     """Serializa una línea persistida, incluido su origen documental (#1865)."""
     origin = origins.get(item.id, {})
+    lote = database.session.get(Batch, item.batch_id) if item.batch_id else None
     return {
         "item_code": item.item_code,
         "item_name": item_names.get(item.item_code or "", ""),
@@ -1533,6 +1557,7 @@ def _stock_entry_line_form_data(
         "rate": str(item.basic_rate or 0),
         "amount": str(item.amount or 0),
         "batch_id": item.batch_id or "",
+        "batch_no": lote.batch_no if lote else "",
         "serial_no": item.serial_no or "",
         "source_warehouse": item.source_warehouse or "",
         "target_warehouse": item.target_warehouse or "",
@@ -1579,6 +1604,8 @@ def _render_stock_entry_edit_form(
         "columns": [
             {"field": "source_warehouse", "label": _("Bodega origen"), "visible": True, "width": 2},
             {"field": "target_warehouse", "label": _("Bodega destino"), "visible": True, "width": 2},
+            {"field": "batch_id", "label": _("Lote"), "visible": True, "width": 2},
+            {"field": "serial_no", "label": _("Serial"), "visible": True, "width": 2},
         ],
         "availableSourceTypes": [
             {"value": "purchase_receipt", "label": _("Recepción de Compra")},

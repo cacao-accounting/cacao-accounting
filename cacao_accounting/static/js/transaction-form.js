@@ -350,7 +350,7 @@
       if (column.field === 'warehouse' && config.showLineWarehouse === true) {
         continue;
       }
-      if (column.field === 'warehouse' || column.field === 'batch_id' || column.field === 'serial_no') {
+      if (column.field === 'warehouse') {
         column.visible = false;
       }
     }
@@ -528,7 +528,7 @@
           const batchErrorTemplate = i18n.errorBatchRequired || 'El item {item_code} requiere lote.';
           const serialErrorTemplate = i18n.errorSerialRequired || 'El item {item_code} requiere número de serie.';
           for (const line of this.lines) {
-            if (line.item_code && line.has_batch && !line.batch_id) {
+            if (line.item_code && line.has_batch && !line.batch_id && !line.batch_no) {
               this.submitError = batchErrorTemplate.replace('{item_code}', line.item_code);
               event.preventDefault();
               return;

@@ -299,6 +299,7 @@ def test_stock_entry_edit_renderer_reuses_rejected_post_lines(app):
                 "rate": "7.5",
                 "amount": "22.5",
                 "batch_id": "",
+                "batch_no": "",
                 "serial_no": "",
                 "source_warehouse": "",
                 "target_warehouse": "",

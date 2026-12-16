@@ -956,6 +956,8 @@ def inventario_entrada_nuevo():
         "columns": [
             {"field": "source_warehouse", "label": _("Bodega origen"), "visible": True, "width": 2},
             {"field": "target_warehouse", "label": _("Bodega destino"), "visible": True, "width": 2},
+            {"field": "batch_id", "label": _("Lote"), "visible": True, "width": 2},
+            {"field": "serial_no", "label": _("Serial"), "visible": True, "width": 2},
         ],
         "initialSourceType": request.args.get("source_type") if source_header else "",
         "availableSourceTypes": [

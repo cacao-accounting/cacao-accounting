@@ -403,6 +403,28 @@ describe('transaction-form', function () {
     assert.strictEqual(component.submitError, 'El item LOT-ITEM requiere lote.');
   });
 
+  it('accepts a typed batch number as the line batch', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'inventory.stock_entry',
+      initialHeader: { currency: 'NIO' },
+      items: [{ code: 'LOT-ITEM', name: 'Artículo con lote', uom: 'UND', has_batch: true }],
+      uoms: [{ code: 'UND', name: 'Unidad' }],
+      defaultRows: 1,
+    });
+    component.init();
+    const line = component.lines[0];
+    line.item_code = 'LOT-ITEM';
+    component.onItemChange(line);
+    line.batch_no = 'LOTE-001';
+
+    const event = { prevented: false, preventDefault() { this.prevented = true; } };
+    component.prepareSubmit(event);
+
+    assert.strictEqual(event.prevented, false);
+    assert.strictEqual(component.submitError, '');
+  });
+
   it('keeps required batch and serial status visible in the modal for tracked items', function () {
     const create = loadTransactionForm();
     const component = create({
