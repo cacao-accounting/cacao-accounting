@@ -2422,14 +2422,17 @@ def set_petty_cash_replenishment_status(
             .order_by(PettyCashExpense.id)
             .with_for_update()
         ).scalars().all()
-    replenishment.status = new_status
-    if new_status == "solicitado":
-        replenishment.docstatus = 1
-    elif new_status == "aprobado":
-        replenishment.approved_by = actor_id
-    elif new_status == "cancelado":
-        replenishment.cancelled_by = actor_id
-    database.session.commit()
+    from cacao_accounting.internal_control_service import petty_cash_replenishment_transition
+
+    with petty_cash_replenishment_transition(replenishment):
+        replenishment.status = new_status
+        if new_status == "solicitado":
+            replenishment.docstatus = 1
+        elif new_status == "aprobado":
+            replenishment.approved_by = actor_id
+        elif new_status == "cancelado":
+            replenishment.cancelled_by = actor_id
+        database.session.commit()
     return replenishment
 
 

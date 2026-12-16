@@ -18,7 +18,15 @@ from sqlalchemy.sql.dml import Delete, Insert, Update
 from sqlalchemy.sql import operators
 
 from cacao_accounting.audit_trail_service import _current_actor, _json_default
-from cacao_accounting.database import AuditTrail, DocBase, PettyCashVoucher, UserCompanyAccess, database, obtiene_texto_unico
+from cacao_accounting.database import (
+    AuditTrail,
+    DocBase,
+    PettyCashReplenishment,
+    PettyCashVoucher,
+    UserCompanyAccess,
+    database,
+    obtiene_texto_unico,
+)
 from cacao_accounting.internal_control_sql import raw_sql_mutates_protected_table
 from cacao_accounting.i18n import _
 from cacao_accounting.runtime_mode import is_cloud_mode, is_desktop_mode
@@ -46,6 +54,9 @@ _PETTY_CASH_REPLENISHMENT_ASSOCIATION: ContextVar[frozenset[int]] = ContextVar(
 )
 _PETTY_CASH_VOUCHER_LIQUIDATION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_petty_cash_voucher_liquidation", default=frozenset()
+)
+_PETTY_CASH_REPLENISHMENT_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
+    "icfr_petty_cash_replenishment_transition", default=frozenset()
 )
 _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_bank_reconciliation_transition", default=frozenset()
@@ -282,6 +293,17 @@ def petty_cash_voucher_liquidation(voucher: Any) -> Iterator[None]:
         _PETTY_CASH_VOUCHER_LIQUIDATION.reset(token)
 
 
+@contextmanager
+def petty_cash_replenishment_transition(replenishment: Any) -> Iterator[None]:
+    """Authorize only the actor attribution of an approved/cancelled replenishment."""
+    allowed = _PETTY_CASH_REPLENISHMENT_TRANSITION.get().union({id(replenishment)})
+    token = _PETTY_CASH_REPLENISHMENT_TRANSITION.set(frozenset(allowed))
+    try:
+        yield
+    finally:
+        _PETTY_CASH_REPLENISHMENT_TRANSITION.reset(token)
+
+
 def _is_authorized_petty_cash_voucher_liquidation(target: Any, changed: set[str]) -> bool:
     """Match only the state and expense link written by voucher settlement."""
     return (
@@ -291,6 +313,19 @@ def _is_authorized_petty_cash_voucher_liquidation(target: Any, changed: set[str]
         and target.voucher_status == "liquidado"
         and bool(target.expense_id)
     )
+
+
+def _is_authorized_petty_cash_replenishment_transition(target: Any, changed: set[str]) -> bool:
+    """Allow the actor field paired with the exact approval or cancellation state."""
+    if not isinstance(target, PettyCashReplenishment) or id(target) not in _PETTY_CASH_REPLENISHMENT_TRANSITION.get():
+        return False
+    if not changed.issubset({"status", "approved_by", "cancelled_by"}):
+        return False
+    if "approved_by" in changed:
+        return target.status == "aprobado" and bool(target.approved_by) and "cancelled_by" not in changed
+    if "cancelled_by" in changed:
+        return target.status == "cancelado" and bool(target.cancelled_by) and "approved_by" not in changed
+    return False
 
 
 def current_audit_actor() -> tuple[str | None, str | None]:
@@ -985,6 +1020,7 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
             and (target in session.deleted or changed.difference(MUTABLE_STATE))
             and not (target not in session.deleted and _is_authorized_sales_delivery_link(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_voucher_liquidation(target, changed))
+            and not (target not in session.deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
@@ -1002,6 +1038,7 @@ def _guard_desktop_financial_flush(session: Session) -> None:
             and (deleted or changed.difference(MUTABLE_STATE))
             and not (not deleted and _is_authorized_sales_delivery_link(target, changed))
             and not (not deleted and _is_authorized_petty_cash_voucher_liquidation(target, changed))
+            and not (not deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
