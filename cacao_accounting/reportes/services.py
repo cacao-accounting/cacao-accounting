@@ -2158,6 +2158,13 @@ def _payment_entry_primary_amounts(payment: PaymentEntry) -> tuple[Decimal, Deci
         return _decimal_value(payment.received_amount or payment.paid_amount), Decimal("0")
     if payment.payment_type == "pay":
         return Decimal("0"), _decimal_value(payment.paid_amount or payment.received_amount)
+    if payment.payment_type == "credit_note":
+        # #2644: la nota de crédito es un depósito y la de débito una salida;
+        # sin estos casos el detalle bancario las omitía aunque el GL las
+        # registrara.
+        return _decimal_value(payment.received_amount or payment.paid_amount), Decimal("0")
+    if payment.payment_type == "debit_note":
+        return Decimal("0"), _decimal_value(payment.paid_amount or payment.received_amount)
     if payment.payment_type == "internal_transfer":
         return Decimal("0"), _decimal_value(payment.paid_amount)
     return Decimal("0"), Decimal("0")
@@ -2439,6 +2446,7 @@ def get_bank_movement_detail(filters: BankingFilters) -> PaginatedReport:
             "status",
             "remarks",
         ],
+        total_rows=len(rows),
     )
 
 
@@ -2769,6 +2777,7 @@ def get_bank_balance_summary(filters: BankingFilters) -> PaginatedReport:
             "ending_balance": total_ending,
         },
         columns=["bank_account", "account_no", "currency", "receipts_amount", "payments_amount", "ending_balance"],
+        total_rows=len(rows),
     )
 
 
