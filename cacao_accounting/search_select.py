@@ -192,8 +192,9 @@ def _external_counter_label(counter: ExternalCounter) -> str:
     return f"{counter.name} (siguiente: {counter.next_suggested_formatted})"
 
 
-def _string_label(value: Any) -> str:
-    return str(value)
+def _tax_template_label(template: TaxTemplate) -> str:
+    """Etiqueta legible de una plantilla de impuestos."""
+    return template.name
 
 
 def _price_list_label(price_list: PriceList) -> str:
@@ -652,7 +653,7 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         model=TaxTemplate,
         search_fields=("name",),
         value_field="id",
-        label_builder=_string_label,
+        label_builder=_tax_template_label,
         allowed_filters={"company": "company", "template_type": "template_type", "is_active": "is_active"},
         default_filters={"is_active": True},
     ),
