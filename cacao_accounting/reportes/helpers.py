@@ -1712,7 +1712,9 @@ def _render_operational_report(report_name: str, report, modulo: str = "accounti
 
 
 def _operational_context_summary(report, **values: object) -> dict[str, str]:
-    total_rows = getattr(report, "total_rows", len(getattr(report, "rows", [])))
+    # #2646: varios reportes no pueblan total_rows; la cabecera debe reflejar
+    # las filas listadas en vez de mostrar "Records: 0" con la tabla llena.
+    total_rows = getattr(report, "total_rows", 0) or len(getattr(report, "rows", []))
     summary = {"company": str(values.get("company") or "—"), "records": str(total_rows)}
     for key, value in values.items():
         if key == "company":
