@@ -92,6 +92,80 @@ def test_mcp_linked_draft_rejects_money_and_unlisted_targets(app, monkeypatch):
             )
 
 
+def test_mcp_approval_request_uses_cacao_matrix_and_keeps_decision_outside_mcp(app, monkeypatch):
+    from cacao_accounting import approval_engine
+    from cacao_accounting.document_flow import mcp as mcp_flow
+
+    user = SimpleNamespace(id="USER-1", name="Requester", is_authenticated=True)
+    document = SimpleNamespace(id="DOC-1", company="cacao", docstatus=0)
+    approval_request = SimpleNamespace(id="APR-1", status="Pending Approval")
+    calls = []
+
+    class FakeApprovalEngine:
+        @staticmethod
+        def is_enabled(company):
+            assert company == "cacao"
+            return True
+
+        @staticmethod
+        def request_approval(target, *, actor):
+            assert target is document
+            assert actor is user
+            calls.append("request")
+            return approval_request
+
+    with app.app_context():
+        monkeypatch.setattr(mcp_flow, "current_user", user)
+        monkeypatch.setattr(
+            mcp_flow, "get_document_type", lambda _: SimpleNamespace(module="sales", permission_module="sales")
+        )
+        monkeypatch.setattr(mcp_flow, "get_document_fresh", lambda *_: document)
+        monkeypatch.setattr(mcp_flow, "document_matches_type", lambda *_: True)
+        monkeypatch.setattr(mcp_flow, "exige_acceso_compania", lambda *args: calls.append(args))
+        monkeypatch.setattr("cacao_accounting.document_flow.lock_document_flow_document", lambda *_: None)
+        monkeypatch.setattr(approval_engine, "ApprovalEngine", FakeApprovalEngine)
+        monkeypatch.setattr(mcp_flow, "audit_actor", lambda *_: nullcontext())
+        monkeypatch.setattr(mcp_flow, "log_task_event", lambda *_: calls.append("audit"))
+        monkeypatch.setattr(mcp_flow.database.session, "commit", lambda: calls.append("commit"))
+
+        result = mcp_flow.request_document_approval_via_mcp(
+            {"company_id": "cacao", "document_type": "sales_invoice", "document_id": "DOC-1"}
+        )
+        repeated = mcp_flow.request_document_approval_via_mcp(
+            {"company_id": "cacao", "document_type": "sales_invoice", "document_id": "DOC-1"}
+        )
+
+    assert result == {
+        "approval_request_id": "APR-1",
+        "company_id": "cacao",
+        "document_id": "DOC-1",
+        "document_type": "sales_invoice",
+        "status": "Pending Approval",
+    }
+    assert repeated == result
+    assert calls[0] == ("sales", "cacao", "crear")
+    assert calls.count("request") == 2
+    assert "audit" in calls and "commit" in calls
+
+
+def test_mcp_approval_request_rejects_submitted_document_without_calling_matrix(app, monkeypatch):
+    from cacao_accounting.document_flow import mcp as mcp_flow
+
+    with app.app_context():
+        monkeypatch.setattr(mcp_flow, "current_user", SimpleNamespace(id="USER-1", is_authenticated=True, name="Requester"))
+        monkeypatch.setattr(
+            mcp_flow, "get_document_type", lambda _: SimpleNamespace(module="sales", permission_module="sales")
+        )
+        monkeypatch.setattr(mcp_flow, "get_document_fresh", lambda *_: SimpleNamespace(company="cacao", docstatus=1))
+        monkeypatch.setattr(mcp_flow, "document_matches_type", lambda *_: True)
+        monkeypatch.setattr(mcp_flow, "exige_acceso_compania", lambda *_: None)
+        monkeypatch.setattr("cacao_accounting.document_flow.lock_document_flow_document", lambda *_: None)
+        with pytest.raises(ValueError, match="borradores"):
+            mcp_flow.request_document_approval_via_mcp(
+                {"company_id": "cacao", "document_type": "sales_invoice", "document_id": "DOC-1"}
+            )
+
+
 def test_mcp_related_draft_creates_sales_quotation_from_approved_request(entorno_contable_aislado):
     from cacao_accounting.database import (
         AccountingPeriod,

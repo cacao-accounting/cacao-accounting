@@ -1,4 +1,4 @@
-"""MCP boundary for creating source-linked operational drafts."""
+"""MCP boundary for official S2P/O2C draft and approval services."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from cacao_accounting.audit_trail_service import log_task_event
 from cacao_accounting.config_values import get_or_create_config_value, set_config_value
 from cacao_accounting.database import database
 from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, get_document_type, normalize_doctype
+from cacao_accounting.document_flow.repository import document_matches_type, get_document_fresh
 from cacao_accounting.document_flow.service import DocumentFlowError, create_target_document
 from cacao_accounting.decorators import exige_acceso_compania
 from cacao_accounting.internal_control_service import audit_actor
@@ -24,6 +25,94 @@ _PURCHASE_TARGETS = frozenset(
     {"purchase_quotation", "supplier_quotation", "purchase_order", "purchase_credit_note", "purchase_debit_note"}
 )
 _SALES_TARGETS = frozenset({"sales_quotation", "sales_order", "sales_credit_note", "sales_debit_note", "sales_return"})
+_MCP_APPROVAL_TARGETS = frozenset(
+    {
+        "purchase_quotation",
+        "supplier_quotation",
+        "purchase_order",
+        "purchase_invoice",
+        "purchase_credit_note",
+        "purchase_debit_note",
+        "purchase_receipt",
+        "sales_quotation",
+        "sales_order",
+        "sales_invoice",
+        "sales_credit_note",
+        "sales_debit_note",
+        "sales_return",
+        "delivery_note",
+    }
+)
+
+
+def request_document_approval_via_mcp(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Send an eligible S2P/O2C draft to Cacao's existing approval matrix.
+
+    This operation only creates or reuses the pending ApprovalRequest. It does
+    not change the document's draft status, approve, post, or execute it. The
+    authenticated approver must make the decision in Cacao.
+    """
+    try:
+        return _request_document_approval_via_mcp(payload)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _request_document_approval_via_mcp(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate, lock, request and audit one Cacao approval task."""
+    if not isinstance(payload, Mapping) or set(payload) != {"company_id", "document_type", "document_id"}:
+        raise ValueError(_("Indique compañía, tipo e identificador del documento."))
+    user_id = str(getattr(current_user, "id", "") or "")
+    if not user_id or not getattr(current_user, "is_authenticated", False):
+        abort(403)
+    company = _required_mcp_text(payload.get("company_id"), "company_id", 10)
+    doctype = normalize_doctype(_required_mcp_text(payload.get("document_type"), "document_type", 40))
+    document_id = _required_mcp_text(payload.get("document_id"), "document_id", 26)
+    if doctype not in _MCP_APPROVAL_TARGETS:
+        raise ValueError(_("El tipo de documento no admite solicitud de aprobación vía MCP."))
+    spec = get_document_type(doctype)
+    module = spec.permission_module or spec.module
+    if module not in {"purchases", "sales", "inventory"}:
+        raise ValueError(_("El tipo de documento no pertenece a un flujo MCP habilitado."))
+    exige_acceso_compania(module, company, "crear")
+
+    from cacao_accounting.document_flow import lock_document_flow_document
+
+    lock_document_flow_document(doctype, document_id)
+    document = get_document_fresh(doctype, document_id)
+    if document is None or not document_matches_type(doctype, document):
+        raise ValueError(_("No se encontró el documento indicado."))
+    document_company = getattr(document, "company", None) or getattr(document, "entity", None)
+    if document_company != company:
+        abort(403)
+    if getattr(document, "docstatus", None) != 0:
+        raise ValueError(_("Solo se pueden enviar borradores a aprobación."))
+
+    from cacao_accounting.approval_engine import ApprovalEngine, PENDING_APPROVAL_STATUS
+
+    if not ApprovalEngine.is_enabled(company):
+        raise ValueError(_("El motor de aprobación no está habilitado para esta compañía."))
+    request = ApprovalEngine.request_approval(document, actor=current_user)
+    if request is None:
+        raise ValueError(_("No existe una regla de aprobación aplicable a este documento."))
+    if request.status != PENDING_APPROVAL_STATUS:
+        raise ValueError(_("El documento ya tiene una solicitud que no está pendiente."))
+
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+        log_task_event(
+            document,
+            "commented",
+            f"source=mcp; operation=request_approval; approval_request_id={request.id}; document_type={doctype}",
+        )
+        database.session.commit()
+    return {
+        "approval_request_id": str(request.id),
+        "company_id": company,
+        "document_id": document_id,
+        "document_type": doctype,
+        "status": str(request.status),
+    }
 
 
 def create_flow_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
