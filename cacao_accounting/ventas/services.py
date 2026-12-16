@@ -2289,6 +2289,8 @@ def _create_delivery_note_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
         _validate_mcp_delivery_line(line, index, order, values)
     with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
         note = _build_delivery_note_from_values(values)
+        note.created_by = user_id
+        note.modified_by = user_id
         log_create(note, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
         set_config_value(config_key, f"created|{note.id}|{fingerprint}")
         database.session.flush()
@@ -2474,6 +2476,8 @@ def _create_sales_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
         _validate_mcp_sales_invoice_line(line, index, source, values)
     with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
         invoice = _build_sales_invoice_draft_from_values(source, values)
+        invoice.created_by = user_id
+        invoice.modified_by = user_id
         log_create(invoice, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
         set_config_value(config_key, f"created|{invoice.id}|{fingerprint}")
         database.session.flush()
@@ -3168,6 +3172,8 @@ def _create_sales_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency
             remarks=payload.get("remarks"),
             reserve_stock=False,
         )
+        order.created_by = user_id
+        order.modified_by = user_id
         log_create(order, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
         set_config_value(config_key, f"created|{order.id}|{fingerprint}")
         database.session.flush()

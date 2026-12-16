@@ -141,6 +141,8 @@ def _create_and_audit_flow_draft(
         document = database.session.get(get_document_type(target_type).header_model, document_id)
         if document is None:
             raise DocumentFlowError(_("Cacao no devolvió el documento destino creado."))
+        document.created_by = user_id
+        document.modified_by = user_id
         event_comment = (
             f"source=mcp; operation=create_linked_draft; target_type={target_type}; idempotency_sha256={key_digest}"
         )

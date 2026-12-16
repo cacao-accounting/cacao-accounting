@@ -4021,6 +4021,8 @@ def _create_purchase_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempo
         if context["document_type"] != PURCHASE_INVOICE:
             raise ValueError(_("MCP solo puede crear facturas de compra estándar como borrador."))
         factura = _build_purchase_invoice(context, values)
+        factura.created_by = user_id
+        factura.modified_by = user_id
         _total_qty, total = _save_purchase_invoice_items(factura.id, values)
         _validate_purchase_invoice_source(factura, _active_invoice_items(factura.id))
         set_config_value(config_key, f"created|{factura.id}|{fingerprint}")
@@ -4176,6 +4178,8 @@ def _create_purchase_receipt_draft_via_mcp(payload: Mapping[str, Any], *, idempo
 
     with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
         receipt = _build_purchase_receipt_from_values(values)
+        receipt.created_by = user_id
+        receipt.modified_by = user_id
         log_create(
             receipt,
             comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}",
@@ -5023,6 +5027,8 @@ def _create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempote
         supplier_name=supplier.name if supplier else None,
         company=company,
         posting_date=posting_date,
+        created_by=user_id,
+        modified_by=user_id,
         remarks=payload.get("remarks"),
         transaction_currency=currency,
         base_currency=base_currency,

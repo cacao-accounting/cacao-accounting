@@ -164,6 +164,8 @@ def test_mcp_related_draft_creates_sales_quotation_from_approved_request(entorno
             database.select(AuditTrail).filter_by(document_id=quotation.id, action="created")
         ).scalar_one()
         assert created.actor_user_id
+        assert quotation.created_by == created.actor_user_id
+        assert quotation.modified_by == created.actor_user_id
         mcp_event = database.session.execute(
             database.select(AuditTrail).filter_by(document_id=quotation.id, action="commented")
         ).scalar_one()
@@ -182,12 +184,14 @@ def test_mcp_related_draft_creates_sales_quotation_from_approved_request(entorno
         assert len(database.session.execute(database.select(SalesQuotation).filter_by(id=quotation.id)).scalars().all()) == 1
 
 
-def _assert_mcp_created_audit(document_id: str) -> None:
+def _assert_mcp_created_audit(document) -> None:
     """Assert a created draft records its Cacao actor and MCP channel."""
     entry = database.session.execute(
-        database.select(AuditTrail).filter_by(document_id=document_id, action="created")
+        database.select(AuditTrail).filter_by(document_id=document.id, action="created")
     ).scalar_one()
     assert entry.actor_user_id
+    assert document.created_by == entry.actor_user_id
+    assert document.modified_by == entry.actor_user_id
     assert entry.comment is not None and "source=mcp" in entry.comment
     assert "idempotency_sha256=" in entry.comment
 
@@ -607,7 +611,7 @@ def test_mcp_receipt_draft_uses_approved_order_and_does_not_move_stock(entorno_c
     with app.app_context():
         receipt = database.session.get(PurchaseReceipt, result["id"])
         assert receipt is not None and receipt.docstatus == 0
-        _assert_mcp_created_audit(receipt.id)
+        _assert_mcp_created_audit(receipt)
         assert (
             database.session.execute(
                 database.select(DocumentRelation).filter_by(
@@ -701,7 +705,7 @@ def test_mcp_delivery_draft_uses_approved_sales_order_without_moving_stock(entor
     with app.app_context():
         note = database.session.get(DeliveryNote, result["id"])
         assert note is not None and note.docstatus == 0
-        _assert_mcp_created_audit(note.id)
+        _assert_mcp_created_audit(note)
         assert (
             database.session.execute(
                 database.select(DocumentRelation).filter_by(
@@ -837,7 +841,7 @@ def test_mcp_invoice_draft_reuses_approved_order_and_receipt_without_posting(ent
         assert Decimal(evidence["lines"][0]["received_qty"]) == Decimal("2")
         assert Decimal(evidence["lines"][0]["ordered_qty"]) == Decimal("5")
         assert evidence["lines"][0]["amount_status"] == "match"
-        _assert_mcp_created_audit(invoice.id)
+        _assert_mcp_created_audit(invoice)
         assert invoice.purchase_order_id == order_id
         assert invoice.purchase_receipt_id == receipt_id
         assert len(database.session.execute(database.select(PurchaseInvoice)).scalars().all()) == 1
@@ -969,7 +973,7 @@ def test_mcp_sales_invoice_draft_uses_approved_delivery_note_without_posting(ent
     with app.app_context():
         invoice = database.session.get(SalesInvoice, result["id"])
         assert invoice is not None and invoice.docstatus == 0
-        _assert_mcp_created_audit(invoice.id)
+        _assert_mcp_created_audit(invoice)
         assert invoice.delivery_note_id == delivery_id
         assert len(database.session.execute(database.select(SalesInvoice)).scalars().all()) == 1
         assert len(database.session.execute(database.select(GLEntry)).scalars().all()) == ledger_count
@@ -1045,7 +1049,7 @@ def test_mcp_sales_order_draft_is_idempotent_audited_and_does_not_reserve_stock(
     with app.app_context():
         order = database.session.get(SalesOrder, result["id"])
         assert order is not None and order.docstatus == 0
-        _assert_mcp_created_audit(order.id)
+        _assert_mcp_created_audit(order)
         assert len(database.session.execute(database.select(SalesOrder)).scalars().all()) == 1
         assert len(database.session.execute(database.select(StockBin)).scalars().all()) == stock_count
 
@@ -1097,7 +1101,7 @@ def test_mcp_purchase_order_draft_is_idempotent_audited_and_does_not_post(entorn
     with app.app_context():
         order = database.session.get(PurchaseOrder, result["id"])
         assert order is not None and order.docstatus == 0
-        _assert_mcp_created_audit(order.id)
+        _assert_mcp_created_audit(order)
         assert len(database.session.execute(database.select(GLEntry)).scalars().all()) == ledger_count
         assert len(database.session.execute(database.select(StockBin)).scalars().all()) == stock_count
 
