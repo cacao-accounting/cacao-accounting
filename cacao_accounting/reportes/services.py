@@ -2614,6 +2614,8 @@ def _bank_account_receipt_amount(payment: PaymentEntry, bank_account_id: str) ->
     """Devuelve el importe recibido por una cuenta bancaria para un pago."""
     if payment.payment_type == "receive":
         return _received_payment_amount(payment, bank_account_id)
+    if payment.payment_type == "credit_note":
+        return _bank_note_amount(payment, bank_account_id)
     if payment.payment_type == "internal_transfer":
         return _transfer_receipt_amount(payment, bank_account_id)
     return Decimal("0")
@@ -2623,9 +2625,24 @@ def _bank_account_payment_amount(payment: PaymentEntry, bank_account_id: str) ->
     """Devuelve el importe pagado por una cuenta bancaria para un pago."""
     if payment.payment_type == "pay":
         return _paid_payment_amount(payment, bank_account_id)
+    if payment.payment_type == "debit_note":
+        return _bank_note_amount(payment, bank_account_id)
     if payment.payment_type == "internal_transfer":
         return _transfer_payment_amount(payment, bank_account_id)
     return Decimal("0")
+
+
+def _bank_note_amount(payment: PaymentEntry, bank_account_id: str) -> Decimal:
+    """Devuelve el importe de una nota bancaria aplicado a la cuenta indicada.
+
+    La nota de crédito acredita la cuenta (depósito) y la de débito la carga
+    (salida); ambas operan sobre la misma cuenta bancaria seleccionada.
+    """
+    if payment.bank_account_id != bank_account_id:
+        return Decimal("0")
+    if payment.payment_type == "credit_note":
+        return _decimal_value(payment.received_amount)
+    return _decimal_value(payment.paid_amount)
 
 
 def _received_payment_amount(payment: PaymentEntry, bank_account_id: str) -> Decimal:
