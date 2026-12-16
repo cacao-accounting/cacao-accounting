@@ -15,7 +15,9 @@ from cacao_accounting.auth import proteger_passwd
 from cacao_accounting.auth.permisos import cargar_permisos_predeterminados
 from cacao_accounting.auth.roles import asigna_rol_a_usuario, crea_roles_predeterminados
 from cacao_accounting.config import configuracion
+from cacao_accounting.contabilidad.forms import ENTITY_TYPE_CHOICES
 from cacao_accounting.database import (
+    Accounts,
     Currency,
     Entity,
     ImportLandedCost,
@@ -71,6 +73,13 @@ def test_import_landed_cost_form_renders_company_and_date_once(authenticated_cli
 
     assert parser.transaction_config is not None
     assert parser.transaction_config["initialHeader"] == {"company": "alpha", "posting_date": "2026-10-31"}
+    assert parser.transaction_config["formKey"] == "purchases.import_landed_cost"
+    assert parser.ids["transaction_entity_type"] == 1
+
+
+def test_naming_series_supports_import_landed_cost():
+    """Import landed costs can be selected as a naming series document type."""
+    assert ("import_landed_cost", "Costo de Importacion") in ENTITY_TYPE_CHOICES
 
 
 def test_import_landed_cost_form_preserves_fields_after_invalid_post(authenticated_client):
@@ -140,6 +149,16 @@ def facturas_por_compania():
             ]
         )
         database.session.flush()
+        landed_cost_account = Accounts(
+            entity="cacao",
+            code="5102-QA",
+            name="Fletes capitalizables",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(landed_cost_account)
+        database.session.flush()
         database.session.add(UOM(code="UND", name="Unidad"))
         database.session.flush()
         database.session.add(
@@ -167,7 +186,7 @@ def facturas_por_compania():
         crea_roles_predeterminados()
         cargar_permisos_predeterminados()
         asigna_rol_a_usuario("compras_cacao", "purchasing_user")
-        ids = {"propia": propia.id, "ajena": ajena.id}
+        ids = {"propia": propia.id, "ajena": ajena.id, "landed_cost_account": landed_cost_account.id}
     yield application, ids
     with application.app_context():
         database.session.remove()
@@ -192,6 +211,12 @@ def test_alta_costo_importado_expone_factura_fuente_autorizada(facturas_por_comp
     body = response.get_data(as_text=True)
     assert "FAC-CACAO-1" in body
     assert "Proveedor Cacao" in body
+    assert f'name="charge_account_id_0"' in body
+    assert "charge_account_id___INDEX__" in body
+    assert 'doctype: "account"' in body
+    options = client.get("/api/search-select?doctype=account&q=5102-QA&company=cacao")
+    assert options.status_code == 200
+    assert options.get_json()["results"][0]["value"] == ids["landed_cost_account"]
 
 
 def test_alta_costo_importado_oculta_factura_de_otra_compania(facturas_por_compania):

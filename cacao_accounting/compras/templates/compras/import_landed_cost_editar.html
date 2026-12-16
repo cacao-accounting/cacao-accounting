@@ -68,7 +68,19 @@
               </select>
             </td>
             <td><input type="number" class="form-control form-control-sm" name="charge_amount_{{ loop.index0 }}" step="0.0001" min="0" value="{{ charge.amount }}"></td>
-            <td><input type="text" class="form-control form-control-sm" name="charge_account_id_{{ loop.index0 }}" value="{{ charge.account_id }}"></td>
+            <td>
+              <label class="visually-hidden">{{ _('Cuenta') }}</label>
+              {{ tf_macros.smart_select(
+                  doctype="account",
+                  name="charge_account_id_" ~ loop.index0,
+                  label=_("Cuenta"),
+                  initial_value=charge.account_id,
+                  initial_label=landed_cost_account_labels.get(charge.account_id, charge.account_id),
+                  filters={"company": {"selector": "#company"}},
+                  filter_sources=["#company"],
+                  required_filters=["company"]
+              ) }}
+            </td>
             <td><button type="button" class="btn btn-sm btn-outline-danger remove-charge-row"><i class="bi bi-trash"></i></button></td>
           </tr>
           {% else %}
@@ -81,7 +93,17 @@
               </select>
             </td>
             <td><input type="number" class="form-control form-control-sm" name="charge_amount_0" step="0.0001" min="0"></td>
-            <td><input type="text" class="form-control form-control-sm" name="charge_account_id_0" placeholder="{{ _('Cuenta') }}"></td>
+            <td>
+              <label class="visually-hidden">{{ _('Cuenta') }}</label>
+              {{ tf_macros.smart_select(
+                  doctype="account",
+                  name="charge_account_id_0",
+                  label=_("Cuenta"),
+                  filters={"company": {"selector": "#company"}},
+                  filter_sources=["#company"],
+                  required_filters=["company"]
+              ) }}
+            </td>
             <td><button type="button" class="btn btn-sm btn-outline-danger remove-charge-row"><i class="bi bi-trash"></i></button></td>
           </tr>
           {% endfor %}
@@ -97,6 +119,14 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
   let chargeIdx = {{ charges|length if charges else 1 }};
+  const accountSelectTemplate = {{ tf_macros.smart_select(
+    doctype="account",
+    name="charge_account_id___INDEX__",
+    label=_("Cuenta"),
+    filters={"company": {"selector": "#company"}},
+    filter_sources=["#company"],
+    required_filters=["company"]
+  ) | trim | tojson }};
   document.getElementById('add-charge-row').addEventListener('click', function() {
     const tbody = document.getElementById('charges-body');
     const tr = document.createElement('tr');
@@ -109,7 +139,7 @@ document.addEventListener('DOMContentLoaded', function() {
         </select>
       </td>
       <td><input type="number" class="form-control form-control-sm" name="charge_amount_${chargeIdx}" step="0.0001" min="0"></td>
-      <td><input type="text" class="form-control form-control-sm" name="charge_account_id_${chargeIdx}" placeholder="{{ _('Cuenta') }}"></td>
+      <td><label class="visually-hidden">{{ _('Cuenta') }}</label>${accountSelectTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><button type="button" class="btn btn-sm btn-outline-danger remove-charge-row"><i class="bi bi-trash"></i></button></td>
     `;
     tbody.appendChild(tr);

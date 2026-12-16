@@ -61,6 +61,7 @@ from cacao_accounting.compras.purchase_sourcing_service import (
 )
 
 from cacao_accounting.database import (
+    Accounts,
     CompanyParty,
     DocumentRelation,
     ImportLandedCost,
@@ -3888,10 +3889,17 @@ def compras_import_landed_cost_nuevo():
         or (formulario.company.choices[0][0] if formulario.company.choices else None)
     )
     formulario.naming_series.choices = _series_choices("import_landed_cost", selected_company)
+    landed_cost_accounts = (
+        database.session.execute(database.select(Accounts).where(Accounts.entity == selected_company).order_by(Accounts.code))
+        .scalars()
+        .all()
+    )
+    landed_cost_account_labels = {str(account.id): f"{account.code} - {account.name}" for account in landed_cost_accounts}
 
     titulo = _("Nuevo Costo de Importacion") + " - " + APPNAME
     items_disponibles, uoms_disponibles = _purchase_invoice_catalogs()
     transaction_config = {
+        "formKey": "purchases.import_landed_cost",
         "initialHeader": _landed_cost_initial_header(invoice_origen, submitted_values, selected_company),
         "columns": [
             {"key": "item_code", "label": _("Artículo"), "type": "select", "required": True},
@@ -3925,6 +3933,8 @@ def compras_import_landed_cost_nuevo():
         items_disponibles=items_disponibles,
         uoms_disponibles=uoms_disponibles,
         transaction_config=transaction_config,
+        landed_cost_accounts=landed_cost_accounts,
+        landed_cost_account_labels=landed_cost_account_labels,
     )
 
 
@@ -3949,6 +3959,12 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
 
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
     formulario.naming_series.choices = _series_choices("import_landed_cost", registro.company)
+    landed_cost_accounts = (
+        database.session.execute(database.select(Accounts).where(Accounts.entity == registro.company).order_by(Accounts.code))
+        .scalars()
+        .all()
+    )
+    landed_cost_account_labels = {str(account.id): f"{account.code} - {account.name}" for account in landed_cost_accounts}
     titulo = _("Editar Costo de Importación") + " - " + APPNAME
     items_disponibles, uoms_disponibles = _purchase_invoice_catalogs()
 
@@ -3960,6 +3976,7 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
     items = _get_import_landed_cost_items(landed_cost_id)
     cargos = _get_import_landed_cost_charges(landed_cost_id)
     transaction_config = {
+        "formKey": "purchases.import_landed_cost",
         "initialHeader": {
             "company": registro.company or "",
             "currency": registro.transaction_currency or "",
@@ -4004,6 +4021,8 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
         uoms_disponibles=uoms_disponibles,
         transaction_config=transaction_config,
         charges=cargos_payload,
+        landed_cost_accounts=landed_cost_accounts,
+        landed_cost_account_labels=landed_cost_account_labels,
     )
 
 

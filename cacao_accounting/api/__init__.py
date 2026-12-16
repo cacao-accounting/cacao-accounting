@@ -860,7 +860,7 @@ def _search_select_payload(
 
 
 _SEARCH_SELECT_MODULE: dict[str, Any] = {
-    "account": ("accounting", "cash"),
+    "account": ("accounting", "cash", "purchases"),
     "account_id": "accounting",
     "account_code": "accounting",
     "book": "accounting",
