@@ -166,6 +166,99 @@ def test_mcp_approval_request_rejects_submitted_document_without_calling_matrix(
             )
 
 
+def test_mcp_can_start_s2p_and_o2c_request_drafts_without_side_effects(entorno_contable_aislado):
+    from cacao_accounting.database import (
+        AccountingPeriod,
+        ApprovalRequest,
+        CompanyParty,
+        GLEntry,
+        Item,
+        ItemPrice,
+        Party,
+        PriceList,
+        PurchaseRequest,
+        PurchaseRequestItem,
+        SalesRequest,
+        SalesRequestItem,
+        StockBin,
+    )
+    from cacao_accounting.compras.services import create_purchase_request_draft_via_mcp
+    from cacao_accounting.ventas.services import create_sales_request_draft_via_mcp
+
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        company = "cacao"
+        period = database.session.execute(database.select(AccountingPeriod).filter_by(entity=company)).scalars().first()
+        customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        customer_link = database.session.execute(
+            database.select(CompanyParty).filter_by(company=company, party_id=customer.id)
+        ).scalar_one()
+        item = database.session.execute(database.select(Item).filter_by(code="ART01")).scalar_one()
+        item.is_purchase_item = True
+        item.is_sale_item = True
+        price_list = PriceList(
+            name="MCP sales request test",
+            company=company,
+            currency="NIO",
+            is_selling=True,
+            is_buying=False,
+            is_default=True,
+            is_active=True,
+        )
+        database.session.add(price_list)
+        database.session.flush()
+        customer_link.default_price_list_id = price_list.id
+        database.session.add(ItemPrice(item_code=item.code, price_list_id=price_list.id, uom="UND", price=Decimal("10")))
+        database.session.commit()
+        posting_date = period.start.isoformat()
+        ledger_before = database.session.execute(database.select(GLEntry.id)).scalars().all()
+        stock_before = database.session.execute(database.select(StockBin.id)).scalars().all()
+        customer_id = customer.id
+
+    purchase_payload = {
+        "company_id": "cacao",
+        "posting_date": posting_date,
+        "transaction_currency": "NIO",
+        "remarks": "Solicitud MCP",
+        "lines": [{"item_code": "ART01", "qty": 3, "uom": "UND"}],
+    }
+    sales_payload = {
+        "company_id": "cacao",
+        "customer_id": customer_id,
+        "posting_date": posting_date,
+        "transaction_currency": "NIO",
+        "remarks": "Pedido MCP",
+        "lines": [{"item_code": "ART01", "qty": 2, "rate": 10, "uom": "UND"}],
+    }
+    with app.test_request_context("/"):
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        login_user(admin)
+        purchase = create_purchase_request_draft_via_mcp(purchase_payload, idempotency_key="mcp-pr-start")
+        purchase_retry = create_purchase_request_draft_via_mcp(purchase_payload, idempotency_key="mcp-pr-start")
+        sales = create_sales_request_draft_via_mcp(sales_payload, idempotency_key="mcp-sr-start")
+        sales_retry = create_sales_request_draft_via_mcp(sales_payload, idempotency_key="mcp-sr-start")
+
+    assert purchase["docstatus"] == 0 and purchase_retry["id"] == purchase["id"]
+    assert sales["docstatus"] == 0 and sales_retry["id"] == sales["id"]
+    with app.app_context():
+        purchase_doc = database.session.get(PurchaseRequest, purchase["id"])
+        sales_doc = database.session.get(SalesRequest, sales["id"])
+        assert purchase_doc is not None and purchase_doc.docstatus == 0
+        assert sales_doc is not None and sales_doc.docstatus == 0
+        assert (
+            database.session.execute(
+                database.select(ApprovalRequest).where(ApprovalRequest.document_id.in_([purchase_doc.id, sales_doc.id]))
+            )
+            .scalars()
+            .all()
+            == []
+        )
+        assert len(database.session.execute(database.select(PurchaseRequestItem)).scalars().all()) == 1
+        assert len(database.session.execute(database.select(SalesRequestItem)).scalars().all()) == 1
+        assert database.session.execute(database.select(GLEntry.id)).scalars().all() == ledger_before
+        assert database.session.execute(database.select(StockBin.id)).scalars().all() == stock_before
+
+
 def test_mcp_related_draft_creates_sales_quotation_from_approved_request(entorno_contable_aislado):
     from cacao_accounting.database import (
         AccountingPeriod,

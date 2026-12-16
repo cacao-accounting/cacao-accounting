@@ -1338,7 +1338,7 @@ def _save_sales_order_items(order_id: str) -> tuple[Decimal, Decimal]:
     return total_qty, total
 
 
-def _save_sales_request_items(request_id: str) -> tuple[Decimal, Decimal]:
+def _save_sales_request_items(request_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de un pedido de venta desde el formulario."""
     sales_request = database.session.get(SalesRequest, request_id)
     if sales_request is None:
@@ -1349,26 +1349,29 @@ def _save_sales_request_items(request_id: str) -> tuple[Decimal, Decimal]:
     total = Decimal("0")
     line_count = 0
     seen_item_codes: set[str] = set()
-    for i, item_code in form_line_items(request.form, "item_code"):
+    form = values if values is not None else request.form
+    for i, item_code in form_line_items(form, "item_code"):
         if item_code.strip():
             if item_code in seen_item_codes:
                 raise DocumentFlowError(_msg_item_repetido(item_code), 400)
             seen_item_codes.add(item_code)
-            qty = _form_decimal(f"qty_{i}", "1")
+            qty = _form_decimal(f"qty_{i}", "1", form)
             _require_positive_qty(item_code, qty)
             _require_sale_item(item_code)
-            rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0"))
-            discount_percentage, discount_amount, amount = _line_discount(i, qty * rate, sales_request.transaction_currency)
+            rate = _source_line_rate(i, _form_decimal(f"rate_{i}", "0", form), form)
+            discount_percentage, discount_amount, amount = _line_discount(
+                i, qty * rate, sales_request.transaction_currency, form
+            )
             amount = quantize_currency_amount(amount, sales_request.transaction_currency)
             if discount_amount is not None:
                 discount_amount = quantize_currency_amount(discount_amount, sales_request.transaction_currency)
-            uom = request.form.get(f"uom_{i}") or None
-            _validate_sales_catalog_rate(sales_request, i, item_code, qty, uom, rate)
+            uom = form.get(f"uom_{i}") or None
+            _validate_sales_catalog_rate(sales_request, i, item_code, qty, uom, rate, form)
             linea = SalesRequestItem(
                 sales_request_id=request_id,
                 item_code=item_code,
-                item_name=request.form.get(f"item_name_{i}", ""),
-                description=request.form.get(f"description_{i}"),
+                item_name=form.get(f"item_name_{i}", ""),
+                description=form.get(f"description_{i}"),
                 qty=qty,
                 uom=uom,
                 rate=rate,
@@ -3106,6 +3109,172 @@ def create_sales_order_from_lines(
             _validate_and_reserve_stock_for_sales_order(order)
         database.session.flush()
     return order
+
+
+def create_sales_request_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create an idempotent O2C customer request draft through Cacao."""
+    try:
+        return _create_sales_request_draft_via_mcp(payload, idempotency_key=idempotency_key)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _create_sales_request_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create a sales-flow starting document using official item validation."""
+    import json
+    from hashlib import sha256
+
+    from cacao_accounting.audit_trail_service import log_create
+    from cacao_accounting.config_values import get_or_create_config_value, set_config_value
+    from cacao_accounting.internal_control_service import audit_actor
+
+    if not isinstance(payload, Mapping):
+        raise ValueError(_("Los datos del pedido de venta deben ser un objeto."))
+    allowed_fields = {"company_id", "customer_id", "posting_date", "transaction_currency", "remarks", "lines"}
+    if set(payload) - allowed_fields:
+        raise ValueError(_("El payload contiene campos no permitidos para el pedido MCP."))
+    user_id = str(getattr(current_user, "id", "") or "")
+    if not user_id or not getattr(current_user, "is_authenticated", False):
+        abort(403)
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+    company = _required_delivery_mcp_text(payload.get("company_id"), "company_id", maximum=10)
+    posting_date_text = _required_delivery_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
+    currency = _required_delivery_mcp_text(payload.get("transaction_currency"), "transaction_currency", maximum=3)
+    customer_id = _optional_sales_mcp_text(payload.get("customer_id"), "customer_id", maximum=26) or None
+    remarks = _optional_sales_mcp_text(payload.get("remarks"), "remarks", maximum=1000)
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or not lines or len(lines) > 500:
+        raise ValueError(_("El pedido de venta debe tener entre 1 y 500 líneas."))
+    safe_lines = [_normalize_sales_request_line(line) for line in lines]
+    safe_payload = {
+        "company_id": company,
+        "customer_id": customer_id,
+        "posting_date": posting_date_text,
+        "transaction_currency": currency,
+        "remarks": remarks,
+        "lines": safe_lines,
+    }
+    fingerprint = sha256(json.dumps(safe_payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
+    config_key = f"mcp_s_r_{key_digest}"
+    reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
+    if reservation.startswith("created|"):
+        return _existing_mcp_sales_request(reservation, fingerprint)
+    if reservation != f"pending|{fingerprint}":
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+
+    posting_date = _parse_date(posting_date_text)
+    if posting_date is None:
+        raise ValueError(_("La fecha del pedido de venta debe ser válida."))
+    exige_acceso_compania("sales", company, "crear")
+    resolved_company, resolved_currency = validate_immutable_header(None, company, currency)
+    if not resolved_company or not resolved_currency:
+        raise ValueError(_("La compañía y la moneda del pedido de venta son obligatorias."))
+    company, currency = resolved_company, resolved_currency
+    customer = _validated_customer(customer_id, company)
+    request_document = SalesRequest(
+        customer_id=customer_id,
+        customer_name=customer.name if customer else None,
+        company=company,
+        transaction_currency=currency,
+        base_currency=company_currency(company),
+        posting_date=posting_date,
+        remarks=remarks,
+        docstatus=0,
+        created_by=user_id,
+        modified_by=user_id,
+    )
+    form_values = _sales_request_form_values(safe_lines)
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+        database.session.add(request_document)
+        database.session.flush()
+        assign_document_identifier(
+            document=request_document, entity_type="sales_request", posting_date_raw=posting_date, naming_series_id=None
+        )
+        total_qty, total = _save_sales_request_items(request_document.id, form_values)
+        _set_sales_document_totals(request_document, total)
+        log_create(request_document, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
+        set_config_value(config_key, f"created|{request_document.id}|{fingerprint}")
+        database.session.commit()
+    return _mcp_sales_request_result(request_document, total_qty)
+
+
+def _normalize_sales_request_line(line: Any) -> dict[str, Any]:
+    """Validate and normalize one structured sales-request line."""
+    allowed = {"item_code", "qty", "rate", "uom", "description", "discount_percentage", "discount_amount"}
+    if not isinstance(line, Mapping) or set(line) - allowed:
+        raise ValueError(_("Cada línea del pedido de venta debe usar el esquema permitido."))
+    percentage = coerce_decimal(line.get("discount_percentage", 0), "discount_percentage", non_negative=True)
+    if percentage > 100:
+        raise ValueError(_("El descuento porcentual no puede superar el 100%."))
+    discount_amount = coerce_decimal(line.get("discount_amount", 0), "discount_amount", non_negative=True)
+    if percentage and discount_amount:
+        raise ValueError(_("Indique descuento por porcentaje o por importe, no ambos."))
+    return {
+        "item_code": _required_delivery_mcp_text(line.get("item_code"), "item_code", maximum=26),
+        "qty": str(coerce_decimal(line.get("qty"), "cantidad", positive=True)),
+        "rate": str(coerce_decimal(line.get("rate", 0), "precio", non_negative=True, max_fractional_digits=8)),
+        "uom": _optional_sales_mcp_text(line.get("uom"), "uom", maximum=20),
+        "description": _optional_sales_mcp_text(line.get("description"), "description", maximum=500),
+        "discount_percentage": str(percentage),
+        "discount_amount": str(discount_amount),
+    }
+
+
+def _optional_sales_mcp_text(value: Any, field: str, *, maximum: int) -> str:
+    """Return bounded optional MCP text without accepting non-text values."""
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value.strip()) > maximum:
+        raise ValueError(_("El campo %(field)s supera el límite permitido.") % {"field": field})
+    return value.strip()
+
+
+def _sales_request_form_values(lines: list[dict[str, Any]]) -> dict[str, Any]:
+    """Adapt MCP line objects to the official indexed sales-request service."""
+    values: dict[str, Any] = {}
+    for index, line in enumerate(lines):
+        for field in ("item_code", "qty", "rate", "uom", "description", "discount_percentage", "discount_amount"):
+            values[f"{field}_{index}"] = line[field]
+    return values
+
+
+def _mcp_sales_request_result(document: SalesRequest, total_qty: Decimal) -> dict[str, Any]:
+    """Return a stable summary of a created sales request."""
+    return {
+        "id": document.id,
+        "document_no": getattr(document, "document_no", None),
+        "company_id": document.company,
+        "customer_id": document.customer_id,
+        "posting_date": document.posting_date.isoformat() if document.posting_date else None,
+        "transaction_currency": document.transaction_currency,
+        "total_qty": str(total_qty),
+        "grand_total": str(getattr(document, "grand_total", None) or getattr(document, "total", 0)),
+        "docstatus": int(document.docstatus or 0),
+        "status": str(document.status or ""),
+    }
+
+
+def _existing_mcp_sales_request(reservation: str, fingerprint: str) -> dict[str, Any]:
+    """Return an earlier sales request only for an identical retry."""
+    parts = reservation.split("|", 2)
+    if len(parts) != 3 or parts[2] != fingerprint:
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    document = database.session.get(SalesRequest, parts[1])
+    if document is None:
+        raise ValueError(_("El pedido de venta asociado a la clave ya no existe."))
+    total_qty = sum(
+        (
+            Decimal(str(line.qty or 0))
+            for line in database.session.execute(
+                database.select(SalesRequestItem).filter_by(sales_request_id=document.id)
+            ).scalars()
+        ),
+        Decimal("0"),
+    )
+    return _mcp_sales_request_result(document, total_qty)
 
 
 def create_sales_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:

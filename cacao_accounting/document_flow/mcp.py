@@ -27,6 +27,7 @@ _PURCHASE_TARGETS = frozenset(
 _SALES_TARGETS = frozenset({"sales_quotation", "sales_order", "sales_credit_note", "sales_debit_note", "sales_return"})
 _MCP_APPROVAL_TARGETS = frozenset(
     {
+        "purchase_request",
         "purchase_quotation",
         "supplier_quotation",
         "purchase_order",
@@ -35,6 +36,7 @@ _MCP_APPROVAL_TARGETS = frozenset(
         "purchase_debit_note",
         "purchase_receipt",
         "sales_quotation",
+        "sales_request",
         "sales_order",
         "sales_invoice",
         "sales_credit_note",

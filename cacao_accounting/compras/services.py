@@ -1218,23 +1218,24 @@ def _save_purchase_quotation_items(quotation_id: str) -> tuple[Decimal, Decimal]
     return total_qty, total
 
 
-def _save_purchase_request_items(request_id: str) -> tuple[Decimal, Decimal]:
+def _save_purchase_request_items(request_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una solicitud de compra desde el formulario."""
+    form = _purchase_form(values)
     total_qty = Decimal("0")
     total = Decimal("0")
     line_count = 0
-    for i, item_code in form_line_items(request.form, "item_code"):
+    for i, item_code in form_line_items(form, "item_code"):
         if item_code.strip():
-            qty = _form_decimal(f"qty_{i}", "1")
+            qty = _form_decimal(f"qty_{i}", "1", values=form)
             if qty <= 0:
                 raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
             linea = PurchaseRequestItem(
                 purchase_request_id=request_id,
                 item_code=item_code,
-                item_name=request.form.get(f"item_name_{i}", ""),
-                description=request.form.get(f"description_{i}"),
+                item_name=form.get(f"item_name_{i}", ""),
+                description=form.get(f"description_{i}"),
                 qty=qty,
-                uom=request.form.get(f"uom_{i}") or None,
+                uom=form.get(f"uom_{i}") or None,
                 rate=Decimal("0"),
                 amount=Decimal("0"),
             )
@@ -5028,6 +5029,155 @@ def _execute_budget_policy(action_policy: str, message: str) -> None:
         flash(message, "warning")
 
 
+def create_purchase_request_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create an idempotent internal purchase request draft through Cacao."""
+    try:
+        return _create_purchase_request_draft_via_mcp(payload, idempotency_key=idempotency_key)
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _create_purchase_request_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
+    """Create an S2P starting document with the official request line service."""
+    import json
+    from hashlib import sha256
+
+    from cacao_accounting.config_values import get_or_create_config_value, set_config_value
+    from cacao_accounting.internal_control_service import audit_actor
+
+    if not isinstance(payload, Mapping):
+        raise ValueError(_("Los datos de la solicitud de compra deben ser un objeto."))
+    allowed_fields = {"company_id", "posting_date", "transaction_currency", "remarks", "lines"}
+    if set(payload) - allowed_fields:
+        raise ValueError(_("El payload contiene campos no permitidos para la solicitud MCP."))
+    user_id = str(getattr(current_user, "id", "") or "")
+    if not user_id or not getattr(current_user, "is_authenticated", False):
+        abort(403)
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
+        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+    company = _required_mcp_text(payload.get("company_id"), "company_id", maximum=10)
+    posting_date_text = _required_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
+    currency = _required_mcp_text(payload.get("transaction_currency"), "transaction_currency", maximum=3)
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or not lines or len(lines) > 500:
+        raise ValueError(_("La solicitud de compra debe tener entre 1 y 500 líneas."))
+    safe_lines = [_normalize_purchase_request_line(line) for line in lines]
+    safe_payload = {
+        "company_id": company,
+        "posting_date": posting_date_text,
+        "transaction_currency": currency,
+        "remarks": payload.get("remarks"),
+        "lines": safe_lines,
+    }
+    fingerprint = sha256(json.dumps(safe_payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
+    config_key = f"mcp_pr_{key_digest}"
+    reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
+    if reservation.startswith("created|"):
+        return _existing_mcp_purchase_request(reservation, fingerprint)
+    if reservation != f"pending|{fingerprint}":
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+
+    posting_date = _parse_date(posting_date_text)
+    if posting_date is None:
+        raise ValueError(_("La fecha de la solicitud de compra debe ser válida."))
+    exige_acceso_compania("purchases", company, "crear")
+    resolved_company, resolved_currency = validate_immutable_header(None, company, currency)
+    if not resolved_company or not resolved_currency:
+        raise ValueError(_("La compañía y la moneda de la solicitud de compra son obligatorias."))
+    company, currency = resolved_company, resolved_currency
+    request_document = PurchaseRequest(
+        requested_by=getattr(current_user, "user", None) or user_id,
+        company=company,
+        transaction_currency=currency,
+        base_currency=company_currency(company),
+        posting_date=posting_date,
+        remarks=payload.get("remarks"),
+        docstatus=0,
+        created_by=user_id,
+        modified_by=user_id,
+    )
+    form_values = _purchase_request_form_values(safe_lines)
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+        database.session.add(request_document)
+        database.session.flush()
+        assign_document_identifier(
+            document=request_document, entity_type="purchase_request", posting_date_raw=posting_date, naming_series_id=None
+        )
+        total_qty, total = _save_purchase_request_items(request_document.id, form_values)
+        _set_purchase_document_totals(request_document, total)
+        log_create(request_document, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
+        set_config_value(config_key, f"created|{request_document.id}|{fingerprint}")
+        database.session.commit()
+    return _mcp_purchase_request_result(request_document, total_qty)
+
+
+def _normalize_purchase_request_line(line: Any) -> dict[str, Any]:
+    """Validate the structured fields accepted for a purchase request line."""
+    if not isinstance(line, Mapping) or set(line) - {"item_code", "qty", "uom", "description"}:
+        raise ValueError(_("Cada línea de la solicitud debe usar el esquema permitido."))
+    return {
+        "item_code": _required_mcp_text(line.get("item_code"), "item_code", maximum=26),
+        "qty": str(coerce_decimal(line.get("qty"), "cantidad", positive=True)),
+        "uom": _optional_mcp_text(line.get("uom"), "uom", maximum=20),
+        "description": _optional_mcp_text(line.get("description"), "description", maximum=500),
+    }
+
+
+def _optional_mcp_text(value: Any, field: str, *, maximum: int) -> str:
+    """Return bounded optional MCP text without accepting non-text values."""
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value.strip()) > maximum:
+        raise ValueError(_("El campo %(field)s supera el límite permitido.") % {"field": field})
+    return value.strip()
+
+
+def _purchase_request_form_values(lines: list[dict[str, Any]]) -> dict[str, Any]:
+    """Adapt MCP line objects to the official indexed request-line service."""
+    values: dict[str, Any] = {}
+    for index, line in enumerate(lines):
+        for field in ("item_code", "qty", "uom", "description"):
+            values[f"{field}_{index}"] = line[field]
+    return values
+
+
+def _mcp_purchase_request_result(document: PurchaseRequest, total_qty: Decimal) -> dict[str, Any]:
+    """Return a stable summary of a created internal purchase request."""
+    return {
+        "id": document.id,
+        "document_no": getattr(document, "document_no", None),
+        "company_id": document.company,
+        "posting_date": document.posting_date.isoformat() if document.posting_date else None,
+        "transaction_currency": document.transaction_currency,
+        "total_qty": str(total_qty),
+        "grand_total": str(getattr(document, "grand_total", None) or getattr(document, "total", 0)),
+        "docstatus": int(document.docstatus or 0),
+        "status": str(document.status or ""),
+    }
+
+
+def _existing_mcp_purchase_request(reservation: str, fingerprint: str) -> dict[str, Any]:
+    """Return a previous request only for an identical idempotent retry."""
+    parts = reservation.split("|", 2)
+    if len(parts) != 3 or parts[2] != fingerprint:
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    document = database.session.get(PurchaseRequest, parts[1])
+    if document is None:
+        raise ValueError(_("La solicitud de compra asociada a la clave ya no existe."))
+    total_qty = sum(
+        (
+            Decimal(str(line.qty or 0))
+            for line in database.session.execute(
+                database.select(PurchaseRequestItem).filter_by(purchase_request_id=document.id)
+            ).scalars()
+        ),
+        Decimal("0"),
+    )
+    return _mcp_purchase_request_result(document, total_qty)
+
+
 def create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
     """Create an idempotent S2P purchase-order draft through Cacao validations."""
     try:
@@ -5039,11 +5189,23 @@ def create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
 
 def _create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
     """Validate, save, and audit a purchase-order draft without submitting it."""
+    context = _prepare_mcp_purchase_order(payload, idempotency_key)
+    reservation = context["reservation"]
+    if reservation.startswith("created|"):
+        return _existing_mcp_purchase_order(reservation, context["fingerprint"])
+    if reservation != f"pending|{context['fingerprint']}":
+        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    order, base_currency, exchange_rate = _create_mcp_purchase_order(context)
+    total_qty, total = _add_mcp_purchase_order_lines(order, context, base_currency, exchange_rate)
+    return _finalize_mcp_purchase_order(order, context, base_currency, exchange_rate, total_qty, total)
+
+
+def _prepare_mcp_purchase_order(payload: Mapping[str, Any], idempotency_key: str) -> dict[str, Any]:
+    """Validate a purchase-order draft payload and reserve its idempotency key."""
+    import json
     from hashlib import sha256
 
-    from cacao_accounting.config_values import get_or_create_config_value, set_config_value
-    from cacao_accounting.database import Warehouse
-    from cacao_accounting.internal_control_service import audit_actor
+    from cacao_accounting.config_values import get_or_create_config_value
 
     if not isinstance(payload, Mapping):
         raise ValueError(_("Los datos de la orden de compra deben ser un objeto."))
@@ -5054,7 +5216,7 @@ def _create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempote
         raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
     company = _required_mcp_text(payload.get("company_id"), "company_id", maximum=10)
     supplier_id = _required_mcp_text(payload.get("supplier_id"), "supplier_id", maximum=26)
-    posting_date_text = _required_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
+    posting_date = _required_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
     currency = _required_mcp_text(payload.get("transaction_currency"), "transaction_currency", maximum=3)
     lines = payload.get("lines")
     if not isinstance(lines, list) or not lines or len(lines) > 500:
@@ -5062,7 +5224,7 @@ def _create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempote
     safe_payload = {
         "company_id": company,
         "supplier_id": supplier_id,
-        "posting_date": posting_date_text,
+        "posting_date": posting_date,
         "transaction_currency": currency,
         "remarks": payload.get("remarks"),
         "lines": lines,
@@ -5071,19 +5233,33 @@ def _create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempote
     key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
     config_key = f"mcp_po_{key_digest}"
     reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
-    if reservation.startswith("created|"):
-        return _existing_mcp_purchase_order(reservation, fingerprint)
-    if reservation != f"pending|{fingerprint}":
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+    return {
+        "user_id": user_id,
+        "company": company,
+        "supplier_id": supplier_id,
+        "posting_date": posting_date,
+        "currency": currency,
+        "remarks": payload.get("remarks"),
+        "lines": lines,
+        "fingerprint": fingerprint,
+        "key_digest": key_digest,
+        "config_key": config_key,
+        "reservation": reservation,
+    }
 
-    posting_date = _parse_date(posting_date_text)
+
+def _create_mcp_purchase_order(context: Mapping[str, Any]) -> tuple[PurchaseOrder, str | None, Decimal]:
+    """Create the purchase-order header after Cacao policy checks."""
+    company = str(context["company"])
+    supplier_id = str(context["supplier_id"])
+    posting_date = _parse_date(str(context["posting_date"]))
     if posting_date is None:
         raise ValueError(_("La fecha de la orden de compra debe ser válida."))
     if get_purchase_sourcing_config().require_comparison:
         raise ValueError(_("La política de Compras exige una adjudicación; no se puede crear una orden sin comparativo."))
     exige_acceso_compania("purchases", company, "crear")
     supplier = _validated_purchase_supplier(supplier_id, company)
-    resolved_company, resolved_currency = validate_immutable_header(None, company, currency)
+    resolved_company, resolved_currency = validate_immutable_header(None, company, str(context["currency"]))
     if not resolved_company or not resolved_currency:
         raise ValueError(_("La compañía y la moneda de la orden de compra son obligatorias."))
     company, currency = resolved_company, resolved_currency
@@ -5094,67 +5270,98 @@ def _create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempote
         supplier_name=supplier.name if supplier else None,
         company=company,
         posting_date=posting_date,
-        created_by=user_id,
-        modified_by=user_id,
-        remarks=payload.get("remarks"),
+        created_by=str(context["user_id"]),
+        modified_by=str(context["user_id"]),
+        remarks=context["remarks"],
         transaction_currency=currency,
         base_currency=base_currency,
         docstatus=0,
     )
-    total_qty = Decimal("0")
-    total = Decimal("0")
     database.session.add(order)
     database.session.flush()
     assign_document_identifier(
         document=order, entity_type="purchase_order", posting_date_raw=posting_date, naming_series_id=None
     )
-    for line in lines:
-        if not isinstance(line, Mapping):
-            raise ValueError(_("Cada línea de la orden de compra debe ser un objeto."))
-        item_code = _required_mcp_text(line.get("item_code"), "item_code", maximum=50)
-        item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
-        if item is None or not item.is_active or not item.is_purchase_item:
-            raise ValueError(_("El artículo %(item)s no está habilitado para Compras.") % {"item": item_code})
-        qty = coerce_decimal(line.get("qty"), _("cantidad"), positive=True)
-        rate = coerce_decimal(line.get("rate"), _("precio"), non_negative=True, max_fractional_digits=8)
-        uom = str(line.get("uom") or item.default_uom or "").strip() or None
-        qty_in_base_uom = _relation_qty_in_base_uom(item, qty, uom)
-        amount = quantize_currency_amount(qty * rate, currency)
-        base_amount, base_rate = _compute_base_amounts(amount, exchange_rate, base_currency)
-        warehouse = str(line.get("warehouse") or "").strip() or None
-        if warehouse:
-            selected_warehouse = database.session.execute(
-                database.select(Warehouse).filter_by(code=warehouse, company=company)
-            ).scalar_one_or_none()
-            if selected_warehouse is None:
-                raise ValueError(_("La bodega %(warehouse)s no pertenece a la compañía.") % {"warehouse": warehouse})
-        order_item = PurchaseOrderItem(
+    return order, base_currency, exchange_rate
+
+
+def _add_mcp_purchase_order_lines(
+    order: PurchaseOrder, context: Mapping[str, Any], base_currency: str | None, exchange_rate: Decimal
+) -> tuple[Decimal, Decimal]:
+    """Validate and persist purchase-order lines, returning quantity and total."""
+    total_qty = Decimal("0")
+    total = Decimal("0")
+    for line in context["lines"]:
+        quantity, amount = _add_mcp_purchase_order_line(order, line, base_currency, exchange_rate)
+        total_qty += quantity
+        total += amount
+    return total_qty, total
+
+
+def _add_mcp_purchase_order_line(
+    order: PurchaseOrder, line: Any, base_currency: str | None, exchange_rate: Decimal
+) -> tuple[Decimal, Decimal]:
+    """Validate and persist one purchase-order line."""
+    from cacao_accounting.database import Warehouse
+
+    if not isinstance(line, Mapping):
+        raise ValueError(_("Cada línea de la orden de compra debe ser un objeto."))
+    item_code = _required_mcp_text(line.get("item_code"), "item_code", maximum=50)
+    item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+    if item is None or not item.is_active or not item.is_purchase_item:
+        raise ValueError(_("El artículo %(item)s no está habilitado para Compras.") % {"item": item_code})
+    qty = coerce_decimal(line.get("qty"), _("cantidad"), positive=True)
+    rate = coerce_decimal(line.get("rate"), _("precio"), non_negative=True, max_fractional_digits=8)
+    uom = str(line.get("uom") or item.default_uom or "").strip() or None
+    amount = quantize_currency_amount(qty * rate, str(order.transaction_currency))
+    base_amount, base_rate = _compute_base_amounts(amount, exchange_rate, base_currency)
+    warehouse = str(line.get("warehouse") or "").strip() or None
+    if warehouse:
+        selected_warehouse = database.session.execute(
+            database.select(Warehouse).filter_by(code=warehouse, company=order.company)
+        ).scalar_one_or_none()
+        if selected_warehouse is None:
+            raise ValueError(_("La bodega %(warehouse)s no pertenece a la compañía.") % {"warehouse": warehouse})
+    database.session.add(
+        PurchaseOrderItem(
             purchase_order_id=order.id,
             item_code=item_code,
             item_name=item.name,
             description=line.get("description"),
             qty=qty,
             uom=uom,
-            qty_in_base_uom=qty_in_base_uom,
+            qty_in_base_uom=_relation_qty_in_base_uom(item, qty, uom),
             rate=rate,
             amount=amount,
             base_rate=base_rate,
             base_amount=base_amount,
             warehouse=warehouse,
         )
-        database.session.add(order_item)
-        total_qty += qty
-        total += amount
+    )
+    return qty, amount
+
+
+def _finalize_mcp_purchase_order(
+    order: PurchaseOrder,
+    context: Mapping[str, Any],
+    base_currency: str | None,
+    exchange_rate: Decimal,
+    total_qty: Decimal,
+    total: Decimal,
+) -> dict[str, Any]:
+    """Set totals, record the MCP provenance, and commit one draft."""
+    from cacao_accounting.config_values import set_config_value
+    from cacao_accounting.internal_control_service import audit_actor
+
     order.total_qty = total_qty
-    order.total = total
-    order.net_total = total
-    order.grand_total = total
+    order.total = order.net_total = order.grand_total = total
     order.exchange_rate = exchange_rate
     order.base_total = quantize_currency_amount(total * exchange_rate, base_currency)
     order.base_grand_total = order.base_total
-    set_config_value(config_key, f"created|{order.id}|{fingerprint}")
+    set_config_value(str(context["config_key"]), f"created|{order.id}|{context['fingerprint']}")
+    user_id = str(context["user_id"])
     with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
-        log_create(order, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
+        log_create(order, comment=f"source=mcp; operation=create_draft; idempotency_sha256={context['key_digest']}")
     database.session.flush()
     database.session.commit()
     return _mcp_purchase_order_result(order)
