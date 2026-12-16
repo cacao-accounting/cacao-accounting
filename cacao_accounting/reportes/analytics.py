@@ -342,8 +342,10 @@ def compare_periods(
     """Compare one approved metric across two date ranges."""
     current = metric_value(company, metric, base_start, base_end)
     previous = metric_value(company, metric, compare_start, compare_end)
+    currency = database.session.execute(select(Entity.currency).where(Entity.code == company)).scalar_one_or_none()
     return {
         "metric": metric,
+        "currency": currency,
         "base_period": {"date_from": base_start, "date_to": base_end, "value": current},
         "comparison_period": {"date_from": compare_start, "date_to": compare_end, "value": previous},
         "variance": current - previous,
