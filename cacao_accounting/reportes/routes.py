@@ -471,6 +471,30 @@ def monthly_withholdings():
     )
 
 
+_PARTY_TYPE_ALIASES = {
+    "customer": "customer",
+    "cliente": "customer",
+    "client": "customer",
+    "supplier": "supplier",
+    "proveedor": "supplier",
+    "vendor": "supplier",
+}
+
+
+def _resolve_party_type(value: str | None) -> str | None:
+    """Normaliza el tipo de tercero del filtro; None si no es cliente/proveedor.
+
+    El campo del reporte es texto libre: se aceptan los términos en español e
+    inglés y el vacío conserva el valor histórico por defecto (cliente). Un
+    valor desconocido se descarta con aviso en lugar de llegar al subledger,
+    que solo soporta customer/supplier (#2645).
+    """
+    normalized = _PARTY_TYPE_ALIASES.get((value or "customer").strip().lower())
+    if normalized is None:
+        flash(_("El tipo de tercero debe ser cliente o proveedor."), "danger")
+    return normalized
+
+
 @reportes.route("/reports/subledger")
 @login_required
 @modulo_activo("accounting")
@@ -479,15 +503,20 @@ def subledger():
     """Report AR/AP subledger by document."""
     company = _resolve_company(request.args.get("company"), "accounting")
     exige_acceso_compania("accounting", company, "consultar")
-    party_type = request.args.get("party_type", "customer")
-    report = get_ar_ap_subledger(
-        SubledgerFilters(
-            company=company,
-            party_type=party_type,
-            party_id=request.args.get("party_id") or None,
-            as_of_date=_resolve_as_of_date(company),
+    party_type = _resolve_party_type(request.args.get("party_type"))
+    if party_type is None:
+        return redirect(url_for("reportes.subledger", company=company))
+    try:
+        report = get_ar_ap_subledger(
+            SubledgerFilters(
+                company=company,
+                party_type=party_type,
+                party_id=request.args.get("party_id") or None,
+                as_of_date=_resolve_as_of_date(company),
+            )
         )
-    )
+    except ValueError as exc:
+        abort(400, description=str(exc))
     return _render_operational_report(
         _("Subledger AR/AP"),
         report,
@@ -502,15 +531,20 @@ def aging():
     """Report AR/AP aging."""
     company = _resolve_company(request.args.get("company"), "accounting")
     exige_acceso_compania("accounting", company, "consultar")
-    party_type = request.args.get("party_type", "customer")
-    report = get_aging_report(
-        AgingFilters(
-            company=company,
-            party_type=party_type,
-            party_id=request.args.get("party_id") or None,
-            as_of_date=_resolve_as_of_date(company) or date.today(),
+    party_type = _resolve_party_type(request.args.get("party_type"))
+    if party_type is None:
+        return redirect(url_for("reportes.aging", company=company))
+    try:
+        report = get_aging_report(
+            AgingFilters(
+                company=company,
+                party_type=party_type,
+                party_id=request.args.get("party_id") or None,
+                as_of_date=_resolve_as_of_date(company) or date.today(),
+            )
         )
-    )
+    except ValueError as exc:
+        abort(400, description=str(exc))
     return _render_operational_report(_("Aging AR/AP"), report)
 
 
