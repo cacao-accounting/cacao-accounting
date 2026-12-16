@@ -4222,11 +4222,36 @@ def _resolve_gl_accounts(
     """Resolve payment GL legs from the selected bank or cash account."""
     if payment_type in {"pay", "receive"}:
         return _resolve_operational_payment_gl_accounts(payment_type, bank_account_id)
+    if payment_type in {"debit_note", "credit_note"}:
+        return _resolve_bank_note_gl_accounts(payload, payment_type, bank_account_id)
     return _resolve_internal_transfer_gl_accounts(
         payload,
         bank_account_id,
         target_bank_account_id,
     )
+
+
+def _resolve_bank_note_gl_accounts(
+    payload: PaymentPayload, payment_type: str, bank_account_id: str | None
+) -> tuple[str | None, str | None]:
+    """Resuelve las patas GL de una nota bancaria: banco y contrapartida.
+
+    La nota usa una sola cuenta bancaria: en el débito el banco es el origen
+    del pago y en el crédito es el destino del depósito. La contrapartida llega
+    en el campo opuesto del formulario; un valor vacío se normaliza a NULL y
+    nunca se persiste como '' (violaría la FK de cuentas).
+    """
+    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+    bank_gl_account_id = bank_account.gl_account_id if bank_account else None
+    if payment_type == "debit_note":
+        return bank_gl_account_id, _optional_account_id(payload.get("paid_to_account_id"))
+    return _optional_account_id(payload.get("paid_from_account_id")), bank_gl_account_id
+
+
+def _optional_account_id(value: Any) -> str | None:
+    """Normaliza un ID de cuenta opcional: vacío se persiste como NULL, no como ''."""
+    account_id = str(value or "").strip()
+    return account_id or None
 
 
 def _resolve_operational_payment_gl_accounts(
@@ -4255,7 +4280,7 @@ def _resolve_internal_transfer_gl_accounts(
         paid_from_account_id = source_bank.gl_account_id
     if target_bank and not paid_to_account_id:
         paid_to_account_id = target_bank.gl_account_id
-    return paid_from_account_id, paid_to_account_id
+    return _optional_account_id(paid_from_account_id), _optional_account_id(paid_to_account_id)
 
 
 def _validate_payment_gl_accounts(
