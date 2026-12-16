@@ -3022,8 +3022,12 @@ def accounting_period_edit(period_id):
             )
         period.fiscal_year_id = fiscal_year_id
         period.name = request.form.get("nombre", period.name)
-        period.status = _accounting_period_status_label(bool(formulario.habilitado.data), bool(period.is_closed))
-        period.enabled = bool(formulario.habilitado.data)
+        nuevo_habilitado = bool(formulario.habilitado.data)
+        if period.enabled != nuevo_habilitado or not period.status:
+            # #2643: editar sin cambios no debe reescribir el estado con otra
+            # terminología; solo un cambio real de habilitación lo recalcula.
+            period.status = _accounting_period_status_label(nuevo_habilitado, bool(period.is_closed))
+        period.enabled = nuevo_habilitado
         period.start = formulario.inicio.data
         period.end = formulario.fin.data
         database.session.commit()
