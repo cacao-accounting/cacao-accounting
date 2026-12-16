@@ -408,6 +408,13 @@ def _build_account_edit_form(registro, entity):
             formulario.padre.choices.append((str(padre_row.id), f"{padre_row.code} - {padre_row.name}"))
         if request.method != "POST":
             formulario.padre.data = str(padre_row.id) if padre_row else registro.parent
+    if request.method != "POST":
+        # #2640: el nombre de estos campos no coincide con el atributo del
+        # modelo, así que obj= no los precarga y guardar borraba el valor
+        # vigente (clasificación) o lo restablecía a los valores por defecto.
+        formulario.clasificacion.data = registro.classification or ""
+        formulario.activo.data = bool(registro.active)
+        formulario.grupo.data = bool(registro.group)
     entity_initial_label = _company_label(registro.entity) if registro.entity else ""
     parent_initial_label = f"{padre_row.code} - {padre_row.name}" if registro.parent and padre_row else ""
     return formulario, entity_initial_label, parent_initial_label
