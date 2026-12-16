@@ -161,6 +161,11 @@
           </tr>
         </thead>
         <tbody>
+          {# #2635: cantidad, tasa y valor se hidratan desde el snapshot de la bodega,
+             que respeta la escala Numeric(20, 9) de las columnas (y puede arrastrar
+             artefactos de datos heredados). Un step fijo bloqueaba Guardar por
+             validación nativa antes de enviar; el servidor valida y cuantiza con
+             Decimal al persistir, así que el input no impone una precisión menor. #}
           <template x-for="(line, index) in lines" :key="line.uid">
             <tr>
               <td>
@@ -184,7 +189,7 @@
                 <input type="hidden" :name="'current_qty_' + index" :value="line.current_qty">
               </td>
               <td>
-                <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0" :name="'counted_qty_' + index" x-model.number="line.counted_qty" @input="recalculate(line)">
+                <input class="form-control form-control-sm text-end" type="number" step="any" min="0" :name="'counted_qty_' + index" x-model.number="line.counted_qty" @input="recalculate(line)">
               </td>
               <td class="text-end" x-text="formatQty(qtyDifference(line))"></td>
               <td class="text-end">
@@ -192,14 +197,14 @@
                 <input type="hidden" :name="'current_valuation_rate_' + index" :value="line.current_valuation_rate">
               </td>
               <td>
-                <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0" :name="'target_valuation_rate_' + index" x-model.number="line.target_valuation_rate" @input="rateChanged(line)">
+                <input class="form-control form-control-sm text-end" type="number" step="any" min="0" :name="'target_valuation_rate_' + index" x-model.number="line.target_valuation_rate" @input="rateChanged(line)">
               </td>
               <td class="text-end">
                 <span x-text="formatMoney(line.current_stock_value)"></span>
                 <input type="hidden" :name="'current_stock_value_' + index" :value="line.current_stock_value">
               </td>
               <td>
-                <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0" :name="'target_stock_value_' + index" x-model.number="line.target_stock_value" @input="valueChanged(line)">
+                <input class="form-control form-control-sm text-end" type="number" step="any" min="0" :name="'target_stock_value_' + index" x-model.number="line.target_stock_value" @input="valueChanged(line)">
               </td>
               <td class="text-end" x-text="formatMoney(valueDifference(line))"></td>
               <td>

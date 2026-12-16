@@ -6,8 +6,9 @@
 const assert = require('assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { JSDOM } = require('jsdom');
 
-function loadFactory() {
+function templateSource() {
   const templatePath = path.join(
     __dirname,
     '..',
@@ -17,7 +18,11 @@ function loadFactory() {
     'inventario',
     'stock_reconciliation_nuevo.html',
   );
-  const source = fs.readFileSync(templatePath, 'utf8');
+  return fs.readFileSync(templatePath, 'utf8');
+}
+
+function loadFactory() {
+  const source = templateSource();
   const scripts = source.match(/<script>([\s\S]*?)<\/script>/g) || [];
   const script = scripts.find((block) => block.includes('stockReconciliationForm'));
   assert.ok(script, 'No se encontró el script de stockReconciliationForm');
@@ -26,6 +31,18 @@ function loadFactory() {
   // eslint-disable-next-line no-eval
   (0, eval)(executable);
   return globalThis.stockReconciliationForm;
+}
+
+function lineNumericInputs() {
+  const tags = templateSource().match(/<input[^>]*type="number"[^>]*>/g) || [];
+  const dom = new JSDOM(`<!doctype html><html><body>${tags.join('')}</body></html>`);
+  const inputs = {};
+  for (const input of dom.window.document.querySelectorAll('input[type="number"]')) {
+    const binding = input.getAttribute(':name') || '';
+    const field = binding.match(/'([a-z_]+)_' \+ index/);
+    if (field) inputs[field[1]] = input;
+  }
+  return inputs;
 }
 
 function deferred() {
@@ -205,5 +222,39 @@ describe('stock reconciliation snapshot ordering', function () {
     assert.strictEqual(line.counted_qty, null);
     assert.strictEqual(line.current_stock_value, null);
     assert.notStrictEqual(line.snapshot_error, undefined);
+  });
+});
+
+describe('stock reconciliation numeric inputs', function () {
+  afterEach(function () {
+    delete globalThis.stockReconciliationForm;
+    delete globalThis.cacaoLocalIsoDate;
+    delete globalThis.fetch;
+  });
+
+  it('accept the snapshot precision without blocking the form', async function () {
+    globalThis.fetch = async () => snapshot('53.000000000', '99.090377358', '5251.79000000');
+    const form = createForm();
+    const line = form.lines[0];
+    line.item_code = 'ITEM-000001';
+    line.warehouse = 'BOD-QA-01';
+
+    await form.loadSnapshot(line);
+
+    const inputs = lineNumericInputs();
+    assert.deepStrictEqual(Object.keys(inputs).sort(), ['counted_qty', 'target_stock_value', 'target_valuation_rate']);
+    for (const [field, input] of Object.entries(inputs)) {
+      input.value = String(line[field]);
+      assert.ok(input.validity.valid, `${field}=${input.value} bloquea el envío: ${input.validationMessage}`);
+    }
+    assert.strictEqual(inputs.target_valuation_rate.value, '99.090377358');
+  });
+
+  it('accept extra precision from stored legacy rates', function () {
+    const inputs = lineNumericInputs();
+    for (const rate of ['99.090377358', '99.09188842773438']) {
+      inputs.target_valuation_rate.value = rate;
+      assert.ok(inputs.target_valuation_rate.validity.valid, `el input rechaza la tasa ${rate}`);
+    }
   });
 });
