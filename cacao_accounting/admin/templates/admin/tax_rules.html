@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "transaction_form_macros.html" as tf_macros with context %}
 {% set rule = editing_rule %}
 {% block contenido %}
 <div class="ca-page-header">
@@ -13,7 +14,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="row g-2">
     <div class="col-md-3"><input class="form-control" name="name" placeholder="{{ _('Nombre') }}" value="{{ rule.name if rule else '' }}" required></div>
-    <div class="col-md-2"><input class="form-control" name="company" placeholder="{{ _('Compañía') }}" value="{{ rule.company if rule else '' }}"></div>
+    <div class="col-md-2"><input class="form-control" id="tax-rule-company" name="company" placeholder="{{ _('Compañía') }}" value="{{ rule.company if rule else '' }}"></div>
     <div class="col-md-2"><input class="form-control" name="concept" placeholder="{{ _('Concepto') }}" value="{{ rule.concept if rule else '' }}" required></div>
     <div class="col-md-2">
       <select class="form-select" name="applies_to">
@@ -72,7 +73,19 @@
     <div class="col-md-1"><input class="form-control" name="sequence" placeholder="{{ _('Orden') }}" value="{{ rule.sequence if rule else '10' }}"></div>
     <div class="col-md-2"><input class="form-control" name="accounting_treatment" placeholder="{{ _('Tratamiento contable') }}" value="{{ rule.accounting_treatment if rule else 'separate_tax_account' }}"></div>
     <div class="col-md-2"><input class="form-control" name="recognition_event" placeholder="{{ _('Reconocimiento') }}" value="{{ rule.recognition_event if rule else 'invoice' }}"></div>
-    <div class="col-md-2"><input class="form-control" name="account_id" placeholder="{{ _('Cuenta contable') }}" value="{{ rule.account_id if rule else '' }}"></div>
+    <div class="col-md-2">
+      <label class="form-label" for="account_id">{{ _('Cuenta contable') }}</label>
+      {{ tf_macros.smart_select(
+          doctype="account",
+          name="account_id",
+          label=_("Cuenta contable"),
+          initial_value=rule.account_id if rule else "",
+          initial_label=account_labels.get(rule.account_id, rule.account_id) if rule and rule.account_id else "",
+          filters={"company": {"selector": "#tax-rule-company"}},
+          filter_sources=["#tax-rule-company"],
+          required_filters=["company"]
+      ) }}
+    </div>
     <div class="col-md-2"><input class="form-control" name="currency" placeholder="{{ _('Moneda') }}" value="{{ rule.currency if rule else '' }}"></div>
     <div class="col-md-2"><input class="form-control" name="country" placeholder="{{ _('País') }}" value="{{ rule.country if rule else '' }}"></div>
     <div class="col-md-2"><input class="form-control" name="allowed_item_categories" placeholder="{{ _('Categorías de artículo permitidas') }}" value="{{ rule.allowed_item_categories if rule else '' }}"></div>

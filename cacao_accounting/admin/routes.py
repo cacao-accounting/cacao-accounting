@@ -750,7 +750,15 @@ def lista_reglas_fiscales():
             flash(_("Regla fiscal creada correctamente."), "success")
             return redirect(url_for("admin.lista_reglas_fiscales", edit=rule.id))
     rules = list_tax_rules()
-    return render_template("admin/tax_rules.html", rules=rules, editing_rule=editing_rule)
+    accounts = database.session.execute(database.select(Accounts).order_by(Accounts.entity, Accounts.code)).scalars().all()
+    account_labels = {str(account.id): f"{account.code} - {account.name}" for account in accounts}
+    return render_template(
+        "admin/tax_rules.html",
+        rules=rules,
+        editing_rule=editing_rule,
+        accounts=accounts,
+        account_labels=account_labels,
+    )
 
 
 def _party_group_type_change_blocked(group: PartyGroup, submitted_type: str) -> bool:
@@ -1048,7 +1056,15 @@ def editar_regla_fiscal(rule_id: str):
             flash(_("Regla fiscal actualizada correctamente."), "success")
             return redirect(url_for("admin.editar_regla_fiscal", rule_id=rule.id))
     rules = list_tax_rules()
-    return render_template("admin/tax_rules.html", rules=rules, editing_rule=form_state or rule)
+    accounts = database.session.execute(database.select(Accounts).order_by(Accounts.entity, Accounts.code)).scalars().all()
+    account_labels = {str(account.id): f"{account.code} - {account.name}" for account in accounts}
+    return render_template(
+        "admin/tax_rules.html",
+        rules=rules,
+        editing_rule=form_state or rule,
+        accounts=accounts,
+        account_labels=account_labels,
+    )
 
 
 @admin.route("/settings/tax-rules/<rule_id>/deactivate", methods=["POST"])
