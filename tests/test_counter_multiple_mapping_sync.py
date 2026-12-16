@@ -70,7 +70,7 @@ def test_editar_serie_actualiza_todos_los_mapeos_del_contador(app, authenticated
             f"/accounting/external-counter/{counter_id}/edit",
             data={
                 "company": "cacao",
-                "nombre": counter_name,
+                "name": counter_name,
                 "counter_type": "checkbook",
                 "prefix": "CHK-",
                 "last_used": "0",
@@ -105,7 +105,7 @@ def test_editar_serie_actualiza_todos_los_mapeos_del_contador(app, authenticated
             f"/accounting/external-counter/{counter_id}/edit",
             data={
                 "company": "cacao",
-                "nombre": counter_name,
+                "name": counter_name,
                 "counter_type": "checkbook",
                 "prefix": "CHK-",
                 "last_used": "0",

@@ -34,7 +34,7 @@ def test_editar_contador_no_cambia_last_used_ni_registra_auditoria(entorno_conta
         f"/accounting/external-counter/{counter_id}/edit",
         data={
             "company": "cacao",
-            "nombre": "Contador external editado",
+            "name": "Contador external editado",
             "counter_type": "checkbook",
             "prefix": "CHK-",
             "last_used": "999",

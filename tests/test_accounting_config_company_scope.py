@@ -104,7 +104,7 @@ def _datos_serie(nombre: str, company: str = "") -> dict[str, str]:
 def _datos_contador(nombre: str, company: str) -> dict[str, str]:
     return {
         "company": company,
-        "nombre": nombre,
+        "name": nombre,
         "counter_type": "checkbook",
         "prefix": "X-",
         "padding": "5",
