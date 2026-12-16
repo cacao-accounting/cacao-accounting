@@ -1584,7 +1584,7 @@ def _update_counter_from_form(counter: Any, form: Any) -> None:
     keeps it outside the editable surface (#1733).
     """
     counter.company = form.company.data
-    counter.name = form.nombre.data
+    counter.name = form.name.data
     counter.counter_type = form.counter_type.data or None
     counter.prefix = form.prefix.data or None
     counter.padding = form.padding.data or 5

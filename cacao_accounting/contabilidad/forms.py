@@ -368,7 +368,7 @@ class FormularioExternalCounter(FlaskForm):
     """Formulario para crear y editar contadores externos."""
 
     company = SelectField(_l("Compañía"), validators=[DataRequired()])
-    nombre = StringField(_l("Nombre"), validators=[DataRequired()])
+    name = StringField(_l("Nombre"), validators=[DataRequired()])
     counter_type = SelectField(_l("Tipo"), choices=EXTERNAL_COUNTER_TYPE_CHOICES)
     prefix = StringField(_l("Prefijo"), validators=[Optional()])
     last_used = IntegerField(_l("Ultimo Número Usado"), default=0, validators=[NumberRange(min=0)])

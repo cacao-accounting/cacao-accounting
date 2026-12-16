@@ -5012,7 +5012,7 @@ def external_counter_new():
         _enforce_counter_series_scope(naming_series_id, form.company.data)
         nuevo = ExternalCounter(
             company=form.company.data,
-            name=form.nombre.data,
+            name=form.name.data,
             counter_type=form.counter_type.data,
             prefix=form.prefix.data or None,
             last_used=form.last_used.data or 0,
