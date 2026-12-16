@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from decimal import Decimal
 from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
 from flask_login import login_user
@@ -15,6 +17,169 @@ from cacao_accounting.compras.services import (
 )
 from cacao_accounting.approval_engine import ApprovalEngine
 from cacao_accounting.database import AuditTrail, CacaoConfig, PurchaseInvoice, PurchaseReceipt, User, database
+
+
+def test_mcp_linked_draft_uses_document_flow_and_is_audited(app, monkeypatch):
+    from cacao_accounting.document_flow import mcp as mcp_flow
+
+    target = SimpleNamespace(
+        id="SQ-DRAFT-1",
+        document_no="SQ-0001",
+        company="cacao",
+        docstatus=0,
+        status="draft",
+    )
+    payload = {
+        "company_id": "cacao",
+        "target_document_type": "sales_quotation",
+        "posting_date": "2026-12-15",
+        "lines": [
+            {
+                "source_document_type": "sales_request",
+                "source_document_id": "SR-APPROVED-1",
+                "source_item_id": "SR-LINE-1",
+                "qty": 2,
+            }
+        ],
+    }
+    with app.app_context():
+        monkeypatch.setattr(mcp_flow, "current_user", SimpleNamespace(id="USER-1", is_authenticated=True, name="User"))
+        monkeypatch.setattr(mcp_flow, "exige_acceso_compania", lambda *_args: None)
+        monkeypatch.setattr(mcp_flow, "get_or_create_config_value", lambda _key, create: create())
+        monkeypatch.setattr(mcp_flow, "set_config_value", lambda *_args: None)
+        monkeypatch.setattr(mcp_flow, "log_task_event", lambda *_args: None)
+        monkeypatch.setattr(mcp_flow, "audit_actor", lambda *_args: nullcontext())
+        monkeypatch.setattr(mcp_flow.database.session, "get", lambda *_args: target)
+        monkeypatch.setattr(mcp_flow.database.session, "commit", lambda: None)
+        monkeypatch.setattr(
+            mcp_flow,
+            "create_target_document",
+            lambda values, commit: {
+                "target_type": values["target_document_type"],
+                "target_id": "SQ-DRAFT-1",
+                "document_no": "SQ-0001",
+                "lines": [{"index": 0, "target_item_id": "SQ-LINE-1"}],
+            },
+        )
+
+        result = mcp_flow.create_flow_draft_via_mcp(payload, idempotency_key="draft-1")
+
+    assert result == {
+        "id": "SQ-DRAFT-1",
+        "document_no": "SQ-0001",
+        "company_id": "cacao",
+        "document_type": "sales_quotation",
+        "docstatus": 0,
+        "status": "draft",
+        "source_lines": [{"index": 0, "target_item_id": "SQ-LINE-1"}],
+    }
+
+
+def test_mcp_linked_draft_rejects_money_and_unlisted_targets(app, monkeypatch):
+    from cacao_accounting.document_flow import mcp as mcp_flow
+
+    with app.app_context():
+        monkeypatch.setattr(mcp_flow, "current_user", SimpleNamespace(id="USER-1", is_authenticated=True))
+        with pytest.raises(ValueError, match="destino"):
+            mcp_flow.create_flow_draft_via_mcp(
+                {
+                    "company_id": "cacao",
+                    "target_document_type": "payment_entry",
+                    "posting_date": "2026-12-15",
+                    "lines": [{"source_type": "sales_invoice", "source_id": "INV-1", "source_item_id": "L-1", "qty": 1}],
+                },
+                idempotency_key="blocked-payment",
+            )
+
+
+def test_mcp_related_draft_creates_sales_quotation_from_approved_request(entorno_contable_aislado):
+    from cacao_accounting.database import (
+        AccountingPeriod,
+        DocumentRelation,
+        Party,
+        SalesQuotation,
+        SalesRequest,
+        SalesRequestItem,
+    )
+    from cacao_accounting.document_flow.mcp import create_flow_draft_via_mcp
+
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        period = database.session.execute(database.select(AccountingPeriod).filter_by(entity="cacao")).scalars().first()
+        customer = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        assert period is not None
+        posting_date = period.start.isoformat()
+        request = SalesRequest(
+            company="cacao",
+            customer_id=customer.id,
+            customer_name=customer.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            posting_date=period.start,
+            docstatus=1,
+            status="open",
+        )
+        database.session.add(request)
+        database.session.flush()
+        source_line = SalesRequestItem(
+            sales_request_id=request.id,
+            item_code="ART01",
+            item_name="Artículo de prueba",
+            qty=Decimal("4"),
+            qty_in_base_uom=Decimal("4"),
+            uom="UND",
+            rate=Decimal("10"),
+            amount=Decimal("40"),
+        )
+        database.session.add(source_line)
+        database.session.commit()
+        request_id, source_item_id = request.id, source_line.id
+
+    payload = {
+        "company_id": "cacao",
+        "target_document_type": "sales_quotation",
+        "posting_date": posting_date,
+        "lines": [
+            {
+                "source_document_type": "sales_request",
+                "source_document_id": request_id,
+                "source_item_id": source_item_id,
+                "qty": 2,
+            }
+        ],
+    }
+    with app.test_request_context("/"):
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        login_user(admin)
+        result = create_flow_draft_via_mcp(payload, idempotency_key="sales-quotation-from-request")
+        repeated = create_flow_draft_via_mcp(payload, idempotency_key="sales-quotation-from-request")
+
+    assert result["document_type"] == "sales_quotation"
+    assert result["docstatus"] == 0
+    assert repeated["id"] == result["id"]
+    with app.app_context():
+        quotation = database.session.get(SalesQuotation, result["id"])
+        assert quotation is not None and quotation.docstatus == 0
+        created = database.session.execute(
+            database.select(AuditTrail).filter_by(document_id=quotation.id, action="created")
+        ).scalar_one()
+        assert created.actor_user_id
+        mcp_event = database.session.execute(
+            database.select(AuditTrail).filter_by(document_id=quotation.id, action="commented")
+        ).scalar_one()
+        assert mcp_event.comment is not None and "source=mcp" in mcp_event.comment
+        relation = database.session.execute(
+            database.select(DocumentRelation).filter_by(
+                source_type="sales_request",
+                source_id=request_id,
+                source_item_id=source_item_id,
+                target_type="sales_quotation",
+                target_id=quotation.id,
+                status="active",
+            )
+        ).scalar_one()
+        assert relation.qty == Decimal("2")
+        assert len(database.session.execute(database.select(SalesQuotation).filter_by(id=quotation.id)).scalars().all()) == 1
 
 
 def _assert_mcp_created_audit(document_id: str) -> None:

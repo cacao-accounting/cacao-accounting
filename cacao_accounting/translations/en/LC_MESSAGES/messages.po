@@ -29637,3 +29637,52 @@ msgstr "The purchase order associated with the idempotency key no longer exists.
 
 msgid "La compañía y la moneda de la orden de compra son obligatorias."
 msgstr "The purchase-order company and currency are required."
+
+# MCP document-flow messages
+msgid "El tipo de documento destino no está habilitado para MCP."
+msgstr "This target document type is not enabled for MCP."
+
+msgid "La clave de idempotencia ya se usó con datos distintos."
+msgstr "The idempotency key was already used with different data."
+
+msgid "Los datos del borrador deben ser un objeto."
+msgstr "Draft data must be an object."
+
+msgid "La clave de idempotencia debe contener entre 1 y 128 caracteres."
+msgstr "The idempotency key must contain between 1 and 128 characters."
+
+msgid "El payload contiene campos no permitidos para el borrador MCP."
+msgstr "The payload contains fields not allowed for the MCP draft."
+
+msgid "La política de Compras exige completar el comparativo antes de crear la orden."
+msgstr "The Purchasing policy requires completing the comparison before creating the order."
+
+msgid "El documento debe tener entre 1 y 500 líneas fuente."
+msgstr "The document must have between 1 and 500 source lines."
+
+msgid "El borrador asociado a la clave de idempotencia ya no existe."
+msgstr "The draft associated with the idempotency key no longer exists."
+
+msgid "Cacao no devolvió el documento destino creado."
+msgstr "Cacao did not return the created target document."
+
+msgid "Cada línea fuente debe ser un objeto."
+msgstr "Each source line must be an object."
+
+msgid "El tipo de documento fuente no está habilitado para MCP."
+msgstr "This source document type is not enabled for MCP."
+
+msgid "La línea fuente no pertenece al dominio operativo del documento destino."
+msgstr "The source line does not belong to the target document operational domain."
+
+msgid "Cada línea fuente debe usar el esquema permitido."
+msgstr "Each source line must use the allowed schema."
+
+msgid "La cantidad de la línea debe ser mayor que cero."
+msgstr "The line quantity must be greater than zero."
+
+msgid "El campo %(field)s es obligatorio y tiene un límite de %(maximum)s caracteres."
+msgstr "Field %(field)s is required and has a limit of %(maximum)s characters."
+
+msgid "La cantidad de la línea debe ser numérica."
+msgstr "The line quantity must be numeric."
