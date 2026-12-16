@@ -109,6 +109,7 @@ from cacao_accounting.document_flow.repository import consumed_qty_for_source, n
 from cacao_accounting.document_flow.service import (
     _lock_document_flow_source,
     _relation_qty_in_base_uom,
+    pending_qty,
     source_qty_in_base_uom,
 )
 
@@ -906,6 +907,39 @@ def _line_amount(index: int, values: Mapping[str, Any] | None = None) -> Decimal
     )
 
 
+def _partial_mcp_invoice_relation(
+    source_type: str | None,
+    source_id: str | None,
+    source_item_id: str | None,
+    target_type: str,
+    qty: Decimal,
+    uom: str | None,
+    amount: Decimal,
+    qty_in_base_uom: Decimal | None,
+) -> tuple[Decimal, Decimal, Decimal] | None:
+    """Cap only MCP invoice links at the receipt's remaining quantity."""
+    if source_type != "purchase_receipt" or target_type != PURCHASE_INVOICE:
+        return None
+    if not source_id or not source_item_id:
+        return None
+    _lock_document_flow_source(source_type, source_id, source_item_id, target_type)
+    source_item = database.session.get(PurchaseReceiptItem, source_item_id)
+    if source_item is None:
+        raise DocumentFlowError(_("La cantidad relacionada excede el pendiente disponible."), 409)
+    requested_base_qty = qty_in_base_uom if qty_in_base_uom is not None else _relation_qty_in_base_uom(source_item, qty, uom)
+    available_base_qty = pending_qty(source_type, source_id, source_item_id, target_type)
+    if requested_base_qty <= available_base_qty:
+        return None
+    if available_base_qty <= 0:
+        raise DocumentFlowError(_("La cantidad relacionada excede el pendiente disponible."), 409)
+    partial_ratio = available_base_qty / requested_base_qty
+    return (
+        quantize_scale(qty * partial_ratio, 9),
+        available_base_qty,
+        quantize_scale(amount * partial_ratio, 8),
+    )
+
+
 def _create_line_relation(
     index: int,
     target_type: str,
@@ -917,6 +951,7 @@ def _create_line_relation(
     amount: Decimal,
     qty_in_base_uom: Decimal | None = None,
     values: Mapping[str, Any] | None = None,
+    allow_partial_source_quantity: bool = False,
 ) -> None:
     """Crea relacion documental para una linea importada desde un origen."""
     form = _purchase_form(values)
@@ -964,6 +999,22 @@ def _create_line_relation(
         raise DocumentFlowError(_("El documento origen debe pertenecer al mismo proveedor."), 400)
     if effective_currency(source) != effective_currency(target):
         raise DocumentFlowError(_("El documento origen y destino deben usar la misma moneda."), 400)
+    relation_qty = qty
+    relation_qty_in_base_uom = qty_in_base_uom
+    relation_amount = amount
+    if allow_partial_source_quantity:
+        partial_relation = _partial_mcp_invoice_relation(
+            source_type,
+            source_id,
+            source_item_id,
+            target_type,
+            qty,
+            uom,
+            amount,
+            qty_in_base_uom,
+        )
+        if partial_relation is not None:
+            relation_qty, relation_qty_in_base_uom, relation_amount = partial_relation
     create_document_relation(
         source_type=source_type,
         source_id=source_id,
@@ -971,11 +1022,11 @@ def _create_line_relation(
         target_type=target_type,
         target_id=target_id,
         target_item_id=target_item_id,
-        qty=qty,
+        qty=relation_qty,
         uom=uom,
-        qty_in_base_uom=qty_in_base_uom,
+        qty_in_base_uom=relation_qty_in_base_uom,
         rate=rate,
-        amount=amount,
+        amount=relation_amount,
     )
 
 
@@ -1404,7 +1455,12 @@ def _validate_receipt_warehouse(warehouse_code: str | None, item_code: str | Non
         )
 
 
-def _save_purchase_invoice_items(invoice_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
+def _save_purchase_invoice_items(
+    invoice_id: str,
+    values: Mapping[str, Any] | None = None,
+    *,
+    allow_partial_source_quantity: bool = False,
+) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una factura de compra desde el formulario."""
     invoice = database.session.get(PurchaseInvoice, invoice_id)
     exchange_rate = _purchase_exchange_rate(
@@ -1448,7 +1504,18 @@ def _save_purchase_invoice_items(invoice_id: str, values: Mapping[str, Any] | No
             linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, invoice.base_currency)
             database.session.add(linea)
             database.session.flush()
-            _create_line_relation(i, target_type, invoice_id, linea.id, qty, uom, rate, amount, values=form)
+            _create_line_relation(
+                i,
+                target_type,
+                invoice_id,
+                linea.id,
+                qty,
+                uom,
+                rate,
+                amount,
+                values=form,
+                allow_partial_source_quantity=allow_partial_source_quantity,
+            )
             total_qty += qty
             total += amount
             line_count += 1
@@ -4023,7 +4090,7 @@ def _create_purchase_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempo
         factura = _build_purchase_invoice(context, values)
         factura.created_by = user_id
         factura.modified_by = user_id
-        _total_qty, total = _save_purchase_invoice_items(factura.id, values)
+        _total_qty, total = _save_purchase_invoice_items(factura.id, values, allow_partial_source_quantity=True)
         _validate_purchase_invoice_source(factura, _active_invoice_items(factura.id))
         set_config_value(config_key, f"created|{factura.id}|{fingerprint}")
         with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):

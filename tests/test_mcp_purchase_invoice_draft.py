@@ -243,7 +243,7 @@ def test_purchase_invoice_review_evidence_flags_invoice_quantity_above_receipt()
         rate=Decimal("10"),
         amount=Decimal("120"),
     )
-    invoice_receipt_link = DocumentRelation(source_item_id="REC-LINE-1", qty=Decimal("12"), qty_in_base_uom=Decimal("12"))
+    invoice_receipt_link = DocumentRelation(source_item_id="REC-LINE-1", qty=Decimal("10"), qty_in_base_uom=Decimal("10"))
     receipt_order_link = DocumentRelation(source_item_id="PO-LINE-1", qty=Decimal("10"), qty_in_base_uom=Decimal("10"))
     receipt_line = SimpleNamespace(
         id="REC-LINE-1",
@@ -717,7 +717,13 @@ def test_mcp_delivery_draft_uses_approved_sales_order_without_moving_stock(entor
         assert len(database.session.execute(database.select(StockBin)).scalars().all()) == stock_count
 
 
-def test_mcp_invoice_draft_reuses_approved_order_and_receipt_without_posting(entorno_contable_aislado):
+@pytest.mark.parametrize(
+    ("invoice_qty", "expected_evidence_status"),
+    [(Decimal("10"), "match"), (Decimal("12"), "difference")],
+)
+def test_mcp_invoice_draft_reuses_approved_order_and_receipt_without_posting(
+    entorno_contable_aislado, invoice_qty, expected_evidence_status
+):
     from cacao_accounting.compras.services import create_purchase_invoice_draft_via_mcp
     from cacao_accounting.compras.purchase_reconciliation_service import get_purchase_invoice_review_evidence
     from cacao_accounting.database import (
@@ -762,11 +768,11 @@ def test_mcp_invoice_draft_reuses_approved_order_and_receipt_without_posting(ent
             purchase_order_id=order.id,
             item_code=item.code,
             item_name=item.name,
-            qty=Decimal("5"),
-            qty_in_base_uom=Decimal("5"),
+            qty=Decimal("10"),
+            qty_in_base_uom=Decimal("10"),
             uom=uom_code,
             rate=Decimal("10"),
-            amount=Decimal("50"),
+            amount=Decimal("100"),
             warehouse=warehouse_code,
         )
         database.session.add(order_item)
@@ -788,11 +794,11 @@ def test_mcp_invoice_draft_reuses_approved_order_and_receipt_without_posting(ent
             purchase_receipt_id=receipt.id,
             item_code=item.code,
             item_name=item.name,
-            qty=Decimal("2"),
-            qty_in_base_uom=Decimal("2"),
+            qty=Decimal("10"),
+            qty_in_base_uom=Decimal("10"),
             uom=uom_code,
             rate=Decimal("10"),
-            amount=Decimal("20"),
+            amount=Decimal("100"),
             warehouse=warehouse_code,
         )
         database.session.add(receipt_item)
@@ -804,10 +810,10 @@ def test_mcp_invoice_draft_reuses_approved_order_and_receipt_without_posting(ent
             target_type="purchase_receipt",
             target_id=receipt.id,
             target_item_id=receipt_item.id,
-            qty=Decimal("2"),
+            qty=Decimal("10"),
             uom=uom_code,
             rate=Decimal("10"),
-            amount=Decimal("20"),
+            amount=Decimal("100"),
         )
         database.session.commit()
         order_id, receipt_id, receipt_item_id = order.id, receipt.id, receipt_item.id
@@ -821,7 +827,7 @@ def test_mcp_invoice_draft_reuses_approved_order_and_receipt_without_posting(ent
         "purchase_order_id": order_id,
         "purchase_receipt_id": receipt_id,
         "transaction_currency": "NIO",
-        "lines": [{"item_code": "ART01", "receipt_item_id": receipt_item_id, "qty": 2, "rate": 10}],
+        "lines": [{"item_code": "ART01", "receipt_item_id": receipt_item_id, "qty": invoice_qty, "rate": 10}],
     }
     with app.test_request_context("/"):
         admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
@@ -835,25 +841,24 @@ def test_mcp_invoice_draft_reuses_approved_order_and_receipt_without_posting(ent
         invoice = database.session.get(PurchaseInvoice, result["id"])
         assert invoice is not None and invoice.docstatus == 0
         evidence = get_purchase_invoice_review_evidence(invoice.id, company_id)
-        assert evidence["status"] == "match"
+        assert evidence["status"] == expected_evidence_status
         assert evidence["informational_only"] is True
-        assert Decimal(evidence["lines"][0]["invoice_qty"]) == Decimal("2")
-        assert Decimal(evidence["lines"][0]["received_qty"]) == Decimal("2")
-        assert Decimal(evidence["lines"][0]["ordered_qty"]) == Decimal("5")
-        assert evidence["lines"][0]["amount_status"] == "match"
+        assert Decimal(evidence["lines"][0]["invoice_qty"]) == invoice_qty
+        assert Decimal(evidence["lines"][0]["received_qty"]) == Decimal("10")
+        assert Decimal(evidence["lines"][0]["ordered_qty"]) == Decimal("10")
+        assert evidence["lines"][0]["quantity_status"] == expected_evidence_status
         _assert_mcp_created_audit(invoice)
         assert invoice.purchase_order_id == order_id
         assert invoice.purchase_receipt_id == receipt_id
         assert len(database.session.execute(database.select(PurchaseInvoice)).scalars().all()) == 1
         assert len(database.session.execute(database.select(GLEntry)).scalars().all()) == ledger_count
-        assert (
-            database.session.execute(
-                database.select(DocumentRelation).filter_by(
-                    source_type="purchase_receipt", source_id=receipt_id, target_id=invoice.id, status="active"
-                )
-            ).scalar_one_or_none()
-            is not None
-        )
+        relation = database.session.execute(
+            database.select(DocumentRelation).filter_by(
+                source_type="purchase_receipt", source_id=receipt_id, target_id=invoice.id, status="active"
+            )
+        ).scalar_one()
+        assert Decimal(relation.qty_in_base_uom) == Decimal("10")
+        assert Decimal(relation.amount) == Decimal("100")
 
 
 def test_mcp_sales_invoice_draft_uses_approved_delivery_note_without_posting(entorno_contable_aislado):
