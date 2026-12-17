@@ -2652,6 +2652,7 @@ def _validate_purchase_source_link(document: Any, source_type: str, source_id: s
         "supplier_quotation": SupplierQuotation,
         "purchase_order": PurchaseOrder,
         "purchase_receipt": PurchaseReceipt,
+        "purchase_invoice": PurchaseInvoice,
     }
     source_model = source_models.get(source_type)
     source = database.session.get(source_model, source_id) if source_model else None
@@ -2854,6 +2855,10 @@ def _validate_invoice_quantities_against_receipt(invoice_id: str) -> None:
     target_type = PURCHASE_INVOICE
     if invoice:
         invoice_items = _active_invoice_items(invoice_id)
+        if invoice.document_type in {"purchase_credit_note", "purchase_debit_note"}:
+            if invoice.reversal_of:
+                _validate_purchase_source_link(invoice, "purchase_invoice", invoice.reversal_of, invoice_items)
+            return
         if invoice.purchase_receipt_id:
             _validate_purchase_source_link(invoice, "purchase_receipt", invoice.purchase_receipt_id, invoice_items)
         elif invoice.purchase_order_id:

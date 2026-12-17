@@ -304,3 +304,49 @@ def test_aprueba_factura_de_recepcion_sin_reescribir_conciliacion(request, envir
         assert inserted == [reconciliation.id]
         assert all("matched_amount" not in changed for changed in mutated_amount)
         assert all(not changed for changed in mutated_amount)
+
+    with app.app_context():
+        source_line = database.session.execute(
+            database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice_id, is_superseded=False)
+        ).scalar_one()
+        source_line_id = source_line.id
+
+    note_marker = f"NC-2616-{suffix}"
+    note_created = client.post(
+        f"/buying/purchase-invoice/new?from_invoice={invoice_id}&document_type=purchase_credit_note",
+        data={
+            "company": company,
+            "supplier_id": ids["supplier_id"],
+            "supplier_invoice_no": note_marker,
+            "posting_date": "2026-05-13",
+            "transaction_currency": "NIO",
+            "document_type": "purchase_credit_note",
+            "credit_note_type": "commercial_adjustment",
+            "from_invoice": invoice_id,
+            "from_receipt": ids["receipt_id"],
+            "item_code_0": ids["item_code"],
+            "item_name_0": ids["item_name"],
+            "qty_0": "1",
+            "uom_0": ids["item_uom"],
+            "rate_0": "10",
+            "amount_0": "10",
+            "source_type_0": "purchase_invoice",
+            "source_id_0": invoice_id,
+            "source_item_id_0": source_line_id,
+        },
+        follow_redirects=True,
+    )
+    assert note_created.status_code == 200
+    with app.app_context():
+        note_id = database.session.execute(
+            database.select(PurchaseInvoice.id).filter_by(supplier_invoice_no=note_marker)
+        ).scalar_one()
+        from cacao_accounting.compras.services import _validate_invoice_quantities_against_receipt
+
+        _validate_invoice_quantities_against_receipt(note_id)
+    note_submitted = client.post(f"/buying/purchase-invoice/{note_id}/submit", follow_redirects=True)
+    assert note_submitted.status_code == 200
+    assert "Cada línea debe conservar una relación activa" not in note_submitted.get_data(as_text=True)
+    with app.app_context():
+        note = database.session.get(PurchaseInvoice, note_id)
+        assert note is not None
