@@ -2856,8 +2856,8 @@ def _validate_invoice_quantities_against_receipt(invoice_id: str) -> None:
     if invoice:
         invoice_items = _active_invoice_items(invoice_id)
         if invoice.document_type in {"purchase_credit_note", "purchase_debit_note"}:
-            if invoice.reversal_of:
-                _validate_purchase_source_link(invoice, "purchase_invoice", invoice.reversal_of, invoice_items)
+            # Financial adjustments reverse an invoice balance; they do not
+            # consume receipt/order quantities or require a receipt line link.
             return
         if invoice.purchase_receipt_id:
             _validate_purchase_source_link(invoice, "purchase_receipt", invoice.purchase_receipt_id, invoice_items)
